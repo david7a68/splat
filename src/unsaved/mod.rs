@@ -159,8 +159,7 @@ fn show_run(root: &mut SplatRoot, of: Option<&str>) {
     if of.is_some() {
         pages::run::review_conflict(root, of);
     }
-    root.app.lookup.open = false;
-    root.app.sessions.notes_open = false;
+    root.app.close_panels();
     root.app.page = Page::Run;
 }
 
@@ -687,10 +686,8 @@ impl Splat {
         }
         let trackers = &self.trackers;
         let ledger = trackers.unreadable.as_ref();
-        let ledger = ledger.map(|_| crate::trackers::ledger::FILE);
-        let rules = trackers.rules.unreadable.as_ref();
-        let fault = if let Some(file) = ledger.or(rules.map(|_| "A house rule file")) {
-            let why = format!("{file} cannot be read.");
+        let ledger = ledger.map(|_| format!("{} cannot be read.", crate::trackers::ledger::FILE));
+        let fault = if let Some(why) = ledger.or_else(|| trackers.rules.unreadable.clone()) {
             Some(("Trackers not read", why, c.result.error))
         } else {
             let why = || "Some notices may be missing.".to_owned();

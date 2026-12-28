@@ -211,7 +211,8 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.expect_accessible_focus("Select existing tab in Due +1");
     shell.capture("screen-pin-existing__01-existing__1920x1080");
     shell.press("enter");
-    let answer = "“Verori” is on the DM screen, with “Due” in Table.";
+    let answer = "“Verori” is on the DM screen, with “Due +1” in Table.";
+    shell.capture_step("screen-pin-existing__02-result");
     shell.expect_painted(answer, "the answer");
     assert_eq!(shell.page(), Page::Library);
     file.expect_bytes(&held, "nothing is written");

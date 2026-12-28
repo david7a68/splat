@@ -55,7 +55,11 @@ fn stays_under(relative: &Path) -> bool {
         .all(|part| matches!(part, Component::Normal(_)))
 }
 
-pub fn folder_for(campaign_root: &Path, note: &Path) -> PathBuf {
+pub fn folder_for(
+    campaign_root: &Path,
+    note: &Path,
+    owners: &splat::content::OtherCampaigns,
+) -> PathBuf {
     let beside = note.parent().unwrap_or(campaign_root).to_path_buf();
     let Some(vault) = vault_of(campaign_root) else {
         return beside;
@@ -66,7 +70,10 @@ pub fn folder_for(campaign_root: &Path, note: &Path) -> PathBuf {
         Setting::Folder(folder) if stays_under(&folder) => vault.join(folder),
         Setting::BesideNote(_) | Setting::Folder(_) => return beside,
     };
-    if super::scan_reaches(campaign_root, &wanted) {
+    if let Ok(relative) = wanted.strip_prefix(campaign_root)
+        && !owners.contains(relative)
+        && super::scan_reaches(campaign_root, &wanted)
+    {
         wanted
     } else {
         beside
@@ -247,7 +254,13 @@ pub struct PreparedImage {
 
 impl PreparedImage {
     pub fn publish(self) -> Result<MadeImage, String> {
-        let (path, print) = self.file.publish().map_err(|fault| fault.message())?;
+        let (path, print) = self.file.publish().map_err(|fault| match fault.kind {
+            super::file_fault::Kind::Exists => format!(
+                "{} Add the image again so Splat can choose a free name.",
+                fault.headline()
+            ),
+            _ => fault.message(),
+        })?;
         Ok(MadeImage {
             name: self.name,
             path,
@@ -334,6 +347,8 @@ mod tests {
 
     #[test]
     fn an_image_goes_where_obsidian_puts_it_while_splat_can_show_it() {
+        let folder_for =
+            |campaign: &Path, note: &Path| super::folder_for(campaign, note, &Default::default());
         let temp = tempfile::tempdir().unwrap();
         let vault = temp.path();
         let campaign = vault.join("Campaign");
@@ -407,7 +422,10 @@ mod tests {
         let chart = folder.join("chart.png");
         assert!(!chart.exists());
         fs::write(&chart, b"new map").unwrap();
-        assert!(pending.publish().is_err());
+        assert_eq!(
+            pending.publish().unwrap_err(),
+            "chart.png already exists. Add the image again so Splat can choose a free name."
+        );
         assert_eq!(fs::read(&chart).unwrap(), b"new map");
         assert_eq!(next.publish().unwrap().name, "chart 1.png");
         let made = save(campaign, &folder, "map", "png", PNG).unwrap();

@@ -5,14 +5,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use splat_campaign::changes::Receipt;
 use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
-use splat_content::file_fault::FileFault;
+use splat_content::{content, file_fault::FileFault};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use splat_content_ui::canvas::{Document, Item, optional};
+use splat_content_ui::canvas::{Document, Item, check_changes, optional};
 use splat_content_ui::link_rename::LinkEdits;
 pub use splat_content_ui::{
     canvas::{Placement, board_changes},
@@ -325,6 +325,7 @@ impl TextCard {
             && (self.wrote.is_some() || board.card(id).is_none())
         {
             if let Some(first) = &self.wrote {
+                check_changes((board.owner, board.root()), first.act.files())?;
                 first.act.undo()?;
                 self.wrote = None;
                 board.refresh()?;
@@ -381,7 +382,31 @@ impl TextCard {
     }
 }
 
+/// Only creating a new note at a free path can use the last good index
+/// after a failed read of the campaign root.
+#[derive(Clone, Copy)]
+pub enum FileCard<'a> {
+    Path(&'a str),
+    CreatedAfterFailedRead(&'a world::MadeNote),
+}
+
+impl<'a> FileCard<'a> {
+    pub fn file(self) -> &'a str {
+        match self {
+            Self::Path(file) => file,
+            Self::CreatedAfterFailedRead(made) => &made.relative,
+        }
+    }
+}
+
+enum Save<'a> {
+    Board,
+    Place(FileCard<'a>),
+    Convert(Change),
+}
+
 pub struct Board {
+    owner: Uuid,
     name: String,
     path: PathBuf,
     bytes: Vec<u8>,
@@ -391,8 +416,8 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn open(root: &Path, name: &str) -> Result<Self, String> {
-        let mut board = Self::empty(root, name)?;
+    pub fn open(place: (Uuid, &Path), name: &str) -> Result<Self, String> {
+        let mut board = Self::empty(place, name)?;
         board.refresh()?;
         Ok(board)
     }
@@ -425,23 +450,24 @@ impl Board {
         }
     }
 
-    pub fn create(root: &Path, name: &str) -> Result<Self, String> {
-        let mut board = Self::empty(root, Self::valid_name(name)?)?;
+    pub fn create(place: (Uuid, &Path), name: &str) -> Result<Self, String> {
+        let mut board = Self::empty(place, Self::valid_name(name)?)?;
         board
             .save(
                 None,
                 Layout::default(),
                 ("Created", "create"),
                 &format!("canvas “{}”", board.name),
-                None,
+                Save::Board,
             )
             .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }
 
-    fn empty(root: &Path, name: &str) -> Result<Self, String> {
+    fn empty((owner, root): (Uuid, &Path), name: &str) -> Result<Self, String> {
         let path = path(root, name)?;
         Ok(Self {
+            owner,
             name: name.to_owned(),
             receipt: Receipt::watch(&path),
             path,
@@ -589,8 +615,25 @@ impl Board {
         }
     }
 
+    fn root(&self) -> &Path {
+        self.path.ancestors().nth(2).expect("Canvases/name.canvas")
+    }
+
+    /// Check before making the separate note and again when writing the board.
+    pub fn checked_path(&self, creating_after_failed_read: bool) -> Result<String, String> {
+        let file = relative(&self.name)?;
+        if creating_after_failed_read {
+            world::check_explicit_create((self.owner, self.root()), &file)?;
+        } else {
+            content::check_campaign_note(self.root(), self.owner, &file)?;
+        }
+        Ok(file)
+    }
+
     pub fn remove(&mut self) -> Result<(), String> {
-        let act = FileAct::write(vec![self.removal()])?;
+        let files = vec![self.removal()];
+        check_changes((self.owner, self.root()), &files)?;
+        let act = FileAct::write(files)?;
         self.record(act, ("Removed", "remove"), &format!("“{}”", self.name));
         Ok(())
     }
@@ -601,7 +644,7 @@ impl Board {
         layout: Layout,
         verb: (&str, &str),
         object: &str,
-        note: Option<Change>,
+        save: Save<'_>,
     ) -> Result<(), String> {
         let bytes = layout.document.text()?.into_bytes();
         let after = Some(bytes.clone());
@@ -610,7 +653,19 @@ impl Board {
             before,
             after,
         };
-        let act = FileAct::write(note.into_iter().chain([board]).collect())?;
+        let (file, changes) = match save {
+            Save::Convert(note) => {
+                let changes = vec![note, board];
+                check_changes((self.owner, self.root()), &changes)?;
+                (relative(&self.name)?, changes)
+            }
+            _ => {
+                let explicit = matches!(save, Save::Place(FileCard::CreatedAfterFailedRead(_)));
+                (self.checked_path(explicit)?, vec![board])
+            }
+        };
+        let act = FileAct::write(changes)?;
+        content::campaign_note_written(self.root(), self.owner, &file);
         self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
@@ -626,7 +681,7 @@ impl Board {
         let mut document = self.layout.document.clone();
         edit(&mut document);
         let before = Some(self.bytes.clone());
-        self.save(before, Layout::of(document)?, verb, object, None)
+        self.save(before, Layout::of(document)?, verb, object, Save::Board)
     }
 
     /// The note and its card share one checked write and one canvas Undo.
@@ -659,7 +714,7 @@ impl Board {
             layout,
             ("Created", "create"),
             crate::world::files::path_and_stem(file).1,
-            Some(note),
+            Save::Convert(note),
         )
     }
 
@@ -672,12 +727,12 @@ impl Board {
         width: i32,
         height: i32,
     ) -> Result<String, String> {
-        self.place(file, note_id, (x, y), (width, height), None)
+        self.place(FileCard::Path(file), note_id, (x, y), (width, height), None)
     }
 
     pub fn place(
         &mut self,
-        file: &str,
+        card: FileCard<'_>,
         note_id: Option<Uuid>,
         (x, y): (i32, i32),
         (width, height): (i32, i32),
@@ -687,6 +742,7 @@ impl Board {
         let mut node = json!({
             "type": "file", "id": id, "x": x, "y": y, "width": width, "height": height
         });
+        let file = card.file();
         check_note(file)?;
         link(&mut node, file, note_id);
         let edge = from
@@ -697,10 +753,16 @@ impl Board {
         } else {
             "card"
         };
-        self.change(("Added", "add"), object, |file| {
-            file.nodes.push(Item::new(node));
-            file.edges.extend(edge);
-        })?;
+        let mut document = self.layout.document.clone();
+        document.nodes.push(Item::new(node));
+        document.edges.extend(edge);
+        self.save(
+            Some(self.bytes.clone()),
+            Layout::of(document)?,
+            ("Added", "add"),
+            object,
+            Save::Place(card),
+        )?;
         if from.is_some()
             && let Some(wrote) = &mut self.wrote
         {
@@ -994,11 +1056,21 @@ fn link(node: &mut Value, file: &str, note_id: Option<Uuid>) {
 mod tests {
     use super::*;
     use splat_campaign::file_batch::outside;
+    use splat_content_ui::{lookup::ContentIndex, persistence::Campaign};
+    use world::files::Files;
+
+    fn take_folder(root: &Path) -> impl FnOnce() {
+        let file = root.join("Canvases/Game.md");
+        let words = splat_content_ui::library::note_text("Other", "campaign", Some("other"));
+        outside::create(&file, &words).unwrap();
+        move || {
+            splat_campaign::file_batch::remove_read(&file, words.as_bytes()).unwrap();
+        }
+    }
 
     #[test]
     fn canvas_writes_keep_the_source_of_untouched_items() {
-        use splat_content_ui::{lookup::ContentIndex, persistence::Campaign};
-        use world::files::{Files, Note, Rename};
+        use world::files::{Note, Rename};
         let plugin = r#"{ "depth" : 1.00, "name" : "\u0074ide" }"#;
         let a = r#"{ "id":"a", "type":"file", "file":"Bank.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
         let b = r#"{ "id":"b", "type":"file", "file":"NPCs\/Hob.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
@@ -1022,7 +1094,7 @@ mod tests {
             let campaign = Campaign::local(Uuid::from_u128(77), "Sample", dir.path());
             let hob = world::create_made(&campaign, "Hob", &world::WorldType::NPC, "").unwrap();
             assert_eq!(hob.relative, "NPCs/Hob.md");
-            let mut board = Board::create(dir.path(), "Map").unwrap();
+            let mut board = Board::create(campaign.place(), "Map").unwrap();
             outside::write(&board.path, &original).unwrap();
             board.refresh().unwrap();
             let rename = || {
@@ -1077,7 +1149,8 @@ mod tests {
     #[test]
     fn reconnect_keeps_the_other_data_and_undo_restores_exact_bytes() {
         let root = tempfile::tempdir().unwrap();
-        let mut board = Board::create(root.path(), "River").unwrap();
+        let place = (Uuid::nil(), root.path());
+        let mut board = Board::create(place, "River").unwrap();
         let before = r#"{
           "nodes":[
             { "id" : "map", "type":"text","text":"At high tide","x":0,"y":0,"width":80,"height":64},
@@ -1090,7 +1163,7 @@ mod tests {
         }"#;
         outside::write(&board.path, before).unwrap();
         board.refresh().unwrap();
-        let mut open = Board::open(root.path(), "River").unwrap();
+        let mut open = Board::open(place, "River").unwrap();
         board.reconnect("a", "Places/Bank.md", None).unwrap();
         open.follow_write().unwrap();
         assert_eq!(open.card("a").unwrap().file, "Places/Bank.md");
@@ -1118,7 +1191,7 @@ mod tests {
             "the imported text node and plug-in field keep their exact JSON"
         );
         let act = board.wrote.take().unwrap().act;
-        let other = Board::create(root.path(), "Vote").unwrap();
+        let other = Board::create(place, "Vote").unwrap();
         // A write the system refuses: the answer gives that cause and names the file, and the
         // next press works.
         use std::os::unix::fs::PermissionsExt;
@@ -1163,7 +1236,7 @@ mod tests {
     #[test]
     fn unchanged_canvas_label_keeps_move() {
         let root = tempfile::tempdir().unwrap();
-        let mut board = Board::create(root.path(), "Ferry").unwrap();
+        let mut board = Board::create((Uuid::nil(), root.path()), "Ferry").unwrap();
         let a = board.add("A.md", None, 0, 0, 240, 280).unwrap();
         let b = board.add("B.md", None, 300, 0, 240, 280).unwrap();
         board.connect(&a, &b, "").unwrap();
@@ -1204,7 +1277,7 @@ mod tests {
     #[test]
     fn a_stale_canvas_cannot_overwrite_an_outside_edit() {
         let root = tempfile::tempdir().unwrap();
-        let mut board = Board::create(root.path(), "Vote").unwrap();
+        let mut board = Board::create((Uuid::nil(), root.path()), "Vote").unwrap();
         let edit = r#"{"nodes":[],"edges":[],"notes":"Keep my work"}"#;
         outside::write(&board.path, edit).unwrap();
         let save = board.add("Nell.md", None, 0, 0, 200, 180);
@@ -1223,7 +1296,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&board.path).unwrap(), edit);
         for height in [100, 160] {
             card.words.push_str("New words. ");
+            if height == 160 {
+                let saved = board.bytes.clone();
+                let restore = take_folder(root.path());
+                let refused = card.save(&mut board, (276, height));
+                assert_eq!(
+                    fs::read(&board.path).unwrap(),
+                    saved,
+                    "the text now belongs to another campaign"
+                );
+                assert!(refused.is_err_and(|why| why.contains("Canvases/Vote.canvas")));
+                assert_eq!(card.words, "New words. New words. ");
+                restore();
+            }
             card.save(&mut board, (276, height)).unwrap();
+            assert_eq!(TextCard::open(&board, &card.id).unwrap().words, card.words);
             assert_eq!(board.card(&card.id).unwrap().height, height);
         }
         let mut recovered: TextCard =
@@ -1241,9 +1328,124 @@ mod tests {
     }
 
     #[test]
+    fn clearing_a_new_card_keeps_its_first_save_in_another_campaign() {
+        let root = tempfile::tempdir().unwrap();
+        let mut board = Board::create((Uuid::nil(), root.path()), "Tides").unwrap();
+        let original = board.bytes.clone();
+        let mut card = TextCard::new(&board, (0, 0), "At dawn".to_owned());
+        card.save(&mut board, (276, 100)).unwrap();
+        let saved = board.bytes.clone();
+        let restore = take_folder(root.path());
+        card.words.clear();
+        let refused = card.save(&mut board, (276, 100));
+        assert_eq!(
+            fs::read(&board.path).unwrap(),
+            saved,
+            "rollback would erase the other campaign’s card"
+        );
+        assert!(refused.is_err_and(|why| why.contains("Canvases/Tides.canvas")));
+        restore();
+        card.save(&mut board, (276, 100)).unwrap();
+        assert_eq!(fs::read(&board.path).unwrap(), original);
+    }
+
+    #[test]
+    fn removal_and_undo_wait_for_the_canvas_folder_to_come_back() {
+        use content::work::folders_walked;
+
+        let root = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(77), "Sample", root.path());
+        let mut files = Files::default();
+        files.follow(Some(&campaign), None, false);
+        let mut board = Board::create(campaign.place(), "Votes").unwrap();
+        let mut created = board.wrote.take().unwrap().act;
+        campaign.read_folder().unwrap();
+        let walks = folders_walked();
+        let restore = take_folder(root.path());
+        let refused = files.swap_canvas(&mut created);
+        assert!(
+            board.path.exists(),
+            "Undo create must keep another campaign’s board"
+        );
+        assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
+        let refused = board.remove();
+        assert!(
+            board.path.exists(),
+            "Remove must keep another campaign’s board"
+        );
+        assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
+        assert!(Board::create(campaign.place(), "Raft").is_err());
+        assert!(!root.path().join("Canvases/Raft.canvas").exists());
+        restore();
+        board.remove().unwrap();
+        let mut removed = board.wrote.take().unwrap().act;
+        let restore = take_folder(root.path());
+        let refused = files.swap_canvas(&mut removed);
+        assert!(
+            !board.path.exists(),
+            "Undo remove would put the board in another campaign"
+        );
+        assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
+        restore();
+        files.swap_canvas(&mut removed).unwrap();
+        assert_eq!(fs::read(&board.path).unwrap(), board.bytes);
+        files.swap_canvas(&mut removed).unwrap();
+        assert!(!board.path.exists(), "Redo removes the board");
+        assert_eq!(
+            folders_walked(),
+            walks,
+            "Remove, Undo and Redo must not walk the campaign again"
+        );
+    }
+
+    #[test]
+    fn undo_of_a_new_note_checks_its_board_before_removing_either() {
+        let root = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(77), "Sample", root.path());
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: campaign\nsplat_name: Sample\nsplat_namespace: sample\n",
+            campaign.id
+        );
+        let own = splat_content::content::formats::fixture("Campaign.md", &fields, "").unwrap();
+        outside::create(root.path().join("Campaign.md"), own).unwrap();
+        let made = world::create_made(&campaign, "Hob", &world::WorldType::NPC, "").unwrap();
+        let note = root.path().join(&made.relative);
+        let mut board = Board::create(campaign.place(), "Ferry").unwrap();
+        let before = board.bytes.clone();
+        board
+            .add(&made.relative, Some(made.id), 0, 0, 240, 280)
+            .unwrap();
+        let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        let mut files = Files::default();
+        files.follow(Some(&campaign), Some(&index), true);
+        let card = world::files::SavedCard::Canvas(board.placement_undo().unwrap());
+        files.record(&campaign, made, Some(card));
+        let id = files.acts.newest_first().next().unwrap().id;
+        let undo = |files: &mut Files| design::acts::undo(files, |files| &mut files.acts, id);
+        let restore = take_folder(root.path());
+        let refused = undo(&mut files);
+        assert!(
+            note.exists(),
+            "Undo must check the board before removing the note"
+        );
+        assert_eq!(fs::read(&board.path).unwrap(), board.bytes);
+        assert!(
+            refused
+                .as_deref()
+                .is_some_and(|why| why.contains("Canvases/Ferry.canvas")),
+            "{refused:?}"
+        );
+        restore();
+        assert_eq!(undo(&mut files), None);
+        assert!(!note.exists());
+        assert_eq!(fs::read(&board.path).unwrap(), before);
+    }
+
+    #[test]
     fn malformed_items_name_the_canvas_and_the_fault() {
         let root = tempfile::tempdir().unwrap();
-        let board = Board::create(root.path(), "Bridge").unwrap();
+        let place = (Uuid::nil(), root.path());
+        let board = Board::create(place, "Bridge").unwrap();
         for (field, text) in [
             ("nodes", r#"{"nodes":[{"id":"first"}],"nodes":[]}"#),
             ("edges", r#"{"edges":[{"id":"first"}],"edges":[]}"#),
@@ -1257,7 +1459,7 @@ mod tests {
             ),
         ] {
             outside::write(&board.path, text).unwrap();
-            let error = Board::open(root.path(), "Bridge").err().unwrap_or_default();
+            let error = Board::open(place, "Bridge").err().unwrap_or_default();
             assert!(
                 error.contains("Bridge.canvas")
                     && error.contains(field)
@@ -1274,7 +1476,7 @@ mod tests {
             ),
         ] {
             outside::write(&board.path, json!({"nodes":nodes}).to_string()).unwrap();
-            let problem = Board::open(root.path(), "Bridge").err().unwrap_or_default();
+            let problem = Board::open(place, "Bridge").err().unwrap_or_default();
             assert!(
                 problem.contains("Bridge.canvas") && problem.contains(fault),
                 "Bridge.canvas should report {fault}, got {problem}"
@@ -1293,7 +1495,7 @@ mod tests {
                 "edges":[{"id":"ab","fromNode":"a","toNode":"b","label":1}]
             });
             outside::write(&board.path, data.to_string()).unwrap();
-            let read = Board::open(root.path(), "Bridge");
+            let read = Board::open(place, "Bridge");
             assert!(
                 read.is_ok_and(|board| board
                     .card("a")

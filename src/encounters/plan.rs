@@ -5,7 +5,11 @@ use crate::design::resolved::Resolved as Found;
 use crate::encounter_run::{GroupMember, MemberFault};
 use crate::file_batch::Print;
 use splat::content::list_formats;
-use splat_session_records::encounters::{DraftFight, PlanNames};
+use splat_content::matching::{
+    NameList, Shown,
+    choices::{self, ChoiceList},
+};
+use splat_session_records::encounters::{DraftFight, FileChoices, Held, PlanNames};
 
 #[derive(Default)]
 pub(super) struct GroupList {
@@ -13,10 +17,11 @@ pub(super) struct GroupList {
     rows: Arc<Vec<Arc<RunGroup>>>,
     /// By the encounter that they belong to; `None` holds those for any encounter.
     by_owner: HashMap<Option<Uuid>, Vec<usize>>,
+    shared_names: NameList,
 }
 
 impl GroupList {
-    pub fn new(rows: Vec<Arc<RunGroup>>, catalogue: &Catalogue) -> Self {
+    pub fn new(rows: Vec<Arc<RunGroup>>, catalogue: &Catalogue) -> Arc<Self> {
         let mut list = Self::default();
         for (at, group) in rows.iter().enumerate() {
             let print = catalogue.text_of(group.id);
@@ -25,7 +30,9 @@ impl GroupList {
             list.by_owner.entry(group.encounter).or_default().push(at);
         }
         list.rows = Arc::new(rows);
-        list
+        let names = NameList::new(list.of(None).map(|group| group.name.as_str()));
+        list.shared_names = names;
+        Arc::new(list)
     }
 
     pub fn by_id(&self, id: Uuid) -> Option<&Arc<RunGroup>> {
@@ -44,9 +51,35 @@ impl GroupList {
         let places = self.by_owner.get(&encounter);
         places.into_iter().flatten().map(|&at| &self.rows[at])
     }
+}
 
-    pub fn shared_at(&self, row: usize) -> Option<&Arc<RunGroup>> {
-        self.rows.get(*self.by_owner.get(&None)?.get(row)?)
+/// Positions in the shared groups of the same read that supplied the names.
+#[derive(Default)]
+pub struct FoundGroups {
+    groups: Arc<GroupList>,
+    shown: Shown,
+}
+
+impl FoundGroups {
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    pub fn get(&self, row: usize) -> Option<&Arc<RunGroup>> {
+        let place = self.shown.at(row)?;
+        self.groups
+            .rows
+            .get(*self.groups.by_owner.get(&None)?.get(place)?)
+    }
+
+    pub fn position(&self, id: Uuid) -> Option<usize> {
+        let (at, _) = self.groups.by_id.get(&id)?;
+        let place = self.groups.by_owner.get(&None)?.binary_search(at).ok()?;
+        self.shown.row_of(place)
     }
 }
 
@@ -200,9 +233,76 @@ pub struct PlanKept {
     pub names: Arc<PlanNames>,
 }
 
+/// Both pickers share the same files, but only Add to encounter offers a new waiting draft.
+#[derive(Clone, PartialEq)]
+pub struct OwnerRevision {
+    files: Option<Revision>,
+    open: Option<(Uuid, String)>,
+    drafts: Revision,
+    unsaved: bool,
+}
+
+pub(super) type OwnerCache = std::cell::RefCell<Kept<OwnerRevision, Arc<OwnerIndex>>>;
+
+/// The open encounter and the drafts whose names no longer match their files
+/// follow the files. An unchanged draft keeps its saved place.
+#[derive(Default)]
+pub(super) struct OwnerIndex {
+    files: FileChoices,
+    drafts: ChoiceList<Uuid>,
+    labels: Vec<(Uuid, String)>,
+}
+
+pub struct OwnerChoices {
+    index: Arc<OwnerIndex>,
+    files: Held,
+    drafts: choices::Found,
+}
+
+impl OwnerChoices {
+    pub fn len(&self) -> usize {
+        self.files.len() + self.drafts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.drafts.is_empty()
+    }
+
+    pub fn get(&self, page: &Encounters, row: usize) -> Option<(Uuid, String)> {
+        if let Some(row) = row.checked_sub(self.files.len()) {
+            return self.index.labels.get(self.drafts.place(row)?).cloned();
+        }
+        let id = self.files.id(row)?;
+        Some((id, page.encounter_label(id)?))
+    }
+
+    pub fn position(&self, id: Uuid) -> Option<usize> {
+        self.files
+            .position(id)
+            .or_else(|| Some(self.files.len() + self.index.drafts.position(&self.drafts, &id)?))
+    }
+
+    pub fn starting(&self, words: &str) -> Option<usize> {
+        self.files
+            .starting(words)
+            .or_else(|| Some(self.files.len() + self.index.drafts.starting(&self.drafts, words)?))
+    }
+}
+
 use super::open::Destination;
 
 impl Encounters {
+    pub fn find_groups(&self, words: &str) -> FoundGroups {
+        let Some(snapshot) = &self.snapshot else {
+            return FoundGroups::default();
+        };
+        let groups = &snapshot.groups;
+        FoundGroups {
+            groups: Arc::clone(groups),
+            shown: groups.shared_names.holding(&words.trim().to_lowercase()),
+        }
+    }
+
     pub fn plan_fights_revision(&mut self) -> Revision {
         let unread = self.plan_group_blocked().map(str::to_owned);
         self.plan_read.set((self.plan_revision(), unread));
@@ -436,6 +536,8 @@ impl Encounters {
 
     /// A group can belong to the open encounter or a file that is still present.
     pub fn encounter_label(&self, id: Uuid) -> Option<String> {
+        #[cfg(any(test, feature = "test-support"))]
+        content::work::entry_work(content::work::EntryWork::SearchRow);
         Some(self.encounter_with_rules(id)?.0)
     }
 
@@ -475,58 +577,72 @@ impl Encounters {
         )
     }
 
-    pub fn drafts_revision(&self) -> Revision {
-        self.drafts.changed.revision()
+    pub fn owner_revision(&self, unsaved: bool) -> OwnerRevision {
+        OwnerRevision {
+            files: self.plan_revision(),
+            open: self.open.title(),
+            drafts: self.drafts.changed.revision(),
+            unsaved,
+        }
     }
 
-    /// The encounters that a group can belong to, the open one last. `unsaved`: also the drafts
-    /// that wait for their first save.
-    pub fn owner_choices(&self, words: &str, unsaved: bool) -> Vec<(Uuid, String)> {
+    fn owner_index(&self, unsaved: bool) -> OwnerIndex {
         let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
+            return OwnerIndex::default();
         };
-        let words = words.trim().to_lowercase();
-        let held = snapshot.templates.holding(&words);
-        let places = (0..held.len()).filter_map(|row| held.at(row));
-        let open = self.open.draft.as_ref();
-        let own = open.filter(|draft| shown_name(&draft.name).to_lowercase().contains(&words));
-        // A draft stays in the file's place until its title changes.
-        let filed = |id| {
-            let Some(draft) = self.waiting.get(&id).and_then(|open| open.draft.as_ref()) else {
-                return true;
+        let mut files = snapshot.templates.choices();
+        let mut labels = Vec::new();
+        for (&id, editor) in &self.waiting {
+            let Some(draft) = &editor.draft else {
+                files.hide(id);
+                continue;
             };
-            snapshot
-                .templates
-                .first_with_id(id)
-                .is_some_and(|file| file.name == shown_name(&draft.name))
-        };
-        let ids = places
-            .map(|place| snapshot.templates[place].id)
-            .filter(|&id| filed(id))
-            .filter(|id| open.is_none_or(|draft| draft.id != *id))
-            .chain(own.map(|draft| draft.id));
-        let drafts = self.drafts.encounters.holding(&words);
-        let mut drafts: Vec<_> = drafts
-            .filter(|&&id| !filed(id))
-            .filter_map(|&id| {
-                let open = self.waiting.get(&id)?;
-                let draft = open.draft.as_ref()?;
-                if draft.baseline.is_some() {
-                    return Some((id, self.encounter_label(id)?));
-                }
-                if !unsaved {
-                    return None;
-                }
-                let mut label = self.editor_label(open)?;
-                if label == shown_name(&draft.name) {
-                    label.push_str(" · Not saved yet");
-                }
-                Some((id, label))
-            })
-            .collect();
-        drafts.sort_by(|a, b| a.1.cmp(&b.1));
-        ids.filter_map(|id| Some((id, self.encounter_label(id)?)))
-            .chain(drafts)
-            .collect()
+            let file = snapshot.templates.first_with_id(id);
+            let name = shown_name(&draft.name);
+            if file.is_some_and(|file| file.name == name) {
+                continue;
+            }
+            files.hide(id);
+            let saved = draft.baseline.is_some();
+            let offered = if saved { file.is_some() } else { unsaved };
+            if !offered {
+                continue;
+            }
+            let mut label = self.editor_label(editor).expect("an encounter draft");
+            if !saved && label == name {
+                label.push_str(" · Not saved yet");
+            }
+            labels.push((id, label));
+        }
+        labels.sort_by(|a, b| a.1.cmp(&b.1));
+        if let Some(id) = self.open.id() {
+            files.hide(id);
+        }
+        if let Some(open) = self.open_place() {
+            labels.insert(0, open);
+        }
+        // Search the draft's name only. Its folder, number and saved state tell matches apart.
+        let drafts = ChoiceList::new(labels.iter().map(|&(id, _)| {
+            let name = self.encounter_name(id).expect("an encounter draft");
+            (id, shown_name(name).to_owned(), None)
+        }));
+        OwnerIndex {
+            files,
+            drafts,
+            labels,
+        }
+    }
+
+    pub fn owner_choices(&self, words: &str, unsaved: bool) -> OwnerChoices {
+        let words = words.trim().to_lowercase();
+        let mut cache = self.drafts.owners.borrow_mut();
+        let index = kept(&mut cache, self.owner_revision(unsaved), |key| {
+            Arc::new(self.owner_index(key.unsaved))
+        });
+        OwnerChoices {
+            files: index.files.holding(&words),
+            drafts: index.drafts.find(&words, &[]),
+            index: Arc::clone(index),
+        }
     }
 }

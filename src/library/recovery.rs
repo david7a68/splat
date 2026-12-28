@@ -17,7 +17,8 @@ pub(super) struct Stamp {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Source {
     pub(super) file: FileId,
-    unique_id: Option<Uuid>,
+    /// A bare UUID means one file across all sources. A local ID names only this file's source.
+    unique_id: Option<entry::MoveId>,
     baseline: String,
     manifest_gone: bool,
     pub(super) words: String,
@@ -27,12 +28,45 @@ pub struct Source {
     open: bool,
 }
 
+fn all_words(words: &str, refused: &BTreeMap<String, String>) -> String {
+    let refused = refused
+        .iter()
+        .map(|(label, words)| format!("\n\n{label}: {words}"));
+    words.to_owned() + &refused.collect::<String>()
+}
+
 impl Source {
+    fn observe(&mut self, loaded: &Loaded) -> bool {
+        let before = self.unique_id;
+        self.unique_id = before.and_then(|id| id.checked(loaded, self.file.0));
+        self.unique_id != before
+    }
+
     /// All words of the draft, for the DM to read.
     pub fn all_words(&self) -> String {
-        let refused = self.refused.iter();
-        let refused = refused.map(|(label, words)| format!("\n\n{label}: {words}"));
-        self.words.clone() + &refused.collect::<String>()
+        all_words(&self.words, &self.refused)
+    }
+
+    /// Follow a missing entry by ID first. The old path can belong to a
+    /// different campaign even when the draft moved to a valid new one.
+    fn compare(&self, owner: &Owner, note: Option<&Note>) -> entry::Disk {
+        if note.is_none() && self.unique_id.is_some() {
+            return Ok(Some(DiskChange::Looking(entry::Then::Ask)));
+        }
+        let file = owner.checked_file(&self.file.1)?;
+        Ok(match note {
+            Some(Note {
+                fault: Some(fault), ..
+            }) => Some(DiskChange::Unreadable(fault.clone())),
+            Some(note) if !note.manifest_gone && *note.text == *self.words => None,
+            Some(note)
+                if note.manifest_gone == self.manifest_gone && *note.text == *self.baseline =>
+            {
+                None
+            }
+            Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
+            _ => Some(DiskChange::in_place(file)),
+        })
     }
 
     /// The file says all that the draft says.
@@ -56,11 +90,8 @@ impl Slot {
 
     /// A free place. One that waits with the same words is this draft, after its editor lost it.
     fn find(&mut self, drafts: &mut Drafts, source: &Source) -> Claim {
-        let same = |number: &usize| {
-            let waiting: Option<Source> = drafts.pending_source(*number);
-            waiting.as_ref() == Some(source)
-        };
-        let number = drafts.sources().into_iter().find(same);
+        let number = pending_sources(drafts)
+            .find_map(|(slot, waiting)| (waiting == *source).then_some(slot));
         let number = number.unwrap_or_else(|| drafts.free_source());
         self.number = Some(number);
         let (claim, _) = drafts.claim::<Source>(&self.editor, Kind::source(number));
@@ -78,6 +109,13 @@ pub(super) struct Left {
 }
 
 impl Left {
+    /// A later deletion cannot turn a known copy into this draft's destination.
+    pub(super) fn observe(&mut self, loaded: &Loaded) {
+        if self.source.observe(loaded) {
+            self.written = false;
+        }
+    }
+
     /// The next load has the owner of the file, or only this copy has the words.
     pub fn stays(&self, (campaign, packages): &LoadKey) -> bool {
         let here = match self.source.file.0 {
@@ -109,17 +147,30 @@ pub struct WaitingSource {
     id: Option<Uuid>,
 }
 
+fn source_root(owner: OwnerKey, campaigns: &Campaigns) -> Option<&Path> {
+    match owner {
+        OwnerKey::Package(id) => Some(&campaigns.registered_module(id)?.path),
+        OwnerKey::Campaign(id) if Some(id) == campaigns.active_id() => {
+            Some(&campaigns.campaign(id)?.path)
+        }
+        _ => None,
+    }
+}
+
+fn pending_sources(drafts: &Drafts) -> impl Iterator<Item = (usize, Source)> + '_ {
+    drafts
+        .sources()
+        .into_iter()
+        .filter_map(|slot| Some((slot, drafts.pending_source(slot)?)))
+}
+
 impl WaitingSource {
     pub fn key(&self) -> String {
         format!("{:?}:{:?}:{:?}", self.campaign, self.file, self.id)
     }
 
     pub fn registered(&self, campaigns: &Campaigns) -> bool {
-        match self.file.0 {
-            OwnerKey::Package(id) => campaigns.registered_module(id).is_some(),
-            OwnerKey::Campaign(id) => campaigns.active_id() == Some(id),
-            OwnerKey::Builtin => false,
-        }
+        source_root(self.file.0, campaigns).is_some()
     }
 
     pub fn label(&self, campaigns: &Campaigns) -> String {
@@ -141,7 +192,7 @@ impl WaitingSource {
         let source: Source = drafts.pending_source(self.slot)?;
         let same = drafts.campaign() == self.campaign
             && source.file == self.file
-            && source.unique_id == self.id;
+            && source.unique_id.and_then(entry::MoveId::unique) == self.id;
         same.then_some(source)
     }
 
@@ -170,14 +221,11 @@ impl WaitingSource {
 
 impl Library {
     pub fn waiting_sources(drafts: &Drafts) -> impl Iterator<Item = WaitingSource> + '_ {
-        drafts.sources().into_iter().filter_map(|slot| {
-            let saved: Source = drafts.pending_source(slot)?;
-            Some(WaitingSource {
-                slot,
-                campaign: drafts.campaign(),
-                file: saved.file,
-                id: saved.unique_id,
-            })
+        pending_sources(drafts).map(|(slot, saved)| WaitingSource {
+            slot,
+            campaign: drafts.campaign(),
+            file: saved.file,
+            id: saved.unique_id.and_then(entry::MoveId::unique),
         })
     }
 
@@ -189,17 +237,10 @@ impl Library {
 
     /// The open draft, with the file that it started from.
     pub(super) fn unsaved_source(&self) -> Option<Source> {
-        let (at, note) = (self.open?, self.open_note().filter(|_| self.dirty())?);
-        let loaded = self.loaded.as_ref()?;
-        let id = note.entry.as_ref().map(|entry| entry.id);
-        // A file that moved is listed beside the place that the draft knows.
-        let one = matches!(
-            self.disk,
-            Some(DiskChange::Moved { .. } | DiskChange::Looking(_))
-        );
+        let note = self.open_note().filter(|_| self.dirty())?;
         Some(Source {
             file: note.file(),
-            unique_id: id.filter(|&id| one || loaded.only_entry(id) == Some(at)),
+            unique_id: self.move_id(),
             baseline: note.text.to_string(),
             manifest_gone: note.manifest_gone,
             words: self.draft.as_str().to_owned(),
@@ -250,10 +291,10 @@ impl Library {
         let Some(file) = self.note(at).map(Note::file) else {
             return;
         };
-        let Some(left) = self.left_drafts.remove(&file) else {
+        let Some(mut left) = self.left_drafts.remove(&file) else {
             return;
         };
-        let Some((at, disk)) = self.over_file(&left.source) else {
+        let Some((at, disk)) = self.over_file(&mut left.source) else {
             self.left_drafts.insert(file, left);
             return;
         };
@@ -313,17 +354,32 @@ impl Library {
         })
     }
 
-    /// The file and the words of each unsaved draft.
-    pub fn draft_words(&self) -> impl Iterator<Item = (PathBuf, &str)> {
+    /// The files and words of the open draft and drafts left with their entries.
+    pub fn draft_words(&self) -> impl Iterator<Item = (PathBuf, String)> {
         let open = self.open_file().filter(|_| self.dirty());
-        let open = open.map(|file| (file, self.draft.as_str()));
+        let open = open.map(|file| (file, all_words(self.draft_text(), &self.fields.refused)));
         let left = self.left_drafts.values().filter_map(|left| {
             let (owner, path) = &left.source.file;
             let owners = &self.loaded.as_ref()?.owners;
             let owner = owners.iter().find(|known| known.key() == *owner)?;
-            Some((owner.root()?.join(path), &*left.source.words))
+            Some((owner.root()?.join(path), left.source.all_words()))
         });
         open.into_iter().chain(left)
+    }
+
+    /// A file action must also check drafts before the Library has read their entries.
+    pub fn protected_words(
+        &self,
+        campaigns: &Campaigns,
+        drafts: Option<&Drafts>,
+    ) -> impl Iterator<Item = (PathBuf, String)> {
+        let current = drafts.filter(|drafts| drafts.campaign() == campaigns.active_id());
+        let waiting = current.into_iter().flat_map(pending_sources);
+        self.draft_words()
+            .chain(waiting.filter_map(move |(_, source)| {
+                let root = source_root(source.file.0, campaigns)?;
+                Some((root.join(&source.file.1), source.all_words()))
+            }))
     }
 
     /// Take back the unsaved words after a start, and write down those of now.
@@ -435,13 +491,15 @@ impl Library {
             }
             let note = self.file_at(saved.file.0, &saved.file.1);
             let note = note.and_then(|at| self.note(at));
-            if note.is_some_and(|note| saved.is_saved(note)) {
+            if note.is_some_and(|note| {
+                saved.is_saved(note) && note.owner.checked_file(&note.path).is_ok()
+            }) {
                 waiting.resolved(drafts);
                 continue;
             }
             let name = note.map_or_else(|| saved.file.1.clone(), |note| note.name().to_owned());
             waiting.unchanged(drafts);
-            let left = Left {
+            let mut left = Left {
                 name,
                 place: owner_words(&owner),
                 source: Source {
@@ -451,6 +509,9 @@ impl Library {
                 slot,
                 written: true,
             };
+            if let Some(loaded) = &self.loaded {
+                left.observe(loaded);
+            }
             self.left_drafts.insert(left.source.file.clone(), left);
         }
         // The entry can be open already, with the words of its file.
@@ -468,13 +529,13 @@ impl Library {
 
     /// Put a draft back over its file as the file is now. A file that changed meanwhile asks the
     /// DM. Nothing when the place of the file is not known.
-    pub(super) fn restore_source(&mut self, source: Source) -> Option<()> {
+    pub(super) fn restore_source(&mut self, mut source: Source) -> Option<()> {
         if self.has_draft(&source.file) || !self.leave_draft() {
             return None;
         }
         let owner = self.source_owner(&source)?;
-        let (at, disk) = self.over_file(&source)?;
-        if disk.is_none() && self.note(at).is_some_and(|note| source.is_saved(note)) {
+        let (at, disk) = self.over_file(&mut source)?;
+        if matches!(disk, Ok(None)) && self.note(at).is_some_and(|note| source.is_saved(note)) {
             return Some(());
         }
         if let Some(package) = owner.package_id() {
@@ -487,41 +548,29 @@ impl Library {
     }
 
     /// The open entry shows its draft in the editor.
-    fn take_words(&mut self, at: usize, disk: Option<DiskChange>, source: Source) {
+    fn take_words(&mut self, at: usize, disk: entry::Disk, source: Source) {
         self.open = Some(at);
         self.source = true;
-        self.disk = disk;
         self.parsed.take();
         self.start_draft(source.words);
+        self.draft_origin = entry::DraftOrigin::Restored(source.unique_id);
+        self.set_disk(disk);
         self.fields.refused = source.refused;
     }
 
     /// The entry of a draft, with the text that the draft started from, and what happened to its
     /// file since then.
-    fn over_file(&mut self, source: &Source) -> Option<(usize, Option<DiskChange>)> {
+    fn over_file(&mut self, source: &mut Source) -> Option<(usize, entry::Disk)> {
         let owner = self.source_owner(source)?;
         let loaded = self.loaded.as_mut()?;
+        // Check the real files before adding the draft's old path to the list.
+        source.observe(loaded);
         let (key, path) = &source.file;
         let at = loaded.file(*key, path);
-        let disk = match at.map(|at| loaded.notes[at].clone()) {
-            Some(Note {
-                fault: Some(fault), ..
-            }) => Some(DiskChange::Unreadable(fault)),
-            Some(note) if !note.manifest_gone && *note.text == *source.words => None,
-            Some(note)
-                if note.manifest_gone == source.manifest_gone && *note.text == *source.baseline =>
-            {
-                None
-            }
-            Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
-            None if source.unique_id.is_some() => {
-                self.stale = true;
-                Some(DiskChange::Looking(entry::Then::Ask))
-            }
-            _ => Some(DiskChange::in_place(&owner, path)),
-        };
+        let disk = source.compare(&owner, at.map(|at| &loaded.notes[at]));
+        self.stale |= matches!(disk, Ok(Some(DiskChange::Looking(_))));
         let at = match at {
-            Some(at) if disk.is_none() => at,
+            Some(at) if matches!(disk, Ok(None)) => at,
             at => {
                 let mut original = Note::read(owner, path, source.baseline.clone());
                 original.manifest_gone = source.manifest_gone;

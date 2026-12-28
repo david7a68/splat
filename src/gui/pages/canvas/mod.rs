@@ -21,7 +21,7 @@ use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
 use crate::world::{
     files::{Files, Note},
-    texts::DraftUse,
+    texts::{DraftPart, DraftUse},
 };
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -89,9 +89,13 @@ impl Selection {
         self.id == id || matches!(&self.mode, Selected::Cards(ids) if ids.contains(id))
     }
 
+    fn single(&self) -> bool {
+        !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
+    }
+
     /// The card is selected, and no other one is.
     fn only(&self, id: &str) -> bool {
-        self.id == id && !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
+        self.id == id && self.single()
     }
 
     fn members(&self) -> HashSet<String> {
@@ -106,7 +110,18 @@ impl Selection {
 
 enum Compact {
     Move,
+    /// A discarded draft belongs to a card, even when the canvas file changes.
+    Discard(String),
     Created(String, ResultOrder),
+}
+
+impl Compact {
+    fn object(&self, tab: &Tab) -> String {
+        match self {
+            Self::Discard(key) => key.clone(),
+            Self::Move | Self::Created(..) => tab.key(),
+        }
+    }
 }
 
 struct Tab {
@@ -260,14 +275,36 @@ struct AutoPan {
 struct Form {
     field: Field,
     words: String,
-    was: String,
+    was: SavedWords,
     focus: bool,
     name_error: Option<String>,
 }
 
+/// Only the outside words the form shows may be replaced on a second save.
+enum SavedWords {
+    Opened(String),
+    Changed(String),
+}
+
+impl SavedWords {
+    fn words(&self) -> &str {
+        match self {
+            Self::Opened(words) | Self::Changed(words) => words,
+        }
+    }
+
+    fn accepts(&mut self, now: &str, proposed: &str) -> bool {
+        if now == self.words() || now == proposed {
+            return true;
+        }
+        *self = Self::Changed(now.to_owned());
+        false
+    }
+}
+
 impl Form {
     fn unfinished(&self) -> bool {
-        self.words != self.was
+        self.words != self.was.words()
     }
 }
 
@@ -340,11 +377,11 @@ impl State {
         self.active.open.iter().flat_map(|(name, tab)| {
             let labels = tab.labels.iter().filter(|form| form.unfinished());
             labels.map(move |form| DraftUse {
-                label: Some(form.words.to_string()),
+                part: DraftPart::Label(form.words.to_string()),
                 // With the saved words: an emptied label is an edit too.
                 ..DraftUse::in_file(
                     format!("Canvases/{name}.canvas"),
-                    format!("{}\n{}", form.was, form.words),
+                    format!("{}\n{}", form.was.words(), form.words),
                 )
             })
         })
@@ -403,7 +440,7 @@ impl State {
         let form = Form {
             field,
             words: was.clone(),
-            was,
+            was: SavedWords::Opened(was),
             focus: true,
             name_error: None,
         };
@@ -587,6 +624,9 @@ impl State {
     }
 
     fn switch(&mut self, name: Option<String>) {
+        if self.active.current != name {
+            self.leave_discard();
+        }
         self.reset();
         self.history = None;
         self.read_error = None;
@@ -597,8 +637,8 @@ impl State {
         let mut fault = None;
         if let Some(tab) = self.active.open.get_mut(&name) {
             fault = tab.refresh(true);
-        } else if let Some((_, folder)) = &self.owner {
-            match Board::open(folder, &name) {
+        } else if let Some((id, folder)) = &self.owner {
+            match Board::open((*id, folder), &name) {
                 Ok(board) => {
                     self.active.open.insert(name.clone(), Tab::new(board));
                 }
@@ -634,15 +674,16 @@ impl State {
                 return;
             }
         }
+        // Switch while the old tab can still put its draft action in Recent actions.
+        let current = self.active.current.clone();
+        let current = current.filter(|name| self.names.contains(name));
+        match current.or_else(|| self.names.first().cloned()) {
+            Some(name) => self.load(name),
+            None => self.switch(None),
+        }
         let names = &self.names;
         for (_, tab) in self.active.open.extract_if(|name, _| !names.contains(name)) {
             self.active.acts.changed(tab.key());
-        }
-        let current = self.active.current.clone();
-        let current = current.filter(|name| names.contains(name));
-        match current.or_else(|| names.first().cloned()) {
-            Some(name) => self.load(name),
-            None => self.switch(None),
         }
     }
 
@@ -693,11 +734,31 @@ impl State {
     }
 
     fn compact(&mut self, display: Compact) {
-        let Some(key) = self.tab().map(Tab::key) else {
+        let Some(key) = self.tab().map(|tab| display.object(tab)) else {
             return;
         };
-        if let Some(id) = self.active.acts.of(key).map(|act| act.id) {
-            self.tab_mut().unwrap().compact = Some((id, display));
+        let Some(id) = self.active.acts.of(key).map(|act| act.id) else {
+            return;
+        };
+        // The toolbar already showed the old step. Keep it in Recent actions.
+        let old = self.tab_mut().unwrap().compact.replace((id, display));
+        if let Some((previous, _)) = old {
+            self.retire(previous);
+        }
+    }
+
+    // A draft can be recovered from any tab. Do not replay its message on another board
+    // or after the next change. Its own toolbar slot can still return after an Undo.
+    fn leave_discard(&mut self) {
+        if let Some((id, Compact::Discard(_))) = self.tab().and_then(|tab| tab.compact.as_ref()) {
+            self.retire(*id);
+        }
+    }
+
+    fn retire(&mut self, id: ResultOrder) {
+        let acts = &mut self.active.acts;
+        if acts.current_mut().any(|act| act.id == id && !act.dismissed) {
+            acts.dismiss(id);
         }
     }
 
@@ -708,6 +769,7 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
+        self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
         let (mut act, mut links) = (wrote.act, wrote.links);
@@ -888,10 +950,10 @@ impl State {
         }
         match (field, self.tab_mut()) {
             (Field::Name(note), _) => {
-                let Some((_, folder)) = &self.owner else {
+                let Some((id, folder)) = &self.owner else {
                     return Ok(None);
                 };
-                let board = Board::create(folder, &words)?;
+                let board = Board::create((*id, folder), &words)?;
                 self.put_tab(Tab::new(board));
                 self.viewport().focus_board();
                 self.wrote(None);
@@ -914,12 +976,9 @@ impl State {
                 }
                 let now = tab.board.group_name(&id)?.to_owned();
                 if let Mode::Form(form) = &mut self.mode
-                    && now != form.was
-                    && now != words.trim()
+                    && !form.was.accepts(&now, words.trim())
                 {
-                    let why = format!("The name changed to “{now}”. Save again to use your words.");
-                    form.was = now;
-                    return Err(why);
+                    return Ok(None);
                 }
                 let tab = self.tab_mut().unwrap();
                 tab.board.name_group(&id, words.trim())?;
@@ -940,10 +999,8 @@ impl State {
                     return Ok(None);
                 };
                 if let (Some(id), Some(now)) = (&edge, now) {
-                    if now != form.was && now != words {
-                        now.clone_into(&mut form.was);
-                        let why = "Save again to use your words.";
-                        return Err(format!("The label changed to “{now}”. {why}"));
+                    if !form.was.accepts(now, &words) {
+                        return Ok(None);
                     }
                     tab.board.label(id, &words)?;
                 } else {
@@ -1119,11 +1176,14 @@ fn cancel(root: &mut SplatRoot) {
     state.error = keep;
 }
 
-/// Undo and Redo show their canvas, so they wait for a name that the DM types.
+/// Finish an edit, including one already saved. An open name can still block Undo and Redo.
 pub(crate) fn guard() -> kit::acts::Guard {
     kit::acts::Guard {
         blocked: None,
         allow: |root| {
+            if root.pages.canvas.text_edited() {
+                root.pages.canvas.finish_text();
+            }
             super::world::protect(root);
             let Mode::Form(form) = &mut root.pages.canvas.mode else {
                 return true;
@@ -1418,7 +1478,13 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
             from: None,
         },
     };
-    match put(root, &entry.path, typed, placement, (&entry.name, height)) {
+    match put(
+        root,
+        canvas::FileCard::Path(&entry.path),
+        typed,
+        placement,
+        (&entry.name, height),
+    ) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
             choose_card(root, &id);
@@ -1444,19 +1510,20 @@ fn covered(board: &Board, at: (i32, i32), height: i32) -> impl Iterator<Item = &
 
 fn put(
     root: &mut SplatRoot,
-    file: &str,
+    card: canvas::FileCard<'_>,
     note: Option<Uuid>,
     placement: Placement,
     (name, height): (&str, i32),
 ) -> Result<(String, Option<canvas::Placement>), String> {
     let state = &mut root.pages.canvas;
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
+    let file = card.file();
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
         Placement::Add { site, from } => {
             let size = (viewport::CARD_WIDTH, height);
             let from = from.as_ref().map(viewport::Pull::start);
-            let result = tab.board.place(file, note, site.at, size, from);
+            let result = tab.board.place(card, note, site.at, size, from);
             if from.is_none()
                 && let Some(wrote) = &mut tab.board.wrote
             {

@@ -6,7 +6,7 @@ use crate::gui::pages::sessions::note::visible_editor;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{
-    ContentIndex, IndexRead,
+    ContentIndex, EntryRows, IndexRead,
     filters::{Op, Query},
 };
 use crate::world::{self, WorldType};
@@ -53,19 +53,20 @@ impl State {
 struct Matches {
     index: Arc<ContentIndex>,
     query: Revision,
-    rows: Vec<usize>,
+    rows: EntryRows,
+    unique_first: bool,
 }
 
 impl kit::RowIds for Matches {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
-        let at = *self.rows.get(row)?;
+        let at = self.rows.get(row)?;
         Some(self.index.items[at].entry.path.clone().into())
     }
 
     fn row_of(&self, path: &str) -> Option<usize> {
         let campaign = self.index.campaign.as_ref()?.id;
         let at = self.index.campaign_file(campaign, path)?;
-        self.rows.iter().position(|&row| row == at)
+        self.rows.row_of(at)
     }
 }
 
@@ -91,7 +92,10 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize, window: &Window) {
     let same = super::super::world::world(root).is_some_and(|(_, now)| {
         now.campaign == index.campaign && now.generation() == index.generation()
     });
-    let item = &index.items[matches.rows[row]];
+    let Some(at) = matches.rows.get(row) else {
+        return;
+    };
+    let item = &index.items[at];
     if !same {
         super::error(root, "The note changed. Choose it again.".into());
     } else if index.duplicate_copies(item).is_some() {
@@ -138,6 +142,7 @@ pub(super) fn render(
         Rc::new(Matches {
             index: index.clone(),
             query,
+            unique_first: index.unique_first(rows.positions(), name.trim()),
             rows,
         })
     });
@@ -154,9 +159,8 @@ pub(super) fn render(
             true
         },
     );
-    let clear = index.unique_first(&matches.rows, name.trim());
     if changed {
-        keys.suggest(root, clear.then_some(0), true);
+        keys.suggest(root, matches.unique_first.then_some(0), true);
     }
     let prompt = if adding {
         "Find or create a note"
@@ -198,7 +202,8 @@ pub(super) fn render(
     let hint = if matches!(root.app.lookup.index_read(), IndexRead::Reading) {
         Some("Reading notes…".to_owned())
     } else if !empty {
-        (!name.is_empty() && !clear).then(|| "Press Down to choose, then Enter.".to_owned())
+        (!name.is_empty() && !matches.unique_first)
+            .then(|| "Press Down to choose, then Enter.".to_owned())
     } else if let IndexRead::Failed(why) = root.app.lookup.index_read() {
         Some(format!("Splat could not read the newest files. {why}"))
     } else if !words.trim().is_empty() {
@@ -232,7 +237,10 @@ pub(super) fn render(
             let active = rows.active(root);
             let mut drawn = Vec::new();
             for row in range {
-                let item = &index.items[matches.rows[row]];
+                let Some(at) = matches.rows.get(row) else {
+                    continue;
+                };
+                let item = &index.items[at];
                 let found = found_row(root, item, &name, active == Some(row));
                 drawn.push(found.bind(&rows, row, cx.weak_entity()));
             }
@@ -393,6 +401,10 @@ fn create(
     if let Some(from) = placement.pull() {
         from.check(root)?;
     }
+    let failed = matches!(root.app.lookup.index_read(), IndexRead::Failed(_));
+    super::board(root)
+        .ok_or("Open a canvas first.")?
+        .checked_path(failed)?;
     let place = root.pages.canvas.search().place.as_ref();
     let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "");
     let made = crate::gui::links::note_created(root, campaign.id, made)?;
@@ -400,9 +412,14 @@ fn create(
         window.focus(&board, cx);
     }
     let typed = (!kind.is_none()).then_some(made.id);
+    let source = if failed {
+        crate::canvas::FileCard::CreatedAfterFailedRead(&made)
+    } else {
+        crate::canvas::FileCard::Path(&made.relative)
+    };
     let card = match super::put(
         root,
-        &made.relative,
+        source,
         typed,
         placement,
         (&made.name, super::viewport::CARD_HEIGHT),
@@ -411,7 +428,10 @@ fn create(
             root.pages.canvas.search().placed();
             super::choose_card(root, &id);
             root.pages.canvas.viewport().added(&id);
-            root.pages.canvas.set_editor(Some(super::note::State::New));
+            let created = failed.then(|| made.clone());
+            root.pages
+                .canvas
+                .set_editor(Some(super::note::State::New(created)));
             card.map(|placement| (id, placement))
         }
         Err(why) => {

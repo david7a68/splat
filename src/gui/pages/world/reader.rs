@@ -234,7 +234,7 @@ type Reading = (Option<Uuid>, Uuid, u64);
 #[derive(Default)]
 pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
-    picture: Option<gpui::Task<()>>,
+    picture: crate::gui::links::ImageImport<images::Target>,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
@@ -295,6 +295,18 @@ impl Jump {
 
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
+    }
+
+    pub(crate) fn shows_editor(
+        &self,
+        campaign: Uuid,
+        note: Uuid,
+        visit: u64,
+        editor: &kit::NoteHandle,
+    ) -> bool {
+        self.editors
+            .current()
+            .is_some_and(|(key, shown)| *key == (campaign, note, visit) && shown == editor)
     }
 
     #[cfg(test)]
@@ -638,7 +650,7 @@ pub(crate) fn render_reader(
     }
     let history = (!plain)
         .then(|| super::super::trackers::history::render(root, host, &item.entry, window, cx));
-    let related = inline.then(|| connections::related(root, host, item, index, cx));
+    let related = inline.then(|| connections::related(root, host, item, index, window, cx));
     let shared = Arc::clone(index);
     column = if plain {
         let text = plain_text(root, host, (shared, at), text, cx);
@@ -909,7 +921,11 @@ fn text_editor(
 ) -> (AnyElement, Stopped) {
     let (id, campaign_id, place) = (item.entry.id, campaign.id, host.place());
     let texts = root.app.world_notes.clone();
-    let view = match texts.view(campaign, item, place) {
+    let created = match &host.reader(root).focus_text {
+        Some(crate::world::TextFocus::Created(note)) => Some(note),
+        _ => None,
+    };
+    let view = match texts.view_with_creation(campaign, item, place, created) {
         Ok(view) => view,
         Err(error) => {
             let message = kit::Message::new(kit::Tone::Error, error);
@@ -918,8 +934,11 @@ fn text_editor(
     };
     let now = &view.snapshot;
     let can_log = host.reader(root).can_log(item, index);
-    let new_note = host.reader(root).focus_text.take_if(|new| *new == id);
-    let new_note = new_note.is_some();
+    let new_note = host
+        .reader(root)
+        .focus_text
+        .take_if(|new| new.id() == id)
+        .is_some();
     let jump = host.jump(root);
     let key = (campaign_id, id, jump.passage);
     let handle = jump.editors.open(key, now, window, cx);
@@ -1275,7 +1294,7 @@ fn reader_items(
         let (id, from) = (item.entry.id, host.adds());
         let ask = add_to::menu_label(root, from, id, add_to::LABEL);
         let choose = kit::MenuItem::new(ask)
-            .blocked(add_to::blocked(root, id))
+            .blocked(add_to::blocked(root, from, id))
             .on_click(super::act(cx, move |root, _, _, _, cx| {
                 add_to::ask(root, id, from, cx);
             }));
@@ -1321,7 +1340,7 @@ fn acts_of(
                 .blocked(
                     refused
                         .or_else(|| root.app.encounters.unplanned_blocked(fight))
-                        .or_else(|| add_to::count(root, from, id).err().map(str::to_owned)),
+                        .or_else(|| add_to::miscounted(root, from, id)),
                 )
         } else {
             let button = quiet("world-add-to-fight", "Add to fight")

@@ -33,7 +33,7 @@ const READ: Pixels = px(4000.);
 
 pub(super) enum State {
     Existing(Option<usize>),
-    New,
+    New(Option<crate::world::MadeNote>),
     Open(Editor),
 }
 
@@ -189,7 +189,11 @@ pub(super) fn render(
     if !crate::world::edit::editable_text(item, &index) {
         return kit::secondary_text("Open World to check this note.").into_any_element();
     }
-    let view = match texts.view(&campaign, item, Place::World) {
+    let created = match root.pages.canvas.editor() {
+        Some(State::New(made)) => made.as_ref(),
+        _ => None,
+    };
+    let view = match texts.view_with_creation(&campaign, item, Place::World, created) {
         Ok(view) => view,
         Err(why) => {
             return kit::Message::new(kit::Tone::Error, why)
@@ -279,7 +283,7 @@ fn editor(
     {
         return open.handle.clone();
     }
-    let new = matches!(editing, State::New);
+    let new = matches!(editing, State::New(_));
     let caret = match editing {
         State::Existing(at) => *at,
         _ => None,

@@ -385,7 +385,7 @@ fn lower_group(
             root.trackers_key(window, cx);
         }));
     let on_session = app.page == Page::Sessions;
-    let waiting = app.notes_gave_way && !on_session;
+    let waiting = app.notes_waiting() && !on_session;
     let open = app.sessions.notes_open && !on_session;
     let notes = NavItem::new("nav-notes", icons::NOTES, "Notes")
         .key("Ctrl+J")

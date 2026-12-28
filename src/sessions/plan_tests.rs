@@ -40,6 +40,7 @@ fn ended(fight: &PlanFight, run: u128) -> SavedRunInfo {
 fn read(body: &str, targets: &Arc<Targets>) -> Rows {
     let words = Words {
         session: None,
+        carried: Ok(Carried::default()),
         path: None,
         headings: &headings(body),
         linked: &[],
@@ -195,7 +196,7 @@ fn each_link_of_the_plan_is_read_one_way() {
     let two = "- [[wolf pack]]\n- [[Île]]\n## What happened\n- [[Ash Pack]]\n";
     let mut page = Page::new(&[two]);
     let rows = read(page.words(), &targets);
-    let asked = ["WOLF PACK", "île", "Ash Pack", "Ravens"].map(|name| rows.plans(name));
+    let asked = ["WOLF PACK", "île", "Ash Pack", "Ravens"].map(|name| rows.plans(name, None));
     assert_eq!(asked, [Some(true), Some(true), Some(false), None]);
     let files = Revised::new(()).revision();
     let groups = page.it.tonight_groups(files, || targets.clone());
@@ -469,6 +470,7 @@ impl Road {
         let chosen = checks::Planned {
             name: name.into(),
             check: self.check.clone(),
+            session: Some(self.page.notes[0].id),
         };
         let (page, files) = (&mut self.page.it, self.names.files());
         page.plan_check(&self.book, &self.journey, &chosen, files)
@@ -479,7 +481,8 @@ impl Road {
         self.page.it.disk_checks += 1;
         let (page, files) = (&mut self.page.it, self.names.files());
         let rows = page.journey_plan(&self.book, &self.journey, files);
-        rows.plans(name)
+        let mark = checks::RoadMark::new(&self.journey, &self.check).unwrap();
+        rows.plans(name, Some(&mark))
     }
 }
 
@@ -488,6 +491,15 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     // `Wolves` was played once: its first line is not to come.
     for (start, next) in [
         ("\n- [[Wolves]]\n", "- [[Bridge]]\n\n"),
+        (
+            "\n- [[Wolves]]\n",
+            "- [ ] Cross the ford\n  - [[Bridge]]\n    - at dusk\n\n",
+        ),
+        (
+            "\n  - [[Wolves]]\n",
+            "  - [ ] Cross the ford\n    - [[Bridge]]\n      - at dusk\n\n",
+        ),
+        ("\n", "  - [[Bridge]]\n    - at dusk\n\n"),
         ("\n- [[Wolves]]\n", "\n"),
         ("\n- [ ] Rest\n- [[Wolves]]\n", "- [[Wolves]]\n"),
     ] {
@@ -500,7 +512,13 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         let journey = &road.journey;
         let after = road.page.file(0);
         let line = after.lines().find(|line| line.contains("Shrine")).unwrap();
-        let mark = checks::marked(line.strip_prefix("- [[Shrine]]").unwrap()).1;
+        let indent = if next.starts_with("  ") { "  " } else { "" };
+        let expected = format!("{indent}- [[Shrine]]");
+        assert!(
+            line.starts_with(&expected),
+            "the new fight needs its own place beside the next item: {line:?}"
+        );
+        let mark = checks::marked(line.strip_prefix(&expected).unwrap()).1;
         assert_eq!(mark, checks::RoadMark::new(journey, &road.check));
         let added = [start, line, "\n", next].concat();
         assert_eq!(after, before.replacen(plan, &added, 1));
@@ -561,7 +579,44 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
 }
 
 #[test]
+fn a_check_plans_nothing_if_the_journey_changed_on_disk() {
+    let mut road = Road::new("");
+    let before = road.page.file(0);
+    let mut outside = Book::default();
+    outside.open(Some(road.page.dir.path()));
+    outside.edit_event(&road.journey, |event| event.checks.clear());
+    outside.save();
+    let why = road.plan("Shrine").expect_err("the check is gone");
+    assert!(why.contains("Timeline.md"), "{why}");
+    assert_eq!(road.page.file(0), before);
+}
+
+#[test]
 fn a_check_plans_into_its_session_and_the_open_one_stays() {
+    // A stale check offer also reads the session that receives the fight.
+    let mut road = Road::new("- [[Bridge]]\n");
+    let before = road.page.file(0);
+    assert_eq!(road.planned("Shrine"), Some(false));
+    let bad = before.replacen("---\n", "---\ncarried_fights: my notes\n", 1);
+    road.page.write(0, &bad);
+    let why = road
+        .plan("Shrine")
+        .expect_err("no reliable place for this fight");
+    let file = road.page.notes[0]
+        .path
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        why.contains(file) && why.contains("carried_fights"),
+        "{why}"
+    );
+    assert_eq!(road.page.file(0), bad);
+    assert_eq!(road.planned("Shrine"), None);
+    road.page.write(0, &before);
+    assert_eq!(road.planned("Shrine"), Some(false));
+
     let mut road = Road::new("");
     let (mine, open) = (road.page.notes[0].id, road.page.notes[1].id);
     road.page.it.add_scene("Pay the toll");
@@ -574,6 +629,25 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     let with_line = road.page.file(0);
     road.plan("shrine").unwrap();
     assert_eq!(road.page.file(0), with_line, "one line for one fight");
+    let later = road.check.clone();
+    road.check = road.book.event_mut(&road.journey).unwrap().checks[0].clone();
+    road.plan("Shrine").unwrap();
+    let both = road.page.file(0);
+    assert_eq!(both.matches("[[Shrine]]").count(), 2, "one fight per check");
+    for check in [&road.check, &later] {
+        let mark = checks::RoadMark::new(&road.journey, check).unwrap();
+        assert_eq!(both.matches(&mark.comment()).count(), 1);
+    }
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), with_line);
+    let first = road.page.it.acts.next(false).unwrap().id;
+    assert_eq!(
+        acts::undo(&mut road.page.it, |it| &mut it.acts, first),
+        None
+    );
+    assert_eq!(road.page.file(0), before);
+    road.check = later;
+    road.plan("Shrine").unwrap();
     assert_eq!(road.page.it.selected, Some(open));
     assert_eq!(road.page.words(), typed);
     let unsent = Some((open, "Unsent scene"));
@@ -589,6 +663,7 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
         let chosen = checks::Planned {
             name: "Shrine".into(),
             check: road.check.clone(),
+            session: Some(mine),
         };
         let files = road.names.files();
         page.it
@@ -626,6 +701,65 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     assert_eq!(fs::read_to_string(&moved).unwrap(), words);
     assert!(!road.page.notes[0].path.exists() && road.page.words().contains("Late again."));
     assert_eq!(road.page.it.selected, Some(mine));
+}
+
+#[test]
+fn a_rest_checks_its_file_before_ticking_a_draft_or_a_closed_plan() {
+    let mut page = Page::new(&["- [ ] Long rest\n", "- [ ] Long rest\n"]);
+    let (played, other) = (page.notes[0].id, page.notes[1].id);
+    let folder = page.dir.path().join("East");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("Tonight.md");
+    fs::rename(&page.notes[0].path, &path).unwrap();
+    page.it.play_shown(played, &Book::default()).unwrap();
+    page.it.select(Some(other));
+    assert_eq!(page.it.gv_selected(), Some(other));
+    assert_eq!(page.it.gv_played(), Some(played));
+    let before = fs::read(&path).unwrap();
+    let selected = page.file(1);
+
+    // The folder of the note can itself become unreadable between scans.
+    let mode = fs::metadata(&folder).unwrap().permissions();
+    let shut = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+    fs::set_permissions(&folder, shut).unwrap();
+    let refused = page.it.complete_rest(played, "Long rest");
+    fs::set_permissions(&folder, mode).unwrap();
+    let why = refused.unwrap_err();
+    assert_eq!(why.matches("East/Tonight.md").count(), 1, "{why}");
+
+    let owner = Campaign::local(Uuid::from_u128(2), "East", &folder);
+    let document = crate::content_workspace::CampaignDocument::new(&owner);
+    document.unwrap().save().unwrap();
+    let why = page.it.complete_rest(played, "Long rest").unwrap_err();
+    assert_eq!(why.matches("East/Tonight.md").count(), 1, "{why}");
+    assert!(why.contains("another campaign"), "{why}");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(page.file(1), selected);
+    page.it.read_folder();
+    assert_eq!(
+        page.it.gv_played(),
+        None,
+        "the other session cannot take the rest"
+    );
+
+    fs::remove_file(folder.join("Campaign.md")).unwrap();
+    page.it.read_folder();
+    page.it.select(Some(played));
+    let draft = "## Plan for tonight\n- [ ] Short rest\n";
+    page.it.gv_note_set(draft);
+    assert_eq!(page.it.complete_rest(played, "Long rest"), Ok(None));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    fs::write(&path, [0xff]).unwrap();
+    let why = page.it.complete_rest(played, "Short rest").unwrap_err();
+    assert!(why.contains("East/Tonight.md"), "{why}");
+    assert_eq!(page.words(), draft);
+    assert_eq!(fs::read(&path).unwrap(), [0xff]);
+    fs::write(&path, before).unwrap();
+    let tick = page.it.complete_rest(played, "Short rest").unwrap();
+    assert!(tick.is_some());
+    assert_eq!(page.words(), draft.replace("[ ]", "[x]"));
+    assert!(fs::read_to_string(path).unwrap().ends_with(page.words()));
+    assert_eq!(page.file(1), selected);
 }
 
 #[test]
@@ -680,6 +814,168 @@ fn editing_a_plan_visits_only_its_session() {
 }
 
 #[test]
+fn a_continuation_takes_its_line_but_a_start_elsewhere_takes_neither() {
+    let dawn = "- [[Bridge]] at dawn\n";
+    let dusk = "- [[Bridge]] at dusk\n  - [ ] Watch the road\n";
+    let lines = format!("{dawn}{dusk}");
+    // Round one can go to an earlier or a later session with the same plan.
+    for order in [[0, 1], [1, 0]] {
+        let mut page = Page::new(&[&lines, &lines, &lines]);
+        let [a, b] = order.map(|at| page.notes[at].id);
+        page.it.select(Some(a));
+        let fights = [fight("Bridge")];
+        let mut book = Book::default();
+        let mut plan = Plan {
+            targets: targets(&fights, &[]),
+            fights: &fights,
+            ..Plan::empty(Revised::new(()).revision())
+        };
+        let rows = |page: &mut Page, id, book: &Book, plan: &Plan<'_>| {
+            page.it.plan_rows(id, book, plan.files(), None).unwrap()
+        };
+        let mut run = ended(&fights[0], 23);
+        run.plan = Some(
+            rows(&mut page, a, &book, &plan).list[1]
+                .place
+                .clone()
+                .unwrap(),
+        );
+        let event = book.add(Kind::Encounter, Some(b));
+        book.edit_event(&event, |e| {
+            e.run = run.id;
+            e.record_play(Some(b), 1);
+        });
+        let saved = SavedRuns::new(vec![run.clone()]);
+        plan.saved_runs = &saved;
+        for id in [a, b] {
+            assert_eq!(rows(&mut page, id, &book, &plan).list.len(), 2);
+        }
+        let setup = SavedRunInfo {
+            standing: Standing::Unfinished,
+            round: 0,
+            plan: rows(&mut page, b, &book, &plan).list[1].place.clone(),
+            ..ended(&fights[0], 24)
+        };
+        book.edit_event(&event, |e| {
+            e.move_run_to(a);
+            e.record_play(Some(b), 2);
+        });
+        for id in [a, b] {
+            let pending = rows(&mut page, id, &book, &plan);
+            assert_eq!(pending.list.len(), 1, "a continued fight takes its line");
+            assert_eq!(
+                pending.list[0].link.as_ref().unwrap().words,
+                dawn.trim_end()
+            );
+        }
+        // A plan with the very same words but no play still has both lines.
+        let other = page.notes[2].id;
+        assert_eq!(rows(&mut page, other, &book, &plan).list.len(), 2);
+        // Play continued here, but our dusk line already has a different setup.
+        let both = SavedRuns::new(vec![run, setup]);
+        plan.saved_runs = &both;
+        plan.saved_runs_revision = Revised::new(()).revision();
+        let pending = rows(&mut page, b, &book, &plan);
+        assert_eq!(
+            pending.list.len(),
+            2,
+            "the local setup must stay on the plan"
+        );
+        assert_eq!(pending.list[1].paused(), Some(Uuid::from_u128(24)));
+        assert_eq!(rows(&mut page, a, &book, &plan).list.len(), 1);
+        assert_eq!(rows(&mut page, other, &book, &plan).list.len(), 2);
+        if b == page.notes[1].id {
+            page.write(2, &page.file(2).replace(&lines, ""));
+            page.it.refresh();
+            page.it.select(Some(other));
+            assert!(rows(&mut page, other, &book, &plan).list.is_empty());
+            let last = page.it.gv_last_time(&book, &plan).unwrap();
+            assert_eq!(last.id, b);
+            assert!(last.carry.unwrap().unwrap().contains("2 plan lines"));
+            page.it.gv_carry_over(b, &plan, &book);
+            let next = rows(&mut page, other, &book, &plan);
+            assert_eq!(next.list.len(), 2);
+            assert_eq!(next.list[0].paused(), None);
+            assert_eq!(next.list[1].paused(), Some(Uuid::from_u128(24)));
+            page.it.select(Some(a));
+        }
+        let words = page.words().replace("[ ] Watch", "[x] Watch");
+        page.it.gv_note_set(&words);
+        let pending = rows(&mut page, a, &book, &plan);
+        assert_eq!(pending.list.len(), 1, "a nested tick cannot undo a play");
+        // The last row left is still one of two choices. It cannot take the other's place.
+        let last = pending.list[0].place.as_ref().unwrap();
+        page.it.gv_note_set(&words.replace(dawn, ""));
+        let remaining = rows(&mut page, a, &Book::default(), &plan);
+        assert!(remaining.fight_line(Some(0), Some(last)).is_none());
+    }
+}
+
+#[test]
+fn starting_another_fight_completes_the_line_even_with_an_older_setup() {
+    for carried in [false, true] {
+        let dawn = "- [[Bridge]] at dawn\n";
+        let lines = format!("{dawn}- [[Bridge]] at dusk\n");
+        let mut page = Page::new(&[&lines, if carried { "" } else { &lines }, ""]);
+        let [first, here, next] = [0, 1, 2].map(|i| page.notes[i].id);
+        let owner = if carried { first } else { here };
+        let fights = [fight("Bridge")];
+        let mut book = Book::default();
+        let mut plan = Plan {
+            targets: targets(&fights, &[]),
+            fights: &fights,
+            ..Plan::empty(Revised::new(()).revision())
+        };
+        let rows = |page: &mut Page, session, book: &Book, plan: &Plan<'_>| {
+            page.it
+                .plan_rows(session, book, plan.files(), None)
+                .unwrap()
+        };
+        let setup = SavedRunInfo {
+            standing: Standing::Unfinished,
+            round: 0,
+            plan: rows(&mut page, owner, &book, &plan).list[1].place.clone(),
+            ..ended(&fights[0], 24)
+        };
+        let saved = SavedRuns::new(vec![setup.clone()]);
+        plan.saved_runs = &saved;
+        plan.saved_runs_revision = Revised::new(()).revision();
+        page.it.play_shown(here, &book).unwrap();
+        if carried {
+            let last = page.it.gv_last_time(&book, &plan).unwrap();
+            assert_eq!(last.id, first);
+            assert!(last.carry.unwrap().unwrap().contains("2 plan lines"));
+            page.it.gv_carry_over(first, &plan, &book);
+        }
+        let pending = rows(&mut page, here, &book, &plan);
+        assert_eq!(pending.list[1].paused(), setup.id);
+        // Start another fight on the same row and finish it. The first setup still exists.
+        let mut another = ended(&fights[0], 25);
+        another.plan = pending.list[1].place.clone();
+        let event = book.add(Kind::Encounter, Some(here));
+        book.edit_event(&event, |e| {
+            e.run = another.id;
+            e.record_play(Some(here), 1);
+        });
+        let both = SavedRuns::new(vec![setup, another]);
+        plan.saved_runs = &both;
+        plan.saved_runs_revision = Revised::new(()).revision();
+        let left = rows(&mut page, here, &book, &plan);
+        assert_eq!(left.list.len(), 1, "the older setup cannot revive dusk");
+        assert_eq!(left.list[0].link.as_ref().unwrap().words, dawn.trim_end());
+        page.it.select(Some(next));
+        let last = page.it.gv_last_time(&book, &plan).unwrap();
+        assert_eq!(last.id, here);
+        assert!(last.carry.unwrap().unwrap().contains("1 plan line"));
+        page.it.gv_carry_over(here, &plan, &book);
+        let copied = rows(&mut page, next, &book, &plan);
+        assert_eq!(copied.list.len(), 1);
+        assert_eq!(copied.list[0].link.as_ref().unwrap().words, dawn.trim_end());
+        assert_eq!(copied.list[0].paused(), None);
+    }
+}
+
+#[test]
 fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     let mut road = Road::new("");
     let (session, journey) = (Some(road.page.notes[0].id), road.journey.clone());
@@ -714,6 +1010,101 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         assert!(labels.eq(expected));
     };
     days(&mut road, ["Day 1 · Travel", "Day 2 · Travel"]);
+    // Start another fight from Encounters. A separate setup reserves only its own day.
+    let lines = road.page.it.open_plan(&road.book, &shown, None);
+    let waiting = |slot: usize| SavedRunInfo {
+        standing: Standing::Unfinished,
+        round: 0,
+        plan: lines.list[slot].place.clone(),
+        ..ended(&bridge, 50 + slot as u128)
+    };
+    for (setups, free) in [
+        (vec![waiting(0)], Some(1usize)),
+        (vec![waiting(1)], Some(0)),
+        (vec![waiting(0), waiting(1)], None),
+        (vec![], Some(0)),
+    ] {
+        let another = RoadFight {
+            source: fight.source,
+            targets: fight.targets.clone(),
+            runs: SavedRuns::new(setups).with_open(Some(SavedRunInfo {
+                standing: Standing::Unfinished,
+                round: 0,
+                ..ended(&bridge, 89)
+            })),
+        };
+        let placed = road
+            .page
+            .it
+            .road_at_begin(&mut road.book, session, &another);
+        assert_eq!(
+            placed.map(|result| result.unwrap().0),
+            free.map(|slot| marks[slot].clone()),
+            "an unplanned fight takes the first free day"
+        );
+        let view = Plan {
+            targets: another.targets.clone(),
+            fights: std::slice::from_ref(&bridge),
+            saved_runs: &another.runs,
+            ..Plan::empty(Revised::new(()).revision())
+        };
+        let rows = road.page.it.open_plan(&road.book, &view, None);
+        assert_eq!(rows.list.len(), 2);
+        for (slot, row) in rows.list.iter().enumerate() {
+            assert_eq!(row.holds(None), free == Some(slot));
+            assert!(row.holds(Some(lines.list[slot].place.as_ref().unwrap())));
+        }
+        // After closing the fight, deleting a setup cannot change which play
+        // the next session sees. If there was no free line, neither was played.
+        let chosen = road
+            .page
+            .it
+            .first_free_at_start(&mut road.book, session, &another)
+            .unwrap();
+        let mut closed = ended(&bridge, 89);
+        closed.plan = Some(chosen.clone());
+        let id = closed.id.unwrap();
+        assert_eq!(
+            closed.planned_line(),
+            free.and_then(|i| lines.list[i].place.as_ref())
+        );
+        let runs = SavedRuns::new(vec![closed]);
+        let mut event = timeline::Event::new("fight".into(), Kind::Encounter, session);
+        event.run = Some(id);
+        event.played_order = 1;
+        for carry in [false, true] {
+            let mut done = played_in(
+                std::iter::once((&event, 0, id)),
+                session,
+                &Carried::new(),
+                &runs,
+                carry,
+            );
+            for (i, row) in lines.list.iter().enumerate() {
+                let link = row.link.as_ref().unwrap();
+                assert_eq!(
+                    take_played(&mut done, Some(bridge.id), link, None),
+                    free != Some(i)
+                );
+            }
+        }
+        let pending = SavedRunInfo {
+            standing: Standing::Unfinished,
+            plan: Some(chosen),
+            ..ended(&bridge, 89)
+        };
+        let saved = SavedRuns::new(vec![pending.clone()]);
+        for runs in [&saved, &saved.with_open(Some(pending))] {
+            let mut owners = runs.unfinished_from_plan(session.unwrap());
+            assert_eq!(owners.next().and_then(|run| run.id), free.map(|_| id));
+            assert!(owners.next().is_none());
+        }
+        // Plan inserts before the first pending fight, including one with a setup.
+        assert_eq!(
+            rows.fight_line(None, None).unwrap().mark.as_ref(),
+            Some(&marks[0])
+        );
+    }
     assert!(
         road.book
             .edit_event(&journey, |e| e.title = "To sea".into())
@@ -757,10 +1148,89 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     // The note is read as its file is now: the second line, no mark, no note.
     let mark = page.road_mark(session, &fight, book, None);
     assert_eq!(mark.as_ref(), Some(&marks[1]));
+    let bad = road
+        .page
+        .file(0)
+        .replacen("---\n", "---\ncarried_fights: my notes\n", 1);
+    road.page.write(0, &bad);
+    assert!(
+        road.page
+            .it
+            .road_mark(session, &fight, book, None)
+            .is_none()
+    );
+    assert_eq!(road.page.file(0), bad);
     road.page.write(0, &plan("- [[Bridge]]\n- [[Bridge]]\n"));
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
     fs::remove_file(&road.page.notes[0].path).unwrap();
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
+
+    // A sync can bring a campaign into a subfolder between two scans of the sessions.
+    let mut road = Road::new("");
+    road.plan("Bridge").unwrap();
+    let other = road.page.dir.path().join("Other");
+    fs::create_dir(&other).unwrap();
+    let note = &road.page.notes[0];
+    let path = other.join(note.path.file_name().unwrap());
+    fs::rename(&note.path, &path).unwrap();
+    let before = fs::read(&path).unwrap();
+    let (page, book) = (&mut road.page.it, &mut road.book);
+    page.play_shown(note.id, book).unwrap();
+    page.select(Some(road.page.notes[1].id));
+    let session = page.current();
+    assert_eq!(session, Some(note.id));
+    assert_eq!(page.run_destination(), session);
+    let rows = page.plan_rows(note.id, book, shown.files(), None).unwrap();
+    let expected = checks::RoadMark::new(&road.journey, &road.check).unwrap();
+    assert_eq!(rows.plans("Bridge", Some(&expected)), Some(true));
+    let (mark, within) = page.road_at_begin(book, session, &fight).unwrap().unwrap();
+    assert_eq!(mark, expected);
+    book.record_change(Some(&setup), &running, session, Some(&within));
+
+    let campaign = Campaign::local(Uuid::from_u128(2), "Other", &other);
+    let document = crate::content_workspace::CampaignDocument::new(&campaign);
+    document.unwrap().save().unwrap();
+    let at_begin = page.road_at_begin(book, session, &fight);
+    page.disk_checks += 1;
+    let fault = page.plan_rows(note.id, book, shown.files(), None).err();
+    let why = page.confirm_road(book, session, running.id, &fight, &mark);
+    let at = book.of_run(running.id).next().unwrap().0;
+    assert_eq!(
+        (
+            at_begin.is_none(),
+            fault.is_some(),
+            why,
+            timeline::clock(book.events())[at]
+        ),
+        (true, true, Some(checks::ROAD_CHANGED), Some(2 * 1440)),
+    );
+    let name = path.strip_prefix(road.page.dir.path()).unwrap();
+    assert!(fault.unwrap().words.contains(&name.display().to_string()));
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    // A separate sessions folder can still give a fight its place on the road.
+    let external = tempfile::tempdir().unwrap();
+    let campaign = Campaign::local(Uuid::from_u128(1), "Marches", external.path());
+    crate::content_workspace::CampaignDocument::new(&campaign)
+        .unwrap()
+        .save()
+        .unwrap();
+    let folder =
+        crate::sessions::save_folder(&campaign, road.page.dir.path().to_str().unwrap()).unwrap();
+    page.folder = Some(crate::sessions::open_folder(&campaign).unwrap());
+    assert_eq!(page.folder.as_ref(), Some(&folder));
+    page.campaign = Some(campaign);
+    page.disk_checks += 1;
+    assert!(
+        page.plan_rows(note.id, book, shown.files(), None).is_err(),
+        "An external folder still contains Other/Campaign.md"
+    );
+    assert!(page.road_mark(session, &fight, book, None).is_none());
+    fs::remove_file(other.join("Campaign.md")).unwrap();
+    page.disk_checks += 1;
+    let rows = page.plan_rows(note.id, book, shown.files(), None).unwrap();
+    assert_eq!(rows.plans("Bridge", Some(&mark)), Some(true));
+    assert_eq!(page.road_mark(session, &fight, book, None), Some(mark));
 }
 
 #[test]

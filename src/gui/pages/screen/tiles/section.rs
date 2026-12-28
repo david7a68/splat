@@ -1100,7 +1100,8 @@ fn stopped(room: &mut Room, stop: Stop) -> View {
     let words = stop.words();
     let column = kit::v_flex().items_start();
     let action = match stop {
-        Stop::NoSession | Stop::NoNote => return View::empty(words, open_session(room)),
+        Stop::NoSession => return View::empty(words, open_session(room)),
+        Stop::NoNote => return View::empty(words, None),
         Stop::Unreadable(_) => return View::missing(words, None),
         Stop::WorldConflict(file, _) => {
             let from = room.key.clone();
@@ -1212,7 +1213,7 @@ fn logs(root: &SplatRoot) -> Option<(bool, Vec<(TabKey, Section)>)> {
 }
 
 /// The log is in front of its tile on this grid.
-pub(super) fn log_in_sight(root: &SplatRoot) -> bool {
+pub(crate) fn log_in_sight(root: &SplatRoot) -> bool {
     logs(root).is_some_and(|(hidden, logs)| !hidden && !logs.is_empty())
 }
 

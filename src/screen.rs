@@ -17,7 +17,9 @@ use std::ops::Range;
 #[cfg(test)]
 pub(crate) use store::ASKS_FOR_ITS_WAKE;
 pub(crate) use store::Follow;
-pub use store::{By, DmScreen, FILE, New, ShownGrid, TabKey, TileKey, Turned, Unreadable, View};
+pub use store::{
+    By, DmScreen, FILE, New, Selection, ShownGrid, TabKey, TileKey, Turned, Unreadable, View,
+};
 
 pub const MIN_GRID_WIDTH: f32 = 720.0;
 /// Between two tiles.

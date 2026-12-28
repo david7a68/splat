@@ -254,6 +254,139 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
 }
 
 #[test]
+fn a_world_filter_keeps_the_reader_when_a_note_leaves_the_list() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::gui::kit::key_list::take_visits;
+    use splat::content::creature_filter::{Facet, Filter};
+
+    let work = [200, 2_000].map(|size| {
+        let mut shell = world_over("world-filtered", Seed::Campaign, default_size());
+        let path = |at| format!("NPCs/Keeper {at}.md");
+        let id = |at| splat::character::stable_id(&path(at));
+        let broken = "NPCs/Broken.md";
+        outside::create(
+            shell.campaign().path.join(broken),
+            "---\nsplat_kind: [\n---\n",
+        )
+        .unwrap();
+        for at in 0..size {
+            shell.flat_note(
+                &path(at),
+                "splat_type: npc\nsplat_status: alive\ntags: [coast]",
+                "On watch.",
+            );
+        }
+        shell.open_note(id(0));
+        shell.settle();
+        let mut alive = Filter::default();
+        alive.toggle(Facet::WorldStatus, "Alive");
+        let measure = |shell: &mut Shell, act: &dyn Fn(&mut Shell)| {
+            let reads = || entry_work_done()[EntryWork::SearchRow as usize];
+            let before = reads();
+            take_visits();
+            act(shell);
+            shell.settle();
+            (reads() - before, take_visits())
+        };
+        let apply = measure(&mut shell, &|s| {
+            s.update_app(|app| app.world_page.set_filter(alive.clone()))
+        });
+        let snapshot = |s: &mut Shell| {
+            s.update_app(|app| {
+                assert!(app.world_page.at.search.is_empty());
+                assert_eq!(app.world_page.at.filter, alive);
+                let index = app.lookup.index().unwrap();
+                let groups = app.world_page.groups(&index);
+                assert_eq!(groups.len(), 1);
+                (index, groups)
+            })
+        };
+        let (before, old) = snapshot(&mut shell);
+        let keeper = before.position(id(0)).unwrap();
+        assert!(row_shown(&mut shell, "Keeper 0"));
+        let edit = measure(&mut shell, &|s| s.choose_menu("Change Status", "Dead"));
+        let (after, new) = snapshot(&mut shell);
+        let npcs = (0, "NPCs".to_owned());
+        assert_eq!(new[&npcs].len(), size - 1);
+        assert_eq!(new[&npcs].row_of(&after, keeper), None);
+        assert_eq!(old[&npcs].len(), size);
+        assert_eq!(old[&npcs].get(0), Some((keeper, 0)));
+        assert_eq!(old[&npcs].row_of(&before, keeper), Some(0));
+        shell.expect_world_note(id(0), "leaving the results keeps the note open");
+        shell.expect_unclipped("Show in list");
+        assert!(!row_shown(&mut shell, "Keeper 0"));
+        // Applying the filter can keep the first note at the top, just below its heading.
+        let row = shell.target_starting("Keeper 1 · ");
+        let top = shell.expect_unclipped(&row);
+        shell.turn_wheel(top.center(), 200.);
+        let heading = format!("NPCs {}", size - 1);
+        let button = || Query::from(&heading).role(gpui::Role::Button);
+        shell.expect_unclipped(button());
+        if size == 2_000 {
+            shell.capture("world-filtered__outside__1200x800");
+        }
+        let fold = measure(&mut shell, &|s| {
+            s.click(button());
+            assert!(!row_shown(s, "Keeper 1"));
+            let file = s.target_starting("NPCs/Broken.md · ");
+            s.expect_unclipped(&file);
+            s.press("right");
+        });
+        assert!(row_shown(&mut shell, "Keeper 1"));
+        shell.expect_world_note(id(0), "folding and reopening keep the reader");
+        shell.click(&row);
+        shell.expect_world_note(id(1), "the first remaining note opens");
+        let first = shell.expect_unclipped(&row);
+        let kept = measure(&mut shell, &|s| {
+            s.click("Change Tags");
+            s.press("ctrl-a");
+            s.insert_text("coast; bridge");
+            s.press("enter");
+        });
+        let (tagged, still) = snapshot(&mut shell);
+        assert_eq!(shell.expect_unclipped(&row).top(), first.top());
+        assert_eq!(still[&npcs].len(), size - 1);
+        assert_eq!(
+            still[&npcs].get(0),
+            Some((tagged.position(id(1)).unwrap(), 0))
+        );
+        assert!(read_note(shell.campaign().path.join(path(1))).contains("bridge"));
+        shell.click(&row);
+        let end = measure(&mut shell, &|s| {
+            s.press("end");
+        });
+        let file = probe::unique_name(|name| name.starts_with("NPCs/Broken.md · "));
+        if let Some(file) = &file {
+            shell.expect_unclipped(file);
+        }
+        if size == 2_000 {
+            shell.capture("world-filtered__end__1200x800");
+        }
+        let last = measure(&mut shell, &|s| s.press("up enter"));
+        let at_last = shell.selected_world_note() == Some(id(size - 1));
+        let home = measure(&mut shell, &|s| {
+            s.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+            s.press("home enter");
+        });
+        let at_first = shell.selected_world_note() == Some(id(1));
+        let costs = [apply, edit, fold, kept, end, last, home];
+        let keys = (file.is_some(), at_last, at_first);
+        eprintln!("World filter {size} apply, status, fold, tag, End, Up and Home {costs:?}, keys {keys:?}");
+        (costs, keys)
+    });
+    assert!(
+        work.iter()
+            .flat_map(|(costs, _)| costs)
+            .all(|&(rows, ids)| rows <= 128 && ids <= 1_024),
+        "rows and IDs for apply, status, fold, tag, End, Up and Home at 200 and 2,000 notes {work:?}"
+    );
+    assert!(
+        work.iter().all(|&(_, keys)| keys == (true, true, true)),
+        "End shows the file, Up opens the last result and Home opens the first {work:?}"
+    );
+}
+
+#[test]
 fn tab_leaves_a_long_list() {
     let mut shell = world("world-long-list", default_size());
     for at in 0..200 {
@@ -287,6 +420,176 @@ fn tab_leaves_a_long_list() {
             "{key} leaves the key list where it is"
         );
     }
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::gui::kit::key_list::take_visits;
+    use splat_content::matching::POSTINGS_READ;
+    let runs = [200, 2_000].map(|size| {
+        if size > 200 {
+            for at in 200..size {
+                let path = format!("Crates/Crate {at}.md");
+                shell.flat_note(&path, "splat_type: cargo", "Salt, stacked high.\n");
+            }
+            shell.reload_index(None);
+        }
+        // The place picker offers all the custom notes except this one.
+        // Reading the last choice must not cost the rows above it.
+        shell.read(|root| {
+            use kit::PickerSource as _;
+            let note = |n| splat::character::stable_id(&format!("Crates/Crate {n}.md"));
+            let source = super::reader::place_choices(note(1));
+            for words in ["c", "cr", "crate"] {
+                POSTINGS_READ.set(0);
+                let before = entry_work_done()[EntryWork::SearchRow as usize];
+                let found = source.find(root, words);
+                assert!(source.count(&found) >= size - 1);
+                assert_eq!(source.position(root, &found, &note(1)), None);
+                for id in [note(0), note(size - 1)] {
+                    let row = source.position(root, &found, &id).unwrap();
+                    let shown = source.rows(root, &found, row..row + 1);
+                    assert_eq!(shown.len(), 1);
+                    assert_eq!(shown[0].key, id);
+                }
+                if words == "crate" {
+                    assert_eq!(source.preselect(root, &found, words), None);
+                }
+                let read = entry_work_done()[EntryWork::SearchRow as usize] - before;
+                let places = POSTINGS_READ.get();
+                assert!(
+                    read <= 16 && places <= 32,
+                    "{read} rows and {places} positions for two place choices in {size} notes"
+                );
+            }
+        });
+        shell.show_note(splat::character::stable_id("Crates/Crate 1.md"));
+        shell.click("Search the world");
+        shell.press("ctrl-a");
+        let cost = ["c", "r"].map(|letter| {
+            POSTINGS_READ.set(0);
+            take_visits();
+            let before = entry_work_done();
+            let start = std::time::Instant::now();
+            shell.insert_text(letter);
+            shell.settle();
+            let elapsed = start.elapsed();
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                take_visits(),
+                POSTINGS_READ.get(),
+            );
+            let count = shell.update_app(|app| {
+                let index = app.lookup.index().unwrap();
+                app.world_page
+                    .groups(&index)
+                    .values()
+                    .map(|group| group.len())
+                    .sum::<usize>()
+            });
+            assert!(count >= size, "{size} Crates, got {count} after {letter}");
+            eprintln!("World {size} +{letter} {cost:?} in {elapsed:?}");
+            cost
+        });
+        assert!(row_shown(&mut shell, "Crate 0"));
+        shell.expect_world_note(
+            splat::character::stable_id("Crates/Crate 1.md"),
+            "search by itself leaves the reader alone",
+        );
+        shell.press("enter");
+        shell.settle();
+        shell.expect_world_note(
+            splat::character::stable_id("Crates/Crate 0.md"),
+            "the first matching name",
+        );
+        // The next saved field must reach the row, in a search and in the plain list.
+        let refresh = [("cr", "Open"), ("", "Sealed")].map(|(search, status)| {
+            shell.replace_in("Search the world", search);
+            let path = "Crates/Crate 0.md";
+            shell.show_note(splat::character::stable_id(path));
+            let row = || probe::unique_name(|s| s.starts_with("Crate 0 · ")).expect("Crate 0");
+            if !search.is_empty() {
+                let bounds = shell.expect_bounds(&row(), "the first result");
+                shell.turn_wheel(bounds.center(), -6.);
+            }
+            let top = shell.expect_bounds(&row(), "the row before a save").top();
+            let campaign = shell.campaign().id;
+            let generation = shell.index_generation().unwrap();
+            let fields = format!("splat_type: cargo\nsplat_status: {status}");
+            shell.flat_note(path, &fields, "Salt, stacked high.\n");
+            take_visits();
+            let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+            let before = rows();
+            shell.update_app(|app| {
+                app.lookup
+                    .files_written(crate::lookup::Changed::note(campaign, path));
+            });
+            shell.settle();
+            let cost = (rows() - before, take_visits());
+            shell.read_app(|app| {
+                assert_eq!(app.world_page.at.search, search);
+                let index = app.lookup.index().unwrap();
+                let at = index.at_path(path).unwrap();
+                assert_eq!(index.changed_since(generation), Some([at].as_slice()));
+            });
+            let name = row();
+            assert!(name.contains(status), "{name} should show {status}");
+            assert_eq!(shell.expect_bounds(&name, "the updated row").top(), top);
+            // A changed status can add a second line without moving the note in its group.
+            if search.is_empty() && size == 200 {
+                let compact = shell.expect_unclipped(&name);
+                let status = "Waiting for the rest of the caravan at the eastern gate";
+                shell.flat_note(
+                    path,
+                    &format!("splat_type: cargo\nsplat_status: {status}"),
+                    "Salt, stacked high.\n",
+                );
+                shell.update_app(|app| {
+                    app.lookup
+                        .files_written(crate::lookup::Changed::note(campaign, path))
+                });
+                shell.settle();
+                let name = row();
+                assert!(name.contains(status));
+                let taller = shell.expect_unclipped(&name);
+                assert_eq!(taller.top(), compact.top());
+                assert!(taller.size.height > compact.size.height);
+            }
+            eprintln!("World {size} {search:?} after a save: {cost:?}");
+            if size == 2_000 {
+                let view = if search.is_empty() { "list" } else { "results" };
+                shell.capture(&format!("world-save__{view}__1200x800"));
+            }
+            cost
+        });
+        (cost, refresh)
+    });
+    shell.flat_note("More/Crate 0.md", "splat_type: cargo", "Tea.\n");
+    shell.reload_index(None);
+    shell.show_note(splat::character::stable_id("Crates/Crate 1.md"));
+    shell.replace_in("Search the world", "Crate 0");
+    shell.settle();
+    assert_eq!(shell.whole_rows("world-note-"), 2, "both matching names");
+    shell.press("enter");
+    shell.settle();
+    shell.expect_world_note(
+        splat::character::stable_id("Crates/Crate 1.md"),
+        "two exact names leave the choice open",
+    );
+    let costs = runs.map(|(typed, _)| typed);
+    assert!(
+        costs.iter().flatten().all(|&(ranks, rows, ids, visits)| {
+            ranks <= 128 && (1..=128).contains(&rows) && ids <= 128 && visits <= 128
+        }),
+        "ranks, rows, IDs and visits at 200 and 2,000 notes: {costs:?}"
+    );
+    let saved = runs.map(|(_, saved)| saved);
+    assert!(
+        saved
+            .iter()
+            .flatten()
+            .all(|&(rows, ids)| rows <= 128 && ids <= 512),
+        "rows and IDs after a save at 200 and 2,000 notes: {runs:?}"
+    );
 }
 
 #[test]
@@ -295,6 +598,8 @@ fn world_follows_templates_outside_the_campaign() {
     let folder = crate::gui::pages::sessions::tests::external_sessions(&mut shell);
     let template = folder.path().join("Templates/NPC.md");
     outside::create(&template, [0xff]).unwrap();
+    let old = shell.campaign().path.join("Sessions/Templates/NPC.md");
+    outside::create(&old, "## An older local template\n").unwrap();
     shell.reload_index(None);
     shell.click_through(&["World", "New ▾", "NPC…"]);
     shell.type_text("Harper");
@@ -303,6 +608,9 @@ fn world_follows_templates_outside_the_campaign() {
     shell.click("Create NPC");
     assert!(!file.exists());
     // Sync repairs the file while the form keeps the keyboard.
+    // Any request for another campaign read will stay pending.
+    assert!(shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()));
+    shell.update_app(|app| app.encounters.hold_reads = true);
     let wait = std::time::Duration::from_secs(6);
     let before = shell.index_generation();
     shell.advance_clock(wait);
@@ -324,6 +632,11 @@ fn world_follows_templates_outside_the_campaign() {
     shell.settle();
     shell.expect_words("Template · NPC.md");
     assert!(!file.exists(), "a repair does not press Create");
+    assert!(
+        !shell.read_app(|app| app.encounters.busy()),
+        "the external repair needs no campaign read"
+    );
+    shell.capture("world-outside-template__repaired__1200x800");
 
     // Coming back from the editor still checks immediately.
     std::fs::write(&template, [0xff]).unwrap();
@@ -331,6 +644,11 @@ fn world_follows_templates_outside_the_campaign() {
     shell.expect_contains("NPC.md as text.");
     std::fs::write(&template, "## Their secret\n").unwrap();
     shell.focus_window_again();
+    assert!(
+        !shell.read_app(|app| app.encounters.busy()),
+        "an external template changed on focus"
+    );
+    shell.update_app(|app| app.encounters.hold_reads = false);
     let repaired = shell.index_generation();
     std::fs::write(&template, "## Their secret\n\nA new clue.\n").unwrap();
     shell.advance_clock(wait);
@@ -340,6 +658,21 @@ fn world_follows_templates_outside_the_campaign() {
         repaired,
         "the preview did not change"
     );
+    // The selected folder goes away after a good preview, with an older copy still at home.
+    let away = tempfile::tempdir().unwrap();
+    let parked = away.path().join("Parked");
+    std::fs::rename(folder.path(), &parked).unwrap();
+    shell.click("Create NPC");
+    assert!(!file.exists(), "do not use another folder at the press");
+    shell.advance_clock(wait);
+    shell.settle();
+    shell.expect_contains("cannot find the session folder");
+    assert_eq!(shell.read_app(|app| new_name(app).to_owned()), "Harper");
+    shell.capture("world-outside-template__missing-folder__1200x800");
+    std::fs::rename(&parked, folder.path()).unwrap();
+    shell.focus_window_again();
+    shell.expect_words("Template · NPC.md");
+    assert!(!file.exists(), "returning the folder does not press Create");
     shell.click("Create NPC");
     assert!(
         file.exists(),
@@ -347,6 +680,8 @@ fn world_follows_templates_outside_the_campaign() {
     );
     assert!(read_note(&file).contains("## Their secret"));
     assert!(read_note(&file).contains("A new clue."));
+    assert!(!read_note(&file).contains("An older local template"));
+    assert_eq!(read_note(old), "## An older local template\n");
 }
 
 #[test]
@@ -499,6 +834,13 @@ fn world_list_and_new_npc() {
     shell.expect_no_target("id:world-new-0", "the header has no duplicate New menu");
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("The guild");
+    shell.click("Type (optional)");
+    shell.press("tab");
+    shell.expect_focus("Choose note type");
+    shell.press("enter");
+    assert!(!shell.campaign().path.join("Notes/The guild.md").exists());
+    shell.expect_unclipped(Query::menu("Plain note"));
+    shell.press("escape");
     shell.type_in("Type (optional)", "quest");
     assert!(shell.read_app(|app| new_fields(app) == ("The guild", "quest")));
     shell.click("Create note");
@@ -578,6 +920,339 @@ fn world_list_and_new_npc() {
         assert_eq!(app.world_page.at.note, Some(story));
     });
     shell.click("Close Lookup");
+}
+
+#[test]
+fn world_opens_its_new_note_after_a_failed_read() {
+    first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::BeforeForm);
+}
+
+#[test]
+fn lookup_opens_its_new_note_after_a_failed_read() {
+    first_words_after_a_failed_read(super::reader::Host::Lookup, ManifestChange::BeforeForm);
+}
+
+#[test]
+fn world_opens_its_new_note_when_sync_replaces_the_open_folder() {
+    first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::WithFormOpen);
+}
+
+#[test]
+fn world_opens_its_new_note_before_the_next_read() {
+    first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::BeforeCheck);
+}
+
+#[test]
+fn lookup_opens_its_new_note_before_the_next_read() {
+    first_words_after_a_failed_read(super::reader::Host::Lookup, ManifestChange::BeforeCheck);
+}
+
+#[derive(PartialEq)]
+enum ManifestChange {
+    BeforeForm,
+    WithFormOpen,
+    BeforeCheck,
+}
+
+fn first_words_after_a_failed_read(host: super::reader::Host, sync: ManifestChange) {
+    use super::reader::Host;
+    let (page, folder, name) = match host {
+        Host::World => ("world", "Notes", "Wind beacon"),
+        Host::Lookup => ("lookup", "NPCs", "Zzyzx Qwerty"),
+    };
+    let when = match sync {
+        ManifestChange::BeforeForm => "failed-read",
+        ManifestChange::WithFormOpen => "failed-during-create",
+        ManifestChange::BeforeCheck => "before-check",
+    };
+    let label = format!("{page}-{when}");
+    let mut shell = world(&label, default_size());
+    let campaign = shell.campaign();
+    let file = campaign.path.join(format!("{folder}/{name}.md"));
+    let manifest = campaign.path.join("Campaign.md");
+    let own = read_note(&manifest);
+    let other = own.replace(&campaign.id.to_string(), &Uuid::from_u128(42).to_string());
+    let failed = |shell: &mut Shell| {
+        assert!(shell.read_app(|app| {
+            app.lookup
+                .error
+                .as_deref()
+                .is_some_and(|why| why.contains("different ID"))
+        }));
+    };
+    let replace = |shell: &mut Shell| {
+        std::fs::write(&manifest, &other).unwrap();
+        if sync == ManifestChange::BeforeCheck {
+            assert!(shell.read_app(|app| matches!(
+                app.lookup.index_read(),
+                crate::lookup::IndexRead::Current
+            )));
+        } else {
+            shell.update_app(|app| app.lookup.check_files());
+            shell.settle();
+            failed(shell);
+        }
+    };
+    if sync == ManifestChange::BeforeForm {
+        replace(&mut shell);
+    }
+    let create = match host {
+        Host::World => {
+            shell.press("ctrl-n");
+            shell.type_text(name);
+            "Create note".to_owned()
+        }
+        Host::Lookup => {
+            shell.press("ctrl-k");
+            shell.type_text(name);
+            shell.press("enter");
+            shell.expect_words(&format!("No entries or notes match “{name}”."));
+            format!("New NPC “{name}”")
+        }
+    };
+    if sync != ManifestChange::BeforeForm {
+        replace(&mut shell);
+    }
+    shell.click(&create);
+    shell.settle();
+    let id = note_id(&mut shell, name);
+    let writing = shell.update(|root, window, cx| host.jump(root).writing(window, cx));
+    assert_eq!(
+        writing,
+        Some((campaign.id, id)),
+        "the new note takes the caret"
+    );
+    shell.capture(&format!("{label}__01-new-note__1200x800"));
+    if sync == ManifestChange::BeforeCheck {
+        shell.update_app(|app| app.lookup.check_files());
+        shell.settle();
+    }
+    failed(&mut shell);
+    shell.expect_creation_draft(&label, &file, id, &own, &other);
+}
+
+impl Shell {
+    pub(crate) fn expect_creation_draft(
+        &mut self,
+        label: &str,
+        file: &Path,
+        id: Uuid,
+        own: &str,
+        other: &str,
+    ) {
+        let campaign = self.campaign();
+        let manifest = campaign.path.join("Campaign.md");
+        let initial = read_note(file);
+
+        // The next save still checks who owns the note.
+        let words = "Meet at the ford.";
+        self.insert_text(words);
+        self.update_and_notify(|root| root.app.world_notes.save_pending());
+        self.settle();
+        self.expect_contains("Campaign.md belongs to another campaign");
+        self.expect_unclipped("Retry save");
+        let kept = self.read_app(|app| app.world_notes.words(campaign.id, id).unwrap());
+        assert!(kept.contains(words), "{kept:?}");
+        expect_disk(file, &initial, "the new file stays as written");
+        expect_disk(&manifest, other, "the other campaign stays intact");
+        self.capture(&format!("{label}__02-held-draft__1200x800"));
+
+        std::fs::write(&manifest, own).unwrap();
+        self.click("Retry save");
+        let saved = read_note(file);
+        assert!(saved.contains(words), "a retry can save the draft");
+        self.press("f5");
+        self.settle();
+        assert!(self.read_app(|app| app.lookup.error.is_none()));
+        expect_disk(file, &saved, "the saved text survives a reload");
+        expect_disk(&manifest, own, "the restored campaign stays intact");
+    }
+}
+
+fn visit_world_list(shell: &mut Shell, list: &gpui::ListState, back: gpui::ListOffset) {
+    let view = list.viewport_bounds();
+    // Visit every row so the bar has both ends, then return to the middle.
+    for _ in 0..20 {
+        shell.turn_wheel(view.center(), -350.);
+        if list.is_scrolled_to_end() == Some(true) {
+            break;
+        }
+    }
+    assert_eq!(list.is_scrolled_to_end(), Some(true));
+    list.scroll_to(back);
+    shell.settle();
+}
+
+fn drag_world_list_to_top(shell: &mut Shell, list: &gpui::ListState) -> gpui::ListOffset {
+    use crate::gui::theme::SCROLL_BAR_WIDTH;
+    let view = list.viewport_bounds();
+    let x = view.right() - SCROLL_BAR_WIDTH / 2.;
+    let to = gpui::point(x, view.top() - px(1.));
+    shell.hold_and_move(gpui::point(x, view.center().y), to);
+    assert!(list.is_scrollbar_dragging());
+    shell.release(to);
+    shell.settle();
+    list.logical_scroll_top()
+}
+
+#[test]
+fn a_world_status_change_and_undo_keep_the_scroll_bar_of_a_filtered_list() {
+    use splat::content::creature_filter::{Facet, Filter};
+    for (case, group) in [("middle", 60..120), ("last-in-folder", 90..91)] {
+        let mut shell = world_over("world-status-scroll", Seed::Campaign, default_size());
+        let path = |i| {
+            let folder = if i < group.start {
+                "Coast"
+            } else if i < group.end {
+                "Middle"
+            } else {
+                "South"
+            };
+            format!("{folder}/Keeper {i:03}.md")
+        };
+        for i in 0..180 {
+            shell.flat_note(
+                &path(i),
+                "splat_type: npc\nsplat_status: alive",
+                "On watch.",
+            );
+        }
+        shell.open_note(splat::character::stable_id(&path(0)));
+        group_by(&mut shell, "Folders");
+        let mut alive = Filter::default();
+        alive.toggle(Facet::WorldStatus, "Alive");
+        shell.update_app(|app| app.world_page.set_filter(alive));
+        shell.settle();
+        let list = shell.read(|root| root.pages.world.list.scroll());
+        let middle = gpui::ListOffset {
+            item_ix: 82,
+            offset_in_item: px(5.),
+        };
+        visit_world_list(&mut shell, &list, middle);
+        let id = splat::character::stable_id(&path(90));
+        let file = shell.campaign().path.join(path(90));
+        let saved = read_note(&file);
+        let row = format!("id:world-note-{}", id.as_u128() as u64);
+        shell.expect_unclipped(&row);
+        shell.click(&row);
+        shell.expect_world_note(id, "selected in the middle");
+        let height = |row| list.bounds_for_item(row).unwrap().size.height;
+        // Keeper 090 comes after two headings. The second can go away too.
+        let removed = height(92) + if group.len() == 1 { height(91) } else { px(0.) };
+        let length = || list.max_offset_for_scrollbar().y;
+        let before = length();
+        for undo in [false, true] {
+            let (step, expected) = if undo {
+                list.scroll_to(middle);
+                shell.settle();
+                shell.press("ctrl-z");
+                shell.settle();
+                assert_eq!(read_note(&file), saved);
+                shell.expect_unclipped(&row);
+                ("undo", before)
+            } else {
+                shell.choose_menu("Change Status", "Dead");
+                shell.settle();
+                assert!(read_note(&file).contains("dead"));
+                shell.expect_unclipped("Show in list");
+                ("dead", before - removed)
+            };
+            shell.expect_world_note(id, step);
+            let at = list.logical_scroll_top();
+            let measured = length();
+            shell.capture(&format!("world-status-scroll__{case}-{step}__1200x800"));
+            let top = drag_world_list_to_top(&mut shell, &list);
+            assert_eq!(top.item_ix, 0, "{case} after {step}, drag to the top");
+            assert_eq!(top.offset_in_item, px(0.));
+            assert_eq!(at, middle, "{case} after {step}, same top note");
+            assert_eq!(measured, expected, "{case} after {step}, only changed rows");
+        }
+    }
+}
+
+#[test]
+fn a_world_fold_keeps_the_scroll_bar_of_a_long_list() {
+    use crate::gui::theme::Density;
+
+    let mut shell = Shell::with_size("world-fold-scroll", Seed::Campaign, default_size());
+    for i in 0..100 {
+        let town = format!("Town {i:02}");
+        let folder = match i {
+            0..50 => "Coast",
+            50..86 => "South",
+            _ => "Vale",
+        };
+        shell.world_entry(
+            &format!("{folder}/Keeper {i:02}.md"),
+            "npc",
+            &format!("  in: '[[{town}]]'\n"),
+        );
+        let folder = if i == 50 { "Middle" } else { folder };
+        shell.world_entry(&format!("{folder}/{town}.md"), "location", "");
+    }
+    shell.show_page(Page::World);
+    shell.reload_index(None);
+    let middle = "id:world-fold-3-Middle";
+    let halfway = gpui::ListOffset {
+        item_ix: 90,
+        offset_in_item: px(5.),
+    };
+    let visits = [
+        ("places", "Collapse Town 50", "Expand Town 50"),
+        ("folders", middle, middle),
+    ]
+    .map(|(case, close, open)| {
+        if close == middle {
+            group_by(&mut shell, "Folders");
+        }
+        shell.settle();
+        let list = shell.read(|root| root.pages.world.list.scroll());
+        visit_world_list(&mut shell, &list, halfway);
+        let at = shell.expect_unclipped(close).center();
+        let length = || list.max_offset_for_scrollbar().y;
+        let before = length();
+        let count = list.item_count();
+        shell.click_at(at);
+        assert_eq!(list.item_count(), count - 1);
+        assert_eq!(shell.expect_unclipped(open).center(), at);
+        let hidden = before - length();
+        shell.click_at(at);
+        assert_eq!(list.item_count(), count);
+        assert_eq!(shell.expect_unclipped(close).center(), at);
+        let change = length() - before;
+        shell.capture(&format!("world-fold-scroll__{case}__1200x800"));
+        (hidden, change, drag_world_list_to_top(&mut shell, &list))
+    });
+    for (hidden, change, top) in visits {
+        assert_eq!(top.item_ix, 0, "drag to the top after a fold {visits:?}");
+        assert_eq!(top.offset_in_item, px(0.));
+        assert_eq!(hidden, Density::Read.row());
+        assert_eq!(change, px(0.));
+    }
+
+    // Vale's 28 notes fill the old window, but not the taller one. End
+    // needs rows from the reopened folder to fill the rest of the screen.
+    shell
+        .read(|root| root.pages.world.list.scroll())
+        .scroll_to(halfway);
+    shell.settle();
+    let south = "id:world-fold-3-South";
+    shell.click(south);
+    shell.click(south);
+    shell.resize(1200., 1080.);
+    shell.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+    shell.press("home");
+    for (key, name) in [
+        ("pagedown", "Keeper 10"),
+        ("end", "Town 99"),
+        ("home", "Keeper 00"),
+    ] {
+        shell.press(key);
+        shell.wait(std::time::Duration::from_millis(150));
+        let id = note_id(&mut shell, name);
+        shell.expect_world_note(id, key);
+        shell.expect_unclipped(&format!("id:world-note-{}", id.as_u128() as u64));
+    }
 }
 
 #[test]
@@ -670,6 +1345,35 @@ fn world_location_folds_keep_the_list_in_place() {
     shell.wait(std::time::Duration::from_millis(150));
     assert_eq!(shell.selected_world_note(), Some(child));
     shell.capture("world-location-folds__keeper__1200x800");
+
+    // The first unplaced note gives the tree a heading. It must not move an open child.
+    let campaign = shell.campaign();
+    let add = |shell: &mut Shell, name: &str| {
+        let path = format!("Notes/{name}.md");
+        let generation = shell.index_generation().unwrap();
+        outside::create(
+            campaign.path.join(&path),
+            format!("A ship docks at {name}.\n"),
+        )
+        .unwrap();
+        shell.update_app(|app| {
+            app.lookup
+                .files_written(crate::lookup::Changed::note(campaign.id, &path))
+        });
+        shell.settle();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let at = index.at_path(&path).unwrap();
+            assert_eq!(index.added_since(generation), Some(at));
+            index.items[at].entry.id
+        })
+    };
+    let old = shell.expect_unclipped(&keeper).top();
+    let ten = add(&mut shell, "Pier 10");
+    assert_eq!(shell.expect_unclipped(&keeper).top(), old);
+    assert_eq!(shell.selected_world_note(), Some(child));
+    shell.expect_accessible_focus(&keeper);
+
     shell.press("left enter");
     assert_eq!(shell.selected_world_note(), Some(selected));
     shell.expect_no_target("Keyboard row", "Enter goes into the reader");
@@ -684,6 +1388,36 @@ fn world_location_folds_keep_the_list_in_place() {
         Some(selected),
         "a new search cancels the step"
     );
+
+    shell.replace_in("Search the world", "");
+    scroll(&mut shell, -420.);
+    let fold = "id:world-fold-2-No place";
+    shell.click(fold);
+    let two = add(&mut shell, "Pier 2");
+    scroll(&mut shell, -420.);
+    assert!(!row_shown(&mut shell, "Pier 10"));
+    assert!(!row_shown(&mut shell, "Pier 2"));
+    shell.expect_unclipped(Query::from("No place 2").role(gpui::Role::Button));
+    shell.click(fold);
+    scroll(&mut shell, -420.);
+    let row = |id: Uuid| format!("id:world-note-{}", id.as_u128() as u64);
+    let second = shell.expect_unclipped(&row(two));
+    let tenth = shell.expect_unclipped(&row(ten));
+    assert!(second.top() < tenth.top(), "Pier 2 precedes Pier 10");
+    shell.click_starting("Pier 2 ·");
+    shell.expect_world_note(two, "an inserted row opens its own note");
+    shell.expect_words("A ship docks at Pier 2.");
+    let one = add(&mut shell, "Pier 1");
+    shell.expect_world_note(two, "a new row above the selection keeps its note");
+    scroll(&mut shell, -420.);
+    let first = shell.expect_unclipped(&row(one));
+    let second = shell.expect_unclipped(&row(two));
+    assert!(first.top() < second.top());
+    shell.expect_words("A ship docks at Pier 2.");
+    shell.capture("world-location-folds__unplaced__1200x800");
+    scroll(&mut shell, 420.);
+    shell.expect_unclipped("Expand Town 02");
+    assert!(!row_shown(&mut shell, "Keeper 02"));
 }
 
 /// The groups of the list when it is too narrow for their row.
@@ -1025,6 +1759,15 @@ fn world_places_change_and_undo() {
     // Two notes have the name of a relationship. The link gives the choice.
     shell.show_note(id);
     shell.expect_contains("Several notes have this name");
+    let fault = "2 matches · Relationship";
+    shell.expect_contains(fault);
+    assert!(
+        shell
+            .drawn_words()
+            .iter()
+            .any(|(line, _)| line.contains(fault)),
+        "show the full match count and field in the World list"
+    );
     shell.capture("world-link-choice");
     shell.click("Twin");
     let choices = shell.read_app(|app| app.world_page.reader.link_choices().len());
@@ -1379,6 +2122,8 @@ fn world_facts_questions_tick_and_undo() {
         "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [ ] Who chooses the ring?\n- [ ] Draw the ring.\n- [x] A horn ring marks an ancestor.\n",
     );
     shell.reload_index(Some(horn));
+    shell.show_page(Page::Library);
+    shell.show_page(Page::World);
     shell.show_note(horn);
     shell.click("Text");
     shell.press("ctrl-end");
@@ -1400,6 +2145,7 @@ fn world_facts_questions_tick_and_undo() {
     shell.expect_bounds(question, "the question has its tick box");
     let path = shell.campaign().path.join("Lore/Horn Rings.md");
     let open = read_note(&path);
+    assert_eq!(shell.library_text("Lore/Horn Rings.md"), open);
     shell.click(Query::link("Can a horn ring be sold?"));
     shell.settle();
     let campaign = shell.campaign().id;
@@ -1425,6 +2171,11 @@ fn world_facts_questions_tick_and_undo() {
         ),
         "the box ticks that line of its note"
     );
+    assert_eq!(
+        shell.library_text("Lore/Horn Rings.md"),
+        read_note(&path),
+        "Library missed the tick"
+    );
     shell.reload_index(None);
     shell.expect_focus(Query::link("Who chooses the ring?"));
     let ticked = read_note(&path);
@@ -1444,6 +2195,11 @@ fn world_facts_questions_tick_and_undo() {
     shell.click("Recent actions");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
     expect_disk(&path, &open, "Undo tick");
+    assert_eq!(
+        shell.library_text("Lore/Horn Rings.md"),
+        open,
+        "Library missed Undo tick"
+    );
     // The same for the questions that the note shows above its text.
     shell.reload_index(None);
     shell.show_note(horn);
@@ -1457,6 +2213,8 @@ fn world_facts_questions_tick_and_undo() {
     shell.click_at_count(at, 2);
     let after = read_note(&path);
     assert_eq!(after, ticked, "a double click ticks one line of the note");
+    shell.show_page(Page::Library);
+    assert_eq!(shell.library_text("Lore/Horn Rings.md"), ticked);
 }
 
 #[test]
@@ -2134,6 +2892,120 @@ fn the_pane_with_the_keyboard_answers_its_keys() {
     );
 }
 
+#[test]
+fn world_link_status_layout() {
+    let views = harness::layouts("world-link-status", Seed::Campaign, |shell| {
+        let fields = "splat_type: location\nsplat_connected_locations: ['[[Bay]]', '[[Cove]]']\n\
+                      splat_relationships: ['Shelters [[Varra]]']";
+        let port = shell.flat_note("Port.md", fields, "The ships leave at dawn.");
+        shell.flat_note(
+            "Bay.md",
+            "splat_type: location\nsplat_status: abandoned",
+            "",
+        );
+        shell.flat_note("Cove.md", "splat_type: location", "");
+        shell.flat_note("Varra.md", "splat_type: npc\nsplat_status: missing", "");
+        let here = "splat_type: npc\nsplat_in: '[[Port]]'";
+        for n in 1..=24 {
+            let file = format!("NPCs/Sailor {n:02}.md");
+            let status = if n == 1 { "held in the tower" } else { "alive" };
+            shell.flat_note(
+                &file,
+                &format!("{here}\nsplat_status: {status}"),
+                "Keeps watch.",
+            );
+        }
+        shell.show_page(Page::World);
+        shell.open_note(port);
+        shell.settle();
+        shell.expect_words("(Abandoned),");
+        shell.expect_words("(Missing)");
+        for name in [
+            "Bay",
+            "Cove",
+            "Change Connected locations",
+            "Change Relationships",
+        ] {
+            shell.expect_unclipped(name);
+        }
+        shell.click("Change Connected locations");
+        shell.press("escape shift-tab");
+        shell.expect_focus("Cove");
+        shell.press("shift-tab");
+        shell.expect_focus("Bay");
+        shell.scroll_into_view(Query::link("Sailor 01"));
+        shell.expect_words("(Held in the tower)");
+        assert!(!shell.shows_text("(Alive)"));
+        shell.capture_layout("world-link-status");
+        let rows = shell
+            .visible_words()
+            .filter(|line| line == "Keeps watch.")
+            .count();
+        let beside = shell.read(|root| root.pages.world.separate_connections);
+        shell.show_page(Page::Sessions);
+        look_up(shell, "Port");
+        shell.settle();
+        shell.expect_words("(Abandoned),");
+        shell.expect_words("(Missing)");
+        shell.expect_unclipped(Query::link("Bay"));
+        shell.expect_unclipped(Query::link("Cove"));
+        shell.scroll_into_view(Query::link("Sailor 01"));
+        shell.expect_words("(Held in the tower)");
+        shell.capture_layout("lookup-link-status");
+        (rows, beside)
+    });
+    assert!(!views.narrow.1 && views.desktop.1);
+    assert!(
+        views.minimum.0 < views.narrow.0 && views.desktop.0 < views.tall.0,
+        "{views:?}"
+    );
+}
+
+/// The DM can check the destination before pressing Enter. Check the ink, as the
+/// accessible name has both parts even when the ends of the lines are cut.
+fn creation_path(shell: &mut Shell, capture: &str) {
+    let ready = |shell: &mut Shell| {
+        shell.expect_words("No existing note matches.");
+        assert!(!shell.shows_text("No choices match. Try fewer words."));
+    };
+    let name = "The Old Mill";
+    shell.type_text(name);
+    shell.settle();
+    shell.capture_layout(capture);
+    ready(shell);
+    shell.expect_unclipped("Find a location");
+    let command = format!("Create location “{name}”");
+    let target = shell.target_starting(&command);
+    let row = shell.expect_unclipped(&target);
+    let (_, path) = target.split_once(" · ").expect("the path follows the name");
+    assert!(path.ends_with("/The Old Mill.md"), "{path}");
+    let drawn = shell.drawn_words();
+    for line in [&*command, path] {
+        assert!(
+            drawn
+                .iter()
+                .any(|(words, at)| words == line && row.contains(&at.center())),
+            "show the whole destination before Enter creates the file: {line}"
+        );
+    }
+    let deep = "World/Regions/The Seven Isles/Western Trading Routes/Ports of the Mariner Guild/Outposts/East Bay";
+    shell.press("ctrl-a");
+    shell.insert_text(deep);
+    let path = format!("{deep}.md");
+    shell.settle();
+    shell.capture_layout(&format!("{capture}-deep"));
+    ready(shell);
+    let command = "Create location “East Bay”";
+    shell.expect_unclipped(&format!("{command} · {path}"));
+    let drawn = shell.drawn_words();
+    assert!(drawn.iter().any(|(words, _)| words == command), "{command}");
+    assert!(
+        drawn.iter().any(|(words, _)| *words == path),
+        "show even a deep destination before Enter: {path}"
+    );
+    shell.press("escape");
+}
+
 /// Who this is and what they want stand at the top, and a value changes in its place.
 #[test]
 fn world_facts_layout() {
@@ -2213,6 +3085,7 @@ fn world_facts_layout() {
             under >= px(0.) && under < px(24.),
             "the search lies under the place that it changes: {under:?}"
         );
+        creation_path(shell, "world-facts-create-location");
         shell.press("escape");
         shell.click("Change Status");
         shell.capture_layout("world-facts-status");
@@ -2418,6 +3291,8 @@ fn a_person_in_lookup_starts_with_words() {
         shell.capture_layout("lookup-person-fields");
         shell.expect_unclipped("Done");
         shell.expect_unclipped("Add field");
+        shell.click("Change Place");
+        creation_path(shell, "lookup-person-create-location");
         (below, lines)
     });
     let below = views.map(|view| view.0);
@@ -3034,6 +3909,84 @@ fn world_broken_note_repair() {
     shell.expect_words("Repair drafts");
     shell.expect_unclipped("Road.md · Unsaved repair");
     shell.capture_layout("world-only-repair");
+
+    // Keep this draft while the list has many files to repair and one readable note.
+    use crate::gui::kit::key_list::take_visits;
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+    let visits = || take_visits() + NAMES_TESTED.replace(0) + POSTINGS_READ.replace(0);
+    let mut previous = 0;
+    let costs = [(200, 960., 640.), (2_000, 1200., 800.)].map(|(count, width, height)| {
+        shell.resize(width, height);
+        let path = "Ferry crossing.md";
+        let note = shell.flat_note(path, "splat_type: location", "At the quay.\n");
+        for n in previous..count {
+            let file = campaign.path.join(format!("Harbour/Ferry {n:04}.md"));
+            outside::create(file, "---\nsplat_kind: [\n---\n").unwrap();
+        }
+        previous = count;
+        shell.open_note(note);
+        shell.replace_in("Search the world", "");
+        let heading = format!("Cannot be read {}", crate::design::count(count, "", ""));
+        let first = "Harbour/Ferry 0000.md · ";
+        let mut costs = Vec::new();
+        for (word, status) in [("", "Open"), ("f", "Shut"), ("e", "Locked")] {
+            if !word.is_empty() {
+                visits();
+                shell.insert_text(word);
+                shell.settle();
+                costs.push(visits());
+            }
+            shell.expect_target(&heading, "each unreadable file has a row");
+            let row = shell.target_starting(first);
+            let top = shell.expect_unclipped(&row).top();
+            costs.push(shell.sample_frames(1, visits).1);
+            let generation = shell.index_generation().unwrap();
+            let fields = format!("splat_type: location\nsplat_status: {status}");
+            shell.flat_note(path, &fields, "At the quay.\n");
+            visits();
+            shell.update_app(|app| {
+                app.lookup
+                    .files_written(crate::lookup::Changed::note(campaign.id, path));
+            });
+            shell.settle();
+            costs.push(visits());
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                assert_eq!(
+                    index.changed_since(generation),
+                    Some([index.at_path(path).unwrap()].as_slice())
+                );
+            });
+            assert!(shell.target_starting("Ferry crossing · ").contains(status));
+            assert_eq!(shell.expect_unclipped(&row).top(), top);
+        }
+        assert_eq!(shell.read_app(|app| app.world_page.at.search.clone()), "fe");
+        shell.capture(&format!("world-repair-search__{count}__{width}x{height}"));
+
+        // A partial name and a folder find the same file regardless of case or word order.
+        shell.replace_in("Search the world", "RY 0003 HAR");
+        shell.expect_target("Cannot be read 1", "only one file matches");
+        let here = "Harbour/Ferry 0003.md";
+        let row = shell.target_starting(&format!("{here} · "));
+        shell.expect_unclipped(&row);
+        shell.press("enter");
+        assert!(shell.read_app(|app| app.world_page.repair_open(here)));
+        shell.click("Close note");
+        shell.replace_in("Search the world", "Ferry 0003");
+        shell.expect_no_target("Create “Ferry 0003”…", "this name belongs to a repair");
+        shell.replace_in("Search the world", "Missing");
+        shell.expect_words("Repair drafts");
+        shell.click("Road.md · Unsaved repair");
+        assert!(shell.read_app(|app| app.world_page.repair_open("Road.md")));
+        shell.click("Close note");
+        shell.expect_unclipped("Road.md · Unsaved repair");
+        eprintln!("World repair visits at {count} files: {costs:?}");
+        costs
+    });
+    assert!(
+        costs.iter().flatten().all(|n| (1..=512).contains(n)),
+        "quiet frame, search and save visits at 200 and 2,000 repairs: {costs:?}"
+    );
 }
 
 /// What a picker answers to a typed name.
@@ -3056,12 +4009,12 @@ fn typed_names(
     file: &Path,
     names: &[(&str, Says)],
 ) {
-    const NO_MATCH: &str = "No choices match. Try fewer words.";
+    const CREATE: &str = "No existing note matches.";
     let before = read_note(file);
     for &(name, says) in names {
         shell.press("ctrl-a");
         shell.type_text(name);
-        let starts = ["“", "A link cannot", "No choices match"];
+        let starts = ["“", "A link cannot", "No choices match", CREATE];
         let line = |words: &String| {
             let ends = ["already exists", "has this name already"];
             starts.iter().any(|start| words.starts_with(start))
@@ -3073,7 +4026,7 @@ fn typed_names(
         let by_type = row("Create by type…").is_some();
         let (makes, why, types) = match says {
             Says::Shows(_) => (None, vec![], false),
-            Says::Makes(row) => (Some(row), vec![NO_MATCH], true),
+            Says::Makes(row) => (Some(row), vec![CREATE], true),
             Says::Blocks(why) => (None, vec![why], true),
             Says::Line(why) => (None, vec![why], false),
         };
@@ -3387,6 +4340,42 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     assert!(read_note(base.join("Locations/Emberfall.md")).contains("splat_in: '[[Harbor Gate]]'"));
     let gate = read_note(base.join("Locations/Harbor Gate.md"));
     assert!(!gate.contains("splat_in"), "{gate}");
+
+    // Keep exact names, prefixes, whole words and other matches in that
+    // order within each part. An alias in the other part can veto Enter.
+    let places = [
+        shell.world_entry("Locations/Këll.md", "location", ""),
+        shell.flat_note(
+            "Locations/Rafter.md",
+            "splat_type: location\naliases: [Këll Ford]",
+            "",
+        ),
+        shell.world_entry("Locations/The Këll Watch.md", "location", ""),
+        shell.world_entry("Locations/Darkëll.md", "location", ""),
+        shell.flat_note(
+            "Regions/Basin.md",
+            "splat_type: region\naliases: [Këll]",
+            "",
+        ),
+    ];
+    shell.reload_index(Some(ember));
+    shell.read(|root| {
+        use kit::PickerSource as _;
+        for (omit, count, active) in [(ember, 5, None), (places[4], 4, Some(0))] {
+            let source = super::reader::place_choices(omit);
+            let found = source.find(root, "këll");
+            assert_eq!(source.count(&found), count);
+            assert_eq!(source.second_part(&found), Some((4, "Your own types")));
+            let rows = source.rows(root, &found, 0..count);
+            assert!(
+                rows.iter()
+                    .map(|row| row.key)
+                    .eq(places[..count].iter().copied())
+            );
+            assert!(rows[1].words.starts_with("Këll Ford → Rafter"));
+            assert_eq!(source.preselect(root, &found, "këll"), active);
+        }
+    });
 }
 
 #[test]
@@ -3648,18 +4637,37 @@ fn world_note_renamed_takes_the_file_name() {
     shell.type_text("Mine.");
     assert!(shell.library_dirty());
     shell.click("World");
-    shell.open_note(rook);
-    shell.click_through(&["id:world-file-more", "Rename…"]);
-    shell.replace_in("New name", "Rook Ash");
-    shell.press("enter");
-    shell.expect_words("Items/Lantern.md has unsaved words. Save or discard them first.");
-    assert_eq!(read_note(lantern), saved);
-    assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
-    assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    let refused = |shell: &mut Shell| {
+        shell.open_note(rook);
+        shell.click_through(&["id:world-file-more", "Rename…"]);
+        shell.replace_in("New name", "Rook Ash");
+        shell.press("enter");
+        shell.expect_words("Items/Lantern.md has unsaved words. Save or discard them first.");
+        assert_eq!(read_note(&lantern), saved);
+        assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
+        assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    };
+    refused(&mut shell);
     let draft = |app: &crate::Splat| {
         let mut words = app.library.draft_words();
         words.any(|(_, words)| words.contains("Mine."))
     };
+    assert!(shell.library_dirty() && shell.read_app(draft));
+    shell.press("escape");
+    let mut shell = shell.reopen("world-note-renamed");
+    shell.show_page(Page::World);
+    assert!(shell.read_app(|app| app.library.loaded.is_none()));
+    refused(&mut shell);
+    shell.capture("world-note-renamed__01-waiting-library-draft__1200x800");
+    shell.press("escape");
+    // An unrelated note can still move while the draft waits.
+    shell.open_note(quay);
+    shell.press("f2");
+    shell.replace_in("New name", "Wharf");
+    shell.press("enter");
+    assert!(root_path.join("Wharf.md").exists());
+    shell.click("Library");
+    shell.wait_until("the Library is read", |root| root.app.library.settled());
     assert!(shell.library_dirty() && shell.read_app(draft));
 }
 
@@ -4050,7 +5058,7 @@ fn plain_note_properties(shell: &mut Shell) {
     let path = shell.campaign().path.join("Harbor Log.md");
     let before = std::fs::read(&path).unwrap();
     let undo_type = "Undo change to Type";
-    let mut board = crate::canvas::Board::create(&shell.campaign().path, "Harbor").unwrap();
+    let mut board = crate::canvas::Board::create(shell.campaign().place(), "Harbor").unwrap();
     board.add("Harbor Log.md", None, 20, 40, 240, 280).unwrap();
     shell.choose_menu("Give this note a type", "NPC");
     shell.reload_index(None);
@@ -4364,6 +5372,34 @@ fn the_world_draft_link_opens_its_reader() {
             |app| app.lookup.reader.unsaved(watch) && app.world_page.reader.unsaved(ferry)
         )
     );
+}
+
+#[test]
+fn an_image_drop_follows_the_open_lookup_panel_across_pages() {
+    let mut shell = world_over("lookup-image-panel", Seed::Campaign, default_size());
+    let body = "By the ford.\n";
+    let file = "Locations/Quay.md";
+    let quay = shell.flat_note(file, "splat_type: location", body);
+    shell.reload_index(Some(quay));
+    let campaign = shell.campaign();
+    shell.click("Timeline");
+    look_up(&mut shell, "Quay");
+    let panel = shell.read(|root| root.pages.lookup.jump.editor(campaign.id, quay));
+    let path = campaign.path.join(file);
+    let before = read_note(&path);
+    shell.drop_in_panel_before_world(&panel, &path);
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Quay"));
+    shell.capture("lookup-image-panel__1200x800");
+    shell.click("Undo add “Ford.png”");
+    assert!(
+        !path.with_file_name("Ford.png").exists(),
+        "Undo kept the copy. {:?}",
+        shell.visible_words().collect::<Vec<_>>()
+    );
+    assert_eq!(shell.inspect(|cx| panel.read(cx).words.to_string()), body);
+    shell.update(|_, window, cx| panel.focus(window, cx));
+    shell.press("ctrl-s");
+    expect_disk(&path, &before, "Undo keeps the Lookup note");
 }
 
 #[test]
@@ -4996,6 +6032,15 @@ fn world_part_of_safety() {
     assert!(saved.contains(&list), "{saved}");
     // The rows of an open menu keep their links when the file changes the order.
     shell.reload_index(Some(rook));
+    let first = shell.expect_unclipped(Query::link("Old Guard"));
+    let comma = shell
+        .drawn_words()
+        .into_iter()
+        .any(|(words, at)| words == "," && first.contains(&at.center()));
+    assert!(
+        comma,
+        "a comma separates the two group links inside the first target"
+    );
     shell.click("Change Member of");
     shell.press("down");
     let turned = saved.replace(&list, &format!("{company}{guard}"));
@@ -5463,7 +6508,7 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             "## Quay\n\nA vesperbell rings.\n\n{}## Quay\n\nA vesperbell rings.\n\n{}",
             "Beside the wall.\n\n".repeat(70),
             "After the crossing.\n\n".repeat(60)
-        ) + "A lanternfish.\n\n"
+        ) + "A lanternfish. A bonbon.\n\n"
             + &"Past the ford.\n\n".repeat(40);
         let expected = body.rfind("vesperbell").unwrap();
         let id = shell.flat_note("Road.md", "splat_type: location", &body);
@@ -5512,6 +6557,25 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             assert_eq!(marked(&mut shell), far, "the caret can move");
             find(&mut shell, "Road");
             assert_eq!(marked(&mut shell), None, "the name matches, not the text");
+            // Both halves of a marked passage need their own Find mark.
+            find(&mut shell, "bonbon");
+            shell.press("enter ctrl-f ctrl-a");
+            shell.type_text("bon");
+            shell.settle();
+            shell.expect_words("1 of 2");
+            assert_eq!(marked(&mut shell), body.find("bonbon"));
+            let picture = shell.capture_pixels("world-search-passage__two-matches__1200x800");
+            let first = shell.current_match().expect("the first half of bonbon");
+            let edge = crate::gui::theme::colors().result.warning;
+            let x = first.center().x;
+            let next = x + first.size.width;
+            assert!(shell.has_ink(&picture, gpui::point(x, first.top()), edge));
+            assert!(!shell.has_ink(&picture, gpui::point(next, first.top()), edge));
+            assert!(
+                shell.has_ink(&picture, gpui::point(next, first.bottom() - px(2.)), edge),
+                "the second bon needs its own edge in the marked passage at {first:?}"
+            );
+            shell.press("escape");
             // The controls of the fields are far above the passage. They come into view.
             find(&mut shell, "lanternfish");
             shell.edit_fields();
@@ -5984,12 +7048,61 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let first = |name| {
+    let row = |name, at: usize| {
         let mut pair = probe::find_all(name);
         assert_eq!(pair.len(), 2, "two controls named {name}");
         pair.sort_by_key(|at| at.top());
-        pair[0].center()
+        pair[at].center()
     };
+    let first = |name| row(name, 0);
+    shell.click_at(first("Resolve: Who sent Ira?"));
+    shell.reload_index(None);
+    shell.settle();
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(
+        &path,
+        &before.replace("[ ]", "[x]"),
+        "both lines are ticked",
+    );
+    shell.click("Recent actions");
+    let earlier = "Undo tick “Who sent Ira?” (1 of 2) in Docks";
+    let later = "Undo tick “Who sent Ira?” (2 of 2) in Docks";
+    shell.expect_unclipped(earlier);
+    shell.expect_unclipped(later);
+    shell.capture("world-identical-answers__00-ticks__960x640");
+    shell.click(later);
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &before.replacen("[ ]", "[x]", 1), "the second tick");
+    shell.press("ctrl-z");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &before, "the first tick");
+
+    let captain = "Undo discard of Who sent Ira? (1 of 2) · The captain";
+    let ferryman = "Undo discard of Who sent Ira? (2 of 2) · The ferryman";
+    for (at, answer) in ["The captain", "The ferryman"].into_iter().enumerate() {
+        shell.click_at(row("Answer Who sent Ira?", at));
+        shell.insert_text(answer);
+        shell.press("escape");
+        shell.click("Discard answer to Who sent Ira?");
+    }
+    shell.click("Recent actions");
+    shell.expect_unclipped(captain);
+    shell.expect_unclipped(ferryman);
+    shell.capture("world-identical-answers__00-discards__960x640");
+    for (label, answer) in [(captain, "The captain"), (ferryman, "The ferryman")] {
+        shell.click(label);
+        shell.settle();
+        shell.click("Your answer to Who sent Ira?");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(answer));
+        shell.press("ctrl-a backspace escape");
+    }
+    expect_disk(&path, &before, "Undo discard does not submit an answer");
+
     shell.click_at(first("Answer Who sent Ira?"));
     shell.insert_text("The captain");
     shell.press("enter");
@@ -6041,6 +7154,62 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
         &both.replace("The captain", "The harbour master"),
         "both answers keep their place",
     );
+}
+
+#[test]
+fn repeated_ticks_and_unfinished_answers_give_the_next_step() {
+    let mut shell = world_over("world-repeat-tick", Seed::Campaign, small_size());
+    let id = shell.flat_note("Docks.md", "splat_type: location", "- [ ] Who sent Ira?\n");
+    let path = shell.campaign().path.join("Docks.md");
+    let open = read_note(&path);
+    let closed = open.replace("[ ]", "[x]");
+    shell.reload_index(Some(id));
+    shell.click_starting("Tasks and questions ·");
+    shell.type_in("Filter tasks and questions", "Who sent Ira");
+    shell.click("Answer Who sent Ira?");
+    shell.insert_text("The captain");
+    shell.press("escape");
+    shell.click("Discard answer to Who sent Ira?");
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.click_starting("Resolved ");
+    shell.click("Reopen: Who sent Ira?");
+    shell.reload_index(None);
+    shell.click_starting("Open ");
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &closed, "the second tick");
+    shell.click("Recent actions");
+    let first = "Undo tick “Who sent Ira?” in Docks";
+    let latest = "Undo tick “Who sent Ira?” in Docks (2nd time)";
+    shell.expect_unclipped(latest);
+    shell.expect_unclipped(first);
+    shell.capture("world-repeat-tick__01-actions__960x640");
+    shell.click(first);
+    shell.expect_contains("Undo the latest tick of “Who sent Ira?” first.");
+    assert!(!shell.has_text(|s| s.contains("These questions have the same words")));
+    expect_disk(&path, &closed, "the first tick must wait");
+    shell.click("Recent actions");
+    shell.click("Undo discard of Who sent Ira?");
+    shell.settle();
+    let move_to = "Move answer to Who sent Ira?";
+    shell.expect_no_target(move_to, "there is no free question in Docks");
+    shell.click("Save answer to Who sent Ira?");
+    shell.expect_contains("Add or reopen a question in Docks");
+    shell.capture("world-repeat-tick__02-closed__960x640");
+    expect_disk(&path, &closed, "a draft on its own cannot write");
+    shell.click("Recent actions");
+    shell.click(latest);
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_unclipped(move_to);
+    shell.click(move_to);
+    shell.press("enter");
+    shell.click("Your answer to Who sent Ira?");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("The captain"));
+    expect_disk(&path, &open, "moving the answer keeps it as a draft");
 }
 
 /// The message and its choices stay in view as the comparison opens.
@@ -6127,7 +7296,12 @@ fn a_stopped_save_is_in_view_at_each_line() {
 #[test]
 fn a_thread_draft_belongs_to_its_note() {
     use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
+    use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, S};
     const NAME: &str = "world-threads";
+    const FOG: &str = "Thread · Ira · Session 1: Fog · World";
+    const DAY: &str = "Thread · Ira · Session 2: Daybreak · World";
+    let thread = "[[Ira]] owes a chart.";
+    let later = "[[Ira]] sails at dawn.";
     let mut shell = Shell::with_size(NAME, Seed::Campaign, default_size());
     let ira = shell.flat_note("Ira.md", "splat_type: npc", "");
     let esen = shell.flat_note("Esen.md", "splat_type: npc", "");
@@ -6141,19 +7315,146 @@ fn a_thread_draft_belongs_to_its_note() {
         assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
         (session, session_file(shell))
     };
-    let side = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
+    let views = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
         let id = shell.flat_note("Ira.md", "splat_type: npc", "");
-        play(shell, "Fog");
+        let (fog, first) = play(shell, "Fog");
         show(shell, id);
         shell.scroll_into_view("Add thread…");
         shell.click("Add thread…");
         shell.press("escape");
         shell.expect_focus("Add thread…");
         shell.capture_layout("world-thread-opener");
-        shell.read(|root| root.pages.world.separate_connections)
+        shell.click("Add thread…");
+        shell.replace_in("Thread", thread);
+        assert!(shell.update_app(|app| app.sessions.gv_end_play()));
+        let (day, second) = play(shell, "Daybreak");
+        show(shell, id);
+        shell.scroll_into_view("Add thread…");
+        shell.click("Add thread…");
+        shell.replace_in("Thread", later);
+        shell.update_and_notify(|root| root.checkpoint());
+        shell.click("id:rail-saved-drafts-trigger");
+        shell.expect_unclipped(Query::menu(FOG));
+        shell.expect_unclipped(Query::menu(DAY));
+        shell.capture_layout("world-thread-sessions");
+        shell.press("escape");
+        shell.open_draft(FOG);
+        shell.expect_focus("Copy my draft");
+        shell.expect_unclipped("Copy my draft");
+        shell.expect_contains("Play Session 1: Fog to edit this thread.");
+        shell.capture_layout("world-thread-earlier");
+        shell.press("enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+        shell.open_draft(DAY);
+        shell.expect_focus("Thread");
+        shell.expect_unclipped("Thread");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(later));
+        assert_eq!(shell.update_app(|app| app.sessions.gv_played()), Some(day));
+        // After a sync both sessions have the same number, title and file name. The menu
+        // does not show their dates. Distinguish them by folder, even after play ends.
+        shell.update_app(|app| {
+            assert!(app.sessions.gv_end_play());
+            app.sessions.select(None);
+        });
+        for (owner, path, folder, date) in [
+            (fog, first, "North", "2026-01-01"),
+            (day, second, "South", "2026-01-02"),
+        ] {
+            let text = format!(
+                "---\nsession_id: {owner}\nsession_number: 1\nsession_title: Fog\n\
+                 session_date: {date}\n---\n\n## Open threads\n"
+            );
+            outside::create(path.with_file_name(folder).join("Fog.md"), text).unwrap();
+            std::fs::remove_file(path).unwrap();
+        }
+        shell.refresh_sessions();
+        shell.reload_index(Some(id));
+        let north = "Thread · Ira · Session 1: Fog (North/Fog.md) · World";
+        let south = "Thread · Ira · Session 1: Fog (South/Fog.md) · World";
+        shell.click("id:rail-saved-drafts-trigger");
+        shell.settle();
+        shell.expect_unclipped(Query::menu(north));
+        shell.expect_unclipped(Query::menu(south));
+        shell.capture_layout("world-thread-twins");
+        shell.press("escape");
+        // Alternate the words so a missed copy cannot pass with the previous clipboard.
+        for (draft, session, words) in [(north, fog, thread), (south, day, later)] {
+            shell.open_draft(draft);
+            shell.expect_focus(&format!("id:world-thread-copy-{session}"));
+            shell.press("enter");
+            assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+            assert_eq!(shell.update_app(|app| app.sessions.gv_played()), None);
+        }
+        shell.update_app(|app| app.sessions.open(day));
+        shell.play_shown(day);
+        shell.open_draft(north);
+        shell.expect_focus("Copy my draft");
+        // The probe measures inside a button’s frame.
+        let copy = shell
+            .expect_unclipped("Copy my draft")
+            .dilate(HAIRLINE_WIDTH);
+        shell.expect_unclipped("Thread");
+        shell.expect_contains(&format!(
+            "Unfinished thread for Session 1: Fog (North/Fog.md): {thread}"
+        ));
+        shell.expect_contains("Play Session 1: Fog (North/Fog.md) to edit this thread.");
+        shell.expect_unclipped(Query::link("Session 1: Fog (South/Fog.md) · Open threads"));
+        shell.capture_layout("world-thread-twins-earlier");
+        let discard_id = format!("id:world-thread-discard-{fog}");
+        let discard = shell.expect_unclipped(&discard_id);
+        for action in [copy, discard] {
+            assert!(action.size.width >= MIN_TARGET && action.size.height >= MIN_TARGET);
+        }
+        let edge = shell
+            .text_bounds(|line| line.starts_with("Unfinished thread for Session 1: Fog (North/"))
+            .expect("the earlier thread")
+            .left();
+        assert_eq!(copy.left(), edge);
+        // The open thread has a second Discard. Read the words inside the earlier one.
+        let (_, ink) = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(label, at)| label == "Discard" && discard.contains(&at.center()))
+            .expect("Discard on the earlier thread");
+        shell.click(&discard_id);
+        let undo = "Undo discard of thread on Ira in Session 1: Fog (North/Fog.md)";
+        shell.expect_unclipped(undo);
+        shell.capture_layout("world-thread-twins-undo");
+        shell.click(undo);
+        shell.expect_focus("Copy my draft");
+        shell.press("enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+        shell.open_draft(south);
+        shell.expect_focus("Thread");
+        shell.click("Discard thread on Ira in Session 1: Fog (South/Fog.md)");
+        shell.click("Undo discard of thread on Ira in Session 1: Fog (South/Fog.md)");
+        shell.expect_focus("Thread");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(later));
+        assert_eq!(shell.update_app(|app| app.sessions.gv_played()), Some(day));
+        let side = shell.read(|root| root.pages.world.separate_connections);
+        (side, copy, discard, ink.left())
     });
+    let side = views.map(|view| view.0);
     assert!(!side.minimum && !side.narrow);
     assert!(side.desktop && side.tall && side.full_4k);
+    let wrapped = views.map(|&(_, copy, discard, ink)| {
+        let wraps = discard.top() >= copy.bottom();
+        if wraps {
+            assert_eq!(
+                ink,
+                copy.left(),
+                "wrapped Discard starts at the message text"
+            );
+        } else {
+            assert_eq!(discard.top(), copy.top());
+            assert_eq!(discard.left() - copy.right(), S);
+            assert_eq!(ink - discard.left(), S);
+        }
+        wraps
+    });
+    assert!(wrapped.compact && !wrapped.desktop && !wrapped.full_4k);
     let (fog, first) = play(&mut shell, "Fog");
     let first_words = read_note(&first);
     show(&mut shell, ira);
@@ -6167,7 +7468,6 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_world_note(esen, "an automatic link alone lets the reader follow");
     shell.click_starting("Ira · ");
-    let thread = "[[Ira]] owes a chart.";
     shell.replace_in("Thread", thread);
     shell.press("escape");
     shell.expect_bounds("Thread", "Escape keeps the words");
@@ -6186,7 +7486,7 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.expect_no_target("Thread", "no session is open to take the thread");
     shell.click("Copy my draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
-    let (_, second) = play(&mut shell, "Daybreak");
+    let (day, second) = play(&mut shell, "Daybreak");
     show(&mut shell, ira);
     shell.expect_contains("Unfinished thread for Session 1");
     shell.click("Add thread…");
@@ -6197,8 +7497,24 @@ fn a_thread_draft_belongs_to_its_note() {
     show(&mut shell, esen);
     show(&mut shell, ira);
     assert!(!shell.shows_text(refused), "a refusal ends with its visit");
-    let later = "[[Ira]] sails at dawn.";
     shell.replace_in("Thread", later);
+    let mut shell = shell.reopen(NAME);
+    shell.click_through(&["DM screen", "Resume session"]);
+    shell.reload_index(None);
+    shell.open_draft(DAY);
+    shell.expect_focus("Thread");
+    shell.open_draft(FOG);
+    shell.expect_focus("Copy my draft");
+    shell.press("enter");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+    assert_eq!(shell.update_app(|app| app.sessions.gv_played()), Some(day));
+    shell.click(&format!("id:world-thread-discard-{fog}"));
+    shell.click("Undo discard of thread on Ira in Session 1: Fog");
+    shell.expect_focus("Copy my draft");
+    shell.press("enter");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+    shell.open_draft(DAY);
+    shell.expect_focus("Thread");
     shell.click("Save thread");
     let written = read_note(&second);
     assert!(written.contains(later) && !written.contains(thread));
@@ -6298,6 +7614,7 @@ fn world_continuity() {
     shell.click("Show only this place");
     assert!(row_shown(&mut shell, "Ira") && !row_shown(&mut shell, "Esen"));
     shell.expect_no_target("Clear world search", "a place shows all its notes");
+    shell.capture("world-within__direct__1200x800");
     shell.show_note(pilot);
     shell.expect_bounds("Show in list", "the apprentice is in a nested place");
     shell.click("Show in list");
@@ -6310,6 +7627,7 @@ fn world_continuity() {
     );
     shell.click("Include nested places");
     assert!(row_shown(&mut shell, "Esen"));
+    shell.capture("world-within__nested__1200x800");
     shell.click("Show all places");
     shell.show_note(hall);
     for (words, why) in [
@@ -6381,29 +7699,49 @@ fn world_continuity() {
         &carried,
         "the fourth session still has unsaved text",
     );
+    let path = crate::world::indexed_path(&shell.campaign().path, &fourth);
+    let mut previous = shell.read_app(|app| app.lookup.index().unwrap());
+    let mut followed = |shell: &mut Shell, expected: &str| {
+        shell.settle();
+        let next = shell.read_app(|app| app.lookup.index().unwrap());
+        let at = next.at_path(&path).unwrap();
+        let body = &next.items[at].entry.body;
+        assert_ne!(body, &previous.items[at].entry.body);
+        assert!(body.contains(expected), "{expected} in {body}");
+        assert_eq!(
+            next.changed_since(previous.generation()),
+            Some([].as_slice()),
+            "a thread changes only its session"
+        );
+        previous = next;
+    };
     shell.click(complete);
+    followed(&mut shell, "- [x]");
     let saved = read_note(&fourth);
     assert!(
         saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
         "completion keeps the live draft: {saved}"
     );
     shell.click_starting("Undo tick thread");
+    followed(&mut shell, "- [ ]");
     assert_eq!(
         read_note(&fourth),
         saved.replace("- [x]", "- [ ]"),
         "Undo keeps unrelated typing"
     );
     shell.click(complete);
+    followed(&mut shell, "- [x]");
     shell.show_note(keeper);
     shell.click("Add thread…");
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
     shell.press("ctrl-s");
+    followed(&mut shell, "will take");
     let added = "Complete Ira will take Esen to the beacon.";
     shell.show_note(pilot);
     shell.expect_bounds(added, "a new thread appears on both entries");
     shell.show_note(keeper);
     shell.click_starting("Undo add thread");
-    shell.settle();
+    followed(&mut shell, "- [x]");
     shell.expect_no_target(added, "the addition was undone");
     assert_eq!(read_note(&fourth), saved);
     shell.show_note(pilot);
@@ -6489,6 +7827,10 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             _ => (court, seal),
         };
         assert!(own < others && others < other, "the notes of {list} first");
+        shell.capture(&format!(
+            "world-story-search__{}__1200x800",
+            list.to_lowercase()
+        ));
         shell.click("Clear world search");
     }
     shell.click("Journal");
@@ -6838,6 +8180,22 @@ fn unfinished_answers_return_from_the_rail() {
         shell.insert_text(words);
         shell.press("escape");
     }
+    // Opening the answer needs the whole page, even when Lookup covers Notes.
+    shell.update_app(crate::gui::pages::sessions::tests::play_new_session);
+    shell.click("Encounters");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Close Notes");
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Notes (waiting)");
+    shell.open_draft("Unfinished answers · World");
+    shell.settle();
+    shell.expect_unclipped("Your answer to When?");
+    shell.expect_no_target("Close Lookup", "the draft has the page");
+    shell.capture("answer-rail__00-uncovered__1200x800");
+    shell.expect_no_target("Close Notes", "the draft cancels the return to Notes");
+    shell.click("Your answer to When?");
+    shell.press("ctrl-a ctrl-c escape");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Yesterday"));
     // The form of a new note waits in the rail too, also when it is still open on its page.
     shell.press("ctrl-n");
     shell.type_text("The ford");
@@ -6900,6 +8258,47 @@ fn unfinished_answers_return_from_the_rail() {
         assert_eq!(shell.clipboard_text().as_deref(), Some(words));
     }
     expect_disk(&path, &outside, "recovery submits neither answer");
+
+    // Move the campaign while one answer has no question and the other is attached.
+    shell.click("Discard answer to When?");
+    shell.click("Resolve: When?");
+    shell.reload_index(None);
+    shell.settle();
+    shell.click("Recent actions");
+    shell.click("Undo discard of When?");
+    shell.settle();
+    let field = "Your answer to When?";
+    shell.expect_unclipped(field);
+    let closed = outside.replace("- [ ] When?", "- [x] When?");
+    expect_disk(&path, &closed, "the returned answer stays unfinished");
+    let campaign = shell.campaign();
+    let moved = campaign.path.with_file_name("Moved campaign");
+    std::fs::rename(&campaign.path, &moved).unwrap();
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    crate::hermetic::closed::next_folder(moved.clone());
+    shell.click("Choose the new folder…");
+    shell.settle();
+    assert_eq!(shell.campaign().id, campaign.id);
+    assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
+    shell.expect_index();
+    shell.open_draft("Unfinished answers · World");
+    shell.settle();
+    assert_eq!(
+        probe::find_all(field).len(),
+        1,
+        "the folder move added a copy"
+    );
+    shell.expect_unclipped(field);
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("This morning"));
+    shell.capture("answer-rail__01-moved__1200x800");
+    expect_disk(
+        &moved.join("Ira.md"),
+        &closed,
+        "a folder move submits nothing",
+    );
 }
 
 /// The DM looks at what a long note links to, comes back to its place, and starts again there.
@@ -7323,7 +8722,7 @@ fn a_person_and_a_place_show_their_picture() {
 fn a_relationship_and_a_portrait_are_chosen() {
     let mut shell = world("world-chosen-values", default_size());
     let npc = "splat_type: npc";
-    shell.flat_note("NPCs/Pell.md", npc, "At the gate.\n");
+    let pell = shell.flat_note("NPCs/Pell.md", npc, "At the gate.\n");
     let varra = shell.flat_note("NPCs/Varra.md", npc, "The captain.\n");
     let file = shell.campaign().path.join("NPCs/Varra.md");
     shell.show_page(Page::World);
@@ -7372,23 +8771,41 @@ fn a_relationship_and_a_portrait_are_chosen() {
     shell.reload_index(None);
     shell.click("Search the world");
     shell.type_text("Varra");
-    let drop_on_title = |shell: &mut Shell, picture: &std::path::Path| {
-        let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
+    let root = shell.update(|_, _, cx| cx.entity());
+    let drop_on_title = |shell: &mut Shell, name: &str, pictures: &[&Path], then_open| {
+        let title = shell.unique_text(|words, at| words == name && at.left() > px(400.));
         let title = title.expect("the title").1.center();
         // No move of the pointer comes between the last key and the drop.
-        let before = read_note(&file);
-        shell.hold_files(title, &[picture.to_str().unwrap()]);
+        let note = file.with_file_name(format!("{name}.md"));
+        let before = read_note(&note);
+        shell.hold_files(title, &[pictures[0].to_str().unwrap()]);
         shell.in_window(|window, cx| {
-            let drop = gpui::FileDropEvent::Submit { position: title };
-            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            use gpui::FileDropEvent::{Entered, Pending, Submit};
+            let mut send = |event| window.dispatch_event(gpui::PlatformInput::FileDrop(event), cx);
+            send(Submit { position: title });
+            for picture in &pictures[1..] {
+                let paths = gpui::ExternalPaths(vec![picture.to_path_buf()].into());
+                send(Entered {
+                    position: title,
+                    paths,
+                });
+                send(Pending { position: title });
+                send(Submit { position: title });
+            }
             assert_eq!(
-                read_note(&file),
+                read_note(&note),
                 before,
                 "the drop must return before setting the portrait"
             );
+            if let Some(other) = then_open {
+                root.update(cx, |root, cx| {
+                    root.app.world_page.press_note(other);
+                    cx.notify();
+                });
+            }
         });
     };
-    drop_on_title(&mut shell, &copy);
+    drop_on_title(&mut shell, "Varra", &[&copy], None);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");
     shell.press("ctrl-z");
     assert_eq!(read_note(&file), saved, "the drop came after the letters");
@@ -7401,6 +8818,44 @@ fn a_relationship_and_a_portrait_are_chosen() {
         std::fs::read_dir(notes).unwrap().count()
     };
     let before = files(&mut shell);
+    drop_on_title(&mut shell, "Varra", &[&copy, &from], None);
+    shell.expect_contains("The previous import was still in progress.");
+    shell.expect_unclipped("Window results");
+    assert_eq!(read_note(&file), with, "the first portrait wins");
+    assert_eq!(files(&mut shell), before, "no second copy");
+    shell.capture("world-portrait-busy__1200x800");
+    shell.press("ctrl-z");
+    expect_disk(&file, &saved, "Undo of the first portrait");
+    // The old portrait must not follow the DM to a new note.
+    let other = file.with_file_name("Pell.md");
+    let unchanged = read_note(&other);
+    drop_on_title(&mut shell, "Varra", &[&from], Some(pell));
+    shell.expect_world_note(pell, "the new note stays open");
+    shell.expect_contains("The note is no longer open for this import.");
+    shell.expect_unclipped("Window results");
+    shell.capture("world-portrait-away__1200x800");
+    assert_eq!(read_note(&file), saved);
+    assert_eq!(read_note(&other), unchanged);
+    assert_eq!(files(&mut shell), before);
+    drop_on_title(&mut shell, "Pell", &[&from], Some(varra));
+    shell.expect_world_note(varra, "back on Varra");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.click("Recent actions");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Varra.md”");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.capture("world-portrait-warnings__1200x800");
+    shell.press("escape");
+    expect_disk(&file, &saved, "both interrupted portraits stay out");
+    expect_disk(&other, &unchanged, "Pell keeps the original picture");
+    assert_eq!(files(&mut shell), before);
+    drop_on_title(&mut shell, "Varra", &[&copy], None);
+    expect_disk(&file, &with, "a retry replaces only Varra’s warning");
+    shell.click("Recent actions");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    assert!(!shell.has_text(|s| s.contains("NPCs/Varra.md")));
+    shell.press("escape ctrl-z");
+    expect_disk(&file, &saved, "Undo of the retry");
+
     let line = with.lines().find(|line| line.starts_with("splat_image: "));
     let line = line.expect("the value of the picture");
     for (theirs, reload, why) in [
@@ -7418,7 +8873,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
         if reload {
             shell.reload_index(None);
         }
-        drop_on_title(&mut shell, &from);
+        drop_on_title(&mut shell, "Varra", &[&from], None);
         shell.expect_contains(why);
         assert_eq!(read_note(&file), theirs);
         assert_eq!(files(&mut shell), before, "no copy stays");

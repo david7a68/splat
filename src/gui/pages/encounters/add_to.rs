@@ -56,18 +56,18 @@ pub(crate) fn offered(root: &SplatRoot, index: &ContentIndex, at: usize) -> bool
 
 /// A different encounter may still accept a creature that this draft cannot take.
 pub(crate) fn direct_blocked(root: &SplatRoot, from: From, id: Uuid) -> Option<String> {
-    blocked(root, id)
-        .or_else(|| root.app.encounters.cannot_add_from_library(id))
-        .or_else(|| count(root, from, id).err().map(str::to_owned))
+    blocked(root, from, id).or_else(|| root.app.encounters.cannot_add_from_library(id))
 }
 
-/// Why it waits: two files have its id, or no encounter can take it.
-pub(crate) fn blocked(root: &SplatRoot, creature: Uuid) -> Option<String> {
+/// What needs fixing before the DM can choose any encounter.
+pub(crate) fn blocked(root: &SplatRoot, from: From, creature: Uuid) -> Option<String> {
     let files = root.app.lookup.index().and_then(|index| {
         let at = index.position(creature)?;
         newcomer(root, &index, at)?.refused(&index)
     });
-    files.or_else(|| root.app.encounters.cannot_join(creature))
+    files
+        .or_else(|| root.app.encounters.cannot_join(creature))
+        .or_else(|| miscounted(root, from, creature))
 }
 
 /// One destination for the reader, row commands and drops, including the selected group.
@@ -150,6 +150,9 @@ fn added(root: &mut SplatRoot, to: Uuid, result: ResultOrder, from: From) {
 
 /// Ask where the creature goes. `creature` is the entry on screen: a creature or an NPC note.
 pub(crate) fn ask(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Context<SplatRoot>) {
+    let Ok(count) = number(root, from, creature) else {
+        return;
+    };
     let Some(index) = root.app.lookup.index() else {
         return;
     };
@@ -161,7 +164,7 @@ pub(crate) fn ask(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Con
     root.pages.encounters.add_to.form = Some(Form {
         creature,
         name: fight.name,
-        count: number(root, from, creature),
+        count: Ok(count),
         many: root.app.encounters.joins_many(creature),
         places,
         first: cx.focus_handle().tab_stop(true),
@@ -174,21 +177,22 @@ pub(crate) fn ask(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Con
 pub(super) fn poll(root: &mut SplatRoot) {
     let page = root.app.page;
     let state = &mut root.pages.encounters.add_to;
-    let visible = |from| match from {
+    let open = |from| match from {
         From::Library => page == crate::Page::Library,
         From::World => page == crate::Page::World,
-        From::Lookup => root.app.lookup.drawn(),
+        // Arrange shows a preview of the same reader.
+        From::Lookup => root.app.lookup.place() != crate::lookup::Place::Closed,
     };
     state.added = state
         .added
-        .filter(|(_, from, on)| *on == page && visible(*from));
+        .filter(|(_, from, on)| *on == page && open(*from));
     state.numbers.retain(|from, (id, _)| {
         let current = match from {
             From::Library => root.app.library.open_id(),
             From::Lookup => root.app.lookup.current_id(),
             From::World => root.app.world_page.reader.showing(),
         };
-        visible(*from) && current == Some(*id) && !root.app.encounters.has_run()
+        open(*from) && current == Some(*id) && !root.app.encounters.has_run()
     });
 }
 
@@ -250,6 +254,10 @@ pub(crate) fn count(root: &SplatRoot, from: From, creature: Uuid) -> Result<u64,
     number(root, from, creature)
         .map(i64::unsigned_abs)
         .map_err(|_| WRONG)
+}
+
+pub(crate) fn miscounted(root: &SplatRoot, from: From, creature: Uuid) -> Option<String> {
+    count(root, from, creature).err().map(str::to_owned)
 }
 
 pub(crate) fn copies(root: &SplatRoot, from: From, id: Uuid) -> String {

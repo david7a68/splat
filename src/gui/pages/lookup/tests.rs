@@ -396,6 +396,55 @@ fn a_search_by_keys_and_the_way_back() {
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.press("down");
     assert!(shell.read_app(|app| app.lookup.results_shown()), "Down");
+
+    // Recent must tell the two places apart even after a third visit.
+    shell.screen_reader();
+    let places = ["North", "South"].map(|folder| {
+        let file = format!("{folder}/Reed Ford.md");
+        (folder, shell.flat_note(&file, "splat_type: location", ""))
+    });
+    shell.reload_index(None);
+    for keys in ["down enter", "down down enter"] {
+        shell.press("ctrl-k backspace");
+        shell.type_text("Reed Ford");
+        shell.press(keys);
+        shell.expect_entry("Reed Ford", "the chosen location");
+    }
+    shell.press("ctrl-k");
+    shell.type_text("Moonbeam");
+    shell.press("enter ctrl-k backspace down");
+    shell.expect_unclipped("Hide recent");
+    shell.capture_step("run-lookup__09-distinct-places");
+    let rows = places.map(|(folder, _)| {
+        let row = shell.target_starting(&format!("Reed Ford · {folder} · "));
+        shell.accessible("ListBoxOption", &row);
+        let bounds = shell.expect_unclipped(&row);
+        assert!(
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(words, at)| { bounds.contains(&at.center()) && words.starts_with(folder) }),
+            "the row shows {folder}"
+        );
+        row
+    });
+    shell.click(&rows[0]);
+    assert_eq!(
+        shell.read_app(|app| app.lookup.current_id()),
+        Some(places[0].1)
+    );
+    shell.press("ctrl-k");
+    shell.type_text("fire");
+    shell.press("tab");
+    shell.expect_focus("Clear");
+    shell.press("enter");
+    assert_eq!(shell.lookup_query(), "");
+    shell.expect_focus(SEARCH_NAME);
+    shell.replace_in(SEARCH_NAME, "fire");
+    shell.press("tab tab");
+    shell.expect_focus("Filter the results");
+    shell.press("enter");
+    shell.expect_unclipped(Query::menu("Type"));
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its
@@ -407,7 +456,7 @@ fn each_way_to_an_entry_shows_the_words_that_go_with_it() {
     shell.expect_index();
     let guard = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        let at = index.creatures_matching("Guard", 1)[0];
+        let at = index.creatures_matching("Guard", &[]).get(0).unwrap();
         index.items[at].entry.id
     });
     let creature = format!("  creature: {{id: {guard}}}\n");
@@ -785,8 +834,101 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert!(!shell.has_text(|line| line.starts_with("Will save NPCs/")));
     shell.capture("lookup-npc__template-unreadable__1200x800");
     std::fs::write(&template, "## Rumour\n").unwrap();
+    let quay = shell.campaign().path.join("Places/Quay.md");
+    outside::create(&quay, [0xff]).unwrap();
+    let originals = ["NPCs/Fenna.md", "NPCs/Senna.md"].map(|path| {
+        shell.world_entry(path, "npc", "");
+        shell.campaign().path.join(path)
+    });
     shell.focus_window_again();
     shell.expect_words("Template · NPC.md");
+    // A sync tool changes the template while the window stays active. Only Quay stays broken.
+    shell.expect_unclipped("1 content issue to repair");
+    shell.expect_contains("Places/Quay.md");
+    shell.click("NPC name");
+    let quay_only = ("1 note cannot be read", "1 content issue to repair");
+    let broken = ("2 notes cannot be read", "2 content issues to repair");
+    let duplicate = (quay_only.0, broken.1);
+    let sync = |shell: &mut Shell, bytes: &[u8], (lookup, content): (&str, &str)| {
+        std::fs::write(&template, bytes).unwrap();
+        shell.advance_clock(std::time::Duration::from_secs(6));
+        shell.settle();
+        assert_eq!(held(shell), made);
+        shell.expect_unclipped("NPC name");
+        shell.expect_words(lookup);
+        let index = shell.read_app(|app| app.lookup.index().unwrap());
+        assert!(
+            index
+                .broken_world
+                .iter()
+                .any(|(path, _)| path == "Places/Quay.md")
+        );
+        if shell.page() == Page::World {
+            shell.expect_unclipped(lookup);
+        } else {
+            shell.expect_unclipped(content);
+            shell.expect_contains("Places/Quay.md");
+        }
+    };
+    let good = b"## Rumour\n";
+    sync(&mut shell, &[0xff], broken);
+    shell.expect_contains("NPC.md as text.");
+    shell.capture("lookup-npc__two-unreadable__1200x800");
+    sync(&mut shell, good, quay_only);
+    shell.expect_words("Template · NPC.md");
+    shell.capture("lookup-npc__only-quay__1200x800");
+
+    // Copying a typed note into Templates creates a duplicate, not a read failure.
+    // A second copy changes which note is affected without changing either count.
+    let [fenna, senna] = originals
+        .each_ref()
+        .map(|path| std::fs::read(path).unwrap());
+    sync(&mut shell, &fenna, duplicate);
+    shell.expect_contains("NPCs/Fenna.md");
+    shell.capture("lookup-npc__duplicate-template__1200x800");
+    sync(&mut shell, &senna, duplicate);
+    shell.expect_contains("NPCs/Senna.md");
+    sync(&mut shell, good, quay_only);
+    shell.expect_words("Template · NPC.md");
+
+    // Valid UTF-8 can still have unreadable properties. The template name stays the same.
+    shell.show_page(Page::Campaign);
+    shell.expect_unclipped("1 content issue to repair");
+    sync(
+        &mut shell,
+        b"---\nsplat_schema: 2\nsplat_id: [\n---\n",
+        broken,
+    );
+    shell.expect_words("Template · NPC.md");
+    shell.capture("lookup-npc__campaign-properties__1200x800");
+    let seen = shell.index_generation();
+    shell.advance_clock(std::time::Duration::from_secs(6));
+    shell.settle();
+    assert_eq!(
+        seen,
+        shell.index_generation(),
+        "the same fault needs no new read"
+    );
+    sync(&mut shell, good, quay_only);
+    sync(&mut shell, &fenna, duplicate);
+    shell.expect_contains("NPCs/Fenna.md");
+    sync(&mut shell, good, quay_only);
+    shell.show_page(Page::World);
+    sync(&mut shell, &[0xff], broken);
+    shell.capture("lookup-npc__world-unreadable__1200x800");
+    sync(&mut shell, good, quay_only);
+    assert!(
+        !shell
+            .campaign()
+            .path
+            .join(format!("NPCs/{name}.md"))
+            .exists()
+    );
+    for file in originals.into_iter().chain([quay]) {
+        std::fs::remove_file(file).unwrap();
+    }
+    shell.show_page(Page::Encounters);
+    shell.reload_index(None);
     shell.click("Reroll look");
     let rolled = held(&mut shell);
     assert_ne!(rolled.attributes[0], "Brass spectacles");
@@ -996,10 +1138,14 @@ fn a_new_note_keeps_its_place_and_its_undo() {
         reader.open_log((campaign, id), name, "Keep my line", None);
     });
     let path = folder.join(format!("NPCs/{name}.md"));
+    let before = std::fs::read(&path).unwrap();
     shell.click(&undo_create(name));
     assert!(path.exists() && shell.read_app(|app| app.world_page.reader.unsaved(id)));
     shell.expect_contains("unsaved changes");
     shell.capture("lookup-new__03-undo-refused__960x1080");
+    shell.expect_contains("Open the note in World to add or discard the Log line.");
+    shell.expect_contains("Earlier result (Undo failed)");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     shell.update_app(|app| {
         let index = app.lookup.index().unwrap();
         let reader = &mut app.world_page.reader;
@@ -1120,7 +1266,7 @@ fn npc_in_lookup() {
     shell.expect_index();
     let guard = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        index.items[index.creatures_matching("Guard", 1)[0]]
+        index.items[index.creatures_matching("Guard", &[]).get(0).unwrap()]
             .entry
             .id
     });
@@ -1247,6 +1393,7 @@ fn npc_in_lookup() {
     shell.click(Query::menu("Add to fight…"));
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_words("Add Tam Rook to the fight");
+    let mut named = Vec::new();
     let [small, _, desktop, _, _, default] = [
         (960., 640.),
         (960., 1080.),
@@ -1266,10 +1413,20 @@ fn npc_in_lookup() {
             assert!(search.top() > choice.bottom());
         }
         shell.capture_step("npc-in-lookup__06-form-from-the-row-menu");
+        named.push(shell.drawn_words().into_iter().any(|(text, at)| {
+            text == "Stat block for Tam Rook"
+                && at.bottom() <= search.top()
+                && at.top() >= gpui::px(0.)
+        }));
         search.size.width
     });
     assert!(small < default && default < desktop);
+    assert_eq!(
+        named, [true; 6],
+        "the picker names the person above the search"
+    );
     shell.type_text("Guard");
+    shell.expect_words("Stat block for Tam Rook");
     assert_eq!(shell.lookup_query(), "Rook");
     shell.expect_entry(
         "Tam Rook",
@@ -1413,6 +1570,7 @@ fn an_npc_joins_after_a_refused_save() {
     shell.update_app(|app| app.world_page.press_note(npc));
     shell.click("Add Mill Warden to the fight");
     shell.expect_focus("Find a stat block");
+    shell.expect_words("Stat block for Mill Warden");
     shell.type_text("Guard");
     shell.press("enter");
     shell.type_in("Initiative", "x");
@@ -1554,7 +1712,9 @@ fn entry_looks(shell: &mut Shell) {
     rest_pointer(shell, pointer);
     shell.wait(std::time::Duration::from_millis(600));
     shell.capture_step("lookup-looks__LOOKUP-26-hint");
-    let hint = shell.text_bounds(|text| text.contains("Right-click for advantage."));
+    let hint = shell.text_bounds(|text| {
+        text.contains("Right-click or press Shift+F10 for advantage or disadvantage.")
+    });
     assert!(hint.expect("the hint").bottom() <= tile.top());
     shell.press("ctrl-k");
     shell.type_text("shield");

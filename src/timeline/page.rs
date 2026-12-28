@@ -216,12 +216,21 @@ fn passages(event: &Event) -> impl Iterator<Item = (DetailReveal, &str)> {
         .chain(checks.map(|(at, check)| (DetailReveal::Check(at), check.words.as_str())))
 }
 
+// More than a full-width row of narrow letters at 4K. Leave the visible end to the row,
+// without shaping an entire note that the DM wrote on one line.
+const PREVIEW_CHARS: usize = 1_024;
+
+/// Keep the start close to the match in a narrow row.
+fn excerpt(body: &str, needle: &str) -> Option<(std::ops::Range<usize>, String)> {
+    crate::sessions::folder_read::excerpt_up_to(body, needle, PREVIEW_CHARS)
+}
+
 /// The first line of the notes or the checks that holds the search, else one of its parts.
 fn matching_passage(event: &Event, search: &str) -> Option<(DetailReveal, String)> {
     let mut needles = needles(search).filter(|needle| !needle.is_empty());
     needles.find_map(|needle| {
         passages(event).find_map(|(field, text)| {
-            let (hit, line) = crate::sessions::folder_read::excerpt(text, &needle)?;
+            let (hit, line) = excerpt(text, &needle)?;
             let field = match field {
                 DetailReveal::Notes(_) => DetailReveal::Notes(hit.start),
                 other => other,
@@ -486,8 +495,6 @@ impl TimelinePage {
 
     /// The list preview and the form must point to the same roll, even when its words repeat.
     pub fn passage(&self, book: &Book, at: usize) -> Option<(DetailReveal, String)> {
-        use crate::sessions::folder_read::excerpt;
-
         let event = &book.events()[at];
         let typed = self.filters.search.trim();
         if typed.is_empty() {
@@ -529,7 +536,16 @@ impl TimelinePage {
         let (_, at, check) = best?;
         // Keep a short roll whole. The matching words may be hidden in a link target.
         let plain = crate::sessions::plain_links(&check.words);
-        let line = crate::matching::match_line([&plain], &search.parts)
+        let words = plain.trim();
+        let line = crate::matching::first_found(words, &search.parts)
+            .map(|hit| {
+                let short = crate::matching::MATCH_LINE_WIDTH;
+                if words.chars().nth(short).is_none() {
+                    words.to_owned()
+                } else {
+                    crate::matching::cut_from(words, hit.start, short / 3, PREVIEW_CHARS)
+                }
+            })
             .or_else(|| {
                 search
                     .parts
@@ -649,7 +665,7 @@ impl TimelinePage {
             notes.plan_check(book, id, chosen, self.plan_names.files())
         } else {
             let sources = self.tables.clone();
-            let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
+            let tables = splat_campaign::loot::Tables::of(sources.as_deref());
             checks::apply(book, id, &act, tables).map(drop)
         };
         if let Err(words) = done {
@@ -953,7 +969,13 @@ mod tests {
         let mut book = open();
         find(&book, "day 3 stirs", &[2]);
         let check = book.events()[2].checks[3].clone();
-        checks::apply(&mut book, &road, &checks::Act::Clear(check), &[]).unwrap();
+        checks::apply(
+            &mut book,
+            &road,
+            &checks::Act::Clear(check),
+            &Default::default(),
+        )
+        .unwrap();
         find(&book, "day 3 stirs", &[]);
         let undo = book.acts.of(&road).unwrap().id;
         book.edit_event(&camp, |event| event.title = "Camp".into());

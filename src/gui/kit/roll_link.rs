@@ -22,15 +22,24 @@ const ANSWER: Slot<Arc<rolls::NumberPreview>> = Slot::new("roll-answer");
 
 type Offer = (Rc<rolls::Ask>, Option<RollOwner>);
 
+/// Keep the roll owner in every phase. Only a running fight has Amount.
+#[derive(Clone, Copy)]
+pub(crate) struct Fight {
+    pub owner: RollOwner,
+    pub running: bool,
+}
+
 #[derive(Default)]
 pub(super) struct RollMenu {
-    fight: Option<RollOwner>,
+    fight: Option<Fight>,
     opened: Option<Offer>,
+    heading: Option<gpui::FocusHandle>,
 }
 
 impl RollMenu {
     fn offer(&self, ask: &Rc<rolls::Ask>) -> Offer {
-        (ask.clone(), self.fight.filter(|_| ask.roller.is_some()))
+        let owner = self.fight.map(|fight| fight.owner);
+        (ask.clone(), owner.filter(|_| ask.roller.is_some()))
     }
 }
 
@@ -43,7 +52,7 @@ pub(crate) fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
-    fight: Option<RollOwner>,
+    fight: Option<Fight>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -52,6 +61,7 @@ pub(crate) fn show(
     rolls.fight = fight;
     if !open {
         rolls.opened = None;
+        rolls.heading.take_if(|handle| !handle.is_focused(window));
     }
     // A long answer can wrap. Reveal against the actual height once, then leave the wheel alone.
     if window.last_input_was_keyboard()
@@ -69,6 +79,17 @@ pub(crate) fn show(
         ctx.take(SHOWN);
     }
     ctx.put(ANSWER, rolled);
+}
+
+/// A roll can give the fight its keys without giving Enter to Amount or the roster.
+pub(crate) fn fight_heading(name: gpui::Div, armed: bool, window: &Window, cx: &App) -> gpui::Div {
+    let heading = super::layer::get(window, cx).and_then(|layer| layer.rolls.heading.as_ref());
+    let Some(heading) = heading else { return name };
+    // The fight must take Escape before a panel beside it can close.
+    let name = name.when(armed, |name| name.key_context("OwnEscape"));
+    // The ring clears the letters without moving them.
+    let name = name.relative().mx(-XS).px(XS);
+    focus::tab_stop(name, heading, focus::Ring::Border, window, cx)
 }
 
 /// A press or a key belongs to no pane until a pane takes it. A menu acts for the pane that
@@ -227,7 +248,7 @@ impl RenderOnce for Modes {
         // leave the same attack in view. Neither inherits the previous menu.
         let rolls = &super::layer::of(window, cx).rolls;
         if rolls.opened != Some(rolls.offer(&self.ask)) {
-            super::menu::close_open_popup(window, cx);
+            // The menu vanishes just as if the attack left the sheet.
             return gpui::Empty.into_any_element();
         }
         let mut menu = super::LayerMenu::new(self.id);
@@ -316,15 +337,34 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
     if !matches!(ask.link, RollLink::D20 { .. }) {
         return element;
     }
+    // A compact attack has a button inside the menu trigger. On a right-click
+    // keep that button from taking the keyboard before the menu sees the field.
+    let element = element.capture_any_mouse_down(|down, window, cx| {
+        if down.button == gpui::MouseButton::Right
+            && let Some(from) = window.focused(cx)
+            && super::find::roll_input(&from, window, cx).is_some()
+        {
+            window.prevent_default();
+        }
+    });
     let id = ElementId::from((owner, "roll-modes"));
     let inspired = ask.roller.is_some() && inspired;
     let menu = id.clone();
     let ask = Rc::new(ask);
     let opening = ask.clone();
     let element = super::menu::menu_asks(element, move |window, cx| {
+        // A roll in Lookup can also return to Amount when the fight is beside it.
+        let rolls = &super::layer::of(window, cx).rolls;
+        // The heading can itself be the opener if the DM tries the updated roll.
+        let opener = rolls.heading.clone();
+        let heading = rolls
+            .fight
+            .filter(|fight| fight.running)
+            .map(|_| opener.unwrap_or_else(|| cx.focus_handle()));
         let rolls = &mut super::layer::of(window, cx).rolls;
         rolls.opened = Some(rolls.offer(&opening));
-        super::menu::open_popup(menu.clone(), window, cx);
+        rolls.heading = heading.clone();
+        super::menu::open_roll(menu.clone(), heading, opening.roller.is_some(), window, cx);
     });
     element.child(Modes {
         id,
@@ -402,7 +442,7 @@ impl RollNumber {
     ) -> gpui::Stateful<gpui::Div> {
         let c = colors();
         let answer = result(ctx, keyboard, &self.link);
-        let mut hint = rolls::hint(&self.link);
+        let roll = rolls::inline_hint(&self.link);
         let name = rolls::number_name(&self.link, &self.words);
         let ask = rolls::Ask {
             intent: rolls::Intent::Number,
@@ -415,18 +455,27 @@ impl RollNumber {
         #[cfg(test)]
         let shown = super::shown_text(shown, &self.words);
         let row = self.row.is_some();
-        let body = match self.row {
-            None => shown,
+        let (body, detail) = match self.row {
+            None => (shown, String::new()),
             Some((label, detail, column)) => {
-                if !detail.is_empty() {
-                    hint = format!("{detail}. {hint}");
-                }
                 let slot = super::h_flex().w(column).flex_none().justify_center();
-                super::h_flex()
+                let body = super::h_flex()
                     .w_full()
                     .child(div().flex_1().min_w_0().whitespace_normal().child(label))
-                    .child(slot.child(shown))
+                    .child(slot.child(shown));
+                let detail = if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!("{detail}.")
+                };
+                (body, detail)
             }
+        };
+        let description = rolls::with_mode_hint(&ask.link, detail);
+        let label = if self.entry.is_empty() {
+            roll.clone()
+        } else {
+            format!("{} · {roll}", self.entry)
         };
         let (id, known) = (self.id.clone(), super::button::element_name(&self.id));
         let element = super::h_flex()
@@ -446,10 +495,20 @@ impl RollNumber {
             .child(body)
             .relative()
             .role(gpui::Role::Button)
-            .aria_label(hint.clone());
+            .aria_label(label)
+            .when(!description.is_empty(), |el| {
+                el.aria_description(description.clone())
+            });
         let element = match answer {
             Some(answer) => element.child(answer),
-            None => super::button::with_hint(element, hint.into(), ring),
+            None => {
+                let hint = if description.is_empty() {
+                    roll
+                } else {
+                    format!("{roll} {description}")
+                };
+                super::button::visual_hint(element, hint.into(), ring)
+            }
         };
         let inspired = ctx.is_some_and(rolls::inspired);
         let element = bind(element, id, ask, Some(keyboard.clone()), inspired);

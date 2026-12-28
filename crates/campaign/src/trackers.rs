@@ -365,14 +365,22 @@ impl Rules {
     }
 }
 
+pub const IN_PLAY: &str = "splat_in_play";
+
+pub fn rules_in_play(entry: &Note) -> Result<Vec<Uuid>, String> {
+    read_in_play(entry.fields.get(IN_PLAY)).map_err(|why| format!("{}: {why}", entry.path))
+}
+
+/// A bad reference leaves the whole list unknown, including the switches for other rules.
 pub fn read_in_play(value: Option<&Value>) -> Result<Vec<Uuid>, String> {
     #[derive(Deserialize)]
     struct Reference {
         id: Uuid,
     }
     let list: Option<Vec<Reference>> =
-        serde_yaml_ng::from_value(value.cloned().unwrap_or_default())
-            .map_err(|error| format!("splat_in_play: {error}"))?;
+        serde_yaml_ng::from_value(value.cloned().unwrap_or_default()).map_err(|_| {
+            format!("“{IN_PLAY}” must be a list of house rules. Give each rule a valid “id”.")
+        })?;
     Ok(list.into_iter().flatten().map(|r| r.id).collect())
 }
 
@@ -588,9 +596,16 @@ fn check_says(
             Some((_, at)) => format!("The mark at {at}"),
             None => "This day mark".to_owned(),
         };
-        return Err(format!(
-            "{mark} repeats table “{key}”. Keep one entry and put all names in one list."
-        ));
+        let named = says
+            .tables
+            .iter()
+            .any(|table| table.key() == key && !table.names().is_empty());
+        let advice = if named {
+            "Keep one entry and put all names in one list."
+        } else {
+            "Keep one entry."
+        };
+        return Err(format!("{mark} repeats table “{key}”. {advice}"));
     }
     for table in says.tables {
         check_table(rules, table.key())?;

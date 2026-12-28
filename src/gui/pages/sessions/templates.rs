@@ -2,10 +2,20 @@
 //! template in an editor.
 use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::lookup::{ContentIndex, IndexRead, Lookup};
+use crate::sessions::TemplateUse;
 use crate::sessions::page::{NewTemplate, Sessions};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
+
+// The previous index can still be on screen while a different set of types is on disk.
+pub(super) fn current_types(lookup: &Lookup) -> Option<std::sync::Arc<ContentIndex>> {
+    match lookup.index_read() {
+        IndexRead::Current => lookup.index(),
+        _ => None,
+    }
+}
 
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -14,9 +24,32 @@ pub(super) fn render(
 ) -> AnyElement {
     let width = root.page_width(window, cx);
     let narrow = width < super::TWO_COLUMNS_FROM;
+    let sessions = &root.app.sessions;
+    let held = sessions.editor_draft(true).is_some() || sessions.gv_new_template_open();
+    let list_only = narrow && sessions.templates_list_only;
+    let fault = sessions.template_error().map(|why| {
+        // Retry takes the list’s keyboard stop until its rows return.
+        let focus = root.pages.sessions.template_keys.focus_handle(cx);
+        let mut message =
+            kit::Message::new(kit::Tone::Error, why.to_owned()).action(retry(cx).track(&focus));
+        if held && list_only {
+            let label = if sessions.gv_new_template_open() {
+                "Return to new template"
+            } else {
+                "Return to editor"
+            };
+            message = message.action(kit::Button::quiet("template-return", label).on_click(
+                kit::clicked(cx, |root| {
+                    root.app.sessions.templates_list_only = false;
+                    root.pages.sessions.focus_template = true;
+                }),
+            ));
+        }
+        message
+    });
     let template = root.app.sessions.open_template();
-    if narrow && root.app.sessions.templates_list_only {
-        return list(root, window, cx);
+    if list_only || (fault.is_some() && !held) {
+        return list(root, fault, window, cx);
     }
     let editor = editor(root, template, window, cx);
     if narrow {
@@ -29,10 +62,11 @@ pub(super) fn render(
         return kit::v_flex()
             .size_full()
             .child(kit::button::flush_toolbar(back))
+            .children(fault)
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
-    let list = list(root, window, cx);
+    let list = list(root, fault, window, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
     let size = kit::EdgeColumn::list(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
     kit::ListDetail::new("template-columns", size, list)
@@ -48,21 +82,42 @@ fn delete_word(name: &str) -> &'static str {
     }
 }
 
-fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn list(
+    root: &mut SplatRoot,
+    fault: Option<kit::Message>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let pane = kit::Pane::new("template-list").header(back_to_sessions(cx).pb(S));
+    if let Some(fault) = fault {
+        return pane.child(fault).into_any_element();
+    }
     let sessions = &root.app.sessions;
     let chosen = sessions.template.clone();
     let chosen = chosen.filter(|_| !sessions.gv_new_template_open());
-    let (world, own): (Vec<_>, Vec<_>) =
-        (sessions.templates.iter()).partition(|template| of_world(root, template));
-    let groups = [("For sessions", own), ("For World notes", world)];
+    let index = current_types(&root.app.lookup);
+    let (world, own): (Vec<_>, Vec<_>) = sessions
+        .templates()
+        .iter()
+        .map(|template| (template, template.purpose(index.as_deref())))
+        .partition(|(_, purpose)| *purpose == TemplateUse::World);
+    let (unknown, own): (Vec<_>, Vec<_>) = own
+        .into_iter()
+        .partition(|(_, purpose)| *purpose == TemplateUse::NeedsTypes);
+    let groups = [
+        ("For sessions", own),
+        ("For World notes", world),
+        ("Type not checked", unknown),
+    ];
     let mut names = Vec::new();
     let mut lines = Vec::new();
     for (title, templates) in groups.iter().filter(|(_, group)| !group.is_empty()) {
         names.push(None);
         lines.push(Err(kit::group_heading(title, 0, lines.is_empty())));
-        for template in templates {
+        for (template, purpose) in templates {
             let kind = match (&template.body, &template.path) {
                 (Err(_), _) => "Cannot read",
+                _ if *purpose == TemplateUse::Both => "Also for World notes",
                 (_, Some(_)) => "Campaign",
                 (_, None) => "Built-in",
             };
@@ -73,7 +128,7 @@ fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         }
     }
     let own = sessions
-        .templates
+        .templates()
         .iter()
         .filter(|t| t.path.is_some() && t.body.is_ok());
     let own: Vec<String> = own.map(|template| template.name.clone()).collect();
@@ -110,26 +165,28 @@ fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let lines = lines.collect();
     let list = keys.column("template-list", "Templates", root, lines, window, cx);
     let list = kit::scroll_column("template-list-scroll", list);
+    pane.fixed()
+        .child(div().flex_1().min_h_0().child(list))
+        .into_any_element()
+}
+
+fn back_to_sessions(cx: &mut Context<SplatRoot>) -> gpui::Div {
     let back = kit::Button::quiet("templates-back", "Sessions")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
-    kit::Pane::new("template-list")
-        .fixed()
-        .header(kit::button::flush_toolbar(back).pb(S))
-        .child(div().flex_1().min_h_0().child(list))
-        .into_any_element()
+    kit::button::flush_toolbar(back)
+}
+
+fn retry(cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("template-retry", "Try again").on_click(kit::clicked(cx, |root| {
+        root.app.sessions.gv_retry_templates()
+    }))
 }
 
 pub(super) fn read_fault(why: String, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::v_flex()
         .child(kit::Message::new(kit::Tone::Error, why))
-        .child(kit::button::line([kit::Button::quiet(
-            "template-retry",
-            "Try again",
-        )
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_retry_templates()
-        }))]))
+        .child(kit::button::line([retry(cx)]))
 }
 
 fn editor(
@@ -140,22 +197,21 @@ fn editor(
 ) -> AnyElement {
     let new_form = root.app.sessions.new_template_form().cloned();
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
+    let index = current_types(&root.app.lookup);
     let pane = if let Some(form) = new_form {
-        let owns_save = super::form::owns_save(root);
-        kit::Pane::new("template").child(new_template(form, focus, owns_save, cx))
+        kit::Pane::new("template").child(new_template(root, form, index.as_deref(), focus, cx))
     } else if let Some(name) = template {
-        let listed = root.app.sessions.listed_template(&name).cloned();
-        let world = (listed.as_ref()).is_some_and(|template| of_world(root, template));
-        let own = listed
-            .as_ref()
-            .is_some_and(|template| template.path.is_some());
+        let listed = root.app.sessions.editor_template(&name);
+        let purpose = listed.map(|template| template.purpose(index.as_deref()));
+        let world = purpose == Some(TemplateUse::World);
+        let own = listed.is_some_and(|template| template.path.is_some());
         let line = kit::h_flex()
             .gap(L)
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, colors().text, name.clone()).flex_1());
         let (line, words) = match (
             root.app.sessions.editor_draft(true).is_some(),
-            listed.map(|template| template.body),
+            listed.map(|template| &template.body),
         ) {
             (true, _) => template_editor(root, line, (name, world), focus, window, cx),
             (false, Some(Ok(body))) if !own => {
@@ -169,21 +225,24 @@ fn editor(
                     }));
                 let line = line.max_w(theme::READER_MEASURE);
                 let line = line.child(kit::status(&read_only)).child(customize);
-                let text = kit::markdown("template-preview", body.source).written();
+                let text = kit::markdown("template-preview", body.source.clone()).written();
                 let text = div().max_w(theme::READER_MEASURE).child(text);
                 let text = kit::scroll_column("template-built-in", text);
                 (line, text.into_any_element())
             }
             (false, body) => {
-                let why = body.and_then(Result::err);
+                let why = body.and_then(|body| body.as_ref().err()).cloned();
                 let why = why.unwrap_or_else(|| format!("Could not open {name}.md."));
                 (line, read_fault(why, cx).into_any_element())
             }
         };
-        let help = if world {
-            "Each new World note of this type starts from this template."
-        } else {
-            "A new session starts from one of these."
+        let help = match purpose {
+            Some(TemplateUse::World) => {
+                "Each new World note of this type starts from this template."
+            }
+            Some(TemplateUse::Both) => SHARED,
+            Some(TemplateUse::NeedsTypes) => "Check Lookup for the campaign’s World types.",
+            _ => "A new session starts from one of these.",
         };
         let header = kit::v_flex().gap(S).pb(S);
         kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)
@@ -193,14 +252,7 @@ fn editor(
     pane.into_any_element()
 }
 
-/// The template is for World notes and not for sessions. The name of a type is one of Splat's, or
-/// one that the notes here use.
-pub(super) fn of_world(root: &SplatRoot, template: &crate::sessions::Template) -> bool {
-    let index = root.app.lookup.index();
-    let name = &template.name;
-    let own = index.is_some_and(|index| crate::world::is_own_template(&index, name));
-    template.of_world(own || crate::sessions::world_template(name))
-}
+const SHARED: &str = "World also uses this template. It fills the title, date, time and campaign. Only sessions fill the number.";
 
 /// The fields that Splat fills in a new note, put in at the caret.
 fn insert_field(
@@ -276,13 +328,12 @@ fn template_editor(
             toggle.toggle_source(window, cx);
         });
     let fields = insert_field(world, &path, &handle, cx);
-    let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
-        cx,
-        move |root| {
+    let delete = kit::Button::quiet("template-delete", delete_word(&name))
+        .blocked(root.app.sessions.template_action_blocked())
+        .on_click(kit::clicked(cx, move |root| {
             let seen = root.app.sessions.template_print(&name);
             root.app.sessions.gv_delete_template(&name, seen)
-        },
-    ));
+        }));
     let line = line.flex_wrap().child(status).child(fields);
     let line = line.child(source).child(delete);
     let (edited, stepped) = (path.clone(), path.clone());
@@ -325,13 +376,22 @@ pub(super) fn create_template(root: &mut SplatRoot) {
 }
 
 fn new_template(
+    root: &SplatRoot,
     form: NewTemplate,
+    index: Option<&ContentIndex>,
     focus: bool,
-    owns_save: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let file = form.file();
-    let destination = file.map(|(name, _)| format!("{}/{name}.md", crate::sessions::TEMPLATES));
+    let shared = file
+        .as_ref()
+        .is_ok_and(|(name, _)| crate::sessions::world_template(index, name));
+    let destination = file.and_then(|(name, _)| {
+        if let Some(why) = root.app.sessions.template_action_blocked() {
+            return Err(why.to_owned());
+        }
+        Ok(format!("{}/{name}.md", crate::sessions::TEMPLATES))
+    });
     let (title, label, help) = match form.of_world {
         true => (
             "New template for World notes",
@@ -341,11 +401,15 @@ fn new_template(
         false => (
             "New template for sessions",
             "Template name",
-            "Starts with the title line only.",
+            if shared {
+                SHARED
+            } else {
+                "Starts with the title line only."
+            },
         ),
     };
     let create = kit::Button::primary("template-create", "Create template")
-        .key_when("Ctrl+S", owns_save)
+        .key_when("Ctrl+S", super::form::owns_save(root))
         .on_click(kit::clicked(cx, create_template));
     let cancel = kit::Button::quiet("template-cancel", "Cancel")
         .on_click(kit::clicked(cx, |root| {

@@ -10,6 +10,7 @@ use crate::content::{Entry, Reference};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use splat_campaign::file_batch::Change;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,12 +45,19 @@ pub struct EnabledPackage {
 
 struct SharedEntry {
     entry: Entry,
-    owner: PackageOwner,
+    owner: Arc<PackageOwner>,
     package: String,
     words: String,
     path: PathBuf,
     listed: Vec<String>,
     selected: bool,
+}
+struct SharedFile<'a> {
+    source: &'a SharedEntry,
+    current: Cow<'a, str>,
+    previous: Option<&'a str>,
+    target: Entry,
+    listed: Vec<String>,
 }
 type Assignments = BTreeMap<String, BTreeSet<String>>;
 type GroupsByKey<'a> = BTreeMap<&'a String, (Vec<&'a String>, Vec<String>)>;
@@ -61,10 +69,81 @@ pub struct Destinations {
     keys: Keys,
     /// The chosen packages that Splat could not read whole. An entry that is not found can be there.
     unread: BTreeSet<Uuid>,
+    uncertain: ReturnHolds,
+}
+#[derive(Default)]
+struct ReturnHolds {
+    /// Why a package without a known choice may still be selected.
+    other: Option<String>,
+    /// An explicit answer overrides the fallback. None means the choice is clear.
+    packages: BTreeMap<Uuid, Option<String>>,
+}
+enum Return<'a> {
+    Keep,
+    Hold(&'a str),
+    Move,
 }
 impl SharedEntry {
     fn label(&self) -> String {
         format!("{} ({})", self.entry.name, self.package)
+    }
+
+    fn checked<'a>(&'a self, pending: Option<&'a Note>) -> Result<SharedFile<'a>, String> {
+        self.owner.check(&self.path)?;
+        self.read(pending)
+    }
+
+    fn read<'a>(&'a self, pending: Option<&'a Note>) -> Result<SharedFile<'a>, String> {
+        let current = match pending {
+            Some(write) => Cow::Borrowed(write.text.as_str()),
+            None => Cow::Owned(
+                fs::read_to_string(&self.path)
+                    .map_err(splat_content::file_fault::on_read(&self.path))?,
+            ),
+        };
+        let target = Entry::parse(&self.path.to_string_lossy(), &current)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        if self.entry.id != target.id {
+            return Err(format!("Another note is at {}.", self.path.display()));
+        }
+        let listed = listed_ids(&target);
+        Ok(SharedFile {
+            source: self,
+            current,
+            previous: pending.and_then(|write| write.previous.as_deref()),
+            target,
+            listed,
+        })
+    }
+}
+impl SharedFile<'_> {
+    fn check_ids(&self) -> Result<(), String> {
+        if self.target.fields.get(DNDBEYOND_IDS).is_some_and(|field| {
+            !field.is_null()
+                && field
+                    .as_sequence()
+                    .is_none_or(|ids| ids.len() != self.listed.len())
+        }) {
+            return Err(format!(
+                "Use a list of text values for {DNDBEYOND_IDS} in {}. Put quotes around a number.",
+                self.source.path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    // A partial list can identify a rule. Only a write needs the whole list.
+    fn into_write(self, text: String) -> Result<Note, String> {
+        self.check_ids()?;
+        let original = self
+            .previous
+            .map_or_else(|| self.current.into_owned(), str::to_owned);
+        Ok(Note {
+            path: self.source.path.clone(),
+            mode: super::campaign::Mode::Package(self.source.owner.clone()),
+            previous: Some(original),
+            text,
+        })
     }
 }
 impl Destinations {
@@ -90,10 +169,11 @@ impl Destinations {
                 d.unread.insert(p.id);
                 continue;
             };
-            let owner = PackageOwner {
-                path: p.path.join(&owner.path),
+            let owner = Arc::new(PackageOwner {
+                root: p.path.clone(),
+                manifest: owner.path.clone(),
                 id: p.id,
-            };
+            });
             let selected = p.only.map(|only| {
                 let (mut ids, mut keys) = (BTreeSet::new(), BTreeSet::new());
                 for r in only {
@@ -144,6 +224,22 @@ impl Destinations {
         self.unread.extend(packages);
         self
     }
+    pub fn hold_returns(
+        mut self,
+        other: Option<String>,
+        packages: BTreeMap<Uuid, Option<String>>,
+    ) -> Self {
+        self.uncertain = ReturnHolds { other, packages };
+        self
+    }
+    pub(super) fn campaign_folder(
+        &self,
+        campaign: &Path,
+    ) -> Result<Arc<crate::content::Folder>, String> {
+        let folder = crate::content::read_campaign(campaign, self.campaign)?;
+        folder.other_campaigns.check_destination(MANIFEST)?;
+        Ok(folder)
+    }
     fn owner(&self, campaign: &Path) -> Result<Uuid, String> {
         if let Some(id) = self.campaign {
             return Ok(id);
@@ -166,12 +262,31 @@ impl Destinations {
             .iter()
             .any(|e| e.selected && Some(e.owner.id) == r.package() && e.entry.id == r.id)
     }
-    /// The campaign does not choose the package of this route now, or the package has no such entry.
-    fn left(&self, r: &Route) -> bool {
-        let read = r.package().is_some_and(|id| !self.unread.contains(&id));
-        read && !self.holds(r)
+    /// Bring a definition back only when we know its package or entry is no longer chosen.
+    fn returning(&self, r: &Route) -> Return<'_> {
+        let Some(id) = r.package() else {
+            return Return::Keep;
+        };
+        if self.holds(r) {
+            return Return::Keep;
+        }
+        let reason = self
+            .uncertain
+            .packages
+            .get(&id)
+            .unwrap_or(&self.uncertain.other);
+        if let Some(why) = reason {
+            return Return::Hold(why);
+        }
+        if self.unread.contains(&id) {
+            return Return::Keep;
+        }
+        Return::Move
     }
-    fn target(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
+    fn target(&self, package: Uuid, id: Uuid) -> Result<SharedFile<'_>, String> {
+        self.selected(package, id)?.checked(None)
+    }
+    fn selected(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
         let entries: Vec<_> = self
             .entries
             .iter()
@@ -180,7 +295,6 @@ impl Destinations {
         let e = entries
             .first()
             .ok_or("The package or its note is no longer available.")?;
-        e.owner.check()?;
         if entries.len() > 1 {
             let paths = entries
                 .iter()
@@ -225,15 +339,46 @@ impl Destinations {
         if species.is_empty() { matches } else { species }
     }
 }
-#[derive(Clone)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct PackageOwner {
-    path: PathBuf,
+    root: PathBuf,
+    manifest: String,
     id: Uuid,
 }
 
 impl PackageOwner {
-    pub(super) fn check(&self) -> Result<(), String> {
-        let path = &self.path;
+    fn relative<'a>(&self, path: &'a Path) -> Result<&'a Path, String> {
+        path.strip_prefix(&self.root)
+            .map_err(|_| format!("{} is outside this package.", path.display()))
+    }
+
+    pub(super) fn check(&self, path: &Path) -> Result<(), String> {
+        crate::content::check_package_note(&self.root, &self.relative(path)?.to_string_lossy())?;
+        crate::content::check_package_note(&self.root, &self.manifest)?;
+        self.check_manifest()
+    }
+
+    // Check each directory once before the first write, including on Undo.
+    pub(super) fn check_files<'a>(
+        files: impl Iterator<Item = (&'a Self, &'a Path)>,
+    ) -> Result<(), String> {
+        let mut packages = BTreeMap::<_, Vec<_>>::new();
+        for (owner, path) in files {
+            packages
+                .entry(owner)
+                .or_default()
+                .push(owner.relative(path)?);
+        }
+        for (owner, mut paths) in packages {
+            paths.push(Path::new(&owner.manifest));
+            crate::content::check_file_owners(&owner.root, None, paths.into_iter())?;
+            owner.check_manifest()?;
+        }
+        Ok(())
+    }
+
+    fn check_manifest(&self) -> Result<(), String> {
+        let path = &self.root.join(&self.manifest);
         let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
         let entry = Entry::parse(&path.to_string_lossy(), &text)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -522,6 +667,7 @@ pub(super) fn route(
     campaign: &Path,
     destinations: &Destinations,
     mut notes: Vec<ContentNote>,
+    allowed: Option<&BTreeSet<PathBuf>>,
 ) -> Result<Routed, String> {
     let creature = notes.pop().ok_or("Missing creature")?;
     let root = campaign.join("Characters").join("D&D Beyond");
@@ -564,7 +710,9 @@ pub(super) fn route(
             let name = &entry.name;
             let kind = &entry.kind;
             let new = match destinations.listed(&sources).as_slice() {
-                [f] if destinations.target(f.owner.id, f.entry.id).is_ok() => {
+                [f] if destinations.selected(f.owner.id, f.entry.id).is_ok() => {
+                    // A new link needs a safe target even if the rule is complete.
+                    f.owner.check(&f.path)?;
                     key = sources[0].clone();
                     Route::shared(name, kind, f, &root, vec![])
                 }
@@ -602,8 +750,15 @@ pub(super) fn route(
                 placed.push((note.entry, path, relative.clone()));
             }
             Place::Package { package, link } => {
-                let found = match destinations.target(*package, route.id) {
+                let found = match destinations.selected(*package, route.id) {
+                    // Apply can change only the reviewed targets. A different
+                    // item on the same sheet keeps its link and its own IDs.
+                    Ok(live) if allowed.is_some_and(|paths| !paths.contains(&live.path)) => {
+                        Some(&live.path)
+                    }
                     Ok(live) => {
+                        // Check owners together once we know which files need a write.
+                        let file = live.read(shared.get(&live.path))?;
                         for source in route.sources.iter().filter(|id| !live.listed.contains(id)) {
                             if !destinations.listed(std::slice::from_ref(source)).is_empty() {
                                 return Err(format!(
@@ -613,9 +768,8 @@ pub(super) fn route(
                                 ));
                             }
                         }
-                        if let Ok(Some(write)) =
-                            package_write(live, shared.get(&live.path), Some(entry), &route.sources)
-                        {
+                        if let Ok(Some(text)) = package_patch(&file, Some(entry), &route.sources) {
+                            let write = file.into_write(text)?;
                             shared.insert(write.path.clone(), write);
                         }
                         Some(&live.path)
@@ -655,32 +809,20 @@ pub(super) fn route(
         updates,
     })
 }
-fn package_write(
-    live: &SharedEntry,
-    pending: Option<&Note>,
+fn package_patch(
+    file: &SharedFile<'_>,
     note: Option<&Entry>,
     sources: &[String],
-) -> Result<Option<Note>, String> {
-    let path = &live.path;
-    let read;
-    let (previous, current) = match pending {
-        Some(write) => (write.previous.as_deref().unwrap(), write.text.as_str()),
-        None => {
-            if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
-                return Err("This package file is read only.".into());
-            }
-            read = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
-            (read.as_str(), read.as_str())
-        }
-    };
-    let target = Entry::parse(&path.to_string_lossy(), current)?;
-    if live.entry.id != target.id {
-        return Err(format!("Another note is at {}.", path.display()));
+) -> Result<Option<String>, String> {
+    let path = &file.source.path;
+    if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
+        return Err("This package file is read only.".into());
     }
+    let target = &file.target;
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
     let mut changed = Vec::new();
-    let mut listed = listed_ids(&target);
-    if sources.iter().any(|source| !listed.contains(source)) {
+    if sources.iter().any(|source| !file.listed.contains(source)) {
+        let mut listed = file.listed.clone();
         listed.extend_from_slice(sources);
         listed.sort();
         listed.dedup();
@@ -690,7 +832,7 @@ fn package_write(
     if let Some(note) = note.filter(|note| note.kind == target.kind) {
         let before = changed.len();
         for field in RULE_FIELDS {
-            match (json_field(note, field), json_field(&target, field)) {
+            match (json_field(note, field), json_field(target, field)) {
                 (Some(value), None) => {
                     merged[field] = value;
                     changed.push(field);
@@ -727,14 +869,9 @@ fn package_write(
                 .map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let text = crate::content::formats::patch_model(current, &changes)
+    let text = crate::content::formats::patch_model(&file.current, &changes)
         .map_err(|why| format!("{}: {why}", path.display()))?;
-    Ok(Some(Note {
-        path: path.to_owned(),
-        mode: super::campaign::Mode::Package(live.owner.clone()),
-        previous: Some(previous.to_owned()),
-        text,
-    }))
+    Ok(Some(text))
 }
 fn fill(target: &mut Value, source: &Value) -> bool {
     match (&mut *target, source) {
@@ -816,6 +953,15 @@ impl Proposal {
     ) -> Self {
         Self::new(key, name, kind, change, blocked.map(str::to_owned))
     }
+    // A fresh catalogue can exclude a mixed package altogether. Name the
+    // reviewed note even when its entry is no longer available.
+    fn target_problem(&self, d: &Destinations) -> Option<String> {
+        let to = self.to.as_ref()?;
+        match d.selected(to.package()?, to.id) {
+            Ok(live) => live.checked(None).and_then(|file| file.check_ids()).err(),
+            Err(why) => Some(format!("{}: {why}", self.target.as_ref()?.display())),
+        }
+    }
     fn shared(
         &self,
         campaign: &Path,
@@ -826,19 +972,16 @@ impl Proposal {
         let Some(package) = to.package() else {
             return Ok(true);
         };
-        let live = d.target(package, to.id)?;
+        let live = d.selected(package, to.id)?;
         let mut changed = false;
         for (_, route) in &self.from {
             let relative = route.path().ok_or("Missing campaign path")?;
             let generated = fs::read_to_string(package_path(campaign, relative)?)
                 .ok()
                 .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated).ok());
-            if let Some(write) = package_write(
-                live,
-                writes.get(&live.path),
-                generated.as_ref(),
-                &to.sources,
-            )? {
+            let file = live.checked(writes.get(&live.path))?;
+            if let Some(text) = package_patch(&file, generated.as_ref(), &to.sources)? {
+                let write = file.into_write(text)?;
                 changed = true;
                 writes.insert(write.path.clone(), write);
             }
@@ -973,7 +1116,7 @@ fn return_groups<'a>(
 ) -> BTreeMap<&'a String, Vec<String>> {
     let mut returning = BTreeMap::new();
     for (key, route) in &manifest.routes {
-        if route.kind == "rule" && destinations.left(route) {
+        if route.kind == "rule" && matches!(destinations.returning(route), Return::Move) {
             returning.insert(key, route);
         }
     }
@@ -1156,7 +1299,7 @@ fn check_with(
     if manifest.previous.is_none() {
         return Ok(Vec::new());
     }
-    let folder = crate::content::read_folder(campaign)?;
+    let folder = destinations.campaign_folder(campaign)?;
     let notes = Notes::read(&folder, Some(destinations))?;
     let cached = records.iter().map(|r| r.definition.splat_id).collect();
     let unreadable = notes.unknown.clone();
@@ -1271,10 +1414,15 @@ fn check_with(
         for k in keys {
             let r = &manifest.routes[k];
             taken.insert(k.clone());
-            let problem = notes
-                .problem(r.id)
+            // Check even a hidden source. shared() reads its original path.
+            let path = r.path().unwrap();
+            let problem = folder
+                .other_campaigns
+                .check_destination(path)
+                .err()
+                .or_else(|| notes.problem(r.id))
                 .or_else(|| notes.several(r.id))
-                .or_else(|| notes.misplaced(r.id, r.path().unwrap()))
+                .or_else(|| notes.misplaced(r.id, path))
                 .or_else(|| local(r).and_then(|e| kept_note(campaign, e)))
                 .or_else(|| user_block(r.id).map(|(_, why)| why));
             if problem.is_some() && p.review_file.is_none() {
@@ -1325,6 +1473,7 @@ fn check_with(
         }
         let mut p = Proposal::new(key, &r.name, &r.kind, Move::Unknown, notes.problem(r.id));
         p.from.push((key.clone(), r.clone()));
+        let back = destinations.returning(r);
         if notes.unused(r.id) && !pending.contains(&r.id) {
             p.change = Move::Forget;
             if r.path().is_some() {
@@ -1332,7 +1481,9 @@ fn check_with(
                 p.note = local(r).map(file);
             }
         } else if r.path().is_some() && local(r).is_none() && p.blocked.is_some() {
-        } else if destinations.left(r) {
+        } else if let Return::Hold(why) = back {
+            p.blocked.get_or_insert_with(|| why.to_owned());
+        } else if matches!(back, Return::Move) {
             p.change = Move::ToCampaign;
             let id = campaign_entry_id(owner, key);
             let path = note_path_for(&r.kind, &r.name, id);
@@ -1458,6 +1609,7 @@ pub struct Applied {
     lines: Vec<Line>,
     writes: Arc<Writes>,
     campaign: PathBuf,
+    owner: Option<Uuid>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -1493,6 +1645,7 @@ impl Applied {
             lines,
             writes: Arc::default(),
             campaign: PathBuf::new(),
+            owner: None,
         }
     }
 
@@ -1504,6 +1657,7 @@ impl Applied {
             lines,
             writes: Arc::new(writes),
             campaign: PathBuf::new(),
+            owner: None,
         }
     }
 
@@ -1530,7 +1684,7 @@ impl Applied {
     pub fn undo(&self) -> Undone {
         let _saving = saving();
         self.writes
-            .undo(|changes| still_needed(&self.campaign, changes))
+            .undo(|changes| still_needed(&self.campaign, self.owner, changes))
     }
 
     #[must_use = "the count of what was done is the only reason to ask for it"]
@@ -1581,9 +1735,10 @@ fn apply_with(
         lines,
         writes: Arc::new(writes),
         campaign: campaign.to_owned(),
+        owner: destinations.campaign,
     }
 }
-fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
+fn still_needed(campaign: &Path, owner: Option<Uuid>, changes: &[Change]) -> Option<Undone> {
     let relative = |path: &Path| {
         path.strip_prefix(campaign)
             .ok()
@@ -1599,22 +1754,29 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
         .filter(|change| change.after.is_none())
         .filter_map(|change| Some((change, parsed(&change.path, change.before.as_deref())?.id)))
         .collect();
-    if removed.is_empty() {
-        return None;
-    }
-
-    let folder = match crate::content::read_folder(campaign) {
-        Ok(f) => f,
-        Err(e) => return Some(Undone::Refused(e)),
-    };
-    let notes = match Notes::read(&folder, None) {
-        Ok(n) => n,
-        Err(e) => return Some(Undone::Refused(e)),
-    };
     let touched: BTreeSet<String> = changes
         .iter()
         .filter_map(|change| relative(&change.path))
         .collect();
+    if touched.is_empty() {
+        return None;
+    }
+    let folder = match crate::content::read_campaign(campaign, owner) {
+        Ok(f) => f,
+        Err(e) => return Some(Undone::Refused(e)),
+    };
+    for path in &touched {
+        if let Err(e) = folder.other_campaigns.check_destination(path) {
+            return Some(Undone::Refused(e));
+        }
+    }
+    if removed.is_empty() {
+        return None;
+    }
+    let notes = match Notes::read(&folder, None) {
+        Ok(n) => n,
+        Err(e) => return Some(Undone::Refused(e)),
+    };
     let restored: Vec<Entry> = changes
         .iter()
         .filter_map(|change| parsed(&change.path, change.after.as_deref()))
@@ -1660,7 +1822,10 @@ fn apply_lines(
     let mut seen = BTreeSet::new();
     for (i, p) in reviewed.iter().enumerate() {
         if !seen.insert(&p.key) || p.blocked.is_some() || !fresh.contains(p) {
-            results[i] = Some(Outcome::Stale);
+            results[i] = Some(
+                p.target_problem(d)
+                    .map_or(Outcome::Stale, Outcome::not_done),
+            );
         } else if p.change == Move::Forget {
             removals.push(i);
         } else {
@@ -1691,7 +1856,7 @@ fn apply_lines(
                     planned.routes.remove(key);
                 }
                 planned.routes.insert(p.key.clone(), to.clone());
-                targets.extend(p.target.as_ref());
+                targets.extend(p.target.iter().cloned());
             }
         }
         let count = moves.len();
@@ -1705,7 +1870,7 @@ fn apply_lines(
             if !moves.values().any(|ids| ids.contains(&id)) {
                 continue;
             }
-            match r.plan(campaign, d, false, planned.clone()) {
+            match r.plan(campaign, d, false, planned.clone(), Some(&targets)) {
                 Ok(files) => {
                     for note in files {
                         if matches!(note.mode, super::campaign::Mode::Generated(_))
@@ -1742,6 +1907,7 @@ fn apply_lines(
             if routes {
                 planned.text(d.owner(campaign)?)?;
             }
+            Note::check_packages(writes.values())?;
             for (path, n) in writes.into_iter().chain(local) {
                 replaced(&path, n.publish(lock)?)?;
                 written.insert(path);
@@ -1886,7 +2052,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
-    use super::super::tests::sample;
+    use super::super::tests::{campaign_file, sample};
     use super::*;
     const WORDS: &str = "A slim wand of dark wood that hums when held.";
     const CAMPAIGN: Uuid = Uuid::from_u128(1);
@@ -1894,6 +2060,7 @@ mod tests {
     const WAND: Uuid = Uuid::from_u128(3);
     const IDENTITY: &str = "item:1:8";
     const LISTED: &str = "splat_dndbeyond_ids:\n- item:1:8\n";
+    const BROKEN_GAME: &str = "---\nsplat_schema: 2\nsplat_id: wrong\nsplat_kind: campaign\nsplat_name: Other\nsplat_namespace: other\n---\n";
     fn save_sheet(campaign: &Path, destinations: &Destinations, record: &EntitySnapshot) {
         record
             .save_campaign_copy_to(campaign, destinations)
@@ -1954,15 +2121,15 @@ mod tests {
         (campaign, shared, folder)
     }
     fn enabled(folder: &Path) -> Destinations {
-        Destinations::new(
-            CAMPAIGN,
-            vec![EnabledPackage {
-                id: PACKAGE,
-                name: "Test".into(),
-                path: folder.to_owned(),
-                only: None,
-            }],
-        )
+        Destinations::new(CAMPAIGN, vec![choice(folder, PACKAGE)])
+    }
+    fn choice(folder: &Path, id: Uuid) -> EnabledPackage {
+        EnabledPackage {
+            id,
+            name: "Test".into(),
+            path: folder.to_owned(),
+            only: None,
+        }
     }
     fn none() -> Destinations {
         Destinations::new(CAMPAIGN, Vec::new())
@@ -2002,6 +2169,7 @@ mod tests {
     fn matching_words_alone_only_suggest_a_move_and_applying_it_writes_the_id() {
         let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = package_with(shared.path(), "", WORDS);
+        let _registered = crate::content::keep_campaign_reader(&folder, None);
         let destinations = enabled(&folder);
         let records = [with_words()];
         save_sheet(campaign.path(), &destinations, &records[0]);
@@ -2029,7 +2197,58 @@ mod tests {
             refused.done() == 0 && (tree(campaign.path()), tree(&folder)) == before,
             "Apply leaves both folders alone when the package owner changed"
         );
-        fs::write(&manifest, owner).unwrap();
+        fs::write(&manifest, &owner).unwrap();
+        let folders = || (tree(campaign.path()), tree(&folder));
+        let hold = |d: &Destinations| {
+            let before = folders();
+            let rows = review(campaign.path(), d, &records);
+            assert!(
+                rows.iter().any(|row| row.change == to_rod()
+                    && row
+                        .blocked
+                        .as_deref()
+                        .is_some_and(|why| why.contains("Items/Rod.md"))),
+                "Review must name the shared item in the other campaign: {rows:?}"
+            );
+            let result = apply(campaign.path(), d, &records, &keys);
+            assert!(
+                matches!(&result.lines()[0].outcome, Outcome::NotDone { reason, .. } if reason.contains("Items/Rod.md"))
+                    && !result.wrote()
+                    && folders() == before,
+                "Apply must name the shared item and leave both folders alone: {result:?}"
+            );
+        };
+        let items = folder.join("Items");
+        let game = campaign_file(&items, Uuid::new_v4());
+        hold(&destinations);
+        // Discovery excludes the whole folder when the catalogue sees two owners.
+        let mixed = enabled(&folder);
+        assert!(review(campaign.path(), &mixed, &records).is_empty());
+        let before = folders();
+        let skipped = apply(campaign.path(), &mixed, &records, &keys);
+        assert!(
+            matches!(&skipped.lines()[0].outcome, Outcome::NotDone { reason, .. } if reason.contains("Items/Rod.md"))
+                && !skipped.wrote()
+                && folders() == before,
+            "a stale Apply must name the note removed from the catalogue"
+        );
+        fs::write(&game, "").unwrap();
+        hold(&enabled(&folder));
+        fs::remove_file(&game).unwrap();
+        let other = items.join("Other.md");
+        fs::write(&other, BROKEN_GAME).unwrap();
+        hold(&enabled(&folder));
+        fs::remove_file(&other).unwrap();
+        // An unrelated branch does not claim the destination of a prepared move.
+        let sibling = folder.join("Other");
+        fs::create_dir(&sibling).unwrap();
+        campaign_file(&sibling, Uuid::new_v4());
+        fs::write(
+            sibling.join("Package.md"),
+            owner.replace(&PACKAGE.to_string(), &Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let start = folders();
         let applied = apply(campaign.path(), &destinations, &records, &keys);
         assert_eq!(outcomes(&applied, &keys), [Outcome::Moved]);
         assert!(old.exists());
@@ -2037,6 +2256,38 @@ mod tests {
         let text = fs::read_to_string(folder.join("Items/Rod.md")).unwrap();
         let entry = Entry::parse("Rod.md", &text).unwrap();
         assert_eq!(listed_ids(&entry), [IDENTITY]);
+        let refuse = |file: &str| {
+            let before = folders();
+            let result = applied.undo();
+            assert!(
+                matches!(&result, Undone::Refused(why) if why.contains(file))
+                    && folders() == before,
+                "Undo must name {file} and keep both folders: {result:?}"
+            );
+        };
+        fs::write(
+            &manifest,
+            owner.replace(&PACKAGE.to_string(), &Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        refuse("Package.md");
+        fs::remove_file(&manifest).unwrap();
+        refuse("Package.md");
+        fs::write(&manifest, owner).unwrap();
+        let game = campaign_file(&items, Uuid::new_v4());
+        refuse("Items/Rod.md");
+        fs::write(&game, "").unwrap();
+        refuse("Items/Rod.md");
+        fs::remove_file(game).unwrap();
+        let unrelated = sibling.join("DM.md");
+        fs::write(&unrelated, "Keep these words.\n").unwrap();
+        assert!(matches!(applied.undo(), Undone::Done { .. }));
+        assert_eq!(
+            fs::read_to_string(&unrelated).unwrap(),
+            "Keep these words.\n"
+        );
+        fs::remove_file(unrelated).unwrap();
+        assert_eq!(folders(), start);
     }
     fn sheet_requires(record: &EntitySnapshot, campaign: &Path, id: Uuid) -> bool {
         let text = fs::read_to_string(record.campaign_path(campaign)).unwrap();
@@ -2199,6 +2450,17 @@ mod tests {
             [Some(rod.clone()), None],
             "the staff added nothing of its own"
         );
+        let game = campaign_file(rod.parent().unwrap(), Uuid::new_v4());
+        let before = (tree(campaign.path()), tree(&folder));
+        let undo = applied.undo();
+        assert!(
+            matches!(&undo, Undone::Refused(why) if why.contains("Items/Rod.md"))
+                && (tree(campaign.path()), tree(&folder)) == before,
+            "a partial Apply must check its only write before Undo: {undo:?}"
+        );
+        fs::remove_file(game).unwrap();
+        assert!(matches!(applied.undo(), Undone::Done { .. }));
+        assert_eq!(fs::read_to_string(rod).unwrap(), rod_before);
     }
     #[test]
     fn a_comment_on_a_route_stays_and_stops_only_the_removal_of_that_route() {
@@ -2246,6 +2508,173 @@ mod tests {
         }
         let after = fs::read_to_string(&manifest).unwrap();
         assert!(after.contains("name: Rope # mine\n") && !after.contains("name: Lamp\n"));
+    }
+    fn staff_note(id: Uuid, words: &str) -> String {
+        package_note("splat_dndbeyond_ids:\n- item:1:9\n", words)
+            .replace(&WAND.to_string(), &id.to_string())
+            .replace("test:items/wand", "test:items/staff")
+            .replace("Rod", "Staff")
+    }
+    #[test]
+    fn a_shared_item_in_another_campaign_stops_the_sheet_before_its_first_write() {
+        for routed in [false, true] {
+            let (campaign, shared, folder) = campaign_with_listed_rod();
+            let book = shared.path().join("second-book");
+            let package = Uuid::new_v4();
+            let owner = fs::read_to_string(folder.join("Package.md")).unwrap();
+            fs::create_dir(&book).unwrap();
+            fs::write(
+                book.join("Package.md"),
+                owner.replace(&PACKAGE.to_string(), &package.to_string()),
+            )
+            .unwrap();
+            let _registered = crate::content::keep_campaign_reader(&book, None);
+            let enabled = || {
+                Destinations::new(
+                    CAMPAIGN,
+                    vec![choice(&folder, PACKAGE), choice(&book, package)],
+                )
+            };
+            let root = campaign.path();
+            campaign_file(root, CAMPAIGN);
+            let rules = book.join("Rules");
+            fs::create_dir(&rules).unwrap();
+            let staff = rules.join("Staff.md");
+            let id = Uuid::new_v4();
+            let words = staff_note(id, WORDS);
+            fs::write(&staff, &words).unwrap();
+            let rod = folder.join("Items/Rod.md");
+            let original = fs::read(&rod).unwrap();
+            let record = character(201, "Ash", &[(8, "Wand", WORDS), (9, "Staff", WORDS)]);
+            let batch = enabled();
+            if routed {
+                let just_staff = Destinations::new(CAMPAIGN, vec![choice(&book, package)]);
+                save_sheet(root, &just_staff, &record);
+                assert!(sheet_requires(&record, root, id));
+                assert!(!sheet_requires(&record, root, WAND));
+                let game = rules.join("Game.md");
+                fs::write(&game, BROKEN_GAME).unwrap();
+                let both = enabled();
+                let before = tree(shared.path());
+                let mut ash = record.clone();
+                let saved_hp = || {
+                    let text = fs::read_to_string(record.campaign_path(root)).unwrap();
+                    let sheet = Entry::parse("Ash.md", &text).unwrap();
+                    sheet.fields["splat_initial"]["hp"].as_i64()
+                };
+                let saved = [false, true].map(|replace| {
+                    ash.initial.hp -= 1;
+                    let result = if replace {
+                        ash.overwrite_campaign_copy_to(root, &both).map(drop)
+                    } else {
+                        ash.save_campaign_copy_to(root, &both).map(drop)
+                    };
+                    assert_eq!(tree(shared.path()), before);
+                    (result, saved_hp())
+                });
+                let records = [ash];
+                let mut moves = review(root, &both, &records);
+                moves.retain(|p| p.change == to_rod());
+                assert_eq!(moves.len(), 1);
+                assert!(moves[0].blocked.is_none());
+                let untouched = tree(&book);
+                let applied = apply(root, &both, &records, &moves);
+                let hp = record.initial.hp;
+                assert_eq!(
+                    (saved, outcomes(&applied, &moves)),
+                    (
+                        [(Ok(()), Some(hp - 1)), (Ok(()), Some(hp - 2))],
+                        vec![Outcome::Moved]
+                    ),
+                    "An unchanged Staff must allow HP updates and a move of Ash’s Wand"
+                );
+                assert_eq!(saved_hp(), Some(hp - 2));
+                assert!(sheet_requires(&record, root, WAND) && sheet_requires(&record, root, id));
+                assert_ne!(fs::read(&rod).unwrap(), original);
+                assert_eq!(tree(&book), untouched);
+                fs::remove_file(game).unwrap();
+                // A regenerated package needs the imported facts again.
+                fs::write(&rod, &original).unwrap();
+                fs::write(&staff, &words).unwrap();
+            }
+            let hold = |d: &Destinations| {
+                let before = (tree(root), tree(shared.path()));
+                for replace in [false, true] {
+                    let result = if replace {
+                        record.overwrite_campaign_copy_to(root, d).map(drop)
+                    } else {
+                        record.save_campaign_copy_to(root, d).map(drop)
+                    };
+                    assert!(
+                        result
+                            .as_ref()
+                            .is_err_and(|error| error.to_string().contains("Rules/Staff.md"))
+                            && (tree(root), tree(shared.path())) == before,
+                        "Refresh and Replace must name the claimed item and leave the first item alone: {result:?}"
+                    );
+                }
+            };
+            let game = campaign_file(&rules, Uuid::new_v4());
+            hold(&batch);
+            let mixed = enabled();
+            assert!(mixed.lists(IDENTITY) && !mixed.lists("item:1:9"));
+            let independent = character(202, "Oak", &[(8, "Wand", WORDS)]);
+            let before = tree(&book);
+            save_sheet(root, &mixed, &independent);
+            assert_eq!(tree(&book), before);
+            assert!(sheet_requires(&independent, root, WAND));
+            assert_ne!(fs::read(&rod).unwrap(), original);
+            fs::write(&rod, &original).unwrap();
+            fs::write(&game, "").unwrap();
+            hold(&batch);
+            hold(&enabled());
+            fs::remove_file(game).unwrap();
+            let damaged = rules.join("Game.md");
+            fs::write(&damaged, BROKEN_GAME).unwrap();
+            hold(&enabled());
+            fs::write(&damaged, "A regular note.\n").unwrap();
+            fs::write(
+                rules.join("Aside.md"),
+                "---\nsplat_id: [\n---\nsplat_kind: campaign\n",
+            )
+            .unwrap();
+            fs::write(rules.join("Blank.md"), "").unwrap();
+            save_sheet(root, &enabled(), &record);
+            assert!(sheet_requires(&record, root, WAND) && sheet_requires(&record, root, id));
+            assert_ne!(fs::read(&rod).unwrap(), original);
+            assert_ne!(fs::read_to_string(staff).unwrap(), words);
+        }
+    }
+    #[test]
+    fn a_refresh_stops_if_another_campaign_takes_over_a_destination() {
+        for (folder, file) in [
+            ("Characters", "Example.md"),
+            (FOLDER, "Package.md"),
+            ("", "Campaign.md"),
+        ] {
+            let campaign = tempfile::tempdir().unwrap();
+            let root = campaign.path();
+            campaign_file(root, CAMPAIGN);
+            let mut record = sample();
+            let places = none();
+            save_sheet(root, &places, &record);
+            campaign_file(&root.join(folder), Uuid::new_v4());
+            let before = tree(root);
+            record.initial.hp += 1;
+            for error in [
+                record.save_campaign_copy_to(root, &places).unwrap_err(),
+                record
+                    .overwrite_campaign_copy_to(root, &places)
+                    .unwrap_err(),
+            ] {
+                let why = error.to_string();
+                assert!(
+                    why.contains(file) && why.contains("another campaign"),
+                    "{why}"
+                );
+            }
+            assert_eq!(tree(root), before);
+        }
     }
     #[test]
     fn removals_recheck_the_sheet_and_note_and_undo_keeps_outside_edits() {
@@ -2310,6 +2739,15 @@ mod tests {
             "a refused Undo writes nothing"
         );
         fs::remove_file(&note).unwrap();
+        let other = campaign_file(note.parent().unwrap(), Uuid::new_v4());
+        let before = tree(campaign.path());
+        let undone = applied.undo();
+        assert!(
+            matches!(&undone, Undone::Refused(why) if why.contains("another campaign")),
+            "Undo must not put the note into another campaign: {undone:?}"
+        );
+        assert_eq!(tree(campaign.path()), before);
+        fs::remove_file(other).unwrap();
         fs::write(&archive, "The DM's words.\n").unwrap();
         let undone = applied.undo();
         assert!(
@@ -2409,6 +2847,34 @@ mod tests {
         let back = review(root, &none(), &records);
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].change, Move::ToCampaign);
+        // Two routes can point at the same rule. A hold must cover both routes.
+        let mut separate = read_manifest(root);
+        let one = separate.routes.pop_first().unwrap().1;
+        for key in [ACTION, FEATURE] {
+            let mut route = one.clone();
+            route.sources = vec![key.into()];
+            separate.routes.insert(key.into(), route);
+        }
+        let rows = |to: &Destinations| check_with(root, to, &records, &separate).unwrap();
+        let together = rows(&none());
+        assert_eq!(together.len(), 1);
+        assert_eq!(together[0].from.len(), 2);
+        let hold = none().hold_returns(Some("Campaign.md".into()), BTreeMap::new());
+        let held = rows(&hold);
+        assert_eq!(held.len(), 2);
+        for row in held {
+            assert_eq!(row.change, Move::Unknown);
+            assert_eq!(row.blocked.as_deref(), Some("Campaign.md"));
+        }
+        let file = root.join(MANIFEST);
+        let original = fs::read(&file).unwrap();
+        fs::write(&file, separate.text(CAMPAIGN).unwrap()).unwrap();
+        let before = tree(root);
+        assert_eq!(review(root, &none(), &records), together);
+        let stale = apply(root, &hold, &records, &together);
+        assert_eq!(outcomes(&stale, &together), [Outcome::Stale]);
+        assert_eq!(tree(root), before);
+        fs::write(file, original).unwrap();
         assert_eq!(apply(root, &none(), &records, &back).done(), 1);
         let moved = read_manifest(root);
         assert_eq!(moved.routes.len(), 1);
@@ -2469,6 +2935,29 @@ mod tests {
             assert_eq!(apply(root, &dest, &records, &proposals).done(), 0);
             assert_eq!((tree(root), tree(&folder)), before);
         }
+        let other = campaign_file(note.parent().unwrap(), Uuid::new_v4());
+        let foreign = package_note(
+            "splat_rule:\n  mechanic: test:rules/other\n  implementation: test:rules/other\n",
+            WORDS,
+        )
+        .replace(&WAND.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&note, foreign).unwrap();
+        let before = (tree(root), tree(&folder));
+        let applied = apply(root, &dest, &records, &proposals);
+        let rod = fs::read_to_string(folder.join("Items/Rod.md")).unwrap();
+        assert!(
+            !rod.contains("test:rules/other"),
+            "A shared item took another campaign’s rule"
+        );
+        assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
+        assert_eq!((tree(root), tree(&folder)), before);
+        let rows = review(root, &dest, &records);
+        let why = rows[0].blocked.as_deref().unwrap();
+        assert!(
+            why.contains("another campaign") && why.contains("Wand"),
+            "{why}"
+        );
+        fs::remove_file(other).unwrap();
         let mut manifest = read_manifest(root);
         let path = "Moved.md".to_owned();
         let route = manifest
@@ -2482,6 +2971,205 @@ mod tests {
         manifest.write(&mut saving(), root, CAMPAIGN).unwrap();
         let rows = review(root, &dest, &records);
         assert_eq!(rows[0].blocked.as_deref(), Some(OUTSIDE));
+    }
+    #[test]
+    fn a_shared_item_keeps_mistyped_source_ids_on_refresh() {
+        source_ids_on_a_shared_item(true);
+    }
+    #[test]
+    fn a_shared_item_keeps_mistyped_source_ids_on_apply() {
+        source_ids_on_a_shared_item(false);
+    }
+    fn source_ids_on_a_shared_item(routed: bool) {
+        let (campaign, _shared, folder) = campaign_with_listed_rod();
+        let root = campaign.path();
+        let rod = folder.join("Items/Rod.md");
+        let records = [if routed {
+            character(
+                201,
+                "Ash",
+                &[(8, "Wand", WORDS), (9, "Staff", "A staff of ash.")],
+            )
+        } else {
+            with_words()
+        }];
+        let batch = enabled(&folder);
+        if routed {
+            save_sheet(root, &batch, &records[0]);
+            // Keep all the imported facts. A sheet-only change needs no write to Rod.
+            let complete = fs::read_to_string(&rod).unwrap();
+            let mixed = serde_yaml_ng::to_value(json!([IDENTITY, 1234567])).unwrap();
+            let edited =
+                crate::content::formats::patch_model(&complete, &[(DNDBEYOND_IDS, Some(mixed))])
+                    .unwrap();
+            fs::write(&rod, edited).unwrap();
+            let before = tree(&folder);
+            let mut ash = records[0].clone();
+            for d in [&batch, &enabled(&folder)] {
+                for replace in [false, true] {
+                    ash.initial.hp -= 1;
+                    let result = if replace {
+                        ash.overwrite_campaign_copy_to(root, d).map(drop)
+                    } else {
+                        ash.save_campaign_copy_to(root, d).map(drop)
+                    };
+                    let text = fs::read_to_string(ash.campaign_path(root)).unwrap();
+                    let saved = Entry::parse("Ash.md", &text).unwrap();
+                    assert_eq!(tree(&folder), before);
+                    assert_eq!(
+                        (result, saved.fields["splat_initial"]["hp"].as_i64()),
+                        (Ok(()), Some(ash.initial.hp)),
+                        "An unchanged Rod with a mixed list must allow HP updates"
+                    );
+                    assert!(sheet_requires(&ash, root, WAND));
+                }
+            }
+        } else {
+            save_sheet(root, &none(), &records[0]);
+        }
+        let proposals = review(root, &batch, &records);
+        if !routed {
+            assert_eq!(proposals.len(), 1);
+            assert_eq!(proposals[0].change, to_rod());
+            assert!(proposals[0].blocked.is_none());
+        }
+        let names_field = |why: &str| why.contains("Items/Rod.md") && why.contains(DNDBEYOND_IDS);
+        let files = || (tree(root), tree(&folder));
+        for field in ["splat_dndbeyond_ids:\n", "splat_dndbeyond_ids: []\n"] {
+            let empty = package_note("", WORDS).replacen("---\n", &format!("---\n{field}"), 1);
+            fs::write(&rod, &empty).unwrap();
+            let before = files();
+            let fresh = enabled(&folder);
+            let moved = if routed {
+                save_sheet(root, &fresh, &records[0]);
+                None
+            } else {
+                let rows = review(root, &fresh, &records);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].change, to_rod());
+                assert_eq!(
+                    rows[0].blocked, None,
+                    "An empty ID field can take the first ID"
+                );
+                let result = apply(root, &fresh, &records, &rows);
+                assert_eq!(result.done(), 1, "{result:?}");
+                Some(result)
+            };
+            let text = fs::read_to_string(&rod).unwrap();
+            assert!(text.contains(WORDS));
+            assert_eq!(
+                listed_ids(&Entry::parse("Rod.md", &text).unwrap()),
+                [IDENTITY]
+            );
+            assert!(sheet_requires(&records[0], root, WAND));
+            if let Some(result) = moved {
+                assert!(matches!(result.undo(), Undone::Done { .. }));
+                assert_eq!(files(), before);
+            }
+        }
+        for ids in [
+            "splat_dndbeyond_ids: item:1:99\n",
+            "splat_dndbeyond_ids:\n- 1234567\n",
+            "splat_dndbeyond_ids:\n- item:1:8\n- 1234567\n",
+        ] {
+            fs::write(&rod, package_note(ids, WORDS)).unwrap();
+            let before = files();
+            for d in [&batch, &enabled(&folder)] {
+                if routed {
+                    for replace in [false, true] {
+                        let result = if replace {
+                            records[0].overwrite_campaign_copy_to(root, d).map(drop)
+                        } else {
+                            records[0].save_campaign_copy_to(root, d).map(drop)
+                        };
+                        assert!(
+                            files() == before
+                                && result.as_ref().is_err_and(|e| names_field(&e.to_string())),
+                            "Refresh and Replace must keep {ids:?} and name its field and file: {result:?}"
+                        );
+                    }
+                } else {
+                    let moved = apply(root, d, &records, &proposals);
+                    assert!(
+                        files() == before
+                            && !moved.wrote()
+                            && matches!(&moved.lines()[0].outcome, Outcome::NotDone {reason, ..} if names_field(reason)),
+                        "Apply must keep {ids:?} and name its field and file: {moved:?}"
+                    );
+                    let rows = review(root, d, &records);
+                    assert!(
+                        rows.iter().any(|p| p.change == to_rod()
+                            && p.blocked.as_deref().is_some_and(names_field)),
+                        "Review must hold a move to the damaged entry: {rows:?}"
+                    );
+                }
+            }
+        }
+        let id = Uuid::new_v4();
+        fs::write(
+            folder.join("Items/Staff.md"),
+            staff_note(id, "A staff of ash."),
+        )
+        .unwrap();
+        let before = fs::read(&rod).unwrap();
+        if routed {
+            // A move approves only its own shared note, even on the same sheet.
+            let move_staff = || {
+                let rod_before = fs::read(&rod).unwrap();
+                let both = enabled(&folder);
+                let mut moves = review(root, &both, &records);
+                moves.retain(|p| p.key == "item:1:9");
+                assert_eq!(moves.len(), 1);
+                assert!(moves[0].blocked.is_none());
+                assert!(!sheet_requires(&records[0], root, id));
+                let applied = apply(root, &both, &records, &moves);
+                assert_eq!(outcomes(&applied, &moves), [Outcome::Moved]);
+                assert!(sheet_requires(&records[0], root, id));
+                assert!(sheet_requires(&records[0], root, WAND));
+                assert_eq!(fs::read(&rod).unwrap(), rod_before);
+                applied
+            };
+            let initial = files();
+            assert!(matches!(move_staff().undo(), Undone::Done { .. }));
+            assert_eq!(files(), initial);
+            // Moving the Wand ID elsewhere stops a full refresh but not the Staff move.
+            let other = folder.join("Items/Other.md");
+            let moved = package_note(LISTED, WORDS)
+                .replace(&WAND.to_string(), &Uuid::new_v4().to_string())
+                .replace("test:items/wand", "test:items/other");
+            fs::write(&other, &moved).unwrap();
+            fs::write(&rod, package_note("", WORDS)).unwrap();
+            let unchanged = files();
+            let why = records[0]
+                .save_campaign_copy_to(root, &enabled(&folder))
+                .unwrap_err();
+            assert!(why.to_string().contains(IDENTITY));
+            assert_eq!(files(), unchanged);
+            let _ = move_staff();
+            assert_eq!(fs::read_to_string(&other).unwrap(), moved);
+            fs::remove_file(other).unwrap();
+            fs::write(&rod, &before).unwrap();
+        }
+        let oak = character(202, "Oak", &[(9, "Staff", "A staff of ash.")]);
+        save_sheet(root, &enabled(&folder), &oak);
+        assert!(sheet_requires(&oak, root, id));
+        assert_eq!(fs::read(&rod).unwrap(), before);
+        fs::write(
+            &rod,
+            package_note("splat_dndbeyond_ids:\n- item:1:99\n- '1234567'\n", WORDS),
+        )
+        .unwrap();
+        let repaired = enabled(&folder);
+        if routed {
+            save_sheet(root, &repaired, &records[0]);
+        } else {
+            assert_eq!(apply(root, &repaired, &records, &proposals).done(), 1);
+        }
+        let text = fs::read_to_string(&rod).unwrap();
+        assert!(text.contains(WORDS));
+        let note = Entry::parse("Rod.md", &text).unwrap();
+        assert_eq!(listed_ids(&note), ["1234567", IDENTITY, "item:1:99"]);
+        assert!(sheet_requires(&records[0], root, WAND));
     }
     #[test]
     fn an_id_listed_on_two_notes_is_blocked_until_one_note_has_it() {
@@ -2519,9 +3207,8 @@ mod tests {
         )
         .unwrap();
         assert!(
-            package_write(
-                enabled(&folder).target(PACKAGE, WAND).unwrap(),
-                None,
+            package_patch(
+                &enabled(&folder).target(PACKAGE, WAND).unwrap(),
                 Some(&note),
                 &[IDENTITY.to_owned()],
             )
@@ -2554,6 +3241,7 @@ mod tests {
                 "a note that does not parse" => {
                     let note = Destinations::target(&enabled(&folder), PACKAGE, WAND)
                         .unwrap()
+                        .source
                         .path
                         .clone();
                     fs::write(note, broken).unwrap();

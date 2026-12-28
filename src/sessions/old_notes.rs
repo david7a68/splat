@@ -22,8 +22,8 @@ pub struct OldNote {
     pub number: Option<u32>,
     pub date: Option<String>,
     pub title: String,
-    /// Another file gives the same number.
-    pub twice: bool,
+    /// How many files give this number. Zero for an unnumbered note.
+    pub uses: usize,
 }
 
 /// The first date with the year first, and the words without it. In another order the day and the
@@ -125,7 +125,7 @@ impl OldNotes {
                     number,
                     date,
                     title: title.unwrap_or(name).to_owned(),
-                    twice: false,
+                    uses: 0,
                     file: file.to_string_lossy().into_owned(),
                     path,
                     seen,
@@ -138,8 +138,8 @@ impl OldNotes {
         });
         let count = rows.partition_point(|row| row.number.is_some());
         for same in rows[..count].chunk_by_mut(|a, b| a.number == b.number) {
-            let twice = same.len() > 1;
-            same.iter_mut().for_each(|row| row.twice = twice);
+            let count = same.len();
+            same.iter_mut().for_each(|row| row.uses = count);
         }
         let rows = rows.into();
         Self { rows, count }
@@ -228,8 +228,11 @@ pub(super) enum OldWrite {
     Ended(bool),
 }
 
-fn swap(files: &Files) -> Result<(), String> {
+fn swap(files: &Files, campaign: Option<&crate::sessions::CampaignFiles>) -> Result<(), String> {
     let mut files = files.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(campaign) = campaign {
+        campaign.check_files(files.files().iter().map(|file| file.path.as_path()))?;
+    }
     files
         .swap()
         .map_err(|why| format!("{why} No note changed."))
@@ -308,11 +311,12 @@ impl Sessions {
     fn write_old(&mut self, step: Step, removing: Rc<RemovingSessions>) -> Result<(), String> {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
-            let wrote = swap(&step.files);
+            let wrote = swap(&step.files, self.file_owner().as_ref());
             return self.wrote_old(step, wrote, true);
         }
         let (sender, receiver) = mpsc::channel();
         let files = Arc::clone(&step.files);
+        let campaign = self.file_owner();
         self.old_write = OldWrite::Writing {
             step,
             removing,
@@ -327,7 +331,7 @@ impl Sessions {
             {
                 return Ok(());
             }
-            sender.send(swap(&files))
+            sender.send(swap(&files, campaign.as_ref()))
         });
         Ok(())
     }
@@ -399,8 +403,8 @@ impl Sessions {
             self.acts
                 .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
                     let step = undo.clone();
-                    sessions.with_timeline(id, move |sessions, book| {
-                        let ids = sessions.may_swap(&step, book)?;
+                    sessions.with_timeline(id, move |sessions, book, runs| {
+                        let ids = sessions.may_swap(&step, book, runs)?;
                         let removing = book.removing_sessions(ids);
                         sessions.write_old(step, removing)
                     })
@@ -417,7 +421,12 @@ impl Sessions {
     }
 
     /// Check the files and keep the IDs that this write will remove.
-    fn may_swap(&mut self, step: &Step, book: &Book) -> Result<BTreeSet<Uuid>, String> {
+    fn may_swap(
+        &mut self,
+        step: &Step,
+        book: &Book,
+        runs: &SavedRuns,
+    ) -> Result<BTreeSet<Uuid>, String> {
         let files = step.files.lock().unwrap_or_else(PoisonError::into_inner);
         let paths: BTreeSet<_> = files
             .files()
@@ -425,9 +434,14 @@ impl Sessions {
             .map(|file| file.path.as_path())
             .collect();
         let ours = |path: &Path| paths.contains(path);
-        if self.draft_affected(|path, _| ours(path)) {
-            return Err("Save or discard this draft to undo.".to_owned());
+        let mut folders = crate::sessions::CampaignFolders::new(self.file_owner());
+        for path in &paths {
+            folders.check_note(path)?;
         }
+        self.check_drafts(
+            |path, _| ours(path),
+            || "Save or discard this draft to undo.".to_owned(),
+        )?;
         if let Some(path) = files.saved_since() {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("{file} has new words since then. No note changed."));
@@ -450,7 +464,7 @@ impl Sessions {
             if ids.len() != paths.len() {
                 return Err("The session files changed. Check the files and try again.".into());
             }
-            self.may_remove_sessions(book, &ids, None)?;
+            self.may_remove_sessions(book, runs, &ids, None)?;
         }
         Ok(ids)
     }
@@ -514,7 +528,7 @@ mod tests {
             "S1 (Mira's conflicted copy 2024-03-12)",
             "S1 (Conflicted copy laptop 202403121530)",
         ]);
-        let found: Vec<_> = rows.iter().map(|row| (row.number, row.twice)).collect();
+        let found: Vec<_> = rows.iter().map(|row| (row.number, row.uses > 1)).collect();
         let (one, two) = ((Some(1), false), (Some(2), true));
         assert_eq!(found, [one, two, two, (Some(10), false), (None, false)]);
         let arcs = self::rows(&["Arc 1/S1", "Arc 2/S1"]);

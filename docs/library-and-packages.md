@@ -52,8 +52,11 @@ is in Lookup. Elsewhere they follow the window’s history. In Library, use
 Alt+Left after a link to a heading to return to your place, even in the same entry.
 
 Use **Open in Lookup** to keep one entry in view as you browse others
-in Library. The menu of a row (right-click or Shift+F10) has the same acts as
-the open entry. In either place, **Start fight** starts a fight with the creature.
+in Library. Right-click a row or press Shift+F10 for **Copy link** and other actions.
+To edit a package note in an Obsidian vault, open the entry in Library first.
+Then choose **Edit in Obsidian** from the row menu.
+
+From a creature’s row menu or open entry, use **Start fight** to start a fight with it.
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 
@@ -71,7 +74,9 @@ On a package’s About page, **Use whole package now** saves the choice immediat
 that you add later. **Undo package choice** puts the earlier choices back.
 
 Splat writes a package manifest to `Package.md`. **Remove from Splat** keeps the files,
-names the encounters that lose creatures, and has an Undo.
+names the encounters that lose creatures, and has an Undo. If the result gives
+a count of more names, choose **Show all names** to see the campaigns, encounters
+and groups that used the package. You can reopen the list from **Recent actions**.
 If a package moves, use **Find the folder…** from Campaign to locate it. If
 you copied the folder, use **Add as a new package** to keep both packages.
 
@@ -123,6 +128,11 @@ Apply archives and removes the unused notes you tick. Removing an unused import
 link alone leaves the notes in place. If Apply skips a change, check the named
 file before you try again. For a change on hold, open the note in Library and use
 Alt+Left to return to the review.
+
+If Splat names `splat_dndbeyond_ids`, open the named note. Keep each ID on
+its own line under the field, with a dash and a space before it. Put quotes
+around a number so it stays text. Keep the other IDs and try the change again.
+
 [Imported character content](design/character-content.md)
 
 ## Repair an entry or recover a draft

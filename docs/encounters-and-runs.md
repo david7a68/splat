@@ -398,11 +398,17 @@ folder and takes those fights out of the list. If the folder or a rule changes i
 **Discard** to take the file's value. **Edit run folder** on Encounters goes to this field
 when Splat cannot use the folder.
 
-Runs save as JSON. If a file changes on disk, Splat names it and waits.
+Runs save as JSON. If an ordinary save fails, fix the cause shown in the message.
+Splat tries again while the fight is open. The message clears when the save succeeds.
+
+If the file changes on disk, Splat names it and waits.
 Choose **Save as a new file** to keep both versions and continue in the copy.
 To discard the outside changes, choose **Replace the file with this fight**,
 then **Replace file**. You cannot undo this. If the file changes again before
 you confirm, Splat keeps both versions and asks you to choose again.
+If a copy or replacement fails, fix the cause and choose again. Splat never
+retries either action on its own.
+
 If the file is gone, choose **Save it again** or close the fight without it.
 
 Undo keeps up to 100 steps, with Redo, while the run is open. They end when

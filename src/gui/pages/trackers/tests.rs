@@ -61,9 +61,20 @@ pub(crate) fn write_race(campaign: &crate::persistence::Campaign) {
     .unwrap();
     let catalogue = crate::content_workspace::Catalogue::load(&[], Some(campaign)).unwrap();
     let mut options = crate::encounter_settings::Options::load(campaign, &catalogue).unwrap();
-    options.rules.in_play.push(id);
+    options.rules.in_play.as_mut().unwrap().push(id);
     let document = crate::content_workspace::CampaignDocument::load(campaign).unwrap();
     options.save(campaign, &document.text).unwrap();
+}
+
+/// A sync leaves a readable manifest with a name in place of the rule list.
+pub(crate) fn wrong_rule_list(saved: &str) -> String {
+    let wrong = saved.replacen(
+        "splat_in_play:",
+        "splat_in_play: Renown\nsplat_old_list:",
+        1,
+    );
+    assert_ne!(wrong, saved);
+    wrong
 }
 
 pub(crate) fn race_in_play(shell: &mut Shell) {
@@ -206,6 +217,16 @@ fn ledger_file(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| app.trackers.ledger_path().unwrap())
 }
 
+/// Try again reads the restored file without submitting the number.
+fn repair_ledger(shell: &mut Shell, before: &[u8], expected: &str) {
+    let ledger = ledger_file(shell);
+    assert_eq!(fs::read(&ledger).unwrap(), b"unreadable ledger");
+    fs::write(&ledger, before).unwrap();
+    shell.click("Try again");
+    assert_eq!(typed(shell).as_deref(), Some(expected));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+}
+
 /// Entries that another session or a sync wrote.
 pub(crate) fn write_ledger(shell: &mut Shell, entries: Vec<Entry>) {
     ledger::commit(&ledger_file(shell), None, |_| Ok(Op::Append(entries))).unwrap();
@@ -311,6 +332,19 @@ fn the_first_house_rule() {
     );
     shell.expect_focus("More actions for Suspicion");
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
+    let hint = shell.expect_text("More actions for Suspicion".into());
+    let value = shell.expect_unclipped("Set value: Suspicion");
+    for label in ["2", "/ 6"] {
+        let words = shell.expect_text(Query::under("trackers-scroll", label));
+        assert!(
+            value.contains(&words.center()),
+            "{words:?} outside {value:?}"
+        );
+        assert!(
+            !hint.intersects(&words),
+            "{hint:?} covers {label} at {words:?}"
+        );
+    }
     shell.click("Undo new tracker");
     assert!(!root.join("House rules.md").exists());
     assert_eq!(fs::read(root.join("Campaign.md")).unwrap(), manifest);
@@ -345,6 +379,67 @@ fn the_first_house_rule() {
     shell.click("House rules");
     shell.expect_contains("“House rules” is switched off but not saved.");
     shell.expect_unclipped("Good deed");
+    shell.click("House rules");
+    // A duplicated switch stops only the change to the list. Name the actual file.
+    let manifest = root.join("Campaign.md");
+    let winter = root.join("Winter.md");
+    let original = fs::read_to_string(&note).unwrap();
+    let id = splat::content::Entry::parse("House rules.md", &original)
+        .unwrap()
+        .id;
+    let saved = fs::read_to_string(&manifest).unwrap();
+    let row = format!("- id: {id}");
+    let duplicate = saved.replacen(&row, &format!("{row}\n{row}"), 1);
+    assert_ne!(saved, duplicate);
+    fs::rename(&manifest, &winter).unwrap();
+    fs::write(&winter, &duplicate).unwrap();
+    shell = shell.reopen("trackers-empty");
+    run_settings(&mut shell);
+    shell.wait_until("the house rule", |root| {
+        root.app.encounters.house_rule_notes() == Some(1)
+    });
+    shell.settle();
+    shell.click_through(&["House rules", "Save run settings"]);
+    shell.expect_contains("Winter.md");
+    shell.expect_contains("twice");
+    assert!(!shell.has_text(|words| words.contains("Campaign.md")));
+    shell.capture("trackers__duplicate-rule__1200x800");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(fs::read_to_string(&winter).unwrap(), duplicate);
+    assert!(!manifest.exists());
+    fs::write(&winter, &saved).unwrap();
+    shell.focus_window_again();
+    shell.click("Save run settings");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert!(!shell.read_app(|app| app.trackers.in_play()));
+    assert!(!fs::read_to_string(&winter).unwrap().contains(&row));
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
+    assert!(!manifest.exists());
+    // A damaged reference cannot settle a pending switch to off.
+    fs::write(&winter, &saved).unwrap();
+    shell.focus_window_again();
+    shell.click("House rules");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    let wrong = saved.replacen(&row, "- id: Renown", 1);
+    assert_ne!(wrong, saved);
+    fs::write(&winter, &wrong).unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-s");
+    shell.expect_contains("splat_in_play");
+    shell.expect_contains("Winter.md");
+    shell.expect_contains("Fix the house rule list before saving");
+    shell.expect_unclipped("Save run settings");
+    shell.capture("trackers__unread-rule-switch__1200x800");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(fs::read_to_string(&winter).unwrap(), wrong);
+    shell.click_through(&["Discard", "Undo discard of Run settings"]);
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    fs::write(&winter, &saved).unwrap();
+    shell.focus_window_again();
+    shell.click("Save run settings");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert!(!fs::read_to_string(&winter).unwrap().contains(&row));
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
 }
 
 #[test]
@@ -531,6 +626,17 @@ fn change_a_tracker() {
     assert_eq!(read(), original);
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.type_text("Alarm");
+    // A sync can damage the campaign list while the tracker draft is open.
+    let campaign = shell.campaign().path.join("Campaign.md");
+    let saved = fs::read_to_string(&campaign).unwrap();
+    let wrong = wrong_rule_list(&saved);
+    fs::write(&campaign, &wrong).unwrap();
+    shell.press("enter");
+    shell.expect_contains("splat_in_play");
+    shell.expect_contains("Campaign.md");
+    assert_eq!(read(), original);
+    assert_eq!(fs::read_to_string(&campaign).unwrap(), wrong);
+    fs::write(&campaign, &saved).unwrap();
     shell.press("enter");
     assert_eq!(
         read(),
@@ -717,6 +823,40 @@ fn change_a_tracker() {
     }
     shell.click("id:trackers-lookup");
     shell.expect_focus("Search everything");
+
+    // The rule stays in play while sync puts a second campaign around it.
+    let old = dir.join("Old");
+    fs::create_dir(&old).unwrap();
+    let rules = old.join("Rules.md");
+    fs::rename(dir.join("Other.md"), &rules).unwrap();
+    let before = fs::read(&rules).unwrap();
+    shell.reload_index(None);
+    shell.press("ctrl-t");
+    shell.type_in("Find a tracker", "Wards");
+    let owner = old.join("Game.md");
+    let game = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&owner, &game).unwrap();
+    shell.choose_menu("More actions for Wards", "Delete tracker");
+    assert!(
+        fs::read(&rules).unwrap() == before,
+        "Delete changed another campaign’s rule"
+    );
+    shell.expect_contains("Old/Rules.md belongs to another campaign");
+    shell.capture("tracker-changes__other-campaign__1200x800");
+    fs::remove_file(&owner).unwrap();
+    shell.choose_menu("More actions for Wards", "Delete tracker");
+    let deleted = fs::read(&rules).unwrap();
+    assert!(deleted != before);
+    fs::write(&owner, game).unwrap();
+    shell.click("Undo delete tracker");
+    assert!(
+        fs::read(&rules).unwrap() == deleted,
+        "Undo changed another campaign’s rule"
+    );
+    shell.expect_contains("Old/Rules.md belongs to another campaign");
+    fs::remove_file(owner).unwrap();
+    shell.click("Undo delete tracker");
+    assert_eq!(fs::read(&rules).unwrap(), before);
 }
 
 /// Each tracker press has its own Undo.
@@ -944,6 +1084,16 @@ fn quick_actions_amounts_and_values() {
     shell.click("Undo: Crowd Favor change");
     assert_eq!(value(&mut shell, "favor", None), 0);
     assert_eq!(value(&mut shell, "race_clock", None), 10, "B stays");
+    // The same ID with new words stays on disk. The old Undo can work again after a repair.
+    let edited = fs::read_to_string(&ledger)
+        .unwrap()
+        .replace("Enter room", "Walk");
+    fs::write(&ledger, &edited).unwrap();
+    shell.click("Undo: Enter room");
+    shell.expect_contains("Undo would remove an edited entry. Check Elapsed race time history.");
+    shell.expect_unclipped("Undo: Enter room");
+    shell.capture_step("trackers__edited-press");
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), edited);
     // A sync took the act away: Undo refuses and says why.
     fs::write(&ledger, &before).unwrap();
     shell.click("Undo: Enter room");
@@ -1104,6 +1254,20 @@ fn quick_actions_amounts_and_values() {
     shell.press("tab");
     shell.expect_contains("Type a whole number");
     assert_eq!(typed(&mut shell).as_deref(), Some("7x"));
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.expect_no_target(field, "the file hides the invalid field");
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "“7x” is not valid for Crowd Favor. Closing Trackers will not save it. Fix the file and choose Try again.",
+    ));
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "When the field returns, type a whole number.",
+    ));
+    shell.capture_step("trackers__hidden-invalid");
+    repair_ledger(&mut shell, &before, "7x");
+    press_in_view(&mut shell, field);
     shell.press("escape");
     assert_eq!(typed(&mut shell), None);
     press_in_view(&mut shell, field);
@@ -1141,19 +1305,188 @@ fn quick_actions_amounts_and_values() {
         }
     }
 
-    // A failed write needs an explicit retry, even after the file is repaired.
-    press_in_view(&mut shell, field);
-    shell.type_text("9");
-    fs::write(&ledger, "unreadable ledger").unwrap();
-    shell.press("tab");
-    shell.settle();
+    // Tab reaches the field before the next check. Only Enter retries the write.
     let why = "Nothing was recorded for Crowd Favor. Trackers.md cannot be read: Trackers.md has no properties block at its top.";
-    shell.expect_text(Query::under("trackers-scroll", why));
-    fs::write(&ledger, &before).unwrap();
-    shell.click("Try again");
-    assert_eq!(typed(&mut shell).as_deref(), Some("9"));
-    shell.press("ctrl-t");
+    let count = |bytes: &[u8]| ledger::parse_bytes(Some(bytes)).unwrap().changes.len();
+    for retry in [false, true] {
+        press_in_view(&mut shell, field);
+        shell.type_text("9");
+        fs::write(&ledger, "unreadable ledger").unwrap();
+        shell.press("tab");
+        shell.settle();
+        shell.expect_no_target(field, "the unreadable ledger hides the field");
+        shell.expect_text(Query::under("trackers-scroll", why));
+        if !retry {
+            shell.capture_step("trackers__refused-before-check");
+        }
+        shell.expect_text(Query::under(
+            "trackers-scroll",
+            "“9” was not saved for Crowd Favor. Closing Trackers will not retry. Fix the file and choose Try again. Then press Enter in the field.",
+        ));
+        repair_ledger(&mut shell, &before, "9");
+        if retry {
+            press_in_view(&mut shell, field);
+            shell.expect_text(Query::under("trackers-scroll", why));
+            shell.expect_focus(field);
+            shell.capture_step("trackers__retry-restored");
+            shell.press("enter");
+            assert_eq!(count(&fs::read(&ledger).unwrap()), count(&before) + 1);
+            assert_eq!(value(&mut shell, "favor", None), 9);
+            shell.click("Undo: Crowd Favor change");
+        } else {
+            shell.press("ctrl-t");
+            assert_eq!(fs::read(&ledger).unwrap(), before);
+            shell.press("ctrl-t");
+        }
+        assert_eq!(value(&mut shell, "favor", None), 1);
+    }
+
+    // The check runs on Tab's frame, or has already hidden the field when Tab arrives.
+    // In both cases closing makes the first attempt.
+    for check_first in [false, true] {
+        let before = fs::read(&ledger).unwrap();
+        press_in_view(&mut shell, field);
+        shell.type_text("9");
+        fs::write(&ledger, "unreadable ledger").unwrap();
+        shell.advance_clock(std::time::Duration::from_secs(1));
+        if check_first {
+            shell.settle();
+            shell.expect_no_target(field, "the check hid the field before Tab");
+        }
+        shell.press("tab");
+        shell.expect_no_target(field, "the file is unreadable");
+        shell.expect_text(Query::under(
+            "trackers-scroll",
+            "“9” is pending for Crowd Favor. Splat will try to save it when you close Trackers.",
+        ));
+        assert!(!shell.shows_text(why));
+        repair_ledger(&mut shell, &before, "9");
+        shell.press("ctrl-t");
+        assert_eq!(count(&fs::read(&ledger).unwrap()), count(&before) + 1);
+        shell.press("ctrl-t");
+        assert_eq!(value(&mut shell, "favor", None), 9);
+        shell.click("Undo: Crowd Favor change");
+        assert_eq!(value(&mut shell, "favor", None), 1);
+    }
+
+    // Losing the definition ends the edit. Reading the ledger cannot help.
+    for (file, reason) in [
+        (
+            "Tournament.md",
+            "The house rule note changed. Check it. When the tracker returns, enter the value again.",
+        ),
+        (
+            "Campaign.md",
+            "Campaign.md cannot be read: Splat cannot read the properties: did not find expected node content at line 2 column 1, while parsing a flow node.",
+        ),
+        (
+            "Winter.md",
+            "Winter.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”.",
+        ),
+    ] {
+        let path = shell.campaign().path.join(file);
+        if file == "Winter.md" {
+            fs::rename(shell.campaign().path.join("Campaign.md"), &path).unwrap();
+            shell.focus_window_again();
+        }
+        let original = fs::read_to_string(&path).unwrap();
+        let before = fs::read(&ledger).unwrap();
+        press_in_view(&mut shell, field);
+        shell.type_text("+09");
+        let broken = if file == "Winter.md" {
+            wrong_rule_list(&original)
+        } else {
+            "---\nname: [\n---\n".to_owned()
+        };
+        fs::write(&path, &broken).unwrap();
+        shell.press("tab");
+        shell.settle();
+        let refusal = format!("You entered “+09”. Nothing was recorded for Crowd Favor. {reason}");
+        shell.expect_words(&refusal);
+        shell.expect_unclipped(Query::under("lookup-panel", "Dismiss this message"));
+        shell.expect_no_target(field, "the tracker is no longer defined");
+        shell.expect_no_target("Try again", "this button reads only Trackers.md");
+        if file == "Tournament.md" {
+            shell.expect_contains("Tournament.md cannot be read");
+            shell.expect_unclipped("Open note");
+            shell.capture_step("trackers__rule-unreadable");
+        } else {
+            shell.expect_text(Query::under("trackers-scroll", &format!(
+                "{reason} Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
+            )));
+            if file == "Winter.md" {
+                assert!(!shell.has_text(|words| words.contains("Winter.md cannot be read")));
+                shell.capture_step("trackers__invalid-rule-list");
+            } else {
+                shell.capture_step("trackers__campaign-unreadable");
+            }
+        }
+        assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        fs::write(&path, &original).unwrap();
+        shell.focus_window_again();
+        shell.expect_target(field, "the rule is back");
+        shell.expect_words(&refusal);
+        assert_eq!(typed(&mut shell), None);
+        assert_eq!(value(&mut shell, "favor", None), 1);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+    }
+}
+
+/// The warning names the team and keeps the number as entered in both hosts.
+pub(crate) fn pending_team_value(shell: &mut Shell, capture: &str) -> gpui::Pixels {
+    let ledger = ledger_file(shell);
+    let before = fs::read(&ledger).unwrap();
+    let field = "Set value: Seals · Party";
+    shell.type_in("Find a tracker", "Party");
+    shell.click(field);
+    shell.expect_focus(field);
+    shell.type_text("+09");
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.capture_layout(capture);
+    shell.expect_contains("at its top. The history in the file is safe.");
+    let status = shell.expect_text(Query::under(
+        "trackers-scroll",
+        "“+09” is pending for Seals (Party). Splat will try to save it when you close Trackers.",
+    ));
+    shell.expect_unclipped("Try again");
+    shell.expect_unclipped("Show file");
+    repair_ledger(shell, &before, "+09");
+    shell.expect_unclipped(Query::from(field).role(gpui::Role::TextInput));
+    // Escape in the search clears the filter. Escape in the number cancels the edit.
+    shell.click(field);
+    shell.expect_focus(field);
+    shell.press("escape");
+    assert_eq!(typed(shell), None);
     assert_eq!(fs::read(&ledger).unwrap(), before);
+    // A cleared value can be hidden before it loses focus.
+    shell.click(field);
+    shell.expect_focus(field);
+    shell.press("ctrl-a delete");
+    assert_eq!(typed(shell).as_deref(), Some(""));
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.expect_no_target(field, "the file hides the empty field");
+    shell.capture_layout(&format!("{capture}-empty"));
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "The value for Seals (Party) is empty. Closing Trackers will not save it. Fix the file and choose Try again.",
+    ));
+    shell.expect_unclipped("Try again");
+    shell.expect_unclipped("Show file");
+    repair_ledger(shell, &before, "");
+    shell.click(field);
+    shell.press("enter");
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "The value is empty. Current value · 0",
+    ));
+    shell.expect_contains("Type a whole number.");
+    shell.click("Clear tracker search");
+    shell.expect_contains("The value for Seals (Party) was empty. Type a whole number.");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    status.size.height
 }
 
 /// A notice: its jump, its rolls, its changes, Done and Undo, at the smallest window.
@@ -1518,6 +1851,72 @@ fn a_notice_from_its_mark_to_done() {
     shell.open_draft("Changes left unchecked · Trackers");
     shell.expect_unclipped(&*change);
     shell.expect_focus(&*change);
+
+    // A new choice before the one with the keyboard must not take the next Space.
+    let first = ">     - {tracker: favor, add: 1}";
+    let more = marked.replace(
+        first,
+        &format!(">     - {{tracker: favor, add: 2}}\n{first}"),
+    );
+    shell.synced_change_of("Tournament.md", more.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 2
+    });
+    shell.expect_focus(&*change);
+    shell.capture("trackers__synced-choices__960x640");
+    shell.press("space");
+    assert_eq!(shell.read_app(|app| app.trackers.first_unticked()), None);
+
+    // Focus the second +1. Moving +2 past it must keep both the tick and the
+    // keyboard with this copy, so that Space acts on it alone.
+    let other = ">     - {tracker: favor, add: 2}";
+    let twice = more.replace(other, &format!("{first}\n{other}"));
+    shell.synced_change_of("Tournament.md", twice.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 3
+    });
+    let chosen = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let checks = app.trackers.due_rows[0].checks.iter();
+            checks
+                .map(|(_, tick)| app.trackers.ticked(tick))
+                .collect::<Vec<_>>()
+        })
+    };
+    shell.click("Crowd Favor +2");
+    shell.press("tab space");
+    assert_eq!(chosen(&mut shell), [true, false, false]);
+    let reordered = marked.replace(first, &format!("{first}\n{first}\n{other}"));
+    shell.synced_change_of("Tournament.md", reordered.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks[2].0 == "Crowd Favor +2"
+    });
+    assert_eq!(
+        chosen(&mut shell),
+        [true, false, false],
+        "moving +2 re-ticked a +1"
+    );
+    assert!(shell.focused_names().contains(&change));
+    shell.capture("trackers__repeated-choice__960x640");
+    shell.press("space");
+    assert_eq!(chosen(&mut shell), [true, true, false]);
+
+    // The DM can still apply the surviving +1 after a fresh choice.
+    shell.press("space");
+    let single = reordered.replacen(&format!("{first}\n"), "", 1);
+    shell.synced_change_of("Tournament.md", single.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 2
+    });
+    let again = "Choose the changes again.";
+    shell.expect_contains(again);
+    assert_eq!(chosen(&mut shell), [false, false]);
+    shell.expect_unclipped(&change);
+    let done = "Done: Supply wagon, Day 1";
+    shell.expect_unclipped(done);
+    shell.capture("trackers__choose-again__960x640");
+    shell.click(&change);
+    assert_eq!(chosen(&mut shell), [true, false]);
+    assert!(!shell.has_text(|words| words.contains(again)));
+    let before = value(&mut shell, "favor", None);
+    shell.click(done);
+    assert_eq!(value(&mut shell, "favor", None), before + 1);
 }
 
 fn expect_delete_together(shell: &mut Shell) {
@@ -1696,6 +2095,15 @@ fn tracker_panel_layout() {
             race_in_play(shell);
             shell.press("ctrl-t");
             shell.capture_step("trackers__teams");
+            let more = "More actions for Elapsed race time";
+            shell.tab_into(more, 16);
+            shell.expect_focus(more);
+            shell.capture_layout("tracker-panel-menu-hint");
+            let hint = shell.expect_text(more.into());
+            let count = shell.expect_unclipped("Set value: Elapsed race time");
+            assert!(!hint.intersects(&count), "{hint:?} over {count:?}");
+            let button = shell.expect_unclipped(more);
+            assert!(!hint.intersects(&button), "{hint:?} over {button:?}");
             let take = shell.expect_bounds("Take seal: Old Guard", "the team action");
             let team_value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
             let next = shell.expect_bounds("Take seal: Keyring", "the next team");
@@ -1733,6 +2141,11 @@ fn tracker_panel_layout() {
             refused(shell, 0);
             shell.replace_in(field, "3");
             shell.press("escape");
+            let pending = pending_team_value(shell, "tracker-panel-pending");
+            if shell.size().width >= px(1920.) {
+                use crate::gui::theme::{Type, TypeFace as _};
+                assert_eq!(pending, Type::Small.line_px());
+            }
             shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();
@@ -1800,7 +2213,6 @@ fn tracker_panel_layout() {
                 root.app.trackers.rules.def("seals").is_some()
             });
             shell.expect_contains("Splat uses the first");
-            shell.expect_contains("one list");
             shell.expect_no_target("Set value: Race", "the repeated table needs repair");
             shell.expect_unclipped("Set value: Seals · Party");
             let note = splat::character::stable_id("Tournament.md");
@@ -1808,6 +2220,7 @@ fn tracker_panel_layout() {
                 shell.expect_unclipped(&format!("id:trackers-note-{note}-problem-{at}"));
             }
             shell.capture_step("tracker-panel__repeated-rules");
+            shell.expect_words("Race: The mark at 5 repeats table “gifts”. Keep one entry.");
             shell.choose_menu("More actions for Seals", "Edit tracker…");
             shell.expect_unclipped("Save tracker");
             shell.expect_no_target("Remind me at", "the form cannot replace both marks");

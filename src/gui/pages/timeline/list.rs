@@ -8,7 +8,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{row_words, short_session};
-use crate::timeline::{Event, Kind, Moment, Shape, kind_icon, time_warning};
+use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, Pixels, Point,
@@ -256,14 +256,24 @@ pub(crate) fn render(
     let typing = drawn && kit::field::in_context(super::detail::LENGTH, window);
     let holds = typing || root.ctx.get(crate::gui::PRESSED).is_some();
     let warned = &mut root.pages.timeline.warned;
-    let had = warned.take_if(|(id, _)| Some(&*id) == open.as_ref());
-    let at = open.as_ref().and_then(|id| Some((id, book.position(id)?)));
-    let now = at.map(|(id, at)| (id.clone(), time_warning(&book.events()[at]).is_some()));
-    // The line comes, and a row that the DM sees whole stays whole.
-    let grows = !holds && matches!((&had, &now), (Some((_, false)), Some((_, true))));
-    *warned = if holds { had.or(now) } else { now };
-    let grown = at.filter(|_| grows);
-    let grown = grown.and_then(|(_, at)| rows.binary_search(&at).ok());
+    // On release another event can already be open. It is the row we left that can grow.
+    let mut grown = None;
+    if !holds || warned.is_none() {
+        let warning = |id: &str| {
+            book.position(id)
+                .filter(|&at| book.events()[at].time_not_read())
+        };
+        let now = open.as_deref().and_then(warning);
+        if let Some((id, false)) = warned {
+            grown = if Some(&*id) == open.as_ref() {
+                now
+            } else {
+                warning(id)
+            };
+        }
+        *warned = open.as_ref().map(|id| (id.clone(), now.is_some()));
+    }
+    let grown = grown.and_then(|at| rows.binary_search(&at).ok());
     let target = target.or(grown.filter(|&row| shows_whole(&scroll, row) == Some(true)));
     let keys = keys(root);
     if keys.active(root).is_none() && open_row(root).is_none() {
@@ -288,7 +298,7 @@ pub(crate) fn render(
             match shows_whole(&scroll, row) {
                 Some(true) => {}
                 Some(false) => {
-                    scroll.scroll_to_reveal_item(row);
+                    kit::virtual_list::reveal(&scroll, row);
                     kit::refresh_next_frame(window);
                 }
                 None => {
@@ -844,7 +854,7 @@ fn row_element(
         }
     }
     // The rows below stay in place while the DM types.
-    let warned = time_warning(event).is_some();
+    let warned = event.time_not_read();
     match &root.pages.timeline.warned {
         Some((open, false)) if open == id && warned => drop(wrong.remove(0)),
         Some((open, true)) if open == id && !warned => {
@@ -861,16 +871,22 @@ fn row_element(
             .lookup
             .index()
             .and_then(|index| index.place_named(&place.to_lowercase()).map(|e| e.id));
-        first = if let Some(to) = found {
+        let place = if let Some(to) = found {
             let key = ElementId::Name(format!("timeline-place-{id}").into());
-            first.child(control(
+            control(
                 super::detail::place_link(key, place.to_owned(), to, cx)
                     .small()
-                    .cut(),
-            ))
+                    .wrap(),
+            )
         } else {
-            first.child(kit::text::one_line(Type::Small, c.muted, place.to_owned()).min_w_0())
+            kit::secondary_text(place.to_owned())
         };
+        // Keep the place together. If the title needs the line, let the place start the next.
+        first = kit::wrapping_row()
+            .max_w_full()
+            .gap_x(S)
+            .child(first)
+            .child(place.flex_none().max_w_full());
     }
     let edges = root.pages.timeline.gaps.edges.clone();
     let body = kit::v_flex()
@@ -911,9 +927,7 @@ fn row_element(
         .relative()
         .pl(MIN_TARGET + XS)
         .child(spine)
-        .when(event.time_not_read(), |row| {
-            row.with_tooltip(crate::timeline::TIME_REPAIR)
-        });
+        .when(warned, |row| row.with_tooltip(crate::timeline::TIME_REPAIR));
     let order = book.shape();
     let place = kit::drag::in_place(
         place,

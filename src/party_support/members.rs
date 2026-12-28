@@ -2,7 +2,7 @@
 //!
 //! A by-hand note is directly in `Characters`. It has the fields of a linked copy where they
 //! apply, `splat_party` (`guest`), and no `splat_external`.
-use crate::content::{Entry, formats};
+use crate::content::{self, Entry, formats};
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
@@ -19,6 +19,10 @@ mod yaml_edit;
 
 pub const FOLDER: &str = "Characters";
 pub const SAVE_OR_DISCARD: &str = "Save or discard this character first.";
+const NEW_DRAFT: &str = "new";
+const KEEP_OR_LOAD: &str = "Choose Keep my edits or Load the file first.";
+const KEEP_OR_DISCARD: &str = "Choose Keep my edits or Discard my edits first.";
+const FIX_OR_DISCARD: &str = "Fix the file or choose Discard my edits first.";
 const NAME_TAKEN: &str = "Another note in Characters has this name. Change the name to save.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -451,6 +455,12 @@ pub struct Fault {
     copy_of: Option<Uuid>,
 }
 
+impl Fault {
+    pub fn is_folder(&self) -> bool {
+        self.path == FOLDER
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Read {
     members: Vec<Member>,
@@ -482,14 +492,8 @@ fn read_member(path: &str, text: String) -> Result<Member, String> {
     })
 }
 
-fn read(root: &Path) -> Read {
+fn read(root: &Path, owner: Uuid) -> Read {
     let mut read = Read::default();
-    let listing = std::fs::read_dir(root.join(FOLDER)).into_iter().flatten();
-    let mut paths: Vec<PathBuf> = listing
-        .filter_map(|item| Some(item.ok()?.path()))
-        .filter(|path| splat::content::is_note_file(path) && path.is_file())
-        .collect();
-    paths.sort();
     let mut fault = |path, reason, copy_of| {
         read.faults.push(Fault {
             path,
@@ -497,10 +501,31 @@ fn read(root: &Path) -> Read {
             copy_of,
         });
     };
+    // A sync can leave a known campaign file empty or change the root.
+    let owners = content::campaign_ancestors(root, owner, Path::new(FOLDER).ancestors());
+    let owners = match owners.and_then(|owners| {
+        owners.check_destination(FOLDER)?;
+        Ok(owners)
+    }) {
+        Ok(owners) => owners,
+        Err(reason) => {
+            fault(FOLDER.into(), reason, None);
+            return read;
+        }
+    };
+    let listing = std::fs::read_dir(root.join(FOLDER)).into_iter().flatten();
+    let mut paths: Vec<PathBuf> = listing
+        .filter_map(|item| Some(item.ok()?.path()))
+        .filter(|path| content::is_note_file(path) && path.is_file())
+        .collect();
+    paths.sort();
     let mut copies = BTreeMap::<Uuid, Vec<Member>>::new();
     for path in paths {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         let relative = format!("{FOLDER}/{file}");
+        if owners.contains(&relative) {
+            continue;
+        }
         match std::fs::read_to_string(&path) {
             Ok(text) if !text.contains("splat_party") => {}
             Ok(text) => match read_member(&relative, text) {
@@ -586,7 +611,7 @@ impl Draft {
 
     pub fn key(&self) -> String {
         self.id()
-            .map_or_else(|| "new".to_owned(), |id| id.to_string())
+            .map_or_else(|| NEW_DRAFT.to_owned(), |id| id.to_string())
     }
 }
 
@@ -671,7 +696,7 @@ impl ByHand {
 
     pub fn reload(&mut self) {
         let root = self.root.as_ref();
-        let mut read = root.map_or_else(Read::default, |(_, root)| read(root));
+        let mut read = root.map_or_else(Read::default, |(owner, root)| read(root, *owner));
         for member in &mut read.members {
             let old = self.member(member.id).filter(|old| old.text == member.text);
             member.portrait = old.and_then(|old| old.portrait.clone());
@@ -684,6 +709,7 @@ impl ByHand {
         self.changed
             .extend(changed.into_iter().map(|(path, _)| path));
         self.read.set(read);
+        self.refresh_reminders();
         if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty())
             && self.on_disk(draft) != OnDisk::Same
             && let Some(id) = draft.id()
@@ -716,12 +742,57 @@ impl ByHand {
         self.dirty() && self.form.as_ref().and_then(Draft::id) == Some(id)
     }
 
+    fn before_leaving(&self) -> Option<&'static str> {
+        let draft = self.form.as_ref().filter(|draft| draft.dirty())?;
+        Some(match self.on_disk(draft) {
+            OnDisk::Same => SAVE_OR_DISCARD,
+            OnDisk::Changed(_) => KEEP_OR_LOAD,
+            OnDisk::Gone => KEEP_OR_DISCARD,
+            OnDisk::Unreadable(_) => FIX_OR_DISCARD,
+        })
+    }
+
+    pub fn delete_blocker(&self, id: Uuid) -> Option<&'static str> {
+        self.form.as_ref().filter(|draft| draft.id() == Some(id))?;
+        self.before_leaving()
+    }
+
+    fn restore_blocker(key: &str, open: Option<&'static str>, held: bool) -> Option<&'static str> {
+        open.or((key == NEW_DRAFT && held).then_some(SAVE_OR_DISCARD))
+    }
+
+    fn refresh_reminders(&mut self) {
+        let now = self.before_leaving();
+        // The warning on the form replaces the earlier reminder to save.
+        if now != Some(SAVE_OR_DISCARD) && self.acts.refusal() == Some(SAVE_OR_DISCARD) {
+            self.acts.take_refusal();
+        }
+        // A refused Undo keeps its button. Only the reason changes until this draft is safe.
+        let held = self.held.is_some();
+        self.acts.recheck_refusals(
+            &[
+                SAVE_OR_DISCARD,
+                KEEP_OR_LOAD,
+                KEEP_OR_DISCARD,
+                FIX_OR_DISCARD,
+            ],
+            |key| Self::restore_blocker(key, now, held),
+        );
+    }
+
     pub fn members(&self) -> &[Member] {
         &self.read.members
     }
 
     pub fn faults(&self) -> &[Fault] {
         &self.read.faults
+    }
+
+    fn folder_problem(&self) -> Option<&str> {
+        self.faults()
+            .iter()
+            .find(|fault| fault.is_folder())
+            .map(|fault| fault.reason.as_str())
     }
 
     pub fn revision(&self) -> Revision {
@@ -736,6 +807,9 @@ impl ByHand {
         let Some((id, path, text)) = &draft.of else {
             return OnDisk::Same;
         };
+        if let Some(reason) = self.folder_problem() {
+            return OnDisk::Unreadable(reason);
+        }
         if let Some(now) = self.member(*id) {
             let same = !draft.gone && now.path == *path && now.text == *text;
             return if same {
@@ -758,6 +832,7 @@ impl ByHand {
         Some(Save {
             changed: draft.dirty(),
             wrong: draft.form.check().err().map(|(_, words)| words.into()),
+            waits: self.folder_problem().map(|why| why.to_owned().into()),
             conflict: self.on_disk(draft) != OnDisk::Same,
             failed: draft.error.is_some(),
             saved: draft.written,
@@ -775,11 +850,11 @@ impl ByHand {
     }
 
     pub fn may_leave(&mut self) -> bool {
-        let leave = !self.dirty();
-        if !leave {
+        let blocked = self.before_leaving();
+        if blocked == Some(SAVE_OR_DISCARD) {
             self.acts.refuse(SAVE_OR_DISCARD);
         }
-        leave
+        blocked.is_none()
     }
 
     pub fn held_name(&self) -> Option<&str> {
@@ -840,6 +915,9 @@ impl ByHand {
             draft.error = None;
             self.chosen = draft.id();
             self.acts.changed(draft.key());
+            if !draft.dirty() {
+                self.refresh_reminders();
+            }
         }
     }
 
@@ -859,8 +937,10 @@ impl ByHand {
         if draft.dirty() {
             let words = crate::design::discarded_draft(name);
             self.acts.done(draft.key(), words, undo, move |hand| {
-                if hand.dirty() || (draft.id().is_none() && hand.held.is_some()) {
-                    return Err(SAVE_OR_DISCARD.into());
+                let blocked =
+                    Self::restore_blocker(&draft.key(), hand.before_leaving(), hand.held.is_some());
+                if let Some(why) = blocked {
+                    return Err(why.into());
                 }
                 if draft.id().is_none() {
                     hand.back = hand.form.as_ref().and_then(Draft::id);
@@ -884,6 +964,7 @@ impl ByHand {
         } else {
             old.gone |= on_disk == OnDisk::Gone;
             self.form = Some(old);
+            self.refresh_reminders();
             return;
         }
         if let Some(draft) = &mut self.form {
@@ -900,6 +981,7 @@ impl ByHand {
                 draft.form.conditions = old.form.conditions;
             }
         }
+        self.refresh_reminders();
     }
 
     /// False when the form of a saved member keeps unsaved values. A new character waits aside.
@@ -924,6 +1006,7 @@ impl ByHand {
         let aside = new.is_some();
         if aside {
             self.held = new.filter(Draft::dirty);
+            self.refresh_reminders();
         }
         aside
     }
@@ -949,15 +1032,29 @@ impl ByHand {
         }
     }
 
+    // Delete and its Undo use the campaign's current folder, even after a move.
+    fn deletion_path(&mut self, relative: &str) -> Result<PathBuf, String> {
+        self.reload();
+        if let Some(reason) = self.folder_problem() {
+            return Err(reason.into());
+        }
+        let (owner, root) = self.root.as_ref().ok_or("Open the campaign first.")?;
+        content::check_campaign_files(root, *owner, std::iter::once(Path::new(relative)))?;
+        Ok(root.join(relative))
+    }
+
     pub fn delete(&mut self, id: Uuid) {
-        let (Some((_, root)), Some(member)) = (self.root.clone(), self.member(id).cloned()) else {
+        let Some(member) = self.member(id).cloned() else {
             return;
         };
-        self.reload();
-        let path = root.join(&member.path);
+        let relative = member.path;
+        let path = match self.deletion_path(&relative) {
+            Ok(path) => path,
+            Err(reason) => return self.acts.refuse(reason),
+        };
         let name = member.facts.name;
-        if self.dirty_for(id) {
-            return self.acts.refuse(SAVE_OR_DISCARD);
+        if self.form.as_ref().and_then(Draft::id) == Some(id) && !self.may_leave() {
+            return;
         }
         if self.member(id).is_none() {
             let words = format!("The note of {name} changed. Check it before you delete it.");
@@ -974,7 +1071,7 @@ impl ByHand {
         let words = format!("Deleted “{name}”.");
         let undo = format!("Undo delete {name}");
         self.acts.done(id, words, undo, move |hand| {
-            hand.reload();
+            let path = hand.deletion_path(&relative)?;
             if hand.member(id).is_some() {
                 return Err(format!("Another note now holds {name}."));
             }
@@ -986,7 +1083,7 @@ impl ByHand {
 
     pub fn save(&mut self) {
         self.reload();
-        let Some((_, root)) = self.root.clone() else {
+        let Some((owner, root)) = self.root.clone() else {
             return;
         };
         if !self.save_state().is_some_and(|save| save.can_save()) {
@@ -1006,6 +1103,7 @@ impl ByHand {
             reason = "the party form owns this member draft"
         )]
         let written = planned.and_then(|(path, old, text)| {
+            content::check_campaign_note(&root, owner, &path)?;
             let written = splat_content_ui::file_act::save_entry(&root, &path, old, &text);
             match written {
                 Err(why)
@@ -1018,11 +1116,13 @@ impl ByHand {
         });
         match written {
             Ok((entry, _)) => {
+                content::campaign_note_written(&root, owner, &entry.path);
                 self.reload();
                 if self.opened_new() {
                     self.made = Some(entry.id);
                 }
                 self.open(entry.id);
+                self.refresh_reminders();
                 self.chosen = Some(entry.id);
                 if let Some(draft) = &mut self.form {
                     draft.written = true;

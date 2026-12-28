@@ -1,27 +1,28 @@
 //! The house rules' trackers: the notes in play, the ledger's replay, and the acts that write it.
+#[path = "trackers/choices.rs"]
+mod choices;
 #[path = "trackers/history.rs"]
 pub mod history;
 #[path = "trackers/view.rs"]
 pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, HasUndo, ResultOrder, parse_signed};
+use crate::design::{Acts, HasUndo, ResultOrder};
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
 use splat_content::content::Entry as Note;
-use splat_content::recovery::{Drafts, Editor, Kind};
+use splat_content::recovery::Editor;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
 };
 use uuid::Uuid;
 use view::{Asked, AskedIn, Asking, DueRoll, DueRow, QuickAction, RollKey, Tick, TrackerLine};
 
-const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
+const CHECK_DISK_EVERY: f64 = 1.;
 
 /// The part of the Timeline that says which day it is.
 pub struct Clock<'a> {
@@ -39,6 +40,15 @@ pub fn today(book: &Clock<'_>) -> Today {
     }
 }
 
+/// The same reason can end a refusal or precede the steps to repair the file.
+fn file_reason(mut words: String) -> String {
+    words.truncate(words.trim_end().len());
+    if !words.ends_with(['.', '?', '!', '…']) {
+        words.push('.');
+    }
+    words
+}
+
 pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource) -> Rules {
     let read = |path: &str| {
         std::fs::read_to_string(campaign.path.join(path)).map_err(|error| {
@@ -46,28 +56,20 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
             (gone, splat_content::file_fault::cause(&error))
         })
     };
-    let in_play = read(manifest)
+    let campaign_note = read(manifest)
         .map_err(|(_, error)| error)
         .and_then(|text| Note::parse(manifest, &text))
         .and_then(|entry| {
             if entry.kind != "campaign" || entry.id != campaign.id {
                 return Err("it is not this campaign’s manifest.".into());
             }
-            read_in_play(entry.fields.get("splat_in_play"))
-        });
-    let ids = match in_play {
+            Ok(entry)
+        })
+        .map_err(|error| format!("{manifest} cannot be read: {error}"));
+    let ids = match campaign_note.and_then(|entry| rules_in_play(&entry)) {
         Ok(ids) if ids.is_empty() => return Rules::default(),
         Ok(ids) => ids,
-        Err(error) if error.starts_with("splat_in_play") => {
-            return Rules {
-                problems: vec![(None, error)],
-                ..Rules::default()
-            };
-        }
-        Err(error) => {
-            let words = format!("{manifest} cannot be read: {error}");
-            return Rules::cannot_read(words);
-        }
+        Err(error) => return Rules::cannot_read(file_reason(error)),
     };
     let mut broken = Vec::new();
     let notes = ids
@@ -117,9 +119,20 @@ pub struct Made {
     /// The file before the act and after it.
     swap: ledger::Swap,
     pub session: Option<Uuid>,
-    /// The title and the notes of the event that `Add to Timeline` makes.
+    /// The title of the event that `Add to Timeline` makes.
     pub title: String,
-    pub words: String,
+    outcome: view::Outcome,
+}
+
+impl Made {
+    /// The Timeline keeps the original result even after a notice ends.
+    pub fn words(&self) -> String {
+        self.outcome.words()
+    }
+}
+
+fn due_ids(rows: &[DueRow]) -> HashSet<&NoticeRef> {
+    rows.iter().map(|row| &row.notice.id).collect()
 }
 
 #[derive(Default)]
@@ -128,7 +141,7 @@ pub struct Trackers {
     campaign: Option<Campaign>,
     index: Option<Arc<dyn RuleSource>>,
     next_id: Option<fn() -> Uuid>,
-    last_check: Option<Instant>,
+    last_check: Option<f64>,
     clock_seen: Option<(u64, bool)>,
     today: Today,
     /// The ledger's bytes as read or written last.
@@ -156,10 +169,9 @@ pub struct Trackers {
     added: HashMap<ResultOrder, (std::rc::Weak<Made>, String, bool)>,
     pub asking: Option<Asking>,
     focus_asking: bool,
-    unticked: HashSet<Tick>,
+    choices: choices::Choices,
     /// The notices that had ended when their file was read: their choices are not known.
     lost: HashSet<NoticeRef>,
-    choose_again: HashSet<NoticeRef>,
     rolls: HashMap<RollKey, String>,
 
     pub wants_notice: Option<NoticeRef>,
@@ -168,11 +180,11 @@ pub struct Trackers {
     pub wants_review: Option<Rc<history::Deletion>>,
 }
 
-enum Finish {
+enum Finish<'a> {
     Cancel,
     Enter,
     Leave,
-    Lost(&'static str),
+    Lost(&'a str),
 }
 
 impl Trackers {
@@ -215,9 +227,10 @@ impl Trackers {
             self.settle();
             self.last_check = None;
         }
-        let checked = |at: Instant| at.elapsed() < CHECK_DISK_EVERY;
-        if self.in_play() && !self.last_check.is_some_and(checked) {
-            self.last_check = Some(Instant::now());
+        let now = splat_design::frame_clock::now();
+        let due = |at: f64| now - at >= CHECK_DISK_EVERY;
+        if self.in_play() && self.last_check.is_none_or(due) {
+            self.last_check = Some(now);
             self.read_disk();
         }
         again
@@ -336,16 +349,20 @@ impl Trackers {
     }
 
     pub fn fault(&self) -> Option<String> {
-        match (&self.unreadable, &self.rules.unreadable) {
-            (Some(error), _) => Some(format!(
-                "{} cannot be read: {error} The history in the file is safe. Splat writes nothing to it until it can be read.",
-                ledger::FILE
-            )),
-            (None, Some(error)) => Some(format!(
-                "{error} Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
-            )),
-            (None, None) => None,
-        }
+        let (mut message, recovery) = match (&self.unreadable, &self.rules.unreadable) {
+            (Some(error), _) => (
+                file_reason(format!("{} cannot be read: {error}", ledger::FILE)),
+                "The history in the file is safe. Splat writes nothing to it until it can be read.",
+            ),
+            (None, Some(error)) => (
+                error.clone(),
+                "Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus.",
+            ),
+            (None, None) => return None,
+        };
+        message.push(' ');
+        message.push_str(recovery);
+        Some(message)
     }
 
     fn replace_rules(&mut self, rules: Rules) {
@@ -354,16 +371,24 @@ impl Trackers {
             .as_ref()
             .is_some_and(|ask| !ask.still_shown(&rules))
         {
-            self.finish(Finish::Lost("The house rule note changed."));
+            let why = rules
+                .unreadable
+                .as_deref()
+                .unwrap_or("The house rule note changed.");
+            self.finish(Finish::Lost(why));
         }
         self.rules = rules;
     }
 
-    fn settle(&mut self) {
+    fn revise(&mut self) {
         self.revision.revise(|settles| {
             *settles += 1;
             Changed::Yes
         });
+    }
+
+    fn settle(&mut self) {
+        self.revise();
         self.state = replay(&self.rules, &self.ledger, &self.today);
         // A field that the DM did not edit follows the value.
         if let Some(Asking {
@@ -403,7 +428,13 @@ impl Trackers {
             let rolls = self.due_rows.iter().flat_map(|row| &row.rolls);
             let open: HashSet<&RollKey> = rolls.map(|roll| &roll.key).collect();
             self.rolls.retain(|key, _| open.contains(key));
-            self.ask_again();
+            self.keep_choices();
+        }
+        let due = due_ids(&self.due_rows);
+        for act in self.acts.current_mut() {
+            if let Some(made) = self.made.get(&act.object).filter(|made| made.id == act.id) {
+                made.outcome.follow(act, &due);
+            }
         }
     }
 
@@ -417,32 +448,15 @@ impl Trackers {
         actions.filter(move |action| action.reference.line.as_deref() == line)
     }
 
-    /// A notice that opens again with no choices kept has no change ticked.
-    fn ask_again(&mut self) {
-        self.choose_again.retain(|id| !self.ended.contains(id));
-        let rows = self.due_rows.iter_mut();
-        for row in rows.filter(|row| !row.checks.is_empty()) {
-            let ticks = row.checks.iter().map(|(_, tick)| tick);
-            let id = &row.notice.id;
-            if self.lost.remove(id) && !ticks.clone().any(|tick| self.unticked.contains(tick)) {
-                self.unticked.extend(ticks.cloned());
-                self.choose_again.insert(id.clone());
-            }
-            if self.choose_again.contains(id) {
-                let words = " Choose the changes again. Earlier choices are unavailable.";
-                row.words.push_str(words);
-                row.under_heading.iter_mut().for_each(|w| w.push_str(words));
-            }
-        }
-    }
-
     pub fn rules_now(&self) -> Rules {
         let (Some(campaign), Some(index)) = (&self.campaign, &self.index) else {
             return Rules::default();
         };
         match index.manifest(campaign) {
             Ok(manifest) => rules_on_disk(campaign, manifest, index.as_ref()),
-            Err(error) => Rules::cannot_read(format!("Campaign.md cannot be read: {error}")),
+            Err(error) => Rules::cannot_read(file_reason(format!(
+                "The campaign file cannot be read: {error}"
+            ))),
         }
     }
 
@@ -458,8 +472,8 @@ impl Trackers {
         let changed = !rules.same_definitions(&self.rules);
         let today = &self.today;
         let result = ledger::commit(&path, undone, |ledger| {
-            if rules.unreadable.is_some() {
-                return Err("Campaign.md cannot be read.".into());
+            if let Some(why) = &rules.unreadable {
+                return Err(why.clone());
             }
             if changed {
                 return Err(RULES_CHANGED.into());
@@ -492,10 +506,10 @@ impl Trackers {
         now: Option<Clock<'_>>,
         act: Act<'_>,
     ) -> bool {
-        match self.try_act((object, name), now, act) {
+        match self.try_act(object, now, act) {
             Ok(()) => true,
             Err(why) => {
-                self.acts.refuse(why);
+                self.acts.refuse(view::not_recorded(name, &why));
                 false
             }
         }
@@ -503,7 +517,7 @@ impl Trackers {
 
     fn try_act(
         &mut self,
-        (object, name): (String, &str),
+        object: String,
         now: Option<Clock<'_>>,
         act: Act<'_>,
     ) -> Result<(), String> {
@@ -513,21 +527,19 @@ impl Trackers {
         }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
         let mut notice = None;
-        let done = self.commit(None, |rules, ledger, today| match (&seen, today) {
+        let (op, swap) = self.commit(None, |rules, ledger, today| match (&seen, today) {
             (Today::Day(seen), Today::Day(now)) if seen != now => Err(DAY_CHANGED.into()),
             _ => {
                 let (op, due) = act.build(rules, ledger, today, session, next_id)?;
                 notice = due;
                 Ok(op)
             }
-        });
-        let (entries, swap) = match done {
-            Ok((Op::Append(entries), swap)) => (entries, swap),
-            Ok(_) => return Ok(()),
-            Err(why) => return Err(format!("Nothing was recorded for {name}. {why}")),
+        })?;
+        let Op::Append(entries) = op else {
+            return Ok(());
         };
         let label = label(&self.rules, &self.ledger, &entries);
-        let words = view::result_words(&self.rules, &self.ledger, &self.state, &entries);
+        let outcome = view::outcome(&self.rules, &self.ledger, &self.state, &entries);
         let line = head(&entries).and_then(|entry| entry.change()?.instance.clone());
         let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
         let made = Rc::new(Made {
@@ -539,22 +551,20 @@ impl Trackers {
             swap,
             session,
             title,
-            words,
+            outcome,
         });
         let press = made.clone();
         let mut removed = None;
         let undo = format!("Undo: {}", made.label);
         self.acts
-            .swap_at(made.id, &made.object, &made.words, undo, move |trackers| {
+            .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
                 if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(&press))
                 {
                     if removed.is_none() {
-                        if why == LEDGER_CHANGED && trackers.entry_missing(&press.entries) {
-                            trackers.acts.forget(press.id);
-                            let why = "Trackers.md changed. An entry is missing. Check the tracker’s history.";
-                            return Err(crate::design::acts::refused_undo(why, &press.words));
-                        }
                         trackers.refused_undo(&press, &why);
+                        if why == LEDGER_CHANGED {
+                            return Err(trackers.changed_press(&press));
+                        }
                     }
                     return Err(why);
                 }
@@ -592,34 +602,12 @@ impl Trackers {
             return;
         };
         act.offers.clear();
-        let raised = self.state.due.iter().map(|notice| &notice.id).find(|id| {
-            let mut entries = made.entries.iter();
-            entries.any(|entry| id.change() == Some(&entry.id))
-        });
-        if let Some(notice) = raised.cloned() {
-            let show = move |trackers: &mut Self| trackers.wants_notice = Some(notice.clone());
-            act.offers.push(("Show notice".into(), Rc::new(show)));
-        }
+        made.outcome.follow(act, &due_ids(&self.due_rows));
         if !added {
             let made = made.clone();
             let add = move |trackers: &mut Self| trackers.wants_timeline = Some(made.clone());
             act.offers.push(("Add to Timeline".into(), Rc::new(add)));
         }
-    }
-
-    /// After a refused write, commit has read the file again. Only a readable file
-    /// can show that an entry is gone. A moved file can still be put back.
-    fn entry_missing(&self, entries: &[Entry]) -> bool {
-        if !matches!(self.baseline, Some(Some(_))) || self.unreadable.is_some() {
-            return false;
-        }
-        let own = ids(entries);
-        let present = self
-            .ledger
-            .changes
-            .iter()
-            .filter(|e| own.contains(e.id.as_str()));
-        present.count() < own.len()
     }
 
     /// When later changes need this press, offer to review what would go with it.
@@ -772,14 +760,12 @@ impl Trackers {
         let Some(asking) = self.asking(from) else {
             return;
         };
-        if asking.warning().is_some() {
-            return;
-        }
-        if asking.typed.is_empty() && asking.original.is_none() {
-            self.end_asking(from, false);
-        } else if matches!(asking.asked, Asked::Value(_)) {
+        if asking.applies_on_leave() {
             self.end_asking(from, true);
             self.focus_asking = false;
+        } else if asking.typed.is_empty() && asking.original.is_none() && asking.warning().is_none()
+        {
+            self.end_asking(from, false);
         }
     }
 
@@ -792,7 +778,7 @@ impl Trackers {
 
     /// Only this function removes a field. A refusal belongs to the field while it is
     /// visible, then to the results. Only Enter retries a refused write.
-    fn finish(&mut self, end: Finish) {
+    fn finish(&mut self, end: Finish<'_>) {
         let Some(mut asking) = self.asking.take() else {
             return;
         };
@@ -800,15 +786,12 @@ impl Trackers {
         if matches!(end, Finish::Cancel) {
             return;
         }
-        let amount = parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok());
-        if amount.is_some() && amount == asking.original {
+        let amount = asking.amount();
+        if asking.unchanged(amount) {
             return;
         }
         let enter = matches!(end, Finish::Enter);
-        let apply = enter
-            || matches!(end, Finish::Leave)
-                && matches!(asking.asked, Asked::Value(_))
-                && asking.warning().is_none();
+        let apply = enter || matches!(end, Finish::Leave) && asking.applies_on_leave();
         if apply {
             asking.state = match (&asking.asked, amount) {
                 (_, None) => view::InputState::Invalid,
@@ -828,18 +811,23 @@ impl Trackers {
                         value,
                     };
                     let object = view::line_object(key, instance);
-                    let Err(why) = self.try_act((object, &name), None, act) else {
+                    let Err(why) = self.try_act(object, None, act) else {
                         return;
                     };
-                    view::InputState::Refused(why)
+                    let reason = if why == RULES_CHANGED && !asking.still_shown(&self.rules) {
+                        "The house rule note changed. Check it. When the tracker returns, enter the value again."
+                    } else {
+                        &why
+                    };
+                    view::InputState::Refused(view::not_recorded(&name, reason))
                 }
             };
         }
         if enter && asking.still_shown(&self.rules) {
             self.focus_asking = true;
             self.asking = Some(asking);
-        } else if let Asked::Value(line) = asking.asked {
-            let words = match asking.state {
+        } else if let Asked::Value(line) = &asking.asked {
+            let words = match &asking.state {
                 view::InputState::Refused(why) => format!("You entered “{}”. {why}", asking.typed),
                 _ => {
                     let name = place_name(&self.rules, &line.tracker, line.line.as_deref());
@@ -847,7 +835,10 @@ impl Trackers {
                         Finish::Lost(why) if amount.is_some() => why,
                         _ => "Type a whole number.",
                     };
-                    format!("“{}” was not set for {name}. {why}", asking.typed)
+                    match asking.entered() {
+                        Some(typed) => format!("“{typed}” was not set for {name}. {why}"),
+                        None => format!("The value for {name} was empty. {why}"),
+                    }
                 }
             };
             self.acts.refuse(words);
@@ -906,40 +897,6 @@ impl Trackers {
 
     pub fn type_roll(&mut self, key: &RollKey, words: &str) {
         self.rolls.insert(key.clone(), words.to_owned());
-    }
-
-    /// A proposed change is ticked until the DM unticks it, or its notice asks again.
-    pub fn ticked(&self, tick: &Tick) -> bool {
-        !self.unticked.contains(tick)
-    }
-
-    pub fn set_ticked(&mut self, tick: &Tick, on: bool) {
-        self.choose_again.remove(&tick.0);
-        if on {
-            self.unticked.remove(tick);
-        } else {
-            self.unticked.insert(tick.clone());
-        }
-    }
-
-    /// The first notice in the panel with an unticked change.
-    pub fn first_unticked(&self) -> Option<NoticeRef> {
-        let mut notices = self.due_rows.iter().map(|row| &row.notice.id);
-        let first = notices.find(|id| self.unticked.iter().any(|(notice, _)| notice == *id));
-        first.cloned()
-    }
-
-    /// The unticked changes of the open notices survive a close.
-    pub fn recover(&mut self, drafts: &mut Drafts) {
-        if self.campaign.as_ref().map(|campaign| campaign.id) != drafts.campaign() {
-            return;
-        }
-        let (draft, saved) =
-            drafts.claim::<HashSet<Tick>>(&self.draft_editor, Kind::TRACKER_CHOICES);
-        self.unticked.extend(saved.into_iter().flatten());
-        let open = |(notice, _): &&Tick| !self.ended.contains(notice);
-        let open: HashSet<&Tick> = self.unticked.iter().filter(open).collect();
-        draft.changes(drafts, !open.is_empty(), || open);
     }
 }
 

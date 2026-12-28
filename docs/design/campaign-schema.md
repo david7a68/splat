@@ -63,6 +63,19 @@ not recursively follow arbitrary directory symlinks out of the owner.
 
 ## Campaign party and external identity
 
+The fallback party for encounter difficulty uses two whole numbers in `Campaign.md`.
+`splat_weigh_for_characters` is the party size from 1 to 10. `splat_weigh_for_level`
+is the level from 1 to 20. Turning off the fallback removes both numbers.
+If only one number is present or either is invalid, Splat ignores the pair
+and reports which number needs correction.
+
+Write these numbers and the D&D Beyond campaign ID and name at the same level as
+`splat_name`. Splat also reads them directly inside `splat_payload` in the properties
+or a marked YAML block. It changes each setting where it read it. A top-level
+property takes precedence and Splat reports the line of the duplicate. Splat
+stops a removal that would make a duplicate take effect. It names the file and
+all affected properties. Keep one copy of each property before trying again.
+
 `splat_party` is `{members: [PartyMember,...]}`. A member requires stable `id`
 (UUID) and local `key`, plus exactly one source:
 
@@ -109,7 +122,12 @@ The optional text properties `splat_encounter_folder` and `splat_group_folder` i
 `Campaign.md` set the destination for new encounter and group notes. They default to
 `Encounters` and `Encounter Groups`. Each path names a visible folder within the
 campaign, outside `Campaign Package`. The saved run location is `splat_run_folder`
-(default `Encounter Runs`). See [Combat folders](../encounters-and-runs.md#combat-folders).
+(default `Encounter Runs`). The session notes use `splat_session_folder`. Write these
+properties at the same level as `splat_name`. Splat also reads direct properties of a
+`splat_payload` group at that level. If both set the same folder, the top-level value
+wins and Splat reports the duplicate. In any other group or a list row, Splat names
+the misplaced property and its line. The file stays as it is.
+See [Combat folders](../encounters-and-runs.md#combat-folders).
 
 `splat_encounter` contains `roster`, `sides`, `limits`
 and optional `phases`, `containers`, `objects`, and `strategies`.
@@ -289,6 +307,8 @@ a legal action that the creature lacks.
 Campaign initiative rule parameters contain `grouping: identical|individual|
 by_side|explicit`, `within_group: roster|controller`, `tie: core_rule|roster`
 and `monsters_at_0_hp: leave_order|keep_turns` (default `leave_order`).
+An unsupported value in a selected rule stops a new fight until the DM corrects
+the parameter. A saved fight still uses the rule it saved at setup.
 These are selected rule parameters, not claims that every variant is official.
 The D&D default follows the source rule for identical monsters and player/GM
 tie choices; alternatives such as all enemies together are explicit campaign

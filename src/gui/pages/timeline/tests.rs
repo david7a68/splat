@@ -4,7 +4,9 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
-use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+use crate::gui::pages::sessions::tests::{
+    bad_fight_links, change_note_outside, new_session, new_session_on_page, session_file,
+};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
 use crate::timeline::{Event, Kind, Moment};
@@ -543,6 +545,23 @@ fn undo_result(shell: &mut Shell, label: &str) {
     shell.settle();
 }
 
+#[test]
+fn a_timeline_refusal_ends_when_the_session_undo_does() {
+    use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, converted_vault};
+    let mut shell = converted_vault("timeline-undo-end");
+    let finish = shell.hold_session_undo();
+    shell.click_through(&["Timeline", "Start Day 1"]);
+    assert!(events(&mut shell).is_empty());
+    shell.expect_words(WAIT_FOR_UNDO);
+    finish(&mut shell);
+    shell.capture("timeline-undo-end__finished__1200x800");
+    assert!(!shell.has_text(|words| words.contains(WAIT_FOR_UNDO)));
+    assert!(
+        events(&mut shell).is_empty(),
+        "the refusal never adds an event"
+    );
+}
+
 /// A conversion Undo may be writing on another thread while the DM chooses a session.
 #[test]
 fn adding_an_event_waits_for_session_undo() {
@@ -594,6 +613,7 @@ fn adding_an_event_waits_for_session_undo() {
     finish(&mut shell);
     assert_eq!(ids(&mut shell), [day.as_str()]);
     assert_eq!(on_disk(&timeline, &day).session, None);
+    shell.expect_unclipped("Undo add Day 1");
     let kept = fs::read(&timeline).unwrap();
     undo_result(&mut shell, undo);
     assert_eq!(
@@ -952,6 +972,14 @@ fn a_session_rename_during_an_edit_keeps_the_timeline_draft() {
     let file = format!(
         "---\ntimeline_version: 3\n---\n- Travel: **Ferry** ^a\n  - Notes: Go\n  - Session: [[{link}]]\n"
     );
+    let missing = file.replace(&format!("[[{link}]]"), "[[Session 2]]");
+    fs::write(&path, &missing).unwrap();
+    shell.update_and_notify(|root| root.app.timeline.reload());
+    shell.settle();
+    assert_eq!(event(&mut shell, "a").session, None);
+    shell.expect_contains("[[Session 2]] has no unique match. No session is linked.");
+    shell.capture("timeline-session-link__missing__1200x800");
+
     fs::write(&path, &file).unwrap();
     shell.update_and_notify(|root| root.app.timeline.reload());
     shell.settle();
@@ -1313,19 +1341,72 @@ fn journey_form_layout() {
         shell.settle();
         shell.expect_unclipped("Clear the check for Day 3");
         shell.capture_step("timeline-hits__dated-check");
+
+        shell.click("Close details");
+        let watch = "7 · Nothing stirs. The watch from the old stone bridge stays on the road at night while the harbour bells call the sailors home and the last carts make their way across the marshes to the ferry at the western watchtower.";
+        edit(shell, id, |event| event.checks[1].words = watch.into());
+        shell.settle();
+        let preview = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(text, _)| text.starts_with("Day 3 · 7 · Nothing stirs."))
+            .expect("the result from the matching day")
+            .0;
+        shell.capture_layout("timeline-hits__long-check");
+        shell.click(&row(id));
+        shell.expect_unclipped("Clear the check for Day 3");
+        shell.click("Close details");
+        edit(shell, id, |event| {
+            event.checks[1].words = "7 · Nothing stirs.".into()
+        });
+        shell.replace_in("Search the timeline", "");
+        new_session_on_page(shell, "The Crossing");
+        let session = shell.selected_session().unwrap();
+        shell.click("id:nav-Timeline");
+        edit(shell, id, |event| {
+            event.session = Some(session);
+            event.checks[0].words = "16 · [[Bridge Ambush]] waits by the quarry.".into();
+        });
+        assert_eq!(event(shell, id).session, Some(session));
+        shell.click(&row(id));
+        shell.settle();
+        assert!(
+            shell.has_target("Plan “Bridge Ambush”"),
+            "{:?}",
+            crate::gui::kit::probe::names()
+        );
+        shell.scroll_into_view("Plan “Bridge Ambush”");
+        shell.expect_unclipped("Plan “Bridge Ambush”");
+        change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.scroll_into_view("Clear the check for Day 1");
+        shell.expect_no_target("Plan “Bridge Ambush”", "unreadable fight links");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped("Clear the check for Day 1");
+        shell.capture_layout("invalid-carry-journey");
+        let scroll = shell.read(|root| root.pages.timeline.form.max_offset().y);
         (
             all.size.width,
             title.size.width,
             max_offset,
             view.size.height,
             beside && fits,
+            scroll,
+            preview.chars().count(),
+            preview.ends_with("western watchtower."),
         )
     });
+    let shown = sizes.map(|view| view.6);
+    assert!(
+        shown.compact < shown.desktop && shown.desktop < shown.full_4k,
+        "{shown:?}"
+    );
+    assert!(sizes.full_4k.7, "the whole result on the widest screen");
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
     assert!(sizes.compact.1 < sizes.desktop.1);
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
     assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(sizes.minimum.5 > sizes.narrow.5 && sizes.compact.5 > sizes.desktop.5);
     assert!(
         sizes.full_4k.4,
         "Notes beside the form and all checks in view"
@@ -1411,6 +1492,17 @@ fn a_journeys_checks() {
     shell.type_in("Assign session", "Crossing");
     shell.press("enter");
     dismiss(&mut shell);
+    change_note_outside(&mut shell, |_, text| bad_fight_links(text));
+    shell.scroll_into_view("Enter a roll for Day 3");
+    shell.expect_no_target(
+        "Plan “Bridge Ambush”",
+        "the plan has unreadable fight links",
+    );
+    shell.expect_contains("carried_fights");
+    shell.capture_step("invalid-carry-timeline");
+    change_note_outside(&mut shell, |_, text| {
+        text.replace("carried_fights: my notes\n", "")
+    });
     shell.click("Plan “Bridge Ambush”");
     shell.expect_words("Added “Bridge Ambush” to the plan.");
     dismiss(&mut shell);
@@ -1424,6 +1516,20 @@ fn a_journeys_checks() {
     };
     assert!(planned());
 
+    // The same encounter on Day 1 has its own Plan button and Undo.
+    shell.replace_in("Enter a roll for Day 1", "16");
+    shell.press("enter");
+    shell.click("Plan “Bridge Ambush”");
+    let count = || {
+        fs::read_to_string(&note)
+            .unwrap()
+            .matches("[[Bridge Ambush]]")
+            .count()
+    };
+    assert_eq!(count(), 2);
+    shell.click("Undo add Bridge Ambush");
+    assert_eq!(count(), 1);
+    shell.click("Clear the check for Day 1");
     shell.replace_in("How long", "1 day");
     shell.expect_words("Outside this journey now");
     shell.update_and_notify(|root| {
@@ -2612,6 +2718,11 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         "North",
         "typing continues past the first match"
     );
+    shell.press("tab");
+    shell.expect_focus("Similar places");
+    shell.press("enter");
+    shell.expect_unclipped(Query::menu("North ford bridge"));
+    shell.press("escape");
     shell.click_through(&["Similar places", "North ford bridge"]);
     assert_eq!(place(&mut shell), "North ford bridge");
     shell.capture("timeline-where__completed__1200x800");
@@ -2691,6 +2802,31 @@ fn the_timeline_at_each_window_size() {
             "notes below their title: {heading:?} {note:?}"
         );
         let events = ids(shell);
+        // Check each frame. The next draw can put a note that wrapped over the row below
+        // back in place before the pointer moves again.
+        let bargain = row(&events[events.len() - 5]);
+        let rest = row(&events[events.len() - 4]);
+        let story = || {
+            use crate::gui::kit::probe;
+            let note = probe::text_bounds(|text| text.starts_with("Mara agreed")).unwrap();
+            let event = probe::find(&bargain).unwrap();
+            (event, note, probe::find(&rest).unwrap())
+        };
+        let before = story();
+        let (event, note, next) = before;
+        assert!(note.bottom() <= event.bottom() && event.bottom() <= next.top());
+        for at in [
+            event.center(),
+            note.center(),
+            gpui::point(note.left(), event.bottom() - px(0.5)),
+            gpui::point(note.left(), event.bottom() + px(0.5)),
+            gpui::point(event.left() - px(4.), event.bottom()),
+        ] {
+            shell.input_frame(pointer::hover(at));
+            assert_eq!(story(), before, "pointer moving to {at:?}");
+            shell.display_frame(Duration::from_millis(16));
+            assert_eq!(story(), before, "pointer at rest at {at:?}");
+        }
         let dock = &events[events.len() - 3];
         hover_gap(shell, dock);
         shell.capture_step("timeline-story__gap");
@@ -2822,6 +2958,22 @@ fn the_timeline_at_each_window_size() {
             event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
         });
         shell.capture_layout("timeline-layout");
+        if shell.size().width >= px(1920.) {
+            shell.expect_unclipped("Place this event after");
+        }
+        let places = |shell: &mut Shell| {
+            let drawn = shell.drawn_words();
+            [(5, "Low Quay"), (4, "The bell tower"), (3, "Low Quay")]
+                .into_iter()
+                .all(|(from_end, place)| {
+                    let key = row(&events[events.len() - from_end]);
+                    let at = shell.expect_bounds(&key, "the event with a place");
+                    drawn
+                        .iter()
+                        .any(|(words, text)| words == place && at.contains(&text.center()))
+                })
+        };
+        let mut complete = places(shell);
         let facts = [
             "8 hours".to_owned(),
             format!("{} Full starting HP", crate::design::icons::OK),
@@ -2865,6 +3017,7 @@ fn the_timeline_at_each_window_size() {
             let (_, title) = title.unwrap_or_else(|| panic!("a title: {drawn:?}"));
             assert!(title.size.width > px(150.), "the title has room: {drawn:?}");
             shell.capture_step("timeline-length__beside-lookup");
+            complete &= places(shell);
             shell.click("Close Lookup");
             shell.resize(1200., 800.);
         }
@@ -2874,7 +3027,7 @@ fn the_timeline_at_each_window_size() {
         shell.capture_step("timeline-length__read");
         shell.scroll_into_view(NOTES);
         let height = shell.expect_bounds(NOTES, "the notes").size.height;
-        (
+        let view = (
             height,
             shell.whole_rows("timeline-row-t-"),
             width,
@@ -2882,7 +3035,31 @@ fn the_timeline_at_each_window_size() {
             reading,
             search,
             whole,
-        )
+            complete,
+        );
+        // The last row fits exactly until a press on the row above adds the warning.
+        shell.press("enter");
+        shell.replace_in("How long", "soon");
+        shell.update_and_notify(|root| {
+            let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+            let last = list.bounds_for_item(events.len()).unwrap();
+            list.scroll_by(last.bottom() - list.viewport_bounds().bottom());
+        });
+        shell.settle();
+        let before = shell.expect_unclipped(&row(&rest));
+        let other = events.last().unwrap();
+        shell.click(&row(other));
+        shell.settle();
+        assert_eq!(selected(shell).as_ref(), Some(other));
+        shell.expect_unclipped(&row(other));
+        let after = shell.expect_unclipped(&row(&rest));
+        assert!(
+            after.size.height > before.size.height,
+            "the warning has its own line"
+        );
+        shell.expect_text(Query::under(format!("timeline-row-{rest}"), &warning));
+        shell.capture_layout("timeline-warning-after-click");
+        view
     });
     assert_eq!(views.full_4k.6, 2, "each fact has room");
     assert!(views.minimum.6 < 2, "the last fact gives way to the title");
@@ -2897,6 +3074,25 @@ fn the_timeline_at_each_window_size() {
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
     assert!(views.full_4k.0 > views.compact.0);
+    let notes = views.map(|view| view.0);
+    let places = views.map(|view| view.7);
+    assert!(
+        notes.compact < notes.desktop && notes.desktop < notes.tall,
+        "long Notes use the free height, {notes:?}, places {places:?}"
+    );
+    assert!(
+        [
+            places.minimum,
+            places.narrow,
+            places.compact,
+            places.desktop,
+            places.tall,
+            places.full_4k
+        ]
+        .into_iter()
+        .all(|whole| whole),
+        "linked and plain places, also beside Lookup, {places:?}"
+    );
 }
 
 /// The DM or a sync moves Timeline.md while the page asks which version to keep.

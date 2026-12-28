@@ -1,5 +1,6 @@
 use super::{Entry, stat_blocks::title_words};
-use imbl::OrdMap;
+use imbl::{OrdMap, Vector};
+use roaring::{MultiOps, RoaringBitmap};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -348,6 +349,13 @@ impl Facets {
             .map(|(_, v)| v.as_str())
     }
 
+    fn labels(&self) -> impl Iterator<Item = (Option<Facet>, String)> {
+        let values = self.values.iter().map(|(f, s)| (Some(*f), s));
+        values
+            .chain(self.tags.iter().map(|s| (None, s)))
+            .map(|(key, s)| (key, s.to_ascii_lowercase()))
+    }
+
     fn numbers(&self) -> impl Iterator<Item = (Number, f64)> {
         let levels = self
             .values(Facet::SpellLevel)
@@ -642,6 +650,7 @@ impl Filter {
     }
 
     pub fn matches(&self, facets: &Facets) -> bool {
+        visited();
         self.chosen
             .iter()
             .all(|(facet, values)| values.iter().any(|v| facets.has(*facet, v)))
@@ -675,46 +684,67 @@ fn in_range(value: Option<f64>, (low, high): (Option<f64>, Option<f64>)) -> bool
     value.is_some_and(|v| low.is_none_or(|l| v >= l) && high.is_none_or(|h| v <= h))
 }
 
-pub type Choices = BTreeMap<Facet, Vec<(String, usize)>>;
-
-pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
-    let mut counts = Counts::default();
-    for facets in creatures {
-        counts.add(facets, true);
-    }
-    counts.choices()
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static FACT_NOTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static FACT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Counts(BTreeMap<Facet, BTreeMap<String, usize>>);
+fn visited() {
+    #[cfg(any(test, feature = "test-support"))]
+    FACT_VISITS.set(FACT_VISITS.get() + 1);
+}
 
-impl Counts {
-    pub fn add(&mut self, facets: &Facets, add: bool) {
-        for (facet, value) in &facets.values {
-            let values = self.0.entry(*facet).or_default();
-            if add {
-                *values.entry(value.clone()).or_default() += 1;
-            } else if let Some(count) = values.get_mut(value) {
-                *count -= 1;
-                if *count == 0 {
-                    values.remove(value);
-                }
-            }
-            if values.is_empty() {
-                self.0.remove(facet);
-            }
+/// The counts in menu order. A snapshot shares the unchanged rows of each long menu.
+pub type Choices = BTreeMap<Facet, Vector<(String, usize)>>;
+
+pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
+    let mut counts = BTreeMap::<Facet, BTreeMap<String, usize>>::new();
+    for facts in creatures {
+        for (facet, value) in &facts.values {
+            visited();
+            let values = counts.entry(*facet).or_default();
+            *values.entry(value.clone()).or_default() += 1;
         }
     }
+    counts
+        .into_iter()
+        .map(|(facet, counts)| {
+            let mut values: Vec<_> = counts.into_iter().collect();
+            values.sort_by_key(|(value, _)| facet.rank(value));
+            (facet, values.into())
+        })
+        .collect()
+}
 
-    pub fn choices(&self) -> Choices {
-        self.0
-            .iter()
-            .map(|(&facet, values)| {
-                let mut values: Vec<_> = values.iter().map(|(v, n)| (v.clone(), *n)).collect();
-                values.sort_by_key(|(value, _)| facet.rank(value));
-                (facet, values)
-            })
-            .collect()
+pub fn change_choices(choices: &mut Choices, old: Option<&Facets>, new: Option<&Facets>) {
+    let [old, new] = [old, new].map(|facts| {
+        facts
+            .into_iter()
+            .flat_map(|facts| &facts.values)
+            .collect::<BTreeSet<_>>()
+    });
+    for &key in old.symmetric_difference(&new) {
+        let (facet, value) = key;
+        let add = new.contains(key);
+        let values = choices.entry(*facet).or_default();
+        let rank = facet.rank(value);
+        let place = values.binary_search_by(|(word, _)| {
+            visited();
+            facet.rank(word).cmp(&rank).then_with(|| word.cmp(value))
+        });
+        match (place, add) {
+            (Err(at), true) => values.insert(at, (value.clone(), 1)),
+            (Ok(at), true) => values[at].1 += 1,
+            (Ok(at), false) if values[at].1 > 1 => values[at].1 -= 1,
+            (Ok(at), false) => {
+                values.remove(at);
+                if values.is_empty() {
+                    choices.remove(facet);
+                }
+            }
+            (Err(_), false) => {}
+        }
     }
 }
 
@@ -743,12 +773,16 @@ impl Query {
     pub fn names_facts(&self) -> bool {
         !self.terms.is_empty() || self.challenge != (None, None)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+impl Query {
     pub fn accepts_facts(&self, facets: Option<&Facets>) -> bool {
         !self.names_facts() || facets.is_some_and(|facets| self.matches_facts(facets))
     }
 
     pub fn matches_facts(&self, facets: &Facets) -> bool {
+        visited();
         self.terms.iter().all(|(facet, term)| {
             facets
                 .values(*facet)
@@ -763,13 +797,27 @@ impl Query {
     }
 }
 
-pub use crate::matching::Postings;
+/// A snapshot shares each set of notes until that particular value changes.
+type FactRows<K> = OrdMap<K, Arc<RoaringBitmap>>;
+
+fn change<K: Ord + Clone>(rows: &mut FactRows<K>, value: &K, id: u32, add: bool) {
+    visited();
+    let set = Arc::make_mut(rows.entry(value.clone()).or_default());
+    if add {
+        set.insert(id);
+    } else {
+        set.remove(id);
+        if set.is_empty() {
+            rows.remove(value);
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct FactIndex {
     // None holds type tags, found in a search but absent from the menu.
-    values: OrdMap<Option<Facet>, OrdMap<String, Arc<Vec<u32>>>>,
-    numbers: OrdMap<(Number, i64), Arc<Vec<u32>>>,
+    values: OrdMap<Option<Facet>, FactRows<String>>,
+    numbers: FactRows<(Number, i64)>,
 }
 
 // f64::total_cmp order with both zeros under one key.
@@ -779,111 +827,87 @@ fn number_key(value: f64) -> i64 {
 }
 
 impl FactIndex {
-    pub fn new<'a>(creatures: impl IntoIterator<Item = (u32, &'a Facets)>) -> Self {
+    pub fn new<'a>(rows: impl IntoIterator<Item = (u32, &'a Facets)>) -> Self {
         let mut index = Self::default();
-        for (id, facts) in creatures {
+        for (id, facts) in rows {
             index.apply(id, None, Some(facts));
         }
         index
     }
 
     pub fn apply(&mut self, id: u32, old: Option<&Facets>, new: Option<&Facets>) {
+        #[cfg(any(test, feature = "test-support"))]
+        FACT_NOTES.set(FACT_NOTES.get() + 1);
         if old == new {
             return;
         }
-        for (facts, add) in [(old, false), (new, true)] {
-            let Some(facts) = facts else { continue };
-            let update = |list: &mut Arc<Vec<u32>>| match (list.binary_search(&id), add) {
-                (Err(i), true) => Arc::make_mut(list).insert(i, id),
-                (Ok(i), false) => {
-                    Arc::make_mut(list).remove(i);
-                }
-                _ => {}
-            };
-            for (key, text) in facts
-                .values
-                .iter()
-                .map(|(f, s)| (Some(*f), s))
-                .chain(facts.tags.iter().map(|s| (None, s)))
-            {
-                let group = self.values.entry(key).or_default();
-                let value = text.to_ascii_lowercase();
-                let ids = group.entry(value.clone()).or_default();
-                update(ids);
-                if ids.is_empty() {
-                    group.remove(&value);
-                }
-            }
-            for (number, value) in facts.numbers() {
-                let key = (number, number_key(value));
-                let ids = self.numbers.entry(key).or_default();
-                update(ids);
-                if ids.is_empty() {
-                    self.numbers.remove(&key);
-                }
-            }
+        let [before, after] = [old, new].map(|facts| {
+            facts
+                .into_iter()
+                .flat_map(Facets::labels)
+                .collect::<BTreeSet<_>>()
+        });
+        for key @ (facet, value) in before.symmetric_difference(&after) {
+            let group = self.values.entry(*facet).or_default();
+            change(group, value, id, after.contains(key));
         }
-    }
-
-    fn in_challenge(&self, range: Range) -> Option<Postings<'_>> {
-        (range != (None, None)).then(|| self.in_range(Number::Challenge, range))
+        let [before, after] = [old, new].map(|facts| {
+            facts
+                .into_iter()
+                .flat_map(Facets::numbers)
+                .map(|(number, value)| (number, number_key(value)))
+                .collect::<BTreeSet<_>>()
+        });
+        for key in before.symmetric_difference(&after) {
+            change(&mut self.numbers, key, id, after.contains(key));
+        }
     }
 
     /// The entries whose number is in the range.
-    pub fn in_range(&self, number: Number, (low, high): Range) -> Postings<'_> {
+    pub(crate) fn in_range(&self, number: Number, (low, high): Range) -> RoaringBitmap {
         let from = low.map_or(i64::MIN, number_key);
         let to = high.map_or(i64::MAX, number_key);
         if from > to {
-            return Postings::default();
+            return RoaringBitmap::new();
         }
         let values = self.numbers.range((number, from)..=(number, to));
-        Postings::new(values.map(|(_, ids)| ids.as_slice()).collect())
+        values.map(|(_, rows)| rows.as_ref()).union()
     }
 
-    pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
-        filter
-            .chosen
-            .iter()
-            .map(|(facet, chosen)| {
-                let Some(group) = self.values.get(&Some(*facet)) else {
-                    return Postings::default();
-                };
-                let lists = chosen
-                    .iter()
-                    .map(String::as_str)
-                    .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
-                    .filter_map(|value| Some(group.get(&value.to_ascii_lowercase())?.as_slice()))
-                    .collect::<Vec<_>>();
-                Postings::new(lists)
-            })
-            .chain(self.in_challenge(filter.challenge))
-            .min_by_key(Postings::bound)
-    }
-
-    pub fn term_candidates(&self, query: &Query) -> Option<Postings<'_>> {
-        query
-            .terms
-            .iter()
-            .map(|(facet, term)| {
-                let mut lists = Vec::new();
-                for key in [Some(*facet), None] {
-                    if let Some(group) = self.values.get(&key) {
-                        for (word, ids) in group {
-                            if word.to_lowercase().contains(term.as_str())
-                                || (*facet == Facet::Habitat && word == "any")
-                            {
-                                lists.push(ids.as_slice());
-                            }
-                        }
-                    }
-                    if *facet != Facet::Type {
-                        break;
-                    }
-                }
-                Postings::new(lists)
-            })
-            .chain(self.in_challenge(query.challenge))
-            .min_by_key(Postings::bound)
+    /// A menu accepts any selected value of one fact. Each fact, named
+    /// term and range must hold. With no restrictions every row qualifies.
+    pub fn matching(&self, filter: &Filter, query: &Query) -> Option<RoaringBitmap> {
+        let menus = filter.chosen.iter().map(|(facet, chosen)| {
+            let Some(values) = self.values.get(&Some(*facet)) else {
+                return RoaringBitmap::new();
+            };
+            chosen
+                .iter()
+                .map(String::as_str)
+                .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
+                .filter_map(|value| values.get(&value.to_ascii_lowercase()))
+                .map(Arc::as_ref)
+                .union()
+        });
+        let terms = query.terms.iter().map(|(facet, term)| {
+            let values = self.values.get(&Some(*facet));
+            let tags = self.values.get(&None).filter(|_| *facet == Facet::Type);
+            values
+                .into_iter()
+                .chain(tags)
+                .flatten()
+                .filter(|(word, _)| {
+                    word.to_lowercase().contains(term.as_str())
+                        || (*facet == Facet::Habitat && word.eq_ignore_ascii_case(ANY_HABITAT))
+                })
+                .map(|(_, rows)| rows.as_ref())
+                .union()
+        });
+        let ranges = [filter.challenge, query.challenge]
+            .into_iter()
+            .filter(|range| *range != (None, None))
+            .map(|range| self.in_range(Number::Challenge, range));
+        menus.chain(terms).chain(ranges).reduce(|a, b| a & b)
     }
 }
 
@@ -995,6 +1019,73 @@ mod tests {
         filter.challenge = (Some(5.0), Some(10.0));
         assert!(filter.matches(&facets));
         assert_eq!(filter.count(), 3);
+
+        use crate::matching::POSTINGS_READ;
+        use roaring::RoaringBitmap;
+        let examples = [
+            facets,
+            creature("| Habitat | Any |\n| Type | Humanoid (elf) |\n| Challenge | 6 |"),
+            creature("| Habitat | Forest |\n| Type | Beast |\n| Challenge | 11 |"),
+            Facets::from_values([(Facet::Rarity, "Uncommon".into())]),
+        ];
+        let mut rarity = Filter::default();
+        rarity.toggle(Facet::Rarity, "uncommon");
+        let all = Filter::default();
+        let mut work = Vec::new();
+        for count in [128u32, 10_000] {
+            let row = |at: u32| &examples[at as usize % examples.len()];
+            let before = FactIndex::new((0..count).map(|at| (at, row(at))));
+            for (menu, words, quarters) in [
+                (&all, "", 4),
+                (&filter, "", 2),
+                (&filter, "type:elf env:desert", 1),
+                (&filter, "cr:7+ env:water", 1),
+                (&all, "cr:6-10 type:beast", 0),
+                (&rarity, "rarity:comm", 1),
+                (&all, "habitat:desert", 1),
+                (&all, "size:huge", 0),
+            ] {
+                let query = Asked::read(words).facts;
+                let passes = |&at: &u32| menu.matches(row(at)) && query.matches_facts(row(at));
+                let expected: RoaringBitmap = (0..count).filter(passes).collect();
+                assert_eq!(expected.len(), u64::from(count / 4) * quarters, "{words}");
+                POSTINGS_READ.set(0);
+                FACT_VISITS.set(0);
+                let matches = before.matching(menu, &query);
+                let found = matches.unwrap_or_else(|| (0..count).collect());
+                assert_eq!(found, expected, "{words} in {count} entries");
+                work.push((POSTINGS_READ.get(), FACT_VISITS.get()));
+            }
+
+            let shelf = crate::matching::shelf::Shelf {
+                lines: crate::matching::SearchIndex::for_lines(count as usize, |_, add| {
+                    add("test")
+                }),
+                facts: before.clone(),
+            };
+            POSTINGS_READ.set(0);
+            FACT_VISITS.set(0);
+            let numbered = shelf.search(Asked::read("cr 6-10"), &());
+            let expected = (0..count)
+                .filter(|at| at % 4 < 2)
+                .collect::<RoaringBitmap>();
+            assert_eq!(numbered.typed, expected);
+            work.push((POSTINGS_READ.get(), FACT_VISITS.get()));
+
+            let mut changed = before.clone();
+            changed.apply(0, Some(row(0)), Some(row(2)));
+            POSTINGS_READ.set(0);
+            FACT_VISITS.set(0);
+            let query = Asked::read("env:underdark").facts;
+            let keeps = |index: &FactIndex| index.matching(&all, &query).unwrap().contains(0);
+            assert!(keeps(&before));
+            assert!(!keeps(&changed));
+            work.push((POSTINGS_READ.get(), FACT_VISITS.get()));
+        }
+        assert!(
+            work.iter().all(|&cost| cost == (0, 0)),
+            "positions and facts read for 128 and 10,000 entries: {work:?}"
+        );
     }
 
     #[test]

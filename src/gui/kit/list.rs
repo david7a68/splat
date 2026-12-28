@@ -5,8 +5,8 @@ use super::{
 };
 use crate::gui::icons;
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, L, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type,
-    TypeExt, XS, colors,
+    Density, FOCUS_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S,
+    Type, TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
@@ -92,6 +92,7 @@ impl Listed {
 #[derive(IntoElement)]
 pub struct Row {
     press: Press,
+    detail: Option<(SharedString, bool)>,
     height: Pixels,
     indent: Pixels,
     selected: bool,
@@ -114,6 +115,7 @@ impl Row {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self {
             press: Press::new(id, name, gpui::Role::Button),
+            detail: None,
             height: Density::Scan.row(),
             indent: Pixels::ZERO,
             selected: false,
@@ -167,6 +169,12 @@ impl Row {
 
     properties! { height(Pixels), listed(Listed), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
     properties! { in press: on_click(fn(&gpui::ClickEvent)), }
+
+    /// Speech gets the full detail. Show a hint only if the row cut the words.
+    pub fn detail(mut self, words: impl Into<SharedString>, cut: bool) -> Self {
+        self.detail = Some((words.into(), cut));
+        self
+    }
 
     pub fn object(
         mut self,
@@ -234,6 +242,11 @@ impl RenderOnce for Row {
             .when(self.unsaved, |row| {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
             });
+        match self.detail {
+            Some((words, true)) => self.press.hint = Some(words),
+            Some((words, false)) => row = row.aria_description(words),
+            None => {}
+        }
         if let Some(Listed { tree, stop, .. }) = &mut self.listed {
             row = with_stop(row, stop.take());
             self.press.role = gpui::Role::ListBoxOption;
@@ -368,6 +381,15 @@ pub fn title(words: impl Into<SharedString>, selected: bool, terms: &[String]) -
 
 pub fn two_lines(title: impl IntoElement, detail: impl IntoElement) -> gpui::Div {
     v_flex().min_w_0().flex_1().child(title).child(detail)
+}
+
+/// Keep the actions beside the words, even when the row spans a wider pane.
+pub fn with_actions(words: impl IntoElement, actions: impl IntoElement) -> gpui::Div {
+    super::h_flex()
+        .max_w(LIST_MEASURE)
+        .gap(S)
+        .child(div().min_w_0().child(words))
+        .child(div().flex_none().child(actions))
 }
 
 pub fn detail(words: &str, line: impl FnOnce(&str, gpui::Hsla) -> gpui::Div) -> gpui::Div {

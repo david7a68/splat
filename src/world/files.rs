@@ -161,6 +161,7 @@ pub struct Target {
     pub path: String,
     targets: Vec<UseTarget>,
     locations: HashSet<String>,
+    undo_scene: Option<Arc<SceneLink>>,
 }
 
 impl Target {
@@ -202,6 +203,7 @@ impl Target {
             id: entry.id,
             path: entry.path.clone(),
             targets: UseTarget::of_entry(entry),
+            undo_scene: None,
         }
     }
 
@@ -250,7 +252,7 @@ impl Target {
         self.names(&uses::of_file(text, folder, None))
     }
 
-    /// `words` have no properties: the text of a note, or a card.
+    /// A note body, scene or card has links but no properties.
     pub fn linked_in_body(&self, path: &str, words: &str) -> bool {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         self.names(&uses::of_body(words, folder, None))
@@ -265,6 +267,11 @@ impl Target {
     }
 
     pub fn in_draft(&self, draft: &texts::DraftUse) -> bool {
+        if let texts::DraftPart::Scene(id) = draft.part {
+            let undo = self.undo_scene.as_ref();
+            return !undo.is_some_and(|scene| scene.matches(id, &draft.words))
+                && self.linked_in_body(&draft.path, &draft.words);
+        }
         draft.note == Some(self.id)
             || self.at_place(&draft.words)
             || self.source(&draft.path, &draft.words)
@@ -283,8 +290,8 @@ impl Target {
         card: Option<Arc<batch::FileAct>>,
     ) -> Result<Option<batch::Change>, String> {
         let unsaved = texts.unsaved_file(Some(self), index, campaign.id, &HashSet::new());
-        if unsaved.is_some() {
-            return Err(self.draft_refusal());
+        if let Some(draft) = unsaved {
+            return Err(self.draft_refusal(&draft));
         }
         self.single(index)?;
         let skip = |path: &str| path == self.path || host == Some(path);
@@ -325,16 +332,19 @@ impl Target {
         }
         let folder = sessions_folder(campaign, index);
         if !folder.starts_with(&campaign.path) {
-            let notes = splat::content::read_folder(&folder)?;
-            let users = self.targets.iter().flat_map(|target| notes.users(target));
-            links.extend(users.map(|path| indexed_path(&campaign.path, &folder.join(path))));
+            let notes = splat::content::read_campaign(&folder, Some(campaign.id))?;
+            if notes.other_campaigns.check_destination("").is_ok() {
+                let users = self.targets.iter().flat_map(|target| notes.users(target));
+                links.extend(users.map(|path| indexed_path(&campaign.path, &folder.join(path))));
+            }
         }
-        let file = folder.join(timeline::FILE);
-        let own = indexed_path(&campaign.path, &file);
-        if fs::read_to_string(&file).is_ok_and(|text| self.linked(&own, &text))
-            || self.placed(&file, None)
-        {
-            links.insert(own);
+        if let Some(file) = own_timeline(campaign, &folder) {
+            let own = indexed_path(&campaign.path, &file);
+            if fs::read_to_string(&file).is_ok_and(|text| self.linked(&own, &text))
+                || self.placed(&file, None)
+            {
+                links.insert(own);
+            }
         }
         if let Some(first) = links.first() {
             return Err(match links.len() {
@@ -349,26 +359,43 @@ impl Target {
         crate::canvas::check_removal(&campaign.path, self, &boards, card)
     }
 
-    /// Refuses an act that moves the note while a file with unsaved words is in its way.
+    /// The note and every file that changes with it must still be ours,
+    /// and none of those files can have unsaved words.
     fn settled(
         &self,
         texts: &texts::Texts,
         index: &ContentIndex,
-        campaign: Uuid,
-        edits: &[&str],
+        campaign: &Campaign,
+        edits: &PlannedEdits,
+        writes: &[&str],
     ) -> Result<(), String> {
-        let writes = edits.iter().copied().collect();
-        match texts.unsaved_file(Some(self), index, campaign, &writes) {
-            Some(path) if path.is_empty() => Err(self.draft_refusal()),
-            Some(path) => Err(unsaved(&path)),
+        check_linked(
+            campaign,
+            &[&self.path],
+            edits.changes().map(|(file, _)| file),
+        )?;
+        for path in writes {
+            index.other_campaigns.check_destination(path)?;
+        }
+        let writes = writes.iter().copied().collect();
+        match texts.unsaved_file(Some(self), index, campaign.id, &writes) {
+            Some(draft) if draft.path.is_empty() => Err(self.draft_refusal(&draft)),
+            Some(draft) => Err(draft.refusal()),
             None => Ok(()),
         }
     }
 
-    fn draft_refusal(&self) -> String {
+    fn draft_refusal(&self, draft: &texts::Unsaved) -> String {
+        let path = draft.path.as_str();
+        let place = if path.is_empty() || path == self.path {
+            String::new()
+        } else {
+            format!(" in {path}")
+        };
         format!(
-            "{} stays because you have unsaved changes. Save or discard them first.",
-            self.path
+            "{} stays because you have unsaved changes{place}. {}",
+            self.path,
+            draft.next_step()
         )
     }
 
@@ -397,8 +424,42 @@ impl texts::Named for Target {
     }
 }
 
-fn unsaved(path: &str) -> String {
-    format!("{path} has unsaved words. Save or discard them first.")
+impl texts::Unsaved {
+    fn next_step(&self) -> &'static str {
+        match self.log {
+            Some(texts::Place::World) => "Open the note in World to add or discard the Log line.",
+            Some(texts::Place::Lookup) => "Open the note in Lookup to add or discard the Log line.",
+            None => "Save or discard them first.",
+        }
+    }
+
+    fn refusal(&self) -> String {
+        format!("{} has unsaved words. {}", self.path, self.next_step())
+    }
+}
+
+/// Undo can restore an exact link in the original Session folder even when
+/// a new scan does not see that file. Check each actual root before the move.
+fn check_linked<'a>(
+    campaign: &Campaign,
+    local: &[&str],
+    edits: impl Iterator<Item = &'a Linking>,
+) -> Result<(), String> {
+    let mut roots = BTreeMap::<&Path, Vec<&Path>>::new();
+    roots
+        .entry(&campaign.path)
+        .or_default()
+        .extend(local.iter().map(Path::new));
+    for file in edits {
+        roots
+            .entry(&file.root)
+            .or_default()
+            .push(Path::new(file.relative()));
+    }
+    for (root, files) in roots {
+        splat::content::check_campaign_files(root, campaign.id, files.into_iter())?;
+    }
+    Ok(())
 }
 
 fn sessions_folder(campaign: &Campaign, index: &ContentIndex) -> PathBuf {
@@ -478,12 +539,26 @@ impl<'a> CardNote<'a> {
     }
 }
 
-/// Where the generated NPC of a new note came from; Undo gives it back.
+/// A link inserted by Create in an unsent scene. Undo restores the exact previous words.
+pub struct SceneLink {
+    pub session: Uuid,
+    pub before: String,
+    pub after: String,
+}
+
+impl SceneLink {
+    pub fn matches(&self, session: Uuid, words: &str) -> bool {
+        self.session == session && self.after == words
+    }
+}
+
+/// What Undo gives back when it removes a new note.
 #[derive(Clone)]
 pub enum SavedCard {
     World(GeneratedCard),
     Lookup(GeneratedCard),
     Canvas(crate::canvas::Placement),
+    Scene(Arc<SceneLink>),
 }
 
 /// A note that a file act took away, moved or brought back.
@@ -626,12 +701,17 @@ impl Files {
             Some(moved) => moved.back(&links, &stays, plan)?,
             None => plan(&OwnWords::new())?,
         };
+        check_linked(
+            &campaign,
+            &[from, to],
+            edits.changes().map(|(file, _)| file),
+        )?;
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
-        if let Some(path) = waits {
-            return Err(match path.is_empty() {
-                true => format!("Unsaved words link to {from}. Save or discard them first."),
-                false => unsaved(&path),
+        if let Some(draft) = waits {
+            return Err(match draft.path.is_empty() {
+                true => format!("Unsaved words link to {from}. {}", draft.next_step()),
+                false => draft.refusal(),
             });
         }
         let saved = save()?;
@@ -662,6 +742,11 @@ impl Files {
 
     /// Recheck references before taking a note off the board and out of World.
     pub fn swap_canvas(&mut self, act: &mut Arc<batch::FileAct>) -> Result<(), String> {
+        let campaign = self
+            .campaign
+            .as_ref()
+            .ok_or("Open the campaign of this canvas first.")?;
+        crate::canvas::check_changes(campaign.place(), act.files())?;
         let Some(note) = act
             .files()
             .iter()
@@ -671,6 +756,11 @@ impl Files {
         };
         let (campaign, index) = self.fresh()?;
         let relative = indexed_path(&campaign.path, &note.path);
+        for file in act.files() {
+            index
+                .other_campaigns
+                .check_destination(indexed_path(&campaign.path, &file.path))?;
+        }
         if writable(&campaign.path, &relative)? != note.path {
             return Err("Open the campaign of this note first.".into());
         }
@@ -735,11 +825,15 @@ impl Files {
                 "{place} still holds another NPC. Save it, or dismiss its result, first. The note stays."
             ));
         }
+        let mut target = Target::made(made, &index)?;
         let card = match card {
             Some(SavedCard::Canvas(placement)) => placement.current(),
+            Some(SavedCard::Scene(scene)) => {
+                target.undo_scene = Some(scene.clone());
+                None
+            }
             _ => None,
         };
-        let target = Target::made(made, &index)?;
         let placement = target.unused(&campaign, &index, &self.texts, None, card)?;
         let batch::Change { path, after, .. } = &made.act.files()[0];
         let removed = batch::Change {
@@ -747,7 +841,9 @@ impl Files {
             before: batch::held(path, Some(after.as_bytes())).map_err(|why| why.words(path))?,
             after: None,
         };
-        batch::apply(&placement.into_iter().chain([removed]).collect::<Vec<_>>())
+        let changes = placement.into_iter().chain([removed]).collect::<Vec<_>>();
+        crate::canvas::check_changes(campaign.place(), &changes)?;
+        batch::apply(&changes)
     }
 
     /// `as_text`: each link to the note becomes the text that it shows. Without it, a note that has
@@ -787,7 +883,7 @@ impl Files {
         let own = OwnWords::new();
         let (text, edits) = plan_links(&campaign, &NoteLinks::goes(&index, at), &own, false)?;
         let writes: Vec<_> = edits.paths().collect();
-        target.settled(&self.texts, &index, campaign.id, &writes)?;
+        target.settled(&self.texts, &index, &campaign, &edits, &writes)?;
         if let Some((path, why)) = edits.stays() {
             let note = &note.path;
             return Err(format!("{note} stays, because Splat cannot change {path}. {why}").into());
@@ -833,6 +929,7 @@ impl Files {
         // Another file at this path does not end the Undo: it holds the only copy of the words.
         self.acts.checked(object, words, undo, move |files| {
             let (campaign, index) = files.fresh()?;
+            check_linked(&campaign, &[&path], links.iter().map(|(file, _)| file))?;
             writable(&campaign.path, &path)?;
             if let Some(at) = index.position(id) {
                 let other = &index.items[at].entry.path;
@@ -842,8 +939,8 @@ impl Files {
             }
             let writes = links.iter().map(|(file, _)| &*file.path).collect();
             let waits = files.texts.unsaved_file(None, &index, campaign.id, &writes);
-            if let Some(path) = waits {
-                return Err(unsaved(&path));
+            if let Some(draft) = waits {
+                return Err(draft.refusal());
             }
             let mut changes = vec![batch::Change {
                 path: file.clone(),
@@ -929,11 +1026,12 @@ impl Files {
         retitle: Option<bool>,
     ) -> Result<Moved, String> {
         writable(&campaign.path, &note.path)?;
+        index.other_campaigns.check_destination(to)?;
         let at = note.current(index)?;
         let target = Target::of(&index.items[at].entry, index);
         let (before, after, mut edits) = plan_move(campaign, index, at, to, retitle)?;
         let writes: Vec<_> = edits.paths().collect();
-        target.settled(&self.texts, index, campaign.id, &writes)?;
+        target.settled(&self.texts, index, campaign, &edits, &writes)?;
         if retitle.is_some() {
             for board in self.texts.labels(&note.name) {
                 let why = format!("An unsaved arrow label still says {}.", note.name);
@@ -1103,6 +1201,7 @@ impl Moved {
         index: &ContentIndex,
         [now, before]: [Uuid; 2],
     ) -> Result<LinkReport, String> {
+        index.other_campaigns.check_destination(&self.from)?;
         let at = index
             .at_file(now, &self.to)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(&self.to)))?;
@@ -1115,7 +1214,7 @@ impl Moved {
             Ok(back)
         })?;
         let writes: Vec<_> = self.links.paths().collect();
-        target.settled(texts, index, campaign.id, &writes)?;
+        target.settled(texts, index, campaign, &back, &writes)?;
         move_retitled(
             &campaign.path,
             &self.to,
@@ -1173,12 +1272,12 @@ fn plan_links(
     let new_name = moves.as_ref().map(|moves| moves.name);
     let renamed = new_name.is_some_and(|name| entry.name != name);
     let sessions = sessions_folder(campaign, index);
-    let book = sessions.join(timeline::FILE);
-    let placed = match new_name {
-        Some(_) => renamed && target.placed(&book, Some(&entry.name)),
-        None => target.placed(&book, None),
-    };
-    if placed && refuse {
+    let book = own_timeline(campaign, &sessions);
+    let placed = book.as_ref().filter(|book| match new_name {
+        Some(_) => renamed && target.placed(book, Some(&entry.name)),
+        None => target.placed(book, None),
+    });
+    if placed.is_some() && refuse {
         let file = timeline::FILE;
         return Err(format!("{file} links to this note. Remove the link first."));
     }
@@ -1298,9 +1397,11 @@ fn plan_links(
             edits.keep(&path, why);
         }
     }
-    plan_timeline(campaign, &sessions, Some(links), renames, &mut edits);
-    if placed {
-        let book = indexed_path(&campaign.path, &book);
+    if let Some(file) = &book {
+        plan_timeline(campaign, file, Some(links), renames, &mut edits);
+    }
+    if let Some(book) = placed {
+        let book = indexed_path(&campaign.path, book);
         match new_name {
             Some(name) => edits.keep(
                 &book,
@@ -1365,7 +1466,9 @@ fn plan_canvas(
     outside_notes(campaign, &sessions, &mut linking, &mut edits);
     links.renames(own, |renames| {
         edits.plan(linking, renames);
-        plan_timeline(campaign, &sessions, None, renames, &mut edits);
+        if let Some(file) = own_timeline(campaign, &sessions) {
+            plan_timeline(campaign, &file, None, renames, &mut edits);
+        }
         let card = (links.from, links.to, Uuid::nil());
         canvas::plan(&campaign.path, card, renames, &mut edits);
     });
@@ -1407,7 +1510,7 @@ fn outside_notes(
     edits: &mut PlannedEdits,
 ) {
     use crate::session_notes::{
-        FolderFault, each_note_path, folder_typed, parse_note, unreadable_note,
+        CampaignFolders, FolderFault, each_note_path, folder_typed, parse_note, unreadable_note,
     };
     if let Err(FolderFault::Missing(folder)) = folder_typed(campaign) {
         let path = folder.to_string_lossy().into_owned();
@@ -1416,7 +1519,8 @@ fn outside_notes(
     if folder.starts_with(&campaign.path) {
         return;
     }
-    each_note_path(folder, &mut |found| {
+    let mut folders = CampaignFolders::new(Some(campaign.files_in(folder)));
+    each_note_path(folder, &mut folders, &mut |found| {
         let (file, read) = match found {
             Ok(file) => {
                 let relative = file.strip_prefix(folder).unwrap_or(&file).to_string_lossy();
@@ -1440,23 +1544,27 @@ fn outside_notes(
     });
 }
 
+fn own_timeline(campaign: &Campaign, sessions: &Path) -> Option<PathBuf> {
+    let file = sessions.join(timeline::FILE);
+    if matches!(file.try_exists(), Ok(false)) {
+        return None;
+    }
+    let claims = campaign.files_in(sessions);
+    claims.check_note(&file).is_ok().then_some(file)
+}
+
 /// The Timeline with its links changed. One with a fault that has no such link stays unread.
 fn plan_timeline(
     campaign: &Campaign,
-    sessions: &Path,
+    file: &Path,
     links: Option<&NoteLinks<'_>>,
     renames: Renames<'_>,
     edits: &mut PlannedEdits,
 ) {
-    let file = sessions.join(timeline::FILE);
-    if matches!(file.try_exists(), Ok(false)) {
-        return;
-    }
-    let path = indexed_path(&campaign.path, &file);
-    let root = match file.starts_with(&campaign.path) {
-        true => &campaign.path,
-        false => sessions,
-    };
+    let path = indexed_path(&campaign.path, file);
+    let root = campaign
+        .files_in(file.parent().expect("a Timeline in a Session folder"))
+        .root;
     let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
@@ -1484,7 +1592,7 @@ fn plan_timeline(
         }
         Ok(after.map(|after| (before, after)))
     });
-    edits.include(root, path, edit, asked);
+    edits.include(&root, path, edit, asked);
 }
 
 /// The links to a canvas whose file gets another name. A link has the name of the file or its path.

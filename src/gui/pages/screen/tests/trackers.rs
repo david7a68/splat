@@ -29,11 +29,15 @@ fn tiles_file() -> String {
 /// The Tournament's note in play, tonight's session, and the trackers' tiles.
 fn race(name: &str, window: (f32, f32)) -> Shell {
     let mut shell = at(name, window);
-    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
-    crate::gui::pages::trackers::tests::the_race_session(&mut shell);
-    shell.click("DM screen");
-    write_screen(&mut shell, &tiles_file());
+    show_race(&mut shell);
     shell
+}
+
+fn show_race(shell: &mut Shell) {
+    crate::gui::pages::trackers::tests::race_in_play(shell);
+    crate::gui::pages::trackers::tests::the_race_session(shell);
+    shell.click("DM screen");
+    write_screen(shell, &tiles_file());
 }
 
 fn note(shell: &mut Shell) -> std::path::PathBuf {
@@ -437,6 +441,7 @@ fn the_due_tile_is_the_trackers_due_list() {
     bell_proposes_favor(&mut shell);
     shell.expect_tile_text("due", super::super::tiles::NOTHING_DUE, "empty");
     shell.click(CISTERN);
+    shell.expect_unclipped("Show notice");
     // A rule edit hides this Bell. Both warnings end when the DM repairs the table.
     let original = fs::read_to_string(note(&mut shell)).unwrap();
     let repeated = original.replacen(">       - wander_early", ">       - rival_track", 1);
@@ -446,10 +451,15 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_unclipped(in_table("due", "Open Trackers"));
     assert_eq!(shell.due_count(), 0);
     shell.capture_step("screen-due__repeated-table");
+    shell.expect_no_target("Show notice", "the rule edit hid the Bell");
+    shell.expect_absent("Bell is due.", "the old result follows the Due tile");
+    shell.expect_unclipped("Undo: Cistern or Sands");
     changed(&mut shell, &original);
     shell.expect_no_target("Check rules", "the rule works again");
     shell.expect_absent("Some notices may be missing", "the Bell is back");
     assert_eq!(shell.due_count(), 1);
+    shell.expect_unclipped("Show notice");
+    shell.expect_contains("Elapsed race time changed to 20. Bell is due.");
     // Rolls wait: Done would end the notice without them.
     let waits = "4 rolls to make · Then Crowd Favor +1";
     shell.expect_tile_text("due", waits, "the rolls");
@@ -505,7 +515,28 @@ fn the_due_tile_is_the_trackers_due_list() {
     click_in(&mut shell, "due", "Done: Bell");
     shell.click("Undo: Bell done");
     shell.expect_tile_text("due", "Done applies no changes", "Undo ticks nothing");
+
+    // A second copy of the rejected change needs a fresh choice. A later read
+    // cannot clear the question, and Done must do exactly what the tile says.
+    let line = ">       - {tracker: favor, add: 1}\n";
+    let double = original.replacen(line, &line.repeat(2), 1);
+    let again = "Choose the changes again.";
+    for note in [&double, &original] {
+        changed(&mut shell, note);
+        shell.expect_tile_text("due", again, "the number of copies changed");
+        shell.expect_tile_text("due", "Done applies no changes", "no +1 was accepted");
+    }
+    shell.capture("screen-due__choose-again__1920x1080");
+    let before = value(&mut shell, "favor", None);
+    click_in(&mut shell, "due", "Done: Bell");
+    assert_eq!(shell.due_count(), 0);
+    assert_eq!(value(&mut shell, "favor", None), before);
+    shell.click("Undo: Bell done");
+    shell.expect_tile_text("due", again, "Undo restores the pending choice");
+    shell.expect_tile_text("due", "Done applies no changes", "the +1 stays off");
     shell.click("Crowd Favor +1");
+    shell.expect_tile_text("due", "Done applies Crowd Favor +1", "a fresh choice");
+    shell.expect_absent(again, "the DM chose");
     shell.press("ctrl-t alt-2 down tab tab enter");
     let favor = |shell: &mut Shell| value(shell, "favor", None);
     assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "Done");
@@ -541,13 +572,8 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.press("enter");
     assert_eq!(shell.due_count(), 0, "Enter acts on nothing");
 
-    // A ledger that cannot be read stops both tiles and names the repair.
-    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
-    fs::write(ledger, "---\ntrackers_version: [\n---\n").unwrap();
-    shell.update_and_notify(|root| root.app.trackers.read_disk());
-    for id in ["due", "quick"] {
-        shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
-    }
+    unreadable_ledger(&mut shell, ["due", "quick"]);
+    shell.capture_step("screen-due__unreadable-ledger");
 
     // Done goes after Crowd loves it. The Bell must be due there, even if it is due at the end.
     for name in ["screen-due-redo", "screen-due-reordered"] {
@@ -650,6 +676,24 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     for tracker in ["Elapsed race time", "Crowd Favor"] {
         shell.accessible("Button", &format!("{tracker} · Enter room"));
     }
+    shell.press("ctrl-t");
+    unreadable_ledger(&mut shell, ["all", "wide"]);
+    shell.capture_step("screen-trackers-tile__unreadable-ledger");
+}
+
+/// A ledger that cannot be read stops each tile and names the repair.
+fn unreadable_ledger(shell: &mut Shell, tiles: [&str; 2]) {
+    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    fs::write(ledger, "---\ntrackers_version: [\n---\n").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    for id in tiles {
+        shell.expect_tile_text(
+            id,
+            "flow node. The history in the file is safe.",
+            "the parser error ends",
+        );
+        shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
+    }
 }
 
 #[test]
@@ -707,19 +751,38 @@ fn a_shortcut_reveals_a_hidden_tile_before_it_acts() {
 
 #[test]
 fn a_result_stays_clear_of_the_button_that_made_it() {
-    let mut shell = race("screen-result-clear", (960., 640.));
-    // A grid that scrolls can put the button anywhere, also where the result comes.
-    let file = tiles_file();
-    let low = file.replacen(r#""col": 0, "row": 0"#, r#""col": 0, "row": 20"#, 1);
-    let low = low.replacen(r#""col": 4, "row": 0"#, r#""col": 4, "row": 40"#, 1);
-    assert_ne!(low, file);
-    write_screen(&mut shell, &low);
+    let views = crate::gui::harness::layouts("screen-result-clear", Seed::Campaign, |shell| {
+        show_race(shell);
+        result_above_quick_actions(shell)
+    });
+    assert!(views.minimum.0 < views.narrow.0, "{views:?}");
+    assert!(views.desktop.0 < views.tall.0, "{views:?}");
+    assert!(views.narrow.1 < views.desktop.1, "{views:?}");
+    assert!(views.compact.1 <= views.desktop.1, "{views:?}");
+    assert!(views.desktop.1 <= views.full_4k.1, "{views:?}");
+    assert_eq!(views.full_4k.1, 4, "all four actions in view");
+
+    let rows = crate::gui::harness::layouts("screen-trackers-result", Seed::Campaign, |shell| {
+        show_race(shell);
+        result_above_tracker_actions(shell)
+    });
+    assert!(
+        rows.narrow > rows.desktop && rows.desktop > rows.full_4k,
+        "{rows:?}"
+    );
+    assert_eq!(rows.minimum, rows.narrow);
+    assert_eq!(rows.desktop, rows.tall);
+}
+
+fn usual_result(shell: &mut Shell) -> Bounds<Pixels> {
+    // Measure the usual position before the tile can move the result.
     shell.click(ENTER);
-    let grid = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
-    // The pointer is on the rail, so the result comes to its usual place.
     shell.click("Recent actions");
-    let usual = shell.expect_unclipped("Window results");
-    let button = shell.scroll_into_view(ENTER);
+    shell.expect_unclipped("Window results")
+}
+
+fn under_result(shell: &mut Shell, action: &str, usual: Bounds<Pixels>) {
+    let button = shell.scroll_into_view(action);
     shell.update_and_notify(|root| {
         let scroll = &root.pages.screen.grid("table").scroll;
         let down = usual.center().y - button.y;
@@ -727,20 +790,159 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     });
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "the first result has gone");
+}
+
+fn result_above_tracker_actions(shell: &mut Shell) -> Pixels {
+    let usual = usual_result(shell);
+    // A tile taller than the window keeps its place through a change of width.
+    shell.update_app(|app| app.screen_kept.row_height = Some(120));
+    let layout = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "all", "col": 0, "row": 20, "cols": 4, "rows": 12, "tabs": [{ "id": "view", "kind": "trackers" }] }
+    ] } ] }"#;
+    write_screen(shell, layout);
+    under_result(shell, "Collect soul", usual);
+    let first = shell.expect_unclipped("Enter room");
+    let last = shell.expect_unclipped("Collect soul");
+    shell.click_at(last.center());
+    assert_eq!(clock(shell), 20);
+    shell.expect_focus("Collect soul");
+    assert_eq!(shell.expect_unclipped("Collect soul"), last);
+    let previous = shell.expect_unclipped("Fight minute…");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(
+        !bar.intersects(&previous),
+        "{bar:?} over Fight minute: {previous:?}"
+    );
+    assert!(
+        bar.bottom() <= first.top(),
+        "{bar:?} over the row ending at {last:?}"
+    );
+    shell.capture_layout("screen-trackers-result");
+    shell.click_at(last.center());
+    assert_eq!(clock(shell), 30);
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "Enter makes its own result");
+    shell.press("enter");
+    assert_eq!(clock(shell), 40);
+    assert!(shell.expect_unclipped("Window results").bottom() <= first.top());
+    shell.press("ctrl-z");
+    assert_eq!(clock(shell), 30);
+    if shell.size() == gpui::size(px(SIZES[0].0), px(SIZES[0].1)) {
+        narrowing_wraps_the_actions(shell, first, last);
+        // The previous check left the pointer on the result, holding it open.
+        shell.pointer_batch(vec![pointer::hover(first.center())]);
+    }
+    if shell.size().width == px(SIZES[0].0) {
+        // Fit the whole tile. On Enter the tile takes focus and a taller one would scroll.
+        shell.update_app(|app| app.screen_kept.row_height = Some(88));
+        write_screen(shell, &layout.replace(r#""rows": 12"#, r#""rows": 3"#));
+        under_result(shell, "Collect soul", usual);
+        let before = clock(shell);
+        shell.click("Fight minute…");
+        shell.type_text("3");
+        shell.press("enter");
+        assert_eq!(clock(shell), before + 3);
+        assert!(tile_has_keyboard(shell, "all"), "the field closed");
+        shell.capture_step("screen-trackers-amount-result");
+        let last = shell.expect_unclipped("Collect soul");
+        let first = shell.expect_unclipped("Enter room");
+        assert!(usual.intersects(&last), "{usual:?} would hide {last:?}");
+        let bar = shell.expect_unclipped("Window results");
+        assert!(
+            !bar.intersects(&last),
+            "{bar:?} over {last:?} after an amount"
+        );
+        assert!(bar.bottom() <= first.top());
+        shell.press("ctrl-z");
+        assert_eq!(clock(shell), before);
+    }
+    last.bottom() - first.top()
+}
+
+fn narrowing_wraps_the_actions(shell: &mut Shell, first: Bounds<Pixels>, last: Bounds<Pixels>) {
+    for moved in [false, true] {
+        shell.wait(std::time::Duration::from_secs(9));
+        shell.resize(SIZES[1].0, SIZES[1].1);
+        shell.click("Enter room");
+        let bar = shell.expect_unclipped("Window results");
+        assert!(bar.intersects(&last), "{bar:?} would hide {last:?}");
+        if moved {
+            shell.pointer_batch(vec![pointer::hover(bar.center())]);
+        }
+        // The test window reports the origin on resize. Keep the pointer where the DM left it.
+        shell.in_window(|window, cx| {
+            let at = window.mouse_position();
+            window.resize(gpui::size(px(SIZES[0].0), px(SIZES[0].1)));
+            window.bounds_changed(cx);
+            window.dispatch_event(pointer::hover(at), cx);
+        });
+        shell.expect_focus("Enter room");
+        assert_eq!(shell.expect_unclipped("Collect soul"), last);
+        let narrow = shell.expect_unclipped("Window results");
+        if moved {
+            assert_eq!(
+                narrow.bottom(),
+                bar.bottom(),
+                "the pointer is on the result"
+            );
+        } else {
+            assert!(narrow.bottom() <= first.top(), "{narrow:?} over {last:?}");
+        }
+    }
+}
+
+fn result_above_quick_actions(shell: &mut Shell) -> (Pixels, usize) {
+    let usual = usual_result(shell);
+    // A grid that scrolls can put the button anywhere, also where the result comes.
+    let file = tiles_file();
+    let low = file.replacen(r#""col": 0, "row": 0"#, r#""col": 0, "row": 48"#, 1);
+    let low = low.replacen(r#""col": 4, "row": 0"#, r#""col": 4, "row": 80"#, 1);
+    assert_ne!(low, file);
+    write_screen(shell, &low);
+    let grid = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
+    under_result(shell, ENTER, usual);
     let button = shell.expect_unclipped(ENTER);
     let at = button.center();
     assert!(usual.contains(&at), "{usual:?} comes over {button:?}");
-    let before = clock(&mut shell);
+    let before = clock(shell);
     shell.click_at(at);
     let bar = shell.expect_unclipped("Window results");
     shell.click_at(at);
-    assert_eq!(clock(&mut shell), before + 20, "{bar:?} over {button:?}");
+    assert_eq!(clock(shell), before + 20, "{bar:?} over {button:?}");
     let bar = shell.expect_unclipped("Window results");
     assert!(bar.bottom() <= button.top(), "{bar:?} over {button:?}");
     let undo = shell.target_starting("Undo: ");
     let off = shell.expect_unclipped(&undo).center().y - bar.center().y;
     assert!(off.abs() <= px(1.), "{undo} is {off:?} from the middle");
-    shell.capture("screen-result-clear__960x640");
+    shell.capture_step("screen-result-clear");
+    let headings = [
+        "tab Quick actions",
+        "Tab actions for Quick actions",
+        "Add tab",
+    ]
+    .map(|part| (part, shell.expect_unclipped(in_table("quick", part))));
+    let visible = shell.whole_rows("screen-table-5:quick-view-quick-");
+    let (width, height) = crate::gui::WINDOW_MIN_SIZE;
+    if shell.size() == gpui::size(px(width), px(height)) {
+        opening_older_results(shell, grid, bar, usual);
+    }
+    for (part, header) in headings {
+        assert!(
+            bar.bottom() <= header.top(),
+            "{bar:?} over {part}: {header:?}"
+        );
+    }
+    (grid.size.height, visible)
+}
+
+fn opening_older_results(
+    shell: &mut Shell,
+    grid: Bounds<Pixels>,
+    bar: Bounds<Pixels>,
+    usual: Bounds<Pixels>,
+) {
+    use crate::gui::theme::{CONTROL_HEIGHT, S};
+
     // The bar keeps its place when the pointer is on it and another result comes.
     shell.pointer_batch(vec![pointer::hover(bar.center())]);
     shell.update_app(|app| {
@@ -756,7 +958,8 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     let button = shell.expect_unclipped(ENTER);
     shell.update_and_notify(|root| {
         let scroll = &root.pages.screen.grid("table").scroll;
-        let down = usual.top() - px(30.) - button.center().y;
+        // The Bell adds a row of actions. Leave that row and its gap below the button.
+        let down = usual.top() - CONTROL_HEIGHT - S - button.bottom();
         scroll.set_offset(scroll.offset() + gpui::point(px(0.), down));
     });
     let at = shell.expect_unclipped(ENTER).center();
@@ -767,6 +970,21 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     let open = shell.expect_unclipped("Window results");
     assert_eq!(open.bottom(), bar.bottom());
     assert!(open.contains(&at), "{open:?} has no room for {at:?}");
+}
+
+/// When a row wraps, the next buttons are as useful as the one that was pressed.
+fn expect_actions_clear(shell: &mut Shell) {
+    let bar = shell.expect_unclipped("Window results");
+    for name in [
+        "Cistern or Sands",
+        "Fight minute…",
+        "Collect soul",
+        "Set value: Elapsed race time",
+    ] {
+        let action =
+            shell.expect_bounds(Query::under("trackers-scroll", name), "an adjacent action");
+        assert!(!bar.intersects(&action), "{bar:?} over {name}: {action:?}");
+    }
 }
 
 #[test]
@@ -781,6 +999,12 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         write_screen(shell, tile);
         shell.press("ctrl-t");
         shell.capture_layout("tracker-tile-actions");
+        let souls = shell.expect_text(Query::under("trackers-scroll", "Souls in the jar"));
+        let count = shell.expect_unclipped("Set value: Souls in the jar");
+        assert!(
+            souls.top() < count.center().y && count.center().y < souls.bottom(),
+            "no actions between {souls:?} and {count:?}"
+        );
         for label in [
             "Enter room",
             "Cistern or Sands",
@@ -809,6 +1033,12 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         let first = shell.expect_unclipped("Enter room");
         let span = shell.expect_unclipped("Collect soul").bottom() - first.top();
         let visible = shell.whole_rows("trackers-action-");
+        shell.click("Cistern or Sands");
+        assert_eq!(clock(shell), 20);
+        shell.capture_layout("tracker-tile-result");
+        expect_actions_clear(shell);
+        shell.click("Undo: Cistern or Sands");
+        assert_eq!(clock(shell), 0);
         for n in 1..=2 {
             shell.click_at(first.center());
             assert_eq!(clock(shell), 10 * n);
@@ -837,12 +1067,15 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         shell.capture_layout("tracker-tile-roll");
         shell.press("enter");
         shell.expect_words("Next Keyring · 1 of 3 rolled");
-        (span, visible)
+        let pending =
+            crate::gui::pages::trackers::tests::pending_team_value(shell, "tracker-tile-pending");
+        (span, visible, pending)
     });
     assert!(sizes.minimum.1 < sizes.narrow.1, "{sizes:?}");
     assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
     assert!(sizes.compact.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.0 > sizes.full_4k.0, "{sizes:?}");
+    assert!(sizes.minimum.2 > sizes.desktop.2, "{sizes:?}");
 }
 
 #[test]
@@ -872,11 +1105,14 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.capture("screen-trackers-lookup__hidden__1920x1080");
     let narrow = lookup.replace("\"cols\": 8", "\"cols\": 4");
     shell.resize(960., 640.);
+    shell.capture_step("screen-trackers-lookup__resized");
+    expect_actions_clear(&mut shell);
     write_screen(&mut shell, &format!("{}{narrow} ] }} ] }}", &file[..none]));
     let find = shell.expect_unclipped("Find a tracker");
     let show = shell.expect_unclipped("id:trackers-show-due");
     assert!(show.top() >= find.bottom(), "each has its own line");
     shell.capture("screen-trackers-lookup__narrow__960x640");
+    expect_actions_clear(&mut shell);
     shell.resize(1920., 1080.);
     write_screen(&mut shell, &format!("{}{lookup} ] }} ] }}", &file[..none]));
     shell.click("Show notice");

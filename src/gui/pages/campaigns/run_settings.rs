@@ -39,16 +39,26 @@ pub(crate) fn render(
     footer.extend(settings::acts("run-settings-footer", results, cx));
     let warnings = root.app.encounters.rule_warnings(&active);
     let warnings = settings::notes("run-rule-warnings", warnings, cx);
+    let wait = form.initiative_wait;
     let mut initiative = kit::v_flex().child(kit::field(
         "Roll NPC initiative",
-        Some(INITIATIVE_HELP.into()),
+        Some(
+            if wait.is_some() {
+                "A saved fight keeps the initiative it started with."
+            } else {
+                INITIATIVE_HELP
+            }
+            .into(),
+        ),
         None,
         Dropdown::keyed(
             id("run_initiative"),
             "Roll NPC initiative",
             Grouping::ALL.map(|mode| (mode, mode.label())),
-            Some(form.grouping),
+            wait.is_none().then_some(form.grouping),
         )
+        .placeholder("Unavailable")
+        .blocked(wait)
         .on_select(kit::on_edit(cx, |root, &mode| {
             root.app.encounters.set_grouping(mode);
         })),
@@ -60,15 +70,22 @@ pub(crate) fn render(
             "Break initiative ties in roster order",
             ties,
         )
+        .mixed(wait.is_some())
+        .blocked(wait)
         .on_click(kit::clicked(cx, move |r| {
             r.app.encounters.set_roster_ties(!ties)
         })),
     );
     let leave = form.dead_leave;
     let leaves = "Monsters at 0 HP leave the turn order";
-    initiative = initiative.child(Checkbox::new(id("run_dead"), leaves, leave).on_click(
-        kit::clicked(cx, move |root| root.app.encounters.set_dead_leave(!leave)),
-    ));
+    initiative = initiative.child(
+        Checkbox::new(id("run_dead"), leaves, leave)
+            .mixed(wait.is_some())
+            .blocked(wait)
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.encounters.set_dead_leave(!leave)
+            })),
+    );
     if let Some(choices) = form.inspiration.take() {
         initiative = initiative.child(kit::gap(L)).child(kit::field(
             "Inspiration rule",
@@ -178,9 +195,18 @@ pub(crate) fn render(
     } else {
         let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
-            switches = switches.child(Checkbox::new(("run-house-rule", at), name, on).on_click(
-                kit::clicked(cx, move |r| r.app.encounters.set_in_play(note, !on)),
-            ));
+            let wait = on
+                .is_none()
+                .then_some("Fix the house rule list before changing it.");
+            let on = on.unwrap_or_default();
+            switches = switches.child(
+                Checkbox::new(("run-house-rule", at), name, on)
+                    .mixed(wait.is_some())
+                    .blocked(wait)
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.encounters.set_in_play(note, !on)
+                    })),
+            );
         }
         rules = rules.child(kit::field(
             "House rules in play",

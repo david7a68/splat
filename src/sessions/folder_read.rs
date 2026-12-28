@@ -1,13 +1,15 @@
 //! The session folder as Splat last read it: the one owner of that read (`SessionFolder`).
 
 use super::page::{old_notes::OldNotes, plain_words};
-use crate::design::memo::{Changed, Revised};
+use crate::design::memo::{Changed, Revised, Revision};
 use crate::matching::{cut_from, find_ignoring_case};
+use crate::persistence::Campaign;
 use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content::file_fault::FileFault;
 use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
-    NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note, unreadable_note,
+    CampaignFolders, NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note,
+    unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
@@ -95,6 +97,7 @@ impl Known {
 
 #[derive(Default)]
 pub struct SessionFolder {
+    campaign: Option<Campaign>,
     folder: Option<PathBuf>,
     files: HashMap<PathBuf, Kept>,
     changed_notes: HashSet<PathBuf>,
@@ -103,7 +106,6 @@ pub struct SessionFolder {
     known: Known,
     now: Option<SystemTime>,
     notes: Vec<Note>,
-    rows: HashMap<Uuid, usize>,
     unreadable: Vec<Unreadable>,
     /// Why Splat could not list a folder in the session folder.
     unlisted: Vec<String>,
@@ -112,12 +114,13 @@ pub struct SessionFolder {
     old_notes: OldNotes,
     planned: Revised<PlannedIn>,
     remember_due: bool,
-    words: splat_content::matching::KeyedNames<PathBuf>,
+    words: super::search::Search,
     /// It goes up at each read of a note and each removal.
     words_revision: u64,
     /// The sessions with a folder of recordings. It stays when the DM deletes the audio: the
     /// session was played.
-    recorded: HashSet<Uuid>,
+    recorded: Revised<HashSet<Uuid>>,
+    recordings_without_notes: splat_content::content::FoldersWithoutNotes,
 }
 
 pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
@@ -129,6 +132,14 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
 /// bytes of `body` that show the match. When only the target of a link holds the match, the line
 /// names the target too: `Reeds (ferryman)`. A match in a comment gives the words of the comment.
 pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
+    excerpt_up_to(body, needle, 120)
+}
+
+pub(crate) fn excerpt_up_to(
+    body: &str,
+    needle: &str,
+    limit: usize,
+) -> Option<(Range<usize>, String)> {
     // The list finds a part of a number too.
     let first = |words: &str| {
         let mut places = find_ignoring_case(words, 0..words.len(), needle).into_iter();
@@ -139,7 +150,7 @@ pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
     let end = body[hit.end..].find('\n');
     let end = end.map_or(body.len(), |end| hit.end + end);
     // The narrowest row still has room for the match after so few letters.
-    let cut = |words: &str, at| cut_from(words, at, 8, 120);
+    let cut = |words: &str, at| cut_from(words, at, 8, limit);
     let read = |targets| {
         let line = plain_words(body, start..end, targets);
         let found = first(&line.shown)?;
@@ -161,7 +172,7 @@ impl SessionFolder {
     }
 
     pub fn scan(&mut self, folder: &Path, now: SystemTime) -> bool {
-        self.scan_preferring(folder, now, None)
+        self.scan_preferring(folder, now, None, None)
     }
 
     /// Undo of a separation restores which of the copies the DM was editing.
@@ -170,10 +181,13 @@ impl SessionFolder {
         folder: &Path,
         now: SystemTime,
         preferred: Option<(Uuid, &Path)>,
+        campaign: Option<&Campaign>,
     ) -> bool {
-        let fresh = self.folder.as_deref() != Some(folder);
+        let fresh = self.folder.as_deref() != Some(folder)
+            || self.campaign.as_ref().map(Campaign::place) != campaign.map(Campaign::place);
         if fresh {
             *self = Self {
+                campaign: campaign.cloned(),
                 folder: Some(folder.to_owned()),
                 ..Self::default()
             };
@@ -183,10 +197,18 @@ impl SessionFolder {
         let scan = self.scans;
         let mut changed = fresh;
         let (mut paths, mut unlisted) = (Vec::new(), Vec::new());
-        each_note_path(folder, &mut |found| match found {
+        let owner = campaign.map(|c| c.files_in(folder));
+        let at_root = owner.as_ref().is_some_and(|files| files.root == folder);
+        let mut folders = CampaignFolders::new(owner);
+        let refused = each_note_path(folder, &mut folders, &mut |found| match found {
             Ok(path) => paths.push(path),
             Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
         });
+        // At the root the refusal names only the manifest.
+        unlisted.extend(refused.map(|why| match at_root {
+            true => format!("{}: {why}", splat_content::file_fault::shown(folder)),
+            false => why,
+        }));
         changed |= self.unlisted != unlisted;
         self.unlisted = unlisted;
         for path in paths {
@@ -204,17 +226,19 @@ impl SessionFolder {
         let (words, revision) = (&mut self.words, &mut self.words_revision);
         self.files.retain(|path, kept| {
             if kept.seen != scan {
-                words.remove(path);
+                if let Some(note) = &kept.found.note {
+                    words.forget(path, note.id);
+                }
                 *revision += 1;
                 changed = true;
             }
             kept.seen == scan
         });
-        let recorded = fs::read_dir(folder.join(super::RECORDINGS)).into_iter();
-        let recorded = recorded.flatten().flatten().map(|entry| entry.file_name());
-        self.recorded = recorded
-            .filter_map(|name| name.to_str()?.parse().ok())
-            .collect();
+        let recordings = folder.join(super::RECORDINGS);
+        let recorded = folders
+            .owned_children(&recordings, &mut self.recordings_without_notes, now)
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        self.recorded.set(recorded.collect());
         changed |= self.follow_known(folder, now);
         changed |= preferred.is_some();
         if changed {
@@ -246,14 +270,15 @@ impl SessionFolder {
         if before.is_some() && found.whole().is_some() {
             self.changed_notes.insert(path.clone());
         }
-        let words = found.note.as_ref().map(|note| {
-            let body = body.as_deref().unwrap_or_default();
-            format!("{}\n{}\n{body}", note.label(), note.date)
-        });
-        let words = words.unwrap_or_default().to_lowercase();
-        let words: std::collections::BTreeSet<_> = splat_content::matching::words(&words).collect();
-        self.words
-            .put(path.clone(), &Vec::from_iter(words).join(" "));
+        if let Some(note) = before.as_ref().and_then(|file| file.note.as_ref())
+            && found.note.as_ref().is_none_or(|after| after.id != note.id)
+        {
+            self.words.forget(&path, note.id);
+        }
+        if let Some(note) = &found.note {
+            self.words
+                .put(&path, note, body.as_deref().unwrap_or_default());
+        }
         self.words_revision += 1;
         // The list of old notes holds the print, so a plain note with other words is a change.
         let changed = before.as_ref() != Some(&found) || found.plain;
@@ -287,20 +312,13 @@ impl SessionFolder {
         kept.found.whole().and(kept.print)
     }
 
-    pub fn read_again<'a>(
-        &mut self,
-        paths: impl IntoIterator<Item = &'a Path>,
-        now: SystemTime,
-    ) -> bool {
-        let mut changed = false;
-        for path in paths {
-            let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
-                continue;
-            };
-            if kept.stamp != stamp || !kept.settled {
-                changed |= self.take(path.to_owned(), stamp, now);
-            }
-        }
+    /// A single file after its editor, link update or reward has checked the campaign.
+    pub(super) fn read_checked(&mut self, path: &Path, now: SystemTime) -> bool {
+        let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
+            return false;
+        };
+        let changed =
+            (kept.stamp != stamp || !kept.settled) && self.take(path.to_owned(), stamp, now);
         if changed && let Some(folder) = self.folder.clone() {
             self.list(&folder, None);
         }
@@ -351,9 +369,9 @@ impl SessionFolder {
         {
             known.to_mut().insert(id, relative.to_owned());
         }
-        self.notes = order_notes(folder, notes, &known);
-        let rows = self.notes.iter().enumerate();
-        self.rows = rows.map(|(at, note)| (note.id, at)).collect();
+        let notes = order_notes(folder, notes, &known);
+        self.words.sort(&self.notes, &notes);
+        self.notes = notes;
         self.remember_due = true;
         self.follow_plans(folder);
     }
@@ -363,7 +381,7 @@ impl SessionFolder {
     }
 
     fn row_path(&self, id: Uuid) -> Option<&PathBuf> {
-        Some(&self.notes[*self.rows.get(&id)?].path)
+        Some(&self.notes[*self.words.rows().get(&id)?].path)
     }
 
     fn found(&self, id: Uuid) -> Option<&Found> {
@@ -371,7 +389,7 @@ impl SessionFolder {
     }
 
     pub(super) fn unique(&self, id: Uuid) -> Option<&Note> {
-        let note = self.notes.get(*self.rows.get(&id)?)?;
+        let note = self.notes.get(*self.words.rows().get(&id)?)?;
         self.found(id)?.whole()?;
         note.also.is_empty().then_some(note)
     }
@@ -380,7 +398,7 @@ impl SessionFolder {
         if self.any_unread {
             return None;
         }
-        let earlier = self.notes[*self.rows.get(&id)? + 1..].iter();
+        let earlier = self.notes[*self.words.rows().get(&id)? + 1..].iter();
         let mut awards = earlier.map(|note| &self.files[&note.path].found.awards);
         awards.find_map(|awards| {
             let (_, xp) = awards
@@ -390,13 +408,15 @@ impl SessionFolder {
         })
     }
 
-    pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
-        let search = search.to_lowercase();
-        let mut words = splat_content::matching::words(&search).peekable();
-        words.peek()?;
-        let paths = self.words.holding_each(words);
-        let ids = paths.filter_map(|path| Some(self.files.get(path)?.found.note.as_ref()?.id));
-        Some(ids.filter(|id| self.rows.contains_key(id)).collect())
+    pub(super) fn matches(&self, words: &str) -> super::search::Matches {
+        self.words.find(words)
+    }
+
+    #[cfg(test)]
+    pub(super) fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
+        splat_content::matching::words(search).next()?;
+        let rows = self.matches(&search.to_lowercase());
+        Some((0..rows.len()).map(|row| rows.id(row).unwrap()).collect())
     }
 
     pub(super) fn relative_file(&self, path: &Path) -> String {
@@ -450,7 +470,7 @@ impl SessionFolder {
     }
 
     fn follow_plans(&mut self, folder: &Path) {
-        let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
+        let (notes, rows, files) = (&self.notes, self.words.rows(), &self.files);
         let plans = |note: &Note| files.get(&note.path)?.found.plans.clone();
         self.planned.revise(|planned| {
             let mut any = false;
@@ -478,8 +498,8 @@ impl SessionFolder {
     }
 
     /// They change when `was_played` can have another answer.
-    pub(super) fn play_facts(&self) -> (u64, usize) {
-        (self.words_revision, self.recorded.len())
+    pub(super) fn play_facts(&self) -> (u64, Revision) {
+        (self.words_revision, self.recorded.revision())
     }
 
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
@@ -510,13 +530,20 @@ impl SessionFolder {
         if paths == self.known.paths {
             return Ok(());
         }
+        let path = folder.join(NOTE_PATHS);
+        if let Some(campaign) = &self.campaign {
+            campaign.files_in(&folder).check_note(&path)?;
+        }
         let text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
         let written = super::replace_owned_io(Owned::NotePaths { sessions: &folder }, &text);
         if let Err(error) = written {
             self.remember_due = true;
             return Err(super::not_saved(&error));
         }
-        self.known = Known::new(Stamp::at(&folder.join(NOTE_PATHS)), now, paths);
+        if let Some(campaign) = &self.campaign {
+            campaign.files_in(&folder).note_written(&path);
+        }
+        self.known = Known::new(Stamp::at(&path), now, paths);
         Ok(())
     }
 }

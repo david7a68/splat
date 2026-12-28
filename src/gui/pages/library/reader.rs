@@ -270,6 +270,7 @@ fn file_line(
     let (icon, words, color) = library.status(&root.app.campaigns);
     let link = |text| kit::measure::exact_width(window, Type::Body, text) + S;
     let gone = note.manifest_gone
+        || library.owner_refused()
         || matches!(
             library.disk,
             Some(DiskChange::Missing | DiskChange::Looking(_))
@@ -564,12 +565,12 @@ fn entry(
     let campaign = root.app.campaigns.active_id();
     let library = &mut root.app.library;
     if let Some((_, found)) = library.lookup_match.take_if(|(at, _)| *at == file) {
-        library.jump(&file);
+        library.jump(&file, None);
         root.pages.library.find.restore_match(found, window, cx);
     }
     root.pages
         .library
-        .show_file(campaign, &file, library.passage(&file));
+        .show_file(campaign, &file, library.passage(&file).id);
     let head = head(root, width, window, cx);
     let library = &root.app.library;
     let (source, editable) = (library.source, library.editable());
@@ -924,11 +925,11 @@ fn land_link(root: &mut SplatRoot, id: Uuid, heading: Option<String>) {
         let state = &mut root.pages.library;
         let library = &mut root.app.library;
         let passage = if heading.is_some() {
-            library.jump(&reading.file)
+            library.jump(&reading.file, heading.as_deref())
         } else {
             library.passage(&reading.file)
         };
-        state.show_file(root.app.campaigns.active_id(), &reading.file, passage);
+        state.show_file(root.app.campaigns.active_id(), &reading.file, passage.id);
         let column = state.scroll.clone();
         state.asked.ask(reading, id, heading, &column);
     }

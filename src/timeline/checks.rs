@@ -3,6 +3,7 @@ use super::{Book, Check, Event, HOUR, Kind, Moment, Within, covers, read_duratio
 use crate::design;
 use crate::roll_table::{Per, Table};
 use splat::dice::Random;
+use splat_campaign::loot::Tables;
 use std::collections::{BTreeMap, HashMap};
 
 const MOST_CHECKS: usize = 31;
@@ -22,9 +23,10 @@ pub enum Act {
 pub struct Planned {
     pub name: String,
     pub check: Check,
+    pub session: Option<uuid::Uuid>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RoadMark {
     journey: String,
     at: u64,
@@ -123,27 +125,27 @@ pub fn shown(event: &Event) -> bool {
     event.kind == Kind::Travel && (event.checks_table.is_some() || !event.checks.is_empty())
 }
 
-pub fn offered(event: &Event, tables: &[Table]) -> bool {
+pub fn offered(event: &Event, tables: &Tables) -> bool {
     event.kind == Kind::Travel && !shown(event) && !tables.is_empty()
 }
 
 /// The table for new checks: the only one, else the one that the last journey used.
-fn first_table(events: &[Event], id: &str, tables: &[Table]) -> String {
-    if let [table] = tables {
-        return table.key.clone();
+fn first_table(events: &[Event], id: &str, tables: &Tables) -> String {
+    if tables.len() == 1 {
+        return tables[0].key.clone();
     }
     let journeys = events.iter().rev();
     let last = journeys
         .filter(|event| event.id != id && event.kind == Kind::Travel)
         .find_map(|event| event.checks_table.as_ref().filter(|key| !key.is_empty()));
-    let known = |key: &&String| tables.iter().any(|table| table.key == **key);
+    let known = |key: &&String| tables.table(key).is_some();
     last.filter(known).cloned().unwrap_or_default()
 }
 
-fn chosen<'a>(event: &Event, tables: &'a [Table]) -> Option<&'a Table> {
+fn chosen<'a>(event: &Event, tables: &'a Tables) -> Option<&'a Table> {
     let key = event.checks_table.as_deref();
     let key = key.filter(|key| !key.is_empty())?;
-    tables.iter().find(|table| table.key == key)
+    tables.table(key)
 }
 
 /// The hours of the checks of a journey, or their count when they are too many.
@@ -179,7 +181,7 @@ fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
     open.collect()
 }
 
-pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<bool, String> {
+pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &Tables) -> Result<bool, String> {
     let index = book
         .position(id)
         .ok_or("This journey is gone from the Timeline.")?;
@@ -250,9 +252,9 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
 pub struct View<'a> {
     pub event: &'a Event,
     pub start: Option<Moment>,
-    pub tables: &'a [Table],
-    /// Whether the plan has an encounter; `None` for a name that is no encounter.
-    pub planned: &'a dyn Fn(&str) -> Option<bool>,
+    pub tables: &'a Tables,
+    /// Whether the plan has this result. Only a name that resolves to one file has an offer.
+    pub planned: &'a dyn Fn(&str, &RoadMark) -> Option<bool>,
 }
 
 /// The numbers typed for the checks of one journey, and why the last act did nothing.
@@ -382,7 +384,7 @@ pub fn table_labels<'a>(tables: impl IntoIterator<Item = &'a Table> + Clone) -> 
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     if let Some(table) = chosen(view.event, view.tables) {
         let at = view.tables.iter().position(|entry| entry.key == table.key);
-        let label = table_labels(view.tables).swap_remove(at.unwrap_or(0));
+        let label = table_labels(view.tables.iter()).swap_remove(at.unwrap_or(0));
         let dice = format!("{} {}", table.dice, table.per.words());
         return (label, Some(dice));
     }
@@ -396,8 +398,12 @@ pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
 
 /// The encounters that a result names, and whether the plan has each.
 pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
+    let Some(mark) = RoadMark::new(&view.event.id, check) else {
+        return Vec::new();
+    };
     let names = crate::sessions::linked_names(&check.words).into_iter();
-    let known = names.filter_map(|name| (view.planned)(&name).map(|planned| (name, planned)));
+    let known =
+        names.filter_map(|name| (view.planned)(&name, &mark).map(|planned| (name, planned)));
     known.take(MOST_OFFERS).collect()
 }
 
@@ -541,7 +547,10 @@ mod tests {
                 "",
             ),
         ] {
-            assert_eq!(first_table(events, "this", &tables), first);
+            assert_eq!(
+                first_table(events, "this", &tables.into_iter().collect()),
+                first
+            );
         }
         let mut ice = table("ice", "Road", Per::Day);
         ice.path = "Ice.md".into();
@@ -559,7 +568,7 @@ mod tests {
         book.open(Some(dir.path()));
         let id = book.add(Kind::Travel, None);
         book.edit_event(&id, |event| event.duration = "3 days".into());
-        let tables = [table("road", "Road", Per::Day)];
+        let tables = [table("road", "Road", Per::Day)].into_iter().collect();
         let act = |book: &mut Book, act| apply(book, &id, &act, &tables);
         let words = |book: &Book| book.acts.of(&id).unwrap().words.clone();
         let undo = |book: &mut Book| book.undo(book.acts.of(&id).unwrap().id);
@@ -589,7 +598,7 @@ mod tests {
         book.reload();
         assert_eq!(book.events()[0].checks.len(), 2, "results stay");
         assert!(act(&mut book, third).is_err(), "outside the journey now");
-        let planned = |name: &str| (name == "Wolf Pack").then_some(false);
+        let planned = |name: &str, _: &RoadMark| (name == "Wolf Pack").then_some(false);
         let view = View {
             event: &book.events()[0],
             start: Some(Moment::Day(1)),

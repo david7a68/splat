@@ -7,7 +7,7 @@ use super::{
     patch_fields,
 };
 use super::{Yaml, map};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,7 +480,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
 }
 
 fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
-    let tasks = task_lines(text, Some(flags));
+    let tasks = task_lines(text, TaskRead::Validate(flags));
     // Also a task without a tick keeps its package: a name beside it does not choose it again.
     let own = tasks.iter().filter(|task| !task.id.is_empty());
     let own: Vec<Value> = own.map(|task| task.id.clone().into()).collect();
@@ -801,6 +801,24 @@ fn rule_slot(label: &str, choice: &str) -> String {
     })
 }
 
+fn rule_row<'a>(rules: &'a super::layout::Table, slot: &str) -> Option<&'a [Cell]> {
+    rules
+        .rows
+        .iter()
+        .map(Vec::as_slice)
+        .find(|row| row.len() == 2 && rule_slot(&row[0].value, &row[1].value) == slot)
+}
+
+fn rule_line(entry: &Entry, row: &[Cell]) -> usize {
+    row[1].line + entry.body_line.saturating_sub(1)
+}
+
+/// An unread choice has a row too, even when its name and id do not resolve.
+pub fn rule_choice_line(entry: &Entry, slot: &str) -> Option<usize> {
+    let rules = table(&entry.body, "Rule choices", RULES)?;
+    Some(rule_line(entry, rule_row(&rules, slot)?))
+}
+
 fn rule_value(slot: &str, choice: &Value) -> String {
     let name = choice["link"]
         .as_str()
@@ -1080,6 +1098,11 @@ pub(super) fn patch_parsed(
     changes: &[(&str, Option<Value>)],
 ) -> Result<String, String> {
     let expected = formats::changed(&original, changes);
+    let setting = |key: &str| {
+        original.kind == "campaign"
+            && formats::campaign_setting_key(key) == Some(key)
+            && original.fields.contains_key(key)
+    };
     let mut after = text.to_owned();
     for (key, value) in changes {
         let needs_slot_keys = *key == "splat_encounter"
@@ -1109,11 +1132,7 @@ pub(super) fn patch_parsed(
                     continue;
                 }
                 let table = table(&after, "Rule choices", RULES);
-                let found = table.as_ref().and_then(|t| {
-                    t.rows
-                        .iter()
-                        .find(|r| r.len() == 2 && rule_slot(&r[0].value, &r[1].value) == slot)
-                });
+                let found = table.as_ref().and_then(|rules| rule_row(rules, slot));
                 let replacement = wanted.get(slot).map(|c| rule_value(slot, c));
                 match (found, replacement) {
                     (Some(row), Some(value)) => {
@@ -1184,12 +1203,32 @@ pub(super) fn patch_parsed(
                     .collect::<Vec<_>>(),
             )?;
             after = patch_data(&after, &data)?;
+        } else if setting(key) {
+            formats::patch_campaign_setting(&mut after, key, value.as_ref())?;
         } else {
             after = patch_fields(&after, &[(*key, value.clone())])?;
         }
     }
     let checked = Entry::parse("note.md", &after)?;
     if canonical(&checked.fields) != canonical(&expected) {
+        // A removed property can expose a second copy in the payload.
+        let repeats: Vec<_> = changes
+            .iter()
+            .filter(|(key, value)| {
+                value.is_none() && setting(key) && checked.fields.contains_key(*key)
+            })
+            .map(|(key, _)| format!("“{key}”"))
+            .collect();
+        if let Some((last, others)) = repeats.split_last() {
+            return Err(if others.is_empty() {
+                format!("{last} appears twice. Keep one copy and try again.")
+            } else {
+                format!(
+                    "{} and {last} appear twice. Keep one copy of each.",
+                    others.join(", ")
+                )
+            });
+        }
         return Err("Edit changed another value. The file was kept.".into());
     }
     Ok(after)
@@ -1389,7 +1428,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                 if !super::resource_key(&slot) || !seen.insert(slot.clone()) {
                     continue;
                 }
-                let line = row[1].line + entry.body_line.saturating_sub(1);
+                let line = rule_line(entry, &row);
                 entry
                     .flags
                     .retain(|flag| flag.line != line || flag.kind != FlagKind::RuleChoiceId);
@@ -1554,6 +1593,15 @@ pub struct TaskParts<'a> {
     pub id: &'a str,
 }
 
+fn split_task(tail: &str) -> (&str, &str) {
+    tail.rsplit_once(" ^").unwrap_or((tail, ""))
+}
+
+fn task_name(tail: &str) -> (&str, &str) {
+    let (name, id) = split_task(tail);
+    (name.trim(), id)
+}
+
 pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     let enabled = match item.get(2..5) {
         Some("[x]" | "[X]") => true,
@@ -1564,8 +1612,7 @@ pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
         .get(5..)
         .filter(|s| s.starts_with(char::is_whitespace))
         .ok_or("Package name not found")?;
-    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
-    let name = name.trim();
+    let (name, id) = task_name(tail);
     if name.is_empty() {
         return Err("Package name not found".into());
     }
@@ -1588,33 +1635,376 @@ struct PackageTask {
     name: String,
     id: String,
     lines: Vec<std::ops::Range<usize>>,
+    only_line: Option<usize>,
     enabled: bool,
     selection: Value,
     tick: usize,
 }
 
-fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask> {
+const MARKS: [char; 5] = ['*', '_', '~', '=', '`'];
+
+/// Nested marks close in reverse order, as in `**_Guide_**`.
+fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
+    marks
+        .chars()
+        .try_fold(words, |text, ch| text.strip_suffix(ch))
+}
+
+/// Keep marks that belong to the title inside a pasted line.
+fn inside_marks(words: &str) -> impl Iterator<Item = &str> {
+    // Try the outer marks first. In _**[x]** **P**_ the two pairs of
+    // bold marks belong to separate parts of the paste.
+    (1..=3).filter_map(move |len| {
+        let (open, body) = words.split_at_checked(len)?;
+        if !open.chars().all(|c| MARKS.contains(&c)) {
+            return None;
+        }
+        strip_closing(body, open).map(str::trim)
+    })
+}
+
+/// A box and a name can each have marks inside another pair around the paste.
+fn label_layers(name: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(name).chain(inside_marks(name))
+}
+
+/// Even an unfinished pair of marks can hide the name in a hand edit.
+fn unmarked(words: &str) -> Option<&str> {
+    let plain = words.trim_matches(MARKS);
+    (plain.len() != words.len()).then_some(plain)
+}
+
+/// A known name can touch a box or a stray character, even with formatting.
+fn name_follows(tail: &str, known: &impl Fn(&str) -> bool) -> bool {
+    let (name, _) = task_name(tail);
+    tail.starts_with(char::is_whitespace)
+        || known(name)
+        || unmarked(name).is_some_and(known)
+        || title_hint(name, known).is_some()
+}
+
+/// A box can follow a list mark, a Markdown escape or a stray character,
+/// but not the words of a sentence. Return whether it is clear and what follows.
+fn misplaced_box<'a>(line: &'a str, known: &impl Fn(&str) -> bool) -> Option<(bool, &'a str)> {
+    // Only peel the outer marks here if they include the list mark.
+    // The tick and name can each have their own pair of marks.
+    let line = inside_marks(line)
+        .find_map(super::written::bullet)
+        .unwrap_or(line);
+    let (at, _) = line.match_indices('[').find(|&(at, _)| {
+        line[at + 1..]
+            .trim_start()
+            .starts_with(['x', 'X', ']', '\\'])
+    })?;
+    let (prefix, task) = line.split_at(at);
+    let (tick, name) = task[1..].split_once(']')?;
+    let tick = tick.strip_suffix('\\').unwrap_or(tick);
+    if !matches!(tick.trim(), "" | "x" | "X") {
+        return None;
+    }
+    let emphasis = &prefix[prefix.trim_end_matches(MARKS).len()..];
+    let name = emphasis
+        .chars()
+        .rev()
+        .try_fold(name, |text, ch| text.strip_prefix(ch))
+        .or_else(|| strip_closing(name, emphasis))
+        .unwrap_or(name);
+    // In [ ]Xanathar the X belongs to the name, even after a second box.
+    let separated = name_follows(name, known);
+    let without_tick = name
+        .strip_prefix(['x', 'X'])
+        .filter(|_| tick == " " && !separated);
+    let outside = without_tick.is_some() || tick == " " && prefix.ends_with(['x', 'X']);
+    let name = without_tick.unwrap_or(name);
+    if !outside && !separated && !matches!(prefix, "-" | "+" | "*") {
+        return None;
+    }
+    let mark = prefix.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '-' | '+' | '>' | '\\') || MARKS.contains(&c)
+    });
+    let numbered = mark
+        .strip_suffix(['.', ')'])
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    (numbered || mark.chars().count() <= 1).then_some((tick == " " && !outside, name))
+}
+
+/// In a list item without a tick, a link can be part of a sentence.
+/// A doubled tick or two adjacent links can still be a damaged choice.
+fn link_in_prose(label: &str) -> bool {
+    if !label.starts_with("[[") {
+        return label.contains('[');
+    }
+    let Some((link, _)) = super::uses::link_spans(label, "[[").next() else {
+        return false;
+    };
+    let (first, after) = label.split_at(link.end);
+    !first.eq_ignore_ascii_case("[[x]]")
+        && !after.is_empty()
+        && !after.trim_start().starts_with("[[")
+}
+
+/// Try literal names first. If the words form a title, keep them together
+/// for the return check, even when the first word looks like a tick.
+fn past_mark<'a>(name: &'a str, rest: Option<&'a str>, known: &impl Fn(&str) -> bool) -> &'a str {
+    let Some(rest) = rest else { return name };
+    label_layers(name)
+        .find(|inner| known(inner))
+        .or_else(|| title_hint(name, known).map(|_| name))
+        .unwrap_or(rest.trim())
+}
+
+fn pasted_tick<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
+    if let Some((_, words)) = misplaced_box(name, known) {
+        return Some(words);
+    }
+    if let Some((first, rest)) = name.split_once(char::is_whitespace)
+        && inside_marks(first).any(|token| matches!(token, "x" | "X" | "-" | "+" | "*"))
+    {
+        return Some(rest);
+    }
+    name.strip_prefix(['x', 'X'])
+        .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
+}
+
+/// Look for the tick and the bullet before removing marks from the title.
+fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
+    let tick = label_layers(name).find_map(|layer| pasted_tick(layer, known));
+    let label = past_mark(name, tick, known);
+    let bullet = label_layers(label).find_map(super::written::bullet);
+    let label = past_mark(label, bullet, known);
+    let plain = past_mark(label, unmarked(label), known);
+    (plain != name).then_some(plain)
+}
+
+/// Emphasis on one word can be the only sign of a damaged choice.
+/// A literal title or a link to a known package still takes priority.
+fn title_hint(name: &str, known: &impl Fn(&str) -> bool) -> Option<String> {
+    // A stray mark beside a link must come off before we read its target.
+    if !name.contains(MARKS) || known(name) || !clear_label(name, known) {
+        return None;
+    }
+    // Keep punctuation after a marked word and underscores inside a word.
+    let boundary = |c: char| !c.is_alphanumeric() && !MARKS.contains(&c);
+    let mut title = String::with_capacity(name.len());
+    let mut start = 0;
+    for (at, separator) in name.match_indices(boundary) {
+        title.push_str(name[start..at].trim_matches(MARKS));
+        title.push_str(separator);
+        start = at + separator.len();
+    }
+    title.push_str(name[start..].trim_matches(MARKS));
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    known(&title).then_some(title)
+}
+
+/// Only a character touching the box can be stray. Leave brackets for the link check.
+fn after_tick(tail: &str, known: impl Fn(&str) -> bool) -> &str {
+    let stray = |c: char| !c.is_whitespace() && !matches!(c, '[' | ']');
+    let rest = tail.strip_prefix(stray).filter(|s| name_follows(s, &known));
+    let name = past_mark(tail.trim(), rest, &known);
+    marked_label(name, &known).unwrap_or(name)
+}
+
+/// A rejected task can still name its package. A clear box never chooses it.
+fn damaged_task(line: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+    let listed = super::written::bullet(line);
+    let task = listed.unwrap_or(line).trim();
+    let (label, id) = task_name(task);
+    let id = id.trim();
+    if let Some((clear, name)) = label_layers(task).find_map(|layer| misplaced_box(layer, &known)) {
+        if clear {
+            return None;
+        }
+        if known(label) {
+            return Some((label, id));
+        }
+        // Keep the space after the tick for the stray-character check, but
+        // compare names without the ID. Formatting can enclose the ID too.
+        let (name, id) = split_task(name);
+        let name = after_tick(name, known);
+        return Some((name, id.trim_end_matches(MARKS).trim()));
+    }
+    if listed.is_none() || task.starts_with("[ ]") {
+        return None;
+    }
+    if Uuid::parse_str(id).is_ok() || known(label) {
+        return Some((label, id));
+    }
+    if let Some(("(x)" | "(X)" | "{x}" | "{X}", name)) = label.split_once(char::is_whitespace) {
+        return Some((name.trim_start(), id));
+    }
+    // A space can be inside the tick. Do not borrow the closing bracket of a link.
+    let mark = label.strip_prefix('[').unwrap_or(label);
+    let name = if let Some((tick, name)) = mark.split_once(']')
+        && !tick.contains('[')
+    {
+        after_tick(name, known)
+    } else if label.starts_with('[') && !mark.starts_with('[') {
+        mark.trim_start()
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, name)| name.trim())
+    } else if link_in_prose(label) {
+        return None;
+    } else {
+        label
+    };
+    Some((name, id))
+}
+
+#[derive(Default)]
+pub struct PackageFaults {
+    /// An accepted task with an ID decides the choice even when unticked. A damaged task
+    /// with the same ID puts that choice in doubt.
+    pub ids: BTreeMap<Uuid, Option<String>>,
+    /// A damaged name can be an alias. A missing name can mean any package.
+    pub names: Vec<(Option<String>, String)>,
+    /// The active Only line by task ID or, for a named task, its exact label.
+    pub only_lines: BTreeMap<String, usize>,
+}
+
+/// A title can include bracketed words anywhere. A bare pair of brackets,
+/// nesting or an unmatched bracket can still be a damaged package link.
+fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
+    let target = Inside::whole(name).map_or(name, |link| link.target).trim();
+    if !target.contains(['[', ']']) || known(name) {
+        return !target.is_empty();
+    }
+    let mut group = false;
+    let mut title = false;
+    for (at, c) in target.char_indices() {
+        match c {
+            '[' if !group => group = true,
+            // Tags and separators can precede a link. Title words end the search.
+            ']' if group && !title && starts_destination(&target[at + 1..]) => return false,
+            ']' if group => group = false,
+            '[' | ']' => return false,
+            _ if !group && c.is_alphanumeric() => title = true,
+            _ => {}
+        }
+    }
+    title && !group
+}
+
+/// A space can split a link. If the destination still touches its label,
+/// either parenthesis can be missing.
+fn starts_destination(after: &str) -> bool {
+    after.trim_start().starts_with('(')
+        || !after.starts_with(char::is_whitespace)
+            && after.chars().find(|&c| matches!(c, '(' | ')' | '[' | ']')) == Some(')')
+}
+
+/// Hints for a return never choose a package, change its warnings or make a task editable.
+pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> PackageFaults {
+    const CHECK_MARKS: &str = "Check the marks around the package name.";
+    let mut result = PackageFaults::default();
+    let mut inspect = |line, message: Option<&str>, (name, id): (&str, &str)| {
+        // An extra mark or an ID without its separator becomes part of the name.
+        let (name, id, message) = if message.is_none()
+            && let Some((label, suffix)) = name.rsplit_once(char::is_whitespace)
+            && Uuid::parse_str(suffix).is_ok()
+            && !known(name)
+        {
+            (
+                label.trim_end(),
+                suffix,
+                Some("Add ^ before the package ID."),
+            )
+        } else if message.is_none()
+            && let Some((label, suffix)) = name.rsplit_once('^')
+            && !suffix.contains(['[', ']'])
+            && !known(name)
+        {
+            (
+                label.trim_end(),
+                suffix.trim(),
+                Some("Check the space before the package ID."),
+            )
+        } else if message.is_none()
+            && let Some(label) = marked_label(name, &known)
+        {
+            (label, id, Some(CHECK_MARKS))
+        } else {
+            (name, id, message)
+        };
+        let id = Uuid::parse_str(id).ok();
+        let clear = id.is_some() || clear_label(name, &known);
+        let title = if id.is_none() && clear {
+            title_hint(name, &known)
+        } else {
+            None
+        };
+        let message = message.or(title.as_ref().map(|_| CHECK_MARKS));
+        if clear && message.is_none() {
+            return;
+        }
+        let words = super::layout::cause_words(message.unwrap_or("Check the package link."));
+        let why = format!("{path}, line {line}. {words}");
+        if let Some(id) = id {
+            result.ids.insert(id, Some(why));
+        } else {
+            let name = clear.then(|| title.unwrap_or_else(|| name.to_owned()));
+            result.names.push((name, why));
+        }
+    };
+    let tasks = task_lines(text, TaskRead::Review(&mut inspect, &known));
+    for task in tasks {
+        let id = Uuid::parse_str(&task.id).ok();
+        if let Some(id) = id {
+            result.ids.entry(id).or_default();
+        }
+        if task.enabled
+            && let Some(line) = task.only_line
+        {
+            let key = id.map_or(task.name, |id| id.to_string());
+            result.only_lines.insert(key, line);
+        }
+    }
+    result
+}
+
+/// A checked name or a damaged choice, with its line and any warning from the reader.
+type TaskReview<'a> = dyn FnMut(usize, Option<&str>, (&str, &str)) + 'a;
+
+enum TaskRead<'a> {
+    Edit,
+    Validate(&'a mut Vec<Flag>),
+    Review(&'a mut TaskReview<'a>, &'a dyn Fn(&str) -> bool),
+}
+
+fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
     let mut tasks: Vec<PackageTask> = Vec::new();
-    let strict = flags.is_some();
+    let strict = !matches!(read, TaskRead::Edit);
+    let review = match &read {
+        TaskRead::Review(_, known) => Some(*known),
+        _ => None,
+    };
     let mut seen = BTreeSet::new();
     let mut open = false;
     for cell in package_section_lines(text) {
-        let mut warn = |message| {
-            if let Some(flags) = flags.as_deref_mut() {
-                flags.push(Flag::new(cell.line, message));
+        let mut warn = |message, owner: Option<(&str, &str)>| match &mut read {
+            TaskRead::Edit => {}
+            TaskRead::Validate(flags) => flags.push(Flag::new(cell.line, message)),
+            TaskRead::Review(inspect, _) => {
+                if let Some(owner) = owner {
+                    inspect(cell.line, Some(&message), owner);
+                }
             }
         };
         match package_line(&cell.value) {
             PackageLine::Only(only) => {
                 if !open {
-                    warn("Only: needs a package task first.".into());
+                    warn("Only: needs a package task first.".into(), None);
                     continue;
                 }
                 let task = tasks.last_mut().unwrap();
                 task.lines.push(cell.range);
+                task.only_line = Some(cell.line);
                 if strict {
                     let entries = only_references(only.trim()).unwrap_or_else(|message| {
-                        warn(message);
+                        let owner = task
+                            .enabled
+                            .then_some((task.name.as_str(), task.id.as_str()));
+                        warn(message, owner);
                         Vec::new()
                     });
                     task.selection =
@@ -1622,7 +2012,16 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 }
             }
             PackageLine::Blank => {}
-            PackageLine::Prose => open = false,
+            PackageLine::Prose => {
+                open = false;
+                let Some(known) = review else { continue };
+                if let Some(owner) = damaged_task(cell.value.trim(), known) {
+                    warn(
+                        "Check the list mark and the space before the package tick.".into(),
+                        Some(owner),
+                    );
+                }
+            }
             PackageLine::Item(item) => {
                 let parsed = if strict {
                     listed_task(item, &mut seen)
@@ -1632,17 +2031,27 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 open = parsed.is_ok();
                 match parsed {
                     Ok(task) => {
+                        if let TaskRead::Review(inspect, _) = &mut read
+                            && task.enabled
+                            && task.id.is_empty()
+                        {
+                            inspect(cell.line, None, (task.name, task.id));
+                        }
                         let start = cell.range.start + cell.value.len() - item.len();
                         tasks.push(PackageTask {
                             name: task.name.into(),
                             id: task.id.into(),
                             enabled: task.enabled,
                             lines: vec![cell.range],
+                            only_line: None,
                             tick: start + 3,
                             selection: map([("mode", "all".into())]),
                         });
                     }
-                    Err(message) => warn(message),
+                    Err(message) => {
+                        let owner = review.and_then(|known| damaged_task(item, known));
+                        warn(message, owner);
+                    }
                 }
             }
         }
@@ -1695,7 +2104,7 @@ fn tasks_of(
     (id, name): (Option<Uuid>, &str),
     entries: &formats::Readable,
 ) -> Vec<PackageTask> {
-    let mut tasks = task_lines(text, None);
+    let mut tasks = task_lines(text, TaskRead::Edit);
     tasks.retain(|task| match (task.id.as_str(), id) {
         ("", Some(id)) => entries.can_mean(&task.name, id),
         ("", None) => task.name == name,
@@ -1717,7 +2126,7 @@ fn task_of(
 ) -> Result<Option<PackageTask>, String> {
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    let mut unknown = task_lines(text, None);
+    let mut unknown = task_lines(text, TaskRead::Edit);
     unknown.retain(|task| tasks.is_empty() && !names.known.is_package(&task.name));
     for unusable in &names.unusable {
         let own = package.0 == Some(unusable.id);

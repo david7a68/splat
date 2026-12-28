@@ -501,7 +501,8 @@ pub(super) fn view(room: &mut Room) -> View {
     let mut actions = Vec::new();
     let mut left = room.actions - S;
     if rest && room.actions >= kit::IconButton::SIZE {
-        let button = kit::IconButton::new(room.id("party-rest"), icons::LONG_REST, "Rest party");
+        let button = kit::IconButton::new(room.id("party-rest"), icons::LONG_REST, "Rest party")
+            .hint_above();
         let menu = kit::MenuButton::new(room.id("party-rest-menu"), button);
         let menu = rest_menu(menu, room.root, &room.key, room.window, room.cx);
         actions.push(menu.into_any_element());
@@ -648,18 +649,15 @@ pub(crate) fn shows_rest(root: &mut SplatRoot, id: crate::design::ResultOrder) -
 }
 
 pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    // Two tiles that say the same show it once.
-    let mut lines: Vec<(String, AnyElement)> = Vec::new();
-    for key in party_tiles(root) {
-        let more = party::rest_lines(root, &asked_in(&key), &tile::scope_of(&key.tile), cx);
-        let new = more.into_iter().filter(|(words, _)| {
-            let known = |(other, _): &(String, AnyElement)| other == words;
-            !lines.iter().any(known)
-        });
-        let new: Vec<_> = new.collect();
-        lines.extend(new);
-    }
-    lines.into_iter().map(|(_, line)| line).collect()
+    // All tiles share the answers. Only the tile that asked can show the question.
+    let tiles = party_tiles(root);
+    let asked = tiles
+        .iter()
+        .find(|key| root.app.rests.asked(&asked_in(key)).is_some());
+    let Some(key) = asked.or(tiles.first()) else {
+        return Vec::new();
+    };
+    party::rest_lines(root, &asked_in(key), &tile::scope_of(&key.tile), cx)
 }
 
 /// The sheet in Lookup, beside the tiles. A member that Lookup cannot read opens in Party.

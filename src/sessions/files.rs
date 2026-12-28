@@ -10,10 +10,10 @@ const FILES_CHANGED: &str =
     "Not deleted. The session files changed. Check the files and try again.";
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
 
-/// A session act owns its Undo. The next poll supplies the current Timeline, including edits.
+/// A session act owns its Undo. The next poll supplies the current Timeline and runs.
 pub(super) type IdentityUndo = (
     ResultOrder,
-    Box<dyn FnOnce(&mut Sessions, &mut Book) -> Result<(), String>>,
+    Box<dyn FnOnce(&mut Sessions, &mut Book, &SavedRuns) -> Result<(), String>>,
 );
 
 pub(super) enum Left {
@@ -95,6 +95,13 @@ pub enum FolderAct {
 
 /// The owner of a result that each session's page shows: the DM can be on any of them next.
 pub(super) const EACH_PAGE: Uuid = Uuid::nil();
+
+/// The open file can still be read when Splat cannot list its folder. Only its editor
+/// uses this information. No row, creation action or delete can draw on it.
+pub(super) struct TemplateFault {
+    pub(super) why: String,
+    editor: Option<Box<Template>>,
+}
 
 /// The form of a new template.
 #[derive(Clone, Debug, Default)]
@@ -269,16 +276,20 @@ impl Sessions {
         let Some(draft) = draft.as_mut().filter(|draft| draft.revision() == revision) else {
             return;
         };
+        let same_conflict =
+            |draft: &Draft| draft.state.is_conflict() && draft.revision() == revision;
         let mut left = None;
         match act {
-            DraftAct::Overwrite => {
-                let wrote = draft.overwrite();
-                let wrote = wrote.filter(|write| write.written() != write.replaced());
-                let words = "Replaced the file with your draft.";
-                left = wrote.map(|write| (Left::Overwrote(write), words, "overwrite"));
-            }
-            DraftAct::Reload => {
-                if draft.reload_keeping_undo().is_ok() {
+            DraftAct::Overwrite => match draft.overwrite() {
+                Ok(write) if write.written() != write.replaced() => {
+                    let words = "Replaced the file with your draft.";
+                    left = Some((Left::Overwrote(write), words, "overwrite"));
+                }
+                Err(why) if same_conflict(draft) => self.acts.refuse(why),
+                _ => {}
+            },
+            DraftAct::Reload => match draft.reload_keeping_undo() {
+                Ok(()) => {
                     let words = match template {
                         true => {
                             "Reloaded from disk. Undo before you edit or open another template."
@@ -287,7 +298,9 @@ impl Sessions {
                     };
                     left = Some((Left::Dropped, words, "reload"));
                 }
-            }
+                Err(why) if same_conflict(draft) => self.acts.refuse(why),
+                _ => {}
+            },
             DraftAct::Discard => {
                 if draft.discard() {
                     left = Some((Left::Dropped, "Draft discarded.", "discard of"));
@@ -334,24 +347,57 @@ impl Sessions {
     }
 
     /// A change of identity must leave a draft and its Undo with the same file.
-    fn draft_on(&self, path: &Path, owner: Option<Uuid>) -> bool {
-        self.draft_affected(|file, id| file == path || owner.is_some() && owner == id)
-    }
-
-    pub(super) fn draft_affected(&self, affected: impl Fn(&Path, Option<Uuid>) -> bool) -> bool {
-        let editing = |form: &Form| {
+    pub(super) fn check_drafts(
+        &self,
+        affected: impl Fn(&Path, Option<Uuid>) -> bool,
+        editing: impl FnOnce() -> String,
+    ) -> Result<(), String> {
+        let editing_form = |form: &Form| {
             form.editing
                 .as_ref()
                 .is_some_and(|note| affected(&note.path, Some(note.id)))
         };
-        self.draft.as_ref().is_some_and(|draft| {
-            affected(&draft.path, self.selected)
-                && (draft.unsaved() || draft.dropped.is_some() || self.draft_held())
-        }) || self.form.iter().chain(&self.other_forms).any(editing)
-            || self
-                .rewards
-                .dropped()
-                .any(|(id, path)| affected(path, Some(id)))
+        let open = self
+            .draft
+            .as_ref()
+            .filter(|draft| affected(&draft.path, self.selected));
+        if open.is_some_and(|draft| draft.unsaved() || self.draft_held())
+            || self.form.iter().chain(&self.other_forms).any(editing_form)
+        {
+            return Err(editing());
+        }
+        let current = open
+            .filter(|draft| draft.dropped.is_some())
+            .map(|draft| (self.selected, draft.path.as_path()));
+        let mut parked = self
+            .rewards
+            .dropped()
+            .filter(|(id, path)| affected(path, Some(*id)))
+            .map(|(id, path)| (Some(id), path));
+        let Some((id, path)) = current.or_else(|| parked.next()) else {
+            return Ok(());
+        };
+        let undo = id
+            .and_then(|id| {
+                let key = id.to_string();
+                self.acts
+                    .newest_first()
+                    .filter(|act| act.object == key)
+                    .find_map(|act| act.undo.as_deref())
+            })
+            .unwrap_or("Undo");
+        let name = self.relative_file(path);
+        let copies = id
+            .and_then(|id| self.place_of(id))
+            .is_some_and(|at| !self.notes[at].also.is_empty());
+        let first = if copies {
+            "Move the other copies out of the session folder for now. Press F5. "
+        } else {
+            ""
+        };
+        Err(format!(
+            "{first}Open {name} and use “{undo}” before editing to recover your earlier words. Save what you need before trying again."
+        ))
     }
 
     /// Check both the file that gets the new id and the one that keeps the history.
@@ -366,12 +412,17 @@ impl Sessions {
         if self.copies().as_ref() != Some(seen) {
             return Err(CHANGED.to_owned());
         }
-        if self.draft_on(copy, seen.is_open(copy).then_some(seen.session)) {
-            return Err(format!(
-                "Finish editing {} before separating it.",
-                self.relative_file(copy)
-            ));
-        }
+        self.check_owners(seen.files.iter().map(|(path, _)| path.as_path()))?;
+        let owner = seen.is_open(copy).then_some(seen.session);
+        self.check_drafts(
+            |path, id| path == copy || owner.is_some() && owner == id,
+            || {
+                format!(
+                    "Finish editing {} before separating it.",
+                    self.relative_file(copy)
+                )
+            },
+        )?;
         let mut checked = None;
         for (path, print) in &seen.files {
             let name = self.relative_file(path);
@@ -392,6 +443,26 @@ impl Sessions {
         after.insert(id, crate::sessions::file_stem(copy));
         if !book.keeps_sessions(&folder, &after)? {
             let name = self.relative_file(copy);
+            // The other copy adds its file name to the links, whichever file gets the new ID.
+            let added = if seen.is_open(copy) { kept } else { copy };
+            let key = timeline::formats::session_link_key(&crate::sessions::file_stem(added));
+            let clash = book.session_links.iter().find(|(id, stem)| {
+                **id != seen.session && timeline::formats::session_link_key(stem) == key
+            });
+            if let Some((id, _)) = clash
+                && let Some(at) = self.place_of(*id)
+            {
+                let other = self.relative_file(&self.notes[at].path);
+                let history = if added == kept {
+                    " Use the new name without the folder only for this session’s events."
+                } else {
+                    ""
+                };
+                let file = self.relative_file(added);
+                return Err(format!(
+                    "An event would leave its session. {file} and {other} have the same link name. Give {file} a unique name. In Timeline.md, keep links to {other} unchanged.{history} Try again."
+                ));
+            }
             let link = crate::sessions::file_stem(kept);
             let kept = self.relative_file(kept);
             return Err(format!(
@@ -402,6 +473,16 @@ impl Sessions {
             .ok_or(CHANGED)?
             .new_identity(id)
             .map(|write| (id, write))
+    }
+
+    pub(super) fn check_owners<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a Path>,
+    ) -> Result<(), String> {
+        if let Some(campaign) = self.file_owner() {
+            campaign.check_files(paths)?;
+        }
+        Ok(())
     }
 
     fn checked_folder(&self) -> Result<PathBuf, String> {
@@ -419,7 +500,7 @@ impl Sessions {
     pub(super) fn with_timeline(
         &mut self,
         order: ResultOrder,
-        undo: impl FnOnce(&mut Self, &mut Book) -> Result<(), String> + 'static,
+        undo: impl FnOnce(&mut Self, &mut Book, &SavedRuns) -> Result<(), String> + 'static,
     ) -> Result<(), String> {
         if self.identity_undo.is_some() || self.using_old_notes() {
             return Err("Wait for the session files to finish saving.".into());
@@ -429,9 +510,9 @@ impl Sessions {
         Ok(())
     }
 
-    /// Finish a named or keyboard Undo that needs the Timeline. A large conversion answers
-    /// when its writer finishes.
-    pub fn answer_identity_undo(&mut self, book: &mut Book) {
+    /// Read the current runs only for a pending Undo. A large conversion answers when
+    /// its writer finishes.
+    pub fn answer_identity_undo(&mut self, book: &mut Book, runs: impl FnOnce() -> SavedRuns) {
         let Some((order, undo)) = self.identity_undo.take() else {
             return;
         };
@@ -440,7 +521,9 @@ impl Sessions {
         }
         self.refresh();
         self.link_book(book);
-        let answer = self.checked_folder().and_then(|_| undo(self, book));
+        let answer = self
+            .checked_folder()
+            .and_then(|_| undo(self, book, &runs()));
         if !self.using_old_notes() {
             self.record_identity_answer(order, answer);
         }
@@ -462,6 +545,7 @@ impl Sessions {
     pub(super) fn may_remove_sessions(
         &self,
         book: &Book,
+        runs: &SavedRuns,
         removing: &BTreeSet<Uuid>,
         restore: Option<(Uuid, &Path)>,
     ) -> Result<(), String> {
@@ -503,8 +587,19 @@ impl Sessions {
                     .into(),
             );
         }
+        let mut folders = crate::sessions::CampaignFolders::new(self.file_owner());
         for id in removing {
-            let (clips, error) = crate::sessions::clip::read_recordings(folder, *id);
+            if runs.unfinished_from_plan(*id).next().is_some() {
+                let file = self
+                    .place_of(*id)
+                    .map(|at| self.relative_file(&self.notes[at].path))
+                    .unwrap_or_else(|| "This session".into());
+                return Err(format!(
+                    "{file} has an unfinished fight. Keep the session to resume it from the plan."
+                ));
+            }
+            let (clips, error) =
+                crate::sessions::clip::read_recordings_in(folder, *id, &mut folders);
             if let Some(why) = error {
                 return Err(why);
             }
@@ -534,8 +629,9 @@ impl Sessions {
         let owner = self.keeps_history(&kept);
         let words = format!("{name} is now a separate session. {owner}");
         let order = ResultOrder::step(HasUndo::Now);
-        let undo = move |sessions: &mut Sessions, book: &mut Book| {
+        let undo = move |sessions: &mut Sessions, book: &mut Book, runs: &SavedRuns| {
             let path = write.path();
+            sessions.check_owners([path, kept.as_path()])?;
             if sessions
                 .gv_note_of(id)
                 .is_none_or(|note| note.path != path || !note.also.is_empty())
@@ -545,13 +641,16 @@ impl Sessions {
             {
                 return Err("The session files changed. Check the files and try again.".into());
             }
-            if sessions.draft_on(path, Some(id))
-                || (was_open && sessions.draft_on(&kept, Some(session)))
-            {
-                return Err("Finish editing this draft to undo.".to_owned());
-            }
+            sessions.check_drafts(
+                |file, owner| {
+                    file == path
+                        || owner == Some(id)
+                        || was_open && (file == kept || owner == Some(session))
+                },
+                || "Finish editing this draft to undo.".to_owned(),
+            )?;
             let restore = was_open.then_some((session, path));
-            sessions.may_remove_sessions(book, &BTreeSet::from([id]), restore)?;
+            sessions.may_remove_sessions(book, runs, &BTreeSet::from([id]), restore)?;
             write.restore_session()?;
             sessions.refresh_preferring(restore);
             if sessions.selected == Some(id) {
@@ -622,7 +721,9 @@ impl Sessions {
             .iter()
             .filter(|at| book.events()[**at].run.is_some());
         let fights = fights.count();
-        let recordings = crate::sessions::list_recordings(folder, id).len();
+        let recordings = crate::sessions::clip::read_recordings(folder, id, self.campaign.as_ref())
+            .0
+            .len();
         let mut kept = vec![
             design::count(fights, "fight", "fights"),
             design::count(
@@ -682,6 +783,9 @@ impl Sessions {
         let Some(bin) = self.folder.as_deref().map(Bin::of) else {
             return;
         };
+        if let Err(why) = self.check_owners(ask.files.iter().map(|(path, _)| path.as_path())) {
+            return self.acts.refuse(why);
+        }
         let (mut trashed, mut gone, mut fault) = (Vec::new(), 0, None);
         for (path, print) in &ask.files {
             let result = match print {
@@ -720,6 +824,7 @@ impl Sessions {
             } else {
                 let undo = format!("Undo delete {}", ask.label);
                 self.acts.done(id, words, undo, move |sessions| {
+                    sessions.check_owners(trashed.iter().map(|file| file.path()))?;
                     let back = trashed.iter().try_for_each(|trashed| {
                         let back = file_batch::take_back(trashed);
                         back.map_err(|refusal| refusal.words(trashed.path()))
@@ -771,13 +876,75 @@ impl Sessions {
             draft.follow_disk();
             return true;
         }
-        self.template_draft = path.and_then(|path| Draft::without_id(&path).ok());
+        self.template_draft = path
+            .filter(|path| self.owns_note(path))
+            .and_then(|path| Draft::without_id(&path).ok())
+            .map(|draft| self.owned_draft(draft));
         self.template = Some(name.to_owned());
         true
     }
 
+    pub(super) fn read_templates(&mut self) {
+        let failed = self.template_error().is_some();
+        self.templates = self.folder.as_deref().map(|folder| {
+            list_templates(folder, self.campaign.as_ref()).map_err(|why| {
+                let open = self.template.as_ref().zip(self.template_draft.as_ref());
+                let editor = open.map(|(name, draft)| {
+                    let text = draft
+                        .file_text()
+                        .map_or_else(|| draft.text(), str::to_owned);
+                    Box::new(Template {
+                        name: name.clone(),
+                        path: Some(draft.path.clone()),
+                        body: Ok(crate::sessions::TemplateText::new(text)),
+                    })
+                });
+                TemplateFault { why, editor }
+            })
+        });
+        // On a narrow page the list hides the form. Choosing a row would cancel it.
+        if failed && self.template_error().is_none() && self.gv_new_template_open() {
+            self.templates_list_only = false;
+        }
+    }
+
+    pub fn templates(&self) -> &[Template] {
+        self.templates
+            .as_ref()
+            .and_then(|files| files.as_deref().ok())
+            .unwrap_or_default()
+    }
+
+    pub fn template_error(&self) -> Option<&str> {
+        self.templates
+            .as_ref()?
+            .as_ref()
+            .err()
+            .map(|fault| fault.why.as_str())
+    }
+
+    pub fn template_action_blocked(&self) -> Option<&'static str> {
+        self.template_error()
+            .map(|_| "Restore access to Templates, then choose Try again.")
+    }
+
+    pub fn editor_template(&self, name: &str) -> Option<&Template> {
+        match self.templates.as_ref()? {
+            Ok(_) => self.listed_template(name),
+            Err(fault) => {
+                let path = &self.template_draft.as_ref()?.path;
+                fault
+                    .editor
+                    .as_deref()
+                    .filter(|file| file.name == name && file.path.as_ref() == Some(path))
+            }
+        }
+    }
+
     pub fn listed_template(&self, name: &str) -> Option<&Template> {
-        self.templates.iter().find(|template| template.name == name)
+        self.templates()
+            .iter()
+            .find(|template| template.name == name)
     }
 
     /// The name of the open template. Its draft stays open while it holds words that no file has, or
@@ -788,7 +955,7 @@ impl Sessions {
         let name = self.template.as_ref();
         if !keeps
             && name.is_none_or(|name| self.listed_template(name).is_none())
-            && let Some(first) = self.templates.first().map(|t| t.name.clone())
+            && let Some(first) = self.templates().first().map(|t| t.name.clone())
         {
             self.select_template(&first);
         }
@@ -838,6 +1005,9 @@ impl Sessions {
         let Some(form) = &self.new_template else {
             return;
         };
+        if self.template_action_blocked().is_some() {
+            return;
+        }
         match form.file() {
             Ok((name, text)) if self.write_template(&name, &text) => self.new_template = None,
             Ok(_) => {}
@@ -859,7 +1029,7 @@ impl Sessions {
         let Some(folder) = &self.folder else {
             return false;
         };
-        match crate::sessions::create_template(folder, name, text) {
+        match crate::sessions::create_template_in(folder, name, text, self.campaign.as_ref()) {
             Ok(template) => {
                 self.refresh_templates();
                 self.select_template(&template.name);
@@ -875,9 +1045,7 @@ impl Sessions {
 
     fn refresh_templates(&mut self) {
         self.folder_files = None;
-        if let Some(folder) = &self.folder {
-            self.templates = list_templates(folder);
-        }
+        self.read_templates();
         if let Some(campaign) = &self.campaign {
             self.index_change
                 .add(crate::lookup::Changed::templates(campaign.id));
@@ -925,6 +1093,9 @@ impl Sessions {
             ));
         }
         let is_open = open.is_some();
+        if let Err(why) = self.check_owners([path.as_path()]) {
+            return self.acts.refuse(why);
+        }
         let act = match FileAct::delete_seen(&path, &seen) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
@@ -940,6 +1111,7 @@ impl Sessions {
         // A new template with this name does not end the Undo: it holds the only copy of the words.
         self.acts
             .checked(template_key(&name), words, undo, move |sessions| {
+                sessions.check_owners(act.files().iter().map(|file| file.path.as_path()))?;
                 crate::sessions::restore_template(&act)?;
                 sessions.refresh_templates();
                 sessions.select_template(&name);
@@ -1037,8 +1209,8 @@ impl Sessions {
         let changed = self.folder_unsaved();
         let waits = locked.map(Cow::from).or_else(|| self.folder_wait(book));
         let waits = waits.or_else(|| {
-            let asks = self.folder_question().is_some();
-            asks.then(|| "Choose below to move the files or not.".into())
+            self.folder_keeps()
+                .map(|_| "Choose how to save below.".into())
         });
         let waits = waits.filter(|_| changed);
         design::Save {
@@ -1061,9 +1233,20 @@ impl Sessions {
     }
 
     pub fn folder_question(&mut self) -> Option<String> {
-        let kept = self.folder_keeps()?;
+        let StorageCount { files, links } = self.folder_keeps()?;
+        let mut kept = Vec::new();
+        if files > 0 {
+            kept.push(design::count(files, "file", "files"));
+        }
+        let warning = if links > 0 {
+            kept.push(design::count(links, "symbolic link", "symbolic links"));
+            " The session list skips linked files and folders. Move links by hand."
+        } else {
+            ""
+        };
+        let kept = kept.join(" and ");
         Some(format!(
-            "The current folder keeps {kept}. If you save without moving, Splat no longer shows these files."
+            "The current folder keeps {kept}. If you save without moving, Splat only shows files from the new folder.{warning}"
         ))
     }
 
@@ -1081,20 +1264,22 @@ impl Sessions {
         }
     }
 
-    fn folder_files(&mut self) -> &Result<usize, String> {
+    fn folder_files(&mut self) -> &Result<StorageCount, String> {
         let folder = self.folder.as_deref();
         self.folder_files.get_or_insert_with(|| {
-            let files = folder.map(crate::sessions::storage_files).transpose()?;
-            Ok(files.map_or(0, |files| files.count()))
+            let files = folder
+                .map(|folder| crate::sessions::storage_files(folder, self.campaign.as_ref()))
+                .transpose()?;
+            Ok(files.unwrap_or_default().count())
         })
     }
 
-    fn folder_keeps(&mut self) -> Option<String> {
+    fn folder_keeps(&mut self) -> Option<StorageCount> {
         if self.folder.is_none() || !self.folder_unsaved() {
             return None;
         }
         let count = *self.folder_files().as_ref().ok()?;
-        (count > 0).then(|| design::count(count, "file", "files"))
+        (count.files > 0 || count.links > 0).then_some(count)
     }
 
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
@@ -1144,6 +1329,7 @@ impl Sessions {
         if act == FolderAct::Move
             && let Some(moved) = now
         {
+            let moved = design::count(moved.files, "file", "files");
             let words = format!("Moved {moved} to {}.", self.folder_text);
             self.acts.say("folder", words);
         }

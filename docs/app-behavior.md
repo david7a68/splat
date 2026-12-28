@@ -102,7 +102,8 @@ This reference describes how Splat behaves across pages. The
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or
   the campaign's choices changed since. An entry's row copies its link on Ctrl+C, and its menu
-  (Shift+F10 or a right-click) has **Copy link** and each act of the entry. After **Delete entry**
+  (Shift+F10 or a right-click) has **Copy link**. For a package note in an Obsidian vault,
+  open the entry first to get **Edit in Obsidian** in that menu. After **Delete entry**
   the next entry of the list opens. **Rename…** (F2) gives an entry of the campaign and its file a
   new name and changes the links to it, as in World.
 - A World note or an encounter of the open campaign has **Open in World** or **Open in

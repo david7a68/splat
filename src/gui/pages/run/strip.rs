@@ -109,7 +109,7 @@ pub(crate) fn render_strip(
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.next_turn();
                 }
-                let gave_way = root.app.notes_gave_way;
+                let gave_way = root.app.notes_waiting();
                 root.app.sessions.after_a_step_back_to_note(gave_way);
             }))
     });

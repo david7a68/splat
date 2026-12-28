@@ -1,6 +1,7 @@
 use super::focus::Ring;
+use super::layer::Side;
 use super::message::{Choices, MessageAction};
-use super::{OnClick, WithTooltip as _, target, target_as};
+use super::{OnClick, target, target_as};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, MIN_TARGET, RADIUS_CONTROL, S, Type,
@@ -157,6 +158,12 @@ impl Button {
     properties! { icon_after(&'static str), icon(&'static str), }
     properties! { in press: name(words), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
     properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, warns, }
+
+    /// Keep the values under a heading visible when the keyboard reaches this button.
+    pub fn hint_above(mut self) -> Self {
+        self.press.hint_position = HintPosition::Focus(Side::Above);
+        self
+    }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -331,14 +338,37 @@ impl From<Button> for super::MenuItem {
 type Control = gpui::Stateful<gpui::Div>;
 
 pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
-    control
-        .aria_description(hint.clone())
-        .with_tooltip(hint.clone())
-        .when(focused, |button| {
+    HintPosition::Focus(Side::Below).show(control, hint, focused)
+}
+
+/// For a custom button whose accessible name and description already give the words.
+pub(crate) fn visual_hint(control: Control, hint: SharedString, focused: bool) -> Control {
+    HintPosition::Focus(Side::Below).visual(control, hint, focused)
+}
+
+pub(super) enum HintPosition {
+    /// The keyboard prefers this side. A pointer hint follows the control.
+    Focus(Side),
+    /// Keep the warning below a field visible for both inputs.
+    Above,
+}
+
+impl HintPosition {
+    fn show(self, control: Control, hint: SharedString, focused: bool) -> Control {
+        self.visual(control.aria_description(hint.clone()), hint, focused)
+    }
+
+    fn visual(self, control: Control, hint: SharedString, focused: bool) -> Control {
+        let (control, side) = match self {
+            Self::Focus(side) => (super::tooltip::on_control(control, hint.clone()), side),
+            Self::Above => (super::tooltip::above(control, hint.clone()), Side::Above),
+        };
+        control.when(focused, |button| {
             button
                 .relative()
-                .child(super::tooltip::anchored("button-hint", hint))
+                .child(super::tooltip::anchored_at("button-hint", hint, "", side))
         })
+    }
 }
 
 /// What every control has: a stop for the keyboard with its ring, a hint or the reason why it is
@@ -352,6 +382,7 @@ pub(super) struct Press {
     /// The page moves the keyboard here, so the ring also shows after a mouse press.
     pub ring_always: bool,
     pub hint: Option<SharedString>,
+    pub hint_position: HintPosition,
     pub blocked: Option<SharedString>,
     pub on_click: Option<OnClick>,
     /// [`Button::of_line`].
@@ -368,6 +399,7 @@ impl Press {
             ring: Ring::Border,
             ring_always: false,
             hint: None,
+            hint_position: HintPosition::Focus(Side::Below),
             blocked: None,
             on_click: None,
             line: None,
@@ -408,7 +440,7 @@ impl Press {
             .role(self.role)
             .aria_label(self.name.clone())
             .when_some(self.blocked.or(self.hint), |element, words| {
-                with_hint(element, words, focused)
+                self.hint_position.show(element, words, focused)
             })
             .when(blocked && !focused, |element| {
                 element.opacity(DISABLED_OPACITY)
@@ -629,7 +661,7 @@ pub fn flush_toolbar(first: Button) -> gpui::Div {
 }
 
 pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
-    inline_form_actions(cancel.at_text_edge(), commit)
+    inline_form_actions(cancel.at_text_edge(), commit.at_text_edge())
 }
 
 pub fn inline_form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {

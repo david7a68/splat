@@ -2,14 +2,16 @@
 //! generated NPC, a note to repair, or the questions and suggestions of the campaign.
 use crate::{
     design::{self, Acts, icons},
-    lookup::{Changed, ContentIndex, GeneratedCard, Lookup, WorldGroups},
-    matching::shelf::Answer,
+    lookup::{
+        BrokenPaths, Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldList, WorldRows,
+    },
+    matching::shelf::{Answer, RoaringBitmap},
     npc_generator::{OpenCard, Reroll},
     persistence::Campaign,
     world::{
-        self, MadeNote, Nav, Passage, Reader, SuggestedPlace, WorldType,
+        self, MadeNote, Nav, Passage, Reader, SuggestedPlace, TextFocus, WorldType,
         checks::{self, Checks, Found, put_task, reopening},
-        file_fault::{FileFault, read_note},
+        file_fault::{FileFault, read_campaign_note},
         files::{Files, SavedCard, Went, act_parts},
         lines::Task,
         repair::Repair,
@@ -17,11 +19,12 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use splat::content::creature_filter::{Facet, Filter};
+use splat::content::creature_filter::Filter;
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -30,25 +33,18 @@ pub const TASKS_TITLE: &str = "Tasks and questions";
 pub const PROBLEMS_TITLE: &str = "Things to check";
 pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an event, a link to no note, no summary, no links, or a name or sentence on two notes. Choose a note to check it.";
 
-/// The heading of a list group: its order, then its words.
-pub type GroupKey = (u8, String);
+pub use crate::lookup::GroupKey;
 
 const PLACES: &str = "Places";
+const UNPLACED: &str = "No place";
 /// What a search finds outside the stories or the reminders that the list groups.
 const OTHERS: &str = "Other notes";
-
-/// The key of a group of the folders. A note of no type has the same one among the types.
-fn folder_of(index: &ContentIndex, at: usize) -> GroupKey {
-    let path = &index.items[at].entry.path;
-    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    (3, folder.to_owned())
-}
 
 /// The heading of a group that is neither a type nor a stage.
 fn heading(words: &str) -> GroupKey {
     let order = match words {
         PLACES => 1,
-        "No place" => 2,
+        UNPLACED => 2,
         OTHERS => u8::MAX,
         _ => 4,
     };
@@ -135,7 +131,7 @@ impl Place {
     /// `None`: the note is gone, or Splat can read the file of the repair now.
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
         if let Some(path) = &self.repair {
-            let broken = index.broken_world.iter().any(|(broken, _)| broken == path);
+            let broken = index.broken_paths.position(path).is_some();
             return broken.then(|| path.clone());
         }
         let note = match self.note {
@@ -211,8 +207,9 @@ struct GroupsKept {
     filter: Filter,
     generation: u64,
     can_name_note: bool,
-    groups: Arc<WorldGroups>,
+    groups: Arc<WorldList>,
     answer: Option<Rc<Answer>>,
+    best: Option<RoaringBitmap>,
 }
 
 /// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
@@ -270,7 +267,7 @@ impl NewForm {
 }
 
 /// A question to tick, answer or open again, by its name as the DM saw it.
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
@@ -296,35 +293,71 @@ struct TaskGroup {
 }
 
 impl Tick {
+    // Every task parsed from a note has a positive count. A recovered answer
+    // without a question keeps its words in the same draft format until Move.
+    const UNASSIGNED: (usize, usize) = (0, 0);
+
     pub fn reopening(&self) -> bool {
         reopening(&self.task.words)
     }
 
     fn asks_the_same(&self, other: &Self) -> bool {
-        (self.campaign, self.note, &self.task) == (other.campaign, other.note, &other.task)
+        // Two unfinished answers must both survive recovery.
+        self.task.which != Self::UNASSIGNED
+            && (self.campaign, self.note, &self.task) == (other.campaign, other.note, &other.task)
     }
 
     fn group(&self) -> TaskGroup {
+        // Opening a box changes the count for both ticked and open questions.
+        // Give both the same history, including a question that started without a box.
+        let line = &self.task.words;
+        let words = if self.reopening() {
+            splat_content_ui::session_notes::ticked(line, true)
+        } else {
+            checks::answered(line, "").unwrap_or_else(|| line.clone())
+        };
         TaskGroup {
             note: self.note,
             under: self.task.under.clone(),
-            words: self.task.words.clone(),
+            words,
         }
     }
 
-    fn undo_first(&self) -> String {
-        let change = if self.answer.is_empty() {
-            format!("change to “{}”", self.question)
+    fn place(&self, saved: Option<&Task>) -> String {
+        let (mut at, mut count) = self.task.which;
+        if let Some(saved) = saved {
+            // Count the lines that match before the edit and those that
+            // match afterwards, including an identical answer. Count the
+            // changed line only once.
+            at += saved.which.0;
+            count += saved.which.1 - 1;
+        }
+        if count > 1 {
+            format!(" ({} of {count})", at + 1)
         } else {
-            format!("answer “{}”", design::short_name(&self.answer, ""))
-        };
-        format!(
-            "Undo the later {change} first. These questions have the same words. Nothing was written."
-        )
+            String::new()
+        }
     }
 
-    fn object(&self) -> String {
-        format!("{}/{}/{:?}", self.campaign, self.note, self.task)
+    fn undo_first(&self, saved: &Task) -> String {
+        let change = if self.answer.is_empty() {
+            let action = if self.reopening() {
+                "reopening"
+            } else {
+                "tick"
+            };
+            format!("latest {action} of “{}”", self.question)
+        } else {
+            format!("later answer “{}”", design::short_name(&self.answer, ""))
+        };
+        let place = self.place(Some(saved));
+        format!("Undo the {change}{place} first. Nothing was written.")
+    }
+
+    /// Two lines can each be the only open question at different times.
+    /// Keep one key for an action through Undo and Redo.
+    fn object(&self, id: Uuid) -> String {
+        format!("{}/{}/{id}", self.campaign, self.note)
     }
 
     fn put(&self, text: &str, title: &str, edit: TaskEdit<'_>) -> Option<(String, Task)> {
@@ -336,14 +369,14 @@ impl Tick {
             TaskEdit::Undo(saved) => (saved, &self.task),
             TaskEdit::Redo(saved) => (&self.task, saved),
         };
-        // An answer belongs to one question. An identical line added since the
-        // save can change which question the restored draft would belong to.
-        put_task(text, title, from, &to.words)
-            .filter(|(_, now)| self.answer.is_empty() || now == to)
+        // A box can move to its twin without changing the number of ticks.
+        // Its place must match on both sides of the edit.
+        put_task(text, title, from, &to.words).filter(|(_, now)| now == to)
     }
 }
 
 struct TaskUndo {
+    object: String,
     tick: Tick,
     saved: Task,
     /// A refused Undo to offer again as soon as its turn comes.
@@ -355,28 +388,102 @@ pub struct AnswerDraft {
     pub tick: Tick,
 }
 
-impl AnswerDraft {
+/// Only the action that took this question can give its position back.
+enum AnswerPlace {
+    At((usize, usize)),
+    Taken(String),
+    Ambiguous,
+}
+
+/// The Undo owns the original words. The page follows a discarded answer only
+/// while that Undo is live.
+struct DiscardedAnswer {
+    tick: Tick,
+    place: RefCell<AnswerPlace>,
+}
+
+impl Tick {
     /// Only Splat's own checked write can move a sibling draft. One task
     /// leaves the group named by `from` and joins the one named by `to`.
-    fn after_edit(&self, from: &Task, to: &Task) -> Result<(usize, usize), String> {
-        let task = &self.tick.task;
-        let (at, count) = task.which;
+    /// None means that this very question was answered or ticked.
+    fn after_edit(
+        &self,
+        which: (usize, usize),
+        from: &Task,
+        to: &Task,
+    ) -> Result<Option<(usize, usize)>, String> {
+        if which == Self::UNASSIGNED {
+            return Ok(Some(which));
+        }
+        let task = &self.task;
+        let (at, count) = which;
         let same = |other: &Task| task.under == other.under && task.words == other.words;
-        if same(from) && count == from.which.1 && at != from.which.0 {
-            return Ok((at - usize::from(at > from.which.0), count - 1));
+        if same(from) && count == from.which.1 {
+            if at == from.which.0 {
+                return Ok(None);
+            }
+            return Ok(Some((at - usize::from(at > from.which.0), count - 1)));
         }
         if same(to) && count + 1 == to.which.1 {
-            return Ok((at + usize::from(at >= to.which.0), count + 1));
+            return Ok(Some((at + usize::from(at >= to.which.0), count + 1)));
         }
         // A draft orphaned by an outside change must not take another
         // draft's place when the old count happens to come back.
         if same(from) && count + 1 == from.which.1 || same(to) && count == to.which.1 {
             return Err(format!(
                 "An unfinished answer in {} could go to the wrong question. Move or discard it in {TASKS_TITLE} first. Nothing was written.",
-                self.tick.note_name
+                self.note_name
             ));
         }
-        Ok(task.which)
+        Ok(Some(which))
+    }
+}
+
+impl DiscardedAnswer {
+    fn restore(&self, page: &mut WorldPage) -> Result<(), String> {
+        let changed = || {
+            format!(
+                "Splat cannot tell where this answer belongs in {}. Check whether the question changed.",
+                self.tick.note_name
+            )
+        };
+        let mut tick = self.tick.clone();
+        tick.task.which = match *self.place.borrow() {
+            AnswerPlace::At(which) => which,
+            AnswerPlace::Taken(_) | AnswerPlace::Ambiguous => Tick::UNASSIGNED,
+        };
+        if page.matching(&tick).is_some() {
+            // A later draft owns this question. A different old count keeps
+            // the earlier words under Unfinished answer, away from every sibling.
+            if self.tick.task.which.1 == tick.task.which.1 || page.matching(&self.tick).is_some() {
+                return Err("This question has another answer. Discard that one first.".into());
+            }
+            // Sync may have added a question at the old place before refresh.
+            // Check the current count without writing anything.
+            let index = page.reader.index.as_ref().ok_or_else(changed)?;
+            let at = index.position(tick.note).ok_or_else(changed)?;
+            let entry = &index.items[at].entry;
+            let campaign = page.reader.campaign.as_ref().ok_or_else(changed)?;
+            let text = read_campaign_note(campaign, &entry.path)?;
+            put_task(&text, &entry.name, &tick.task, &tick.task.words).ok_or_else(changed)?;
+            tick.task.which = self.tick.task.which;
+        }
+        page.keep_answer(tick);
+        Ok(())
+    }
+
+    fn follow(&self, object: &str, from: &Task, to: &Task) {
+        use AnswerPlace::*;
+        let mut place = self.place.borrow_mut();
+        *place = match &*place {
+            At(which) => match self.tick.after_edit(*which, from, to) {
+                Ok(Some(now)) => At(now),
+                Ok(None) => Taken(object.to_owned()),
+                Err(_) => Ambiguous,
+            },
+            Taken(owner) if owner == object => At(to.which),
+            Taken(_) | Ambiguous => return,
+        };
     }
 }
 
@@ -455,11 +562,14 @@ pub struct WorldPage {
     open: Open,
     /// The answers that the DM writes, each under its question.
     answers: Vec<AnswerDraft>,
+    discarded: Vec<Weak<DiscardedAnswer>>,
     /// The changes to equal tasks must be undone newest first.
     ticks: HashMap<TaskGroup, VecDeque<TaskUndo>>,
     checks: Option<(u64, Arc<Checks>)>,
+    broken_for: Arc<BrokenPaths>,
     /// Each note that cannot be read: its path, the cause and the whole words.
-    broken: Vec<(String, String, String)>,
+    broken: Arc<[(String, String, String)]>,
+    draft_rows: std::cell::OnceCell<design::memo::Revised<Vec<String>>>,
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
     first_visit: FirstVisit,
@@ -511,9 +621,26 @@ impl WorldPage {
         claim.changes(drafts, form.is_some(), || form);
 
         let (claim, saved) = drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWER);
-        for tick in saved.into_iter().flatten() {
-            if self.matching(&tick).is_none() {
-                self.keep_answer(tick);
+        if let Some(mut saved) = saved {
+            // A folder move offers the same file to the live page again.
+            // Match each unassigned answer once. Two can have identical words.
+            let mut open = HashMap::<_, usize>::new();
+            for draft in &self.answers {
+                if draft.tick.task.which == Tick::UNASSIGNED {
+                    *open.entry(&draft.tick).or_default() += 1;
+                }
+            }
+            saved.retain(|tick| match open.get_mut(tick) {
+                Some(left) if *left > 0 => {
+                    *left -= 1;
+                    false
+                }
+                _ => true,
+            });
+            for tick in saved {
+                if self.matching(&tick).is_none() {
+                    self.keep_answer(tick);
+                }
             }
         }
         let answers = self.answers.iter().map(|draft| &draft.tick);
@@ -529,6 +656,7 @@ impl WorldPage {
                 .any(|open| open.path == path && open.dirty())
             {
                 self.repairs.retain(|open| open.path != path);
+                self.draft_changed(&path);
                 self.repairs.push(Repair::from_draft(path, words));
             }
         }
@@ -567,9 +695,11 @@ impl WorldPage {
         self.widened = None;
         self.form = None;
         self.repairs.clear();
+        self.draft_rows.take();
         self.card = None;
         self.open = Open::Note;
         self.answers.clear();
+        self.discarded.clear();
         self.ticks.clear();
         self.reveal = self.at.note;
         self.reader.clear();
@@ -656,8 +786,15 @@ impl WorldPage {
             .collect();
         // Test each Undo on the text it will see after the later ones.
         // A note that cannot be read now ends nothing.
+        let mut folders =
+            splat_content_ui::session_notes::CampaignFolders::new(Some(campaign.files()));
+        let mut read = |path: &str| -> Result<_, String> {
+            let file = crate::library::note_path(&campaign.path, path)?;
+            folders.check_note(&file)?;
+            Ok(std::fs::read_to_string(file).map_err(|error| FileFault::read(path, &error)))
+        };
         self.ticks.retain(|group, changes| {
-            changes.retain(|change| live.contains(&change.tick.object()));
+            changes.retain(|change| live.contains(&change.object));
             if changes.is_empty() {
                 return false;
             }
@@ -665,13 +802,13 @@ impl WorldPage {
                 return true;
             };
             let entry = &index.items[at].entry;
-            let Ok(mut text) = read_note(&campaign.path, &entry.path) else {
+            let Ok(Ok(mut text)) = read(&entry.path) else {
                 return true;
             };
             changes.retain(|change| {
                 let undo = TaskEdit::Undo(&change.saved);
                 let Some((before, _)) = change.tick.put(&text, &entry.name, undo) else {
-                    self.acts.changed(change.tick.object());
+                    self.acts.changed(&change.object);
                     return false;
                 };
                 text = before;
@@ -679,14 +816,17 @@ impl WorldPage {
             });
             !changes.is_empty()
         });
+        // The same message on a new read can have a different cause.
+        if Arc::ptr_eq(&self.broken_for, &index.broken_paths) {
+            return;
+        }
+        self.draft_rows.take();
+        self.broken_for = index.broken_paths.clone();
         self.broken = index
             .broken_world
             .iter()
             .map(|(path, problem)| {
-                let read = crate::library::note_path(&campaign.path, path).map(|file| {
-                    std::fs::read_to_string(file).map_err(|error| FileFault::read(path, &error))
-                });
-                let (cause, whole) = match read {
+                let (cause, whole) = match read(path) {
                     Ok(Err(fault)) => (Some(fault.cause().to_owned()), fault.headline()),
                     Ok(Ok(text)) => {
                         let cause = crate::content_workspace::repair_problem(path, &text).0;
@@ -766,10 +906,10 @@ impl WorldPage {
 
     /// Closes what the pane shows, and keeps each draft.
     pub fn leave_pane(&mut self) {
+        self.reader.focus_text = None;
         self.answers.retain(|draft| !draft.tick.answer.is_empty());
-        self.repairs.retain(Repair::dirty);
+        self.close_repair();
         self.form.take_if(|form| !form.touched());
-        self.open = Open::Note;
         self.acts.take_refusal();
         self.files.acts.take_refusal();
     }
@@ -889,14 +1029,6 @@ impl WorldPage {
         }
     }
 
-    /// The notes that a file act moved: the id and the file before, and those now.
-    pub fn moved_notes(&self) -> impl Iterator<Item = [&(Uuid, String); 2]> {
-        self.files.went.iter().filter_map(|went| match went {
-            Went::Moved { from, to } => Some([from, to]),
-            Went::Gone(..) => None,
-        })
-    }
-
     /// Follows the notes that a file act took away or moved.
     pub fn follow_files(&mut self, lookup: &mut Lookup) {
         for went in std::mem::take(&mut self.files.went) {
@@ -904,6 +1036,7 @@ impl WorldPage {
                 Went::Gone(id, card) => {
                     let shown = self.row_selected(id);
                     if self.at.note == Some(id) {
+                        self.reader.focus_text = None;
                         self.at.note = None;
                         self.reveal = None;
                     }
@@ -1041,7 +1174,7 @@ impl WorldPage {
         }
     }
 
-    pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
+    pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex, read: IndexRead<'_>) {
         let form = self.form.as_mut().filter(|_| self.open == Open::Form);
         let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
             return;
@@ -1058,17 +1191,29 @@ impl WorldPage {
         match world::create_placed(campaign, Some(index), place, &form.name, &kind, "") {
             Ok(made) => {
                 self.form = None;
-                self.made(campaign, made, None);
+                self.made(campaign, made, None, read);
             }
             Err(error) => self.refused_create(campaign, error),
         }
     }
 
-    fn made(&mut self, campaign: &Campaign, made: MadeNote, card: Option<SavedCard>) {
+    pub fn open_from_library(&mut self, campaign: &Campaign, made: MadeNote, read: IndexRead<'_>) {
+        self.follow_campaign(campaign.id);
+        self.made(campaign, made, None, read);
+    }
+
+    fn made(
+        &mut self,
+        campaign: &Campaign,
+        made: MadeNote,
+        card: Option<SavedCard>,
+        read: IndexRead<'_>,
+    ) {
         self.reload.add(Changed::note(campaign.id, &made.relative));
+        let focus = TextFocus::after_create(campaign, &made, read);
         let id = self.files.record(campaign, made, card);
         self.press_note(id);
-        self.reader.focus_text = Some(id);
+        self.reader.focus_text = Some(focus);
     }
 
     pub fn card(&self) -> Option<&OpenCard<GeneratedCard>> {
@@ -1141,7 +1286,13 @@ impl WorldPage {
         }
     }
 
-    pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
+    pub fn card_act(
+        &mut self,
+        act: CardAct,
+        campaign: &Campaign,
+        index: &ContentIndex,
+        read: IndexRead<'_>,
+    ) {
         let Some(open) = self.card.as_mut().filter(|_| self.open == Open::Card) else {
             return;
         };
@@ -1161,7 +1312,7 @@ impl WorldPage {
                 match world::create_placed(campaign, Some(index), place, name, &kind, &details) {
                     Ok(made) => {
                         self.card = None;
-                        self.made(campaign, made, Some(SavedCard::World(card)));
+                        self.made(campaign, made, Some(SavedCard::World(card)), read);
                     }
                     Err(error) => self.refused_create(campaign, error),
                 }
@@ -1212,6 +1363,7 @@ impl WorldPage {
         self.open_view(View::Reader);
         self.repairs.extend(read);
         self.open = Open::Repair(path.to_owned());
+        self.draft_changed(path);
         // The file can hold the words of the draft now. It is no draft then, and stays open.
         if let Some(repair) = self.open_repair_mut() {
             repair.follow_disk(campaign);
@@ -1220,9 +1372,10 @@ impl WorldPage {
     }
 
     pub fn open_repair(&self) -> Option<&Repair> {
-        self.repairs
-            .iter()
-            .find(|repair| self.repair_open(&repair.path))
+        let Open::Repair(path) = &self.open else {
+            return None;
+        };
+        self.repairs.iter().find(|repair| repair.path == *path)
     }
 
     pub fn repair_open(&self, path: &str) -> bool {
@@ -1238,7 +1391,9 @@ impl WorldPage {
 
     /// Closes the editor. Unsaved words stay as a draft.
     pub fn close_repair(&mut self) {
-        self.open = Open::Note;
+        if let Open::Repair(path) = std::mem::take(&mut self.open) {
+            self.draft_changed(&path);
+        }
         self.repairs.retain(Repair::dirty);
     }
 
@@ -1292,6 +1447,7 @@ impl WorldPage {
                 let open = page.repairs.iter_mut().find(|repair| repair.path == path);
                 let repair = open.ok_or("Open the note first.")?;
                 repair.set_text(&draft);
+                page.draft_changed(&path);
                 Ok(())
             },
         );
@@ -1306,24 +1462,58 @@ impl WorldPage {
         dirty.map(|repair| repair.path.as_str())
     }
 
-    /// The unreadable notes that match the search: path, cause and the whole words.
-    pub fn broken_rows(&self) -> impl Iterator<Item = &(String, String, String)> {
-        let search = self.at.search.to_lowercase();
-        let found = move |path: &str| {
-            let path = path.to_lowercase();
-            search.split_whitespace().all(|word| path.contains(word))
-        };
-        self.broken.iter().filter(move |(path, ..)| found(path))
+    pub fn broken_rows(&self) -> BrokenRows {
+        BrokenRows {
+            paths: self.broken_for.clone(),
+            files: self.broken.clone(),
+            shown: self.broken_for.matching(&self.at.search),
+        }
     }
 
-    /// The repairs whose note can be read now, or is gone.
-    pub fn draft_repairs(&self) -> Vec<String> {
-        let broken = |path: &str| self.broken.iter().any(|(broken, ..)| broken == path);
-        let waits = |path: &&str| !self.repair_open(path) && !broken(path);
-        self.dirty_repairs()
-            .filter(waits)
-            .map(str::to_owned)
-            .collect()
+    /// An unreadable file already has a row. Opening or closing it leaves the list in place.
+    fn draft_changed(&mut self, path: &str) {
+        if self.broken_for.position(path).is_none() {
+            self.draft_rows.take();
+        }
+    }
+
+    /// Only a hidden draft of a readable or missing file needs its own row.
+    /// Edits in the open repair cannot change this list.
+    pub fn draft_repairs(&self) -> &design::memo::Revised<Vec<String>> {
+        self.draft_rows.get_or_init(|| {
+            let paths = self
+                .dirty_repairs()
+                .filter(|path| !self.repair_open(path) && self.broken_for.position(path).is_none())
+                .map(str::to_owned)
+                .collect();
+            design::memo::Revised::new(paths)
+        })
+    }
+}
+
+/// An unreadable file keeps its place and explanation from the same scan.
+#[derive(Clone, Default)]
+pub struct BrokenRows {
+    paths: Arc<BrokenPaths>,
+    files: Arc<[(String, String, String)]>,
+    shown: crate::matching::Shown,
+}
+
+impl BrokenRows {
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    pub fn get(&self, row: usize) -> Option<&(String, String, String)> {
+        self.files.get(self.shown.at(row)?)
+    }
+
+    pub fn row_of(&self, path: &str) -> Option<usize> {
+        self.shown.row_of(self.paths.position(path)?)
     }
 }
 
@@ -1377,18 +1567,28 @@ impl WorldPage {
         })
     }
 
+    fn move_targets<'a>(
+        &'a self,
+        index: &'a ContentIndex,
+        draft: &Tick,
+    ) -> Option<impl Iterator<Item = Tick> + 'a> {
+        let questions = |at| index.world_checks.questions.on(at);
+        let on = index.position(draft.note).map_or(&[][..], questions);
+        let mut found = on.iter().filter_map(|found| self.tick(index, found));
+        if found.any(|tick| tick.asks_the_same(draft)) {
+            return None;
+        }
+        Some(
+            on.iter()
+                .filter_map(move |found| self.question(index, found)),
+        )
+    }
+
     /// The answers whose question is not open in its note now, each with the questions there
     /// that it can go to.
     pub fn lost_answers<'a>(&'a self, index: &ContentIndex) -> Vec<(&'a AnswerDraft, Vec<Tick>)> {
         let lost = |draft: &'a AnswerDraft| {
-            let questions = |at| index.world_checks.questions.on(at);
-            let on = index.position(draft.tick.note).map_or(&[][..], questions);
-            let mut found = on.iter().filter_map(|found| self.tick(index, found));
-            if found.any(|tick| tick.asks_the_same(&draft.tick)) {
-                return None;
-            }
-            let free = on.iter().filter_map(|found| self.question(index, found));
-            Some((draft, free.collect()))
+            Some((draft, self.move_targets(index, &draft.tick)?.collect()))
         };
         self.answers.iter().filter_map(lost).collect()
     }
@@ -1416,7 +1616,6 @@ impl WorldPage {
         if tick.reopening() || self.matching(&tick).is_some() {
             return None;
         }
-        self.acts.changed(tick.object());
         Some(self.keep_answer(tick))
     }
 
@@ -1424,6 +1623,26 @@ impl WorldPage {
         if let Some(draft) = self.answers.iter_mut().find(|draft| draft.id == id) {
             words.clone_into(&mut draft.tick.answer);
         }
+    }
+
+    /// A tick can be repeated on the same line, even with no twin.
+    /// Keep each live action distinct in the result and on its Undo button.
+    fn action_name(&self, verb: &str, name: &str) -> String {
+        let prefix = format!("Undo {verb} ");
+        let labels = self
+            .acts
+            .newest_first()
+            .filter_map(|act| act.undo.as_deref());
+        let used: HashSet<_> = labels
+            .filter_map(|label| label.strip_prefix(&prefix))
+            .collect();
+        let mut next = name.to_owned();
+        let mut n = 1;
+        while used.contains(next.as_str()) {
+            n += 1;
+            next = format!("{name} ({} time)", design::ordinal(n));
+        }
+        next
     }
 
     /// Takes an answer away. Written words leave an Undo.
@@ -1435,14 +1654,30 @@ impl WorldPage {
         if tick.answer.is_empty() {
             return;
         }
-        let name = tick.question.clone();
-        self.acts.discarded(tick.object(), name, move |page| {
-            if page.matching(&tick).is_some() {
-                return Err("This question has another answer. Discard that one first.".into());
-            }
-            page.keep_answer(tick.clone());
-            Ok(())
+        let another = self
+            .discarded
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|old| old.tick.question == tick.question);
+        let mut name = tick.question.clone();
+        if tick.task.which.1 > 1 || another {
+            let answer = design::short_name(&tick.answer, "");
+            name.push_str(&format!("{} · {answer}", tick.place(None)));
+        }
+        let name = self.action_name("discard of", &name);
+        let object = tick.object(id);
+        let place = match tick.task.which {
+            Tick::UNASSIGNED => AnswerPlace::Ambiguous,
+            which => AnswerPlace::At(which),
+        };
+        let discarded = Rc::new(DiscardedAnswer {
+            place: RefCell::new(place),
+            tick,
         });
+        self.discarded.retain(|old| old.strong_count() > 0);
+        self.discarded.push(Rc::downgrade(&discarded));
+        self.acts
+            .discarded(object, name, move |page| discarded.restore(page));
     }
 
     pub fn save_answer(&mut self, id: Uuid) -> bool {
@@ -1458,7 +1693,8 @@ impl WorldPage {
 
     /// Ticks, answers or opens a question again in its note.
     pub fn decide(&mut self, tick: Tick) -> bool {
-        let saved = match self.write_task(&tick, TaskEdit::Decide) {
+        let object = tick.object(Uuid::new_v4());
+        let saved = match self.write_task(&object, &tick, TaskEdit::Decide) {
             Ok(saved) => saved,
             Err(why) => {
                 self.acts.refuse(why);
@@ -1474,28 +1710,26 @@ impl WorldPage {
         if !tick.answer.is_empty() {
             let answer = design::short_name(&tick.answer, "");
             what.push_str(&format!(" with “{answer}”"));
-            let (at, count) = tick.task.which;
-            if count > 1 {
-                what.push_str(&format!(" ({} of {count})", at + 1));
-            }
         }
-        let what = format!("{what} in {}", tick.note_name);
+        let what = format!("{what}{} in {}", tick.place(Some(&saved)), tick.note_name);
+        let what = self.action_name(verb, &what);
         let words = format!("{done} {what}.");
         let label = format!("Undo {verb} {what}");
         if tick.answer.is_empty() {
-            self.acts.done(tick.object(), words, label, move |page| {
-                page.write_task(&tick, TaskEdit::Undo(&saved)).map(drop)
+            self.acts.done(object.clone(), words, label, move |page| {
+                page.write_task(&object, &tick, TaskEdit::Undo(&saved))
+                    .map(drop)
             });
         } else {
             let mut restored = None;
-            self.acts.swap(tick.object(), words, label, move |page| {
+            self.acts.swap(object.clone(), words, label, move |page| {
                 restored = match (restored, page.matching(&tick)) {
                     (None, None) => {
-                        page.write_task(&tick, TaskEdit::Undo(&saved))?;
+                        page.write_task(&object, &tick, TaskEdit::Undo(&saved))?;
                         Some(page.keep_answer(tick.clone()))
                     }
                     (Some(id), Some(draft)) if draft.id == id && draft.tick == tick => {
-                        page.write_task(&tick, TaskEdit::Redo(&saved))?;
+                        page.write_task(&object, &tick, TaskEdit::Redo(&saved))?;
                         page.answers.retain(|draft| draft.id != id);
                         None
                     }
@@ -1513,7 +1747,12 @@ impl WorldPage {
     }
 
     /// Gives a task of the question’s note other words. The answer is its name after that.
-    fn write_task(&mut self, tick: &Tick, edit: TaskEdit<'_>) -> Result<Task, String> {
+    fn write_task(
+        &mut self,
+        object: &str,
+        tick: &Tick,
+        edit: TaskEdit<'_>,
+    ) -> Result<Task, String> {
         let (Some(campaign), Some(index)) = (&self.reader.campaign, &self.reader.index) else {
             return Err("The campaign’s notes are still loading.".into());
         };
@@ -1530,22 +1769,34 @@ impl WorldPage {
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
+        if tick.task.which == Tick::UNASSIGNED {
+            let free = self
+                .move_targets(index, tick)
+                .and_then(|mut targets| targets.next());
+            return Err(match free {
+                Some(_) => format!(
+                    "Move this answer to a question in {TASKS_TITLE} first. Nothing was written."
+                ),
+                None => format!(
+                    "Add or reopen a question in {} first. Nothing was written.",
+                    tick.note_name
+                ),
+            });
+        }
         let group = tick.group();
         let from = match edit {
             TaskEdit::Undo(saved) => {
                 if let Some(changes) = self.ticks.get_mut(&group)
-                    && let Some(at) = changes
-                        .iter()
-                        .position(|change| change.tick.asks_the_same(tick))
+                    && let Some(at) = changes.iter().position(|change| change.object == object)
                     && at > 0
                 {
-                    let object = tick.object();
                     changes[at].waiting = self
                         .acts
                         .newest_first()
                         .find(|act| act.object == object)
                         .map(|act| act.id);
-                    return Err(changes[at - 1].tick.undo_first());
+                    let latest = &changes[0];
+                    return Err(latest.tick.undo_first(&latest.saved));
                 }
                 saved
             }
@@ -1561,8 +1812,11 @@ impl WorldPage {
                     format!("This question changed in {name}. Nothing was written.")
                 })?;
                 for (at, draft) in self.answers.iter().enumerate() {
-                    if draft.tick.note == tick.note {
-                        moved.push((at, draft.after_edit(from, &name)?));
+                    let answer = &draft.tick;
+                    if answer.note == tick.note
+                        && let Some(which) = answer.after_edit(answer.task.which, from, &name)?
+                    {
+                        moved.push((at, which));
                     }
                 }
                 now = Some(name);
@@ -1573,14 +1827,20 @@ impl WorldPage {
         for (at, which) in moved {
             self.answers[at].tick.task.which = which;
         }
+        for discarded in self.discarded.iter().filter_map(Weak::upgrade) {
+            if discarded.tick.note == tick.note {
+                discarded.follow(object, from, &now);
+            }
+        }
         let changes = self.ticks.entry(group).or_default();
-        changes.retain(|change| !change.tick.asks_the_same(tick));
         if matches!(edit, TaskEdit::Undo(_)) {
+            changes.retain(|change| change.object != object);
             if let Some(id) = changes.front_mut().and_then(|change| change.waiting.take()) {
                 self.acts.try_again(id);
             }
         } else {
             changes.push_front(TaskUndo {
+                object: object.to_owned(),
                 tick: tick.clone(),
                 saved: now.clone(),
                 waiting: None,
@@ -1620,9 +1880,8 @@ impl WorldPage {
 impl WorldPage {
     pub fn header_counts(index: &ContentIndex) -> (Option<String>, Option<String>, Option<String>) {
         let broken = index.broken_world.len();
-        let faults = index.note_faults();
-        let count = faults.notes() + broken;
-        let fixing = faults.listed().len();
+        let count = index.world_pages().len() + broken;
+        let fixing = index.note_faults().count();
         (
             (count > 0).then(|| design::count(count, "note", "notes")),
             (fixing > 0).then(|| design::count(fixing, "note needs fixing", "notes need fixing")),
@@ -1658,7 +1917,7 @@ impl WorldPage {
     }
 
     /// The groups of the list. They stay until the search or a note’s place in them changes.
-    pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldGroups> {
+    pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldList> {
         self.choose_first_layout(index);
         let search = self.at.search.trim().to_lowercase();
         let (layout, filter) = (self.at.layout, &self.at.filter);
@@ -1675,25 +1934,38 @@ impl WorldPage {
                 kept.generation = generation;
                 return kept.groups.clone();
             }
+            if plain
+                && layout == Layout::Places
+                && let Some(at) = index.added_since(kept.generation)
+            {
+                Arc::make_mut(&mut kept.groups)
+                    .entry(heading(UNPLACED))
+                    .or_insert_with(|| WorldRows::unplaced(index, Vec::new()))
+                    .insert_unplaced(index, at);
+                kept.generation = generation;
+                return kept.groups.clone();
+            }
         }
-        let (groups, answer) = groups_of(layout, index, &search, filter);
+        let (groups, answer, shown) = groups_of(layout, index, &search, filter);
         let groups = Arc::new(groups);
-        let named = |&(at, _): &(usize, usize)| index.items[at].name_match(&search).is_some();
         let can_name_note = world::files::valid_note_name(&search)
             && filter.is_empty()
             && !index.has_file_named(&search)
-            && !self
-                .broken
-                .iter()
-                .any(|(path, ..)| crate::lookup::file_keys(path)[0] == search)
+            && index.unread_with_file(&search).is_none()
             && !crate::lookup::filters::Query::parse(&search).filtered()
-            && !groups.values().flatten().any(named);
+            && !index.world_named(&shown, &search);
+        let best = if search.is_empty() {
+            None
+        } else {
+            index.world_best(answer.as_ref(), shown)
+        };
         self.groups = Some(GroupsKept {
             layout,
             filter: filter.clone(),
             generation,
             can_name_note,
             groups: groups.clone(),
+            best,
             answer: answer.map(Rc::new),
             search,
         });
@@ -1718,7 +1990,7 @@ impl WorldPage {
         }
         self.first_visit = FirstVisit::Over;
         let sorted = |at| index.items[at].entry.kind == "world" || on_tree(index, at);
-        let folders = notes().map(|at| folder_of(index, at).1);
+        let folders = notes().map(|at| index.world_folder(at).1);
         let folders: BTreeSet<_> = folders.filter(|folder| !folder.is_empty()).collect();
         if self.at.layout == Layout::Places && !notes().any(sorted) && folders.len() > 1 {
             // The view stays: an earlier start can have left the questions open.
@@ -1730,6 +2002,11 @@ impl WorldPage {
     /// What the search of these groups found. None without words.
     pub fn answer(&self) -> Option<Rc<Answer>> {
         self.groups.as_ref()?.answer.clone()
+    }
+
+    /// The notes tied for first. No suggestion when two names are exact.
+    pub fn best(&self) -> Option<&RoaringBitmap> {
+        self.groups.as_ref()?.best.as_ref()
     }
 
     /// The search words, when they can name a new note.
@@ -1752,8 +2029,11 @@ impl WorldPage {
             let groups = self.groups(index);
             // A story that is set aside or resolved waits for the DM to choose it.
             let live = |(key, _): &(&GroupKey, _)| key.0 <= world::stories::LIVE;
-            let mut live = groups.iter().filter(live).flat_map(|(_, notes)| notes);
-            if let Some(&(at, _)) = live.next() {
+            let first = groups
+                .iter()
+                .filter(live)
+                .find_map(|(_, notes)| notes.get(0));
+            if let Some((at, _)) = first {
                 self.press_note(index.items[at].entry.id);
             }
         }
@@ -1817,9 +2097,9 @@ impl WorldPage {
         let key = match self.at.layout {
             Layout::Storylines => world::stories::group(&index.items[position]),
             Layout::Within(_) => heading(PLACES),
-            Layout::Folders => folder_of(index, position),
+            Layout::Folders => index.world_folder(position),
             _ if tree && on_tree(index, position) => heading(PLACES),
-            _ if tree => heading("No place"),
+            _ if tree => heading(UNPLACED),
             _ => index.world_group_key(position),
         };
         self.set_folded(&key, true);
@@ -1885,7 +2165,7 @@ impl WorldPage {
     }
 
     /// Whether the group shows its heading.
-    pub fn has_heading(&self, groups: &WorldGroups, key: &GroupKey) -> bool {
+    pub fn has_heading(&self, groups: &WorldList, key: &GroupKey) -> bool {
         match self.at.layout {
             Layout::Within(_) => false,
             Layout::Places => groups.len() > 1 || key.1 != PLACES,
@@ -1950,11 +2230,8 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
-    // Only what is unusual stands out: an NPC is alive.
-    let npc = world::world_type(entry) == WorldType::NPC;
-    let status = Some(world::status_words(entry)).filter(|status| !npc || status != "Alive");
-    let status = status.unwrap_or_default();
-    let away = npc && !status.is_empty();
+    let status = world::status_beside_name(entry);
+    let away = !status.is_empty() && world::world_type(entry) == WorldType::NPC;
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {
@@ -1962,7 +2239,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
             detail: words.clone(),
             kept: words,
             away,
-            status: String::new(),
+            status,
         };
     }
     if index.shared_folder(position).is_some() {
@@ -2011,83 +2288,45 @@ fn groups_of(
     index: &ContentIndex,
     search: &str,
     filter: &Filter,
-) -> (WorldGroups, Option<Answer>) {
+) -> (WorldList, Option<Answer>, RoaringBitmap) {
     let plain = search.is_empty() && filter.is_empty();
-    let mut stories = Filter::default();
-    stories.toggle(Facet::WorldType, "Storyline");
-    let own = match layout {
-        Layout::Storylines if search.is_empty() => &stories,
-        _ => filter,
-    };
-    let (notes, answer) = index.world_found(search, own);
-    let found = || {
-        let groups = index.world_groups(notes.iter().copied());
-        groups.into_values().flatten().map(|(at, _)| at)
-    };
-    let mut groups = WorldGroups::new();
-    match layout {
-        Layout::Storylines | Layout::Reminders => {
-            let own_group = |at: usize| {
-                let item = &index.items[at];
-                if layout == Layout::Storylines {
-                    let kept = |facets| filter.matches(facets);
-                    let kept = index.world_facets_of(at).is_some_and(kept);
-                    return (kept && world::stories::is_story(item))
-                        .then(|| world::stories::group(item));
-                }
-                let named = item.is_private() && world::is_world(item);
-                (named && index.stories.at(at).next().is_some()).then(|| index.world_group_key(at))
-            };
-            let mut add = |at: usize| {
-                // The list says how to group the notes. A search finds each note.
-                let other = || (!search.is_empty()).then(|| heading(OTHERS));
-                if let Some(group) = own_group(at).or_else(other) {
-                    groups.entry(group).or_default().push((at, 0));
-                }
-            };
-            if plain && layout == Layout::Reminders {
-                index.stories.places().for_each(add);
-            } else {
-                found().for_each(&mut add);
-            }
-        }
+    let (mut shown, answer) = index.world_found(search, filter);
+    let others = || (!search.is_empty()).then(|| heading(OTHERS));
+    let groups = match layout {
+        Layout::Storylines => index.journal_search(&shown, others()),
+        Layout::Reminders if plain => index.reminders(),
+        Layout::Reminders => index.reminder_search(&shown, others()),
         Layout::Within(scope) => {
-            let mut inside = index.contents(scope.place, scope.nested);
-            if !plain {
-                let found: HashSet<_> = notes.iter().collect();
-                inside.retain(|at| found.contains(at));
+            let inside = index.contents(scope.place, scope.nested);
+            shown = if plain { inside } else { inside & shown };
+            let mut groups = WorldList::new();
+            if !shown.is_empty() {
+                groups.insert(heading(PLACES), index.in_name_order(shown.clone()));
             }
-            let mut rows: Vec<_> = inside.into_iter().map(|at| (at, 0)).collect();
-            if !rows.is_empty() {
-                rows.sort_unstable_by(|&(a, _), &(b, _)| index.compare_items(a, b));
-                groups.insert(heading(PLACES), rows);
-            }
+            groups
         }
         Layout::Places if plain => {
-            let (mut tree, mut unplaced): (Vec<_>, Vec<_>) =
-                found().partition(|&at| on_tree(index, at));
+            let all = index.world_groups(shown.iter().map(|at| at as usize));
+            let (mut tree, unplaced): (Vec<_>, Vec<_>) = all
+                .into_values()
+                .flatten()
+                .map(|(at, _)| at)
+                .partition(|&at| on_tree(index, at));
+            let mut groups = WorldList::new();
             if !unplaced.is_empty() {
-                index.sort_positions(&mut unplaced);
-                let rows = unplaced.into_iter().map(|at| (at, 0)).collect();
-                groups.insert(heading("No place"), rows);
+                groups.insert(heading(UNPLACED), WorldRows::unplaced(index, unplaced));
             }
             if !tree.is_empty() {
                 index.sort_positions(&mut tree);
-                groups.insert(heading(PLACES), index.location_tree(&tree));
+                groups.insert(heading(PLACES), WorldRows::from(index.location_tree(&tree)));
             }
+            groups
         }
-        Layout::Folders => {
-            for at in found() {
-                let group = groups.entry(folder_of(index, at)).or_default();
-                group.push((at, 0));
-            }
-            for rows in groups.values_mut() {
-                rows.sort_by(|&(a, _), &(b, _)| index.compare_items(a, b));
-            }
+        Layout::Folders | Layout::Places | Layout::Types => {
+            index.world_list(&shown, layout == Layout::Folders)
         }
-        Layout::Places | Layout::Types => groups = index.world_groups(notes.iter().copied()),
-    }
-    (groups, answer)
+    };
+    (groups, answer, shown)
 }
 
 #[cfg(test)]
@@ -2097,7 +2336,8 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-
+    use crate::lookup::WorldGroups;
+    use splat::content::creature_filter::Facet;
     const OPEN: &str = "## The docks\n- [ ] Who sent Ira?\n- [ ] Who sent Ira?\n";
 
     fn note(body: &str) -> String {
@@ -2136,6 +2376,148 @@ mod tests {
         let mut reopened = WorldPage::default();
         reopened.recover(&mut drafts, campaign);
         reopened
+    }
+
+    fn discard(
+        page: &mut WorldPage,
+        index: &ContentIndex,
+        at: usize,
+        words: &str,
+    ) -> design::ResultOrder {
+        let id = draft(page, index, at, words);
+        page.discard_answer(id);
+        page.acts.next(false).unwrap().id
+    }
+
+    #[track_caller]
+    fn step(page: &mut WorldPage, id: design::ResultOrder) {
+        assert_eq!(design::acts::undo(page, |p| &mut p.acts, id), None);
+    }
+
+    #[test]
+    fn identical_ticks_cannot_reopen_the_other_line() {
+        for first in [0, 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = docks(&dir);
+            let path = dir.path().join("Docks.md");
+            let read = || std::fs::read_to_string(&path).unwrap();
+            let mut page = WorldPage::default();
+            let decide = |page: &mut WorldPage, resolved, at| {
+                let index = refresh_questions(page, &campaign);
+                let checks = &index.world_checks;
+                let list = if resolved {
+                    &checks.resolved
+                } else {
+                    &checks.questions
+                };
+                let tick = page.question(&index, list.iter().nth(at).unwrap()).unwrap();
+                assert!(page.decide(tick), "{:?}", page.acts.refusal());
+                page.acts.next(false).unwrap().id
+            };
+            let either = [
+                note("## The docks\n- [x] Who sent Ira?\n- [ ] Who sent Ira?\n"),
+                note("## The docks\n- [ ] Who sent Ira?\n- [x] Who sent Ira?\n"),
+            ];
+            let (one, other) = (&either[first], &either[1 - first]);
+            let earlier = decide(&mut page, false, first);
+            assert_eq!(&read(), one);
+            let later = decide(&mut page, false, 0);
+            let both = note(&OPEN.replace("[ ]", "[x]"));
+            assert_eq!(read(), both);
+            let reopened = decide(&mut page, true, first);
+            assert_eq!(&read(), other);
+            refresh_questions(&mut page, &campaign);
+            let step = |page: &mut WorldPage, id| design::acts::undo(page, |p| &mut p.acts, id);
+            let why = step(&mut page, earlier).expect("an older tick must not reopen its twin");
+            assert!(
+                why.contains(&format!(
+                    "reopening of “Who sent Ira?” ({} of 2) first",
+                    first + 1
+                )),
+                "{why}"
+            );
+            assert_eq!(&read(), other);
+
+            // The reopened question is now the sole open one, as the other was
+            // when it was ticked. The two Undos still have different owners.
+            let again = decide(&mut page, false, 0);
+            assert_eq!(read(), both);
+            refresh_questions(&mut page, &campaign);
+            let labels = page.acts.newest_first().filter_map(|a| a.undo.as_deref());
+            let ticks: Vec<_> = labels
+                .filter(|name| name.starts_with("Undo tick"))
+                .collect();
+            assert_eq!(ticks.len(), 3);
+            assert_ne!(ticks[0], ticks[2], "the same tick needs two names");
+            assert_eq!(step(&mut page, again), None);
+            assert_eq!(&read(), other);
+
+            // A note edit outside the two tasks does not change the order of their Undos.
+            let add = |s: &str| format!("{s}\nThe tide turned.\n");
+            std::fs::write(&path, add(other)).unwrap();
+            for (id, expected) in [(reopened, &both), (later, one), (earlier, &note(OPEN))] {
+                assert_eq!(step(&mut page, id), None);
+                assert_eq!(read(), add(expected));
+                refresh_questions(&mut page, &campaign);
+            }
+
+            // An outside edit swapped the tick and its twin before refresh.
+            let tick = decide(&mut page, false, first);
+            std::fs::write(&path, add(other)).unwrap();
+            let why = step(&mut page, tick).expect("a tick moved to its twin");
+            assert!(why.contains("changed in Docks"), "{why}");
+            assert_eq!(read(), add(other));
+        }
+    }
+
+    #[test]
+    fn reopening_a_twin_does_not_replace_the_last_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let first = index.world_checks.questions.iter().next().unwrap();
+        assert!(page.decide(page.question(&index, first).unwrap()));
+        let index = refresh_questions(&mut page, &campaign);
+        let b = draft(&mut page, &index, 0, "The ferryman");
+        assert!(page.save_answer(b));
+        let saved = page.acts.next(false).unwrap().id;
+        let index = refresh_questions(&mut page, &campaign);
+        let first = index.world_checks.resolved.iter().next().unwrap();
+        assert!(page.decide(page.question(&index, first).unwrap()));
+        let reopened = page.acts.next(false).unwrap().id;
+
+        // Each answer starts on a sole open question, but on different lines.
+        let index = refresh_questions(&mut page, &campaign);
+        let a = draft(&mut page, &index, 0, "The captain");
+        assert!(page.save_answer(a));
+        let newer = page.acts.next(false).unwrap().id;
+        refresh_questions(&mut page, &campaign);
+        assert!(
+            page.acts.newest_first().any(|act| act.id == saved),
+            "the earlier answer lost its named Undo when the other question reopened"
+        );
+        let undo = |page: &mut WorldPage, id| design::acts::undo(page, |p| &mut p.acts, id);
+        let why = undo(&mut page, saved).expect("the first question changed more recently");
+        assert!(why.contains("The captain"), "{why}");
+        assert_eq!(undo(&mut page, newer), None);
+        let index = refresh_questions(&mut page, &campaign);
+        let first = index.world_checks.questions.iter().next().unwrap();
+        let a = page.answer_for(&index, first).unwrap().id;
+        page.discard_answer(a);
+        assert_eq!(undo(&mut page, reopened), None);
+        assert_eq!(undo(&mut page, saved), None);
+        let index = refresh_questions(&mut page, &campaign);
+        let second = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(
+            page.answer_for(&index, second).unwrap().tick.answer,
+            "The ferryman"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            note("## The docks\n- [x] Who sent Ira?\n- [ ] Who sent Ira?\n")
+        );
     }
 
     #[test]
@@ -2199,6 +2581,25 @@ mod tests {
             assert_eq!(read(), note(expected));
         }
         assert!(!page.has_answers());
+
+        // The answer alone does not identify the later action when both are the same.
+        assert_eq!(step(&mut page, second), None);
+        let index = refresh_questions(&mut page, &campaign);
+        let last = index.world_checks.questions.iter().next().unwrap();
+        let draft = page.answer_for(&index, last).unwrap().id;
+        page.edit_answer(draft, "The captain");
+        assert!(page.save_answer(draft));
+        let same = note(&both.replace("The ferryman", "The captain"));
+        assert_eq!(read(), same);
+        refresh_questions(&mut page, &campaign);
+        let why = step(&mut page, first).expect("the later answer still comes first");
+        assert!(why.contains("answer “The captain” (2 of 2) first"), "{why}");
+        let labels = page.acts.newest_first().filter_map(|a| a.undo.as_deref());
+        let labels: Vec<_> = labels.collect();
+        assert_eq!(labels.len(), 2);
+        assert!(labels[0].contains("“The captain” (2 of 2)"), "{labels:?}");
+        assert!(labels[1].contains("“The captain” (1 of 2)"), "{labels:?}");
+        assert_eq!(read(), same);
     }
 
     #[test]
@@ -2248,6 +2649,353 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn undo_of_a_discard_follows_the_other_question_through_save_and_undo() {
+        // The first tick leaves the second question on its own. Its own
+        // tick and both Undos must bring it back to the second line.
+        undo_ticks_before_discard(1, &[0, 0]);
+        for save_first in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = docks(&dir);
+            let path = dir.path().join("Docks.md");
+            let mut page = WorldPage::default();
+            let index = refresh_questions(&mut page, &campaign);
+            let a = draft(&mut page, &index, 0, "The captain");
+            let b = draft(&mut page, &index, 1, "  The ferryman  ");
+            let step = |page: &mut WorldPage, id| design::acts::undo(page, |p| &mut p.acts, id);
+            let saved = save_first.then(|| {
+                assert!(page.save_answer(a));
+                refresh_questions(&mut page, &campaign);
+                page.acts.next(false).unwrap().id
+            });
+            page.discard_answer(b);
+            let discarded = page.acts.next(false).unwrap().id;
+            if let Some(saved) = saved {
+                assert_eq!(step(&mut page, saved), None);
+            } else {
+                assert!(page.save_answer(a));
+            }
+            let text = std::fs::read_to_string(&path).unwrap() + "\nThe tide turned.\n";
+            std::fs::write(&path, &text).unwrap();
+            refresh_questions(&mut page, &campaign);
+            assert_eq!(step(&mut page, discarded), None);
+            let mut page = restart(page, &campaign);
+            let index = refresh_questions(&mut page, &campaign);
+            assert!(
+                page.lost_answers(&index).is_empty(),
+                "Undo left the draft without its question"
+            );
+            let mut open = index.world_checks.questions.iter();
+            if save_first {
+                let first = page.answer_for(&index, open.next().unwrap()).unwrap();
+                assert_eq!(first.tick.answer, "The captain");
+            }
+            let row = open.next().unwrap();
+            let draft = page.answer_for(&index, row).expect("the second question");
+            assert_eq!(draft.tick.answer, "  The ferryman  ");
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                text,
+                "recovery submits nothing"
+            );
+            assert!(page.save_answer(draft.id));
+            let mut expected =
+                note("## The docks\n- [ ] Who sent Ira?\n- [x] Who sent Ira? The ferryman\n");
+            if !save_first {
+                expected = expected.replace("[ ] Who sent Ira?", "[x] Who sent Ira? The captain");
+            }
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                expected + "\nThe tide turned.\n"
+            );
+        }
+    }
+
+    const EARLIER: &str = "  The ferryman  ";
+    const ONE: &str = "## The docks\n- [ ] Who sent Ira?\n";
+
+    fn undo_ticks_before_discard(owner: usize, order: &[usize]) {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let original = note(&format!(
+            "## The docks\n{}",
+            "- [ ] Who sent Ira?\n".repeat(order.len())
+        ));
+        let mut text = original.clone();
+        std::fs::write(&path, &text).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = discard(&mut page, &index, owner, EARLIER);
+        let mut steps = Vec::new();
+        for &at in order {
+            let index = refresh_questions(&mut page, &campaign);
+            let row = index.world_checks.questions.iter().nth(at).unwrap();
+            assert!(page.decide(page.question(&index, row).unwrap()));
+            steps.push((page.acts.next(false).unwrap().id, text.clone()));
+            let pos = text.match_indices("[ ]").nth(at).unwrap().0;
+            text.replace_range(pos..pos + 3, "[x]");
+            assert_eq!(read(), text);
+        }
+        for (id, before) in steps.into_iter().rev().chain([(old, original.clone())]) {
+            refresh_questions(&mut page, &campaign);
+            assert_eq!(page.acts.next(false).unwrap().id, id);
+            step(&mut page, id);
+            assert_eq!(read(), before);
+        }
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().nth(owner).unwrap();
+        assert_eq!(page.answers.len(), 1);
+        assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+        assert_eq!(read(), original);
+    }
+
+    #[test]
+    fn undo_of_its_own_tick_restores_the_discarded_answer() {
+        undo_ticks_before_discard(0, &[0]);
+        // While the middle question is ticked, both siblings change.
+        undo_ticks_before_discard(1, &[1, 1, 0]);
+    }
+
+    #[test]
+    fn undo_of_a_new_answer_gives_the_question_back_to_the_earlier_discard() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, note(ONE)).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = discard(&mut page, &index, 0, EARLIER);
+        let newer = draft(&mut page, &index, 0, "  The captain  ");
+        assert!(page.save_answer(newer));
+        let saved = page.acts.next(false).unwrap().id;
+        assert_eq!(
+            read(),
+            note("## The docks\n- [x] Who sent Ira? The captain\n")
+        );
+        refresh_questions(&mut page, &campaign);
+        step(&mut page, saved);
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        let why = design::acts::undo(&mut page, |p| &mut p.acts, old).unwrap();
+        assert!(why.contains("another answer"), "{why}");
+        let returned = page.answer_for(&index, row).unwrap();
+        assert_eq!(returned.tick.answer, "  The captain  ");
+        page.discard_answer(returned.id);
+        step(&mut page, old);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+        assert_eq!(read(), note(ONE));
+    }
+
+    #[test]
+    fn a_discard_can_be_recovered_while_the_question_is_ticked_or_answered() {
+        for answer in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = docks(&dir);
+            let path = dir.path().join("Docks.md");
+            let read = || std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, ONE).unwrap();
+            let mut page = WorldPage::default();
+            let index = refresh_questions(&mut page, &campaign);
+            let old = discard(&mut page, &index, 0, EARLIER);
+            let row = index.world_checks.questions.iter().next().unwrap();
+            let saved = if answer {
+                let id = draft(&mut page, &index, 0, "The captain");
+                assert!(page.save_answer(id));
+                let saved = page.acts.next(false).unwrap().id;
+                step(&mut page, saved);
+                assert_eq!(read(), ONE);
+                assert_eq!(page.acts.next(true).unwrap().id, saved);
+                step(&mut page, saved);
+                "## The docks\n- [x] Who sent Ira? The captain\n"
+            } else {
+                assert!(page.decide(page.question(&index, row).unwrap()));
+                "## The docks\n- [x] Who sent Ira?\n"
+            };
+            let changed = page.acts.next(false).unwrap().id;
+            // Even before refresh, the editor for the old line must not claim it.
+            step(&mut page, old);
+            assert!(page.answer_for(&index, row).is_none());
+            let index = refresh_questions(&mut page, &campaign);
+            let lost = page.lost_answers(&index);
+            assert_eq!(lost.len(), 1);
+            assert_eq!(lost[0].0.tick.answer, EARLIER);
+            assert!(lost[0].1.is_empty());
+            assert!(!page.save_answer(lost[0].0.id));
+            let why = page.acts.refusal().unwrap();
+            assert!(why.contains("Add or reopen a question in Docks"), "{why}");
+            assert!(!why.contains("Move"), "{why}");
+            assert_eq!(read(), saved);
+            step(&mut page, changed);
+            let mut page = restart(page, &campaign);
+            let index = refresh_questions(&mut page, &campaign);
+            let lost = page.lost_answers(&index);
+            assert_eq!(lost.len(), 1);
+            assert_eq!(lost[0].0.tick.answer, EARLIER);
+            let row = index.world_checks.questions.iter().next().unwrap();
+            if answer {
+                assert!(lost[0].1.is_empty());
+                assert_eq!(
+                    page.answer_for(&index, row).unwrap().tick.answer,
+                    "The captain"
+                );
+            } else {
+                let (id, to) = (lost[0].0.id, lost[0].1[0].clone());
+                assert!(!page.save_answer(id));
+                assert!(page.acts.refusal().unwrap().contains("Move this answer"));
+                page.move_answer(id, &to);
+                assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+            }
+            assert_eq!(read(), ONE);
+        }
+    }
+
+    #[test]
+    fn ambiguous_discards_survive_together_beside_an_occupied_question() {
+        use world::texts::Place::World;
+
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        std::fs::write(&path, note(ONE)).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = discard(&mut page, &index, 0, EARLIER);
+        let next = discard(&mut page, &index, 0, "The pilot");
+        // Sync inserted a twin. A tick brings the old count back by chance.
+        std::fs::write(&path, note(OPEN)).unwrap();
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert!(page.decide(page.question(&index, row).unwrap()));
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        let to = page.question(&index, row).unwrap();
+        draft(&mut page, &index, 0, "The captain");
+        // The same note also has unsaved text and a different version on disk.
+        let texts = page.reader.texts();
+        let item = &index.items[row.page];
+        texts.view(&campaign, item, World).unwrap();
+        texts.edited(campaign.id, to.note, World, "My notes.");
+        let outside = note(&OPEN.replacen("[ ]", "[x]", 1)) + "\nFrom sync.\n";
+        std::fs::write(&path, &outside).unwrap();
+        texts.save_pending();
+        assert!(texts.comparison(campaign.id, to.note).is_some());
+        step(&mut page, old);
+        step(&mut page, next);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let lost = page.lost_answers(&index);
+        let words = lost.iter().map(|(draft, _)| draft.tick.answer.as_str());
+        assert_eq!(words.collect::<Vec<_>>(), [EARLIER, "The pilot"]);
+        page.move_answer(lost[0].0.id, &to);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(
+            page.answer_for(&index, row).unwrap().tick.answer,
+            "The captain"
+        );
+        assert_eq!(page.lost_answers(&index).len(), 2);
+        let texts = page.reader.texts();
+        assert!(texts.comparison(campaign.id, to.note).is_some());
+        assert_eq!(
+            texts.words(campaign.id, to.note).as_deref(),
+            Some("My notes.")
+        );
+        // Two independent answers can have the same words and no question.
+        let other = page.lost_answers(&index)[1].0.id;
+        page.edit_answer(other, EARLIER);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let lost = page.lost_answers(&index);
+        assert_eq!(lost.len(), 2);
+        assert_eq!(lost[0].0.tick.answer, EARLIER);
+        assert_eq!(lost[1].0.tick.answer, EARLIER);
+        assert_ne!(lost[0].0.id, lost[1].0.id);
+        let ids = |page: &WorldPage| page.answers.iter().map(|a| a.id).collect::<Vec<_>>();
+        let before = ids(&page);
+        // A folder move offers the file again to the same live page.
+        let mut drafts = Drafts::new(Some(campaign.id));
+        page.recover(&mut drafts, &campaign);
+        drafts.restart();
+        page.recover(&mut drafts, &campaign);
+        assert_eq!(ids(&page), before, "each live answer must be kept once");
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        assert_eq!(page.lost_answers(&index).len(), 2);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(
+            page.answer_for(&index, row).unwrap().tick.answer,
+            "The captain"
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
+    }
+
+    #[test]
+    fn a_discarded_answer_cannot_replace_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = draft(&mut page, &index, 1, "The captain");
+        page.discard_answer(old);
+        let discarded = page.acts.next(false).unwrap().id;
+        let newer = draft(&mut page, &index, 1, "The ferryman");
+        let undo = |page: &mut WorldPage| design::acts::undo(page, |p| &mut p.acts, discarded);
+        let why = undo(&mut page).expect("the newer draft must keep its question");
+        assert!(why.contains("another answer"), "{why}");
+        let second = index.world_checks.questions.iter().nth(1).unwrap();
+        let kept = page.answer_for(&index, second).unwrap();
+        assert_eq!(
+            (kept.id, kept.tick.answer.as_str()),
+            (newer, "The ferryman")
+        );
+
+        page.discard_answer(newer);
+        let later = page.acts.next(false).unwrap().id;
+        let labels: Vec<_> = page
+            .acts
+            .newest_first()
+            .filter_map(|a| a.undo.as_deref())
+            .collect();
+        assert_eq!(labels.len(), 2);
+        assert!(
+            labels[0].contains("The ferryman") && labels[1].contains("The captain"),
+            "{labels:?}"
+        );
+        assert_eq!(undo(&mut page), None);
+        assert_eq!(
+            page.answer_for(&index, second).unwrap().tick.answer,
+            "The captain"
+        );
+        let path = dir.path().join("Docks.md");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), note(OPEN));
+
+        // After the first save, the second question still has the captain.
+        // Sync adds a third question at the ferryman's old place before refresh.
+        let first = draft(&mut page, &index, 0, "A sailor");
+        assert!(page.save_answer(first));
+        let before = std::fs::read_to_string(&path).unwrap();
+        let outside = before.clone() + "- [ ] Who sent Ira?\n";
+        std::fs::write(&path, &outside).unwrap();
+        let why = design::acts::undo(&mut page, |p| &mut p.acts, later)
+            .expect("a new question must not take the discarded answer");
+        assert!(why.contains("changed"), "{why}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+        // Once the conflict is resolved the same named Undo can be retried.
+        std::fs::write(&path, &before).unwrap();
+        let index = refresh_questions(&mut page, &campaign);
+        step(&mut page, later);
+        let lost = page.lost_answers(&index);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].0.tick.answer, "The ferryman");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
     #[test]
@@ -2309,6 +3057,77 @@ mod tests {
         assert_eq!(lost.len(), 1);
         assert_eq!(lost[0].0.tick.answer, "The ferryman");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), one);
+    }
+
+    #[test]
+    fn plain_world_tasks_keep_their_properties_and_refuse_changed_files() {
+        let body = "## The docks\n- [ ] Who sent Ira?\n";
+        let properties = format!("---\ntags: [harbour]\nowner: 'Ira' # keep\n---\n\n{body}");
+        let empty = format!("---\n\n---\n{body}");
+        for open in [body.to_owned(), empty, properties, note(body)] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+            let path = dir.path().join("Docks.md");
+            let read = || std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, &open).unwrap();
+            let mut page = WorldPage::default();
+            let index = refresh_questions(&mut page, &campaign);
+            let id = draft(&mut page, &index, 0, "The captain");
+            let owner = page.answers[0].tick.note;
+            for changed in [
+                open.replace("Ira", "Rook"),
+                format!("---\ntags: [harbour\n---\n{body}"),
+                format!("---\nsplat_name: Another note\n---\n{body}"),
+                note(body).replace("splat_name: Docks\n", ""),
+                note(body).replace(
+                    &Uuid::from_u128(5).to_string(),
+                    &Uuid::from_u128(6).to_string(),
+                ),
+            ] {
+                std::fs::write(&path, &changed).unwrap();
+                assert!(!page.save_answer(id), "{changed}");
+                assert_eq!(read(), changed);
+            }
+            std::fs::write(&path, open.replace('\n', "\r\n")).unwrap();
+            assert!(page.save_answer(id), "{:?}", page.acts.refusal());
+            let answered = open.replace("[ ] Who sent Ira?", "[x] Who sent Ira? The captain");
+            assert_eq!(read(), answered);
+            let saved = page.acts.next(false).unwrap().id;
+            let step =
+                |page: &mut WorldPage, id| design::acts::undo(page, |page| &mut page.acts, id);
+            refresh_questions(&mut page, &campaign);
+            assert_eq!(step(&mut page, saved), None);
+            assert_eq!(read(), open);
+            assert_eq!(page.answers[0].tick.answer, "The captain");
+            assert_eq!(step(&mut page, saved), None);
+            assert_eq!(read(), answered);
+            assert_eq!(step(&mut page, saved), None);
+            let restored = page.answers[0].id;
+            page.discard_answer(restored);
+            let index = refresh_questions(&mut page, &campaign);
+            let task = index.world_checks.questions.iter().next().unwrap();
+            assert!(page.decide(page.question(&index, task).unwrap()));
+            assert_eq!(read(), open.replace("[ ]", "[x]"));
+            let index = refresh_questions(&mut page, &campaign);
+            let task = index.world_checks.resolved.iter().next().unwrap();
+            assert!(page.decide(page.question(&index, task).unwrap()));
+            assert_eq!(read(), open);
+            // The body write must not turn into an unchecked properties edit.
+            let texts = page.reader.texts();
+            let edited = texts.write(&campaign, "Docks.md", owner, |_| {
+                Ok(format!("---\ntags: [other]\n---\n{body}"))
+            });
+            assert!(edited.is_err());
+            assert_eq!(read(), open);
+
+            let outside = format!("{open}A line from sync.\n");
+            let raced = texts.write(&campaign, "Docks.md", owner, |_| {
+                std::fs::write(&path, &outside).unwrap();
+                Ok(answered)
+            });
+            assert!(raced.is_err());
+            assert_eq!(read(), outside);
+        }
     }
 
     #[test]
@@ -2423,5 +3242,600 @@ mod tests {
         assert!(step(&mut page, act).is_some(), "Redo needs the same draft");
         assert_eq!(text(), open);
         assert_eq!(page.matching(&to).unwrap().tick.answer, "Instead");
+    }
+
+    #[test]
+    fn searching_one_place_reuses_its_links_for_both_lists_and_the_in_filter() {
+        use splat::content::work::{EntryWork, entry_work_done};
+        let links = || entry_work_done()[EntryWork::Scope as usize];
+        let work = [40, 400].map(|wards| {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+            let write = |i: usize, name: &str, parent: &str| {
+                let id = Uuid::from_u128(i as u128 + 1);
+                let mut file = format!(
+                    "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: location\n"
+                );
+                if !parent.is_empty() {
+                    file += &format!("splat_in: '[[{parent}]]'\n");
+                }
+                file += &format!("---\n\n# {name}\n");
+                std::fs::write(dir.path().join(format!("{name}.md")), file).unwrap();
+            };
+            let place = Uuid::from_u128(1);
+            write(0, "Coast", "");
+            for i in 0..wards {
+                let prefix = if i % 2 == 0 { "Fir" } else { "Ferry" };
+                let name = format!("{prefix} Ward {i}");
+                write(i * 5 + 1, &name, "Coast");
+                for j in 0..4 {
+                    write(i * 5 + 2 + j, &format!("{prefix} Gate {i} {j}"), &name);
+                }
+            }
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let mut page = WorldPage::default();
+            page.follow_campaign(campaign.id);
+            page.show_only(place);
+            let read = |page: &mut WorldPage, words: &str, count| {
+                let before = links();
+                words.clone_into(&mut page.at.search);
+                let groups = page.groups(&index);
+                assert_eq!(groups.len(), 1);
+                let rows = &groups[&heading(PLACES)];
+                assert_eq!(rows.len(), count);
+                if !words.is_empty() {
+                    let best = page.best().unwrap();
+                    let first = rows.all_rows().position(|(at, _)| best.contains(at as u32));
+                    assert!(first.is_some());
+                    assert_eq!(rows.first_in(best), first);
+                }
+                for row in [0, count / 2, count - 1] {
+                    let (at, depth) = rows.get(row).unwrap();
+                    assert_eq!(depth, 0);
+                    assert_eq!(rows.row_of(&index, at), Some(row));
+                    assert!(index.items[at].entry.name.to_lowercase().starts_with(words));
+                }
+                assert!(Arc::ptr_eq(&groups, &page.groups(&index)));
+                links() - before
+            };
+            let visits = [false, true].map(|nested| {
+                page.show_list(Layout::Within(Scope { place, nested }));
+                let n = if nested { wards * 5 } else { wards };
+                assert_eq!(read(&mut page, "", n), n, "one cold read of the links");
+                [read(&mut page, "f", n), read(&mut page, "fi", n / 2)]
+            });
+            let before = links();
+            for (query, expected) in [("in:Coast f", wards * 5), ("in:Coast fi", wards * 5 / 2)] {
+                let (found, _) = index.world_found(query, &Filter::default());
+                assert_eq!(found.len(), expected as u64);
+            }
+            let clause = links() - before;
+            page.show_list(Layout::Within(Scope { place, nested: false }));
+            let direct = read(&mut page, "fi", wards / 2);
+            // Do not keep the descendants of every place in a large tree.
+            for i in 0..16 {
+                let ward = Uuid::from_u128(2 + i * 5);
+                assert_eq!(index.contents(ward, true).len(), 4);
+            }
+            let before = links();
+            assert_eq!(index.contents(place, true).len() as usize, wards * 5);
+            assert_eq!(links() - before, wards * 5, "an older place can be read again");
+            (visits, clause, direct)
+        });
+        assert_eq!(
+            work,
+            [([[0; 2]; 2], 0, 0); 2],
+            "another letter, the in filter and a return to the direct list use the same links"
+        );
+    }
+
+    #[test]
+    fn the_search_scope_follows_place_links_and_keeps_older_results() {
+        use splat::content::work::{EntryWork, entry_work_done};
+        let links = || entry_work_done()[EntryWork::Scope as usize];
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+        let write = |n, name: &str, parent: &str, text: &str| {
+            let id = Uuid::from_u128(n);
+            let mut file = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: location\n"
+            );
+            if !parent.is_empty() {
+                file += &format!("splat_in: '[[{parent}]]'\n");
+            }
+            file += &format!("---\n\n# {name}\n{text}\n");
+            let path = format!("{name}.md");
+            std::fs::write(dir.path().join(&path), file).unwrap();
+            path
+        };
+        let quay = || write(3, "Old Quay", "Old Town", "A bell.");
+        write(1, "Old Town", "Old Quay", "");
+        write(2, "Old Park", "", "");
+        quay();
+        write(4, "Old Gate", "Old Quay", "");
+        write(5, "Old Fort", "Old Fort", "");
+        let base = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let read = |index: &ContentIndex, n, nested, words| {
+            let place = Uuid::from_u128(n);
+            let (groups, _, _) = groups_of(
+                Layout::Within(Scope { place, nested }),
+                index,
+                words,
+                &Filter::default(),
+            );
+            groups
+                .values()
+                .flat_map(WorldRows::all_rows)
+                .map(|(at, _)| index.items[at].entry.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let town = |index: &ContentIndex| read(index, 1, true, "old");
+        assert_eq!(read(&base, 1, false, ""), ["Old Quay"]);
+        assert_eq!(town(&base), ["Old Gate", "Old Quay"]);
+        assert_eq!(read(&base, 3, true, ""), ["Old Gate", "Old Town"]);
+        assert!(read(&base, 5, true, "").is_empty());
+        assert!(read(&base, 6, false, "old").is_empty());
+        let follow = |index: &ContentIndex, path: String| index.followed(&[path].into()).unwrap();
+        let changed = follow(&base, write(4, "Old Gate", "Old Quay", "A lantern."));
+        let before = links();
+        assert_eq!(read(&changed, 1, true, "lantern"), ["Old Gate"]);
+        let unchanged = links() - before;
+        let moved = follow(&changed, write(3, "Old Quay", "Old Park", "A bell."));
+        assert!(town(&moved).is_empty());
+        let before = links();
+        assert_eq!(
+            read(&moved, 2, true, "old"),
+            ["Old Gate", "Old Quay", "Old Town"]
+        );
+        assert_eq!(links() - before, 3);
+        let restored = follow(&moved, quay());
+        assert_eq!(town(&restored), ["Old Gate", "Old Quay"]);
+        assert_eq!(read(&restored, 1, true, "lantern"), ["Old Gate"]);
+        assert!(read(&restored, 2, true, "old").is_empty());
+        assert!(read(&base, 1, true, "lantern").is_empty());
+        assert!(town(&moved).is_empty());
+        let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(town(&restored), town(&fresh));
+        assert_eq!(unchanged, 0, "a change to the text kept the same links");
+    }
+
+    #[test]
+    fn story_search_reads_only_the_requested_rows_in_both_views() {
+        use splat::content::work::{EntryWork, entry_work_done};
+        const KINDS: [&str; 10] = [
+            "Garden", "West", "Arch", "East", "Court", "Yard", "Hall", "Warden", "Seal", "Bard",
+        ];
+        let title = |i: usize| {
+            let site = if (i / 10).is_multiple_of(2) {
+                "Fir"
+            } else {
+                "Ferry"
+            };
+            format!("{site} {} {}", KINDS[i % 10], i / 10)
+        };
+        let (journal, reminders) = (Layout::Storylines, Layout::Reminders);
+        let mut grouped = Vec::new();
+        let work = [200, 2_000].map(|size| {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+            for i in 0..size {
+                let home = i / 10 * 10;
+                let name = title(i);
+                let id = Uuid::from_u128(i as u128 + 1);
+                let mut file = format!(
+                    "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\n"
+                );
+                let mut text = format!("# {name}\n");
+                match i % 10 {
+                    8 => {
+                        let stage = world::stories::STAGES[(i / 10) % 5];
+                        file += &format!("splat_type: storyline\nsplat_status: {stage}\n");
+                        if (i / 10).is_multiple_of(3) {
+                            file += "splat_when: 10 days ago\n";
+                        }
+                        text += "\n## Reminders\n\n";
+                        for offset in [0, 2, 5, 7] {
+                            text +=
+                                &format!("- [[{}]]: Ask about the seal.\n", title(home + offset));
+                        }
+                    }
+                    7 | 9 => file += "splat_type: npc\n",
+                    slot => {
+                        file += "splat_type: location\n";
+                        if let Some(parent) = match slot {
+                            1 | 3 => Some(0),
+                            2 => Some(1),
+                            5 => Some(4),
+                            _ => None,
+                        } {
+                            file += &format!("splat_in: '[[{}]]'\n", title(home + parent));
+                        }
+                    }
+                }
+                file += &format!("---\n\n{text}");
+                std::fs::write(dir.path().join(format!("{name}.md")), file).unwrap();
+            }
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            [journal, reminders].map(|layout| {
+                let mut page = WorldPage::default();
+                page.follow_campaign(campaign.id);
+                page.show_stories(layout, &index);
+                let own = if layout == journal {
+                    size / 10
+                } else {
+                    size / 10 * 4
+                };
+                assert_eq!(
+                    page.groups(&index)
+                        .values()
+                        .map(WorldRows::len)
+                        .sum::<usize>(),
+                    own
+                );
+                // Without a search, reminders follow the note numbers in each group.
+                if layout == reminders {
+                    for rows in page.groups(&index).values() {
+                        assert!(rows.all_rows().is_sorted());
+                        for row in [0, rows.len() - 1] {
+                            let (at, depth) = rows.get(row).unwrap();
+                            assert_eq!(depth, 0);
+                            assert_eq!(rows.row_of(&index, at), Some(row));
+                            assert_eq!(rows.all_rows().nth(row), Some((at, 0)));
+                        }
+                    }
+                }
+                let mut filter = Filter::default();
+                let kind = if layout == journal {
+                    "Storyline"
+                } else {
+                    "Location"
+                };
+                filter.toggle(Facet::WorldType, kind);
+                page.set_filter(filter.clone());
+                let reads = || entry_work_done()[EntryWork::SearchRow as usize];
+                let before = reads();
+                let filtered = page.groups(&index);
+                grouped.push((size, layout, reads() - before));
+                let (shown, _) = index.world_found("", &filter);
+                let mut expected = WorldGroups::new();
+                for (at, _) in index
+                    .world_groups(shown.iter().map(|at| at as usize))
+                    .into_values()
+                    .flatten()
+                {
+                    let group = if layout == journal {
+                        world::stories::group(&index.items[at])
+                    } else if index.stories.at(at).next().is_some() {
+                        index.world_group_key(at)
+                    } else {
+                        continue;
+                    };
+                    expected.entry(group).or_default().push((at, 0));
+                }
+                assert!(!expected.is_empty() && expected.keys().eq(filtered.keys()));
+                for (key, want) in expected {
+                    let rows = &filtered[&key];
+                    assert!(rows.all_rows().eq(want.iter().copied()));
+                    for row in [0, want.len() - 1] {
+                        assert_eq!(rows.get(row), Some(want[row]));
+                        assert_eq!(rows.row_of(&index, want[row].0), Some(row));
+                    }
+                }
+                page.set_filter(Filter::default());
+                [("f", 1), ("fi", 2)].map(|(words, scale)| {
+                    let before = entry_work_done();
+                    words.clone_into(&mut page.at.search);
+                    let groups = page.groups(&index);
+                    let best = page.best().unwrap();
+                    let count = groups.values().map(WorldRows::len).sum::<usize>();
+                    assert_eq!(count, size / scale);
+                    let others = &groups[&heading(OTHERS)];
+                    assert_eq!(others.len(), count - own / scale);
+                    assert!(
+                        groups
+                            .values()
+                            .find_map(|group| group.first_in(best))
+                            .is_some()
+                    );
+                    for row in (0..36).chain([others.len() / 2, others.len() - 1]) {
+                        let (at, depth) = others.get(row).unwrap();
+                        assert_eq!(depth, 0);
+                        assert_eq!(others.row_of(&index, at), Some(row));
+                    }
+                    let used =
+                        |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+                    let reads = (used(EntryWork::Rank), used(EntryWork::SearchRow));
+                    assert!(Arc::ptr_eq(&groups, &page.groups(&index)));
+
+                    // Split the ordinary display order by hand. The parent and its
+                    // child can land in different groups. Keep both in that order.
+                    let (found, _) = index.world_found(words, &Filter::default());
+                    let competing = RoaringBitmap::from_iter(found.iter().step_by(7));
+                    let full = index.world_groups(found.iter().map(|at| at as usize));
+                    let mut expected = WorldGroups::new();
+                    for (at, _) in full.into_values().flatten() {
+                        let item = &index.items[at];
+                        let key = if layout == journal && world::stories::is_story(item) {
+                            world::stories::group(item)
+                        } else if layout == reminders && index.stories.at(at).next().is_some() {
+                            index.world_group_key(at)
+                        } else {
+                            heading(OTHERS)
+                        };
+                        expected.entry(key).or_default().push((at, 0));
+                    }
+                    assert!(expected.keys().eq(groups.keys()));
+                    for (key, want) in expected {
+                        let rows = &groups[&key];
+                        assert!(rows.all_rows().eq(want.iter().copied()));
+                        assert_eq!(rows.get(want.len()), None);
+                        assert_eq!(
+                            rows.first_in(&competing),
+                            want.iter()
+                                .position(|&(at, _)| competing.contains(at as u32))
+                        );
+                        let other = groups.iter().find(|(k, _)| **k != key).unwrap().1;
+                        let hidden = other.get(0).unwrap().0;
+                        assert_eq!(rows.row_of(&index, hidden), None);
+                        assert_eq!(
+                            rows.first_in(&RoaringBitmap::from_iter([hidden as u32])),
+                            None
+                        );
+                        for (row, &(at, depth)) in want.iter().enumerate() {
+                            assert_eq!(rows.get(row), Some((at, depth)));
+                            assert_eq!(rows.row_of(&index, at), Some(row));
+                            let only = RoaringBitmap::from_iter([at as u32]);
+                            assert_eq!(rows.first_in(&only), Some(row));
+                        }
+                    }
+                    reads
+                })
+            })
+        });
+        assert!(
+            work.iter()
+                .flatten()
+                .flatten()
+                .all(|&(rank, rows)| rank <= 128 && (38..=128).contains(&rows)),
+            "ranks and rows in Journal and Reminders at 200 and 2,000 notes {work:?}"
+        );
+        assert!(
+            grouped.len() == 4 && grouped.iter().all(|&(_, _, rows)| rows == 0),
+            "rows read to build the filtered groups {grouped:?}"
+        );
+    }
+
+    #[test]
+    fn an_edit_moves_only_its_story_and_its_reminder_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+        let write = |n: u128, name: &str, fields: &str, text: &str| {
+            let id = Uuid::from_u128(n);
+            let file = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\n{fields}\n---\n\n# {name}\n\n{text}"
+            );
+            let path = format!("{name}.md");
+            std::fs::write(dir.path().join(&path), file).unwrap();
+            path
+        };
+        for (i, name) in [(1, "Old Gate"), (2, "Old Inn"), (3, "Old Court")] {
+            write(i, name, "splat_type: location", "");
+        }
+        let story = |n, name, status: &str, targets: &[&str]| {
+            let mut text = String::from("## Reminders\n\n");
+            for target in targets {
+                text += &format!("- [[{target}]]: Ask about the seal.\n");
+            }
+            write(
+                n,
+                name,
+                &format!("splat_type: storyline\nsplat_status: {status}"),
+                &text,
+            )
+        };
+        let first = || story(4, "Old Bell", "Pursuing", &["Old Gate", "Old Inn"]);
+        first();
+        story(5, "Old Charter", "Lead", &["Old Gate"]);
+        let read = |index: &ContentIndex, layout, words, filter: &Filter| {
+            let (groups, _, _) = groups_of(layout, index, words, filter);
+            groups
+                .into_iter()
+                .map(|((_, key), rows)| {
+                    let names = rows
+                        .all_rows()
+                        .map(|(at, _)| index.items[at].entry.name.clone());
+                    (key, names.collect::<Vec<_>>())
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let filter = Filter::default();
+        let journal = |index: &ContentIndex| read(index, Layout::Storylines, "old", &filter);
+        let reminders = |index: &ContentIndex| read(index, Layout::Reminders, "old", &filter);
+        let base = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let saved = [journal(&base), reminders(&base)];
+        assert_eq!(saved[0]["Pursuing"], ["Old Bell"]);
+        assert_eq!(saved[1]["Locations"], ["Old Gate", "Old Inn"]);
+        let follow = |index: &ContentIndex, path: String| index.followed(&[path].into()).unwrap();
+        // The same targets in plain Reminders keep their measured rows after a save.
+        let old = base.reminders();
+        let locations = &(1, "Locations".to_owned());
+        let kept = follow(
+            &base,
+            story(4, "Old Bell", "Waiting", &["Old Gate", "Old Inn"]),
+        );
+        assert_eq!(old[locations].len(), 2);
+        assert!(kept.reminders()[locations].keeps_order(&old[locations]));
+        let edited = follow(&base, story(4, "Old Bell", "Waiting", &["Old Court"]));
+        assert!(!edited.reminders()[locations].keeps_order(&old[locations]));
+        assert_eq!(journal(&edited)["Waiting"], ["Old Bell"]);
+        assert_eq!(reminders(&edited)["Locations"], ["Old Court", "Old Gate"]);
+        assert_eq!(
+            reminders(&edited)[OTHERS],
+            ["Old Inn", "Old Bell", "Old Charter"]
+        );
+        let mut only = Filter::default();
+        only.toggle(Facet::WorldStatus, "Waiting");
+        for words in ["", "old"] {
+            let chosen = read(&edited, Layout::Storylines, words, &only);
+            assert_eq!(chosen.len(), 1);
+            assert_eq!(chosen["Waiting"], ["Old Bell"]);
+        }
+        let changed = follow(&edited, write(5, "Old Charter", "splat_type: lore", ""));
+        assert_eq!(reminders(&changed)["Locations"], ["Old Court"]);
+        assert!(!journal(&changed).contains_key("Lead"));
+        let restored = follow(&changed, first());
+        assert_eq!(journal(&restored)["Pursuing"], ["Old Bell"]);
+        assert!(!journal(&restored).contains_key("Lead"));
+        assert_eq!(reminders(&restored)["Locations"], ["Old Gate", "Old Inn"]);
+        let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(journal(&restored), journal(&fresh));
+        assert_eq!(reminders(&restored), reminders(&fresh));
+        assert_eq!([journal(&base), reminders(&base)], saved);
+    }
+
+    #[test]
+    fn one_note_edit_shares_the_other_files_warnings() {
+        use splat::content::work::folders_walked;
+
+        for count in [128, 20_000] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+            let write =
+                |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+            for i in 0..count {
+                write(
+                    &format!("Wrong {i}.md"),
+                    "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+                );
+            }
+            let id = Uuid::from_u128(5);
+            let gate = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: location\nsplat_status: Sealed\n---\n\n# Gate\n"
+            );
+            write("Gate.md", &gate);
+            write("Market.md", "# Market\n\nQuiet.\n");
+            let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let mut page = WorldPage::default();
+            page.follow_campaign(campaign.id);
+            page.refresh(&index, &campaign);
+            assert_eq!(page.broken.len(), count);
+            let rows = page.broken.as_ptr();
+            let walks = folders_walked();
+            for (path, text) in [
+                ("Gate.md", gate.replace("Sealed", "Open")),
+                ("Market.md", "# Market\n\nBusy.\n".into()),
+            ] {
+                write(path, &text);
+                let next = index.followed(&[path.into()].into()).unwrap();
+                page.refresh(&next, &campaign);
+                assert_eq!(folders_walked(), walks);
+                assert_eq!(next.errors.len(), count);
+                assert_eq!(next.broken_world.len(), count);
+                assert!(
+                    std::ptr::eq(&index.errors[0], &next.errors[0]),
+                    "{path}: share diagnostics at {count}"
+                );
+                assert!(
+                    std::ptr::eq(&index.broken_world[0], &next.broken_world[0]),
+                    "{path}: share file names at {count}"
+                );
+                assert_eq!(
+                    page.broken.as_ptr(),
+                    rows,
+                    "{path}: keep explanations at {count}"
+                );
+                index = next;
+            }
+
+            for (front, wrong) in [("---\ntags: [coast\n---\n", true), ("", false)] {
+                write("Market.md", &format!("{front}# Market\n\nBusy.\n"));
+                let next = index.followed(&["Market.md".into()].into()).unwrap();
+                let at = next.at_path("Market.md").unwrap();
+                let facts = page.reader.facts(&next.items[at], &next);
+                assert_eq!(facts.warnings.len(), usize::from(wrong));
+                if wrong {
+                    assert!(facts.warnings[0].starts_with("Market.md: "));
+                }
+                assert_eq!(next.errors.len(), count + usize::from(wrong));
+                assert_eq!(folders_walked(), walks);
+                index = next;
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_repair_follows_disk_and_the_list_follows_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+        let file = dir.path().join("Pier.md");
+        let market = dir.path().join("Market.md");
+        let list = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        let group = "---\nsplat_schema: 2\nsplat_id: {\n---\nAn outside edit.\n";
+        std::fs::write(&file, list).unwrap();
+        let header = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000005\nsplat_kind: world\nsplat_name: Market\nsplat_type: location\n---\n\n# Market\n\n";
+        std::fs::write(&market, format!("{header}- [ ] Who owns the quay?\n")).unwrap();
+        std::fs::write(dir.path().join("Bell.md"), [0xff]).unwrap();
+        let before = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        let mut page = WorldPage::default();
+        page.follow_campaign(campaign.id);
+        page.reader
+            .follow_index(Some(&campaign), Some(&before), true);
+        page.refresh(&before, &campaign);
+        let question = before.world_checks.questions.iter().next().unwrap();
+        assert!(
+            page.decide(page.question(&before, question).unwrap()),
+            "{:?}",
+            page.acts.refusal()
+        );
+        let tick = page.acts.next(false).unwrap().id;
+        let rows = page.broken.clone();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|(path, why, _)| path == "Pier.md" && why.contains("opens a list"))
+        );
+        assert!(page.press_repair(&campaign, "Pier.md"));
+        page.edit_repair("My unfinished repair.");
+
+        // The outside edit is still waiting for a scan when another note is saved.
+        std::fs::write(&file, group).unwrap();
+        std::fs::write(&market, format!("{header}Two quays.\n")).unwrap();
+        let mut index = Arc::new(before.followed(&["Market.md".into()].into()).unwrap());
+        page.refresh(&index, &campaign);
+        let open = page.open_repair().unwrap();
+        assert_eq!(
+            open.disk.as_deref(),
+            Some(group),
+            "the editor checks the file"
+        );
+        assert!(
+            !page.acts.newest_first().any(|act| act.id == tick),
+            "the outside edit ends the tick's Undo"
+        );
+        assert_eq!(page.broken, rows, "the list belongs to the accepted scan");
+
+        for (text, cause) in [
+            (group, Some("opens a group")),
+            ("# Pier\n\nRepaired.\n", None),
+            (list, Some("opens a list")),
+            ("# Pier\n\nRepaired again.\n", None),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            index = index.checked().unwrap();
+            page.refresh(&index, &campaign);
+            let rows = page.broken_rows();
+            let shown = || (0..rows.len()).map(|row| rows.get(row).unwrap());
+            let found = shown().find(|(path, ..)| path == "Pier.md");
+            assert_eq!(found.is_some(), cause.is_some(), "{text}");
+            if let Some(cause) = cause {
+                assert!(found.unwrap().1.contains(cause), "{text}");
+            }
+            assert!(shown().any(|(path, why, _)| path == "Bell.md" && why == "Not a text file"));
+            assert_eq!(
+                page.open_repair().unwrap().draft.as_str(),
+                "My unfinished repair."
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
     }
 }

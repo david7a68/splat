@@ -107,7 +107,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         }
         let id = item.entry.id;
         let key = format!("{:?} {} {}", item.folder, item.entry.path, item.entry.name);
-        let lines = index.lines_about(id).iter();
+        let lines = index.lines_about(id);
         let mut lines: Vec<_> = lines
             .map(|mention| (path(mention.source), mention.line))
             .collect();
@@ -131,6 +131,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         );
         let words = (
             &*item.entry.fields,
+            &item.entry.flags,
             &*item.entry.body,
             index.result_detail(at),
             index.shared_folder(at),
@@ -163,23 +164,54 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         format!("{:#?}", groups.collect::<Vec<_>>()),
     );
     all.insert("choices".into(), format!("{:?}", index.world_choices));
+    let lists = &index.world_lists;
+    for (name, choices) in [
+        ("members", &lists.members),
+        ("parents", &lists.parents),
+        ("places", &lists.places),
+        ("groups offered", &lists.groups),
+    ] {
+        let matches = choices.list.find("", &[]);
+        let offered = choices.list.rows(&matches, 0..matches.len());
+        all.insert(name.into(), format!("{offered:?}"));
+    }
+    for op in [filters::Op::In, filters::Op::Type, filters::Op::Mentions] {
+        let matches = index.filter_options(op, "");
+        let offered = matches.rows(index, 0..matches.len());
+        for (position, row) in offered.iter().enumerate() {
+            assert_eq!(matches.position(index, row.key), Some(position));
+        }
+        let labels = offered.iter().map(|row| &row.words).collect::<Vec<_>>();
+        all.insert(format!("filter {op:?}"), format!("{labels:?}"));
+    }
+    let types = lists.custom_types();
+    let matches = types.find("", &[]);
+    let offered = types.rows(&matches, 0..matches.len());
+    let folder = index.type_folder(&world::WorldType::from_words("district"));
+    let own = world::is_own_template(index, "district");
+    let parts = (lists.places.list.first_len(), lists.groups.list.first_len());
+    all.insert(
+        "types".into(),
+        format!("{offered:?} {folder:?} {own} {parts:?}"),
+    );
+    let sources = |on: &world::checks::Pages| sorted(&on.iter().copied().collect::<Vec<_>>());
     let wanted = checks
         .requests()
         .iter()
-        .map(|((count, name), on)| (name, count.0, sorted(on)));
+        .map(|((count, name), on)| (name, count.0, sources(on)));
     all.insert("wanted".into(), format!("{:?}", wanted.collect::<Vec<_>>()));
     let shared = |rows: &world::checks::Shared| {
-        let rows = rows.iter().map(|(name, on)| (name.clone(), sorted(on)));
+        let rows = rows.iter().map(|(name, on)| (name.clone(), sources(on)));
         rows.collect::<Vec<_>>()
     };
     let twice = (shared(&checks.shared_names), shared(&checks.repeated));
     let copies: Vec<_> = index.duplicate_world.keys().collect();
     let counts = (checks.problems(), twice, copies);
     all.insert("checks".into(), format!("{counts:#?}"));
-    let mut errors = index.errors.clone();
+    let mut errors: Vec<_> = index.errors.iter().map(String::as_str).collect();
     errors.sort();
     all.insert("errors".into(), errors.join("\n"));
-    let faults = paths(index, index.note_faults().listed());
+    let faults = paths(index, index.notes_to_fix().iter().copied());
     all.insert("faults".into(), format!("{faults:?}"));
     for words in words {
         let mut found = paths(index, index.search(words));
@@ -192,12 +224,422 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
+    use creature_filter::{FACT_NOTES, FACT_VISITS, Facet, Filter};
+    use splat::content::work::{EntryWork, entry_work_done, folders_walked};
+    use world::checks::CHECK_VISITS;
+
+    let mut required = Vec::new();
+    let work = [128, 20_000].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        let middle = count / 2;
+        let shared = "Visit [[Keeper 0]].\n\nAsk [[Keeper 0]] about the quay.\n\nFind [[Lost Ferry]].\n\nAsk [[Lost Ferry]].\n\nThe ferryman always rings the brass bell before the crossing.\n";
+        let note = |n: usize, status: &str, tag: &str| {
+            let kind = if n.is_multiple_of(2) {
+                "npc"
+            } else {
+                "location"
+            };
+            let mut fields = format!("type: {kind}\nstatus: {status}\ntags: [coast, {tag}]");
+            if n == middle + 1 {
+                fields += &format!("\nrequires: [{}]", Uuid::from_u128(2));
+            }
+            world_file(
+                Uuid::from_u128(n as u128 + 1),
+                &format!("Keeper {n}"),
+                &fields,
+                shared,
+            )
+            .replace("splat_tags:", "tags:")
+        };
+        for n in 0..count {
+            let text = note(n, "Missing", &format!("quay{n}"));
+            put(dir.path(), &format!("Keeper {n}.md"), &text);
+        }
+        let before = load(&campaign);
+        let path = format!("Keeper {middle}.md");
+        let at = before.at_path(&path).unwrap();
+        // Keep a broad result open while its status and one tag change.
+        let mut missing = Filter::default();
+        missing.toggle(Facet::WorldStatus, "Missing");
+        let original = before.world_found("", &missing).0;
+        assert_eq!(original.len(), count as u64);
+        assert!(original.contains(number(at)));
+        put(dir.path(), &path, &note(middle, "Found", "bridge"));
+        let walks = folders_walked();
+        let notes = FACT_NOTES.get();
+        let visits = FACT_VISITS.get();
+        let changed = [path.clone()].into();
+        let follow = |index: &ContentIndex| {
+            let rows = MENTIONS_VISITED.get();
+            let checks = CHECK_VISITS.get();
+            let next = index.followed(&changed).unwrap();
+            assert_eq!(folders_walked(), walks);
+            assert_eq!(next.last_full_read, index.last_full_read);
+            let mentions = MENTIONS_VISITED.get() - rows;
+            (next, (mentions, CHECK_VISITS.get() - checks))
+        };
+        let (after, status) = follow(&before);
+        let visits = FACT_VISITS.get() - visits;
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(after.last_full_read, before.last_full_read);
+        assert_eq!(FACT_NOTES.get() - notes, 1);
+        assert_eq!(
+            after.changed_since(before.generation()),
+            Some([at].as_slice())
+        );
+
+        let check = |index: &ContentIndex, facet, value: &str, expected, includes| {
+            let choices = &index.world_choices[&facet];
+            let counted = choices.iter().find(|(word, _)| word == value);
+            assert_eq!(
+                counted.map(|(_, n)| *n),
+                (expected > 0).then_some(expected),
+                "{value}"
+            );
+            let mut filter = Filter::default();
+            filter.toggle(facet, value);
+            let visits = FACT_VISITS.get();
+            let places = matching::POSTINGS_READ.get();
+            let (found, _) = index.world_found("", &filter);
+            assert_eq!(found.len(), expected as u64, "{value}");
+            assert_eq!(found.contains(number(at)), includes, "{value}");
+            if facet == Facet::WorldType {
+                let words = format!("type:{value} ke");
+                assert_eq!(index.world_found(&words, &Filter::default()).0, found);
+            }
+            let cost = (matching::POSTINGS_READ.get() - places, FACT_VISITS.get() - visits);
+            assert_eq!(cost, (0, 0), "positions and facts read for {value} at {count}");
+        };
+        assert_eq!(before.world_found("", &missing).0, original);
+        for (index, changed) in [(&before, false), (&after, true)] {
+            let n = usize::from(changed);
+            check(index, Facet::WorldType, "NPC", count / 2, true);
+            check(index, Facet::WorldType, "Location", count / 2, false);
+            check(index, Facet::WorldStatus, "Missing", count - n, !changed);
+            check(index, Facet::WorldStatus, "Found", n, changed);
+            check(index, Facet::WorldTag, "Coast", count, true);
+            check(
+                index,
+                Facet::WorldTag,
+                &format!("Quay{middle}"),
+                1 - n,
+                !changed,
+            );
+            check(index, Facet::WorldTag, "Bridge", n, changed);
+        }
+
+        // Every other page names the same note twice. Change the lines, remove both, then restore.
+        let target = Uuid::from_u128(1);
+        let body = note(middle, "Found", "bridge");
+        let edit = |index: &ContentIndex, text| {
+            put(dir.path(), &path, &body.replace(shared, text));
+            follow(index)
+        };
+        let (one, moved_line) = edit(&after, "At the quay.\n\nAsk [[Keeper 0]].\n\nFind [[Lost Ferry]].\n");
+        let (none, removed) = edit(&one, "At the quay.\n");
+        let (again, added) = edit(&none, shared);
+        for (index, expected) in [
+            (&before, &[0, 1][..]),
+            (&after, &[0, 1]),
+            (&one, &[1]),
+            (&none, &[]),
+            (&again, &[0, 1]),
+        ] {
+            let sources = index.mentions_of(target);
+            assert!(sources.is_sorted());
+            assert_eq!(sources.len(), count - 1 - usize::from(expected.is_empty()));
+            assert_eq!(sources.contains(&at), !expected.is_empty());
+            let mut lines = Vec::new();
+            for mention in index.lines_about(target) {
+                if mention.source == at {
+                    lines.push(mention.line.unwrap());
+                }
+            }
+            assert_eq!(lines, expected);
+
+            let checks = &index.world_checks;
+            let occurrences = 2 * (count - 1) + expected.len();
+            let requests = &checks.requests()[&(std::cmp::Reverse(occurrences), "Lost Ferry".into())];
+            assert_eq!(requests.len(), count - usize::from(expected.is_empty()));
+            assert_eq!(requests.contains(&at), !expected.is_empty());
+            let sentence = "the ferryman always rings the brass bell before the crossing";
+            let repeated = &checks.repeated[sentence];
+            assert_eq!(repeated.len(), count - usize::from(expected.len() != 2));
+            assert_eq!(repeated.contains(&at), expected.len() == 2);
+        }
+
+        // Both type lists were read above. Moving a note must refresh both, in this snapshot only.
+        let typed = note(middle, "Found", "bridge").replace("type: npc", "type: location");
+        put(dir.path(), &path, &typed);
+        let names = matching::NAMES_TESTED.get();
+        let notes = FACT_NOTES.get();
+        let moved = after.followed(&changed).unwrap();
+        let tested = matching::NAMES_TESTED.get() - names;
+        eprintln!("picker labels read for one type change at {count} notes: {tested}");
+        assert!(
+            tested < 128,
+            "picker labels read for one type change at {count} notes: {tested}"
+        );
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(moved.last_full_read, after.last_full_read);
+        assert_eq!(FACT_NOTES.get() - notes, 1);
+        assert!(Arc::ptr_eq(&after.tables, &moved.tables));
+        assert!(Arc::ptr_eq(&after.mention_matcher, &moved.mention_matcher));
+        assert_eq!(moved.changed_since(after.generation()), None);
+
+        let typed = format!("keeper {middle}");
+        let exact = format!("Keeper {middle}");
+        assert!(!after.place_suggestions(&typed).any(|name| name == exact));
+        assert_eq!(moved.place_suggestions(&typed).next(), Some(exact.as_str()));
+        for words in ["k", "ke", "keeper"] {
+            matching::POSTINGS_READ.set(0);
+            let rows = entry_work_done()[EntryWork::SearchRow as usize];
+            let suggestions = moved.place_suggestions(words).take(5);
+            let expected = (1..10).step_by(2).map(|n| format!("Keeper {n}"));
+            assert!(suggestions.eq(expected));
+            let reads = matching::POSTINGS_READ.get();
+            assert!(
+                reads <= 16,
+                "{reads} postings read for five suggestions in {count} notes"
+            );
+            assert_eq!(
+                entry_work_done()[EntryWork::SearchRow as usize] - rows,
+                5,
+                "rows read for five suggestions of {words:?} in {count} notes"
+            );
+        }
+        check(&after, Facet::WorldType, "NPC", count / 2, true);
+        check(&after, Facet::WorldType, "Location", count / 2, false);
+        check(&moved, Facet::WorldType, "NPC", count / 2 - 1, false);
+        check(&moved, Facet::WorldType, "Location", count / 2 + 1, true);
+
+        // Enter on Create in the link picker writes a plain file. Hold the earlier
+        // snapshot, including the lists and the private text index, across the addition.
+        moved.link_words();
+        moved.note_faults();
+        let path = "Notes/Oren Vale.md";
+        put(dir.path(), path, "# Oren Vale\n");
+        let rows = TABLE_ROWS.get();
+        let names = matching::NAMES_TESTED.get();
+        let checks = CHECK_VISITS.get();
+        let facts = FACT_NOTES.get();
+        let next = moved.followed(&[path.to_owned()].into()).unwrap();
+        let work = (
+            TABLE_ROWS.get() - rows,
+            matching::NAMES_TESTED.get() - names,
+            CHECK_VISITS.get() - checks,
+        );
+        assert_eq!(FACT_NOTES.get() - facts, 1);
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(next.last_full_read, moved.last_full_read);
+        let new = next.at_path(path).unwrap();
+        assert_eq!(new, moved.items.len());
+        assert_eq!(next.changed_since(moved.generation()), None);
+        assert_eq!(next.added_since(moved.generation()), Some(new));
+        assert_eq!(next.added_since(after.generation()), None);
+        assert!(Arc::ptr_eq(&next.mention_matcher, &moved.mention_matcher));
+        assert!(Arc::ptr_eq(&next.world_lists, &moved.world_lists));
+        assert_eq!(next.world_pages().len(), count + 1);
+        assert_eq!(next.mentions_of(target), moved.mentions_of(target));
+        let op = filters::Op::Mentions;
+        assert_eq!(next.filter_target(op, "Oren Vale"), Some(new));
+        assert_eq!(moved.filter_target(op, "Oren Vale"), None);
+        assert_eq!(moved.world_pages().len(), count);
+        assert_eq!(moved.at_path(path), None);
+        assert_eq!(next.at_path(&format!("Keeper {middle}.md")), Some(at));
+
+        let with_new = next;
+        // A status edit keeps the requirement on Keeper 1.
+        let n = middle + 1;
+        let path = format!("Keeper {n}.md");
+        let at = with_new.at_path(&path).unwrap();
+        let text = note(n, "Returned", &format!("quay{n}"));
+        put(dir.path(), &path, &text);
+        let read = || entry_work_done()[EntryWork::FolderNote as usize];
+        let start = (folders_walked(), read(), FACT_NOTES.get());
+        let next = with_new.followed(&[path].into()).unwrap();
+        required.push((
+            folders_walked() - start.0,
+            read() - start.1,
+            FACT_NOTES.get() - start.2,
+            next.last_full_read != with_new.last_full_read,
+        ));
+        assert_eq!(next.items[at].entry.fields["splat_world"]["status"], "Returned");
+        assert_eq!(with_new.items[at].entry.fields["splat_world"]["status"], "Missing");
+        (visits, [status, moved_line, removed, added], work)
+    });
+    let made = work.map(|(_, _, work)| work);
+    eprintln!(
+        "table rows, picker labels and World checks for one plain addition at 128 and 20,000: {made:?}"
+    );
+    assert!(
+        made.iter()
+            .all(|&(rows, labels, checks)| rows == 1 && labels < 128 && (1..128).contains(&checks)),
+        "work for one plain addition: {made:?}"
+    );
+    eprintln!(
+        "status with a literal requirement at 128 and 20,000 (folders, files, fact edits, full read): {required:?}"
+    );
+    assert_eq!(required, [(0, 0, 1, false); 2]);
+    let mentions = work.map(|(_, edits, _)| edits.map(|(mentions, _)| mentions));
+    eprintln!(
+        "mention rows for status, text, removal and addition at 128 and 20,000: {mentions:?}"
+    );
+    assert!(
+        mentions.iter().flatten().all(|n| (1..128).contains(n)),
+        "mention rows visited: {mentions:?}"
+    );
+    let checks = work.map(|(_, edits, _)| edits.map(|(_, checks)| checks));
+    eprintln!("check rows for status, text, removal and addition at 128 and 20,000: {checks:?}");
+    assert!(
+        checks.iter().flatten().all(|n| (1..128).contains(n)),
+        "World check rows visited: {checks:?}"
+    );
+    let work = work.map(|(visits, _, _)| visits);
+    eprintln!("fact visits at 128 and 20,000: {work:?}");
+    assert!(
+        work.iter().all(|&n| (1..128).contains(&n)),
+        "fact rows visited: {work:?}"
+    );
+}
+
+const GEMS: &str = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---|---|\n| 1 | Ruby |\n| 2 | Opal |\n";
+const STONE: &str = "Items/Sunstone.md";
+
+fn sunstone_text(id: Uuid, rarity: &str) -> String {
+    sunstone_with(id, rarity, "")
+}
+
+fn sunstone_with(id: Uuid, rarity: &str, body: &str) -> String {
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: {rarity}}}\n"
+    );
+    splat::content::formats::fixture(STONE, &fields, body).unwrap()
+}
+
+#[test]
+fn a_marked_table_edit_reuses_the_items_and_unrelated_notes() {
+    use splat_campaign::roll_table::TABLE_BODIES;
+    let counts = || (LOOT_CANDIDATES.replace(0), TABLE_BODIES.replace(0));
+    let mut item_work = Vec::new();
+    let work = [128, 20_000].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        let path = "Lore/Gem prices.md";
+        let id = Uuid::new_v4();
+        let save = |body: &str| {
+            put(
+                dir.path(),
+                path,
+                &world_file(id, "Gem prices", "type: lore", body),
+            );
+        };
+        save(GEMS);
+        for n in 1..count {
+            let text = GEMS.replace("gems", &format!("gem{n}"));
+            put(dir.path(), &format!("Notes/Price {n}.md"), &text);
+        }
+        let stone = Uuid::new_v4();
+        put(dir.path(), STONE, &sunstone_text(stone, "rare"));
+        let mut index = load(&campaign);
+        counts();
+        let original = index.loot_sources();
+        let cold = counts();
+        assert_eq!(cold, (index.items.len(), count + 1));
+        assert_eq!(original.tables.len(), count);
+        assert!(original.items.iter().any(|i| i.name == "Sunstone"));
+        let prose = format!("{GEMS}\nKeep the gems in a box.\n");
+        let edit = prose.replace("Opal", "Amber");
+        let work = [(&prose, "Opal"), (&edit, "Amber")].map(|(text, word)| {
+            save(text);
+            index = index.followed(&[path.to_owned()].into()).unwrap();
+            let followed = counts();
+            let sources = index.loot_sources();
+            let request = counts();
+            assert_eq!(sources.table("gems").unwrap().linked_words(2), Some(word));
+            assert_eq!(
+                original.table("gems").unwrap().linked_words(2),
+                Some("Opal")
+            );
+            (
+                followed,
+                request,
+                Arc::ptr_eq(&original.items, &sources.items),
+            )
+        });
+        assert!(
+            index.loot_sources() == load(&campaign).loot_sources(),
+            "all {count} tables"
+        );
+        let previous = index.loot_sources();
+        let marked = GEMS.replace("gems", "stone");
+        let revised = marked.replace("Opal", "Pearl");
+        let mut kept = previous.clone();
+        for (rarity, words, result) in [
+            ("rare", format!("Gold.\n\n{marked}"), "Opal"),
+            ("rare", format!("Silver.\n\n{revised}"), "Pearl"),
+            ("uncommon", format!("Silver.\n\n{revised}"), "Pearl"),
+        ] {
+            put(dir.path(), STONE, &sunstone_with(stone, rarity, &words));
+            counts();
+            let next = index.followed(&[STONE.to_owned()].into()).unwrap();
+            let follow = counts();
+            let sources = next.loot_sources();
+            let request = counts();
+            eprintln!(
+                "{count} marked notes, item {rarity} and {result}, candidates and bodies on follow {follow:?}, request {request:?}"
+            );
+            item_work.push((follow, request));
+            assert_eq!(sources.table("stone").unwrap().linked_words(2), Some(result));
+            assert_eq!(sources.table("gems").unwrap().linked_words(2), Some("Amber"));
+            assert!(previous.table("stone").is_none());
+            assert!(Arc::ptr_eq(&index.loot_sources(), &kept));
+            if result == "Pearl" && rarity == "rare" {
+                assert_eq!(kept.table("stone").unwrap().linked_words(2), Some("Opal"));
+            }
+            kept = sources;
+            index = next;
+        }
+        assert!(kept == load(&campaign).loot_sources(), "item with a table");
+        eprintln!(
+            "{count} marked notes, candidates and bodies at load {cold:?}, \
+             then follow, request and shared items for prose and cell {work:?}"
+        );
+        work
+    });
+    assert_eq!(item_work.len(), 6);
+    for (follow, request) in item_work {
+        assert_eq!(request, (0, 0), "one private item must not rescan loot");
+        assert!(
+            follow.0 <= 1 && follow.1 <= 2,
+            "one changed item: {follow:?}"
+        );
+    }
+    for (follow, request, shared) in work.into_iter().flatten() {
+        assert_eq!(request, (0, 0), "one table edit must not rescan loot");
+        assert!(
+            shared && follow.0 == 0 && follow.1 <= 2,
+            "one changed file: {follow:?}"
+        );
+    }
+}
+
+#[test]
 fn a_followed_change_gives_the_index_that_a_load_gives() {
+    use splat::content::work::folders_walked;
+
     let [mill, ferry, rook, raid, played, pier] = std::array::from_fn(|_| Uuid::new_v4());
     let (shelf, modules) = package();
     let key = "fen_book:creatures/bog-beast";
     let beast = creature("Bog Beast", &format!("splat_key: {key}\n"));
     put(shelf.path(), "Creatures/Bog Beast.md", &beast);
+    let scout = new_world("Esker", "  type: npc\n  part_of: ['[[Oren Vale]]']", "");
+    let scout_path = "NPCs/Esker.md";
+    put(
+        shelf.path(),
+        scout_path,
+        &scout.replace("Oren Vale", "Old Watch"),
+    );
     let mill =
         |body: &str| world_file(mill, "Old Mill", "  type: location\n  status: Ruined", body);
     let rook = |name: &str, fields: &str| {
@@ -213,6 +655,17 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let pier = |name: &str| world_file(pier, name, "  type: location\n  aliases: [Quay]", "Wet.\n");
     let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
     let docks = "Boats. Rook drinks here.\n\n## Docks\n\nWet.\n";
+    fn sunstone_in(loot: &splat_campaign::loot::Sources) -> &splat_campaign::loot::Item {
+        loot.items
+            .iter()
+            .find(|item| item.name == "Sunstone")
+            .unwrap()
+    }
+    let stone = STONE;
+    let id = Uuid::new_v4();
+    let sunstone = |rarity: &str| sunstone_text(id, rarity);
+    let good = GEMS;
+    let bad = good.replace("| 2 | Opal |\n", "");
     let storm = "  type: event\n  when: 5 years ago\n  in: '[[Drowned Road]]'";
     let (dir, campaign) = campaign_with(&[
         (
@@ -225,6 +678,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             "NPCs/Rook.md",
             &rook("Rook", "  status: Missing\n  in: '[[Old Mill]]'"),
         ),
+        (stone, &sunstone("rare")),
         ("Events/Raid.md", &raid("  when: 3 years ago")),
         (
             "Events/Storm.md",
@@ -253,6 +707,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let (moved, asked) = ("Piers/Lost Pier.md", "Notes/Open.md");
     let (ago, gone) = ("  when: 9 years ago", String::new);
     let found = "  status: Found\n  in: '[[Old Mill]]'";
+    let retyped = |kind: &str| {
+        let body = rook("Rook", found).replace("type: npc", &format!("type: {kind}"));
+        format!("{body}\n## Reminders\n\n- [[Old Mill]]: Check the mill.\n")
+    };
     let prompted = "  when: 3 years ago\n  participants: ['[[Rook]]']\n  relationships: ['Prompted [[Storm]]']";
     let joined = "  when: 3 years ago\n  participants: ['[[Harbour]]']";
     let boats = "Boats.\n\n## Market\n\nFish.\n";
@@ -265,6 +723,11 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let twin = |at: u128| world_file(Uuid::from_u128(7), &format!("Twin {at}"), "", "One id.\n");
     let wrong = "---\nsplat_schema: 2\nsplat_id: [\n---\n".into();
     let steps = [
+        (
+            "a package group appears",
+            "Notes/Oren Vale.md",
+            "# Oren Vale\n".into(),
+        ),
         ("words", play, told("Crossing", "- [ ] Find [[Lost Pier]].")),
         ("a title", play, told("Departure", "[[Rook]] left.")),
         (
@@ -278,16 +741,49 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             mill("Barrels. Ask [[Rook]], see [[Ferry]].\n"),
         ),
         (
+            "links on another line",
+            old,
+            mill("Barrels. Ask [[Rook]], see [[Ferry]].\n\nTell [[Rook]] about [[Ferry]].\n"),
+        ),
+        (
             "a heading",
             old,
             mill("Barrels.\n\n## Cellar\n\nAsk [[Rook]].\n"),
         ),
         ("a status", at, rook("Rook", found)),
+        ("type location", at, retyped("location")),
+        ("type district", at, retyped("district")),
+        ("type faction", at, retyped("faction")),
+        ("type organization", at, retyped("organization")),
+        ("type storyline", at, retyped("storyline")),
+        ("type npc", at, rook("Rook", found)),
         ("relations", raids, raid(prompted)),
         ("other relations", raids, raid(joined)),
         ("a date", raids, raid(ago)),
         ("a loose date", raids, raid("  when: long ago")),
         ("a tag", port, harbour(many, docks)),
+        ("a table", port, harbour(one, good)),
+        ("a duplicate", old, mill(&format!("{bad}\n{good}"))),
+        (
+            "a hidden edit",
+            port,
+            harbour(one, &good.replace("Opal", "Amber")),
+        ),
+        ("the first table goes", old, mill("Barrels.\n")),
+        ("the last table goes", port, harbour(one, docks)),
+        ("two tables", port, harbour(one, good)),
+        ("two tables", old, mill(&good.replace("gems", "coins"))),
+        ("swap keys", old, mill(&good.replace("Opal", "Quartz"))),
+        (
+            "swap keys",
+            port,
+            harbour(one, &good.replace("gems", "coins")),
+        ),
+        ("both go", port, harbour(one, docks)),
+        ("both go", old, mill("Barrels.\n")),
+        ("an item", stone, sunstone("uncommon")),
+        ("an item alias", at, rook("Rook", "aliases: [Sunstone]")),
+        ("the alias goes", at, rook("Rook", found)),
         ("a plain heading", port, harbour(one, boats)),
         ("a plain alias", port, harbour("aliases: [Port]\n", docks)),
         ("wrong properties", port, harbour("tags: [harbour\n", docks)),
@@ -310,6 +806,35 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("the note goes", "Copy.md", gone()),
         ("the note comes back", moved, lost),
         ("a new note", "Bay.md", bay("Bay")),
+        (
+            "a missing link resolves",
+            "Notes/Nobody Here.md",
+            "# Nobody Here\n".into(),
+        ),
+        (
+            "a note before the others",
+            "Notes/Ash 10.md",
+            "# Ash 10\n".into(),
+        ),
+        ("a note in the middle", "Notes/Ash 2.md", "# Ash 2\n".into()),
+        (
+            "a name collision",
+            "Notes/Sunstone.md",
+            "# Sunstone\n".into(),
+        ),
+        ("remove the collision", "Notes/Sunstone.md", gone()),
+        ("an alias collision", "Notes/Quay.md", "# Quay\n".into()),
+        (
+            "a place appears",
+            "Notes/Drowned Road.md",
+            "# Drowned Road\n".into(),
+        ),
+        ("a plain table", "Notes/Prices.md", good.into()),
+        (
+            "a plain note with properties",
+            "Notes/Jetty.md",
+            "---\naliases: [Ramp]\n---\n# Jetty\n".into(),
+        ),
         ("a move and an edit", "Bay.md", gone()),
         ("a move and an edit", "Cove.md", bay("Cove")),
         (
@@ -317,8 +842,39 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             old,
             mill("See [[Bay]] and [[Cove]].\n\n- [ ] Who left?\n"),
         ),
+        ("after a rename", "Notes/Zurra.md", "# Zurra\n".into()),
+        ("undo the addition", "Notes/Zurra.md", gone()),
+        ("make it again", "Notes/Zurra.md", "# Zurra\n".into()),
+        (
+            "a plain fault before moving",
+            "Cove.md",
+            format!("---\ntags: [coast\n---\n{}", bay("Cove")),
+        ),
+        ("a move with corrected properties", "Cove.md", gone()),
+        ("a move with corrected properties", "Beach.md", bay("Beach")),
         ("two new files with one id", "Twin 1.md", twin(1)),
         ("two new files with one id", "Twin 2.md", twin(2)),
+        (
+            "status beside copies",
+            at,
+            rook("Rook", &found.replace("Found", "Missing")),
+        ),
+        (
+            "links to copies",
+            old,
+            mill("Ask [[Twin 1]] and [[Twin 2.md]].\n"),
+        ),
+        (
+            "plain note beside copies",
+            port,
+            harbour(one, "Ask [[Twin 2]].\n"),
+        ),
+        ("alias beside copies", at, rook("Rook", "aliases: [Corvid]")),
+        (
+            "edit a copy",
+            "Twin 1.md",
+            twin(1).replace("One id.", "Two files."),
+        ),
         ("one of the two goes", "Twin 2.md", gone()),
         ("a full name", at, rook("Rook Ambry", found)),
         ("a place", at, rook("Rook Ambry", placed)),
@@ -326,6 +882,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("a stat block", at, rook("Rook Ambry", &stats)),
         ("a name of the book", at, rook("Wolf", "")),
         ("a wrong file", ferries, wrong),
+        ("edit beside a wrong file", old, mill("Ask [[Ferry]].\n")),
         ("a right file", ferries, ferry("Back again.\n")),
         (
             "new names",
@@ -334,9 +891,38 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ),
         ("one name goes", asked, "[[Zyrrith]] paid.\n".into()),
     ];
-    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna";
+    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna|ash|nobody|zurra|mentions:\"Nobody Here\"";
     let words: Vec<_> = words.split('|').collect();
+    let cold = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    put(dir.path(), stone, &sunstone("uncommon"));
+    let with_item = cold.followed(&[stone.to_owned()].into()).unwrap();
+    put(dir.path(), stone, &sunstone("rare"));
+    put(dir.path(), port, &harbour(one, good));
+    let with_table = cold.followed(&[port.to_owned()].into()).unwrap();
+    assert!(with_table.loot_sources().table("gems").is_some());
+    let rarity = |index: &ContentIndex| {
+        let sources = index.loot_sources();
+        sunstone_in(&sources)
+            .facts
+            .values(creature_filter::Facet::Rarity)
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(rarity(&with_item), "Uncommon");
+    assert_eq!(rarity(&cold), "Rare");
+    assert!(cold.loot_sources().table("gems").is_none());
+    put(dir.path(), port, &harbour(one, docks));
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    // Changing a package field cannot select that note for this campaign.
+    index.link_words();
+    assert_eq!(leads(&index, "Esker", None), "no Esker");
+    put(shelf.path(), scout_path, &scout);
+    let owner = crate::library::OwnerKey::Package(modules[0].id);
+    index = index
+        .follow_files(&[(owner, scout_path.to_owned())].into())
+        .unwrap();
+    assert_eq!(leads(&index, "Esker", None), "no Esker");
     for files in steps.chunk_by(|a, b| a.0 == b.0) {
         let what = files[0].0;
         for (_, path, text) in files {
@@ -350,13 +936,193 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         index.link_words();
         let changed = files.iter().map(|file| file.1.to_owned()).collect();
         let before = facts(&index, &words);
+        let loot = index.loot_sources();
+        let walks = folders_walked();
         let next = index.followed(&changed).unwrap();
+        match what {
+            "status beside copies"
+            | "links to copies"
+            | "plain note beside copies"
+            | "edit beside a wrong file" => {
+                assert_eq!(folders_walked(), walks, "{what}: no folder scan");
+                assert_eq!(next.last_full_read, index.last_full_read, "{what}");
+                let at = index.at_path(files[0].1).unwrap();
+                assert_eq!(
+                    next.changed_since(index.generation()),
+                    Some([at].as_slice()),
+                    "{what}"
+                );
+                if what == "edit beside a wrong file" {
+                    assert!(next.broken_world.iter().any(|(path, _)| path == ferries));
+                } else {
+                    let first = index.duplicate_world.keys().next().unwrap();
+                    let kept = next.duplicate_world.keys().next().unwrap();
+                    assert!(
+                        std::ptr::eq(first, kept),
+                        "{what}: share the list of copies"
+                    );
+                }
+            }
+            "two new files with one id"
+            | "alias beside copies"
+            | "edit a copy"
+            | "one of the two goes"
+            | "a wrong file"
+            | "a right file" => {
+                assert!(folders_walked() > walks, "{what}: read all files");
+                assert_ne!(next.last_full_read, index.last_full_read, "{what}");
+            }
+            _ => {}
+        }
         assert_eq!(before, facts(&index, &words), "{what}: the old index stays");
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        assert_eq!(next.broken_world, fresh.broken_world, "{what}");
         assert!(
             next.files_seen == fresh.files_seen,
             "{what}: the stamps follow"
         );
+        if what == "a missing link resolves" {
+            let id = world::note_id("Notes/Nobody Here.md");
+            assert_eq!(paths(&next, next.mentions_of(id)), [asked]);
+            let wanted = (std::cmp::Reverse(1), "Nobody Here".to_owned());
+            assert!(index.world_checks.requests().contains_key(&wanted));
+            assert!(!next.world_checks.requests().contains_key(&wanted));
+        }
+        if what == "a package group appears" {
+            let id = world::note_id("Notes/Oren Vale.md");
+            assert_eq!(names(&fresh, fresh.members(id).to_vec()), ["Esker"]);
+            assert_eq!(names(&next, next.members(id).to_vec()), ["Esker"]);
+            let at = next
+                .at_location(Folder::Package(modules[0].id), scout_path)
+                .unwrap();
+            assert_eq!(
+                next.groups_of(&next.items[at].entry),
+                [("Oren Vale".into(), next.position(id))]
+            );
+            // A campaign rename must not edit the package note.
+            assert!(index.linking_candidates("oren vale").is_empty());
+        }
+        let order = |index: &ContentIndex| {
+            let mut rows = vec![None; index.items.len()];
+            for (at, item) in index.items.iter().enumerate() {
+                let rank = index.place_in_order(at) as usize;
+                assert!(rows[rank].replace(item.entry.path.clone()).is_none());
+            }
+            rows
+        };
+        assert_eq!(order(&next), order(&fresh), "{what}: order of all names");
+        let sources = next.loot_sources();
+        if matches!(
+            what,
+            "a table"
+                | "a duplicate"
+                | "a hidden edit"
+                | "the first table goes"
+                | "the last table goes"
+                | "two tables"
+                | "swap keys"
+                | "both go"
+                | "a plain table"
+        ) {
+            assert!(
+                Arc::ptr_eq(&sources.items, &loot.items),
+                "{what}: keep the item choices"
+            );
+        }
+        let added = next.added_since(index.generation());
+        match what {
+            "a new note"
+            | "a missing link resolves"
+            | "a note before the others"
+            | "a note in the middle"
+            | "after a rename"
+            | "make it again" => {
+                let at = added.expect("an unambiguous plain note follows the other positions");
+                assert_eq!(next.items[at].entry.path, files[0].1);
+                assert_eq!(at, index.items.len());
+                assert!(Arc::ptr_eq(&index.mention_matcher, &next.mention_matcher));
+                assert!(Arc::ptr_eq(&sources, &loot));
+                let names = next.changed_links(index.link_generation).unwrap();
+                assert!(names.contains(&next.items[at].lower));
+                assert!(names.contains(&next.items[at].entry.id.to_string()));
+            }
+            "a plain table" => {
+                assert_eq!(added, next.at_path("Notes/Prices.md"));
+                assert_eq!(sources.table("gems").unwrap().path, "Notes/Prices.md");
+                assert!(!Arc::ptr_eq(&sources, &loot));
+            }
+            _ => assert_eq!(added, None, "{what}: no single plain addition"),
+        }
+        assert_eq!(
+            sources,
+            fresh.loot_sources(),
+            "{what}: loot follows the file"
+        );
+        if what == "a wanted note" {
+            let op = filters::Op::Mentions;
+            let pier = next.at_path(wet).unwrap();
+            for words in ["quay", "locations/lost pier.md"] {
+                assert!(index.filter_options(op, words).is_empty());
+                let found = next.filter_options(op, words);
+                assert_eq!(found.len(), 1);
+                assert_eq!(found.position(&next, pier), Some(0));
+                let row = op.rows(&next, &found, 0..1, words).pop().unwrap();
+                assert_eq!(row.value, "Lost Pier");
+            }
+        }
+        match what {
+            "words" | "a question" | "a status" | "a tag" => {
+                assert!(
+                    Arc::ptr_eq(&sources, &loot),
+                    "{what}: keep the loot sources"
+                );
+            }
+            "a table" | "the first table goes" => {
+                assert_eq!(sources.table("gems").unwrap().path, port);
+                assert!(sources.roll("gems").is_ok());
+                let word = if what == "a table" { "Opal" } else { "Amber" };
+                assert_eq!(sources.table("gems").unwrap().linked_words(2), Some(word));
+            }
+            "a duplicate" | "a hidden edit" => {
+                assert_eq!(sources.table("gems").unwrap().path, old);
+                assert!(sources.roll("gems").is_err());
+            }
+            "a name collision" => assert_ne!(sunstone_in(&loot).link, sunstone_in(&sources).link),
+            "an alias collision" => assert_eq!(next.named_items("quay").count(), 2),
+            "a place appears" => {
+                let at = next.at_path("Events/Storm.md").unwrap();
+                let place = next.at_path("Notes/Drowned Road.md").unwrap();
+                assert_eq!(next.place_of(next.items[at].entry.id), Some(place));
+            }
+            "the last table goes" | "both go" => assert!(sources.table("gems").is_none()),
+            "swap keys" => {
+                assert_eq!(sources.tables[0].key, "coins");
+                assert_eq!(sources.tables[0].path, port);
+                assert_eq!(sources.tables[1].linked_words(2), Some("Quartz"));
+                assert_eq!(loot.table("gems").unwrap().linked_words(2), Some("Opal"));
+            }
+            "an item" => assert_ne!(sunstone_in(&sources).facts, sunstone_in(&loot).facts),
+            "an item alias" | "the alias goes" => {
+                assert_ne!(sunstone_in(&sources).link, sunstone_in(&loot).link)
+            }
+            _ => {}
+        }
+        if what.starts_with("type ") || matches!(what, "a date" | "a loose date") {
+            assert!(
+                Arc::ptr_eq(&index.tables, &next.tables),
+                "{what}: the names stay"
+            );
+            assert!(
+                Arc::ptr_eq(&index.mention_matcher, &next.mention_matcher),
+                "{what}: the matcher stays"
+            );
+            assert_eq!(
+                next.changed_since(index.generation()),
+                None,
+                "{what}: regroup the list"
+            );
+            assert!(Arc::ptr_eq(&sources, &loot), "{what}: loot stays");
+        }
         let (followed, loaded) = (facts(&next, &words), facts(&fresh, &words));
         for (key, expected) in &loaded {
             assert_eq!(followed.get(key), Some(expected), "{what}: {key}");
@@ -414,6 +1180,190 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
         assert_eq!(facts(&next, &words), facts(&fresh, &words));
     }
+    // A template repair while Splat keeps focus also clears that file from Lookup's faults.
+    let template = "Sessions/Templates/NPC.md";
+    let other = "Places/Quay.md";
+    for path in [template, other] {
+        splat_campaign::file_batch::outside::create(dir.path().join(path), [0xff]).unwrap();
+    }
+    let broken = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    let faults = |index: &ContentIndex| {
+        [template, other].map(|path| {
+            (
+                index.broken_world.iter().any(|(p, _)| p == path),
+                index.errors.iter().any(|message| message.contains(path)),
+            )
+        })
+    };
+    assert_eq!(faults(&broken), [(true, true); 2], "both unreadable files");
+    std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
+    let templates = [crate::session_notes::TEMPLATES.into()].into();
+    let repaired = broken.followed(&templates).unwrap();
+    assert_eq!(
+        faults(&repaired),
+        [(false, false), (true, true)],
+        "only Quay is unreadable"
+    );
+    assert!(repaired.template_hints.previews["npc"].is_ok());
+    std::fs::write(dir.path().join(template), [0xff]).unwrap();
+    let again = repaired.followed(&templates).unwrap();
+    assert_eq!(faults(&again), [(true, true); 2]);
+    assert_eq!(again.errors, broken.errors);
+    // Malformed properties affect the catalogue even with a readable template preview.
+    let bad = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+    std::fs::write(dir.path().join(template), bad).unwrap();
+    let malformed = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    assert!(malformed.template_hints.previews["npc"].is_ok());
+    assert_eq!(faults(&malformed), [(true, true); 2]);
+    std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
+    let fixed = malformed.followed(&templates).unwrap();
+    assert_eq!(
+        faults(&fixed),
+        [(false, false), (true, true)],
+        "repaired properties"
+    );
+    std::fs::write(dir.path().join(template), bad).unwrap();
+    let broken = fixed.followed(&templates).unwrap();
+    assert_eq!(faults(&broken), [(true, true); 2]);
+    // The same repair outside the campaign never needs another catalogue read.
+    let away = tempfile::tempdir().unwrap();
+    let file = away.path().join("Templates/NPC.md");
+    splat_campaign::file_batch::outside::create(&file, [0xff]).unwrap();
+    let field = crate::session_notes::FOLDER_FIELD;
+    let text = splat::content::formats::patch_model(
+        &saved,
+        &[(field, Some(away.path().to_str().unwrap().into()))],
+    )
+    .unwrap();
+    put(dir.path(), "Campaign.md", &text);
+    let external = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    assert!(external.template_hints.previews["npc"].is_err());
+    std::fs::write(file, "## The quay\n").unwrap();
+    let followed = external.followed(&templates).unwrap();
+    assert!(followed.template_hints.previews["npc"].is_ok());
+    assert_eq!(followed.last_full_read, external.last_full_read);
+    assert_eq!(followed.errors, external.errors);
+
+    // Losing the configured folder is not the same as having no template for this type.
+    let parked = tempfile::tempdir().unwrap();
+    let moved = parked.path().join("Away");
+    std::fs::rename(away.path(), &moved).unwrap();
+    let missing = load(&campaign);
+    let npc = &world::WorldType::NPC;
+    let path = away.path().to_str().unwrap();
+    let preview = |index: &ContentIndex| world::destination(index, "Rowan", npc);
+    assert!(
+        preview(&missing).is_err_and(|why| why.contains(path)),
+        "name the missing folder at load"
+    );
+    let checked = Arc::new(followed).checked().unwrap();
+    assert!(
+        preview(&checked).is_err_and(|why| why.contains(path)),
+        "name it on the next scan"
+    );
+    let make = || world::create_placed(&campaign, None, None, "Rowan", npc, "");
+    assert!(
+        make().is_err_and(|why| why.message().contains(path)),
+        "no local substitute"
+    );
+    assert!(!dir.path().join("NPCs/Rowan.md").exists());
+    let plain = &world::WorldType::NONE;
+    let made = world::create_placed(&campaign, Some(&missing), None, "Tide", plain, "").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(made.relative)).unwrap(),
+        "# Tide\n"
+    );
+    std::fs::rename(&moved, away.path()).unwrap();
+    let back = Arc::new(missing).checked().unwrap();
+    assert_eq!(preview(&back).unwrap(), "NPCs/Rowan.md");
+    assert!(make().unwrap().text().contains("## The quay"));
+    let invalid = splat::content::formats::patch_model(&saved, &[(field, Some(7.into()))]).unwrap();
+    put(dir.path(), "Campaign.md", &invalid);
+    let wrong = load(&campaign);
+    let problem = "session folder must be text";
+    assert!(world::destination(&wrong, "Sorrel", npc).is_err_and(|why| why.contains(problem)));
+    assert!(
+        world::create_made(&campaign, "Sorrel", npc, "").is_err_and(|why| why.contains(problem))
+    );
+    assert!(!dir.path().join("NPCs/Sorrel.md").exists());
+
+    // A new Library NPC needs only its campaign creature, even with a built-in namesake.
+    let path = "Creatures/Aboleth.md";
+    let (_dir, campaign) = campaign_with(&[(path, &creature("Aboleth", ""))]);
+    crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+    let before = load(&campaign);
+    let source = before.at_path(path).unwrap();
+    let made = world::make_npc_note(&campaign, Some(&before), &before.items[source].entry).unwrap();
+    let next = before.followed(&[made.relative].into()).unwrap();
+    assert_eq!(
+        next.last_full_read, before.last_full_read,
+        "the NPC needs no full read"
+    );
+    let npc = &next.items[next.position(made.id).unwrap()].entry;
+    assert_eq!(next.world_target(npc, "creature"), Some(source));
+    let built_in = next
+        .titled("aboleth")
+        .find(|&at| next.items[at].is_builtin())
+        .unwrap();
+    assert_eq!(next.items[built_in].source_label(), Some(BUILTIN_SHORT));
+    let words = ["aboleth", "type:npc"];
+    assert_eq!(facts(&next, &words), facts(&load(&campaign), &words));
+
+    // A replaced root cannot supply a template, even one that appeared after the preview.
+    let root = &campaign.path;
+    let own = std::fs::read_to_string(root.join("Campaign.md")).unwrap();
+    let other = own.replace(&campaign.id.to_string(), &Uuid::new_v4().to_string());
+    let npc = &world::WorldType::NPC;
+    assert!(!world::uses_template(&next, npc));
+    put(root, template, "## Someone else’s secret\n");
+    let promised = load(&campaign);
+    assert!(world::uses_template(&promised, npc));
+    let create = |index| world::create_placed(&campaign, index, None, "Fern", npc, "");
+    put(root, "Campaign.md", "");
+    assert!(create(Some(&next)).is_err(), "empty settings need repair");
+    put(root, "Campaign.md", &other);
+    assert!(create(None).is_err(), "no permission from an unseen folder");
+    assert!(create(Some(&promised)).is_err(), "no silent substitution");
+    assert!(!root.join("NPCs/Fern.md").exists());
+    let starter = create(Some(&next));
+    assert!(
+        starter.is_ok(),
+        "an explicit note needs no foreign template"
+    );
+    let text = std::fs::read_to_string(root.join("NPCs/Fern.md"));
+    assert!(text.is_ok_and(|s| s.contains("## Secrets") && !s.contains("Someone else’s secret")));
+    assert_eq!(
+        std::fs::read_to_string(root.join("Campaign.md")).unwrap(),
+        other
+    );
+
+    // Losing a setting already read is different from opening a folder of ordinary notes.
+    let configured = splat::content::formats::patch_model(
+        &own,
+        &[(field, Some(away.path().to_str().unwrap().into()))],
+    )
+    .unwrap();
+    put(root, "Campaign.md", &configured);
+    let external = Arc::new(load(&campaign));
+    assert!(world::uses_template(&external, npc));
+    std::fs::remove_file(root.join("Campaign.md")).unwrap();
+    let make =
+        |index: &ContentIndex| world::create_placed(&campaign, Some(index), None, "Brynn", npc, "");
+    assert!(
+        make(&external).is_err_and(|why| why.message().contains("Campaign.md")),
+        "do not switch folders when the settings disappear"
+    );
+    let absent = external.checked().unwrap();
+    let unavailable = |index: &ContentIndex| {
+        world::destination(index, "Bay", npc).is_err_and(|why| why.contains("Campaign.md"))
+    };
+    assert!(unavailable(&absent), "keep the settings error on refresh");
+    let again = ContentIndex::load_after(&[], Some(&campaign), Some(&absent)).unwrap();
+    assert!(unavailable(&again), "a second refresh still needs settings");
+    assert!(!root.join("NPCs/Brynn.md").exists());
+    put(root, "Campaign.md", &configured);
+    let restored = absent.checked().unwrap();
+    assert!(make(&restored).is_ok_and(|note| note.text().contains("## The quay")));
 }
 
 #[test]
@@ -485,7 +1435,10 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         "Werewolf Lore",
     ];
     assert!(order.map(place).is_sorted(), "{wolves:?}");
-    assert_eq!(names(&index, index.world_files("川")), ["Azure 2"]);
+    assert_eq!(
+        names(&index, index.world_files("川").positions()),
+        ["Azure 2"]
+    );
     // One letter finds names, and not every text that has it.
     let found = names(&index, index.search("z"));
     assert!(!found.is_empty() && found.iter().all(|name| name.to_lowercase().contains('z')));
@@ -521,7 +1474,9 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     };
     searches::check('K', |words| titles(&mut lookup, words));
     let index = lookup.index().unwrap().clone();
-    searches::check('W', |words| names(&index, index.world_files(words)));
+    searches::check('W', |words| {
+        names(&index, index.world_files(words).positions())
+    });
 
     let said = "The abbess said that a piercing cold keeps the drowned in the crypt.";
     let night = |at: u128| written(at, &format!("Session {at}"), said);
@@ -687,7 +1642,9 @@ fn found_alone(index: &ContentIndex, texts: &[(usize, [String; 2])], query: &str
             let rank = |_| shelf.rank(&answer, 0, item.entry.kind == "creature");
             Some((answer.found().next().map(rank)?, item.origin, at))
         });
-    index.first(found.collect(), usize::MAX)
+    let mut found: Vec<_> = found.collect();
+    found.sort_unstable_by_key(|&(rank, origin, at)| (rank, origin, index.place_in_order(at)));
+    found.into_iter().map(|(.., at)| at).collect()
 }
 
 /// The word index never changes what is found, or its order. Each query is read against every entry
@@ -728,6 +1685,27 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
         found.retain(|&at| index.items[at].is_private());
         found
     };
+    for words in ["size:medium", "cr:1-3 size:medium", "class:wizard level:1"] {
+        let facts = Asked::read(words).facts;
+        let rows = index.tables.searched.iter().map(|at| at as usize);
+        let expected: Vec<_> = rows
+            .filter(|&at| facts.accepts_facts(index.facets[at].as_ref()))
+            .collect();
+        assert!(!expected.is_empty(), "{words}");
+        matching::POSTINGS_READ.set(0);
+        creature_filter::FACT_VISITS.set(0);
+        let mut found = index.search(words);
+        found.sort_unstable();
+        assert_eq!(found, expected, "{words}");
+        assert_eq!(
+            (
+                matching::POSTINGS_READ.get(),
+                creature_filter::FACT_VISITS.get()
+            ),
+            (0, 0),
+            "positions and facts read for {words}"
+        );
+    }
     let texts = read_alone(&index);
     let faults = "smuglers|wintr wolf|potoin of healng|cafe|spells";
     for query in faults.split('|') {
@@ -792,7 +1770,7 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
 
 #[test]
 fn a_heading_opens_its_note_there_whatever_the_note_is() {
-    let (_dir, campaign) = campaign_with(&[
+    let (dir, campaign) = campaign_with(&[
         (
             "Sessions/Session 1.md",
             &session(
@@ -902,6 +1880,42 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             assert!(
                 matches!(&lookup.here.seen.target, Some(Passage::Section { index, .. }) if *index == row + 1)
             );
+        }
+    }
+
+    // A series of new files arrives in reverse order. A snapshot already
+    // showing their headings must keep the same rows when another arrives.
+    let add = |index: &ContentIndex, n: usize| {
+        let path = format!("Watchtower {n:02}.md");
+        put(
+            dir.path(),
+            &path,
+            "## Sealmark\n\nOne.\n\n## Sealmark\n\nTwo.\n",
+        );
+        let next = index.followed(&[path].into()).unwrap();
+        assert_eq!(
+            next.added_since(index.generation()),
+            Some(index.items.len())
+        );
+        next
+    };
+    let old = (1..=40).rev().fold(index, |index, n| add(&index, n));
+    let files = old.world_files("watchtower");
+    let next = add(&old, 0);
+    assert_eq!(files.len(), 40);
+    assert_eq!(files.get(0), Some(old.at_path("Watchtower 01.md").unwrap()));
+    for (index, start) in [(old, 1), (next, 0)] {
+        let mut lookup = lookup_in(index, &campaign);
+        lookup.set_query("sealmark");
+        for n in start..=40 {
+            let path = format!("Watchtower {n:02}.md");
+            let at = lookup.index.as_ref().unwrap().at_path(&path).unwrap();
+            for slot in [0, 1] {
+                let row = (n - start) * 2 + slot;
+                let (matches, hit) = lookup.hit(row).unwrap();
+                assert_eq!(hit, Hit::Heading(at, slot));
+                assert_eq!(matches.hits.row_of(hit), Some(row));
+            }
         }
     }
 }
@@ -1018,6 +2032,54 @@ fn each_kind_of_result_has_a_second_line() {
         .chain(facts)
         .collect::<Vec<_>>();
     assert_eq!(said.join(" · "), "Armor · AC 14 · Weight 3 lb");
+
+    // Either session title hides the same heading. An event title does not.
+    let same = written(3, "MOON LANDING", "");
+    let other = written(1, "Harbour", "");
+    let event = Written {
+        place: WrittenIn::Event("landing".into()),
+        ..written(4, "Moon Landing", "")
+    };
+    lookup.set_written(vec![written(1, "Moon Landing", ""), same, event]);
+    let headings = |lookup: &mut Lookup, query: &str| {
+        lookup.search_for(query);
+        let found = lookup.matches().unwrap();
+        (0..found.hits.len())
+            .filter_map(|row| match found.hit(row).unwrap() {
+                Hit::Heading(_, n) => Some(n),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(headings(&mut lookup, "moon landing"), [2]);
+    assert!(lookup.replace_written(vec![other]));
+    let one_left = headings(&mut lookup, "moon landing");
+    assert!(lookup.replace_written(vec![written(3, "Harbour", "")]));
+    assert_eq!(headings(&mut lookup, "moon landing"), [1, 2]);
+    let before = lookup.matches().unwrap().source.clone();
+
+    // A file edit moves the heading to another slot before its written title changes.
+    let path = "Sessions/Session 1.md";
+    let text = session(
+        Uuid::from_u128(1),
+        "Moon Landing",
+        "## Harbour\n\n## Moon Landing",
+    );
+    splat_campaign::file_batch::outside::write(campaign.path.join(path), &text).unwrap();
+    let next = lookup
+        .index()
+        .unwrap()
+        .followed(&[path.to_owned()].into())
+        .unwrap();
+    lookup.take_index(next);
+    assert!(headings(&mut lookup, "harbour").is_empty());
+    assert_eq!(headings(&mut lookup, "moon landing"), [2]);
+    assert!(lookup.replace_written(vec![written(1, "Moon Landing", "")]));
+    assert!(headings(&mut lookup, "moon landing").is_empty());
+    let earlier = before.find("moon landing".into());
+    let at = earlier.source.index.at_path(path).unwrap();
+    assert!(earlier.hits.row_of(Hit::Heading(at, 1)).is_some());
+    assert_eq!(one_left, [2], "one session still has this title");
 }
 
 /// Where a link leads, in words: a path with its heading, or what else it is.
@@ -1053,6 +2115,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("Room.md", "A room.\n\n## 3\n"),
         ("Canvases/Low water.canvas", "{}"),
         ("Bestiary.html.md", "# Bestiary.html\n"),
+        ("Canvases/Low #1.canvas", "{}"),
         ("Room #3.md", "The third room.\n"),
         ("Harbour.md", &new_world("Harbour", docks, "")),
         (
@@ -1189,6 +2252,14 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let link = shelved.relative_link("A/Twin.md", Some(&dock));
     let twin = shelved.at_path("A/Twin.md").unwrap();
     assert_eq!(link, Some(RelativeLink::Note(twin, String::new())));
+    let canvases = |index: &ContentIndex, words: &str| {
+        index
+            .canvases_named(words)
+            .map(|(_, at)| index.canvases()[at].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(canvases(&index, "low"), ["Low water"]);
+    assert_eq!(canvases(&index, ".canvas"), ["Low water"]);
     // A canvas that comes or goes changes its links, also when another app does it.
     put(root, "Canvases/Neap.canvas", "{}");
     std::fs::remove_file(root.join("Canvases/Low water.canvas")).unwrap();
@@ -1198,6 +2269,8 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let gone = leads(&now, "Low water.canvas", None);
     assert_eq!(gone, "no Low water.canvas");
     assert!(now.link_generation > index.link_generation);
+    assert_eq!(canvases(&now, ".canvas"), ["Neap"]);
+    assert_eq!(canvases(&index, ".canvas"), ["Low water"]);
     // Bold words are a whole name. With two notes of that name they are a search.
     let mut lookup = lookup_in(index.clone(), &campaign);
     lookup.open_words("Room #3");
@@ -1382,6 +2455,276 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
 }
 
 #[test]
+fn a_common_place_search_reads_only_the_requested_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use matching::{POSTINGS_READ, order::PARTS_READ, shelf::RoaringBitmap};
+    let work = [200usize, 2_000].map(|size| {
+        let (dir, campaign) = campaign_with(&[]);
+        let name = |n: usize| {
+            let site = match n % 10 {
+                0 => "Atoll",
+                1 => "Mire",
+                2..=5 => "East Moor",
+                _ => "West Mire",
+            };
+            format!("{site} {n}")
+        };
+        for n in 0..size {
+            let mut fields = String::from("type: location");
+            if !n.is_multiple_of(10) {
+                let offset = match n % 10 {
+                    1 => 0,
+                    2..=5 => 1,
+                    _ => 2,
+                };
+                fields += &format!("\nin: '[[{}]]'", name(n / 10 * 10 + offset));
+            }
+            let title = name(n);
+            let text = new_world(&title, &fields, &format!("# {title}\n\nBy the water.\n"));
+            put(dir.path(), &format!("Sites/{title}.md"), &text);
+
+            // Dates alternate between the two names, in reverse numeric order.
+            let site = if n.is_multiple_of(2) { "Mire" } else { "Moor" };
+            let beacon = if n.is_multiple_of(50) { " Beacon" } else { "" };
+            let title = format!("{site} Fair {n}{beacon}");
+            let fields = format!("type: event\nwhen: {} days ago", n + 1);
+            let event = world_file(Uuid::from_u128(n as u128 + 1), &title, &fields, "");
+            put(dir.path(), &format!("History/{title}.md"), &event);
+        }
+        let index = load(&campaign);
+        let filter = creature_filter::Filter::default();
+        // History is ordered by date even when its hits are sparse. The first
+        // matching date can be at the far end of the group.
+        let history = (2, HISTORY.to_owned());
+        let check_dates = |rows: &WorldRows, step: usize| {
+            let count = size / step;
+            assert_eq!(rows.len(), count);
+            let spans = rows.span_count();
+            assert!(
+                (1..=32).contains(&spans),
+                "kept {spans} spans for {count} dates"
+            );
+            let at = |n: usize| index.position(Uuid::from_u128(n as u128 + 1)).unwrap();
+            for row in [0, count / 2, count - 1] {
+                let note = at((count - 1 - row) * step);
+                assert_eq!(rows.get(row), Some((note, 0)));
+                assert_eq!(rows.row_of(&index, note), Some(row));
+            }
+            let choice = |n| number(at(n));
+            assert_eq!(
+                rows.first_in(&RoaringBitmap::from_iter([choice(0)])),
+                Some(count - 1)
+            );
+            assert_eq!(
+                rows.first_in(&RoaringBitmap::from_iter([choice(0), choice(step)])),
+                Some(count - 2)
+            );
+            if step > 1 {
+                assert_eq!(rows.first_in(&RoaringBitmap::from_iter([choice(1)])), None);
+                assert_eq!(rows.row_of(&index, at(1)), None);
+            }
+            let place = index.at_path("Sites/Atoll 0.md").unwrap();
+            assert_eq!(
+                rows.first_in(&RoaringBitmap::from_iter([number(place)])),
+                None
+            );
+            assert_eq!(rows.first_in(&RoaringBitmap::new()), None);
+            assert_eq!(rows.row_of(&index, place), None);
+            assert_eq!(rows.get(count), None);
+            let reads = PARTS_READ.get();
+            assert!(
+                reads <= 512,
+                "visited {reads} parts for forward, reverse and first matches in {size} dates"
+            );
+        };
+        let (sparse, _) = index.world_found("mire beacon", &filter);
+        PARTS_READ.set(0);
+        check_dates(&index.world_list(&sparse, false)[&history], 50);
+        // Atoll drops out first. The second letter hides East Moor as well.
+        [("m", 9), ("mi", 5)].map(|(words, per_island)| {
+            let count = size / 10 * per_island;
+            let before = entry_work_done();
+            POSTINGS_READ.set(0);
+            let (found, answer) = index.world_found(words, &filter);
+            PARTS_READ.set(0);
+            let groups = index.world_list(&found, false);
+            let best = index.world_best(answer.as_ref(), found).unwrap();
+            let rows = &groups[&(1, "Locations".to_owned())];
+            assert_eq!(rows.len(), count);
+            assert_eq!(rows.first_in(&best), Some(0));
+            for row in (0..36).chain([count / 2, count - 1]) {
+                let (at, depth) = rows.get(row).unwrap();
+                assert_eq!(rows.row_of(&index, at), Some(row));
+                let expected = if words == "mi" {
+                    let root_count = size / 10;
+                    if row < root_count {
+                        (1 + row * 10, 0)
+                    } else {
+                        let n = row - root_count;
+                        (n / 4 * 10 + 6 + n % 4, 0)
+                    }
+                } else {
+                    let offset = [1, 2, 6, 7, 8, 9, 3, 4, 5][row % 9];
+                    let depth = [0, 1, 2, 2, 2, 2, 1, 1, 1][row % 9];
+                    (row / 9 * 10 + offset, depth)
+                };
+                assert_eq!(
+                    (&index.items[at].entry.name, depth),
+                    (&name(expected.0), expected.1)
+                );
+            }
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            check_dates(&groups[&history], if words == "mi" { 2 } else { 1 });
+            cost
+        })
+    });
+    assert!(
+        work.iter().flatten().all(|&(rank, rows, postings)| {
+            rank <= 128 && (38..=128).contains(&rows) && postings <= 128
+        }),
+        "ranks, rows and postings at 200 and 2,000 notes {work:?}"
+    );
+}
+
+#[test]
+fn filtered_places_follow_the_shown_parents_in_name_order() {
+    use matching::shelf::RoaringBitmap;
+    let (dir, campaign) = campaign_with(&[]);
+    let sites = [
+        ("Bay", "Pool"),
+        ("Cave 10", "Bay"),
+        ("Cave 2", "Bay"),
+        ("Cove", "Gone"),
+        ("Dock", "Cave 2"),
+        ("Isle", "Isle"),
+        ("Jetty", "Bay"),
+        ("Pool", "Reef"),
+        ("Reef", "Pool"),
+    ];
+    let write = |i: usize, title: &str, parent: &str, fields: &str, text: &str| {
+        let fields = format!("in: '[[{parent}]]'\n{fields}");
+        let note = world_file(Uuid::from_u128(i as u128 + 1), title, &fields, text);
+        let path = format!("{}.md", sites[i].0);
+        put(dir.path(), &path, &note);
+        path
+    };
+    let location = "type: location";
+    for (i, &(title, parent)) in sites.iter().enumerate() {
+        write(i, title, parent, location, "");
+    }
+    let initial = load(&campaign);
+    let position =
+        |index: &ContentIndex, i: usize| index.position(Uuid::from_u128(i as u128 + 1)).unwrap();
+    let positions = |index: &ContentIndex| {
+        (0..sites.len())
+            .map(|i| position(index, i))
+            .collect::<Vec<_>>()
+    };
+    let id = |i| initial.items[position(&initial, i)].entry.id;
+    assert!(!initial.in_place_loop(id(0)));
+    assert!(initial.in_place_loop(id(5)));
+    assert_eq!(
+        initial.place_loop_words(id(5)).as_deref(),
+        Some("Isle is in Isle. Change one of them.")
+    );
+    assert_eq!(
+        initial.place_loop_words(id(7)).as_deref(),
+        Some("Pool is in Reef, and Reef is in Pool. Change one of them.")
+    );
+    let key = (1, "Locations".to_owned());
+    let listed = |index: &ContentIndex| {
+        let found = index.world_found("", &creature_filter::Filter::default()).0;
+        index.world_list(&found, false).remove(&key).unwrap()
+    };
+    let old = listed(&initial);
+    let expected = [
+        (3, 0),
+        (5, 0),
+        (7, 0),
+        (0, 1),
+        (2, 2),
+        (4, 3),
+        (1, 2),
+        (6, 2),
+        (8, 0),
+    ];
+    let original = || {
+        assert_eq!(old.len(), expected.len());
+        for (row, (i, depth)) in expected.into_iter().enumerate() {
+            assert_eq!(old.get(row), Some((position(&initial, i), depth)));
+        }
+    };
+    original();
+    let compare = |index: &ContentIndex| {
+        let mut sites = positions(index);
+        sites.retain(|&at| index.world_group_key(at) == key);
+        index.sort_positions(&mut sites);
+        for mask in 1usize..(1 << sites.len()) {
+            let subset: Vec<_> = sites
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &at)| (mask & (1 << i) != 0).then_some(at))
+                .collect();
+            let want = index.location_tree(&subset);
+            let found: RoaringBitmap = subset.iter().copied().map(number).collect();
+            let rows = index.world_list(&found, false).remove(&key).unwrap();
+            assert_eq!(rows.len(), subset.len());
+            assert_eq!(rows.get(rows.len()), None);
+            for (row, &(at, depth)) in want.iter().enumerate() {
+                assert_eq!(rows.get(row), Some((at, depth)));
+                assert_eq!(rows.row_of(index, at), Some(row));
+                assert_eq!(
+                    rows.first_in(&RoaringBitmap::from_iter([number(at)])),
+                    Some(row)
+                );
+            }
+            for at in &sites {
+                if !found.contains(number(*at)) {
+                    assert_eq!(rows.row_of(index, *at), None);
+                }
+            }
+            let best: RoaringBitmap = sites.iter().step_by(2).copied().map(number).collect();
+            let first = want.iter().position(|&(at, _)| best.contains(number(at)));
+            assert_eq!(rows.first_in(&best), first);
+        }
+    };
+    compare(&initial);
+    let mut index = initial.clone();
+    for (title, parent, fields, text, same_links) in [
+        ("Bay", "Pool", location, "A harbour.", true),
+        ("Bay", "Pool", "type: npc", "", true),
+        ("Bay", "Pool", "type: location\nwhen: 2026-01-01", "", true),
+        ("Bay", "Reef", location, "", false),
+        ("West Bay", "Reef", location, "", false),
+    ] {
+        let path = write(0, title, parent, fields, text);
+        let next = index.followed(&[path].into()).unwrap();
+        assert_eq!(Arc::ptr_eq(&index.parents, &next.parents), same_links);
+        if !text.is_empty() {
+            assert!(old.keeps_order(&listed(&next)));
+        }
+        compare(&next);
+        original();
+        let names = |index: &ContentIndex| {
+            let rows = listed(index);
+            (0..rows.len())
+                .map(|row| {
+                    let (at, depth) = rows.get(row).unwrap();
+                    (index.items[at].entry.name.clone(), depth)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&next), names(&load(&campaign)));
+        index = next;
+    }
+}
+
+#[test]
 fn places_groups_and_events_connect_from_both_ends() {
     let city = Uuid::new_v4();
     let zarel = "  type: npc\n  in: '[[The Arena]]'\n  part_of: ['[[Guild]]', '[[Nobody]]']";
@@ -1398,7 +2741,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     let loops = [("Ring", "Rung"), ("Rung", "Ring")].map(|(name, other)| {
         new_world(name, &format!("  type: location\n  in: '[[{other}]]'"), "")
     });
-    let (_dir, campaign) = campaign_with(&[
+    let (dir, campaign) = campaign_with(&[
         ("NPCs/Zarel.md", &zarel),
         (
             "NPCs/Rook.md",
@@ -1470,11 +2813,7 @@ fn places_groups_and_events_connect_from_both_ends() {
             mention.line.map(|line| from.lines[line].words()),
         )
     };
-    let about: Vec<_> = index
-        .lines_about(id("Horn Rings"))
-        .iter()
-        .map(row)
-        .collect();
+    let about: Vec<_> = index.lines_about(id("Horn Rings")).map(row).collect();
     let look = Some("Look: Gilded horn rings.".to_owned());
     let expected = [
         ("Setting", None),
@@ -1490,8 +2829,14 @@ fn places_groups_and_events_connect_from_both_ends() {
         names(&index, index.members(id("Guild")).to_vec()),
         ["Zarel"]
     );
-    assert_eq!(names(&index, index.contents(city, true)).len(), 2);
-    assert_eq!(names(&index, index.contents(city, false)), ["The Arena"]);
+    let contents = |nested| {
+        index
+            .contents(city, nested)
+            .into_iter()
+            .map(|at| at as usize)
+    };
+    assert_eq!(names(&index, contents(true)).len(), 2);
+    assert_eq!(names(&index, contents(false)), ["The Arena"]);
     let groups = index.groups_of(&index.items[at("Zarel")].entry);
     let expected = [
         ("Guild".to_owned(), Some(at("Guild"))),
@@ -1616,6 +2961,514 @@ fn places_groups_and_events_connect_from_both_ends() {
     ] {
         lookup.set_query(words);
         assert_eq!(lookup.new_name().as_deref(), name, "{words}");
+    }
+
+    // A date shared by several files sorts by title, then file number.
+    // A loose date goes last. An undated note stays out of both lists.
+    for (path, title, date) in [
+        ("Bell", "Alarm", "when: 90 years ago"),
+        ("Horn", "alarm", "when: 90 years ago"),
+        ("Smoke", "Ash", "when: one summer"),
+        ("Tower", "Tower", ""),
+    ] {
+        let text = new_world(title, &format!("type: lore\n{date}"), "[[The Arena]]\n");
+        put(dir.path(), &format!("History/{path}.md"), &text);
+    }
+    let index = load(&campaign);
+    let event = |name| index.at_path(&format!("History/{name}.md")).unwrap();
+    let mut tied = [event("Bell"), event("Horn")];
+    tied.sort();
+    let expected = [
+        event("Massacre"),
+        tied[0],
+        tied[1],
+        event("Revolt"),
+        event("Smoke"),
+    ];
+    let arena = index.at_path("Places/The Arena.md").unwrap();
+    assert_eq!(index.history_of(index.items[arena].entry.id), expected);
+    let groups = index.world_list(&index.tables.world_set, false);
+    let dates = &groups[&(2, HISTORY.to_owned())];
+    assert!(dates.all_rows().map(|(at, _)| at).eq(expected));
+}
+
+#[test]
+fn common_session_headings_need_only_the_shown_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+
+    let costs = [150, 1_500].map(|size| {
+        let root = std::path::Path::new("Campaign");
+        let folder = root.join("Sessions");
+        let body = "## What happened\n\nWe arrived.\n\n## Next time\n";
+        let mut notes = Vec::new();
+        let items = (1..=size).map(|n| {
+            let id = Uuid::from_u128(n as u128);
+            let path = folder.join(format!("Session {n} - Landing.md"));
+            let title = format!("Session {n}: Landing");
+            let text = format!(
+                "---\nsession_id: {id}\nsession_title: Landing\nsession_number: {n}\n---\n\n# {title}\n\n{body}"
+            );
+            let note = world::plain_note(root, &folder, &path, None, || Some(text)).unwrap();
+            assert_eq!(note.role, Role::Session);
+            notes.push(written(n as u128, &title, body));
+            Arc::new(note_item(note, &Default::default(), &Default::default()))
+        });
+        let mut index = ContentIndex {
+            items: items.collect(),
+            ..Default::default()
+        };
+        assert_eq!(index.items[0].headings()[0].0, "Session 1: Landing");
+        index.tables = Arc::new(load::Tables::of(&index, None));
+        index.index_words();
+        let mut lookup = Lookup::default();
+        lookup.set_written(notes);
+        lookup.take_index(index);
+        lookup.set_query("dragon");
+        let queries = [
+            "wha", "what", "what h", "what ha", "what hap", "what happ", "what happe",
+            "what happen", "what happene", "what happened", "what happened?", "what hapened",
+            "next time", "sess",
+        ];
+        queries.map(|words| {
+            OUTLINES_READ.set(0);
+            let before = entry_work_done()[EntryWork::Rank as usize];
+            if words == "what" {
+                let mut changed = lookup.written_at(1).unwrap().clone();
+                changed.text = format!("{body}We left.").into();
+                assert!(lookup.replace_written(vec![changed]));
+            }
+            lookup.set_query(words);
+            let found = lookup.matches().unwrap();
+            let title = words == "sess";
+            assert_eq!(found.hits.len(), if title { size } else { 2 * size });
+            let (heading, name) = if words == "next time" {
+                (2, "Next time")
+            } else {
+                (1, "What happened")
+            };
+            let check = |row, hit| {
+                assert_eq!(found.hit(row), Some(hit), "{words}, row {row}");
+                assert_eq!(found.hits.row_of(hit), Some(row), "{words}, row {row}");
+            };
+            for at in 0..size {
+                if !title {
+                    check(at, Hit::Heading(at, heading));
+                }
+                check(if title { at } else { size + at }, Hit::Written(at));
+            }
+            let reads = OUTLINES_READ.get();
+            let ranks = entry_work_done()[EntryWork::Rank as usize] - before;
+            eprintln!("{size} sessions, {words} read {reads} outlines and ranked {ranks} rows");
+            if !title {
+                let open = lookup.reading_file().unwrap();
+                assert_eq!(open.path, "Sessions/Session 1 - Landing.md", "{words}");
+                assert_eq!(open.heading.as_deref(), Some(name), "{words}");
+            }
+            (reads, ranks)
+        })
+    });
+    assert!(
+        costs
+            .iter()
+            .flatten()
+            .all(|&(read, ranks)| read <= RESULTS_LISTED && ranks == 0),
+        "outlines read and individual ranks at 150 and 1,500 sessions: {costs:?}"
+    );
+}
+
+#[test]
+fn a_common_name_needs_only_the_shown_rows_in_lookup() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::matching::POSTINGS_READ;
+    // A long note in twenty. The same search reaches notes and written sessions.
+    let detail = (0..512)
+        .map(|n| format!("crossing{n} "))
+        .collect::<String>();
+    let extra = |at: usize| {
+        if at.is_multiple_of(20) {
+            detail.as_str()
+        } else {
+            ""
+        }
+    };
+    let costs = [5_000, 20_000].map(|size| {
+        let items = (0..size).map(|at| {
+            let name = format!("Mimic meeting {at}");
+            let body = format!(
+                "## Meeting [Moon] {at}\n\n## Mooring\n\n{}The {name} was here with the party.\n",
+                extra(at)
+            );
+            let entry = world::note_entry(&format!("{name}.md"), &name, body.clone());
+            Arc::new(Item {
+                note: Some((Role::World, None)),
+                ..Item::plain(entry, String::new(), body.to_lowercase())
+            })
+        });
+        let mut index = ContentIndex {
+            items: items.collect(),
+            ..Default::default()
+        };
+        index.tables = Arc::new(load::Tables::of(&index, None));
+        index.index_words();
+        let written = (0..size / 10).map(|at| {
+            written(
+                at as u128,
+                &format!("Mimic meeting {at}"),
+                &format!("{}The party came.", extra(at)),
+            )
+        });
+        let mut lookup = Lookup {
+            open: true,
+            index: Some(Arc::new(index)),
+            ..Default::default()
+        };
+        lookup.set_written(written.collect());
+        lookup.set_query("dragon");
+        let typed = ["m", "mi", "mimic", "mimic m", "mimic me"].map(|words| {
+            POSTINGS_READ.set(0);
+            let before = entry_work_done();
+            let started = std::time::Instant::now();
+            lookup.set_query(words);
+            let notes = size + size / 10;
+            let headings = if words == "m" { 2 * size } else { 0 };
+            assert_eq!(lookup.match_count(), notes + headings);
+            if headings > 0 {
+                for row in [0, 1, size, headings - 1] {
+                    let opens = lookup.result_opens(notes + row).unwrap().0;
+                    assert_eq!(opens, Showing::Entry(row / 2));
+                }
+            }
+            assert!(
+                lookup
+                    .kinds()
+                    .contains(&(filters::Kind::Session, size / 10))
+            );
+            assert!(
+                lookup
+                    .kinds()
+                    .contains(&(filters::Kind::Entry(presentation::Section::World), size))
+            );
+            for row in (0..8).chain(size - 8..size) {
+                assert_eq!(lookup.result_opens(row).unwrap().0, Showing::Entry(row));
+            }
+            assert_eq!(lookup.result_opens(size).unwrap().0, Showing::Written(0));
+            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic meeting 0");
+            let selected = entry_work_done()[EntryWork::SearchRow as usize];
+            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic meeting 0");
+            assert_eq!(lookup.result_opens(size).unwrap().0, Showing::Written(0));
+            if headings > 0 {
+                assert_eq!(lookup.result_opens(notes + 1).unwrap().0, Showing::Entry(0));
+            }
+            assert_eq!(
+                entry_work_done()[EntryWork::SearchRow as usize],
+                selected,
+                "drawing the same results again must reuse the selected hits"
+            );
+            let index = lookup.index.as_ref().unwrap();
+            assert_eq!(index.search_best(words, 4), [0, 1, 2, 3]);
+            let (found, answer) = index.world_found(words, &Default::default());
+            assert_eq!(found.len(), size as u64);
+            assert!(index.world_named(&found, words));
+            assert_eq!(
+                index.world_best(answer.as_ref(), found.clone()),
+                Some(found)
+            );
+            let elapsed = started.elapsed();
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            eprintln!("Lookup {size} {words}: {cost:?} in {elapsed:?}");
+
+            POSTINGS_READ.set(0);
+            let rows = entry_work_done()[EntryWork::SearchRow as usize];
+            let named = index.named_with(words, &[8], 9);
+            assert_eq!(named, [8, 0, 1, 2, 3, 4, 5, 6, 7]);
+            let rows = entry_work_done()[EntryWork::SearchRow as usize] - rows;
+            let visits = POSTINGS_READ.get();
+            assert!(
+                rows <= 9 && visits <= 16,
+                "{rows} rows and {visits} positions to find nine links in {size} notes"
+            );
+
+            // Placing a note on the Canvas needs a count and the requested page.
+            let rows = entry_work_done()[EntryWork::SearchRow as usize];
+            let files = index.world_files(words);
+            assert_eq!(files.len(), size);
+            for at in [0, size - 1] {
+                assert_eq!(files.get(at), Some(at));
+                assert_eq!(files.row_of(at), Some(at));
+            }
+            let reads = entry_work_done()[EntryWork::SearchRow as usize] - rows;
+            let before = entry_work_done()[EntryWork::SearchRow as usize];
+            let pinned = index.pin_candidates(words).take(9);
+            assert!(pinned.eq(0..9));
+            let pins = entry_work_done()[EntryWork::SearchRow as usize] - before;
+            assert_eq!(
+                (reads, pins),
+                (2, 9),
+                "two canvas rows and nine pin suggestions in {size} files"
+            );
+            cost
+        });
+        // A corrected heading with a bracketed label fits the whole name.
+        // It precedes the longer titles of its note and the written sessions.
+        let corrected = ["meetign", "meetign m"].map(|words| {
+            POSTINGS_READ.set(0);
+            let before = entry_work_done();
+            let started = std::time::Instant::now();
+            lookup.set_query(words);
+            assert_eq!(lookup.match_count(), 2 * size + size / 10);
+            for row in (0..4).chain(size - 4..size) {
+                assert_eq!(lookup.hit(row).unwrap().1, Hit::Heading(row, 0));
+                assert_eq!(lookup.hit(row + size).unwrap().1, Hit::Entry(row));
+            }
+            assert_eq!(lookup.hit(2 * size).unwrap().1, Hit::Written(0));
+            let index = lookup.index.as_ref().unwrap();
+            let (found, answer) = index.world_found(words, &Default::default());
+            assert_eq!(found.len(), size as u64);
+            assert!(!index.world_named(&found, words));
+            assert_eq!(
+                index.world_best(answer.as_ref(), found.clone()),
+                Some(found)
+            );
+            let elapsed = started.elapsed();
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            eprintln!("Lookup {size} {words}: {cost:?} in {elapsed:?}");
+            cost
+        });
+
+        // These words occur only in prose or in the second heading. An
+        // entry, a heading and a written session have different positions.
+        let prose = ["par", "party", "moori"].map(|words| {
+            POSTINGS_READ.set(0);
+            let before = entry_work_done();
+            lookup.set_query(words);
+            let heading = words == "moori";
+            let count = if heading { 2 * size } else { size + size / 10 };
+            assert_eq!(lookup.match_count(), count);
+            for row in 0..5 {
+                assert!(!lookup.result_row(row).unwrap().title.is_empty());
+            }
+            let index = lookup.index.as_ref().unwrap();
+            let (found, answer) = index.world_found(words, &Default::default());
+            assert_eq!(found.len(), size as u64);
+            assert_eq!(
+                index.world_best(answer.as_ref(), found.clone()),
+                Some(found)
+            );
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            eprintln!("Lookup body {size} {words}: {cost:?}");
+            for row in 0..count {
+                let (matches, hit) = lookup.hit(row).unwrap();
+                let expected = match (heading, row < size) {
+                    (true, true) => Hit::Heading(row, 1),
+                    (true, false) => Hit::Entry(row - size),
+                    (false, true) => Hit::Entry(row),
+                    (false, false) => Hit::Written(row - size),
+                };
+                assert_eq!(hit, expected);
+                assert_eq!(matches.hits.row_of(hit), Some(row));
+            }
+            cost
+        });
+        [typed.as_slice(), corrected.as_slice(), prose.as_slice()].concat()
+    });
+    assert!(
+        costs
+            .iter()
+            .flatten()
+            .all(|&(ranks, rows, places)| ranks <= 32 && (1..=32).contains(&rows) && places <= 64),
+        "ranks, rows and visits at 5,000 and 20,000 notes: {costs:?}"
+    );
+}
+
+#[test]
+fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
+    use crate::matching::POSTINGS_READ;
+    use crate::matching::shelf::{Form, RoaringBitmap, Texts};
+
+    let long = |bytes: usize| {
+        let text = "fog ".repeat((bytes - 6) / 4);
+        format!("{text:width$}beacon", width = bytes - 6)
+    };
+    let varied = |count: usize| {
+        (0..count)
+            .map(|at| format!("term{at} "))
+            .collect::<String>()
+    };
+    let at_limit = "a".repeat(64);
+    let longer_word = "b".repeat(65);
+    let over_bytes = long(12_289).replacen("fog", "new", 1);
+    let mut rows = vec![
+        "CAFÉ: an O’Brien — café. River-gate by the river, 12 and 120.".to_owned(),
+        "party party. Beacon! Côté, cafe\u{301}, 北海道.".to_owned(),
+        format!("{at_limit} party"),
+        format!("{longer_word} party"),
+        varied(256),
+        varied(257),
+        long(4096),
+        long(65_536),
+        "kit kit".to_owned(),
+        long(4097),
+        varied(768),
+        varied(769),
+        long(12_288),
+        over_bytes.clone(),
+    ];
+    // Many different words can have the same prefix.
+    rows.extend((0..300).map(|at| format!("harbor{at}")));
+    let check = |texts: &dyn Texts, rows: &[String]| {
+        let odd: RoaringBitmap = (1..rows.len() as u32).step_by(2).collect();
+        let mut cases = vec![
+            vec![Form::Word("kit".into()), Form::Start("par".into())],
+            vec![Form::Word("kit".into()), Form::Text("the river".into())],
+        ];
+        for word in [
+            "CAFÉ",
+            "café",
+            "af",
+            "cafe\u{301}",
+            "北海",
+            "O’Brien",
+            "gate",
+            "river-gate",
+            "the river",
+            "12",
+            "term25",
+            "term255",
+            "term256",
+            "term767",
+            "term768",
+            &at_limit,
+            &longer_word,
+            "harbor",
+            "party",
+            "eacon",
+            "beacon",
+            "kit",
+            "fog",
+            "new",
+        ] {
+            cases.extend([
+                vec![Form::Text(word.into())],
+                vec![Form::Start(word.into())],
+                vec![Form::Word(word.into())],
+            ]);
+        }
+        for forms in cases {
+            let matches = |(at, text): (usize, &String)| {
+                forms
+                    .iter()
+                    .any(|form| form.is_in(text))
+                    .then_some(at as u32)
+            };
+            let all: RoaringBitmap = rows.iter().enumerate().filter_map(matches).collect();
+            assert_eq!(texts.holding(&forms, None), all, "{forms:?}");
+            assert_eq!(texts.holding(&forms, Some(&odd)), &all & &odd, "{forms:?}");
+        }
+    };
+    let mut texts = ContentIndex::default().texts;
+    for (at, text) in rows.iter().enumerate() {
+        texts.replace(at, |add| add(text));
+    }
+    let old = (texts.clone(), rows.clone());
+    for (at, text) in [
+        (0, long(65_536)),
+        (1, "party".to_owned()),
+        (3, "café river-gate".to_owned()),
+        (4, varied(257)),
+        (5, varied(256)),
+        (6, "kit".to_owned()),
+        (7, String::new()),
+        (8, "new kit".to_owned()),
+        (9, long(4096)),
+        (10, varied(769)),
+        (11, varied(768)),
+        (12, over_bytes),
+        (13, long(12_288)),
+    ] {
+        texts.replace(at, |add| add(&text));
+        rows[at] = text;
+    }
+    check(&texts, &rows);
+    check(&old.0, &old.1);
+
+    // At either limit all the notes share one word list. Beyond it the
+    // exact search checks every eligible note, right up to the last word.
+    let all: RoaringBitmap = (0..32u32).collect();
+    let even: RoaringBitmap = all.iter().step_by(2).collect();
+    let check_work = |texts: &dyn Texts, indexed: bool| {
+        for form in [Form::Start("bea".into()), Form::Text("beacon".into())] {
+            for (of, expected) in [(None, &all), (Some(&even), &even)] {
+                POSTINGS_READ.set(0);
+                assert_eq!(texts.holding(std::slice::from_ref(&form), of), *expected);
+                let visits = if indexed { 1 } else { expected.len() as usize };
+                assert_eq!(POSTINGS_READ.get(), visits, "{form:?}, indexed {indexed}");
+            }
+        }
+    };
+    for (within, over) in [
+        (long(4097), long(65_536)),
+        (long(12_288), long(12_289)),
+        (varied(767) + "beacon", varied(768) + "beacon"),
+    ] {
+        let mut texts = ContentIndex::default().texts;
+        for at in all.iter() {
+            texts.replace(at as usize, |add| add(&within));
+        }
+        for (text, indexed) in [(&over, false), (&within, true)] {
+            let old = texts.clone();
+            for at in all.iter() {
+                texts.replace(at as usize, |add| add(text));
+            }
+            check_work(&texts, indexed);
+            check_work(&old, !indexed);
+        }
+    }
+}
+
+#[test]
+fn choosing_a_stat_block_reads_only_the_requested_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    for size in [2_500, 10_000] {
+        let items = (0..size).map(|n| {
+            let name = format!("Watch Guard {n}");
+            let mut entry = world::note_entry(&format!("{name}.md"), &name, String::new());
+            entry.kind = "creature".into();
+            Arc::new(Item::plain(entry, String::new(), String::new()))
+        });
+        let mut index = ContentIndex {
+            items: items.collect(),
+            ..Default::default()
+        };
+        index.tables = Arc::new(load::Tables::of(&index, None));
+        index.index_words();
+        let skip = index.items[1].entry.id;
+        for words in ["w", "wa", "watch"] {
+            let before = entry_work_done()[EntryWork::SearchRow as usize];
+            let rows = index.creatures_matching(words, &[skip]);
+            assert_eq!(rows.len(), size - 1);
+            assert_eq!(rows.row_of(1), None);
+            for (row, at) in [(0, 0), (1, 2), (size - 2, size - 1)] {
+                assert_eq!(rows.get(row), Some(at));
+                assert_eq!(rows.row_of(at), Some(row));
+            }
+            let reads = entry_work_done()[EntryWork::SearchRow as usize] - before;
+            assert_eq!(reads, 3, "three stat blocks in {size} creatures");
+        }
     }
 }
 
@@ -1857,9 +3710,235 @@ fn a_late_answer_opens_only_what_the_dm_still_asks_for() {
     assert!(lookup.results_shown(), "the open note is gone");
 }
 
+fn settled_index(
+    lookup: &mut Lookup,
+    ctx: &StateContext,
+    campaigns: &Campaigns,
+) -> Arc<ContentIndex> {
+    lookup.poll(ctx, campaigns);
+    while lookup.wait_for_load() {
+        lookup.poll(ctx, campaigns);
+    }
+    assert!(!lookup.updating_index());
+    lookup.index().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn one_sync_change_checks_only_the_changed_file() {
+    let visited = [16, 512].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        for at in 0..count {
+            put(dir.path(), &format!("Places/Place {at}.md"), "Still water.");
+        }
+        let settings = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+        campaigns.open_for_test(&campaign);
+        let ctx = StateContext::new();
+        let mut lookup = Lookup::default();
+        let index = settled_index(&mut lookup, &ctx, &campaigns);
+        assert_eq!(index.files_seen.len(), count + 1, "notes and Campaign.md");
+        let note = "Places/Place 1.md";
+        let temp = "Places/sync.tmp";
+        put(dir.path(), temp, "A silvery kingfisher.");
+        std::fs::rename(dir.path().join(temp), dir.path().join(note)).unwrap();
+        *crate::stamp::VISITED.lock().unwrap() = Some((dir.path().to_owned(), BTreeSet::new()));
+        lookup.check_files();
+        let index = settled_index(&mut lookup, &ctx, &campaigns);
+        let (_, files) = crate::stamp::VISITED.lock().unwrap().take().unwrap();
+        assert_eq!(paths(&index, index.search("kingfisher")), [note]);
+        assert!(files.contains(std::path::Path::new(note)));
+        let reload = lookup.files_changed;
+        if count == 16 {
+            // A full request overtakes the file read. Its outside notice must survive.
+            put(dir.path(), note, "A still bay.");
+            lookup.files_changed = false;
+            lookup.check_files();
+            lookup.poll(&ctx, &campaigns);
+            assert!(lookup.wait_for_load());
+            lookup.poll(&ctx, &campaigns);
+            assert!(lookup.updating_index());
+            lookup.refresh();
+            settled_index(&mut lookup, &ctx, &campaigns);
+            assert!(lookup.files_changed);
+            // An explicit request from another reader is independent of the result.
+            put(dir.path(), note, "A quiet bay.");
+            lookup.check_files();
+            settled_index(&mut lookup, &ctx, &campaigns);
+            assert!(lookup.files_changed);
+            // The watcher lost its coverage. Even one apparently safe change is broad.
+            lookup.load.disk = Disk::default();
+            let mut check = |text: &str, broad: bool| {
+                put(dir.path(), note, text);
+                lookup.files_changed = false;
+                lookup.check_files();
+                if !broad {
+                    lookup.poll(&ctx, &campaigns);
+                    assert!(lookup.wait_for_load());
+                    assert!(
+                        matches!(lookup.poll(&ctx, &campaigns), ReaderCheck::Drafts),
+                        "check drafts immediately after {text}"
+                    );
+                }
+                settled_index(&mut lookup, &ctx, &campaigns);
+                assert_eq!(
+                    lookup.files_changed, broad,
+                    "reload all readers after {text}"
+                );
+            };
+            check("A bay after a full stamp walk.", true);
+            put(dir.path(), "Places/Place 2.md", "A heron.");
+            check("Two files changed.", true);
+            check("---\ntags: [river]\n---\nA property changed.", false);
+            check("---\naliases: [Pier]\n---\nA new alias.", true);
+            check("---\naliases: [\n---\nA broken property.", true);
+            check("The property was repaired.", true);
+            let typed = new_world("Place 1", "type: location", "A typed note.");
+            check(&typed, true);
+            check(&format!("{typed} New words in the Library too."), false);
+            let with = |field| {
+                typed.replace(
+                    "splat_type: location",
+                    &format!("splat_type: location\n{field}"),
+                )
+            };
+            check(&with("splat_status: abandoned"), false);
+            check(&with("aliases: [Marsh]"), true);
+            check(&typed, true);
+            check(&typed.replace("Place 1", "Marsh"), true);
+            check(&typed, true);
+            check(&with("splat_stat_block: '[[Marsh Beast]]'"), true);
+            check(&typed, true);
+            check(&with("splat_status: [abandoned]"), true);
+            check(&typed, true);
+            check(&with("splat_when: 3 days ago"), false);
+            check(&typed, false);
+            check(
+                &typed.replace("splat_type: location", "splat_requires: [missing]"),
+                true,
+            );
+        }
+        assert!(!reload, "a plain note kept its identity");
+        files.len()
+    });
+    assert_eq!(
+        visited,
+        [1, 1],
+        "files checked after one sync change in 16 and 512 notes"
+    );
+
+    // The kernel accepts a watch here but cannot report changes to these files.
+    let proc = Campaign::local(Uuid::nil(), "Probe", "/proc/sys/fs/inotify");
+    let mut watches = watch::Watches::start(&[], Some(&proc));
+    assert!(
+        watches.paths(&proc.path).is_none(),
+        "a folder without reliable events needs a full check"
+    );
+}
+
+#[test]
+fn sync_follows_new_folders_moves_partial_writes_and_deletes() {
+    use std::io::Write;
+    let (dir, campaign) = campaign_with(&[("Pier.md", "Waiting.")]);
+    let settings = tempfile::tempdir().unwrap();
+    let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+    campaigns.open_for_test(&campaign);
+    let (shelf, modules) = package();
+    campaigns.register_module(modules[0].clone()).unwrap();
+    let beast = creature("Bog Beast", "splat_key: fen_book:creatures/bog-beast\n");
+    put(shelf.path(), "Beast.md", &beast);
+    // The package is missing when the window opens.
+    let spare = tempfile::tempdir().unwrap();
+    let away = spare.path().join("Away");
+    std::fs::rename(shelf.path(), &away).unwrap();
+    let ctx = StateContext::new();
+    let mut lookup = Lookup::default();
+    settled_index(&mut lookup, &ctx, &campaigns);
+    let mut check = || {
+        lookup.check_files();
+        settled_index(&mut lookup, &ctx, &campaigns)
+    };
+    let mut partial = std::fs::File::create(dir.path().join("New.md")).unwrap();
+    partial.write_all(b"On Mistmere.").unwrap();
+    let index = check();
+    assert_eq!(paths(&index, index.search("mistmere")), ["New.md"]);
+    partial.write_all(b" Captain Xyrwen.").unwrap();
+    drop(partial);
+    std::fs::rename(&away, shelf.path()).unwrap();
+    let index = check();
+    assert_eq!(paths(&index, index.search("xyrwen")), ["New.md"]);
+    assert!(index.items.iter().any(|item| item.entry.path == "Beast.md"));
+    put(shelf.path(), "Beast.md", &format!("{beast}\nA zylvark.\n"));
+    let index = check();
+    assert_eq!(paths(&index, index.search("zylvark")), ["Beast.md"]);
+    put(dir.path(), "Bay/Coves/Island.md", "Vysendra.");
+    let index = check();
+    assert_eq!(
+        paths(&index, index.search("vysendra")),
+        ["Bay/Coves/Island.md"]
+    );
+    std::fs::rename(dir.path().join("New.md"), dir.path().join("Bay/After.md")).unwrap();
+    let index = check();
+    assert_eq!(paths(&index, index.search("xyrwen")), ["Bay/After.md"]);
+    std::fs::rename(dir.path().join("Bay"), dir.path().join("Gulf")).unwrap();
+    let index = check();
+    assert_eq!(
+        paths(&index, index.search("vysendra")),
+        ["Gulf/Coves/Island.md"]
+    );
+    std::fs::remove_file(dir.path().join("Gulf/After.md")).unwrap();
+    assert!(check().search("xyrwen").is_empty());
+    put(dir.path(), "Gulf/Coves/Island.md", "Crusoe.");
+    let index = check();
+    assert_eq!(
+        paths(&index, index.search("crusoe")),
+        ["Gulf/Coves/Island.md"]
+    );
+    // A sync can replace the whole registered folder, including its watch.
+    std::fs::rename(dir.path(), spare.path().join("Before")).unwrap();
+    put(dir.path(), "Pier.md", "Glowing Emberfell.");
+    let index = check();
+    assert_eq!(paths(&index, index.search("emberfell")), ["Pier.md"]);
+    assert!(index.search("crusoe").is_empty());
+    put(dir.path(), "Pier.md", "East Shadowmere.");
+    let index = check();
+    assert_eq!(paths(&index, index.search("shadowmere")), ["Pier.md"]);
+
+    // A refresh retires live handles. A switch can also retire a queued reply.
+    // Closing one inotify instance per folder can stall the window in either case.
+    #[cfg(target_os = "linux")]
+    {
+        let (_other, next) = campaign_with(&[]);
+        let closed_here = [false, true].map(|switch| {
+            let Disk::Ready(watches) = &mut lookup.load.disk else {
+                panic!("the last read finished")
+            };
+            assert!(watches.paths(dir.path()).is_some());
+            assert!(watches.paths(shelf.path()).is_some());
+            let (sent, retired) = mpsc::channel();
+            watches.retired = Some(sent);
+            if switch {
+                lookup.check_files();
+                lookup.poll(&ctx, &campaigns);
+                assert!(lookup.wait_for_load());
+                campaigns.open_for_test(&next);
+            } else {
+                lookup.refresh();
+            }
+            settled_index(&mut lookup, &ctx, &campaigns);
+            retired.try_recv().unwrap() == std::thread::current().id()
+        });
+        assert_eq!(
+            closed_here,
+            [false, false],
+            "refresh and switch retired watches on the window thread"
+        );
+    }
+}
+
 #[test]
 fn a_write_during_a_read_lands_in_the_next_index() {
-    let ids: [Uuid; 5] = std::array::from_fn(|_| Uuid::new_v4());
+    let ids: [Uuid; 8] = std::array::from_fn(|_| Uuid::new_v4());
     let file = |at: usize, words: &str| {
         let (name, words) = (format!("Place {at}"), format!("{words}\n"));
         world_file(ids[at], &name, "  type: location", &words)
@@ -1875,13 +3954,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
     campaigns.open_for_test(&campaign);
     let ctx = StateContext::new();
-    let settle = |lookup: &mut Lookup| {
-        lookup.poll(&ctx, &campaigns);
-        while lookup.wait_for_load() {
-            lookup.poll(&ctx, &campaigns);
-        }
-        assert!(!lookup.updating_index());
-    };
+    let settle = |lookup: &mut Lookup| settled_index(lookup, &ctx, &campaigns);
     let new = || Lookup {
         campaign: Some(campaign.clone()),
         ..Lookup::default()
@@ -1914,7 +3987,10 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     let hold = |lookup: &mut Lookup| {
         lookup.poll(&ctx, &campaigns);
         let (send, held) = mpsc::channel();
-        let answer = lookup.load.answer.replace(held).expect("a read runs");
+        let Disk::Loading { answer, .. } = &mut lookup.load.disk else {
+            panic!("a read runs")
+        };
+        let answer = std::mem::replace(answer, held);
         let result = answer.recv().unwrap();
         move || send.send(result).unwrap()
     };
@@ -1956,6 +4032,139 @@ fn a_write_during_a_read_lands_in_the_next_index() {
         4,
         "a save during a full load landed"
     );
+    // A second check can arrive before the first one's answer is applied.
+    write(1, "Northern Yarrowmere.");
+    lookup.check_files();
+    lookup.poll(&ctx, &campaigns);
+    assert!(lookup.wait_for_load());
+    write(2, "Southern Yarrowmere.");
+    lookup.check_files();
+    settle(&mut lookup);
+    assert_eq!(finds(&lookup, "yarrowmere"), [path(1), path(2)]);
+
+    // A sync and its check can arrive before the first load returns.
+    let mut opening = new();
+    let land = hold(&mut opening);
+    write(4, "Freezing xanthic.");
+    opening.check_files();
+    opening.poll(&ctx, &campaigns);
+    land();
+    settle(&mut opening);
+    assert_eq!(
+        finds(&opening, "xanthic"),
+        [path(0), path(3), path(4)],
+        "the sync during the first load landed"
+    );
+
+    // A folder without watch coverage needs a scan. Hold its answer while
+    // the DM saves a new note, then changes another before the first lands.
+    let scan = |lookup: &mut Lookup| {
+        lookup.load.disk = Disk::default();
+        lookup.files_changed = false;
+        lookup.check_files();
+        lookup.poll(&ctx, &campaigns);
+        let Disk::Checking { answer, .. } = &mut lookup.load.disk else {
+            panic!("a scan runs")
+        };
+        let (send, held) = mpsc::channel();
+        let result = std::mem::replace(answer, held).recv().unwrap();
+        move || send.send(result).unwrap()
+    };
+    write(3, "Western Hazelmoor.");
+    write(1, "Old Hazelmoor.");
+    let land = scan(&mut opening);
+    save(&mut opening, 5, "New Hearthglen.");
+    opening.open_id(ids[5]);
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(
+        opening.load.next,
+        Changed::Nothing,
+        "a new save queued behind the folder scan"
+    );
+    assert!(opening.updating_index());
+    save(&mut opening, 1, "South Cranevale.");
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(finds(&opening, "hearthglen"), [path(5)]);
+    assert!(matches!(opening.index_read(), IndexRead::Reading));
+    assert!(opening.updating_index());
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(finds(&opening, "cranevale"), [path(1)]);
+    assert_eq!(opening.current_id(), Some(ids[5]), "the save can open now");
+    assert!(finds(&opening, "hazelmoor").is_empty());
+    assert!(!opening.updating_index());
+    assert!(matches!(opening.index_read(), IndexRead::Reading));
+    write(1, "East Foxden.");
+    land();
+    settle(&mut opening);
+    assert!(opening.files_changed);
+    assert_eq!(finds(&opening, "hazelmoor"), [path(3)]);
+    assert_eq!(finds(&opening, "foxden"), [path(1)]);
+    assert_eq!(finds(&opening, "hearthglen"), [path(5)]);
+
+    // A fresh request after the scan must still see a later outside edit.
+    let land = scan(&mut opening);
+    save(&mut opening, 4, "West Fairbank.");
+    opening.poll(&ctx, &campaigns);
+    write(3, "East Fairbank.");
+    opening.check_files();
+    land();
+    settle(&mut opening);
+    assert_eq!(finds(&opening, "fairbank"), [path(3), path(4)]);
+
+    // A full refresh supersedes the read of a save even during a scan.
+    let land = scan(&mut opening);
+    save(&mut opening, 0, "Upper Redbridge.");
+    opening.poll(&ctx, &campaigns);
+    assert!(opening.wait_for_load());
+    write(0, "Lower Bluebridge.");
+    opening.refresh();
+    opening.poll(&ctx, &campaigns);
+    assert!(
+        finds(&opening, "redbridge").is_empty(),
+        "a refresh was already queued"
+    );
+    land();
+    settle(&mut opening);
+    assert_eq!(finds(&opening, "bluebridge"), [path(0)]);
+
+    // Losing the check's reply needs a full read, including the outside edit.
+    write(2, "West Meadowgate.");
+    let lost = scan(&mut opening);
+    save(&mut opening, 0, "East Meadowgate.");
+    opening.poll(&ctx, &campaigns);
+    drop(lost);
+    settle(&mut opening);
+    assert!(opening.files_changed);
+    assert_eq!(finds(&opening, "meadowgate"), [path(0), path(2)]);
+
+    // An unrelated save can finish before the scan finds the requested note.
+    write(6, "From sync.");
+    let land = scan(&mut opening);
+    opening.open_id(ids[6]);
+    save(&mut opening, 0, "New Alderport.");
+    opening.poll(&ctx, &campaigns);
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(finds(&opening, "alderport"), [path(0)]);
+    assert_eq!(opening.current_id(), Some(ids[5]));
+    land();
+    settle(&mut opening);
+    assert_eq!(opening.current_id(), Some(ids[6]), "lost the sync request");
+
+    // If neither read found the note, a later save must not open it.
+    let land = scan(&mut opening);
+    opening.open_id(ids[7]);
+    save(&mut opening, 1, "Old Alderport.");
+    opening.poll(&ctx, &campaigns);
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    land();
+    settle(&mut opening);
+    save(&mut opening, 7, "Another note.");
+    settle(&mut opening);
+    assert_eq!(opening.current_id(), Some(ids[6]), "an expired request");
 }
 
 #[test]
@@ -2012,11 +4221,153 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
 #[test]
 fn a_world_note_that_requires_an_entry_by_name_can_be_renamed() {
     let needs = "type: location\nrequires: ['[[Ash Hound]]']";
-    let (_dir, campaign) = campaign_with(&[
-        ("Creatures/Ash Hound.md", &creature("Ash Hound", "")),
+    let path = "Creatures/Ash Hound.md";
+    let dog = creature("Ash Hound", "");
+    let (dir, campaign) = campaign_with(&[
+        (path, &dog),
         ("Kennel.md", &new_world("Kennel", needs, "Loud at night.\n")),
     ]);
     let index = load(&campaign);
     let kennel = &index.items[index.at_path("Kennel.md").unwrap()];
     assert!(world::files::Note::of(&index, kennel.entry.id).is_some());
+
+    let id = kennel.entry.id;
+    let hound = index.items[index.at_path(path).unwrap()].entry.id;
+    let (shelf, modules) = package();
+    let key = "fen_book:creatures/guard";
+    let guard_file = creature("Guard Dog", &format!("splat_key: {key}\n"));
+    put(shelf.path(), "Guard Dog.md", &guard_file);
+    crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+    let load = || ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    let index = load();
+    let guard = index.items[index.files_with_key(key)[0]].entry.id;
+    assert!(!index.usable.as_ref().unwrap().contains(&guard));
+    let note = |requires: &str, body| {
+        let fields = format!("type: location\nrequires: {requires}");
+        world_file(id, "Kennel", &fields, body)
+    };
+    let check_file = |before: &ContentIndex, file: &str, text: &str, full: bool| {
+        use splat::content::work::folders_walked;
+        let words = ["kennel", "dog", "quiet", "hound"];
+        let kept = facts(before, &words);
+        put(dir.path(), file, text);
+        let walks = folders_walked();
+        let after = before.followed(&[file.into()].into()).unwrap();
+        let walked = folders_walked() - walks;
+        let fresh = load();
+        assert_eq!(facts(&after, &words), facts(&fresh, &words), "{text}");
+        assert_eq!(after.usable, fresh.usable, "{text}");
+        assert!(after.files_seen == fresh.files_seen, "{text}");
+        assert_eq!(facts(before, &words), kept, "the previous read stays");
+        let reloaded = after.last_full_read != before.last_full_read;
+        assert_eq!(reloaded, full, "{text}");
+        assert_eq!(walked, if full { 2 } else { 0 }, "{text}");
+        after
+    };
+
+    let check =
+        |before: &ContentIndex, text: &str, full| check_file(before, "Kennel.md", text, full);
+    // World resolves a bare name. A mapped link keeps its stored ID even if the name differs.
+    let by_name = note("['[[Ash Hound]]']", "Quiet now.");
+    let named = check(&index, &by_name, true);
+    let mapped = format!("['[[Ash Hound]] %% splat id={guard} %%']");
+    let linked = check(&named, &note(&mapped, "The dog sleeps."), true);
+    let needs = |index: &ContentIndex| {
+        let entry = &index.items[index.position(id).unwrap()].entry;
+        splat::content::required_references(entry)
+            .or_stop()
+            .unwrap()
+    };
+    assert_eq!(needs(&named), [Reference::Id(hound)]);
+    assert_eq!(needs(&linked), [Reference::Id(guard)]);
+    check(&linked, &note(&mapped, "Quiet again."), true);
+    let same = note(&format!("[{hound}]"), "Loud at night.");
+    check(&named, &same, true);
+    let literal = format!("[{hound}, {key}]");
+    let ready = check(&linked, &note(&literal, "Loud at night."), true);
+    assert_eq!(
+        needs(&ready),
+        [Reference::Id(hound), Reference::Key(key.into())]
+    );
+    assert!(ready.usable.as_ref().unwrap().contains(&guard));
+    for changed in ["[42]", "['[[Lost dog]]']", "[fen_book:creatures/lost]"] {
+        let wrong = check(&ready, &note(changed, "Loud at night."), true);
+        check(&wrong, &note(changed, "Quiet again."), true);
+    }
+    check(&ready, &same, true);
+    let quiet = note(&literal, "Quiet. See [[Ash Hound]].");
+    check(&ready, &quiet.replace("Kennel", "Yard"), true);
+    check(&ready, &quiet.replace("location", "[wrong]"), true);
+
+    // A batch that also changes a target still takes a full read.
+    put(dir.path(), "Kennel.md", &quiet);
+    put(dir.path(), path, &format!("{dog}\nSleeps here."));
+    let files = ["Kennel.md".into(), path.into()].into();
+    let both = ready.followed(&files).unwrap();
+    let fresh = load();
+    assert_ne!(both.last_full_read, ready.last_full_read);
+    assert_eq!(facts(&both, &[]), facts(&fresh, &[]));
+    assert_eq!(both.usable, fresh.usable);
+
+    // The catalogue was healthy, but a later edit left the target with a fault.
+    let fault = dog.replacen("---\n", "---\nsplat_sources: [42]\n", 1);
+    put(dir.path(), path, &fault);
+    let flagged = both.followed(&[path.into()].into()).unwrap();
+    assert!(
+        !flagged.items[flagged.position(hound).unwrap()]
+            .entry
+            .flags
+            .is_empty()
+    );
+    check(&flagged, &note(&literal, "Quiet again."), true);
+    put(dir.path(), path, &dog);
+
+    // Two more claims from a different owner leave only the package file in Lookup.
+    let copies = ["Copy.md", "Third.md"];
+    for name in copies {
+        put(dir.path(), name, &guard_file);
+    }
+    let conflict = load();
+    assert_eq!(conflict.files_with_id(guard).len(), 1);
+    assert_eq!(
+        conflict.items[conflict.position(guard).unwrap()].folder,
+        Folder::Package(modules[0].id)
+    );
+    check(&conflict, &note(&literal, "The dog sleeps."), true);
+    for name in copies {
+        assert!(conflict.errors.iter().any(|error| error.contains(name)));
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+
+    // Two files now claim the same key.
+    let twin = creature("Other dog", &format!("splat_key: {key}\n"));
+    put(shelf.path(), "Other dog.md", &twin);
+    let ambiguous = load();
+    assert_eq!(ambiguous.files_with_key(key).len(), 2);
+    assert!(!ambiguous.usable.as_ref().unwrap().contains(&guard));
+    check(&ambiguous, &note(&literal, "Quiet again."), true);
+    std::fs::remove_file(shelf.path().join("Other dog.md")).unwrap();
+
+    let edited = check(&load(), &quiet, false);
+    check(&edited, &note(&literal, "The dog sleeps."), false);
+
+    // A private item also keeps the literal ID and package key. A subsequent fault
+    // on the required creature invalidates the catalogue's earlier answer.
+    let stone = "Items/Hound Stone.md";
+    let stone_id = Uuid::new_v4();
+    let item = |rarity: &str| {
+        let fields = format!(
+            "splat_id: {stone_id}\nsplat_kind: item\nsplat_name: Hound Stone\n\
+             splat_item: {{category: wondrous_item, rarity: {rarity}}}\nsplat_requires: {literal}\n"
+        );
+        splat::content::formats::fixture(stone, &fields, "").unwrap()
+    };
+    put(dir.path(), stone, &item("rare"));
+    let valid = load();
+    put(dir.path(), path, &fault);
+    let broken = valid.followed(&[path.into()].into()).unwrap();
+    assert_eq!(broken.last_full_read, valid.last_full_read);
+    check_file(&broken, stone, &item("uncommon"), true);
+    put(dir.path(), path, &dog);
+    check_file(&load(), stone, &item("rare"), false);
 }

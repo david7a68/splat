@@ -53,8 +53,7 @@ impl SplatRoot {
                     if let Some(run) = app.encounters.run_mut().filter(|run| run.id() == owner) {
                         review(run);
                         app.page = Page::Run;
-                        app.lookup.open = false;
-                        app.sessions.notes_open = false;
+                        app.close_panels();
                     }
                 };
                 local("run/", field, label, "Run", open)
@@ -84,8 +83,7 @@ impl SplatRoot {
             let open = |root: &mut SplatRoot| {
                 let app = &mut root.app;
                 if app.world_page.has_answers() {
-                    app.lookup.close();
-                    app.sessions.notes_open = false;
+                    app.close_panels();
                     app.world_page
                         .open_view(crate::world::page::View::Questions);
                     app.page = Page::World;
@@ -140,14 +138,17 @@ impl SplatRoot {
         }
         for draft in pages.world.thread_drafts(campaign) {
             let (_, entry, session) = draft;
-            let item = index
+            let note = index
                 .as_ref()
-                .and_then(|index| Some(&index.items[index.position(entry)?]));
-            let title = match item {
-                Some(item) => format!("Thread · {}", item.entry.name),
-                None => format!("Thread · Missing World note {entry}"),
-            };
-            let missing = item.is_none();
+                .and_then(|index| Some(index.shown_name(index.position(entry)?)));
+            let missing = note.is_none();
+            let note = note.unwrap_or_else(|| format!("Missing World note {entry}"));
+            let owner = app
+                .sessions
+                .gv_labeled_note(session)
+                .map(|(_, label)| label)
+                .unwrap_or_else(|| format!("Missing session {session}"));
+            let title = format!("Thread · {note} · {owner}");
             let id = format!("{missing}-{entry}-{session}");
             let label = review_label(missing, &title);
             rows.push(local(key::WORLD_THREADS, id, label, "World", move |root| {
@@ -178,8 +179,7 @@ impl SplatRoot {
                     let key = (host.clone(), kind.clone(), task.clone());
                     let drafts = &root.pages.editor_drafts;
                     drafts.request_name(campaign, key, title.clone());
-                    root.app.lookup.close();
-                    root.app.sessions.notes_open = false;
+                    root.app.close_panels();
                 } else {
                     root.pages.editor_drafts.show_npc(campaign, &host);
                 }

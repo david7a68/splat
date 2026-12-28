@@ -38,6 +38,45 @@ fn from_report(report: Report) -> impl Iterator<Item = content::Diagnostic> {
     report.errors.into_iter().chain(report.warnings)
 }
 
+/// Which readers need more than the changed file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Recheck {
+    /// Other notes can have new problems.
+    LibraryAndCampaign,
+    /// The Library has checked this entry. Campaign choices or package review can change.
+    Campaign,
+    /// Only the private item's words or rarity changed. Lookup still needs the file.
+    Neither,
+}
+
+/// The parser flags unread rarity values. A custom rarity can have its own text.
+/// Keep all other fields, including containment, which other notes can rely on.
+fn fields_without_rarity(entry: &Entry) -> Option<serde_yaml_ng::Mapping> {
+    if !entry.inventory.is_empty() || !entry.inventory_containers.is_empty() {
+        return None;
+    }
+    let mut fields = (*entry.fields).clone();
+    let item = fields.get_mut("splat_item")?.as_mapping_mut()?;
+    // Ordinary equipment may have no rarity. Keep the key when present,
+    // so adding or removing it still asks for a full check.
+    if let Some(rarity) = item.get_mut("rarity") {
+        rarity.as_str()?;
+        *rarity = serde_yaml_ng::Value::Null;
+    }
+    (!item.contains_key("rarity_text")).then_some(fields)
+}
+
+/// Both readers check the file identity and requirements. Campaign also uses the
+/// item's name. The campaign package can merge item facts.
+pub(crate) fn same_item_except_rarity(a: &Entry, b: &Entry) -> bool {
+    a.kind == "item"
+        && a.name == b.name
+        && !splat::character::campaign_package::in_folder(&a.path)
+        && fields_without_rarity(a)
+            .zip(fields_without_rarity(b))
+            .is_some_and(|(a, b)| a == b)
+}
+
 impl Loaded {
     fn definition(&self, reference: &Reference) -> Option<&Entry> {
         static PAGES: OnceLock<HashMap<String, usize>> = OnceLock::new();
@@ -85,8 +124,8 @@ impl Loaded {
         problems
     }
 
-    /// Check one changed note. The answer is false when other notes can have new problems.
-    pub(super) fn recheck(&mut self, at: usize, old: &Note) -> bool {
+    /// Check one changed note against the current definitions.
+    pub(super) fn recheck(&mut self, at: usize, old: &Note) -> Recheck {
         let mut report = Report::default();
         if let Some(entry) = &self.notes[at].entry {
             let later = |name: &str| self.at(What::Is, name).first().is_some_and(|&n| n < at);
@@ -100,23 +139,40 @@ impl Loaded {
             content::validate_contents(&[entry], |r| self.definition(r), &mut report);
         }
         let found = from_report(report).map(|check| check.message).collect();
-        match self.problems_of(at, found) {
+        let old_problems = match self.problems_of(at, found) {
             own if own.is_empty() => self.problems.remove(&at),
             own => self.problems.insert(at, own),
         };
         let (Some(a), Some(b)) = (&old.entry, &self.notes[at].entry) else {
-            return false;
+            return Recheck::LibraryAndCampaign;
         };
         let same = |field| a.fields.get(field) == b.fields.get(field);
-        old.owner == self.notes[at].owner
-            && old.path == b.path
-            && (a.id, &a.key, &a.kind) == (b.id, &b.key, &b.kind)
-            && !["campaign", "package", "container"].contains(&a.kind.as_str())
-            && ["splat_item", "splat_resources", "splat_conversion"]
-                .into_iter()
-                .all(same)
-            && needs(a) == needs(b)
-            && (a.name == b.name || a.fields.conversion_heading().parent.is_none())
+        let required = needs(a);
+        if old.owner != self.notes[at].owner
+            || old.path != b.path
+            || (a.id, &a.key, &a.kind) != (b.id, &b.key, &b.kind)
+            || ["campaign", "package", "container"].contains(&a.kind.as_str())
+            || !same("splat_resources")
+            || !same("splat_conversion")
+            || required != needs(b)
+            || a.name != b.name && a.fields.conversion_heading().parent.is_some()
+        {
+            return Recheck::LibraryAndCampaign;
+        }
+        if matches!(old.owner, Owner::Campaign(_))
+            && required.is_some()
+            && old_problems.is_none()
+            && !self.has_problem(at)
+            && !self.doubled.contains(&at)
+            && self.load_errors.is_empty()
+            && same_item_except_rarity(a, b)
+        {
+            Recheck::Neither
+        } else if same("splat_item") {
+            Recheck::Campaign
+        } else {
+            Recheck::LibraryAndCampaign
+        }
     }
 
     fn problems_of(&self, at: usize, found: Vec<String>) -> Vec<Problem> {

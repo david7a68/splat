@@ -1,12 +1,12 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
 use crate::gui::theme::{Density, L, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::roll_table::Table;
 use crate::timeline::checks::{self as logic, Act, Planned, View};
 use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
+use splat_campaign::loot::Tables;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Host {
@@ -71,18 +71,15 @@ pub(super) fn render(root: &mut SplatRoot, id: &str, cx: &mut Context<SplatRoot>
     let page = &app.timeline_page;
     let (names, sources) = (&page.plan_names, page.tables.clone());
     let plan = app.sessions.journey_plan(&app.timeline, id, names.files());
-    let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
-    let sources: Sources<'_> = (tables, &|name| plan.plans(name));
-    render_in(root, Host::Timeline, id, sources, cx)
+    let tables = Tables::of(sources.as_deref());
+    render_in(root, Host::Timeline, id, (tables, &plan), cx)
 }
-
-pub(crate) type Sources<'a> = (&'a [Table], &'a dyn Fn(&str) -> Option<bool>);
 
 pub(crate) fn render_in(
     root: &mut SplatRoot,
     host: Host,
     id: &str,
-    (tables, planned): Sources<'_>,
+    (tables, rows): (&Tables, &crate::sessions::page::Rows),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -108,7 +105,7 @@ pub(crate) fn render_in(
         event: &event,
         start,
         tables,
-        planned,
+        planned: &|name, mark| rows.plans(name, Some(mark)),
     };
     let block = logic::block(&view);
     let mut column = kit::v_flex()
@@ -128,6 +125,12 @@ pub(crate) fn render_in(
     }
     if !logic::shown(&event) {
         return column.into_any_element();
+    }
+    if host == Host::Timeline
+        && let Some(why) = rows.fight_problem()
+    {
+        let words = format!("Planned fights are hidden. {why}");
+        column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
     let line = |label: &str, inside: AnyElement| {
         let label = div()
@@ -212,7 +215,7 @@ fn table_field(
         .icon_after(icons::DOWN)
         .fit();
     let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
-    let labels = logic::table_labels(view.tables);
+    let labels = logic::table_labels(view.tables.iter());
     let mut tables: Vec<_> = view.tables.iter().zip(labels).collect();
     tables.sort_by(|(a, _), (b, _)| a.name().cmp(b.name()).then(a.key.cmp(&b.key)));
     for (table, label) in tables {
@@ -312,7 +315,12 @@ fn result(
             let key = part(host, id, &format!("plan-{name}-{}", check.label));
             let button = kit::Button::quiet(key, format!("Plan “{name}”")).density(Density::Read);
             let check = check.clone();
-            let button = button.on_click(press(host, id, Act::Plan(Planned { name, check }), cx));
+            let planned = Planned {
+                name,
+                check,
+                session: view.event.session,
+            };
+            let button = button.on_click(press(host, id, Act::Plan(planned), cx));
             column.child(kit::button::line([button]))
         };
     }

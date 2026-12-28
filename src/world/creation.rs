@@ -26,7 +26,7 @@ impl Creation {
         let title = entry_title(&new.name);
         // A link also finds the name of the file, which has no `#`, `?` or `:`.
         let file = sessions::file_safe(title);
-        let named = |name: &str| index.notes_named(name).first().copied();
+        let named = |name: &str| index.first_note_named(name);
         let taken = named(title).or_else(|| named(&file));
         if let Some(at) = taken.or_else(|| index.note_with_file(&file)) {
             let entry = &index.items[at].entry;
@@ -188,7 +188,7 @@ impl PlannedNote {
         let place = place.transpose()?.map(|place| ("in", place));
         let within = new.place.and_then(|id| SuggestedPlace::picked(index, id));
         let id = crate::hermetic::new_uuid();
-        let text = new_text(campaign, id, place, &new.name, &new.kind, "")?;
+        let text = new_text(campaign, Some(index), id, place, &new.name, &new.kind, "")?;
         // The template can give the note another name that the value has.
         let made = Entry::parse(&relative, &text).ok();
         let entry = index.position(note).map(|at| &index.items[at].entry);

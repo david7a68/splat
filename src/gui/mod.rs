@@ -174,6 +174,7 @@ pub struct SplatRoot {
     /// The address that the press shows scrolls into view once.
     reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
+    image_warnings: Vec<links::ImageWarning>,
     #[cfg(test)]
     opened_files: Vec<String>,
     _poll: Task<()>,
@@ -208,6 +209,7 @@ impl SplatRoot {
             reported: None,
             reveal_report: Default::default(),
             file_warning: None,
+            image_warnings: Vec::new(),
             #[cfg(test)]
             opened_files: Vec::new(),
             #[cfg(test)]
@@ -423,10 +425,6 @@ impl SplatRoot {
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;
         ctx.tick_clock();
-        if app.notes_gave_way && !app.lookup.open {
-            app.notes_gave_way = false;
-            app.sessions.notes_come_back();
-        }
         if let Some(ticket) = app.add_tracker_act_to_timeline() {
             let show = kit::acts::control("tracker-events", "Show event", ticket);
             kit::pane_step::request(show.into(), window, cx);
@@ -438,7 +436,10 @@ impl SplatRoot {
             ctx,
             rolled,
             run.and_then(|run| run.card_roll()),
-            run.map(|run| run.roll_owner()),
+            run.map(|run| kit::roll_link::Fight {
+                owner: run.roll_owner(),
+                running: pages::run::is_running(run),
+            }),
             window,
             cx,
         );
@@ -558,7 +559,11 @@ impl SplatRoot {
     }
 
     fn notes_beside(&self) -> bool {
-        self.app.sessions.notes_open && self.app.page != Page::Sessions
+        self.app.sessions.notes_open && self.app.page != Page::Sessions && !self.lookup_beside()
+    }
+
+    fn shows_session_results(&self) -> bool {
+        self.app.page == Page::Sessions || self.notes_beside()
     }
 
     fn lookup_beside(&self) -> bool {
@@ -632,7 +637,10 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        // Lookup can be open. Escape there comes back to where the DM is now.
+        // Going into an open panel is a deliberate move, just like F6.
+        if self.lookup_beside() {
+            kit::pane_step::walks(window, cx);
+        }
         kit::pane_step::returns_here(window, cx);
         if !pages::screen::lookup_take_keyboard(self, window, cx) {
             self.place_lookup();
@@ -655,6 +663,9 @@ impl SplatRoot {
     fn place_lookup(&mut self) {
         let host = pages::screen::lookup_host(self);
         self.app.lookup.host = host;
+        // A link can open Lookup directly. Its tile leaves room for the Notes panel.
+        self.app
+            .cover_notes(crate::NotesCover::Lookup, self.lookup_beside());
     }
 
     fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -674,7 +685,7 @@ impl SplatRoot {
         let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
         if on_screen
-            && !(was || self.app.notes_gave_way)
+            && !(was || self.app.notes_waiting())
             && pages::screen::notes_key(self, window, cx)
         {
             cx.notify();
@@ -695,7 +706,6 @@ impl SplatRoot {
         // The same order as `side_column`: close the panel that shows.
         if self.lookup_beside() {
             self.app.lookup.close();
-            kit::pane_step::leave(&self.focus, window, cx);
         } else if self.notes_beside() {
             self.app.sessions.notes_open = false;
             pages::screen::end_refusal(self);
@@ -947,8 +957,7 @@ impl SplatRoot {
             if !add {
                 return kit::menu::open_popup("active-campaign", window, cx);
             }
-            root.app.lookup.close();
-            root.app.sessions.notes_open = false;
+            root.app.close_panels();
             root.app.campaigns.focus_add();
             if root.app.content_page().is_some() {
                 root.show_page(Page::Encounters, cx);
@@ -1184,6 +1193,7 @@ impl SplatRoot {
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::encounters::add_to::dialog(self, window, cx),
+            pages::sessions::fight::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             self.review_dialog(window, cx),
             pages::library::copy_dialog(self, window, cx),
@@ -1234,6 +1244,11 @@ impl Render for SplatRoot {
             self.ctx.request_repaint();
         }
         self.frame_logic(window, cx);
+        self.image_warnings
+            .retain(|warning| warning.shown_in == self.app.campaigns.active_id());
+        for warning in &self.image_warnings {
+            warning.show(cx);
+        }
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
             pages::trackers::show(self, Some(notice));
@@ -1302,8 +1317,7 @@ impl Render for SplatRoot {
         pages::run::end_draw(self);
         // Session and the Notes panel already show the reason beside the action.
         if let Some(why) = self.app.sessions.identity_refusal.take()
-            && self.app.page != Page::Sessions
-            && (self.lookup_beside() || !self.notes_beside())
+            && !self.shows_session_results()
         {
             self.undo.notice = Some(why);
         }

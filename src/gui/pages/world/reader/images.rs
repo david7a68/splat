@@ -1,6 +1,7 @@
 //! The picture of a note from a file, the clipboard or a drop. The text of a note takes images the same
 //! way (`links::prepare_images`): a file from outside the campaign is copied in, one from inside is named.
 use super::{Host, SplatRoot};
+use crate::gui::links::ImagePlace::Portrait;
 use crate::gui::{kit, links, theme};
 use crate::lookup::{Changed, ContentIndex, Item};
 use crate::persistence::Campaign;
@@ -91,15 +92,23 @@ fn destination(
     {
         return None;
     }
-    if reader.field_unsaved(InlineField::Image) {
-        reader.acts.refuse(WAITS);
-        return None;
-    }
-    if let Some(why) = reader.refuses(InlineField::Image) {
-        reader.acts.refuse(why);
-        return None;
-    }
     Some((campaign, index, at))
+}
+
+fn accepts(root: &mut SplatRoot, host: Host) -> Result<(), String> {
+    let reader = host.reader(root);
+    if reader.field_unsaved(InlineField::Image) {
+        return Err(WAITS.into());
+    }
+    reader.refuses(InlineField::Image).map_or(Ok(()), Err)
+}
+
+#[derive(PartialEq)]
+pub(super) struct Target {
+    id: Uuid,
+    visit: u64,
+    before: String,
+    words: String,
 }
 
 /// Undo puts the old value back and leaves the file.
@@ -113,6 +122,9 @@ fn set(
     let Some((campaign, index, at)) = destination(root, host, id) else {
         return;
     };
+    if let Err(why) = accepts(root, host) {
+        return host.reader(root).acts.refuse(why);
+    }
     let Some(image) = image else {
         return host.reader(root).acts.refuse(NO_IMAGE);
     };
@@ -126,32 +138,52 @@ fn set(
         .unwrap_or(&before)
         .to_owned();
     let visit = host.jump(root).passage;
+    let target = Target {
+        id,
+        visit,
+        before,
+        words,
+    };
+    let picture = &mut host.jump(root).picture;
+    let waiting = match picture.start(campaign.id, Path::new(&note), Portrait, target, 1) {
+        Ok(waiting) => waiting,
+        Err(why) => return host.reader(root).acts.refuse(why),
+    };
     let preparing = links::prepare_images(&campaign, Path::new(&note), vec![image], cx);
-    host.jump(root).picture = Some(cx.spawn(async move |this, cx| {
+    cx.spawn(async move |this, cx| {
         let Some((_, image)) = preparing.await.pop() else {
             return;
         };
         let _ = this.update(cx, |root, cx| {
+            cx.notify();
             if host.jump(root).passage != visit
+                || !host.jump(root).picture.owns(&waiting)
                 || root.app.campaigns.active_id() != Some(campaign.id)
             {
-                return;
+                return waiting.finish(root, None);
             }
-            cx.notify();
             let Some((now, index, at)) = destination(root, host, id) else {
-                return;
+                return waiting.finish(root, None);
             };
             let entry = &index.items[at].entry;
-            if now.path != campaign.path || note != entry.path || before != field.read(entry) {
-                let why = splat_campaign::file_batch::Refusal::Changed.words(Path::new(&note));
-                return host.reader(root).acts.refuse(why);
-            }
-            if host.reader(root).field_words(field).unwrap_or(&before) != words {
-                return host.reader(root).acts.refuse(WAITS);
-            }
-            let kit::Attached { embed, made } = match image.and_then(links::Image::publish) {
+            let ready = accepts(root, host).and_then(|()| {
+                let Target { before, words, .. } = &waiting.target;
+                if now.path != campaign.path || note != entry.path || *before != field.read(entry) {
+                    return Err(
+                        splat_campaign::file_batch::Refusal::Changed.words(Path::new(&note))
+                    );
+                }
+                if host.reader(root).field_words(field).unwrap_or(before) != words {
+                    return Err(WAITS.into());
+                }
+                image.and_then(links::Image::publish)
+            });
+            let kit::Attached { embed, made } = match ready {
                 Ok(attached) => attached,
-                Err(why) => return host.reader(root).acts.refuse(why),
+                Err(why) => {
+                    host.reader(root).acts.refuse(why);
+                    return waiting.finish(root, Some(Portrait));
+                }
             };
             let target =
                 Inside::whole(embed.trim_start_matches('!')).map_or(&*embed, |link| link.target);
@@ -175,8 +207,10 @@ fn set(
                     .lookup
                     .files_written(Changed::note(campaign.id, &inside));
             }
+            waiting.finish(root, Some(Portrait));
         });
-    }));
+    })
+    .detach();
 }
 
 const WAITS: &str = "Save or discard your words for the picture first.";

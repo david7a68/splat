@@ -1,7 +1,9 @@
+#[path = "matching/order.rs"]
+pub mod order;
 pub use splat_content::matching::*;
 use std::ops::Range;
 
-pub const CLOSE_NAMES: &str = "No exact matches. These results are close.";
+pub const CLOSE_NAMES: &str = "Close matches only.";
 
 /// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case.
 pub fn find_ignoring_case(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {

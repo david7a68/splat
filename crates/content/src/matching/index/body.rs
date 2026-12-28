@@ -1,0 +1,223 @@
+//! Common words in note text. A word has one position in the dictionary
+//! and a set of notes. The size of the longest note never sets the number
+//! of columns. Text outside the budget stays in the exact text index.
+use super::super::shelf::ends_in_number;
+use super::{
+    Columns, Form, FxHashMap, FxHashSet, OrdMap, RoaringBitmap, SearchIndex, Texts, Vector,
+    Vocabulary, plain, took, words,
+};
+use roaring::MultiOps;
+use std::sync::Arc;
+
+const NOTE_BYTES: usize = 12 * 1024;
+const NOTE_WORDS: usize = 768;
+const WORD_BYTES: usize = 64;
+const DICTIONARY: usize = 65_536;
+const MEMBERSHIPS: usize = 2_000_000;
+const EXPANSIONS: u64 = 256;
+
+#[derive(Clone, Default)]
+pub struct BodyIndex {
+    text: SearchIndex,
+    words: Arc<WordLists>,
+}
+
+impl BodyIndex {
+    pub fn new(len: usize, texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
+        let text = SearchIndex::new(len, texts);
+        let words = Arc::new(WordLists::new(&text.rows));
+        Self { text, words }
+    }
+
+    pub fn replace(&mut self, at: usize, texts: impl FnOnce(&mut dyn FnMut(&str))) {
+        let old = self.text.rows.get(at).cloned();
+        self.text.replace(at, texts);
+        let old = old.as_deref().unwrap_or_default();
+        let new = self.text.text(at);
+        if old != new && (old.len() <= NOTE_BYTES || new.len() <= NOTE_BYTES) {
+            Arc::make_mut(&mut self.words).replace(at as u32, old, new);
+        }
+    }
+
+    pub fn holding_phrase(&self, phrase: &str) -> Vec<usize> {
+        self.text.holding_phrase(phrase)
+    }
+}
+
+impl Texts for BodyIndex {
+    fn holding(&self, forms: &[Form], of: Option<&RoaringBitmap>) -> RoaringBitmap {
+        if forms.is_empty() || of.is_some_and(RoaringBitmap::is_empty) {
+            return RoaringBitmap::new();
+        }
+        let Some(mut found) = self.words.matching(forms) else {
+            return self.text.holding(forms, of);
+        };
+        if let Some(of) = of {
+            found &= of;
+        }
+        if !self.words.skipped.is_empty() {
+            let mut left = self.words.skipped.clone();
+            if let Some(of) = of {
+                left &= of;
+            }
+            if !left.is_empty() {
+                found |= self.text.holding(forms, Some(&left));
+            }
+        }
+        found
+    }
+
+    fn vocabulary(&self, read: &mut dyn FnMut(&Vocabulary)) {
+        self.text.vocabulary(read);
+    }
+}
+
+#[derive(Clone, Default)]
+struct WordLists {
+    numbers: OrdMap<Arc<str>, u32>,
+    spellings: Columns,
+    notes: Vector<Arc<RoaringBitmap>>,
+    free: Vector<u32>,
+    memberships: usize,
+    skipped: RoaringBitmap,
+}
+
+/// Admit a whole note or leave all of it to the text index. No term of
+/// an overlong or very varied note can be lost by truncation.
+fn terms(text: &str) -> Option<FxHashSet<&str>> {
+    if text.len() > NOTE_BYTES {
+        return None;
+    }
+    let mut distinct = FxHashSet::default();
+    for word in words(text) {
+        distinct.insert(word);
+        if word.len() > WORD_BYTES || distinct.len() > NOTE_WORDS {
+            return None;
+        }
+    }
+    Some(distinct)
+}
+
+fn fits(
+    distinct: &FxHashSet<&str>,
+    used: usize,
+    memberships: usize,
+    known: impl Fn(&str) -> bool,
+) -> bool {
+    let room = DICTIONARY - used;
+    memberships + distinct.len() <= MEMBERSHIPS
+        && (distinct.len() <= room || distinct.iter().filter(|word| !known(word)).count() <= room)
+}
+
+impl WordLists {
+    fn new(rows: &Vector<Arc<str>>) -> Self {
+        let mut lists = Self::default();
+        let mut notes = FxHashMap::<&str, RoaringBitmap>::default();
+        for (at, text) in rows.iter().enumerate() {
+            let Some(distinct) = terms(text).filter(|set| {
+                fits(set, notes.len(), lists.memberships, |word| {
+                    notes.contains_key(word)
+                })
+            }) else {
+                lists.skipped.insert(at as u32);
+                continue;
+            };
+            lists.memberships += distinct.len();
+            for word in distinct {
+                notes.entry(word).or_default().insert(at as u32);
+            }
+        }
+        for (word, numbers) in notes {
+            lists
+                .numbers
+                .insert(Arc::from(word), lists.notes.len() as u32);
+            lists.notes.push_back(Arc::new(numbers));
+        }
+        let numbered = lists
+            .numbers
+            .iter()
+            .map(|(word, &id)| (id as usize, word.as_ref()));
+        lists.spellings = Columns::numbered(numbered);
+        lists
+    }
+
+    fn replace(&mut self, at: u32, old: &str, new: &str) {
+        let before = if self.skipped.remove(at) {
+            FxHashSet::default()
+        } else {
+            terms(old).expect("an indexed note fits its own budget")
+        };
+        self.memberships -= before.len();
+        let after = terms(new)
+            .filter(|set| {
+                fits(set, self.numbers.len(), self.memberships, |word| {
+                    self.numbers.contains_key(word)
+                })
+            })
+            .unwrap_or_else(|| {
+                self.skipped.insert(at);
+                FxHashSet::default()
+            });
+        self.memberships += after.len();
+        for &word in before.difference(&after) {
+            let id = *self.numbers.get(word).expect("indexed word");
+            let rows = Arc::make_mut(&mut self.notes[id as usize]);
+            rows.remove(at);
+            if rows.is_empty() {
+                self.numbers.remove(word);
+                self.free.push_back(id);
+                self.spellings.replace(id as usize, word, "");
+            }
+        }
+        for &word in after.difference(&before) {
+            let id = match self.numbers.get(word) {
+                Some(&id) => id,
+                None => {
+                    let id = self.free.pop_back().unwrap_or_else(|| {
+                        let id = self.notes.len() as u32;
+                        self.notes.push_back(Arc::default());
+                        id
+                    });
+                    self.numbers.insert(Arc::from(word), id);
+                    self.spellings.replace(id as usize, "", word);
+                    id
+                }
+            };
+            Arc::make_mut(&mut self.notes[id as usize]).insert(at);
+        }
+    }
+
+    /// An alphanumeric spelling fits within one word. Phrases, punctuation
+    /// and values with number boundaries need the original text.
+    fn matching(&self, forms: &[Form]) -> Option<RoaringBitmap> {
+        let mut ids = RoaringBitmap::new();
+        for form in forms {
+            let word = form.words();
+            if !plain(word) {
+                return None;
+            }
+            if word.len() > WORD_BYTES {
+                continue;
+            }
+            match form {
+                Form::Text(_) if ends_in_number(word) => return None,
+                Form::Text(_) => ids |= self.spellings.holding(word),
+                Form::Start(_) => ids |= self.spellings.starting_at(0, word),
+                Form::Word(_) => {
+                    if let Some(&id) = self.numbers.get(word) {
+                        ids.insert(id);
+                    }
+                }
+            }
+            if ids.len() > EXPANSIONS {
+                return None;
+            }
+        }
+        took(ids.len() as usize);
+        Some(
+            ids.iter()
+                .map(|id| self.notes[id as usize].as_ref())
+                .union(),
+        )
+    }
+}

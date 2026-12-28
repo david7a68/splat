@@ -43,7 +43,7 @@ impl From<CampaignCopyError> for String {
     }
 }
 pub(super) enum Mode {
-    Package(campaign_package::PackageOwner),
+    Package(std::sync::Arc<campaign_package::PackageOwner>),
     Manifest,
     Generated(bool),
 }
@@ -54,18 +54,23 @@ pub(super) struct Note {
     pub mode: Mode,
 }
 impl Note {
+    pub(super) fn check_packages<'a>(notes: impl Iterator<Item = &'a Self>) -> Result<(), String> {
+        campaign_package::PackageOwner::check_files(notes.filter_map(|note| match &note.mode {
+            Mode::Package(owner) => Some((owner.as_ref(), note.path.as_path())),
+            _ => None,
+        }))
+    }
+
     pub(super) fn publish(
         &self,
         saving: &mut Saving,
     ) -> Result<splat_campaign::file_batch::Written, String> {
+        let previous = self.previous.as_deref().map(str::as_bytes);
+        let text = self.text.as_bytes();
         if let Mode::Package(owner) = &self.mode {
-            owner.check()?
+            return saving.write_shared(owner, &self.path, previous, text);
         }
-        Ok(saving.write(
-            &self.path,
-            self.previous.as_deref().map(str::as_bytes),
-            self.text.as_bytes(),
-        ))
+        Ok(saving.write(&self.path, previous, text))
     }
 }
 impl EntitySnapshot {
@@ -93,9 +98,10 @@ impl EntitySnapshot {
     fn current_campaign_path(
         &self,
         campaign: &Path,
+        folder: &crate::content::Folder,
         planned: &[(PathBuf, String)],
     ) -> Result<PathBuf, CampaignCopyError> {
-        let (entries, errors) = crate::content::read_directory(campaign)?;
+        let (entries, errors) = (&folder.entries, &folder.errors);
         let id = self.definition.splat_id;
         let mut paths = vec![];
         let mut required = BTreeSet::new();
@@ -133,7 +139,7 @@ impl EntitySnapshot {
             0 => {
                 if let Ok(relative) = fs::read_to_string(self.path_record(campaign).path()) {
                     let path = campaign.join(relative.trim());
-                    if path.exists() {
+                    if path.exists() && !folder.other_campaigns.contains(relative.trim()) {
                         return Ok(path);
                     }
                 }
@@ -194,14 +200,10 @@ impl EntitySnapshot {
     ) -> Result<(PathBuf, Vec<PathBuf>), CampaignCopyError> {
         let mut archived = vec![];
         let manifest = campaign_package::Manifest::read(saving, campaign)?;
-        let plan = self.plan(campaign, destinations, overwrite, manifest)?;
+        let plan = self.plan(campaign, destinations, overwrite, manifest, shared)?;
         let character_path = plan.last().unwrap().path.clone();
+        Note::check_packages(plan.iter())?;
         for n in plan {
-            if matches!(n.mode, Mode::Package(_))
-                && shared.is_some_and(|paths| !paths.contains(&n.path))
-            {
-                continue;
-            }
             if let Mode::Generated(edited) = n.mode
                 && let Some(previous) = &n.previous
             {
@@ -229,19 +231,28 @@ impl EntitySnapshot {
         destinations: &Destinations,
         overwrite: bool,
         manifest: campaign_package::Manifest,
+        shared: Option<&BTreeSet<PathBuf>>,
     ) -> Result<Vec<Note>, CampaignCopyError> {
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
         }
-        let routed =
-            campaign_package::route(manifest, campaign, destinations, self.content_notes()?)?;
-        let character_path = self.current_campaign_path(campaign, &routed.notes)?;
+        let folder = destinations.campaign_folder(campaign)?;
+        let routed = campaign_package::route(
+            manifest,
+            campaign,
+            destinations,
+            self.content_notes()?,
+            shared,
+        )?;
+        let character_path = self.current_campaign_path(campaign, &folder, &routed.notes)?;
         let mut staged = routed.updates;
         for (path, markdown) in &routed.notes {
             let mut path = path.clone();
             if path == self.campaign_path(campaign) {
                 path = character_path.clone();
             }
+            let relative = path.strip_prefix(campaign).map_err(|e| e.to_string())?;
+            folder.other_campaigns.check_destination(relative)?;
             let previous = splat_content::file_fault::if_there(fs::read_to_string(&path))
                 .map_err(|_| format!("Could not read campaign copy: {}", path.display()))?;
             let copy = previous.as_deref().map(parts);
@@ -262,7 +273,6 @@ impl EntitySnapshot {
             }
             let notes = copy.map_or(PERSONAL_NOTES, |copy| copy.notes);
             let text = stamped(markdown, notes);
-            let relative = path.strip_prefix(campaign).unwrap_or(&path);
             Entry::parse(&relative.to_string_lossy(), &text)?;
             staged.push(Note {
                 path,
@@ -328,6 +338,7 @@ mod tests {
             campaign,
             &Destinations::default(),
             notes,
+            None,
         )
         .unwrap()
         .notes
@@ -456,6 +467,35 @@ mod tests {
             assert_ne!(saved, path);
             assert_eq!(fs::read_to_string(path).unwrap(), other);
         }
+        // The same character may also play in a second campaign.
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("Old");
+        fs::create_dir(&old).unwrap();
+        let own = uuid::Uuid::new_v4();
+        super::super::tests::campaign_file(root.path(), own);
+        super::super::tests::campaign_file(&old, uuid::Uuid::new_v4());
+        let foreign = record.save_campaign_copy(&old).unwrap();
+        let before = fs::read(&foreign).unwrap();
+        let places = Destinations::new(own, vec![]);
+        let saved = record.save_campaign_copy_to(root.path(), &places).unwrap();
+        assert_eq!(
+            saved,
+            record.campaign_path(root.path()),
+            "save in the open campaign"
+        );
+        assert_eq!(fs::read(&foreign).unwrap(), before);
+
+        // Sync can take away the open campaign's sheet and manifest together.
+        fs::remove_file(root.path().join("Campaign.md")).unwrap();
+        fs::remove_file(&saved).unwrap();
+        let mut newer = record;
+        newer.initial.hp += 1;
+        let next = newer.save_campaign_copy_to(root.path(), &places).unwrap();
+        assert_eq!(
+            next, saved,
+            "a missing manifest does not give Old the sheet"
+        );
+        assert_eq!(fs::read(foreign).unwrap(), before);
     }
     #[test]
     fn overwrite_that_fails_its_checks_changes_nothing() {

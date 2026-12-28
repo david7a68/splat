@@ -81,6 +81,9 @@ pub struct Packages {
     pub creation: NewPackage,
     /// The folder to add is a copy of this registered package.
     pub copy: Option<Module>,
+    /// Keep the folder's claims while the form waits for a retry.
+    #[serde(skip)]
+    _reader: Option<content::CampaignReader>,
     pub copy_name: String,
     pub naming: bool,
     pub copy_not_used: bool,
@@ -109,6 +112,14 @@ impl NewPackage {
 pub enum PackageFocus {
     Folder,
     Name,
+}
+
+/// The names as they were when the package left Splat. Reloading the Library loses the
+/// connection to the missing creatures, including those in unsaved rosters.
+pub struct PackageRemoval {
+    pub id: design::ResultOrder,
+    pub label: String,
+    pub names: [Vec<String>; 3],
 }
 
 fn package_object(id: Uuid) -> String {
@@ -269,6 +280,11 @@ impl Library {
         None
     }
 
+    /// A plain note can take the path in New entry without adding a Library row.
+    pub fn plain_note_added(&mut self) {
+        self.new_file = None;
+    }
+
     /// Look once for a file at the path of the new entry. The Library does not list each file.
     pub(super) fn look_at_new_file(&mut self, campaigns: &Campaigns) {
         let path = (self.form == Form::Entry).then(|| {
@@ -339,6 +355,7 @@ impl Library {
         };
         let text = note_text(self.new_entry.name.trim(), &self.new_entry.kind, None);
         let path = self.new_entry.path();
+        owner.checked_file(&path)?;
         let used = !self.new_entry.not_used;
         #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
         let created = loaded.whole.create(owner.key(), used, campaigns, || {
@@ -353,18 +370,17 @@ impl Library {
                 return Err(why);
             }
         };
-        let mut made = Made::new(wrote.into_act(), &root, campaigns);
-        let mut words = format!("Created “{}”.", entry.name);
         let active = matches!(usage, EntryUse::Active(..));
-        match usage {
-            EntryUse::Active(_, Some(choice)) => made = made.with_choice(*choice),
-            EntryUse::ChoiceFailed(_, why) => {
-                words = format!("{words} Splat could not use it in this campaign. {why}");
-            }
-            _ => {}
-        }
+        let made = Made::new(wrote.into_act(), &root, owner.key(), campaigns, usage);
+        let words = format!("Created “{}”.", entry.name);
         let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
-        self.made(entry::file_object(&file), made, (words, label), None);
+        self.made(
+            entry::file_object(&file),
+            (entry.id, &entry.name),
+            made,
+            (words, label),
+            None,
+        );
         self.wrote();
         let creature = self.new_entry.kind == "creature";
         self.new_entry = NewEntry::default();
@@ -406,6 +422,7 @@ impl Library {
             self.package.path = words.to_owned();
             self.package.refused = None;
             self.package.copy = None;
+            self.package._reader = None;
             self.package.naming = false;
         }
     }
@@ -503,7 +520,9 @@ impl Library {
     }
 
     fn add_folder(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
-        let module = local_module(Path::new(self.package.path.trim()))?;
+        let path = Path::new(self.package.path.trim());
+        self.package._reader = Some(content::keep_campaign_reader(path, None));
+        let module = local_module(path)?;
         let known = campaigns.registered_module(module.id);
         if let Some(original) = known.filter(|known| known.path != module.path) {
             self.package.copy_name = format!("{} copy", original.name);
@@ -554,6 +573,7 @@ impl Library {
         if let Some(open) = used {
             campaigns.choice_campaign(open.id)?;
         }
+        self.package._reader = Some(content::keep_campaign_reader(&source, None));
         let copy = PackageCopy::register(campaigns, &source, &self.package.copy_name)?;
         let module = copy.module.clone();
         let choice = used.map(|open| campaigns.choose_in_campaign(open.id, module.id, None));
@@ -613,13 +633,16 @@ impl Library {
                 "{name} uses this package. Remove it from {name} first, then undo."
             ));
         }
+        package_without_campaign(&module.path)?;
         let mut files = copied.copy.notes.edits.inverse_files()?;
         if let Some(choice) = &copied.choice {
             files.push(choice.undone()?);
         }
         let mut rosters = copied.rosters.borrow_mut();
         if let Some(rosters) = &*rosters {
-            self.may_undo(&rosters.paths())?;
+            let paths = rosters.paths();
+            self.may_undo(&paths)?;
+            self.check_file_owners(&paths)?;
             files.extend(rosters.inverse_files()?);
         }
         let edits = ContentEdits::write(files)?;
@@ -742,7 +765,9 @@ impl Library {
         self.view.scope = Scope::default();
         self.stale = true;
         let module = module.clone();
-        self.acts.done(
+        let id = design::ResultOrder::step(design::HasUndo::Now);
+        self.acts.done_at(
+            id,
             package_object(module.id),
             words,
             format!("Undo remove {label}"),
@@ -761,5 +786,13 @@ impl Library {
                 Ok(())
             },
         );
+        let [encounters, groups] = losing;
+        let names = [users, encounters, groups];
+        if names.iter().any(|list| list.len() > LISTED_NAMES) {
+            let removal = Rc::new(PackageRemoval { id, label, names });
+            self.acts.offer("Show all names", move |desk: &mut World| {
+                desk.library().0.removal = Rc::downgrade(&removal);
+            });
+        }
     }
 }

@@ -4,12 +4,14 @@ use super::*;
 use crate::design::memo::{Revision, kept};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
-use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
+use crate::gui::theme::{Density, LIST_MEASURE, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
-use splat_encounters_ui::encounters::{EditorFocus, Found, HP_NOT_SET, ResultRow, ResultSort};
+use splat_encounters_ui::encounters::{
+    EditorFocus, Found, FoundGroups, HP_NOT_SET, ResultRow, ResultSort,
+};
 use std::sync::Arc;
 
 pub(super) const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
@@ -40,10 +42,9 @@ pub(super) struct State {
     pub(super) keys: kit::KeyList,
     /// The search or its list has the keyboard, so Enter adds the marked creature.
     listens: bool,
-    index: kit::KeptIndex,
     /// Only a deliberate press replaces results in a narrow column.
     reading: Option<(Reading, gpui::FocusHandle)>,
-    groups: Option<(GroupKey, Arc<Vec<Arc<RunGroup>>>)>,
+    groups: Option<(GroupKey, Rc<FoundGroups>)>,
     group_rows: Option<gpui::ListState>,
 }
 
@@ -328,7 +329,7 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
             let found = found(root, roster);
             let row = found.rows.get(at);
             if let Some(row) = row.filter(|row| !row.in_roster && row.unavailable.is_none()) {
-                let (count, key) = (found.adds(row), result_id(row));
+                let (count, key) = (found.adds(&row), result_id(&row));
                 let page = &mut root.app.encounters;
                 page.add_creatures(roster, row.id, count, false);
                 // `Recent` moves the row up, and the list follows the keyboard.
@@ -358,11 +359,23 @@ fn result_id(row: &ResultRow) -> SharedString {
     format!("{}:{}", row.id, row.party).into()
 }
 
-fn index(root: &mut SplatRoot, roster: Roster) -> Rc<kit::RowIndex> {
-    let found = found(root, roster);
-    let id = |row: &ResultRow| Some(result_id(row));
-    let index = &mut root.pages.encounters.finder.index;
-    index.of(&found, |found| found.rows.iter().map(id).collect())
+struct CreatureIds(Arc<Found>);
+
+impl kit::RowIds for CreatureIds {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        kit::key_list::visit(1);
+        Some(result_id(&self.0.rows.get(row)?))
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        kit::key_list::visit(1);
+        let (id, party) = id.split_once(':')?;
+        self.0.rows.row_of(id.parse().ok()?, party.parse().ok()?)
+    }
+}
+
+fn index(root: &mut SplatRoot, roster: Roster) -> Rc<CreatureIds> {
+    Rc::new(CreatureIds(found(root, roster)))
 }
 
 fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
@@ -372,7 +385,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
     let Some(row) = at.and_then(|at| found.rows.get(at)) else {
         return Vec::new();
     };
-    let (id, count) = (row.id, found.adds(row));
+    let (id, count) = (row.id, found.adds(&row));
     let add = move |separate: bool| {
         move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
             let page = &mut root.app.encounters;
@@ -451,8 +464,8 @@ fn results(
         Some(result(
             root,
             roster,
-            row,
-            (active, rows.unavailable, rows.adds(row)),
+            &row,
+            (active, rows.unavailable, rows.adds(&row)),
             window,
             cx,
         ))
@@ -726,7 +739,7 @@ pub(super) fn reader(
                 Some(Reading::Result(key)) => index(root, roster).row_of(&key),
                 _ => result_keys(roster, found.rows.len()).active(root),
             };
-            let row = at.and_then(|at| found.rows.get(at)).cloned();
+            let row = at.and_then(|at| found.rows.get(at));
             let adds = row.as_ref().map_or(1, |row| found.adds(row));
             (row.as_ref().map(|row| row.stat_id()), row, adds)
         }
@@ -851,11 +864,12 @@ fn other_search(
 }
 
 fn other_keys(
-    index: Rc<kit::RowIndex>,
+    count: usize,
+    index: Rc<impl kit::RowIds + 'static>,
     add: impl Fn(&mut SplatRoot, usize) + 'static,
 ) -> kit::Keys<SplatRoot> {
     kit::Keys::new(
-        index.len(),
+        count,
         PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.finder.keys,
         move |_| Rc::clone(&index),
@@ -867,20 +881,13 @@ fn other_keys(
     )
 }
 
-fn nothing(field: &'static str, words: &str, none: &'static str, things: &str) -> AnyElement {
-    match words.trim() {
-        "" => kit::secondary_text(none).into_any_element(),
-        _ => kit::NoMatches::new(field, things, words).into_any_element(),
-    }
-}
-
 fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div {
     let words = root.pages.encounters.finder.words.clone();
     let rows = Arc::new(root.app.encounters.party_choices(&words));
     let picked = Arc::clone(&rows);
     let ids = rows.iter().map(|row| Some(row.id.to_string().into()));
     let index = Rc::new(kit::RowIndex::new(ids));
-    let keys = other_keys(index, move |root, at| {
+    let keys = other_keys(rows.len(), index, move |root, at| {
         if let Some(row) = picked.get(at).filter(|row| row.unavailable.is_none()) {
             root.app.encounters.set_party_member(row.id, true);
         }
@@ -909,8 +916,12 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
         .child(kit::help(splat_encounters_ui::encounters::PARTY_SOURCE))
         .child(all);
     if rows.is_empty() {
-        let none = "No party members yet. Add a character in Party.";
-        return panel.child(nothing(FIND_MEMBER, &words, none, "party members"));
+        // Add party already says how to make the first character.
+        return if words.trim().is_empty() {
+            panel
+        } else {
+            panel.child(kit::NoMatches::new(FIND_MEMBER, "party members", &words))
+        };
     }
     let draw = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| {
         let row = rows.get(at)?;
@@ -934,17 +945,13 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
             kit::h_flex().child(add)
         };
         let detail = row.unavailable.as_ref().unwrap_or(&row.detail);
-        let words = kit::v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(kit::body_text(name.clone()).truncate())
-            .child(kit::secondary_text(detail.clone()).truncate());
-        let line = kit::h_flex()
+        let words = kit::list::two_lines(
+            kit::body_text(name.clone()).truncate(),
+            kit::secondary_text(detail.clone()).truncate(),
+        );
+        let line = kit::list::with_actions(words, action)
             .id("party-choice")
-            .gap(S)
-            .py(XS)
-            .child(words)
-            .child(action.flex_none());
+            .py(XS);
         Some(kit::list::Item::custom(name.clone(), line))
     });
     let list = keys.fill(
@@ -957,18 +964,25 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     panel.child(div().flex_1().min_h_0().child(list))
 }
 
+impl kit::RowIds for FoundGroups {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        Some(self.get(row)?.id.to_string().into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        self.position(id.parse().ok()?)
+    }
+}
+
 fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div {
     let words = root.pages.encounters.finder.words.clone();
     let key = (root.app.encounters.plan_revision(), words.clone());
-    let app = &mut root.app.encounters;
-    let find = |(_, words): &GroupKey| Arc::new(app.find_groups(words));
+    let app = &root.app.encounters;
+    let find = |(_, words): &GroupKey| Rc::new(app.find_groups(words));
     let found = kept(&mut root.pages.encounters.finder.groups, key, find).clone();
-    let picked = Arc::clone(&found);
+    let picked = Rc::clone(&found);
     let count = found.len();
-    let id = |group: &Arc<RunGroup>| Some(SharedString::from(group.id.to_string()));
-    let index = &mut root.pages.encounters.finder.index;
-    let index = index.of(&found, |found| found.iter().map(id).collect());
-    let keys = other_keys(index, move |root, at| {
+    let keys = other_keys(count, Rc::clone(&found), move |root, at| {
         if let Some(group) = picked.get(at) {
             root.app.encounters.add_saved_group(group);
         }
@@ -981,7 +995,11 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
         .child(kit::help(help));
     if found.is_empty() {
         let none = "No shared groups yet. Make one in Encounters → Groups.";
-        return panel.child(nothing(FIND_GROUP, &words, none, "groups"));
+        return if words.trim().is_empty() {
+            panel.child(kit::secondary_text(none))
+        } else {
+            panel.child(kit::NoMatches::new(FIND_GROUP, "groups", &words))
+        };
     }
     let state = root
         .pages
@@ -995,8 +1013,8 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     let state = state.clone();
     let entity = cx.entity();
     let draw = move |at: usize, _: &mut Window, app: &mut gpui::App| {
-        let group = Arc::clone(&found[at]);
-        let row = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| saved(root, at, &group, cx);
+        let group = found.get(at).expect("a row of these matches");
+        let row = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| saved(root, at, group, cx);
         entity.update(app, row)
     };
     let list = keys.measured(
@@ -1034,7 +1052,7 @@ fn saved(
         }));
     let title = kit::wrapping_row()
         .gap_x(S)
-        .justify_between()
+        .max_w(LIST_MEASURE)
         .child(kit::body_text(name.clone()).min_w_0().max_w_full())
         .child(kit::h_flex().gap(XS).child(add).child(later));
     let warnings = group.warnings.iter();

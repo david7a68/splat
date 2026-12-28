@@ -1,5 +1,5 @@
 //! The campaign's session folder, its notes and their links.
-use crate::content_workspace::CampaignDocument;
+use crate::content_workspace::{CampaignDocument, CampaignReadError};
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
@@ -9,6 +9,7 @@ use splat::content::{
     links::{Inside, title_line},
 };
 use splat_campaign::campaign::StorageFolder;
+pub use splat_campaign::campaign::{CampaignFiles, CampaignFolders};
 pub use splat_content::{properties_yaml, split_note};
 use std::{
     collections::BTreeMap,
@@ -47,12 +48,51 @@ pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
 }
 
 pub fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
-    let entry = Entry::parse(&document.path, &document.text)?;
-    let path = resolve(&document.campaign, &directory(&entry)?)?;
-    if entry.fields.contains_key(FOLDER_FIELD) && !path.is_dir() {
-        return Err(FolderFault::Missing(path));
+    FolderChoice::of(document)?.current(&document.campaign)
+}
+
+/// Keep the choice when a drive is offline. A later scan only needs to check that path.
+#[derive(Clone, Default)]
+pub(crate) enum FolderChoice {
+    #[default]
+    Default,
+    Selected(PathBuf),
+    Unreadable(String),
+}
+
+impl FolderChoice {
+    fn of(document: &CampaignDocument) -> Result<Self, String> {
+        let entry = Entry::parse(&document.path, &document.text)?;
+        if !entry.fields.contains_key(FOLDER_FIELD) {
+            return Ok(Self::Default);
+        }
+        resolve(&document.campaign, &directory(&entry)?).map(Self::Selected)
     }
-    Ok(path)
+
+    pub(crate) fn for_templates(
+        document: &Result<CampaignDocument, CampaignReadError>,
+        before: Option<&Self>,
+    ) -> Self {
+        match document {
+            // A missing settings file cannot cancel a folder that the DM chose.
+            Err(CampaignReadError::Absent) if matches!(before, None | Some(Self::Default)) => {
+                Self::Default
+            }
+            Ok(doc) => {
+                Self::of(doc).unwrap_or_else(|why| Self::Unreadable(format!("{}: {why}", doc.path)))
+            }
+            Err(why) => Self::Unreadable(why.message().to_owned()),
+        }
+    }
+
+    pub(crate) fn current(&self, campaign: &Campaign) -> Result<PathBuf, FolderFault> {
+        match self {
+            Self::Default => resolve(campaign, DEFAULT_FOLDER).map_err(Into::into),
+            Self::Selected(path) if path.is_dir() => Ok(path.clone()),
+            Self::Selected(path) => Err(FolderFault::Missing(path.clone())),
+            Self::Unreadable(why) => Err(FolderFault::CannotRead(why.clone())),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -108,8 +148,12 @@ pub fn unreadable_note(path: &Path, text: &str) -> bool {
 }
 
 pub fn list_notes(folder: &Path) -> Vec<Note> {
+    notes_in(folder, None)
+}
+
+pub fn notes_in(folder: &Path, campaign: Option<CampaignFiles>) -> Vec<Note> {
     let mut notes = Vec::new();
-    each_note_path(folder, &mut |found| {
+    each_note_path(folder, &mut CampaignFolders::new(campaign), &mut |found| {
         let note = |path: PathBuf| parse_note(&path, &fs::read_to_string(&path).ok()?);
         notes.extend(found.ok().and_then(note));
     });
@@ -150,14 +194,23 @@ pub fn note_entry(name: &std::ffi::OsStr) -> bool {
 }
 
 /// Gives each note file of a session folder, and each folder in it that cannot be read.
+/// Return a refusal for the requested folder itself. A separate campaign below it is skipped.
 pub fn each_note_path(
     folder: &Path,
+    folders: &mut CampaignFolders,
     found: &mut dyn FnMut(Result<PathBuf, (PathBuf, std::io::Error)>),
-) {
+) -> Option<String> {
     let files = match fs::read_dir(folder) {
         Ok(files) => files,
-        Err(error) => return found(Err((folder.to_owned(), error))),
+        Err(error) => {
+            found(Err((folder.to_owned(), error)));
+            return None;
+        }
     };
+    // Preserve directory errors, then check once before reading or grouping notes.
+    if let Err(why) = folders.check_folder(folder) {
+        return Some(why);
+    }
     for file in files.flatten() {
         let path = file.path();
         if !note_entry(&file.file_name()) {
@@ -165,11 +218,12 @@ pub fn each_note_path(
         }
         let kind = file.file_type();
         if kind.as_ref().is_ok_and(|kind| kind.is_dir()) {
-            each_note_path(&path, found);
+            each_note_path(&path, folders, found);
         } else if kind.is_ok_and(|kind| kind.is_file()) && splat::content::is_note_file(&path) {
             found(Ok(path));
         }
     }
+    None
 }
 
 pub const NOTE_PATHS: &str = splat_campaign::file_batch::owned::NOTE_PATHS;

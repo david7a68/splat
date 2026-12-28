@@ -1,23 +1,54 @@
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, XS, colors,
+    HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, TypeFace, XS, colors,
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, InteractiveElement, IntoElement,
     ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
+use std::cell::Cell;
 use std::rc::Rc;
 
-pub struct Tip {
-    words: SharedString,
-    clearance: Option<(Pixels, Pixels)>,
+type Visible = Rc<Cell<Bounds<Pixels>>>;
+
+#[derive(Clone)]
+enum Place {
+    Pointer,
+    Control(Visible),
+    Above(Visible),
+    Line(Bounds<Pixels>),
+}
+
+impl Place {
+    fn show(&self, words: SharedString, y: Pixels) -> gpui::Div {
+        let tip = tip_box(words);
+        let area = match self {
+            Self::Pointer => return tip,
+            Self::Control(at) => at.get(),
+            Self::Line(line) => *line,
+            Self::Above(at) => {
+                let rise = y - at.get().top() + XS;
+                let tip = div().absolute().left_0().bottom(rise).child(tip);
+                return div().w(TOOLTIP_WIDTH).child(tip);
+            }
+        };
+        // GPUI counts both gaps when it decides to flip above the pointer.
+        // Keep the gap outside so the tip fits below a button or between paragraphs.
+        div()
+            .pt(area.bottom() - y + XS)
+            .pb(y - area.top() + XS)
+            .child(tip.py_0())
+    }
+}
+
+struct Tip {
+    hint: Around,
+    y: Pixels,
 }
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        tip_box(self.words.clone()).when_some(self.clearance, |tip, (below, above)| {
-            div().pt(below).pb(above).child(tip.py_0())
-        })
+        self.hint.place.show(self.hint.words.clone(), self.y)
     }
 }
 
@@ -34,7 +65,11 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
         .ty(Type::Small)
         .text_color(c.text);
     #[cfg(test)]
-    let tip = super::shown_text(tip, &words);
+    let (tip, words) = {
+        let tip = super::shown_text(tip, &words);
+        let text = gpui::StyledText::new(words);
+        (super::drawn_text(tip, &text), text)
+    };
     tip.child(words)
 }
 
@@ -48,8 +83,17 @@ pub fn anchored_named(
     words: impl Into<SharedString>,
     name: impl Into<SharedString>,
 ) -> gpui::Div {
+    anchored_at(id, words, name, super::layer::Side::Below)
+}
+
+pub(super) fn anchored_at(
+    id: impl Into<gpui::ElementId>,
+    words: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    side: super::layer::Side,
+) -> gpui::Div {
     let (words, name) = (words.into(), name.into());
-    super::layer::passive(&id.into(), move |width, _| {
+    super::layer::passive_at(&id.into(), side, move |width, _| {
         let tip = wrapped(words, width);
         tip.when(!name.is_empty(), |tip| super::target(tip, name))
             .into_any_element()
@@ -75,33 +119,37 @@ fn wrapped(words: SharedString, width: Pixels) -> gpui::Div {
     tip.whitespace_normal()
 }
 
-type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
-
 /// The hint of the innermost control or row that heard the last move of the pointer. Cut words
 /// share its place.
 #[derive(Clone)]
 pub(super) struct Around {
     words: SharedString,
-    build: Build,
+    place: Place,
 }
 
-fn hinted<T: StatefulInteractiveElement>(
-    element: T,
-    words: SharedString,
-    build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
-) -> T {
-    let build: Build = Rc::new(build);
-    let shown = build.clone();
+impl Around {
+    fn build(self) -> impl Fn(&mut Window, &mut App) -> AnyView {
+        move |window, cx| {
+            let y = window.mouse_position().y;
+            cx.new(|_| Tip {
+                hint: self.clone(),
+                y,
+            })
+            .into()
+        }
+    }
+}
+
+fn hinted<T: StatefulInteractiveElement>(element: T, words: SharedString, place: Place) -> T {
+    let shown = Around { words, place };
+    let around = shown.clone();
     element
         .on_mouse_move(move |_, window, cx| {
             // The innermost one hears the pointer first.
             let hint = &mut super::layer::of(window, cx).hint;
-            hint.get_or_insert_with(|| Around {
-                words: words.clone(),
-                build: build.clone(),
-            });
+            hint.get_or_insert_with(|| around.clone());
         })
-        .tooltip(move |window, cx| shown(window, cx))
+        .tooltip(shown.build())
 }
 
 /// Each move of the pointer starts with no hint, also a move to the same place.
@@ -116,16 +164,32 @@ pub(crate) fn forget_on_move() -> impl IntoElement {
 }
 
 /// The whole of words that were drawn with `…`. `Label` puts it over them, so no page has to.
-pub(super) fn whole_words(words: SharedString, at: Bounds<Pixels>) -> AnyElement {
+pub(super) fn whole_words(
+    words: SharedString,
+    at: Bounds<Pixels>,
+    keyboard: Option<(&gpui::ElementId, Pixels)>,
+) -> AnyElement {
     // Equal words can be cut twice in one row, so the place is the name.
     let id = format!("whole-words-{:?}", at.origin);
     let place = div().id(SharedString::from(id)).size_full();
     place
-        .tooltip(move |_, cx| {
+        .when_some(keyboard, |place, (id, gap)| {
+            let whole = words.clone();
+            place
+                .relative()
+                .child(super::layer::passive(id, move |width, height| {
+                    // The label's ellipsis also applies here. Let the hint use every line that fits.
+                    let room = height - (gap + XS + HAIRLINE_WIDTH) * 2.;
+                    let lines = (room / Type::Small.line_px()).max(1.) as usize;
+                    let tip = wrapped(whole, width).line_clamp(lines);
+                    div().py(gap).child(tip).into_any_element()
+                }))
+        })
+        .tooltip(move |window, cx| {
             let words = words.clone();
             let whole = |_: &mut Context<Whole>| Whole {
                 words,
-                around: None,
+                y: window.mouse_position().y,
                 selects: false,
             };
             cx.new(whole).into()
@@ -135,7 +199,7 @@ pub(super) fn whole_words(words: SharedString, at: Bounds<Pixels>) -> AnyElement
 
 struct Whole {
     words: SharedString,
-    around: Option<(SharedString, AnyView)>,
+    y: Pixels,
     /// It came during a selection, which it would cover. It stays away until the pointer comes back.
     selects: bool,
 }
@@ -147,76 +211,57 @@ impl Render for Whole {
         if self.selects || super::link_card::is_shown(window, cx) {
             return div();
         }
-        let around = super::layer::of(window, cx).hint.clone();
+        let Some(around) = &super::layer::of(window, cx).hint else {
+            return tip_box(self.words.clone());
+        };
         // An icon can stand before a note, and `…` before the part of a line that a search found.
         let bare = self.words.trim_matches(|c: char| !c.is_alphanumeric());
-        match around {
-            Some(Around { words, build }) if words.contains(bare) => {
-                self.around.take_if(|(of, _)| *of != words);
-                let around = &mut self.around;
-                let (_, view) = around.get_or_insert_with(|| (words, build(window, cx)));
-                div().child(view.clone())
-            }
-            Some(more) => tip_box(format!("{}\n{}", self.words, more.words).into()),
-            None => tip_box(self.words.clone()),
-        }
+        let words = if around.words.contains(bare) {
+            around.words.clone()
+        } else {
+            format!("{}\n{}", self.words, around.words).into()
+        };
+        around.place.show(words, self.y)
     }
 }
 
-/// A tip above the part of its element that shows: that part and the words below it stay in view.
-pub fn above(
-    element: gpui::Stateful<gpui::Div>,
-    words: impl Into<SharedString>,
-) -> gpui::Stateful<gpui::Div> {
-    let words = words.into();
-    let at = std::rc::Rc::new(std::cell::Cell::<Bounds<Pixels>>::default());
+type Control = gpui::Stateful<gpui::Div>;
+
+fn visible_part(element: Control) -> (Control, Visible) {
+    let at = Visible::default();
     let drawn = at.clone();
     let shown = super::on_prepaint(move |bounds, window, _| {
         drawn.set(bounds.intersect(&window.content_mask().bounds));
     });
-    let above = words.clone();
-    hinted(element.relative().child(shown), words, move |window, cx| {
-        let rise = window.mouse_position().y - at.get().top() + XS;
-        let words = above.clone();
-        cx.new(|_| Above { words, rise }).into()
-    })
+    (element.relative().child(shown), at)
 }
 
-struct Above {
-    words: SharedString,
-    rise: Pixels,
+/// Keep the visible part of the button clear on either side of the pointer.
+pub(super) fn on_control(element: Control, words: SharedString) -> Control {
+    let (element, at) = visible_part(element);
+    hinted(element, words, Place::Control(at))
 }
 
-impl Render for Above {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let tip = tip_box(self.words.clone());
-        let tip = div().absolute().left_0().bottom(self.rise).child(tip);
-        div().w(TOOLTIP_WIDTH).child(tip)
-    }
+/// Keep both the element and the words below it in view.
+pub fn above(element: Control, words: impl Into<SharedString>) -> Control {
+    let (element, at) = visible_part(element);
+    hinted(element, words.into(), Place::Above(at))
 }
 
 pub(super) fn line_tip(
     words: SharedString,
     line: Bounds<Pixels>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| {
-        let y = window.mouse_position().y;
-        cx.new(|_| Tip {
-            words: words.clone(),
-            clearance: Some((line.bottom() - y + XS, y - line.top() + XS)),
-        })
-        .into()
+    Around {
+        words,
+        place: Place::Line(line),
     }
+    .build()
 }
 
 pub trait WithTooltip: StatefulInteractiveElement + Sized {
     fn with_tooltip(self, words: impl Into<SharedString>) -> Self {
-        let words = words.into();
-        hinted(self, words.clone(), move |_, cx| {
-            let words = words.clone();
-            let clearance = None;
-            cx.new(|_| Tip { words, clearance }).into()
-        })
+        hinted(self, words.into(), Place::Pointer)
     }
 }
 
@@ -277,6 +322,13 @@ mod tests {
                 .child(pair("beside", line()))
                 .child(place("has-it", format!("{WHOLE} · 12 days")).child(line()))
                 .child(place("adds", format!("{} days", left.get())).child(pair("inside", line())))
+                .child(
+                    kit::flex_row().child(
+                        kit::Button::secondary("fits", WHOLE)
+                            .fit()
+                            .hint("Go to the harbour"),
+                    ),
+                )
                 .child(kit::body_text("Short").truncate())
                 .child(kit::markdown::select::end())
                 .into_any_element()
@@ -296,6 +348,7 @@ mod tests {
             whole(),
             format!("{WHOLE} · 12 days"),
             format!("{WHOLE}\n12 days"),
+            format!("{WHOLE}\nGo to the harbour"),
         ];
         assert_eq!(cut.len(), hints.len(), "{cut:?}");
         let before = shell.texts().len();
@@ -310,6 +363,11 @@ mod tests {
         for (at, hint) in places.iter().chain(places.iter().rev()) {
             rest(&mut shell, *at, hint);
         }
+        let button = shell.expect_unclipped("id:fits");
+        let hint = format!("{WHOLE}\nGo to the harbour");
+        rest(&mut shell, button.center(), &hint);
+        let tip = shell.expect_text(hint.as_str().into());
+        assert!(!tip.intersects(&button), "{tip:?} over {button:?}");
         for (name, line) in [("beside", 8), ("inside", 10)] {
             let button = shell.expect_unclipped(&format!("id:{name}")).center();
             for _ in 0..2 {

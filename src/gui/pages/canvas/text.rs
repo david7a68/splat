@@ -2,7 +2,7 @@
 use super::{Mode, Selection, SplatRoot, State, kit, theme, viewport};
 use crate::canvas::{Card, Content, TextCard};
 use crate::design::memo::Revision;
-use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT};
+use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::theme::{Type, TypeFace};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, px};
 use splat_campaign::file_batch::Print;
@@ -87,6 +87,15 @@ pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
 }
 
 impl Visit {
+    /// An empty new card has no file change, even after a save.
+    pub(super) fn status(&self) -> Option<SaveWord> {
+        match self.save {
+            Save::Dirty(_) => Some(SaveWord::Edited),
+            Save::Clean if self.card.wrote.is_some() => Some(SaveWord::Saved),
+            Save::Clean | Save::Review(_) => None,
+        }
+    }
+
     fn new(card: TextCard, save: Save) -> Self {
         let new = card.at.is_some();
         Self {
@@ -174,15 +183,15 @@ impl State {
             self.finish_text();
         }
         self.text_drafts(campaign).map(|card| {
-            // Clearing a card is an edit too.
-            let words = format!("{}\n", card.words);
-            super::DraftUse::in_file(format!("Canvases/{}.canvas", card.board), words)
+            super::DraftUse::in_file(
+                format!("Canvases/{}.canvas", card.board),
+                card.words.clone(),
+            )
         })
     }
 
     pub(crate) fn review_text(root: &mut SplatRoot, board: &str, id: &str) {
-        root.app.lookup.close();
-        root.app.sessions.notes_open = false;
+        root.app.close_panels();
         root.app.page = crate::Page::World;
         root.app
             .world_page
@@ -304,6 +313,10 @@ impl State {
     }
 
     pub(super) fn poll_text(&mut self, ctx: &crate::state_context::StateContext) {
+        // The edit takes Undo now, before this visit enters the board's history.
+        if self.text_edited() {
+            self.leave_discard();
+        }
         if let Mode::Text(v) = &self.mode
             && let Save::Dirty(time) = v.save
         {
@@ -349,6 +362,12 @@ impl State {
             return false;
         };
         v.card.wrote.is_none() && matches!(v.save, Save::Clean)
+    }
+
+    /// The active editor has unsaved words or has written during this visit.
+    pub(super) fn text_edited(&self) -> bool {
+        matches!(&self.mode, Mode::Text(v)
+            if self.active.current.as_ref() == Some(&v.card.board) && v.status().is_some())
     }
 
     pub(crate) fn finish_text(&mut self) {
@@ -437,8 +456,9 @@ impl State {
         let words = Print::of(draft.words.as_bytes());
         let tab = self.tab().filter(|tab| tab.board.name() == board);
         let opened = tab.map(|tab| tab.opened);
+        let key = format!("text/{board}/{id}");
         self.active.acts.swap(
-            format!("text/{board}/{id}"),
+            &key,
             format!("Discarded the text card draft from {board}."),
             "Undo discard text",
             move |root| {
@@ -465,6 +485,9 @@ impl State {
                 Ok(())
             },
         );
+        if opened.is_some() {
+            self.compact(super::Compact::Discard(key));
+        }
     }
 }
 

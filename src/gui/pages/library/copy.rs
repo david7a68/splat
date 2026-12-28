@@ -2,7 +2,7 @@
 use crate::content_workspace::CopyPlan;
 use crate::copy_dialog::{CopyDialog, CopyDrafts, Destination, destinations};
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Type, TypeFace as _, XS, colors};
+use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
@@ -193,7 +193,11 @@ fn files(plan: &CopyPlan, to: &Destination) -> Vec<AnyElement> {
             shared.source
         );
         lines.push(kit::secondary_text(words).into_any_element());
-        lines.push(path(&shared.relative).into_any_element());
+        let file = kit::wrapping_row()
+            .gap_x(S)
+            .child(path(&shared.relative))
+            .children(shared.name_warning.clone().map(kit::help));
+        lines.push(file.into_any_element());
     }
     let needed = &plan.dependencies;
     if plan.shared.is_empty() && needed.is_empty() {

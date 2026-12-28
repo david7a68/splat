@@ -34,6 +34,7 @@ pub struct SavedRuns {
     rows: OrdMap<Order, Arc<SavedRunInfo>>,
     unfinished: OrdSet<Order>,
     by_source: HashMap<(Uuid, bool), OrdSet<Order>>,
+    by_plan: HashMap<Uuid, OrdSet<Order>>,
     by_id: HashMap<Uuid, OrdSet<Order>>,
     by_path: HashMap<PathBuf, Order>,
     open: Option<Arc<SavedRunInfo>>,
@@ -77,6 +78,12 @@ impl SavedRuns {
         }
         if unfinished {
             self.unfinished.insert(key.clone());
+            if let Some(place) = row.planned_line() {
+                self.by_plan
+                    .entry(place.session)
+                    .or_default()
+                    .insert(key.clone());
+            }
         }
         self.rows.insert(key, Arc::new(row));
     }
@@ -88,6 +95,9 @@ impl SavedRuns {
         {
             let unfinished = row.standing == Standing::Unfinished;
             leave(&mut self.by_source, (row.source, unfinished), &key);
+            if let Some(place) = row.planned_line() {
+                leave(&mut self.by_plan, place.session, &key);
+            }
             if let Some(id) = row.id {
                 leave(&mut self.by_id, id, &key);
             }
@@ -262,6 +272,16 @@ impl SavedRuns {
 
     pub fn unfinished_of(&self, source: Uuid) -> Option<&SavedRunInfo> {
         self.of(source, true).next()
+    }
+
+    /// Fights and setups still using this plan. The open run comes before the paused ones.
+    pub fn unfinished_from_plan(&self, session: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        let open = self.open().filter(|run| {
+            let owner = run.planned_line().map(|place| place.session);
+            run.standing == Standing::Unfinished && owner == Some(session)
+        });
+        open.into_iter()
+            .chain(self.beside(self.by_plan.get(&session)))
     }
 
     pub fn open_has_twin(&self) -> bool {

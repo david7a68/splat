@@ -192,7 +192,7 @@ pub fn with_mode_hint(link: &RollLink, mut words: String) -> String {
         if !words.is_empty() {
             words.push(' ');
         }
-        words.push_str("Right-click for advantage.");
+        words.push_str("Right-click or press Shift+F10 for advantage or disadvantage.");
     }
     words
 }
@@ -1319,7 +1319,7 @@ mod tests {
         assert_eq!(critical, "25 to hit; 15 damage: 8 piercing, 7 fire");
         let tile = tile_detail(&with_changes(&bite, (1, 1)));
         assert_eq!(tile, "+5 · 1d6+5 piercing, 1d6 fire");
-        let words = "Roll 1d20 + 4: Grab attack and damage. Right-click for advantage.";
+        let words = "Roll 1d20 + 4: Grab attack and damage. Right-click or press Shift+F10 for advantage or disadvantage.";
         assert_eq!(hint(&bite), words);
         // A part that takes the first one's place has the change too.
         let when = Some("if the attack roll had Advantage");

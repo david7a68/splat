@@ -8,17 +8,20 @@ use std::sync::mpsc;
 const LISTED: Concern = listed;
 
 fn listed(change: &Change<'_>) -> bool {
+    if let (Side::Bytes(before), Side::Bytes(after)) = (change.before, change.after) {
+        return lists_changed(change.path, before, Some(after));
+    }
     [change.before, change.after]
         .into_iter()
         .any(|side| match side {
             Side::Unknown => true,
             Side::Absent => false,
             Side::Print(_) => content::is_note_file(change.path),
-            Side::Bytes(bytes) => lists_from(change.path, bytes),
+            Side::Bytes(bytes) => lists_changed(change.path, bytes, None),
         })
 }
 
-fn lists_from(path: &Path, bytes: &[u8]) -> bool {
+fn lists_changed(path: &Path, bytes: &[u8], other: Option<&[u8]>) -> bool {
     let name = path.file_name().and_then(|name| name.to_str());
     let (Some(name), true) = (name, content::is_note_file(path)) else {
         return false;
@@ -26,19 +29,21 @@ fn lists_from(path: &Path, bytes: &[u8]) -> bool {
     if name == "Campaign.md" {
         return true;
     }
-    let entry = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| Entry::parse(name, text).ok());
-    entry.is_some_and(|entry| {
-        let kinds = [
-            "creature",
-            "encounter",
-            "encounter_group",
-            "rule",
-            "campaign",
-        ];
-        kinds.contains(&entry.kind.as_str()) || crate::world::fights(&entry)
-    })
+    let read = |bytes: &[u8]| Entry::parse(name, std::str::from_utf8(bytes).ok()?).ok();
+    let notes = [read(bytes), other.and_then(read)];
+    let relevant = |entry: &Entry| {
+        matches!(
+            entry.kind.as_str(),
+            "creature" | "encounter" | "encounter_group" | "rule" | "campaign"
+        ) || crate::world::fights(entry)
+    };
+    if !notes.iter().flatten().any(relevant) {
+        return false;
+    }
+    let [Some(before), Some(after)] = notes else {
+        return true;
+    };
+    !crate::world::same_roster_fields(&before, &after)
 }
 
 /// What a read started from. While it holds, the read is up to date.
@@ -74,6 +79,30 @@ pub(super) struct Reading {
     wanted: bool,
     flight: Option<Flight>,
     failed: Option<String>,
+}
+
+impl Encounters {
+    /// A private plain note with an unused name changes only future copy warnings.
+    pub fn add_plain_name(&mut self, campaign: &Campaign, entry: &Entry) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|own| own.place() == campaign.place())
+            && let Some(snapshot) = &mut self.snapshot
+        {
+            snapshot.copy_names.add_plain(entry);
+        }
+    }
+
+    /// A new snapshot checks the files of both open and parked editors.
+    pub fn needs_file_check(&self) -> bool {
+        self.snapshot.is_none()
+            || self.reading.busy()
+            || self.reading.failed.is_some()
+            || self.editor_open()
+            || self.open.creature.is_some()
+            || self.unsaved()
+    }
 }
 
 impl Reading {

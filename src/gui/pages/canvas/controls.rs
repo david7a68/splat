@@ -1,5 +1,5 @@
 //! The controls above a canvas, its short forms and its results.
-use super::{Field, Form, Mode, Subject, board, properties, selected, title};
+use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
 use crate::canvas::{Card, Content};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
@@ -283,6 +283,7 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
 
 fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     crate::gui::pages::world::protect(root);
+    *root.pages.canvas.form_error() = None;
     match root.pages.canvas.submit(&mut root.app.world_page.files) {
         Ok(Some(note)) => super::from_world(root, &note, window),
         Ok(None) => {}
@@ -292,16 +293,24 @@ fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>
 }
 
 fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let Form {
-        field,
-        words,
-        was,
-        focus,
-        ..
-    } = root.pages.canvas.form_mut()?;
-    let (field, words, focus) = (field.clone(), words.clone(), std::mem::take(focus));
+    let form = root.pages.canvas.form_mut()?;
+    let (field, words, focus) = (
+        form.field.clone(),
+        form.words.clone(),
+        std::mem::take(&mut form.focus),
+    );
     // Words that the DM typed stay when the keyboard comes back.
-    let select = focus && words == *was;
+    let select = focus && !form.unfinished();
+    let replacement = match (&field, &form.was) {
+        (Field::Group(_), SavedWords::Changed(now)) => Some((
+            "Replace name",
+            format!("The name changed to “{now}”. Save again to use your words."),
+        )),
+        (Field::Arrow { .. }, SavedWords::Changed(now)) => {
+            Some(("Replace label", format!("The label changed to “{now}”.")))
+        }
+        _ => None,
+    };
     let (heading, commit) = match &field {
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
@@ -326,9 +335,17 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::Group(_) => "Group name",
         _ => "Canvas name",
     };
+    let (ok, warning) = match replacement {
+        Some((replace, why)) => (
+            kit::Button::destructive("canvas-submit", replace),
+            Some(gpui::SharedString::from(why)),
+        ),
+        None => (kit::Button::primary("canvas-submit", commit), None),
+    };
     let input = kit::TextField::new("canvas-input", words)
         .name(label)
         .placeholder(label)
+        .warning(warning.clone())
         .focus(focus)
         .focus_selected(select)
         .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
@@ -340,8 +357,9 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         }))
         .on_enter(kit::on_window_act(cx, submit));
     let back = cancel("canvas-cancel", cx);
-    let ok = kit::Button::primary("canvas-submit", commit).compact();
-    let ok = ok.on_click(cx.listener(|root, _, window, cx| submit(root, window, cx)));
+    let ok = ok
+        .compact()
+        .on_click(cx.listener(|root, _, window, cx| submit(root, window, cx)));
     let form = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .gap(XS)
         .flex_none();
@@ -354,7 +372,10 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         form.child(kit::secondary_text(heading).truncate())
             .child(input)
     };
-    let form = form.child(kit::button::inline_form_actions(back, ok).flex_none());
+    let warning = warning.map(|why| kit::Message::new(kit::Tone::Warning, why).small());
+    let form = form
+        .children(warning)
+        .child(kit::button::inline_form_actions(back, ok).flex_none());
     Some(form.into_any_element())
 }
 
@@ -628,12 +649,29 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
     let state = &root.pages.canvas;
     let tab = state.tab()?;
     let &(id, ref display) = tab.compact.as_ref()?;
-    let act = state.active.acts.of(tab.key())?;
-    if act.id != id || act.refused.is_some() || tab.acted != Some(tab.board.revision()) {
+    let acts = &state.active.acts;
+    let act = if matches!(display, super::Compact::Discard(_)) {
+        // Outside the toolbar the draft stays in Recent actions, without a new message.
+        if state.text_edited()
+            || matches!(state.mode, Mode::Form(_) | Mode::Destination { .. })
+            || acts.changed_since(&tab.key(), id)
+        {
+            return None;
+        }
+        acts.newest_first().find(|act| act.id == id)?
+    } else {
+        if tab.acted != Some(tab.board.revision()) {
+            return None;
+        }
+        acts.of(tab.key())?
+    };
+    if act.id != id || act.refused.is_some() {
         return None;
     }
     match display {
-        super::Compact::Move => Some((id, Some(act.undo.clone()?))),
+        // A move exchanges the whole file. Wait for the text visit to end.
+        super::Compact::Move if state.text_edited() => Some((id, None)),
+        super::Compact::Move | super::Compact::Discard(_) => Some((id, Some(act.undo.clone()?))),
         super::Compact::Created(card, creation) => {
             // The placement already knows the card while World is indexing its new file.
             let files = &root.app.world_page.files;
@@ -671,11 +709,11 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div
     row.children((!picking).then(|| card_picker(root, false, cx)))
 }
 
-fn undo_move(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {
+fn toolbar_undo(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {
     let (id, Some(label)) = compact(root)? else {
         return None;
     };
-    let button = kit::Button::quiet("canvas-undo-move", if narrow { "" } else { "Undo" })
+    let button = kit::Button::quiet("canvas-toolbar-undo", if narrow { "" } else { "Undo" })
         .compact()
         .name(label.clone())
         .hint(label);
@@ -881,7 +919,7 @@ pub(super) fn render(
         index_cards(root);
     }
     let cards = card_controls(root, cx);
-    let undo = undo_move(root, narrow, cx);
+    let undo = toolbar_undo(root, narrow, cx);
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
     let head = head.child(menu);

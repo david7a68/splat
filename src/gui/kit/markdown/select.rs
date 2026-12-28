@@ -475,8 +475,16 @@ pub(crate) struct Label {
     hit: Option<(usize, usize)>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: Fills,
-    still: bool,
+    cut_hint: CutHint,
     pub(super) dots: Dots,
+}
+
+/// What a label does when its last words do not fit.
+pub(in crate::gui::kit) enum CutHint {
+    Hover,
+    /// Show the full name while the keyboard is here, clear of the rest of the row.
+    Keyboard(ElementId, Pixels),
+    Silent,
 }
 
 /// The words with dots below them.
@@ -545,19 +553,18 @@ impl Label {
             found: None,
             hit: None,
             fills: Default::default(),
-            still: false,
+            cut_hint: CutHint::Hover,
             dots: Vec::new(),
         }
     }
 
-    /// Cut words give no hint.
-    pub(in crate::gui::kit) fn still(mut self) -> Self {
-        self.still = true;
+    pub(in crate::gui::kit) fn cut_hint(mut self, hint: CutHint) -> Self {
+        self.cut_hint = hint;
         self
     }
 
     /// The boxes of the matches in these words, and if each is of the current one.
-    fn matches(&self, marks: &find::Marks) -> Vec<(Bounds<Pixels>, bool)> {
+    fn matches(&self, marks: &find::Marks) -> Vec<(Bounds<Pixels>, find::Mark)> {
         let text = self.text.layout();
         let lines = Drawn::of(text);
         let mut all = Vec::new();
@@ -567,10 +574,11 @@ impl Label {
             };
             let from = all.len();
             let boxes = Drawn::parts(&lines, range);
-            all.extend(boxes.map(|part| (part, marks.current == Some(at))));
+            let mark = marks.mark(at, None);
+            all.extend(boxes.map(|part| (part, mark)));
             // An ellipsis stands for these words.
             if all.len() == from {
-                all.push((text.bounds(), marks.current == Some(at)));
+                all.push((text.bounds(), mark));
             }
         }
         all
@@ -598,9 +606,7 @@ impl Label {
         let marks = self.found.as_ref().and_then(|found| found.marks());
         let marks = marks.filter(|marks| marks.reveal && marks.current.is_some());
         if let Some((found, marks)) = self.found.as_ref().zip(marks) {
-            let boxes = self.matches(&marks).into_iter();
-            let boxes = boxes.filter_map(|(part, current)| current.then_some(part));
-            found.shows(boxes.reduce(|all, part| all.union(&part)), window, cx);
+            found.shows(find::current(&self.matches(&marks)), window, cx);
         }
     }
 
@@ -720,15 +726,20 @@ impl Element for Label {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
         ground(layout, &self.fills, window);
+        let silent = matches!(self.cut_hint, CutHint::Silent);
         #[cfg(test)]
-        if (self.still || !self.links.is_empty()) && self.cut(window).is_some() {
+        if (silent || !self.links.is_empty()) && self.cut(window).is_some() {
             kit::probe::layout::cut(&self.words, bounds, window);
         }
-        if self.still {
+        if silent {
             return None;
         }
         if self.links.is_empty() {
-            let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds);
+            let keyboard = match &self.cut_hint {
+                CutHint::Keyboard(id, gap) => Some((id, *gap)),
+                _ => None,
+            };
+            let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds, keyboard);
             let room = bounds.size.map(AvailableSpace::Definite);
             hint.prepaint_as_root(bounds.origin, room, window, cx);
             return Some(hint);
@@ -762,7 +773,7 @@ impl Element for Label {
         cx: &mut App,
     ) {
         if let Some(marks) = self.found.as_ref().and_then(|found| found.marks()) {
-            find::tint(self.matches(&marks).into_iter(), window);
+            find::tint(&self.matches(&marks), window);
         }
         if let Some(hit) = self.hit {
             paint(state(window, cx), hit, window);

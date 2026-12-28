@@ -362,9 +362,27 @@ fn run(root: &mut SplatRoot, action: ListAction) {
 }
 
 fn act_now(root: &mut SplatRoot, action: ListAction) {
-    if let Some(active) = root.app.campaigns.active_campaign() {
-        root.app.encounters.list_act(action, &active);
+    use crate::gui::pages::sessions::fight;
+    fn apply(root: &mut SplatRoot, action: ListAction) {
+        if let Some(active) = root.app.campaigns.active_campaign() {
+            root.app.encounters.list_act(action, &active);
+        }
     }
+    match action {
+        ListAction::StartDraft(id) => {
+            return fight::draft(root, id, false, move |root| apply(root, action));
+        }
+        ListAction::ContinueFight(_) => {}
+        ListAction::Resume(ref target)
+            if root
+                .app
+                .encounters
+                .saved_runs()
+                .at(&target.path)
+                .is_some_and(|run| run.round > 0) => {}
+        _ => return apply(root, action),
+    }
+    fight::launch(root, None, move |root, _| apply(root, action));
 }
 
 fn answer(root: &mut SplatRoot) {

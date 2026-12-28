@@ -2,7 +2,7 @@
 extern crate self as splat;
 pub use splat_campaign::file_batch;
 pub use splat_character::{character, memo};
-pub use splat_content::{content, dice};
+pub use splat_content::{content, dice, stamp};
 pub use splat_design::{design, frame_clock, state_context};
 #[path = "../../art.rs"]
 pub mod art;
@@ -61,7 +61,6 @@ pub mod note_editor;
 pub mod roster;
 pub mod session_notes;
 pub mod spelling;
-pub mod stamp;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../test_support.rs"]

@@ -8,7 +8,7 @@ use crate::requests::Ask;
 use crate::{
     design::{Acts, ResultOrder},
     file_act::WriteUndo,
-    lookup::Changed,
+    lookup::{Changed, IndexRead},
     note_draft::SaveDeadline,
     roll_table::TableAct,
 };
@@ -360,6 +360,36 @@ pub struct TitleFacts {
     pub fight: Option<StartFight>,
 }
 
+/// The next text editor that should take the caret. Only an explicit Create
+/// after a failed campaign read supplies the words for its first view.
+pub enum TextFocus {
+    Note(Uuid),
+    Created(MadeNote),
+}
+
+impl TextFocus {
+    pub fn after_create(campaign: &Campaign, note: &MadeNote, read: IndexRead<'_>) -> Self {
+        // Sync can replace Campaign.md while a form still shows the last good index.
+        if matches!(read, IndexRead::Failed(_))
+            || campaign
+                .files()
+                .check_note(&note.act.files()[0].path)
+                .is_err()
+        {
+            Self::Created(note.clone())
+        } else {
+            Self::Note(note.id)
+        }
+    }
+
+    pub fn id(&self) -> Uuid {
+        match self {
+            Self::Note(id) => *id,
+            Self::Created(note) => note.id,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub acts: Acts<Reader>,
@@ -394,7 +424,7 @@ pub struct Reader {
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
     pub passage: Option<(Option<Uuid>, Passage)>,
-    pub focus_text: Option<Uuid>,
+    pub focus_text: Option<TextFocus>,
     pub form_focused: bool,
     pub compact: bool,
     facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
@@ -449,6 +479,7 @@ impl Reader {
         let generation = |index: Option<&Arc<ContentIndex>>| index.map(|index| index.generation());
         let moved = generation(self.index.as_ref()) != generation(index);
         if self.campaign.as_ref().map(Campaign::place) != place {
+            self.focus_text = None;
             self.campaign = campaign.cloned();
             self.acts.campaign(campaign.map(|campaign| campaign.id));
         }
@@ -632,10 +663,13 @@ impl Reader {
         let draft = |id, words: &str| texts::DraftUse::of(self.index.as_deref(), Some(id), words);
         fields
             .map(|d| texts::DraftUse {
-                field: Some(d.field),
+                part: texts::DraftPart::Field(d.field),
                 ..draft(d.note, &d.words)
             })
-            .chain(logs.map(|log| draft(log.note, &log.words)))
+            .chain(logs.map(|log| texts::DraftUse {
+                part: texts::DraftPart::Log(self.place()),
+                ..draft(log.note, &log.words)
+            }))
             .chain(self.adding.iter().map(|form| draft(form.entry, "")))
             .collect()
     }
@@ -812,6 +846,7 @@ impl Reader {
                 no_loop_back(index, note, &change.path, &change.undo)?;
                 if !change.created.is_empty() {
                     let fresh = files::fresh(&reader.texts, index)?;
+                    fresh.other_campaigns.check_destination(&change.path)?;
                     for made in &change.created {
                         Target::made(made, &fresh)?.unused(
                             &campaign,
@@ -905,7 +940,7 @@ impl Reader {
         });
         let rest = match keeps_name {
             true => format!(" “{old}” stays as an alias."),
-            false if index.mentions_of(item.entry.id).is_empty() => String::new(),
+            false if !index.is_mentioned(item.entry.id) => String::new(),
             false => " Links that use the old name were not changed.".into(),
         };
         let word = format!("Name changed to {stem}.{rest}");
@@ -1017,10 +1052,8 @@ impl Reader {
             }
             TableAct::Mark(table) => table,
         };
-        let taken = |key: &str| {
-            let tables = &index.loot_sources().tables;
-            tables.iter().any(|table| table.key == key)
-        };
+        let sources = index.loot_sources();
+        let taken = |key: &str| sources.table(key).is_some();
         let stem = table.marker.key.clone();
         for n in 2.. {
             if !taken(&table.marker.key) {
@@ -1583,7 +1616,7 @@ impl Reader {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let entry = &index.items[at].entry;
         let path = &entry.path;
-        let text = file_fault::read_note(&campaign.path, path)?;
+        let text = file_fault::read_campaign_note(&campaign, path)?;
         texts::check_owner(path, &text, entry.id)?;
         let now = Entry::parse(path, &text).map_err(|why| format!("{path}: {why}"))?;
         if let Some(why) = details::unread(&now, field.key()) {
@@ -2449,12 +2482,8 @@ impl Reader {
         if let Some((_, facts)) = self.facts.as_ref().filter(|(kept, _)| *kept == key) {
             return facts.clone();
         }
-        let prefix = format!("{}:", entry.path);
-        let errors = index
-            .errors
-            .iter()
-            .filter(|error| error.starts_with(&prefix));
-        let warnings = errors
+        let warnings = index
+            .errors_for(&entry.path)
             .cloned()
             .chain(index.place_loop_words(entry.id))
             .chain(super::date_warning(entry))

@@ -48,18 +48,17 @@ impl kit::PickerSource<SplatRoot> for Arrivals {
     }
 
     fn count(&self, found: &Self::Matches) -> usize {
-        found.as_ref().map_or(0, |found| found.rows.len())
+        found.as_ref().map_or(0, FoundArrivals::count)
     }
 
     fn second_part(&self, found: &Self::Matches) -> Option<(usize, &'static str)> {
         let found = found.as_ref()?;
-        let words = if found.again {
+        let words = if found.again() {
             "In the fight now"
         } else {
             "Creatures"
         };
-        let creatures = matches!(found.rows.get(found.near), Some(Arrival::Creature(_)));
-        (found.near > 0 && creatures).then_some((found.near, words))
+        Some((found.divider()?, words))
     }
 
     fn rows(
@@ -72,36 +71,36 @@ impl kit::PickerSource<SplatRoot> for Arrivals {
             return Vec::new();
         };
         let offer = &run.arrival_offer;
-        let rows = found.rows.get(range).unwrap_or_default().iter();
-        rows.filter_map(|&key| {
-            let (words, detail) = match key {
-                Arrival::Creature(id) => {
-                    let creature = run.creatures.get(id)?;
-                    let name = &creature.entry.name;
-                    match found.again {
-                        true => (format!("Another {name}"), creature.detail.clone()),
-                        false => (name.clone(), creature.detail.clone()),
+        range
+            .filter_map(|row| {
+                let key = found.key(run, row)?;
+                let (words, detail) = match key {
+                    Arrival::Creature(id) => {
+                        let creature = run.creatures.get(id)?;
+                        let name = &creature.entry.name;
+                        match found.again() {
+                            true => (format!("Another {name}"), creature.detail.clone()),
+                            false => (name.clone(), creature.detail.clone()),
+                        }
                     }
-                }
-                Arrival::Group(id) => {
-                    let group = offer.get(&id)?;
-                    let near = offer.first().find(|(near, _)| near.id == id);
-                    let from = near.map_or("Group", |(_, from)| from);
-                    let detail = format!("{from} · {}", group.count_label());
-                    (offer.label(group), detail)
-                }
-            };
-            Some(kit::PickerRow {
-                key,
-                words: words.into(),
-                detail: Some(kit::picker::Detail::Words(detail.into())),
+                    Arrival::Group(id) => {
+                        let group = offer.get(&id)?;
+                        let from = offer.source(id);
+                        let detail = format!("{from} · {}", group.count_label());
+                        (offer.label(group), detail)
+                    }
+                };
+                Some(kit::PickerRow {
+                    key,
+                    words: words.into(),
+                    detail: Some(kit::picker::Detail::Words(detail.into())),
+                })
             })
-        })
-        .collect()
+            .collect()
     }
 
-    fn position(&self, _: &SplatRoot, found: &Self::Matches, key: &Arrival) -> Option<usize> {
-        found.as_ref()?.rows.iter().position(|row| row == key)
+    fn position(&self, root: &SplatRoot, found: &Self::Matches, key: &Arrival) -> Option<usize> {
+        found.as_ref()?.position(root.app.encounters.run()?, *key)
     }
 }
 

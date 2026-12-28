@@ -152,7 +152,8 @@ bindings keep character-specific casting details.
 live under `Campaign Package/{Items,Spells,Rules}/`, and a campaign route stores its note's path
 (`path`), so one id has one file whatever name a sheet gives it. A route to a package stores the
 package and the note's link. The catalogue lists this package, and its entries are private to
-the campaign.
+the campaign. If another campaign takes over the destination of a sheet or a definition, Splat
+names the file and stops before writing. This check also applies to Replace and Undo.
 
 A route stores the source IDs of one generated note in `sources`. A feature and an action
 that produce one rule travel together. Separate rules can use the same species note. They keep
@@ -170,6 +171,11 @@ splat_dndbeyond_ids:
 - feature:8429477
 - action:5119104
 ```
+
+An absent or blank field means the note lists no IDs. Put even a single ID in a
+list of text values. If a sheet save or move needs to change a note with a malformed
+list, Splat names the file and field and keeps the original bytes. A sheet can still
+use a complete rule without changing the note.
 
 The IDs are `feature:ID`, `action:ID`, `item:KEY`, and `spell:ID`, the same identities as the
 [conversion registry](character-rule-conversion.md). A species note can list every trait it
@@ -196,11 +202,48 @@ note by its words: the source text of an item or spell must end with them, and a
 must be in the character's species note, or in exactly one other note. Words never move
 anything by themselves. `campaign_package::apply` carries out the ticked changes.
 
-- **To a package.** Splat adds all the IDs to the destination note, changes the routes,
-  and saves each affected sheet. One move covers all campaign notes that hold those IDs.
+- **To a package.** Splat checks that each source still belongs to this campaign. If another
+  campaign owns a source, Splat names the file and blocks that move. Otherwise Splat adds
+  all the IDs to the destination note, changes the routes, and saves each affected sheet.
+  One move covers all campaign notes that hold those IDs.
   The old campaign notes stay in place until the DM approves their removal.
 - **Back to the campaign package.** Splat writes the campaign definition before it changes
   the route and saves the sheets. It keeps the shared note and its IDs for other campaigns.
+  The review checks the campaign ID before using the choices in `Campaign.md`.
+  If this campaign’s file is missing or a checked name has no single match, the review
+  holds the moves that depend on that choice. Only a readable package file can rule out
+  an alias. A missing, repeated or mistyped list mark can leave a checked box
+  in doubt. The same applies to an escaped or formatted box, a damaged tick,
+  a broken package link or ID and an entry list with a fault. An empty box
+  stays clear even after a second list mark. An `x` just outside the box can
+  be a misplaced tick, even before a formatted name. In `[ ]Xanathar` the `X`
+  starts a registered name and the box stays clear. Settings keeps that name
+  even when Splat cannot read the package file. An ID identifies the package,
+  but cannot say whether a stray `x` was meant as a tick. In `[x] [ ]Xanathar`
+  the two boxes put the choice in doubt. A pasted choice can have a tick
+  before a link or a second box before a bullet, as in `[x] [ ] - Guide`.
+  Emphasis can surround the whole paste, as in `[x] **x Guide**` or
+  `[x] ***- Guide***`. The tick and title can each have their own marks,
+  even inside another pair, as in `[x] _**[x]** **Guide**_`. A word in the middle
+  can have its own emphasis before punctuation, as in `[x] Field _Guide_: Book`.
+  A checked box can touch the title, as in `**[x]**Field _Guide_`.
+  A clear box stays clear in `[ ]X Marks _the_ Spot`, even with a package ID.
+  Inline code or unfinished formatting can hide a name.
+  A name can include bracketed words, as in `[Homebrew] Monsters` or `Book [II]`.
+  A Markdown link can start the name or follow a tag, as in
+  `[Homebrew]: [Guide](Guide.md)`. Splat cannot rule out its target, even when
+  a space splits the link, a parenthesis is missing or a note follows.
+  A matching package name takes priority over a link or formatting marks.
+  The X in `[x] _X_ Marks the Spot` or `[x] X Marks _the_ Spot` stays part
+  of the registered name, even with a damaged ID.
+  If a checked name ends in a package ID without its `^`, the review holds a
+  return from that package unless the full name matches a real package.
+  A link in ordinary list text does not affect the choice.
+  When a selected entry is missing, ambiguous or belongs to another package,
+  the review holds returns from the package that lists it under `Only:`. It keeps
+  direct choices and the entries they require. The review names the file and line
+  to fix. A task with an ID takes priority over a name, but a second ticked task
+  with the same ID can put that choice in doubt.
   A different package that lists the ID stays a choice for the next review.
 - **Update a sheet.** Splat compares the approved routes for the sheet's saved D&D Beyond
   data with the references in its file. A sheet that still needs an approved definition can
@@ -227,11 +270,19 @@ An unreadable file may refer to any note. It blocks moves and removals until Spl
 check the references. A note whose fields are readable but fail validation blocks only
 the checks that depend on it.
 
-A package whose
-manifest is not the one registered takes no routes or writes, and a route's note takes no writes
-while the campaign does not select it. A save does not overwrite a note of another ID at a new
-note's path: it stops with a conflict, and Replace archives that note first. A partial selection counts the entries that its chosen entries require. One save
-at a time reads and replaces the manifest, within the app.
+A new route needs the registered package and a note that belongs to it. Before the first
+write, a sheet save checks the owners of the shared notes it will change. Each write
+checks the owner, package ID and original bytes again. An unchanged rule can stay linked
+while the DM updates the character's hit points. Apply can update only the shared
+rules selected for the move. If the sheet also needs a new link, Splat checks the
+owner of that note before saving.
+Undo checks the owners of the shared notes that Apply changed. If the check fails,
+the DM can repair the folder and try Undo again.
+
+An unselected note takes no writes. A partial selection includes the entries its chosen
+entries require. If another note occupies a new campaign note's path, a save stops with
+a conflict. Replace archives the other note first. Within the app, only one save at a
+time reads and replaces the manifest.
 
 To map a definition that the check cannot suggest, add its ID to the right note by hand. An ID on
 two notes is blocked until one note has it.

@@ -270,6 +270,7 @@ impl Config {
 }
 
 pub struct Request {
+    pub campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
     pub config: Config,
     pub context: String,
@@ -279,6 +280,31 @@ pub struct Request {
     pub codex_program: PathBuf,
     /// The results the DM agreed to replace. `None`: make only results that are not there.
     pub replace: Option<Replace>,
+}
+
+impl Request {
+    // A sync can place a campaign here while the worker waits for a result.
+    fn check_file(&self, path: &Path) -> Result<(), String> {
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(path)?;
+        }
+        Ok(())
+    }
+
+    fn write_transcript(
+        &self,
+        transcript: &Transcript,
+        model: &str,
+        seen: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
+        let path = transcript_path(&self.recording);
+        self.check_file(&path)?;
+        let bytes = transcript.write(&path, model, seen)?;
+        if let Some(campaign) = &self.campaign {
+            campaign.note_written(&path);
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -406,6 +432,10 @@ struct Results<'a> {
 impl Results<'_> {
     fn put(&mut self, file: ResultPath, text: Option<&str>) {
         let path = file(&self.request.recording);
+        if let Err(why) = self.request.check_file(&path) {
+            self.kept.push(why);
+            return;
+        }
         let there = path.exists();
         let replace = self.request.replace.as_ref().filter(|_| there);
         let shown = replace.and_then(|replace| {
@@ -424,7 +454,12 @@ impl Results<'_> {
             (None, None) => return,
         };
         self.kept.extend(match written {
-            Ok(()) => None,
+            Ok(()) => {
+                if let Some(campaign) = &self.request.campaign {
+                    campaign.note_written(&path);
+                }
+                None
+            }
             Err(reason @ (Refusal::Exists | Refusal::Changed)) => Some(format!(
                 "{} Process again to replace it.",
                 reason.words(&path)
@@ -613,6 +648,7 @@ struct Start {
 
 fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
     let recording = &request.recording;
+    request.check_file(recording)?;
     let layout = Layout::read(recording)?;
     let plan = layout.parts(recording, PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
@@ -858,8 +894,7 @@ impl Run<'_> {
                 "## {hours:02}:{minutes:02}:{seconds:02}\n\n{text}\n\n"
             ));
             transcript.parts_done += 1;
-            let path = transcript_path(&request.recording);
-            seen = Some(transcript.write(&path, model, seen.as_deref())?);
+            seen = Some(request.write_transcript(&transcript, model, seen.as_deref())?);
         }
         Ok(transcript.body)
     }
@@ -1095,6 +1130,7 @@ enum Message {
 }
 
 pub struct Job {
+    pub(crate) campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
     pub progress: Progress,
     cancel: Arc<AtomicBool>,
@@ -1113,6 +1149,7 @@ impl Job {
     fn new(recording: PathBuf) -> (Self, mpsc::Sender<Message>) {
         let (tx, messages) = mpsc::channel();
         let job = Self {
+            campaign: None,
             recording,
             progress: Progress::Reading,
             cancel: Arc::default(),
@@ -1151,7 +1188,8 @@ pub fn start(
     approved: AudioPlan,
     load_keys: impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static,
 ) -> Job {
-    let (job, tx) = Job::new(request.recording.clone());
+    let (mut job, tx) = Job::new(request.recording.clone());
+    job.campaign.clone_from(&request.campaign);
     #[cfg(any(test, feature = "test-support"))]
     if cfg!(any(test, feature = "test-support")) {
         let _ = tx.send(Message::Done(simulated::run(&request, approved)));
@@ -1196,8 +1234,7 @@ mod simulated {
             parts: 1,
             body: "## 00:00:00\n\nThe wolves came out of the ash at dusk.\n\n".into(),
         };
-        let path = transcript_path(&request.recording);
-        transcript.write(&path, "test", start.seen.as_deref())?;
+        request.write_transcript(&transcript, "test", start.seen.as_deref())?;
         let mut results = Results {
             request,
             kept: Vec::new(),
@@ -1301,6 +1338,7 @@ mod tests {
         let recording = dir.join("night.wav");
         fs::write(&recording, wav_bytes(&[5; 16_000])).unwrap();
         Request {
+            campaign: None,
             recording,
             config: Config {
                 speech_url: url.into(),

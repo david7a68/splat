@@ -1,10 +1,10 @@
 //! The notes and stat blocks that a value can name.
 use super::{Host, SplatRoot, kit, relationships};
-use crate::lookup::ContentIndex;
-use crate::world::{Creation, SuggestedPlace, WorldType, aliases, type_label, world_type};
+use crate::lookup::{ContentIndex, EntryRows, ExactChoice, ItemChoices};
+use crate::world::{Creation, SuggestedPlace, WorldType, type_label, world_type};
 use gpui::{AnyElement, Context, SharedString};
 use splat_content::matching::choices::{ChoiceList, Found};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -83,7 +83,7 @@ impl ValueChoices {
     }
 
     fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
-        self.parts(index).0
+        &self.parts(index).0.list
     }
 
     /// The notes that the value can name. In a list of two parts, the notes of the type that the
@@ -91,7 +91,7 @@ impl ValueChoices {
     fn parts<'a>(
         &self,
         index: &'a ContentIndex,
-    ) -> (&'a ChoiceList<Uuid>, Option<(usize, &'static str)>) {
+    ) -> (&'a ItemChoices, Option<(usize, &'static str)>) {
         let lists = &index.world_lists;
         let asked = crate::world::field_creation(self.key).map(|new| new.kind());
         let (two, others) = match self.key {
@@ -102,47 +102,21 @@ impl ValueChoices {
             "member" => return (&lists.members, None),
             _ => return (&lists.notes, None),
         };
-        (&two.notes, Some((two.first, others)))
+        (two, Some((two.list.first_len(), others)))
     }
 
     /// The campaign's notes that match the words: the first part of the list before the other,
     /// and the best before the rest.
     fn named(&self, index: &ContentIndex, words: &str) -> Matches {
-        let names = index.filter_options(crate::lookup::filters::Op::Mentions);
-        let hits = names.find(words, &[]);
         let (list, parts) = self.parts(index);
-        let left_out: HashSet<_> = self.left_out(index).into_iter().collect();
-        let mut found = Matches {
+        let (ranked, first, named) = index.value_matches(list, words, &self.left_out(index));
+        Matches {
             words: words.to_owned(),
-            ..Matches::default()
-        };
-        let mut ranked = Vec::new();
-        for place in hits.places() {
-            let Some(&at) = names.key_at(place) else {
-                continue;
-            };
-            let item = &index.items[at];
-            let Some((tier, _)) = item.name_match(words).filter(|_| item.is_private()) else {
-                continue;
-            };
-            let id = item.entry.id;
-            if let Some(place) = list.place(&id).filter(|_| !left_out.contains(&id)) {
-                let other = parts.is_some_and(|(first, _)| place >= first);
-                ranked.push((other, tier, place, at));
-            }
+            ranked,
+            named,
+            second_part: parts.map(|(_, others)| (first, others)),
+            listed: None,
         }
-        ranked.sort_unstable();
-        for at in index.notes_named(words) {
-            if ranked.iter().any(|&(.., row)| row == at) {
-                found.named = Named::Row;
-                break;
-            }
-            found.named = Named::Note(at);
-        }
-        let first = ranked.partition_point(|(other, ..)| !other);
-        found.second_part = parts.map(|(_, others)| (first, others));
-        found.ranked = ranked.into_iter().map(|(.., at)| at).collect();
-        found
     }
 
     /// Why the note `at` is no choice of the value.
@@ -169,26 +143,15 @@ impl ValueChoices {
     }
 }
 
-/// What has exactly the typed name, as its name or an alias.
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Named {
-    /// Nothing, so a new note can have it.
-    #[default]
-    Nothing,
-    Row,
-    /// A note that is no choice.
-    Note(usize),
-}
-
 #[derive(Default)]
 pub(super) struct Matches {
     /// Every choice, when there are no words.
     listed: Option<Found>,
-    ranked: Vec<usize>,
+    ranked: EntryRows,
     /// The matches before the other notes, and the heading of those.
     second_part: Option<(usize, &'static str)>,
     words: String,
-    named: Named,
+    named: ExactChoice,
 }
 
 impl kit::PickerSource<SplatRoot> for ValueChoices {
@@ -205,15 +168,14 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         let mut matches = Matches::default();
         if words.trim().is_empty() {
             let (list, parts) = self.parts(&index);
+            let list = &list.list;
             let left_out = self.left_out(&index);
-            let out: BTreeSet<_> = left_out.iter().filter_map(|id| list.place(id)).collect();
+            let out: BTreeSet<_> = left_out.iter().filter_map(|id| list.rank(id)).collect();
             let left = |first| first - out.range(..first).count();
             matches.second_part = parts.map(|(first, others)| (left(first), others));
             matches.listed = Some(list.find("", &left_out));
         } else if self.key == "creature" {
-            matches.ranked = index.creatures_matching(words, usize::MAX);
-            let left_out = |&at: &usize| self.leave_out.contains(&index.items[at].entry.id);
-            matches.ranked.retain(|at| !left_out(at));
+            matches.ranked = index.creatures_matching(words, &self.leave_out);
         } else {
             matches = self.named(&index, words);
         }
@@ -237,25 +199,25 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         };
         let index = root.app.lookup.index()?;
         let first = found.second_part.map_or(0, |(first, _)| first);
-        let (groups, others) = found.ranked.split_at(first);
-        let tier = |notes: &[usize]| Some(index.items[*notes.first()?].name_match(words)?.0);
-        let clear = match (tier(groups), tier(others)) {
+        let notes = |from: usize, to| (from..to).filter_map(|row| found.ranked.get(row));
+        let tier = |at: usize| Some(index.items[at].name_match(words)?.0);
+        let group = notes(0, first).next().and_then(tier);
+        let other = notes(first, found.ranked.len()).next().and_then(tier);
+        let clear = match (group, other) {
             (None, None) => true,
-            (None, _) => index.unique_first(others, words),
+            (None, _) => index.unique_first(notes(first, found.ranked.len()), words),
             // Another note with a better name is not passed over in silence.
             (Some(group), other) => {
-                let first = other.is_none_or(|other| group <= other);
-                first && index.unique_first(groups, words)
+                let first_fits = other.is_none_or(|other| group <= other);
+                first_fits && index.unique_first(notes(0, first), words)
             }
         };
         // Nor is one that shares a title or an alias with the first, in the other part.
-        let same = found.ranked.first().is_some_and(|first| {
-            let entry = &index.items[*first].entry;
-            let names = std::iter::once(&*entry.name).chain(aliases(entry));
-            let mut named = names.flat_map(|name| index.notes_named(name));
-            named.any(|at| at != *first && found.ranked.contains(&at))
-        });
-        (clear && !same && !matches!(found.named, Named::Note(_))).then_some(0)
+        let same = found
+            .ranked
+            .get(0)
+            .is_some_and(|at| index.also_named(&found.ranked, at));
+        (clear && !same && !matches!(found.named, ExactChoice::Note(_))).then_some(0)
     }
 
     fn second_part(&self, found: &Option<Matches>) -> Option<(usize, &'static str)> {
@@ -263,7 +225,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     }
 
     fn allow_create(&self, root: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {
-        let free = |found: &Matches| found.named == Named::Nothing;
+        let free = |found: &Matches| found.named == ExactChoice::Nothing;
         let free = found.as_ref().is_some_and(free);
         let taken = || matches!(self.creation(root, words), Some(Creation::Taken(_)));
         free && !crate::lookup::filters::Query::parse(words).filtered() && !taken()
@@ -278,9 +240,9 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     ) -> Option<SharedString> {
         let (index, found) = (root.app.lookup.index()?, found.as_ref()?);
         let why = match found.named {
-            Named::Row => return None,
-            Named::Note(at) => self.why_not(&index, at),
-            Named::Nothing => {
+            ExactChoice::Row => return None,
+            ExactChoice::Note(at) => self.why_not(&index, at),
+            ExactChoice::Nothing => {
                 let plan = self.creation(root, name);
                 let plan = plan.filter(|plan| creates || matches!(plan, Creation::Taken(_)));
                 plan?.made().err()?
@@ -317,7 +279,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         }
         let tier = |at: usize| Some(index.items[at].name_match(&found.words)?.0);
         let note = |row: usize| {
-            let at = *found.ranked.get(row)?;
+            let at = found.ranked.get(row)?;
             let item = &index.items[at];
             let entry = &item.entry;
             if self.key == "creature" {
@@ -330,7 +292,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             };
             let near = [row.wrapping_sub(1), row + 1];
             let mut near = near.iter().filter_map(|&row| found.ranked.get(row));
-            let tied = near.any(|&other| tier(other) == tier(at));
+            let tied = near.any(|other| tier(other) == tier(at));
             let detail = (alias.is_some() || tied).then(|| {
                 words.push_str(&format!(" · {}", type_label(&world_type(entry))));
                 Detail::Path(entry.path.clone().into())
@@ -348,10 +310,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         let (index, found) = (root.app.lookup.index()?, found.as_ref()?);
         match &found.listed {
             Some(listed) => self.list(&index).position(listed, key),
-            None => {
-                let mut ranked = found.ranked.iter();
-                ranked.position(|&at| index.items[at].entry.id == *key)
-            }
+            None => found.ranked.position(&index, *key),
         }
     }
 }

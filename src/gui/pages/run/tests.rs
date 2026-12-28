@@ -335,6 +335,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     give(&mut shell, CASTER, "Exhaustion 4");
     let partial = both(&mut shell);
     shell.expect_unclipped("label:Exhaustion");
+    shell.expect_accessible_toggle("Button", "Exhaustion", "False");
     shell.expect_no_target("label:Exhaustion 4", "the button does not give level 4");
     shell.expect_words("1 of 2 targets at level 4");
     shell.capture("encounter-run__08b-partial-exhaustion__1200x800");
@@ -360,6 +361,10 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         give(&mut shell, &name, words);
         assert!(both(&mut shell)[0].contains(words));
         shell.expect_unclipped(label);
+        let spoken = label.strip_prefix("label:").unwrap();
+        shell.expect_accessible_toggle("Button", spoken, "True");
+        shell.press("left e x");
+        shell.expect_accessible_focus(spoken);
         on_run(&mut shell, |run| {
             run.undo();
         });
@@ -1351,6 +1356,9 @@ fn correct_makes_one_step_of_one_typed_value() {
 fn setup_starts_round_one_and_undo_brings_it_back() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, SHRINE);
+    shell.expect_unclipped(Query::under("run-setup-session", "No session"));
+    shell.expect_contains("No session");
+    assert_eq!(shell.explicit_play(), None);
     shell.capture("encounter-run__12-run-setup__1200x800");
     let blocked = |shell: &mut Shell| shell.read_run(Run::setup_blocked);
     assert!(blocked(&mut shell).unwrap().contains("need initiative"));
@@ -2038,6 +2046,10 @@ fn a_linked_player_plays_from_the_sheet() {
         );
     });
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
+    shell.screen_reader();
+    shell.click_through(&["Sheet conditions", "Exhaustion"]);
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 1", "True");
+    shell.click("Exhaustion 1");
 
     // The death saves are the fight's. At 0 HP they show once, in the head, and move no tab.
     shell.click("Close Edit");
@@ -2461,10 +2473,12 @@ fn effects_and_counters_act_on_their_own_row() {
     }
     assert!(states(&mut shell, CASTER).contains("Exhaustion (6)"));
     shell.expect_unclipped("label:Exhaustion 6");
+    shell.expect_accessible_toggle("Button", "Exhaustion 6", "True");
     shell.capture("encounter-run__exhaustion__1200x800");
     shell.click("Lower exhaustion");
     assert!(states(&mut shell, CASTER).contains("Exhaustion (5)"));
     shell.expect_unclipped("label:Exhaustion 5");
+    shell.expect_accessible_toggle("Button", "Exhaustion 5", "True");
     while turn(&mut shell).as_deref() != Some(CASTER) {
         shell.click("Next turn");
     }
@@ -3103,6 +3117,40 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, true, "Ctrl+Enter after a pick moves the turn");
     assert!(shell.notes_open() && !shell.lookup_open());
     assert_eq!(sessions::note_words(&mut shell), words);
+    // A lookup can cover a note without ending the edit. Undo still belongs to that note.
+    assert!(shell.read_run(Run::has_undo));
+    let steps = shell.read_run(Run::step_count);
+    for close in ["escape", "ctrl-w", "Close Lookup"] {
+        assert!(sessions::note_has_keyboard(&mut shell, true));
+        shell.press("ctrl-end");
+        shell.type_text(".");
+        assert_eq!(sessions::note_words(&mut shell), format!("{words}."));
+        shell.press("ctrl-k");
+        shell.expect_focus(crate::lookup::SEARCH_NAME);
+        shell.expect_unclipped("Notes (waiting)");
+        match close {
+            "Close Lookup" => shell.click(close),
+            _ => shell.press(close),
+        }
+        shell.expect_unclipped("Note text");
+        let in_note = sessions::note_has_keyboard(&mut shell, true);
+        shell.press("ctrl-z");
+        shell.settle();
+        assert_eq!(
+            shell.read_run(Run::step_count),
+            steps,
+            "{close} undid a turn"
+        );
+        assert!(in_note, "{close} left the keyboard outside the note");
+        assert_eq!(sessions::note_words(&mut shell), words, "{close}");
+    }
+    // A deliberate move to the fight while Lookup is open must survive its close.
+    shell.press("ctrl-k");
+    shell.click("Amount");
+    shell.expect_focus("Amount");
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Note text");
+    shell.expect_focus("Amount");
     // The click on a target gives the keyboard to Amount, so F and H record its save.
     shell.click(CASTER);
     shell.press("ctrl-2");

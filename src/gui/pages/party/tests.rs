@@ -4,6 +4,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::kit::file::file_url;
 use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::pages::run::tests::index_in;
@@ -671,14 +672,44 @@ fn members_beside_lookup_layout() {
                 assert!(
                     words
                         .iter()
+                        .any(|(text, at)| row.contains(&at.center()) && text == "Last read"),
+                    "the age on {id} belongs to its last good read"
+                );
+                assert!(
+                    words
+                        .iter()
                         .any(|(text, at)| row.contains(&at.center()) && text == age),
                     "the failed sheet {id} must keep its own age {age}"
                 );
             }
-            shell.expect_unclipped("Kestrel Dunmoor conditions");
-            shell.whole_rows("party-member-")
+            let condition = shell.expect_unclipped("Kestrel Dunmoor conditions");
+            assert!(
+                words
+                    .iter()
+                    .any(|(text, at)| condition.contains(&at.center()) && text == "Poisoned"),
+                "the read status leaves the condition legible"
+            );
+            let count = shell.whole_rows("party-member-");
+            shell.click_starting("Player 4 · ");
+            shell.screen_reader();
+            shell.capture_layout("party-unread-member");
+            let name = "Player 4";
+            let heading = shell.expect_unclipped(Query::from(name).role(gpui::Role::Heading));
+            shell.accessible("Heading", name);
+            assert!(heading.bottom() <= shell.expect_text("Not read yet.".into()).top());
+            assert!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(text, at)| text == name && heading.contains(&at.center()))
+            );
+            (count, shell.expect_unclipped("party-sheet-body").size)
         },
     );
+    let sheet = rows.map(|(_, sheet)| *sheet);
+    assert!(sheet.minimum.height < sheet.narrow.height && sheet.desktop.height < sheet.tall.height);
+    assert!(sheet.narrow.width < sheet.desktop.width && sheet.tall.width < sheet.full_4k.width);
+    let rows = rows.map(|(count, _)| *count);
     assert!(
         rows.minimum >= 8
             && rows.minimum < rows.compact
@@ -1264,7 +1295,31 @@ fn a_new_character_form_stands_still() {
                 shell.expect_unclipped(name);
             }
         }
-        shell.size().height - place[2].bottom()
+        let room = shell.size().height - place[2].bottom();
+        shell.click("New character…");
+        shell.expect_words(splat_party::members::SAVE_OR_DISCARD);
+        let (file, outside) = shell.read_app(|app| {
+            let draft = app.party.by_hand.form.as_ref().unwrap();
+            let (_, path, text) = draft.of.as_ref().unwrap();
+            (
+                path.clone(),
+                format!("{text}\nWords from another program.\n"),
+            )
+        });
+        let file = shell.campaign().path.join(file);
+        splat_campaign::file_batch::outside::write(&file, outside.as_bytes()).unwrap();
+        shell.press("ctrl-s");
+        shell.capture_layout("party-hand-conflict");
+        assert!(
+            !shell.shows_text(splat_party::members::SAVE_OR_DISCARD),
+            "Save is disabled"
+        );
+        shell.expect_contains("Undo restores your edits");
+        let keep = shell.expect_unclipped("Keep my edits");
+        let load = shell.expect_unclipped("Load the file");
+        assert!(keep.right() <= load.left());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+        room
     });
     assert!(room.minimum >= px(0.), "the numbers show at every size");
     assert!(room.minimum < room.compact && room.compact < room.desktop);
@@ -1407,6 +1462,11 @@ fn a_party_made_by_hand() {
     shell.expect_contains("The note changed.");
     assert_eq!(typed_form(&mut shell).level, "4", "the DM's value stays");
     shell.capture("party__15-changed-on-disk__960x640");
+    assert!(
+        !shell.shows_text(splat_party::members::SAVE_OR_DISCARD),
+        "Save is disabled"
+    );
+    shell.expect_contains("Undo restores your edits");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.click_through(&["id:close-stay", "Load the file"]);
     // A note with a wrong level arrives. It is named, and Ana stays.
@@ -1439,6 +1499,10 @@ fn a_party_made_by_hand() {
     assert!(
         shell.read_app(|app| app.party.by_hand.dirty()),
         "Back waits"
+    );
+    assert!(
+        !shell.shows_text(splat_party::members::SAVE_OR_DISCARD),
+        "the file still needs a choice"
     );
     // The outside words are still not in the draft that the Undo put back.
     shell.click_through(&["Load the file", "Back to the party"]);
@@ -1473,6 +1537,34 @@ fn a_party_made_by_hand() {
     shell.capture("party__18-lookup-by-hand__960x640");
     shell.press("escape");
     delete_by_hand(&mut shell, &file);
+
+    shell.expect_unclipped("Show file: Characters/Broken.md");
+    shell.click("Show file: Characters/Broken.md");
+    // A campaign synced into Characters stops the whole folder. The DM can still open it.
+    let folder = root.join("Characters");
+    let other = crate::persistence::Campaign::local(uuid::Uuid::from_u128(2), "Other", &folder);
+    let manifest = crate::content_workspace::CampaignDocument::new(&other).unwrap();
+    shell.synced_change_of("Characters/Game.md", manifest.text.as_bytes(), |root| {
+        root.app.party.by_hand.members().is_empty()
+    });
+    shell.expect_words(
+        "Characters: Characters belongs to another campaign. Check the campaign folder.",
+    );
+    shell.capture("party__23-foreign-folder__960x640");
+    shell.expect_unclipped("Open folder: Characters");
+    shell.click("Open folder: Characters");
+    assert_eq!(
+        shell.read(|root| root.opened_files.clone()),
+        [
+            file_url(&folder.join("Broken.md")).unwrap(),
+            file_url(&folder).unwrap()
+        ]
+    );
+    assert!(shell.read_app(|app| app.party.by_hand.members().is_empty()));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("Broken.md")).unwrap(),
+        broken
+    );
 }
 
 /// Lookup finds the note without a return to the window.
@@ -1698,6 +1790,14 @@ fn party_read_feedback() {
     assert!(words.right() < step.left() && words.right() + px(40.) > step.left());
     assert!((words.center().y - step.center().y).abs() < px(2.));
     shell.capture_step("party-read__no-sheet");
+    assert!(
+        shell
+            .drawn_words()
+            .iter()
+            .any(|(words, _)| words == &second.name)
+    );
+    shell.screen_reader();
+    shell.accessible("Heading", &second.name);
     let asked = |shell: &mut Shell| shell.read_app(|app| app.party.reader.last_check());
     let before = asked(&mut shell);
     shell.click("Refresh party");
@@ -2050,12 +2150,16 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.click_through(&["Exhaustion", "Poisoned"]);
     shell.replace_in("Exhaustion level", "2");
     shell.press("ctrl-s");
+    shell.screen_reader();
     shell.expect_unclipped("Exhaustion 2");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 2", "True");
     let card = shell.target_starting("Bex Hand · ");
     let has = |card: &str| ["Poisoned", "Exhaustion (2)"].map(|name| card.contains(name));
     assert_eq!(has(&card), [true; 2], "{card}");
     shell.capture("signed-in__10-hand-conditions__960x640");
-    shell.click_through(&["Poisoned", "Poisoned", "Exhaustion", "Exhaustion"]);
+    shell.click_through(&["Poisoned", "Poisoned", "Exhaustion 2"]);
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion", "False");
+    shell.click("Exhaustion");
     let unsaved = shell.read_app(|app| app.party.by_hand.dirty());
     assert!(!unsaved, "off and on again is no change");
     // One level up and back again gives the words of the note.
@@ -2086,7 +2190,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.reload_from_disk();
     shell.click("Party");
     shell.scroll_into_view("Poisoned");
-    shell.click_through(&["Exhaustion", "Poisoned"]);
+    shell.click_through(&["Exhaustion 2", "Poisoned"]);
     shell.press("ctrl-s");
     let card = shell.target_starting("Bex Hand · ");
     assert_eq!(has(&card), [false; 2], "{card}");
@@ -2204,6 +2308,37 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell = reopened(shell, "signed-in-hand");
     shell.expect_bounds("Delete Cid Hand", "the member of the Undo is open again");
 }
+
+#[test]
+fn invalid_hit_dice_layout() {
+    let views = crate::gui::harness::layouts("rest-hit-dice", Seed::Campaign, |shell| {
+        shell.open_linked_party();
+        read_sheet(shell);
+        shell.click_through(&[STATE, "Short rest…"]);
+        shell.replace_in("Fighter (d10)", "12");
+        shell.capture_layout("rest-hit-dice");
+        shell.expect_words("Enter 0 to 4.");
+        let question = "Send this rest for Brannoch Vale to D&D Beyond? You cannot undo it.";
+        let target = shell.expect_text(question.into());
+        let send = shell.expect_unclipped("Take short rest");
+        assert!(target.bottom() <= send.top());
+        shell.expect_unclipped("Cancel");
+        shell.expect_unclipped("Fighter (d10)").size
+    });
+    for size in [
+        views.narrow,
+        views.compact,
+        views.desktop,
+        views.tall,
+        views.full_4k,
+    ] {
+        assert_eq!(
+            views.minimum, size,
+            "the whole form fits at the minimum size"
+        );
+    }
+}
+
 /// Every value of the sheet changes where it stands, and the sync has the change: HP, Inspiration,
 /// a condition, a coin, an item's charges, and a short rest that is set up and cancelled.
 #[test]
@@ -2236,6 +2371,7 @@ fn party_sync_editor_edits() {
     shell.click("Take short rest");
     shell.expect_words("Enter 0 to 4.");
     shell.capture("signed-in-edits__invalid-hit-dice__1200x2400");
+    shell.expect_contains("Send this rest for Brannoch Vale to D&D Beyond?");
     assert!(shell.read_app(|app| app.party.combat().unwrap().form_blocker().is_some()));
     shell.click("Cancel");
     // A malformed number and one beyond the limit queue no edit, also after a step, Enter and
@@ -2524,13 +2660,17 @@ fn one_open_layer_is_one_act() {
     shell.expect_words("1 spent, limit unknown");
     // The tick, the level and the summary of the sheet are one value.
     shell.expect_words("Sheet: Exhaustion 2");
+    shell.screen_reader();
     shell.click("Change conditions");
     shell.expect_unclipped("Exhaustion 2");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 2", "True");
     shell.click("Increase Exhaustion level");
     shell.expect_unclipped("Exhaustion 3");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 3", "True");
     shell.expect_words("Sheet: Exhaustion 3");
     shell.capture("party-one-act__exhaustion__1200x800");
-    shell.click("Exhaustion");
+    shell.click("Exhaustion 3");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion", "False");
     shell.press("escape");
     assert_eq!(
         values(&mut shell, "conditions", "4"),
@@ -2908,6 +3048,7 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
 enum Step {
     /// Party and a new fight have this HP. 0 is full.
     Is(i64),
+    Sheet,
     Rest,
     /// The DM adds a rest on the Timeline page, and it does not count.
     Notes,
@@ -2920,15 +3061,20 @@ enum Step {
     OrderGoes,
     Untick,
     Delete,
-    UndoDelete,
+    Unassign,
+    AssignLater,
+    Shorten,
+    UndoRest,
     Words,
     Date(&'static str),
     Play,
+    UndoPlay,
     EndPlay,
     /// The button on the result of End play.
     Resume,
     /// The DM plays a newer session of today.
     Newer,
+    ReplayNewer,
     /// The older session has one more fight.
     OldFight(i64),
     Fight(i64),
@@ -2989,7 +3135,7 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
         ("sync in play", &[Rest, Play, Is(0), OrderGoes, Is(0)]),
         (
             "deleted before play",
-            &[Rest, Delete, Play, Is(12), UndoDelete, Is(0)],
+            &[Rest, Delete, Play, Is(12), UndoRest, Is(0)],
         ),
         ("a restart", &[Rest, Play, Restart, Play, Is(0)]),
         (
@@ -3057,11 +3203,90 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                 Is(13),
             ],
         ),
+        (
+            "the next day the DM starts the newer session again",
+            // The test clock stays still. Give the older note yesterday’s date.
+            &[
+                Rest,
+                Newer,
+                Is(12),
+                EndPlay,
+                Date("2025-12-31"),
+                Is(12),
+                ReplayNewer,
+                Sheet,
+            ],
+        ),
+        (
+            "unticked before play",
+            &[Rest, Untick, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "deleted until after play",
+            &[Rest, Delete, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "unassigned before play",
+            &[Rest, Unassign, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "assigned to a later session before play",
+            &[Rest, AssignLater, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "a short rest during play",
+            &[Rest, Shorten, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "the rest came before its session’s fight",
+            &[Rest, Delete, Play, Fight(7), EndPlay, UndoRest, Is(7)],
+        ),
+        (
+            "a later fight still comes after the rest when its tick returns",
+            &[
+                Rest,
+                Untick,
+                Play,
+                EndPlay,
+                OldFight(7),
+                Sets(13),
+                UndoRest,
+                Is(13),
+            ],
+        ),
+        (
+            "taking back the start keeps the deleted rest waiting",
+            &[Rest, Delete, Play, UndoPlay, UndoRest, Newer, Is(12)],
+        ),
+        (
+            "the rest returned and went again before the DM took the start back",
+            &[
+                Rest,
+                Delete,
+                Play,
+                UndoRest,
+                Is(0),
+                Delete,
+                UndoPlay,
+                UndoRest,
+                Newer,
+                Is(12),
+            ],
+        ),
+        (
+            "play of a newer session while the older rest is deleted",
+            &[Rest, Delete, Date(PAST), Newer, EndPlay, UndoRest, Sheet],
+        ),
+        (
+            "the DM only took back the delete of a rest written by hand",
+            &[Play, EndPlay, RestByHand, Delete, UndoRest, Is(12)],
+        ),
     ];
     let mut wrong = Vec::new();
     for (at, (case, steps)) in cases.iter().enumerate() {
         let name = format!("party-hp-each-rest-{at}");
         let (mut hero, old) = Hero::in_play(&name);
+        let sheet = hero.hp();
         hero.fights(old, 9);
         hero.dm_sets(12);
         let ends = |hero: &mut Hero| {
@@ -3077,10 +3302,15 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
             .shell
             .read_app(|app| app.timeline.path().unwrap().to_owned());
         let (mut rest, mut whole) = (String::new(), String::new());
+        let mut newer = None;
         for (nth, step) in steps.iter().enumerate() {
             match *step {
-                Is(hp) => {
-                    let hp = if hp == 0 { hero.max } else { hp };
+                Is(_) | Sheet => {
+                    let hp = match *step {
+                        Is(0) => hero.max,
+                        Is(hp) => hp,
+                        _ => sheet,
+                    };
                     let party = hero.hp();
                     let member = hero.member;
                     let fight = hero
@@ -3136,7 +3366,20 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                 Delete => hero
                     .shell
                     .update_app(|app| assert!(app.timeline.remove(&rest, &[]))),
-                UndoDelete => hero.shell.update_app(|app| {
+                Unassign => hero
+                    .shell
+                    .update_app(|app| app.timeline.set_session(&rest, None, false)),
+                AssignLater => {
+                    let later = hero.makes_session();
+                    hero.date(later, LATER);
+                    hero.shell
+                        .update_app(|app| app.timeline.set_session(&rest, Some(later), true));
+                }
+                Shorten => hero.shell.update_app(|app| {
+                    app.timeline
+                        .set_kind(&rest, crate::timeline::Kind::ShortRest)
+                }),
+                UndoRest => hero.shell.update_app(|app| {
                     let act = app.timeline.acts.of(&rest).unwrap().id;
                     assert!(app.timeline.undo(act));
                 }),
@@ -3152,11 +3395,16 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                 Play => hero.shell.update_app(|app| {
                     assert!(app.sessions.play_shown(tonight, &app.timeline).is_ok())
                 }),
+                UndoPlay => hero.shell.click_through(&["Session", "Undo start of play"]),
                 EndPlay => ends(&mut hero),
                 Resume => hero.shell.click_through(&["Session", "Resume play"]),
-                Newer => {
-                    let next = hero.makes_session();
-                    hero.date(next, TODAY);
+                Newer | ReplayNewer => {
+                    if matches!(step, Newer) {
+                        let next = hero.makes_session();
+                        hero.date(next, TODAY);
+                        newer = Some(next);
+                    }
+                    let next = newer.unwrap();
                     (hero.shell).update_app(|app| {
                         assert!(app.sessions.play_shown(next, &app.timeline).is_ok())
                     });
@@ -3196,6 +3444,55 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
     );
 }
 
+#[test]
+fn a_rest_taken_back_before_play_can_count_again_after_it() {
+    let (mut hero, old) = Hero::in_play("party-rest-undo-after-play");
+    hero.fights(old, 9);
+    hero.dm_sets(12);
+    assert!(hero.shell.update_app(|app| app.sessions.gv_end_play()));
+    hero.date(old, "2025-12-01");
+    let session = hero.makes_session();
+    hero.date(session, "2026-01-01");
+    hero.shell.click_through(&[
+        "Timeline",
+        "Add long rest to Timeline",
+        "Start at full HP",
+        "Party starts at full HP",
+    ]);
+    let rest = hero
+        .shell
+        .read_app(|app| app.timeline_page.selected.clone().unwrap());
+    hero.shell
+        .click_through(&["Session", "Play session", "End play", "Timeline"]);
+    assert_eq!(hero.hp(), 12);
+    hero.shell.click("Add Travel");
+    hero.shell.type_in("Title", "Ride to the mill");
+    hero.shell.press("enter");
+    hero.shell.click(&format!("id:timeline-row-{rest}"));
+    let undo = |shell: &mut Shell| {
+        let action = "Undo change to starting HP";
+        if !shell.has_target(action) {
+            shell.click("Recent actions");
+        }
+        shell.click(action);
+    };
+    undo(&mut hero.shell);
+    assert_eq!(hero.hp(), hero.max, "Undo counts the rest after play");
+    hero.shell.press("ctrl-shift-z");
+    assert_eq!(hero.hp(), 12, "Redo clears the tick");
+    undo(&mut hero.shell);
+    assert_eq!(hero.hp(), hero.max, "Undo restores it again");
+    hero.shell.press("ctrl-s");
+    let path = hero
+        .shell
+        .read_app(|app| app.timeline.path().unwrap().to_owned());
+    let file = std::fs::read_to_string(path).unwrap();
+    let saved = crate::timeline::parse(&file).unwrap();
+    let restored = saved.iter().find(|event| event.id == rest).unwrap();
+    assert!(restored.restores && restored.hp_order > 0);
+    assert!(saved.iter().any(|event| event.title == "Ride to the mill"));
+}
+
 /// A party with the member Nim Tansy, made by hand, and three sessions. The second one shows.
 fn nim_and_sessions(name: &str) -> (Shell, uuid::Uuid, [uuid::Uuid; 3]) {
     use crate::sessions::page::FormField;
@@ -3207,7 +3504,8 @@ fn nim_and_sessions(name: &str) -> (Shell, uuid::Uuid, [uuid::Uuid; 3]) {
         let session = shell.update_app(|app| {
             app.sessions.gv_start_new_session().unwrap();
             app.sessions.gv_form_set(FormField::Date, date);
-            app.sessions.gv_form_create(&app.timeline);
+            app.sessions
+                .gv_form_create(&app.timeline, app.lookup.index().as_deref());
             app.sessions.gv_selected().unwrap()
         });
         shell.settle();
@@ -4066,6 +4364,17 @@ fn sheet_numbers_roll() {
         })
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
+    shell.screen_reader();
+    shell.capture("party-rolls__04-skill-hint__960x640");
+    let mode = "Right-click or press Shift+F10 for advantage or disadvantage.";
+    let roll = format!("Brannoch Vale · Roll 1d20 + {bonus}: Survival.");
+    shell.expect_accessible_focus(&roll);
+    let button = shell.accessible("Button", &roll);
+    let description = button["description"].as_str().expect("the menu command");
+    assert!(description.ends_with(mode));
+    assert_eq!(description.matches("Shift+F10").count(), 1);
+    assert!(!description.contains("Roll 1d20"));
+    assert!(shell.has_text(|text| text.ends_with(mode) && text.matches("Shift+F10").count() == 1));
     shell.press("shift-f10");
     shell.expect_unclipped("Roll with disadvantage");
     shell.capture("party-rolls__04-skill-menu__960x640");
@@ -4613,6 +4922,22 @@ fn compare_the_party() {
     shell.click_starting("Iselle Marrowind · ");
     shell.expect_unclipped("Stat block");
     shell.expect_no_target("Party comparison", "the sheet took its place");
+    shell.resize(960., 640.);
+    shell.screen_reader();
+    focus_ribbon(&mut shell);
+    shell.tab_into("Compare", 4);
+    shell.expect_accessible_focus("Compare");
+    let button = shell.expect_unclipped("id:party-compare");
+    assert!(button.size.width < button.size.height, "icon alone");
+    shell.capture("party-compare__02-keyboard__960x640");
+    let hint = shell.expect_text("Compare".into());
+    assert!(!button.intersects(&hint));
+    shell.press("enter");
+    shell.expect_words("Passive scores and saves");
+    assert_eq!(button, shell.expect_unclipped("id:party-compare"));
+    focus_ribbon(&mut shell);
+    assert!(!shell.shows_text("Compare"));
+    shell.hint_at(button.center(), "Compare");
 }
 
 /// The party's rest from the header says where it goes and what stops it. Its Undo gives each

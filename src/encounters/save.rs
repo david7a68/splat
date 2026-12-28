@@ -51,11 +51,10 @@ impl Doc<Team> {
             if let Some(path) = files.claiming(self.id).first() {
                 return Err(format!("{path} already uses this group’s identity."));
             }
-            let folder = snapshot.options.group_folder.as_str();
-            let folder = CombatFolder::Groups.note_directory(campaign, folder)?;
+            let folder = snapshot.note_directory(campaign, CombatFolder::Groups)?;
             self.path = note_path_for(&campaign.path, &folder, &self.name, but)?;
         }
-        Ok(())
+        snapshot.check_destination(&self.path)
     }
 
     fn deletion(&self, campaign: &Campaign, files: &disk::Files<'_>) -> Result<Change, String> {
@@ -89,10 +88,10 @@ impl Encounter {
             if let Some(path) = files.claiming(self.id).first() {
                 return Err(format!("{path} already uses this encounter’s identity."));
             }
-            let folder = snapshot.options.encounter_folder.as_str();
-            let folder = CombatFolder::Encounters.note_directory(campaign, folder)?;
+            let folder = snapshot.note_directory(campaign, CombatFolder::Encounters)?;
             self.path = note_path_for(root, &folder, &self.name, &BTreeSet::new())?;
         }
+        snapshot.check_destination(&self.path)?;
         let text = self.text(snapshot)?;
         Entry::parse(&self.path, &text)?;
         let mut taken = BTreeSet::from([self.path.clone()]);
@@ -119,6 +118,7 @@ impl Encounter {
         }
         for group in &self.deleted {
             if group.baseline.is_some() {
+                snapshot.check_destination(&group.path)?;
                 changes.push(group.deletion(campaign, &files)?);
             }
         }
@@ -149,6 +149,24 @@ thread_local! {
 }
 
 impl Snapshot {
+    pub(super) fn note_directory(
+        &self,
+        campaign: &Campaign,
+        kind: CombatFolder,
+    ) -> Result<String, String> {
+        let words = kind.value(&self.options).as_str();
+        kind.note_directory(campaign, &self.campaign_path, words)
+    }
+
+    pub(super) fn check_destination(&self, path: impl AsRef<Path>) -> Result<(), String> {
+        let folder = self
+            .catalogue
+            .campaign_files
+            .as_ref()
+            .ok_or(STILL_READING)?;
+        folder.other_campaigns.check_destination(path)
+    }
+
     /// The saved encounter as a row, before the campaign is read again.
     pub(super) fn put_saved(
         &mut self,
@@ -216,6 +234,7 @@ impl Encounters {
         let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign)?;
         let same = self.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.catalogue.revision() == catalogue.revision()
+                && snapshot.campaign_path == document.path
                 && snapshot.campaign_text == document.text
         });
         if !same {
@@ -227,6 +246,20 @@ impl Encounters {
             self.reading.want();
         }
         Ok((campaign, catalogue))
+    }
+
+    /// The group files of an encounter can change hands independently of the encounter.
+    pub(super) fn read_for_undo<B, A>(&mut self, act: &FileAct<B, A>) -> Result<Campaign, String> {
+        let (campaign, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        for file in act.files() {
+            let path = file
+                .path
+                .strip_prefix(&campaign.path)
+                .map_err(|_| format!("{} is outside this campaign.", file.path.display()))?;
+            snapshot.check_destination(path)?;
+        }
+        Ok(campaign)
     }
 
     /// What the app does with the links after this new name, or why the name must stay.

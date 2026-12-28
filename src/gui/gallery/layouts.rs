@@ -1,13 +1,17 @@
 //! Working layouts, built with the same templates as the campaign pages.
 use super::{Host, kit, theme};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use kit::RowIds as _;
+use std::rc::Rc;
 use theme::{Density, READER_MEASURE, S};
 
 pub(super) struct Samples {
     pub players: i64,
     notes: Vec<(String, String)>,
     query: String,
-    pub matches: Vec<usize>,
+    matches: Vec<usize>,
+    index: Rc<kit::RowIndex>,
+    places: kit::ListPlaces,
     list: kit::KeyList,
     pub selected: usize,
 }
@@ -22,22 +26,48 @@ impl Default for Samples {
                 )
             })
             .collect::<Vec<_>>();
-        Self {
+        let mut samples = Self {
             players: 4,
-            matches: (0..notes.len()).collect(),
+            matches: Vec::new(),
+            index: Rc::default(),
+            places: kit::ListPlaces::default(),
             notes,
             query: String::new(),
             list: kit::KeyList::default(),
             selected: 0,
-        }
+        };
+        samples.show((0..samples.notes.len()).collect());
+        samples
+    }
+}
+
+impl Samples {
+    fn place(&self) -> kit::PlaceKey {
+        kit::PlaceKey::new("g-sessions", None).view(&self.query)
+    }
+
+    pub(super) fn show(&mut self, matches: Vec<usize>) {
+        let ids = matches.iter().map(|at| Some(at.to_string().into()));
+        let index = kit::RowIndex::new(ids);
+        self.places
+            .rebuilt_by(&self.place(), self.matches.len(), |row| {
+                let at = self.matches[row];
+                (kit::RowKey::of(&at), index.row_of(&at.to_string()))
+            });
+        self.matches = matches;
+        self.index = Rc::new(index);
     }
 }
 
 pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
-    let samples = &root.gallery().layouts;
+    let samples = &mut root.gallery_mut().layouts;
     let count = samples.matches.len();
-    let ids = samples.matches.iter().map(|at| Some(at.to_string().into()));
-    let index = std::rc::Rc::new(kit::RowIndex::new(ids));
+    samples
+        .places
+        .keep(&samples.place(), samples.list.scroll(), count, |at| {
+            samples.matches.get(at).map(kit::RowKey::of)
+        });
+    let index = samples.index.clone();
     let keys = kit::Keys::new(
         count,
         samples.list.page(Density::Scan.row(), 10),
@@ -77,12 +107,13 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
             let samples = &mut root.gallery_mut().layouts;
             samples.query = words.to_owned();
             let q = words.trim().to_lowercase();
-            samples.matches = samples
+            let matches = samples
                 .notes
                 .iter()
                 .enumerate()
                 .filter_map(|(at, (title, _))| title.to_lowercase().contains(&q).then_some(at))
                 .collect();
+            samples.show(matches);
             samples.list.reset();
         },
     )
@@ -114,7 +145,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
                         kit::markdown("g-session-link", "[Markdown help](https://commonmark.org/)")
                             .in_row()
                             .fields();
-                    div().flex_1().child(help)
+                    div().min_w_0().child(help)
                 })),
             )
         });

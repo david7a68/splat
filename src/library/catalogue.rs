@@ -28,7 +28,8 @@ use crate::{
 };
 pub use files::*;
 use presentation::Section;
-pub use problems::{Issue, Issues};
+pub(crate) use problems::same_item_except_rarity;
+pub use problems::{Issue, Issues, Recheck};
 use rayon::prelude::*;
 use splat::content::{self, Entry, SharedText};
 use std::{
@@ -387,7 +388,7 @@ enum What {
     Link,
     /// The heading that it is under in its book.
     Under,
-    /// What it needs cannot be read.
+    /// The empty key lists all unread files. A readable ID also indexes an invalid note.
     Unread,
 }
 
@@ -450,6 +451,9 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
     }
     let Some(entry) = &note.entry else {
         keys.insert((What::Unread, String::new()));
+        if let Some(id) = crate::content_workspace::note_id(&note.text) {
+            keys.insert((What::Unread, id.to_string()));
+        }
         return keys;
     };
     keys.extend(own_names(entry).map(|name| (What::Is, name)));
@@ -565,9 +569,8 @@ impl Loaded {
         }
     }
 
-    /// Put a changed note in the place of the old one. The answer is false when other notes can
-    /// have new problems: load again.
-    pub fn set(&mut self, at: usize, note: Note) -> bool {
+    /// Replace the note and say which readers still need a fresh load.
+    pub fn set(&mut self, at: usize, note: Note) -> Recheck {
         let old = std::mem::replace(&mut self.notes[at], note);
         let mut twins = self.twins(&old);
         for key in keys_of(&old) {
@@ -579,10 +582,11 @@ impl Loaded {
             }
         }
         self.list(at, keys_of(&self.notes[at]));
-        let own = self.recheck(at, &old);
+        let check = self.recheck(at, &old);
         let note = &self.notes[at];
         let same = |a: &Entry, b: &Entry| (a.id, &a.key, &a.kind) == (b.id, &b.key, &b.kind);
         let moved = !(old.owner == note.owner
+            && old.path == note.path
             && old.name() == note.name()
             && old.section() == note.section()
             && old
@@ -592,7 +596,7 @@ impl Loaded {
                 .is_some_and(|(a, b)| same(a, b)));
         twins.extend(self.twins(note));
         self.changed(at, twins, moved);
-        own
+        check
     }
 
     pub fn push(&mut self, note: Note) -> usize {
@@ -651,13 +655,10 @@ impl Loaded {
 
     /// The files that hold this id, also those that cannot be read as an entry.
     pub fn files_with_id(&self, id: Uuid) -> Vec<usize> {
-        let unread = self.at(What::Unread, "").iter().filter(|&&at| {
-            let note = &self.notes[at];
-            note.entry.is_none() && crate::content_workspace::note_id(&note.text) == Some(id)
-        });
-        self.entries_with_id(id)
+        let id = id.to_string();
+        self.at(What::Is, &id)
             .iter()
-            .chain(unread)
+            .chain(self.at(What::Unread, &id))
             .copied()
             .collect()
     }
@@ -795,6 +796,20 @@ impl Loaded {
             same.ends.extend(notes.into_iter().zip(path_ends(&paths)));
         }
         Arc::clone(known.entry(name).or_insert(Arc::new(same)))
+    }
+
+    /// Tell an open entry apart from another one of the same name, even across scopes.
+    pub fn name_with_source(&self, at: usize) -> String {
+        let note = &self.notes[at];
+        let same = self.same_name(note.name());
+        if same.count < 2 {
+            return note.name().to_owned();
+        }
+        let source = note.owner.source();
+        match same.ends.get(&at) {
+            Some(folder) => format!("{source} · {folder} · {}", note.name()),
+            None => format!("{source} · {}", note.name()),
+        }
     }
 
     /// The nearest heading before the note's, under the same parent, whose name is there once.

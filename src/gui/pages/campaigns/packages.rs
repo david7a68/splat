@@ -1,5 +1,5 @@
 use super::super::settings::campaign_list::{self, id};
-use crate::campaign_content::{CampaignContent, Found, PackageRow};
+use crate::campaign_content::{CampaignContent, EntryIds, Found, PackageRow};
 use crate::design::grouped_number;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{
@@ -26,7 +26,6 @@ pub struct State {
     change_ids: [kit::KeptIndex; 2],
     packages: kit::KeyList,
     entries: kit::KeyList,
-    entries_index: kit::KeptIndex,
 }
 
 const MEANS: &str =
@@ -716,6 +715,18 @@ fn list_head(name: String, total: usize) -> gpui::Div {
         .child(kit::text::group_label(name, total))
 }
 
+impl kit::RowIds for EntryIds {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        kit::key_list::visit(1);
+        Some(self.get(row)?.to_string().into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        kit::key_list::visit(1);
+        self.position(&id.parse().ok()?)
+    }
+}
+
 fn entries(
     root: &mut SplatRoot,
     selected: Option<&PackageRow>,
@@ -724,7 +735,7 @@ fn entries(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let found = root.app.campaign_content.found();
-    let (ids, kind) = (found.ids.clone(), root.app.campaign_content.kind);
+    let (ids, kind) = (Rc::new(found.ids.clone()), root.app.campaign_content.kind);
     let search = root.app.campaign_content.search.clone();
     let package = selected.map(|row| row.id);
     let stacked = width < crate::gui::theme::READER_MEASURE;
@@ -754,10 +765,7 @@ fn entries(
             )
         }
     };
-    let index = root.pages.campaigns.entries_index.of(&ids, |ids| {
-        let ids = ids.iter().map(|id| Some(id.to_string().into()));
-        ids.collect()
-    });
+    let index = ids.clone();
     let open = |id: Uuid| {
         move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
             root.app.open_in_lookup(id);

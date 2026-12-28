@@ -124,10 +124,10 @@ pub(crate) fn poll(root: &mut SplatRoot) {
         app.library.acts.refuse(error);
     }
     let changed = std::mem::take(&mut app.library.content_changed);
-    if changed != crate::lookup::Changed::Nothing {
+    if changed.refresh_campaign {
         app.campaign_content.refresh_destination();
     }
-    app.lookup.files_written(changed);
+    app.lookup.files_written(changed.files);
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
@@ -240,7 +240,9 @@ pub(crate) fn render(
     let index = root.ctx.get(crate::requests::LINK_INDEX);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
-    let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));
+    let dialog = index
+        .and_then(|index| super::world::files::dialog(root, &index, window, cx))
+        .or_else(|| forms::removal(root, window, cx));
     div()
         .id("library-page")
         .flex()
@@ -248,7 +250,7 @@ pub(crate) fn render(
         .size_full()
         .child(header)
         .child(div().flex_1().min_h_0().child(body))
-        .children(rename)
+        .children(dialog)
         .into_any_element()
 }
 
@@ -257,6 +259,13 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("Library")
+        // A menu built before the sync can still hold the old file link.
+        .on_action(cx.listener(|root, file: &kit::OpenFile, _, cx| {
+            let library = &root.app.library;
+            if !library.owner_refused() || library.open_file().as_deref() != Some(file.path()) {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.listener(|root, command: &kit::ListCommand, window, cx| {
             list_key(root, *command, window, cx);
         }))

@@ -3,7 +3,8 @@ use crate::difficulty::{Difficulty, Summary};
 use crate::encounter_run::SavedRunInfo;
 use splat_campaign::and_list;
 use splat_content::content::links::fold;
-use splat_content::matching::KeyedNames;
+use splat_content::matching::{NameList, shelf::RoaringBitmap};
+use splat_content_ui::matching::order::{Order, Ordered};
 use splat_design::design::memo::{Revised, Revision};
 use splat_design::design::resolved::Resolved;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -399,6 +400,11 @@ pub struct Template {
 }
 
 impl Template {
+    /// A picker shows a saved title without its outer spaces. Keep the original for file order.
+    fn picker_name(&self) -> &str {
+        self.name.trim()
+    }
+
     pub fn start_blocked(&self) -> Option<&'static str> {
         let empty = |roster: &Roster| roster.participants == 0;
         let empty = self.summary.as_ref().is_none_or(empty);
@@ -430,33 +436,93 @@ impl Roster {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Held(Arc<[usize]>);
+/// File numbers stay with their paths after a save. The display places follow the names.
+#[derive(Default)]
+struct FileOrder {
+    names: NameList,
+    order: Order,
+    /// From a display place to the encounter and its file number, and back.
+    by_place: Vec<(Uuid, u32)>,
+    by_number: Vec<usize>,
+    by_id: HashMap<Uuid, Vec<usize>>,
+}
+
+/// Hide a file while the picker shows its draft under a different name.
+#[derive(Default)]
+pub struct FileChoices {
+    files: Arc<FileOrder>,
+    hidden: RoaringBitmap,
+}
+
+impl FileChoices {
+    pub fn hide(&mut self, id: Uuid) {
+        if let Some(places) = self.files.by_id.get(&id) {
+            for &place in places {
+                self.hidden.insert(self.files.by_place[place].1);
+            }
+        }
+    }
+
+    pub fn holding(&self, words: &str) -> Held {
+        let mut matches = RoaringBitmap::from(self.files.names.holding(words));
+        matches -= &self.hidden;
+        Held {
+            files: Arc::clone(&self.files),
+            found: self.files.order.select(matches),
+        }
+    }
+}
+
+pub struct Held {
+    files: Arc<FileOrder>,
+    found: Ordered,
+}
 
 impl Held {
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.found.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.found.is_empty()
     }
 
     pub fn at(&self, row: usize) -> Option<usize> {
-        self.0.get(row).copied()
+        self.files
+            .by_number
+            .get(self.found.get(row)? as usize)
+            .copied()
     }
 
     pub fn row_of(&self, place: usize) -> Option<usize> {
-        self.0.binary_search(&place).ok()
+        self.found.row_of(self.files.by_place.get(place)?.1)
+    }
+
+    pub fn id(&self, row: usize) -> Option<Uuid> {
+        Some(self.files.by_place[self.at(row)?].0)
+    }
+
+    pub fn position(&self, id: Uuid) -> Option<usize> {
+        self.files
+            .by_id
+            .get(&id)?
+            .iter()
+            .find_map(|&place| self.row_of(place))
+    }
+
+    pub fn starting(&self, words: &str) -> Option<usize> {
+        if words.is_empty() {
+            return (!self.is_empty()).then_some(0);
+        }
+        self.found.first_in(&self.files.names.starting_at(0, words))
     }
 }
 
 pub struct Templates {
     rows: Vec<Template>,
-    by_id: HashMap<Uuid, usize>,
+    files: Arc<FileOrder>,
     name_counts: HashMap<String, usize>,
-    by_path: HashMap<String, usize>,
-    names: KeyedNames<Box<str>>,
+    by_path: HashMap<String, u32>,
     revision: Revision,
 }
 
@@ -467,29 +533,37 @@ impl Default for Templates {
 }
 
 impl Templates {
-    pub fn new(rows: Vec<Template>) -> Self {
-        let names = rows
+    pub fn new(mut rows: Vec<Template>) -> Self {
+        rows.sort_by_cached_key(|template| template.name.to_lowercase());
+        let names = NameList::new(rows.iter().map(Template::picker_name));
+        let by_path = rows
             .iter()
-            .map(|row| (row.path.as_str().into(), row.name.as_str()));
-        let names = KeyedNames::new(names);
-        Self::with_names(rows, names)
+            .enumerate()
+            .map(|(at, row)| (row.path.clone(), at as u32))
+            .collect();
+        Self::sorted(rows, by_path, names)
     }
 
-    fn with_names(mut rows: Vec<Template>, names: KeyedNames<Box<str>>) -> Self {
-        rows.sort_by_key(|template| template.name.to_lowercase());
-        let (mut by_id, mut by_path) = (HashMap::new(), HashMap::new());
+    fn sorted(rows: Vec<Template>, by_path: HashMap<String, u32>, names: NameList) -> Self {
+        let mut index = FileOrder {
+            names,
+            by_number: vec![0; rows.len()],
+            ..FileOrder::default()
+        };
         let mut name_counts = HashMap::new();
-        for (at, template) in rows.iter().enumerate() {
-            by_id.entry(template.id).or_insert(at);
-            by_path.insert(template.path.clone(), at);
+        for (place, template) in rows.iter().enumerate() {
+            let number = by_path[&template.path];
+            index.by_id.entry(template.id).or_default().push(place);
+            index.by_place.push((template.id, number));
+            index.by_number[number as usize] = place;
             *name_counts.entry(template.name.clone()).or_default() += 1;
         }
+        index.order = Order::of(index.by_place.iter().map(|&(_, number)| number));
         Self {
             rows,
-            by_id,
+            files: Arc::new(index),
             name_counts,
             by_path,
-            names,
             revision: Revised::new(()).revision(),
         }
     }
@@ -498,13 +572,11 @@ impl Templates {
         self.revision
     }
 
-    pub fn holding(&self, words: &str) -> Held {
-        if words.is_empty() {
-            return Held((0..self.rows.len()).collect());
+    pub fn choices(&self) -> FileChoices {
+        FileChoices {
+            files: Arc::clone(&self.files),
+            hidden: RoaringBitmap::new(),
         }
-        let files = self.names.holding(words);
-        let found: BTreeSet<_> = files.filter_map(|file| self.by_path.get(&**file)).collect();
-        Held(found.into_iter().copied().collect())
     }
 
     pub fn named_count(&self, name: &str) -> usize {
@@ -518,13 +590,22 @@ impl Templates {
     pub fn put(&mut self, template: Template) {
         let Self {
             mut rows,
-            mut names,
+            mut by_path,
+            files,
             ..
         } = std::mem::take(self);
-        names.put(template.path.as_str().into(), &template.name);
-        rows.retain(|row| row.path != template.path);
-        rows.push(template);
-        *self = Self::with_names(rows, names);
+        let mut names = files.names.clone();
+        if let Some(&number) = by_path.get(&template.path) {
+            rows.remove(files.by_number[number as usize]);
+            names.rename(number as usize, template.picker_name());
+        } else {
+            by_path.insert(template.path.clone(), names.len() as u32);
+            names.push(template.picker_name());
+        }
+        let lower = template.name.to_lowercase();
+        let place = rows.partition_point(|row| row.name.to_lowercase() <= lower);
+        rows.insert(place, template);
+        *self = Self::sorted(rows, by_path, names);
     }
 
     pub fn of(&self, run: &SavedRunInfo) -> Option<&Template> {
@@ -532,7 +613,7 @@ impl Templates {
     }
 
     pub fn first_with_id(&self, id: Uuid) -> Option<&Template> {
-        Some(&self.rows[*self.by_id.get(&id)?])
+        Some(&self.rows[*self.files.by_id.get(&id)?.first()?])
     }
 }
 
@@ -563,16 +644,43 @@ mod tests {
             template("Encounters/Mill.md", "Mill Fight"),
             template("Encounters/Ford.md", "Ford Fight"),
         ]);
+        use splat_content::matching::{NAMES_INDEXED, NAMES_TESTED};
+        NAMES_INDEXED.set(0);
+        NAMES_TESTED.set(0);
         templates.put(template("Encounters/Mill.md", "Bridge Ambush"));
         templates.put(template("Encounters/Shrine.md", "Shrine Fight"));
+        assert!(
+            NAMES_INDEXED.get() <= 2 && NAMES_TESTED.get() <= 2,
+            "only the two saved names"
+        );
         let found = |words: &str| {
-            let held = templates.holding(words);
-            let rows = (0..held.len()).map(|row| templates[held.at(row).unwrap()].name.clone());
+            let held = templates.choices().holding(words);
+            let rows = (0..held.len()).map(|row| {
+                let place = held.at(row).unwrap();
+                assert_eq!(held.row_of(place), Some(row));
+                templates[place].name.clone()
+            });
             rows.collect::<Vec<_>>()
         };
         assert_eq!(found("bridge"), ["Bridge Ambush"]);
         assert_eq!(found("mill"), [""; 0]);
         assert_eq!(found("fight"), ["Ford Fight", "Shrine Fight"]);
-        assert_eq!(found("").len(), 3);
+        assert_eq!(found(""), ["Bridge Ambush", "Ford Fight", "Shrine Fight"]);
+
+        // A quoted name can start with spaces. The picker compares the first visible letter
+        // before choosing "Any encounter" for the group.
+        let first = |templates: &Templates, words: &str| {
+            let held = templates.choices().holding(words);
+            let row = held
+                .starting(words)
+                .expect("the start of the displayed name");
+            templates[held.at(row).unwrap()].name.clone()
+        };
+        let mut padded = Templates::new(vec![template("Encounters/Gate.md", "  Amber Gate ")]);
+        assert_eq!(first(&padded, "am"), "  Amber Gate ");
+        padded.put(template("Encounters/Gate.md", "  Archway"));
+        assert_eq!(first(&padded, "ar"), "  Archway");
+        padded.put(template("Encounters/Altar.md", "  Altar"));
+        assert_eq!(first(&padded, "a"), "  Altar");
     }
 }

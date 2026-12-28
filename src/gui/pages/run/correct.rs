@@ -73,7 +73,6 @@ pub(super) fn conditions(
         let id = named(format!("run-condition-{name}"));
         let toggle = kit::Button::quiet(id, shown)
             .icon(if selected { icons::OK } else { icons::ADD })
-            .name(*name)
             .density(Density::Read)
             .selected(selected)
             .focus_handle(&focus[at])

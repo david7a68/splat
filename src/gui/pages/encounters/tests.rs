@@ -538,6 +538,64 @@ fn encounter_repair_beside_lookup() {
     assert!(sizes.tall.2.height > sizes.desktop.2.height);
 }
 
+#[test]
+fn both_encounter_pickers_read_only_the_requested_rows() {
+    use crate::gui::kit::PickerSource;
+    use splat_content::content::work::{EntryWork, entry_work_done};
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+
+    let mut shell = Shell::new("encounter-owner-search", Seed::Campaign);
+    ready(&mut shell);
+    let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+    let reads = shell.update(|root, _, _| {
+        [2_500, 7_500].map(|more| {
+            root.app.encounters.simulate_scale(more, 0);
+            let names = root.app.encounters.saved_names();
+            [
+                ("", true),
+                ("a", false),
+                ("sc", false),
+                ("scale fight", true),
+            ]
+            .map(|(words, unsaved)| {
+                let source = super::editor::GroupOwners { unsaved };
+                let expected: Vec<_> = names
+                    .iter()
+                    .filter(|name| name.to_lowercase().contains(words))
+                    .collect();
+                assert!(expected.len() >= 2_500);
+                let last = expected.len() - 1;
+                let before = rows();
+                NAMES_TESTED.set(0);
+                POSTINGS_READ.set(0);
+                let found = source.find(root, words);
+                assert_eq!(source.count(&found), expected.len());
+                // When the search also matches "Any encounter", prefer a name starting with it.
+                if !unsaved {
+                    let first = expected
+                        .iter()
+                        .position(|name| name.to_lowercase().starts_with(words));
+                    assert_eq!(source.starting(root, &found, words), first);
+                }
+                for at in [0, last] {
+                    let row = source.rows(root, &found, at..at + 1).pop().unwrap();
+                    assert_eq!(row.words.as_ref(), expected[at]);
+                    assert_eq!(source.position(root, &found, &row.key), Some(at));
+                }
+                (rows() - before, POSTINGS_READ.get(), NAMES_TESTED.get())
+            })
+        })
+    });
+    eprintln!("Work for blank, a, sc and scale fight at both sizes {reads:?}");
+    assert!(
+        reads
+            .iter()
+            .flatten()
+            .all(|&(rows, places, names)| (2..=8).contains(&rows) && places <= 12 && names == 0),
+        "rows, places and names for two choices at 2,500 and 10,000 encounters: {reads:?}"
+    );
+}
+
 /// The list: In progress, Ready to run, Groups and History, at both sizes.
 #[test]
 fn encounter_list() {
@@ -923,6 +981,164 @@ fn encounter_list() {
             shell.click("Close Lookup");
         }
     }
+}
+
+/// A loot link and Ctrl+K both open Lookup over the session's Notes.
+#[test]
+fn undo_waits_while_lookup_covers_notes() {
+    use crate::gui::pages::sessions::tests::{
+        new_session_on_page, note_has_keyboard, session_file,
+    };
+    use std::fs;
+
+    let mut shell = Shell::sized("loot-over-notes", Seed::Campaign, 1920., 1080.);
+    ready(&mut shell);
+    let encounter = shell.note("Encounters/Shrine of Cinders.md");
+    let before = fs::read_to_string(&encounter).unwrap();
+    let loot = format!("{before}\n## Loot\n\n- 2× Veilglass Lantern\n");
+    fs::write(&encounter, &loot).unwrap();
+    reload(&mut shell);
+    new_session_on_page(&mut shell, "Ford");
+    let file = session_file(&mut shell);
+    let copy = file.with_file_name("Second.md");
+    let third = file.with_file_name("Third.md");
+    let original = fs::read(&file).unwrap();
+    fs::copy(&file, &copy).unwrap();
+    shell.refresh_sessions();
+    shell.click("Make Second.md a separate session");
+    let split = fs::read(&copy).unwrap();
+    assert_ne!(split, original);
+    shell.click("Encounters");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Close Notes");
+    shell.expect_unclipped("Note text");
+    let selected = shell.selected_session().unwrap();
+    let link = "Open 2 × Veilglass Lantern in Lookup";
+    let refused = "The session files changed. Check the files and try again.";
+    // Closing Lookup gives the keyboard back to its opener, even when Notes comes back.
+    assert!(note_has_keyboard(&mut shell, true));
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Close Lookup");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    assert!(note_has_keyboard(&mut shell, true));
+    shell.click(link);
+    shell.expect_unclipped("Close Lookup");
+    shell.expect_unclipped(link);
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Note text");
+    shell.capture("loot-over-notes__opener__1920x1080");
+    assert!(
+        !note_has_keyboard(&mut shell, true),
+        "the waiting note took the keyboard from the loot link"
+    );
+    shell.expect_focus(link);
+    shell.press("enter");
+    shell.expect_unclipped("Close Lookup");
+    shell.press("escape");
+    shell.expect_unclipped("Note text");
+    shell.expect_focus(link);
+    for by_key in [false, true] {
+        shell.click("Note text");
+        shell.click(link);
+        if by_key {
+            shell.press("f6");
+            shell.tab_into("Close Lookup", 6);
+            shell.expect_focus("Close Lookup");
+            shell.press("enter");
+        } else {
+            shell.click("Close Lookup");
+        }
+        shell.expect_unclipped("Note text");
+        shell.expect_focus(link);
+    }
+    // Ctrl+K goes into the panel just as F6 does. Closing it returns to the same link.
+    shell.click("Note text");
+    shell.click(link);
+    shell.press("ctrl-k");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    shell.expect_focus(link);
+    // A deliberate move to the search survives the close.
+    shell.press("enter");
+    shell.expect_unclipped("Close Lookup");
+    let search = "Search encounters, groups and fights by name";
+    shell.click(search);
+    shell.expect_focus(search);
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Note text");
+    shell.expect_focus(search);
+    // Asking for waiting Notes directly still puts the caret in the note.
+    shell.click(link);
+    shell.press("ctrl-j");
+    assert!(note_has_keyboard(&mut shell, true));
+    // A sync removes the opener while the DM is searching. The note is still there.
+    shell.click(link);
+    shell.click(crate::lookup::SEARCH_NAME);
+    fs::write(&encounter, &before).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.expect_no_target(link, "the loot line went away");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    assert!(note_has_keyboard(&mut shell, true));
+    fs::write(&encounter, &loot).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.expect_unclipped(link);
+    for from_loot in [false, true] {
+        if from_loot {
+            shell.scroll_into_view(link);
+            shell.click(link);
+            assert_eq!(
+                shell.lookup_entry_name().as_deref(),
+                Some("Veilglass Lantern")
+            );
+        } else {
+            shell.press("ctrl-k");
+        }
+        shell.click("Select Shrine of Cinders");
+        shell.expect_unclipped("Close Lookup");
+        shell.expect_no_target("Close Notes", "Lookup covers Notes");
+        assert!(!shell.read_window(|window, _| crate::gui::kit::field::typing(window)));
+        shell.press("ctrl-z");
+        shell.settle();
+        if from_loot {
+            shell.capture("loot-over-notes__undo__1920x1080");
+        }
+        assert!(
+            fs::read(&copy).unwrap() == split,
+            "first press changed the hidden session"
+        );
+        shell.expect_contains("Second.md is now a separate session.");
+        shell.expect_contains("Press again to undo.");
+        shell.expect_unclipped("Notes (waiting)");
+        if from_loot {
+            // A sync copy arrives before the second press. The reply comes on the next poll.
+            fs::copy(&copy, &third).unwrap();
+            shell.press("ctrl-z");
+            shell.settle();
+            shell.expect_words(refused);
+            shell.expect_unclipped("Close Lookup");
+            shell.expect_no_target("Close Notes", "the refusal stays on the current page");
+            shell.capture("loot-over-notes__refused__1920x1080");
+            assert_eq!(fs::read(&copy).unwrap(), split);
+            assert_eq!(fs::read(&third).unwrap(), split);
+        }
+        shell.press("escape");
+        shell.expect_unclipped("Close Notes");
+        shell.expect_no_target("Close Lookup", "Escape closes the visible panel");
+        assert_eq!(shell.selected_session(), Some(selected));
+    }
+    // After the sync copy is removed, one press outside the editor retries the visible action.
+    shell.expect_contains(refused);
+    shell.expect_unclipped("Note text");
+    shell.capture("loot-over-notes__visible__1920x1080");
+    fs::remove_file(&third).unwrap();
+    shell.click("Select Shrine of Cinders");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(fs::read(&copy).unwrap(), original);
+    assert_eq!(fs::read(&file).unwrap(), original);
+    assert_eq!(fs::read_to_string(&encounter).unwrap(), loot);
 }
 
 /// What `Now` tells of the two wolves of Bridge Ambush, in the order of the fight.
@@ -1766,6 +1982,12 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let party = roster_len(&mut shell);
     shell.click("Remove Brannoch Vale from roster");
     shell.expect_bounds("Add Brannoch Vale", "the member can return");
+    nearby(
+        &mut shell,
+        "Matching party members",
+        "Brannoch Vale",
+        "Add Brannoch Vale",
+    );
     assert_eq!(roster_len(&mut shell), party - 1);
     shell.click("Undo remove Brannoch Vale");
     assert_eq!(roster_len(&mut shell), party);
@@ -2305,6 +2527,11 @@ fn a_group_is_edited_and_saved() {
     assert_eq!(shell.group_dirty(), Some(true));
     shell.click(&member("change", ""));
     shell.click_starting("More changes");
+    shell.screen_reader();
+    let tick = format!("id:changes-condition:Exhaustion:{captain}");
+    shell.click(&tick);
+    shell.expect_accessible_toggle("Button", "Exhaustion 1", "True");
+    shell.click(&tick);
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     shell.click("Done with changes");
@@ -2807,12 +3034,15 @@ fn a_rows_changes_are_edited_in_its_form() {
     });
     assert!(level.iter().any(|name| name == "Exhaustion 4"));
     let tick = format!("id:changes-condition:Exhaustion:{key}");
+    shell.screen_reader();
     shell.scroll_into_view(&tick);
     shell.expect_unclipped("Exhaustion 4");
+    shell.expect_accessible_toggle("Button", "Exhaustion 4", "True");
     shell.capture("run-overrides__exhaustion__1200x800");
     shell.click(&tick);
     shell.expect_no_target("Exhaustion 4", "removing it ends the level");
     shell.expect_unclipped("Exhaustion");
+    shell.expect_accessible_toggle("Button", "Exhaustion", "False");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert_eq!(
@@ -3017,6 +3247,16 @@ fn a_members_changes_and_its_replacement() {
     shell.click("Clear replacement search");
     shell.click_through(&["Next replacements", "Previous replacements"]);
     shell.type_in("Replacement creature", "Ember");
+    shell.press("tab");
+    shell.expect_focus("Clear replacement search");
+    shell.press("enter");
+    shell.expect_focus("Replacement creature");
+    assert_eq!(
+        shell.group_members().unwrap(),
+        members,
+        "Clear keeps the member"
+    );
+    shell.type_in("Replacement creature", "Ember");
     shell.expect_bounds("Use Ember Cultist", "the picker offers it");
     shell.press("down up enter");
     let replaced = shell.group_members().unwrap_or_default();
@@ -3025,6 +3265,41 @@ fn a_members_changes_and_its_replacement() {
     shell.click_starting("Undo ");
     let back = shell.group_members().unwrap_or_default();
     assert_eq!(back, members, "Undo puts the old creature back");
+}
+
+#[test]
+fn a_local_party_starts_with_a_new_character() {
+    let mut shell = Shell::small("encounter-local-party", Seed::Campaign);
+    shell.update_app(|app| {
+        app.campaigns.link(None).unwrap();
+    });
+    ready(&mut shell);
+    shell.click_through(&["New encounter", "id:participant-party"]);
+    shell.capture("encounter-local-party__empty__960x640");
+    shell.expect_words("No party members yet. In Party, choose New character…");
+    assert!(!shell.has_text(|words| words.contains("Connect to D&D Beyond")));
+    shell.type_in("Find a party member", "Mara");
+    shell.settle();
+    shell.expect_words("No party members match “Mara”.");
+}
+
+/// The name and the action belong to one row, even when that row has a second line.
+fn nearby(shell: &mut Shell, list: &str, name: &str, action: &str) {
+    let panel = shell.expect_unclipped(list);
+    let button = shell.expect_unclipped(action);
+    let (_, title) = shell
+        .unique_text(|words, at| words == name && panel.contains(&at.center()))
+        .unwrap_or_else(|| panic!("no {name} in {list}"));
+    // Brannoch has a longer second line and the In roster mark before Remove.
+    let distance = button.left() - title.left();
+    assert!(
+        panel.contains(&button.center())
+            && button.top() <= title.bottom()
+            && button.bottom() >= title.top()
+            && distance >= px(0.)
+            && distance <= px(272.),
+        "{action} far from its name: {title:?} and {button:?}"
+    );
 }
 
 /// The Groups tab of the finder shows more as the window grows.
@@ -3048,6 +3323,7 @@ fn group_finder_with_eligibility_and_members() {
             shell.click("id:participant-groups");
         },
         |shell| {
+            nearby(shell, "Matching groups", "Lost Patrol", "Add Lost Patrol");
             shell.expect_unclipped("Add Lost Patrol");
             shell.expect_unclipped("Keep Lost Patrol as a later wave");
             shell.screen_reader();
@@ -3091,6 +3367,9 @@ fn group_finder_with_eligibility_and_members() {
             && views.full_4k.height >= views.tall.height,
         "{views:?}"
     );
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
 }
 
 /// The list cuts the row a little, and the bar of the result makes the list shorter. No press moves
@@ -3108,11 +3387,11 @@ fn a_low_row_of_the_finder_stays_under_the_pointer() {
     });
     let whole = shell.whole_rows("add:");
     assert!(whole > 2 && found.rows.len() > whole, "{whole}");
-    let name = found.rows[whole - 1].name.clone();
+    let name = found.rows.get(whole - 1).unwrap().name.clone();
     shell.screen_reader();
     shell.tab_to_active_row("Find a creature or party member");
     shell.press("home down");
-    shell.expect_accessible_focus(&found.rows[1].name);
+    shell.expect_accessible_focus(&found.rows.get(1).unwrap().name);
     let at = shell.expect_unclipped(&format!("Add {name}")).center();
     for count in 1..=3 {
         shell.click_at(at);
@@ -3120,6 +3399,34 @@ fn a_low_row_of_the_finder_stays_under_the_pointer() {
         assert_eq!((added.name, added.count), (name.clone(), count));
         shell.expect_unclipped("Window results");
     }
+    // "cr" is on every creature's line. End goes straight to the last result.
+    use crate::gui::kit::key_list::take_visits;
+    let search = "Find a creature or party member";
+    shell.replace_in(search, "c");
+    take_visits();
+    shell.type_text("r");
+    shell.settle();
+    let typed = take_visits();
+    let found = shell.update_app(|app| {
+        assert_eq!(app.encounters.search, "cr");
+        app.encounters
+            .results(Roster::Encounter, &Default::default())
+    });
+    assert!(found.rows.len() > 300);
+    let last = found.rows.get(found.rows.len() - 1).unwrap().name.clone();
+    shell.tab_to_active_row(search);
+    take_visits();
+    shell.press("end");
+    shell.settle();
+    let moved = take_visits();
+    shell.expect_accessible_focus(&last);
+    shell.expect_unclipped(&format!("Add {last}"));
+    shell.capture("encounter-low-row__last-creature__960x640");
+    eprintln!("creature row IDs after typing and End: {typed}, {moved}");
+    assert!(
+        typed <= 128 && moved <= 128,
+        "creature row IDs after typing and End: {typed}, {moved}"
+    );
 }
 
 /// Lookup adds to the group that the DM chose, also when the finder is hidden.
@@ -3825,6 +4132,12 @@ fn an_encounters_own_groups() {
     shell.expect_bounds("Undo copy Rival Team", "the new copy still has Undo");
     shell.click(&format!("id:roster-edit:{member}"));
     shell.click_starting("More changes");
+    shell.type_in("Other effect", "silver-mark");
+    shell.press("tab");
+    shell.expect_focus("Clear effect");
+    shell.press("enter");
+    shell.expect_no_target("Remove silver-mark", "Clear adds no effect");
+    shell.expect_focus("Other effect");
     shell.type_in("Other effect", "A silver mark");
     shell.expect_no_target("Undo copy Rival Team", "Undo cannot lose the typed effect");
     shell.press("escape");
@@ -4077,6 +4390,12 @@ fn the_loot_field_says_what_its_keys_do() {
     open_encounter(&mut shell, crate::fixtures::RUN);
     shell.click("Roll on a table for the encounter");
     shell.expect_focus("Find a roll table");
+    shell.type_text("gem");
+    shell.press("tab");
+    shell.expect_focus("Clear table search");
+    shell.press("enter");
+    shell.expect_focus("Find a roll table");
+    shell.expect_no_target("Clear table search", "the query is empty");
     let column = shell.expect_unclipped("Find a roll table");
     let row = shell.expect_unclipped("Choose gems");
     assert_eq!(row.left(), column.left(), "the row starts at its column");
@@ -4120,6 +4439,17 @@ fn a_list_of_loot_takes_the_place_of_the_stat_block() {
     assert_eq!(said.count(), 1, "the scale does not repeat the word");
 }
 
+fn one_lantern_source(shell: &mut Shell) {
+    shell.expect_unclipped("Add Veilglass Lantern to loot");
+    let items = shell.expect_unclipped("Loot items");
+    let source = shell
+        .texts()
+        .into_iter()
+        .filter(|(words, at)| words.contains("Ashen Marches") && items.contains(&at.center()))
+        .count();
+    assert_eq!(source, 1, "the lantern has one source");
+}
+
 /// The encounter's loot: words, items and rolls, each with Undo, and unfinished text that stays.
 #[test]
 fn the_encounters_loot_list() {
@@ -4130,6 +4460,12 @@ fn the_encounters_loot_list() {
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
     let before = loot(&mut shell);
+    shell.type_in("Add loot to the encounter", "A bell");
+    shell.press("tab");
+    shell.expect_focus("Clear item");
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), before, "Clear adds no loot");
+    shell.expect_focus("Add loot to the encounter");
     // Enter empties the field, and that is no edit after the act.
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");
@@ -4173,6 +4509,8 @@ fn the_encounters_loot_list() {
     shell.press("ctrl-a backspace");
     shell.click_through(&["All items for the encounter", "Increase loot quantity"]);
     shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.capture_step("run-loot__lantern");
+    one_lantern_source(&mut shell);
     shell.press("enter");
     let link = loot(&mut shell).last().unwrap().clone();
     assert!(loot_editor::single_target(&link).is_some());
@@ -4529,7 +4867,16 @@ fn browse_loot_sources() {
             shell.expect_words("Encounter loot");
             shell.expect_flush("All items for the encounter", "All items…");
             shell.capture_layout("encounter-loot-field");
+            crate::gui::kit::key_list::take_visits();
             shell.click("All items for the encounter");
+            let ids = crate::gui::kit::key_list::take_visits();
+            // A click paints several frames. Each visit belongs to a row
+            // on screen, including the partial rows at the edges.
+            let rows = shell.whole_rows("loot-suggest-item:");
+            assert!(
+                rows > 0 && (rows..=8 * (rows + 4)).contains(&ids),
+                "{ids} keyboard visits for {rows} whole rows on opening the item picker"
+            );
             assert_eq!(
                 shell.expect_unclipped(field),
                 place,
@@ -4539,6 +4886,13 @@ fn browse_loot_sources() {
         |shell| {
             shell.expect_unclipped("Add loot to the encounter");
             let rows = shell.whole_rows("loot-suggest-item:");
+            let width = shell.expect_unclipped("Loot items").size.width;
+            nearby(
+                shell,
+                "Loot items",
+                "Adamantine Armor",
+                "Add Adamantine Armor to loot",
+            );
             shell.click("Filter loot by rarity");
             shell.expect_words("Counts include all items.");
             shell.capture_layout("encounter-item-rarity");
@@ -4549,7 +4903,7 @@ fn browse_loot_sources() {
                     let catalogue = loot_editor::catalogue(&root.ctx).unwrap();
                     let all =
                         Search::default().find(&catalogue, Mode::Items, "", &Default::default());
-                    [20, 1].map(|i| catalogue.sources.items[all.items[i]].clone())
+                    [20, 1].map(|i| all.items.get(&catalogue, i).unwrap().clone())
                 });
                 let add = format!("Add {} to loot", item.name);
                 shell.expect_no_target(&add, "distant items are not drawn");
@@ -4670,9 +5024,11 @@ fn browse_loot_sources() {
                 );
             }
             shell.capture_layout("creature-table-browser");
-            rows
+            (rows, width)
         },
     );
+    assert!(visible.compact.1 < visible.desktop.1 && visible.desktop.1 <= visible.full_4k.1);
+    let visible = visible.map(|v| v.0);
     assert!(
         visible.minimum > 0
             && visible.narrow > visible.minimum
@@ -4681,15 +5037,14 @@ fn browse_loot_sources() {
             && visible.full_4k >= visible.tall,
         "a taller browser shows more items: {visible:?}"
     );
-    for (width, height) in [(960, 1080), (1200, 1400)] {
-        let mut shell = Shell::sized("loot-sources", Seed::Loot, width as f32, height as f32);
-        ready(&mut shell);
-        reads_done(&mut shell);
-        open_encounter(&mut shell, crate::fixtures::RUN);
+    let linked = |shell: &mut Shell| {
+        ready(shell);
+        reads_done(shell);
+        open_encounter(shell, crate::fixtures::RUN);
         shell.click("Roll on a table for the encounter");
         shell.click_through(&["Choose gems", "Roll now"]);
         shell.scroll_into_view("Add to loot");
-        shell.capture(&format!("loot-sources__00-preview__{width}x{height}"));
+        shell.capture_step("loot-sources__00-preview");
         shell.click_through(&[
             "Clear roll",
             "All items for the encounter",
@@ -4705,8 +5060,10 @@ fn browse_loot_sources() {
         shell.click("Clear rarity");
         shell.click("Increase loot quantity");
         shell.scroll_into_view("Add Veilglass Lantern to loot");
+        shell.capture_step("loot-sources__02-lantern");
+        one_lantern_source(shell);
         shell.click("Add Veilglass Lantern to loot");
-        let lines = loot(&mut shell);
+        let lines = loot(shell);
         let line = lines.last().expect("an item in the draft");
         assert_eq!(
             splat_encounters_ui::loot_editor::shown(line),
@@ -4721,26 +5078,63 @@ fn browse_loot_sources() {
             "the saved encounter keeps the displayed item's quantity and target"
         );
         shell.click("Open Veilglass Lantern in Lookup");
-        shell.capture(&format!("loot-sources__03-linked__{width}x{height}"));
+        shell.capture_step("loot-sources__03-linked");
         assert!(!shell.has_text(|text| text.contains("The items changed")));
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
             Some("Veilglass Lantern"),
         );
+        let header = |shell: &mut Shell| {
+            let saved = shell.expect_text(crate::design::SaveWord::Saved.words().into());
+            let save = shell.expect_unclipped("Save encounter");
+            let split = shell.expect_unclipped("Resize Lookup column").left();
+            for button in ["Resume fight", "Start another fight"] {
+                let fight = shell.expect_unclipped(button);
+                assert!(
+                    !saved.intersects(&fight) && !save.intersects(&fight) && fight.right() <= split,
+                    "save state {saved:?} and Save {save:?} must clear {button} {fight:?} before Lookup at {split:?}"
+                );
+            }
+            (
+                shell.expect_unclipped("Encounter name").top(),
+                shell.whole_rows("loot-suggest-item:"),
+            )
+        };
+        let view = header(shell);
+        if shell.size().height == px(1400.) {
+            for w in [1080., 1140., 1160., 1220., 1260., 1440., 1540., 1600.] {
+                shell.resize(w, 1400.);
+                header(shell);
+            }
+            shell.resize(1200., 1400.);
+        }
         shell.click("Close Lookup");
         shell.click("id:encounter-back");
         let text = std::fs::read_to_string(&note).unwrap();
         let edited = text.replace("## Loot", "A new clue.\n\n## Loot");
         assert_ne!(edited, text);
         std::fs::write(&note, edited).unwrap();
-        reload(&mut shell);
-        open_encounter(&mut shell, crate::fixtures::RUN);
-        assert_eq!(loot(&mut shell), lines);
+        reload(shell);
+        open_encounter(shell, crate::fixtures::RUN);
+        assert_eq!(loot(shell), lines);
         shell.expect_no_target(
             "Undo add loot",
             "the old addition belongs to the previous draft",
         );
-    }
+        view
+    };
+    linked(&mut Shell::sized("loot-sources", Seed::Loot, 1200., 1400.));
+    let views = crate::gui::harness::layouts("loot-sources", Seed::Loot, linked);
+    let top = views.map(|view| view.0);
+    let items = views.map(|view| view.1);
+    assert!(
+        top.compact < top.narrow && top.desktop < top.compact && top.full_4k < top.tall,
+        "a wider header needs fewer lines above the name: {top:?}"
+    );
+    assert!(
+        items.narrow > items.minimum && items.tall > items.desktop && items.full_4k >= items.tall,
+        "a taller editor shows more items: {items:?}"
+    );
 }
 
 fn expect_save_key(shell: &mut Shell, owner: &str) {
@@ -5732,6 +6126,13 @@ fn creature_finder_layout() {
         let now = shell.expect_unclipped("Find a party member");
         assert_eq!(now.left(), before.left(), "the column stays in its place");
         shell.capture_layout("creature-finder-party");
+        nearby(
+            shell,
+            "Matching party members",
+            "Brannoch Vale",
+            "Remove Brannoch Vale from roster",
+        );
+        let party = shell.expect_unclipped("Matching party members").size;
         shell.click("id:participant-creatures");
         let adds = shell.whole_rows("add:");
         shell.replace_in(SEARCH, "goblin");
@@ -5963,7 +6364,7 @@ fn creature_finder_layout() {
                 app.encounters
                     .results(Roster::Encounter, &Default::default())
             });
-            let name = &found.rows.last().unwrap().name;
+            let name = &found.rows.get(found.rows.len() - 1).unwrap().name;
             let add = format!("Add {name}");
             shell.expect_no_target(&add, "the last dragon starts out of view");
             let list = shell.expect_unclipped("Results");
@@ -6036,8 +6437,16 @@ fn creature_finder_layout() {
                 }
             }
         }
-        (adds, search.size.width)
+        (adds, search.size.width, party)
     });
+    assert!(
+        sizes.minimum.2.height < sizes.narrow.2.height
+            && sizes.desktop.2.height < sizes.tall.2.height
+    );
+    assert!(
+        sizes.compact.2.width < sizes.desktop.2.width
+            && sizes.desktop.2.width <= sizes.full_4k.2.width
+    );
     assert!(sizes.minimum.0 < sizes.narrow.0 && sizes.desktop.0 < sizes.tall.0);
     assert!(sizes.minimum.1 < sizes.compact.1 && sizes.desktop.1 < sizes.full_4k.1);
 }
@@ -6440,11 +6849,18 @@ fn an_npc_is_found_and_added_by_its_name() {
     shell.expect_focus(&format!("id:roster-repair:{}", rook.key));
     shell.click_through(&["Discard", "id:encounter-back"]);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
-    let read = splat_content::matching::POSTINGS_READ.get();
+    use splat_content::matching::{LINE_LOOKUPS, POSTINGS_READ};
+    let (lines, entries) = (LINE_LOOKUPS.get(), POSTINGS_READ.get());
     shell.type_text("Rook");
     reads_done(&mut shell);
-    let read = splat_content::matching::POSTINGS_READ.get() - read;
+    let read = LINE_LOOKUPS.get() - lines;
+    let entries = POSTINGS_READ.get() - entries;
+    eprintln!("Rook: {read} line lookups, {entries} individual entries");
     assert!(read > 0, "the finder asks the index, not each creature");
+    assert_eq!(
+        entries, 0,
+        "the index answers Rook without reading each hit"
+    );
     shell.click_starting("Make Rook copy.md a separate note");
     let separated = std::fs::read_to_string(&copy).unwrap();
     assert_ne!(separated, text, "the copy has an identity of its own");
@@ -6701,6 +7117,19 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
                 .collect::<Vec<_>>()
         })
     };
+    shell.screen_reader();
+    shell.replace_in(FIELD, "101");
+    if shell.has_target("Show the results") {
+        shell.click("Show the results");
+    }
+    shell.right_click("id:lookup-result-0");
+    shell.capture_step("creature-to-encounter__00-fix-count");
+    shell.accessible(
+        "MenuItem",
+        "Add to encounter…. Correct the creature count first.",
+    );
+    shell.press("escape");
+    shell.replace_in(FIELD, "1");
     if shell.has_target("Show the results") {
         shell.click("Show the results");
     }

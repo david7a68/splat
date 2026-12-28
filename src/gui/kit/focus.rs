@@ -232,7 +232,7 @@ where
     let element = if restore {
         let focus = focus.clone();
         element.child(super::on_prepaint(move |bounds, window, cx| {
-            if bounds.intersect(&window.content_mask().bounds) == bounds {
+            if super::fully_visible(bounds, window) {
                 window.focus(&focus, cx);
                 restored(&focus, window, cx);
                 super::refresh_next_frame(window);

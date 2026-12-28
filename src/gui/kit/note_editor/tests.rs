@@ -349,14 +349,87 @@ fn wavy(shell: &mut Shell) -> usize {
 
 /// Where `byte` is on the frame: its left edge, in the middle of its row.
 fn place(shell: &Shell, note: &NoteHandle, byte: usize) -> Option<Point<Pixels>> {
-    shell.inspect(|cx| match note.bounds_at(byte, cx) {
+    shell.inspect(|cx| place_in(note, byte, cx))
+}
+
+fn place_in(note: &NoteHandle, byte: usize, cx: &App) -> Option<Point<Pixels>> {
+    match note.bounds_at(byte, cx) {
         Some(open) => Some(point(open.left(), open.center().y)),
         None => {
             let drawn = note.drawn_point(byte, cx)?;
             let line = note.0.read(cx).size.line(Type::Prose);
             Some(point(drawn.x, drawn.y + line / 2.))
         }
-    })
+    }
+}
+
+impl Shell {
+    /// Drop at “ford”. Change pages and optionally drop again before the first copy finishes.
+    pub(crate) fn change_page_during_drop(
+        &mut self,
+        note: &NoteHandle,
+        file: &std::path::Path,
+        key: &str,
+        retry: Option<&std::path::Path>,
+    ) -> std::path::PathBuf {
+        use gpui::FileDropEvent::{Entered, Pending, Submit};
+        let root = self.campaign().path;
+        let source = root.parent().unwrap().join("Ford.png");
+        let copy = file.with_file_name("Ford.png");
+        image::RgbImage::from_pixel(24, 24, image::Rgb([40, 160, 80]))
+            .save(&source)
+            .unwrap();
+        let before = self.inspect(|cx| note.read(cx));
+        let at = before.words.find("ford").unwrap();
+        let over = |cx: &App| place_in(note, at, cx).unwrap() + point(px(1.), px(0.));
+        let position = self.inspect(over);
+        self.hold_files(position, &[source.to_str().unwrap()]);
+        assert!(self.inspect(|cx| note.holds_drop(cx)));
+        assert!(!self.read_window(|window, cx| note.focused(window, cx)));
+        self.in_window(|window, cx| {
+            let drop = Submit { position };
+            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            assert!(!copy.exists(), "page switch before the image is saved");
+            let key = gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            if let Some(other) = retry {
+                let position = over(cx);
+                let paths = gpui::ExternalPaths(vec![other.to_owned()].into());
+                for event in [Entered { position, paths }, Pending { position }] {
+                    window.dispatch_event(gpui::PlatformInput::FileDrop(event), cx);
+                }
+                window.refresh();
+                window.draw(cx).clear(cx);
+                assert!(note.holds_drop(cx), "the editor received the second drag");
+                assert_eq!(note.read(cx), before, "same words, revision and selection");
+                window.dispatch_event(gpui::PlatformInput::FileDrop(Submit { position }), cx);
+                assert!(!copy.exists(), "both drops precede publication");
+            }
+        });
+        source
+    }
+
+    pub(crate) fn drop_in_panel_before_world(&mut self, note: &NoteHandle, file: &std::path::Path) {
+        let root = self.campaign().path;
+        let before = self.inspect(|cx| note.read(cx).words.to_string());
+        let at = before.find("ford").unwrap();
+        let source = self.change_page_during_drop(note, file, "ctrl-alt-5", None);
+        let copy = file.with_file_name("Ford.png");
+        assert_eq!(self.page(), crate::Page::World);
+        let inside = copy.strip_prefix(&root).unwrap().display();
+        let mut expected = before;
+        expected.insert_str(at, &format!("![[{inside}]]"));
+        let words = self.inspect(|cx| note.read(cx).words.to_string());
+        assert_eq!(words, expected, "the same panel still owns the drop");
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(source).unwrap()
+        );
+        assert!(!self.read_window(|window, cx| note.focused(window, cx)));
+        self.expect_unclipped("Undo add “Ford.png”");
+    }
 }
 
 fn sheet() -> gpui::Image {
@@ -2433,6 +2506,21 @@ fn find_and_replace_in_the_note() {
             }
         }
         let picture = bench.capture_pixels(&format!("note-editor__19-{mark}-on-grounds__1200x800"));
+        if mark != "match" {
+            let at = bench.at(boxes.find("\n\n").unwrap() + 1);
+            let c = crate::gui::theme::colors();
+            if mark == "passage" {
+                assert!(
+                    bench.has_ink(&picture, at, c.page),
+                    "the empty line needs no mark of its own at {at:?}"
+                );
+            } else {
+                assert!(
+                    bench.has_ink(&picture, at, c.page.blend(c.selection)),
+                    "a selected line break needs a visible cell at {at:?}"
+                );
+            }
+        }
         let shown = inks(&mut bench, &picture).into_iter().zip(&plain);
         let under = reeds
             .iter()
@@ -3169,6 +3257,41 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     // A move before the save finishes must not replace either the old or the new selection.
     bench.type_then_press_unsettled("", "ctrl-v left");
     bench.expect("Map: ‸here");
+    bench.expect_contains("The note or the selection changed.");
+    bench.click(Query::child("note-editor", "attach-dismiss", "Dismiss"));
+    bench.select(5..5, false);
+    assert!(!bench.has_text(|s| s.contains("The note or the selection changed.")));
+    // The next words and the keyboard both belong to the DM.
+    let paste = |window: &mut Window, cx: &mut App| {
+        let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(key, cx);
+    };
+    bench.in_window(|window, cx| {
+        paste(window, cx);
+        let caption = gpui::Keystroke {
+            modifiers: Modifiers::default(),
+            key: "ford".into(),
+            key_char: Some("Ford ".into()),
+        };
+        window.dispatch_keystroke(caption, cx);
+    });
+    bench.expect("Map: Ford ‸here");
+    bench.expect_contains("The note or the selection changed.");
+    bench.set("Map: ‸here");
+    let next = bench.expect_unclipped("Next control").center();
+    bench.in_window(|window, cx| {
+        paste(window, cx);
+        for input in pointer::click(next, MouseButton::Left, Modifiers::default(), 1) {
+            window.dispatch_event(input, cx);
+        }
+    });
+    bench.expect_words("Map: here");
+    bench.expect_contains("The keyboard moved away from the note.");
+    assert!(
+        !bench.focused(),
+        "the paste must not take the keyboard back"
+    );
+    bench.capture("note-image-focus__1200x800");
     assert!(!notes.join("Mill 1.png").exists(), "no stray copy");
     assert_eq!(std::fs::read(notes.join("Mill.png")).unwrap(), png);
     bench.select(5..9, false);

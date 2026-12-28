@@ -534,6 +534,7 @@ fn body(
     let trackers = &root.app.trackers;
     if let Some(fault) = trackers.fault() {
         let mut message = kit::Message::new(Tone::Error, fault);
+        let asking = trackers.asking(&HERE);
         if trackers.unreadable.is_some() {
             message = message.action(
                 kit::Button::quiet("trackers-read-again", "Try again")
@@ -543,8 +544,11 @@ fn body(
             if let Some(path) = trackers.ledger_path() {
                 message = message.action(kit::OpenFile::Show(path).link("trackers-show-file"));
             }
+            if let Some(words) = asking.and_then(|ask| ask.hidden_value(&trackers.rules)) {
+                message = message.detail(kit::secondary_text(words));
+            }
         }
-        let problem = trackers.asking(&HERE).and_then(Asking::warning);
+        let problem = asking.and_then(Asking::hidden_warning);
         return div()
             .pt(S)
             .child(message)
@@ -888,9 +892,9 @@ fn due_row(
     if !row.other_results.is_empty() {
         block = block.child(results(&row.other_results, None));
     }
-    for (slot, (words, tick)) in row.checks.iter().enumerate() {
+    for (words, tick) in &row.checks {
         let on = trackers.ticked(tick);
-        let check = id(&format!("check-{slot}"));
+        let check = id(&format!("check-{:?}", tick.1));
         let focus = stop(&check, true, window, cx);
         let tick = tick.clone();
         let checkbox = kit::Checkbox::new(check, words.clone(), on)
@@ -995,6 +999,7 @@ impl View<'_> {
             .density(Density::Read)
             .name(label.clone())
             .hint(label)
+            .hint_above()
             .track(&focus)
             .on_click(kit::clicked(cx, move |root| {
                 root.app.lookup.open_tracker_history(note, member.clone());
@@ -1050,15 +1055,22 @@ impl View<'_> {
         }
         for line in lines {
             let (value, width, problem) = self.value(key, def, *line, window, cx);
-            let (buttons, widest) = self.actions(key, *line, window, cx);
-            let actions = kit::wrapping_row()
-                .gap_x(if grouped { XS } else { S })
-                .gap_y(XS)
-                .children(buttons);
+            let (buttons, widest, focused) = self.actions(key, *line, window, cx);
+            let actions = (!buttons.is_empty()).then(|| {
+                kit::wrapping_row()
+                    .gap_x(if grouped { XS } else { S })
+                    .gap_y(XS)
+                    .children(buttons)
+            });
+            let keep_clear = |row: gpui::Div| {
+                row.when(focused, |row| {
+                    row.relative().child(kit::results::keep_clear())
+                })
+            };
             let name = title(line.unwrap_or(&def.name)).min_w_0();
             // When even one action would lose its name beside the value, let the actions
             // wrap across the full line. Keep the value and history with the heading.
-            if widest + XS + width + aside > self.room {
+            if actions.is_none() || widest + XS + width + aside > self.room {
                 let head = row()
                     .gap(XS)
                     .child(name.flex_1())
@@ -1067,9 +1079,10 @@ impl View<'_> {
                 let line = kit::v_flex()
                     .gap(XS)
                     .child(head)
-                    .child(actions.w_full())
+                    .children(actions.map(|buttons| buttons.w_full()))
                     .children(problem);
-                block = block.child(line.when(grouped, |line| line.pl(XS).pb(XS)));
+                let line = line.when(grouped, |line| line.pl(XS).pb(XS));
+                block = block.child(keep_clear(line));
                 continue;
             }
             // The number stands beside its buttons. Long buttons go under the name with it.
@@ -1077,7 +1090,7 @@ impl View<'_> {
                 .items_start()
                 .max_w_full()
                 .gap(XS)
-                .child(actions.min_w_0())
+                .children(actions.map(|buttons| buttons.min_w_0()))
                 .child(value);
             let words = kit::wrapping_row()
                 .gap(XS)
@@ -1092,7 +1105,7 @@ impl View<'_> {
                     .child(words.flex_1().min_w_0())
                     .children(history.take())
             };
-            block = block.child(line_row);
+            block = block.child(keep_clear(line_row));
         }
         block
     }
@@ -1144,7 +1157,10 @@ impl View<'_> {
                 .name(name);
             let problem = ask.warning().map(|why| {
                 let current = crate::design::whole(number);
-                let words = format!("Could not set “{}”. Current value · {current}", ask.typed);
+                let words = match ask.entered() {
+                    Some(typed) => format!("Could not set “{typed}”. Current value · {current}"),
+                    None => format!("The value is empty. Current value · {current}"),
+                };
                 warning(words).detail(kit::secondary_text(why.to_owned()))
             });
             return (
@@ -1193,8 +1209,9 @@ impl View<'_> {
         line: Option<&str>,
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
-    ) -> (Vec<AnyElement>, Pixels) {
+    ) -> (Vec<AnyElement>, Pixels, bool) {
         let mut widest = px(0.);
+        let mut focused = false;
         let one = |action: &crate::trackers::view::QuickAction| {
             let reference = action.reference.clone();
             // By its name: a sync can change the order, and the keyboard comes back to this id.
@@ -1223,6 +1240,7 @@ impl View<'_> {
                 );
             }
             let focus = self.state.stop(&id, window, cx);
+            focused |= focus.is_focused(window);
             let hint = format!("{label} · {}", action.effects);
             let button = if line.is_empty() {
                 kit::Button::secondary(id, label).density(Density::Read)
@@ -1242,7 +1260,7 @@ impl View<'_> {
             quick_button(button, width)
         };
         let buttons = self.trackers.actions_of(key, line).map(one).collect();
-        (buttons, widest)
+        (buttons, widest, focused)
     }
 }
 

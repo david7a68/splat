@@ -29,7 +29,7 @@ use crate::{
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use fields::{FormFocus, Mode};
-pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
+pub use forms::{NewEntry, NewPackage, PackageFocus, PackageRemoval, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
@@ -54,6 +54,12 @@ const RECENT: usize = 5;
 const COPY_KEPT: &str = "copy draft";
 const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
 const SAVE_ENTRY_FIRST: &str = "Save or discard the changes to this entry first.";
+const LOADING: &str = "Wait for the Library to load.";
+const FAILED_CHOICE: &str = "failed choice ";
+
+fn failed_choice(package: Uuid, id: Uuid) -> String {
+    format!("{FAILED_CHOICE}{package} {id}")
+}
 
 fn save_first(name: &str) -> String {
     format!("Save or discard the changes to “{name}” first.")
@@ -66,9 +72,19 @@ pub type World = dyn Desk;
 
 pub trait Desk {
     fn library(&mut self) -> (&mut Library, &mut Campaigns);
+    fn library_is_open(&self) -> bool;
     /// The open encounter or group draft holds this creature.
     fn draft_uses(&self, _creature: Uuid) -> bool {
         false
+    }
+}
+
+/// Only the Library page starts a catalogue load and takes its reply.
+fn load_advice(desk: &World) -> &'static str {
+    if desk.library_is_open() {
+        LOADING
+    } else {
+        "Open the Library, then try again."
     }
 }
 
@@ -114,6 +130,13 @@ pub enum Peek {
     Link(Uuid),
 }
 
+/// An explicit jump in this window, with its link target for the history menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Visit {
+    pub id: u64,
+    heading: Option<Arc<str>>,
+}
+
 /// The entry that the reader shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
@@ -152,7 +175,7 @@ pub struct Library {
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
-    visits: crate::world::passage::Visits<u64, FileId>,
+    visits: crate::world::passage::Visits<Visit, FileId>,
 
     open: Option<usize>,
     opened_by: OpenedBy,
@@ -164,8 +187,8 @@ pub struct Library {
     pub draft: TextDraft,
     parsed: RefCell<Option<(Revision, Arc<Parsed>)>>,
     pub disk: Option<DiskChange>,
-    /// The last Save failed: the draft, why, and whether the file is read only.
-    failed: Option<(Revision, String, bool)>,
+    /// The last failed check or save of this draft.
+    failed: Option<entry::Failure>,
     just_saved: bool,
     repairs: Kept<(usize, Revision), Arc<Vec<Repair>>>,
     broken_lines: Kept<(Revision, u64), Vec<usize>>,
@@ -182,6 +205,8 @@ pub struct Library {
     /// The path that the form will write, and whether a file is there.
     new_file: Option<(PathBuf, bool)>,
     pub package: Packages,
+    /// The removal result owns its list. Undo or the end of the visit releases it.
+    pub removal: std::rc::Weak<PackageRemoval>,
     pub focus_new_name: bool,
     pub focus_package: Option<PackageFocus>,
 
@@ -189,6 +214,7 @@ pub struct Library {
     pub lookup_match: Option<(FileId, ReaderMatch)>,
     forms_editor: Editor,
     draft_slot: recovery::Slot,
+    draft_origin: entry::DraftOrigin,
     /// The drafts that the DM left, by their files.
     left_drafts: std::collections::BTreeMap<FileId, recovery::Left>,
     /// The places of drafts that are saved or discarded.
@@ -196,10 +222,16 @@ pub struct Library {
     checkpoint: Option<recovery::Stamp>,
 
     /// What other pages must read again.
-    pub content_changed: Changed,
+    pub content_changed: Writes,
     pub renamed: Option<(Uuid, String)>,
     pub asks: Vec<splat_content_ui::requests::Ask>,
     peek: Option<Peek>,
+}
+
+#[derive(Default)]
+pub struct Writes {
+    pub files: Changed,
+    pub refresh_campaign: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,8 +288,8 @@ impl Library {
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) {
         self.leave(&object);
-        self.acts
-            .done(object, words, label, Self::undoes(files, undo));
+        let undo = self.undoes(files, undo);
+        self.acts.done(object, words, label, undo);
     }
 
     /// Keep the result of a delete. A later act on its path does not end this Undo, because it holds
@@ -271,17 +303,38 @@ impl Library {
     ) {
         let object = entry::file_object(&path);
         self.leave(&object);
-        self.acts
-            .checked(object, words, label, Self::undoes(vec![path], undo));
+        let undo = self.undoes(vec![path], undo);
+        self.acts.checked(object, words, label, undo);
     }
 
     fn undoes(
+        &self,
         files: Vec<PathBuf>,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) -> impl Fn(&mut World) -> Result<(), String> + 'static {
+        // Capture only the affected roots. Removing a package ends its reader,
+        // but its named Undo can still be on screen.
+        let owners = self.loaded.iter().flat_map(|loaded| &loaded.owners);
+        let owners: Vec<_> = owners
+            .filter_map(|owner| {
+                let root = owner.root()?;
+                files.iter().any(|file| file.starts_with(root)).then(|| {
+                    crate::content_workspace::RepairKey {
+                        owner: owner.key(),
+                        root: root.to_owned(),
+                    }
+                })
+            })
+            .collect();
         move |desk| {
             let (library, campaigns) = desk.library();
             library.may_undo(&files)?;
+            for owner in &owners {
+                let paths = files
+                    .iter()
+                    .filter_map(|file| file.strip_prefix(&owner.root).ok());
+                owner.check_undo(campaigns, paths)?;
+            }
             undo(library, campaigns)
         }
     }
@@ -289,6 +342,18 @@ impl Library {
     /// Remember what an act left in its file: the result ends when the file changes.
     fn leave(&mut self, object: &str) {
         self.left.insert(object.to_owned(), fs::read(object).ok());
+    }
+
+    /// A link update or a repair can touch both package and campaign files. Check
+    /// every affected folder once before the first change.
+    fn check_file_owners(&self, files: &[PathBuf]) -> Result<(), String> {
+        let Some(loaded) = &self.loaded else {
+            return Ok(());
+        };
+        loaded
+            .owners
+            .iter()
+            .try_for_each(|owner| owner.check_files(files))
     }
 
     /// An Undo that changes these files waits for the open draft and for the drafts of the files.
@@ -326,7 +391,13 @@ impl Library {
     /// Files changed: read the notes again, here and on the other pages.
     fn wrote(&mut self) {
         self.stale = true;
-        self.content_changed = Changed::Everything;
+        self.record_write(Changed::Everything, Recheck::LibraryAndCampaign);
+    }
+
+    fn record_write(&mut self, files: Changed, check: Recheck) {
+        self.content_changed.files.add(files);
+        self.content_changed.refresh_campaign |=
+            self.stale || self.load_error.is_some() || check != Recheck::Neither;
     }
 
     /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
@@ -334,11 +405,34 @@ impl Library {
     fn made(
         &mut self,
         object: String,
+        (id, name): (Uuid, &str),
         made: Made,
         (words, label): (String, String),
         original: Option<EntryFile>,
     ) {
         self.leave(&object);
+        if let Some((campaign, package, why)) = made.failed_choice() {
+            let owner = failed_choice(package, id);
+            let words =
+                format!("“{name}” is saved. Splat could not choose it for this campaign. {why}");
+            self.acts.warn(&owner, words);
+            self.acts
+                .offer("Try choosing again", move |desk: &mut World| {
+                    let waiting = load_advice(desk);
+                    let (library, campaigns) = desk.library();
+                    if matches!(library.wanted, Some(Wanted::Edit { .. })) {
+                        return library.acts.refuse(waiting);
+                    }
+                    let Some(at) = library.selected() else { return };
+                    if campaigns.active_id() != Some(campaign) || !library.shows_act(&owner) {
+                        return;
+                    }
+                    if let Some(why) = library.entry_locked(at) {
+                        return library.acts.refuse(why);
+                    }
+                    library.choose(at, campaigns);
+                });
+        }
         self.acts.done(object.clone(), words, label, move |desk: &mut World| {
             let files = made.act().files();
             let changing: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
@@ -349,6 +443,7 @@ impl Library {
             if new.iter().any(|&id| desk.draft_uses(id)) {
                 return Err("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
             }
+            let waiting = load_advice(desk);
             let (library, campaigns) = desk.library();
             library.may_undo(&changing)?;
             let used = library
@@ -358,7 +453,16 @@ impl Library {
             if let Some(path) = used {
                 return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
             }
+            if made.failed_choice().is_some() {
+                let loaded = library.current_catalogue(waiting)?;
+                if loaded.only_entry(id).is_some_and(|at| loaded.chose(at)) {
+                    return Err("Undo the package choice before removing this entry.".into());
+                }
+            }
             made.undo(campaigns)?;
+            if let Some((_, package, _)) = made.failed_choice() {
+                library.acts.changed(failed_choice(package, id));
+            }
             library.wanted = None;
             library.wrote();
             let open = library.open_file().map(|file| entry::file_object(&file));
@@ -377,7 +481,13 @@ impl Library {
         let object = entry::file_object(&copied.path);
         let label = format!("Undo copy {} to {}", copied.name, copied.place);
         let original = copied.original.clone();
-        self.made(object, copied.made, (copied.words, label), original);
+        self.made(
+            object,
+            (copied.id, &copied.name),
+            copied.made,
+            (copied.words, label),
+            original,
+        );
         if !copied.opens || !self.leave_draft() {
             return;
         }
@@ -404,8 +514,24 @@ impl Library {
         self.acts.say(COPY_KEPT, words);
     }
 
+    /// An act that depends on the last write must wait for its catalogue.
+    fn current_catalogue(&self, waiting: &'static str) -> Result<&Loaded, &str> {
+        if let Some(why) = self.load_error.as_deref() {
+            return Err(why);
+        }
+        self.loaded
+            .as_ref()
+            .filter(|_| !self.stale && !self.loading())
+            .ok_or(waiting)
+    }
+
     pub fn loading(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// A parked draft compares its saved words with the Library's copy when it opens.
+    pub fn needs_file_check(&self) -> bool {
+        self.dirty() || !self.left_drafts.is_empty() || self.loading() || self.load_error.is_some()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -463,9 +589,8 @@ impl Library {
                 Err(mpsc::TryRecvError::Empty) => {}
                 answer => {
                     self.pending = None;
-                    let looking = matches!(self.disk, Some(DiskChange::Looking(_)));
                     match answer {
-                        answer if looking && !changed && !self.stale => {
+                        answer if self.looking().is_some() && !changed && !self.stale => {
                             self.follow_file(&answer.ok().and_then(Result::ok).unwrap_or_default());
                         }
                         _ if changed || self.stale || self.dirty() => self.stale = true,
@@ -479,8 +604,7 @@ impl Library {
             }
         }
         let first = self.loaded.is_none() && self.load_error.is_none();
-        let looking = matches!(self.disk, Some(DiskChange::Looking(_)));
-        let may_load = looking || !self.dirty();
+        let may_load = self.looking().is_some() || !self.dirty();
         if self.pending.is_none() && (first || (changed || self.stale) && may_load) {
             self.reload(ctx, campaigns);
         }
@@ -507,6 +631,9 @@ impl Library {
     }
 
     fn accept(&mut self, loaded: Loaded, campaigns: &mut Campaigns) {
+        for left in self.left_drafts.values_mut() {
+            left.observe(&loaded);
+        }
         for module in campaigns.modules().to_vec() {
             if let Some(name) = loaded.package_name(module.id)
                 && name != module.name
@@ -657,7 +784,7 @@ impl Library {
         let waits = self.loaded.is_none() && self.pending.is_some();
         match () {
             () if self.disk.is_some() => Some(CHANGED_FILE_FIRST),
-            () => waits.then_some("Wait for the Library to load."),
+            () => waits.then_some(LOADING),
         }
     }
 
@@ -719,11 +846,12 @@ impl Library {
             _ => false,
         };
         self.open = Some(at);
+        self.draft_origin = entry::DraftOrigin::Catalogue;
         self.opened_by = by;
         self.best_opens = false;
         self.source = false;
         self.fields.leave_line();
-        self.disk = None;
+        self.set_disk(Ok(None));
         self.parsed.take();
         self.just_saved = false;
         self.link_choices = None;
@@ -970,13 +1098,15 @@ impl Library {
         }
     }
 
-    pub fn passage(&self, file: &FileId) -> u64 {
+    pub fn passage(&self, file: &FileId) -> Visit {
         self.visits.resume(self.campaign, file.clone())
     }
 
-    pub fn jump(&mut self, file: &FileId) -> u64 {
-        self.visits
-            .jump(self.campaign, file.clone(), std::convert::identity)
+    pub fn jump(&mut self, file: &FileId, heading: Option<&str>) -> Visit {
+        self.visits.jump(self.campaign, file.clone(), |id| Visit {
+            id,
+            heading: heading.map(Arc::from),
+        })
     }
 
     pub fn place(&self) -> Option<Place> {
@@ -1013,9 +1143,13 @@ impl Library {
 
     pub fn place_source(&self, place: &Place) -> Option<String> {
         let source = self.placed(place)?.owner.source();
-        Some(match place.file.1.rsplit_once('/') {
+        let source = match place.file.1.rsplit_once('/') {
             Some((folder, _)) => format!("{source} · {folder}"),
             None => source.to_owned(),
+        };
+        Some(match &place.passage.heading {
+            Some(heading) => format!("{heading} · {source}"),
+            None => source,
         })
     }
 
@@ -1081,7 +1215,7 @@ impl Library {
             return false;
         }
         self.visits
-            .restore(self.campaign, place.file.clone(), place.passage);
+            .restore(self.campaign, place.file.clone(), place.passage.clone());
         self.view = place.view.clone();
         self.sorts.insert(self.view.section, place.sort);
         if self.recent_shown.1 != place.recent {

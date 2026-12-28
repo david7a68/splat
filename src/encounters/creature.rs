@@ -439,6 +439,7 @@ impl Encounters {
             true => save::note_path_for(root, FOLDER, &name, &BTreeSet::new())?,
             false => form.path.clone(),
         };
+        snapshot.check_destination(&path)?;
         #[allow(clippy::disallowed_methods, reason = "this form owns the draft")]
         let act = save_entry(root, &path, baseline.as_deref(), &text)?
             .1
@@ -473,7 +474,7 @@ impl Encounters {
                 if open && world.creature_dirty() {
                     return Err(unsaved(&name));
                 }
-                world.read_now()?;
+                world.read_for_undo(&act)?;
                 let files = world.snapshot.as_ref();
                 if world.waiting.values().any(|open| open.uses(id, None))
                     || world.open.uses(id, added.as_ref())

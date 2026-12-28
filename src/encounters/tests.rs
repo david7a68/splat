@@ -38,6 +38,56 @@ fn arena(root: &Path) -> Campaign {
     with_document(Campaign::local(Uuid::new_v4(), "Table", root))
 }
 
+#[test]
+fn world_words_and_facts_keep_the_encounter_catalogue() {
+    let (dir, campaign) = temp_campaign(arena);
+    let id = Uuid::new_v4();
+    let mut text = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_status: alive\ntags: [coast]\n---\n\nKeeps watch.\n"
+    );
+    let mut before = None;
+    let mut save = |what: &str, text: String, keep| {
+        let basis = Basis::begin(&campaign, &[]);
+        let entry =
+            write_note_fixture(dir.path(), "NPCs/Rook.md", before.as_deref(), &text).unwrap();
+        assert!(entry.flags.is_empty(), "{what}: {:?}", entry.flags);
+        assert_eq!(basis.holds(&campaign, &[]), keep, "{what}");
+        before = Some(text);
+    };
+    save("new NPC", text.clone(), false);
+    for (what, from, to, keep) in [
+        ("words", "Keeps watch.", "Left town.", true),
+        ("status", "alive", "missing", true),
+        ("tags", "coast", "port", true),
+        (
+            "add a stat block",
+            "tags:",
+            "splat_stat_block: '[[Scout]]'\ntags:",
+            false,
+        ),
+        ("words with a stat block", "Left town.", "Returned.", true),
+        ("stat block", "Scout", "Guard", false),
+        ("aliases", "tags:", "aliases: [Crow]\ntags:", false),
+        ("name", "Rook", "Raven", false),
+        ("type", "npc", "location", false),
+        ("other note with a stat block", "port", "shore", true),
+        (
+            "remove the block",
+            "splat_stat_block: '[[Guard]]'\n",
+            "",
+            false,
+        ),
+        ("type with no stat block", "location", "npc", true),
+        ("date", "tags:", "splat_when: 3 days ago\ntags:", true),
+        ("NPC name without a stat block", "Raven", "Jackdaw", false),
+    ] {
+        let next = text.replace(from, to);
+        assert_ne!(next, text, "{what}");
+        text = next;
+        save(what, text.clone(), keep);
+    }
+}
+
 impl Desk {
     /// The link for the session's plan, and the new name of a group in it.
     fn plan_asks(&mut self) -> (Option<String>, Option<(String, String)>) {
@@ -148,6 +198,17 @@ impl Desk {
         self.page.open.draft.as_mut().unwrap()
     }
 
+    fn owners(&self, words: &str, unsaved: bool) -> Vec<(Uuid, String)> {
+        let choices = self.page.owner_choices(words, unsaved);
+        (0..choices.len())
+            .map(|at| {
+                let row = choices.get(&self.page, at).unwrap();
+                assert_eq!(choices.position(row.0), Some(at));
+                row
+            })
+            .collect()
+    }
+
     fn group_names(&mut self) -> Vec<String> {
         let groups = self.draft().groups.iter();
         groups.map(|group| group.name.clone()).collect()
@@ -236,6 +297,50 @@ fn a_side_key_takes_precedence_over_another_sides_label() {
     );
     assert_eq!(desk.page.hostility(Table::Roster, &row.side), Some(false));
     assert_eq!(desk.page.row(&other).unwrap().side, "cultists of Varra");
+}
+
+#[test]
+fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
+    let mut desk = Desk::new();
+    desk.page.new_encounter();
+    desk.draft().name = "Arena".into();
+    desk.page.add_creature(Roster::Encounter, desk.scout, true);
+    desk.page.start_owned_group(None);
+    desk.group().name = "Rivals".into();
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    for file in [ARENA, RIVALS] {
+        let folder = desk.active.path.join(file).parent().unwrap().to_owned();
+        fs::create_dir_all(&folder).unwrap();
+        let other = folder.join("Game.md");
+        fs::write(
+            &other,
+            splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+        )
+        .unwrap();
+        desk.refuses();
+        let why = desk.page.save_error().unwrap();
+        assert!(
+            why.contains(file) && why.contains("another campaign"),
+            "{why}"
+        );
+        assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
+        fs::remove_file(other).unwrap();
+    }
+    desk.saves();
+    assert!(desk.holds(ARENA) && desk.holds(RIVALS));
+    let other = "Encounter Groups/Game.md";
+    desk.write(
+        other,
+        &splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+    );
+    let why = desk.undo("Undo create Arena").unwrap();
+    assert!(
+        why.contains(RIVALS) && desk.holds(ARENA) && desk.holds(RIVALS),
+        "{why}"
+    );
+    desk.remove(other);
+    assert_eq!(desk.undo("Undo create Arena"), None);
+    assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
 }
 
 #[test]
@@ -1563,6 +1668,15 @@ fn a_new_note_takes_a_free_name_in_the_folder_of_campaign_md() {
     desk.alone().name = "Relief".into();
     desk.page.add_creature(Roster::Group, scout, true);
     assert!(!desk.page.save());
+    desk.rename("Campaign.md", "Winter.md");
+    assert!(!desk.page.save());
+    let why = desk.page.save_error().unwrap();
+    assert!(why.contains("Winter.md"), "{why}");
+    let notes = desk.page.folder_notes(CombatFolder::Groups, &active);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].words.contains("Winter.md"), "{}", notes[0].words);
+    desk.rename("Winter.md", "Campaign.md");
+    desk.read();
     desk.page.set_folder(CombatFolder::Groups, "Combat/Groups");
     desk.page.save_folder(CombatFolder::Groups, &active);
     assert!(desk.page.save() && desk.holds("Combat/Groups/Relief.md"));
@@ -1727,7 +1841,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let twins = desk.ledger();
     let [a, b] = [0, 1].map(|at| &twins.rows[at]);
     assert_ne!(a.name, b.name, "two new drafts need different names");
-    let choices = desk.page.owner_choices("New encounter", true);
+    let choices = desk.owners("New encounter", true);
     assert_eq!(choices.len(), 2);
     for row in [a, b] {
         let RowKind::Draft { id, .. } = row.kind else {
@@ -1763,8 +1877,21 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let plan = plan.map(|plan| format!("{plan} · Draft"));
     let new = ["Moor · Draft", "Vale · Draft"].map(str::to_owned);
     assert_eq!(places(&mut desk), [plan, new].concat());
+    let check_owners = |desk: &Desk, filed: &[&str]| {
+        let labels = |unsaved| {
+            desk.owners("", unsaved)
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect::<Vec<_>>()
+        };
+        let waiting = ["Moor · Not saved yet", "Vale · Not saved yet"];
+        assert_eq!(labels(false), filed);
+        assert_eq!(labels(true), [filed, &waiting].concat());
+    };
+    check_owners(&desk, &["Arena", "Bridge"]);
     desk.page.new_from_plan(Some(session));
     desk.draft().name = "Ford".into();
+    check_owners(&desk, &["Arena", "Bridge", "Ford"]);
     let (ford, ford_key) = (desk.draft().id, desk.draft().key.to_string());
     desk.page.add_to_encounter(Some(ford), scout, 1).unwrap();
     desk.page.offer_visit(ford);
@@ -1797,7 +1924,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         write_note_fixture(desk.dir.path(), &path, None, &copy).unwrap();
     }
     desk.read();
-    let choices = desk.page.owner_choices("Watch Post", true);
+    let choices = desk.owners("Watch Post", true);
     assert_eq!(choices.len(), 2);
     for (id, name) in &choices {
         desk.page
@@ -1806,7 +1933,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         let result = desk.page.acts.newest_first().next().unwrap();
         assert!(result.words.contains(name), "{}", result.words);
     }
-    assert_eq!(choices, desk.page.owner_choices("Watch Post", true));
+    assert_eq!(choices, desk.owners("Watch Post", true));
     for (id, name) in &choices {
         assert_eq!(desk.ledger().note(*id).unwrap().name, *name);
         assert!(matches!(
@@ -1817,11 +1944,19 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let renamed = choices[0].0;
     assert!(desk.page.resume_draft(renamed));
     desk.draft().name = "River Watch".into();
+    assert_eq!(
+        desk.owners("  wAtCh  ", false),
+        [choices[1].clone(), (renamed, "River Watch".into())]
+    );
     desk.page.back();
     assert_eq!(desk.page.owner_choices("Watch Post", true).len(), 1);
     assert_eq!(
-        desk.page.owner_choices("River Watch", true),
+        desk.owners("River Watch", true),
         [(renamed, "River Watch".into())]
+    );
+    assert_eq!(
+        desk.owners("watch", false),
+        [choices[1].clone(), (renamed, "River Watch".into())]
     );
     let draft = desk.page.waiting[&renamed].draft.as_ref().unwrap();
     desk.remove(&draft.path);
@@ -2173,7 +2308,7 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     desk.page.new_encounter();
     let scout = desk.scout;
     desk.page.add_creature(Roster::Encounter, scout, true);
-    let group = desk.page.find_groups("Patrol").remove(0);
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
     let sides = desk.draft().more.sides.clone();
     for changed in [false, true] {
         desk.page.add_saved_group(&group);
@@ -2606,7 +2741,7 @@ fn mixed_group_cost_follows_the_encounter_without_losing_allies() {
     assert_ne!(text, missing);
     desk.write("Guard.md", &missing);
     desk.read();
-    let group = desk.page.find_groups("Patrol").remove(0);
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
     assert_eq!(group.joinable_count(), 3);
     assert!(group.summary().contains("XP 100 ·"), "{}", group.summary());
     assert_eq!(desk.page.members_heading(id), "XP 100");
@@ -2689,7 +2824,7 @@ fn a_group_with_unread_members_says_so_and_keeps_the_others() {
     );
     desk.write("Broken row.md", &text);
     desk.read();
-    let group = desk.page.find_groups("Broken row").remove(0);
+    let group = desk.page.find_groups("Broken row").get(0).unwrap().clone();
     assert!(group.problem.is_none() && group.summary().contains("2 of 10 can join"));
     let warnings: Vec<_> = group.warnings.iter().map(|w| w.text.as_str()).collect();
     assert_eq!(
@@ -2831,6 +2966,27 @@ fn a_removed_note_comes_back_and_never_over_another() {
         }
     };
     let old = shown(&mut desk);
+    let other = "Encounter Groups/Game.md";
+    let game = splat_content_ui::library::note_text("Old", "campaign", Some("old"));
+    desk.write(other, &game);
+    for action in [
+        ListAction::Remove(old.clone()),
+        ListAction::Duplicate(old.clone()),
+    ] {
+        desk.page.list_act(action, &active);
+        assert!(
+            desk.holds(path),
+            "the displayed row belongs to a different campaign now"
+        );
+        assert_eq!(desk.text(path), text);
+        assert!(!desk.holds("Encounter Groups/Patrol copy.md"));
+        assert!(
+            desk.page
+                .take_refusal()
+                .is_some_and(|why| why.contains(path))
+        );
+    }
+    desk.remove(other);
     // The file changed after the list was drawn.
     let synced = text.clone() + "\nFrom a sync.\n";
     desk.write(path, &synced);
@@ -2854,6 +3010,10 @@ fn a_removed_note_comes_back_and_never_over_another() {
         assert_eq!(desk.text(other), words);
         desk.remove(other);
     }
+    desk.write(other, &game);
+    let why = desk.undo("Undo delete group Patrol").unwrap();
+    assert!(why.contains(path) && !desk.holds(path), "{why}");
+    desk.remove(other);
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
 
@@ -3079,17 +3239,37 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(form.fields.name, "Elk");
     form.fields.name.clear();
     assert_eq!(desk.undo("Undo discard of Owl"), None);
-    let make = |desk: &mut Desk| {
+    let fill = |desk: &mut Desk| {
         let form = desk.page.creature_mut().unwrap();
         form.fields.name = "Owl".into();
         form.fields.hp = "5".into();
         form.fields.armor_class = "12".into();
         desk.page.save_creature();
+    };
+    let make = |desk: &mut Desk| {
+        fill(desk);
         let left = desk.page.creature_form().map(|form| form.error.clone());
         assert_eq!(left, None);
         assert_eq!(desk.group().rows.len(), 2);
         desk.group().rows[1].key.clone()
     };
+    let elsewhere = desk.active.path.join("Creatures");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let other = elsewhere.join("Game.md");
+    fs::write(
+        &other,
+        splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+    )
+    .unwrap();
+    fill(&mut desk);
+    assert!(
+        !desk.holds("Creatures/Owl.md"),
+        "Owl would go into another campaign"
+    );
+    let why = desk.page.creature_form().unwrap().error.as_deref().unwrap();
+    assert!(why.contains("Creatures/Owl.md"), "{why}");
+    fs::remove_file(other).unwrap();
+
     // Undo of a new creature takes its row too, here in a group.
     make(&mut desk);
     assert_eq!(desk.undo("Undo make creature Owl"), None);
@@ -3558,11 +3738,214 @@ fn settings_are_the_edited_fields_over_the_file() {
     let form = desk.page.run_form().unwrap();
     let now = (form.roster_ties, form.grouping);
     assert_eq!(now, (!ties, Grouping::Individual));
+    // A party edit leaves the initiative file alone, even before a reload.
+    let rule = "Rules/Encounter Initiative.md";
+    let saved = desk.text(rule);
+    let synced = saved.replace("tie: roster", "tie: core_rule");
+    assert_ne!(synced, saved);
+    desk.page.set_weigh_for(Some((4, 3)));
+    desk.write(rule, &synced);
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), synced);
+    assert!(!desk.page.settings_unsaved());
+    let form = desk.page.run_form().unwrap();
+    assert_eq!((form.roster_ties, form.weigh_for), (false, Some((4, 3))));
+    // The within-group order is independent of ties. Keep it after a read too.
+    desk.read();
+    desk.page.set_weigh_for(Some((4, 4)));
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), synced);
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 4)));
+    // A broken initiative note cannot be repaired on Save. It must not stop a party edit.
+    let damaged = synced.replace("splat_name: Campaign initiative", "splat_name: [");
+    assert_ne!(damaged, synced);
+    desk.write(rule, &damaged);
+    desk.read();
+    let before = manifest(&desk);
+    desk.page.set_weigh_for(Some((4, 6)));
+    desk.page.save_run_settings(&active);
+    let saved = manifest(&desk);
+    assert_eq!(
+        saved,
+        before.replace("splat_weigh_for_level: 4", "splat_weigh_for_level: 6")
+    );
+    assert_eq!(desk.text(rule), damaged);
+    assert!(!desk.page.settings_unsaved());
+    desk.read();
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 6)));
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_none() && !save.can_save());
+    let warnings = desk.page.rule_warnings(&active);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].words.contains(rule) && !warnings[0].words.contains("Save replaces"));
+    // An independent inspiration choice can still be repaired.
+    let lost = format!(
+        "| splat:inspiration | Lost %% splat rule=splat:inspiration id={} %% |\n",
+        Uuid::new_v4()
+    );
+    let row = saved
+        .lines()
+        .find(|line| line.contains("| Campaign initiative %%"))
+        .unwrap();
+    desk.write("Campaign.md", &saved.replace(row, &format!("{lost}{row}")));
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_some() && save.can_save());
+    let warnings = desk.page.rule_warnings(&active);
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings
+            .iter()
+            .any(|note| note.words.contains("Lost") && note.words.contains("Save replaces"))
+    );
+    desk.page.save_run_settings(&active);
+    assert_eq!(manifest(&desk), saved);
+    // An initiative edit holds the whole draft until the note is repaired.
+    desk.page.set_roster_ties(true);
+    desk.page.set_weigh_for(Some((4, 7)));
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), damaged);
+    assert_eq!(manifest(&desk), saved);
+    let form = desk.page.run_form().unwrap();
+    assert!(form.roster_ties && form.weigh_for == Some((4, 7)));
+    desk.write(rule, &synced);
+    desk.read();
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.save_run_settings(&active);
+    assert_eq!(
+        desk.text(rule),
+        synced.replace("tie: core_rule", "tie: roster")
+    );
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 7)));
+    assert!(!desk.page.settings_unsaved());
+    // A fallback that happens to match a pending edit is not proof that it saved.
+    desk.page.set_roster_ties(false);
+    desk.write(rule, &damaged);
+    desk.read();
+    assert!(desk.page.settings_unsaved());
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.write(rule, &synced);
+    desk.read();
+    assert!(!desk.page.settings_unsaved());
+    // The default cannot contradict an edit either. Only the party conflict can be kept.
+    desk.page.set_grouping(Grouping::BySide);
+    desk.page.set_weigh_for(Some((4, 8)));
+    desk.write(rule, &damaged);
+    desk.read();
+    assert!(desk.page.run_settings_notes().is_empty());
+    let other = manifest(&desk).replace("splat_weigh_for_level: 7", "splat_weigh_for_level: 9");
+    desk.write("Campaign.md", &other);
+    desk.read();
+    assert_eq!(desk.page.run_settings_notes().len(), 1);
+    desk.rename("Campaign.md", "Winter.md");
+    desk.read();
+    let clash = desk.page.run_settings_notes();
+    assert_eq!(clash.len(), 1);
+    assert!(clash[0].words.contains("Winter.md"), "{}", clash[0].words);
+    assert!(!clash[0].words.contains(rule), "{}", clash[0].words);
+    desk.rename("Winter.md", "Campaign.md");
+    desk.read();
+    desk.page.note_act(NoteAct::KeepMine(None));
+    assert!(desk.page.run_settings_notes().is_empty());
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    // The repaired rule really did change to the default. Ask before replacing it.
+    let repaired = synced.replace("grouping: individual", "grouping: identical");
+    desk.write(rule, &repaired);
+    desk.read();
+    assert_eq!(desk.page.run_form().unwrap().grouping, Grouping::BySide);
+    assert_eq!(desk.page.run_settings_notes().len(), 1);
+    let conflict = |desk: &Desk| {
+        let notes = desk.page.run_settings_notes();
+        assert_eq!(notes.len(), 1);
+        notes[0].words.clone()
+    };
+    let words = conflict(&desk);
+    assert!(
+        words.contains(rule) && !words.contains("Campaign.md"),
+        "{words}"
+    );
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), repaired);
+    assert_eq!(manifest(&desk), other);
+    // A change of choice can give the same conflict without changing either rule.
+    let slot = "dnd2024:rules/combat_initiative";
+    let package = content::definitions::entries()
+        .unwrap()
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some(slot))
+        .unwrap();
+    let row = other
+        .lines()
+        .find(|line| line.contains("| Campaign initiative %%"))
+        .unwrap();
+    let pick = format!(
+        "| Combat initiative | Initiative %% splat rule={slot} id={} %% |",
+        package.id
+    );
+    desk.write("Campaign.md", &other.replace(row, &pick));
+    desk.read();
+    let words = conflict(&desk);
+    assert!(
+        words.contains("D&D 2024") && words.contains(&package.path) && !words.contains(rule),
+        "{words}"
+    );
+    desk.write("Campaign.md", &other.replace(row, ""));
+    desk.read();
+    let words = conflict(&desk);
+    assert!(
+        words.contains("initiative") && !words.contains(".md"),
+        "{words}"
+    );
+    desk.write("Campaign.md", &other);
+    desk.read();
+    desk.page.note_act(NoteAct::KeepMine(None));
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.discard_run_settings();
     // A choice that Splat cannot read is no edit of the DM. Save replaces it.
     let text = manifest(&desk);
     let (before, after) = text.split_once("| Campaign initiative %%").unwrap();
     let after = after.split_once('\n').unwrap().1;
+    // An unread choice can only be repaired with a rule the form can write and read.
+    let unread = format!("{before}| Nobody |\n{after}");
+    let owned = desk.text(rule);
+    let world = crate::library::note_text("Guests", "world", None);
+    for note in [
+        world,
+        owned.replace("splat_run_settings: true\n", ""),
+        owned.replace("parameters:", "notes:"),
+        owned.replace("tie: core_rule", "tie: [Ask Lia]"),
+        owned.replace("within_group: roster", "within_group: later"),
+    ] {
+        assert_ne!(note, owned);
+        Entry::parse(rule, &note).unwrap();
+        desk.write("Campaign.md", &unread);
+        desk.write(rule, &note);
+        desk.read();
+        let save = desk.page.run_save(&active).unwrap();
+        assert!(save.repair.is_none() && !save.can_save(), "{note}");
+        let warnings = desk.page.rule_warnings(&active);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].words.contains(rule) && !warnings[0].words.contains("Save replaces"));
+        desk.page.set_weigh_for(Some((4, 5)));
+        desk.page.save_run_settings(&active);
+        assert!(!desk.page.settings_unsaved());
+        let saved = unread.replace("splat_weigh_for_level: 9", "splat_weigh_for_level: 5");
+        assert_eq!(manifest(&desk), saved);
+        assert_eq!(desk.text(rule), note);
+        desk.read();
+        assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 5)));
+        desk.page.set_grouping(Grouping::BySide);
+        assert!(!desk.page.run_save(&active).unwrap().can_save());
+        desk.page.save_run_settings(&active);
+        assert!(desk.page.settings_unsaved());
+        assert_eq!(manifest(&desk), saved);
+        assert_eq!(desk.text(rule), note);
+        desk.page.discard_run_settings();
+    }
+    desk.write(rule, &owned);
     desk.write("Campaign.md", &format!("{before}| Nobody |\n{after}"));
+    desk.write("Rules/Unrelated.md", &damaged);
     desk.read();
     let save = desk.page.run_save(&active).unwrap();
     assert_eq!(save.status().word, "Save replaces the unread choice");
@@ -3570,6 +3953,102 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.page.save_run_settings(&active);
     let save = desk.page.run_save(&active).unwrap();
     assert_eq!((save.status().word, save.can_save()), ("Saved", false));
+    desk.remove("Rules/Unrelated.md");
+    // The chosen rule now lives in a note the DM maintains.
+    let moved = "Rules/House order.md";
+    desk.rename(rule, moved);
+    let hand = desk.text(moved).replace("splat_run_settings: true\n", "");
+    assert_ne!(hand, desk.text(moved));
+    desk.write(moved, &hand);
+    desk.read();
+    desk.page.set_weigh_for(Some((4, 5)));
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(moved), hand);
+    assert!(!desk.holds(rule));
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 5)));
+    assert!(!desk.page.settings_unsaved());
+    // One hand edit cannot settle a pending change to the default or start a new fight.
+    let personal = hand.replace("grouping: identical", "grouping: individual");
+    assert_ne!(personal, hand);
+    desk.write(moved, &personal);
+    desk.read();
+    // One decision covers both the DM's own rule and the renamed campaign file.
+    desk.page.set_grouping(Grouping::BySide);
+    desk.page.set_weigh_for(Some((4, 6)));
+    let saved = manifest(&desk);
+    let outside = saved.replace("splat_weigh_for_level: 5", "splat_weigh_for_level: 7");
+    assert_ne!(outside, saved);
+    desk.rename("Campaign.md", "Winter.md");
+    desk.write("Winter.md", &outside);
+    desk.write(moved, &hand);
+    desk.read();
+    let words = conflict(&desk);
+    assert!(
+        words.contains("Winter.md") && words.contains(moved) && !words.contains(rule),
+        "{words}"
+    );
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text("Winter.md"), outside);
+    assert_eq!(desk.text(moved), hand);
+    desk.page.discard_run_settings();
+    desk.rename("Winter.md", "Campaign.md");
+    desk.write("Campaign.md", &saved);
+    desk.write(moved, &personal);
+    desk.read();
+    desk.page.set_grouping(Grouping::Identical);
+    let before = manifest(&desk);
+    let bad = personal.replace("grouping: individual", "grouping: later");
+    desk.write(moved, &bad);
+    let why = desk.page.run_path(ARENA, &active).unwrap_err();
+    assert!(
+        why.contains(moved) && why.contains("grouping") && why.contains("later"),
+        "{why}"
+    );
+    assert!(!desk.page.has_run() && !desk.holds("Fights"));
+    assert!(desk.page.settings_unsaved());
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    assert!(desk.page.run_settings_notes().is_empty());
+    desk.page.save_run_settings(&active);
+    assert_eq!(manifest(&desk), before);
+    assert_eq!(desk.text(moved), bad);
+    assert!(!desk.holds(rule));
+    desk.write(moved, &personal);
+    desk.read();
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.discard_run_settings();
+    // A paused fight keeps its own initiative. Only another fight needs the current rule.
+    let (_, id) = desk.paused();
+    desk.write(moved, &bad);
+    desk.read();
+    let start = desk.page.start_button().unwrap();
+    assert!(start.blocked().is_none());
+    assert_eq!(start.another(), Some(Some(why.as_str())));
+    desk.page.start(false, &active);
+    let run = desk.page.run().unwrap();
+    assert_eq!(run.id(), id);
+    assert_eq!(run.initiative().grouping, Grouping::Individual);
+    desk.page.close_shown_run(&active, false);
+    // When both notes are gone, Save can repair the choice by creating a new one.
+    desk.remove(moved);
+    // An absent note is not a free path if its folder belongs to another campaign.
+    let game = "Rules/Game.md";
+    let other = before.replacen(&active.id.to_string(), &Uuid::new_v4().to_string(), 1);
+    assert_ne!(other, before);
+    desk.write(game, &other);
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_none() && !save.can_save());
+    desk.page.save_run_settings(&active);
+    assert!(!desk.holds(rule));
+    assert_eq!(desk.text(game), other);
+    assert_eq!(manifest(&desk), before);
+    desk.remove(game);
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_some() && save.can_save());
+    desk.page.save_run_settings(&active);
+    assert!(desk.holds(rule));
+    assert!(desk.page.rule_warnings(&active).is_empty());
     // A value that both sides changed waits for the DM, also when the file’s is not valid.
     for theirs in ["Theirs", "12", "13"] {
         desk.page.set_folder(CombatFolder::Groups, "Mine");
@@ -3588,6 +4067,42 @@ fn settings_are_the_edited_fields_over_the_file() {
         assert_eq!(desk.page.folder(CombatFolder::Groups), Some("Mine"));
         desk.page.discard_folder(CombatFolder::Groups);
     }
+    // The unread list is no evidence that the switch was saved on another machine.
+    desk.page.make_house_rule_note(&active).unwrap();
+    desk.read();
+    let id = desk.page.run_form().unwrap().house_rules[0].0;
+    let saved = manifest(&desk);
+    let row = format!("- id: {id}");
+    let wrong = saved.replacen(&row, "- id: Renown", 1);
+    assert_ne!(wrong, saved);
+    desk.page.set_in_play(id, false);
+    desk.page.set_weigh_for(Some((4, 11)));
+    desk.write("Campaign.md", &wrong);
+    desk.read();
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.page.set_in_play(id, true);
+    desk.page.save_run_settings(&active);
+    assert_eq!(manifest(&desk), wrong);
+    let mut drafts = Drafts::new(Some(active.id));
+    desk.page.recover_settings(&mut drafts);
+    drafts.restart();
+    desk.page = Encounters::default();
+    desk.read();
+    desk.page.recover_settings(&mut drafts);
+    assert!(
+        desk.page
+            .pending_house_rules()
+            .unwrap()
+            .contains("switched off")
+    );
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.write("Campaign.md", &saved);
+    desk.read();
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.save_run_settings(&active);
+    assert!(!desk.page.settings_unsaved());
+    assert!(!manifest(&desk).contains(&row));
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 11)));
 }
 
 #[test]
@@ -3710,6 +4225,45 @@ fn what_belonged_to_a_deleted_encounter_stays_usable_and_never_takes_another() {
 }
 
 #[test]
+fn a_group_search_reads_only_the_requested_places() {
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+
+    let mut desk = Desk::new();
+    let reads = [2_500, 10_000].map(|size| {
+        let groups = (0..size).map(|at| {
+            let name = format!("Night Watch {at}");
+            let mut group = RunGroup::empty(Uuid::new_v4(), format!("{name}.md"), name);
+            if at == 1 {
+                group.encounter = Some(Uuid::new_v4());
+            }
+            Arc::new(group)
+        });
+        let snapshot = desk.page.snapshot.as_mut().unwrap();
+        snapshot.groups = GroupList::new(groups.collect(), &snapshot.catalogue);
+        snapshot.revision = Revised::new(()).revision();
+        assert_eq!(desk.page.find_groups("").len(), size - 1);
+        ["w", "wa", "Watch"].map(|words| {
+            NAMES_TESTED.set(0);
+            POSTINGS_READ.set(0);
+            let found = desk.page.find_groups(words);
+            assert_eq!(found.len(), size - 1);
+            assert_eq!(found.get(1).unwrap().name, "Night Watch 2");
+            let last = found.get(size - 2).unwrap();
+            assert_eq!(last.name, format!("Night Watch {}", size - 1));
+            assert_eq!(found.position(last.id), Some(size - 2));
+            (POSTINGS_READ.get(), NAMES_TESTED.get())
+        })
+    });
+    assert!(
+        reads
+            .iter()
+            .flatten()
+            .all(|&(places, names)| (2..=8).contains(&places) && names == 0),
+        "places and names for two group rows at both sizes: {reads:?}"
+    );
+}
+
+#[test]
 fn the_words_of_a_dm_find_what_the_dm_means() {
     use splat_content_ui::test_support::searches;
     let mut desk = Desk::arena();
@@ -3752,7 +4306,7 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     ] {
         desk.page.search = words.to_owned();
         let found = desk.page.results(Roster::Encounter, &Filter::default());
-        let row = &found.rows[0];
+        let row = &found.rows.get(0).unwrap();
         assert_eq!(
             (row.name.as_str(), found.adds(row)),
             (name, count),
@@ -3802,6 +4356,155 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ["Zorvath Whelp", "Zorvath Shade"]
     );
     assert_eq!(found("zorvath", (Some(20.), Some(20.))), ["Zorvath King"]);
+    desk.page.sort = ResultSort::Recent;
+    let previous = desk.page.results(Roster::Encounter, &Filter::default());
+    desk.page.recent = vec![
+        previous.rows.get(2).unwrap().id,
+        previous.rows.get(0).unwrap().id,
+    ];
+    let names = |desk: &mut Desk| {
+        let found = desk.page.results(Roster::Encounter, &Filter::default());
+        found
+            .rows
+            .iter()
+            .map(|row| row.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&mut desk),
+        ["Zorvath Shade", "Zorvath Whelp", "Zorvath King"]
+    );
+    desk.page.sort = ResultSort::Cr;
+    assert_eq!(names(&mut desk), all);
+    desk.page.sort = ResultSort::Name;
+
+    // The roster asks for repairs with each new index, even when no note has a copy.
+    let ctx = StateContext::new();
+    let repairs = |desk: &mut Desk| {
+        let index = crate::lookup::ContentIndex::load(&[], Some(&desk.active)).unwrap();
+        let copies = index.duplicate_world.len();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(index));
+        desk.page.search = "scout".into();
+        search::REPAIR_VISITS.set(0);
+        let rows = desk.page.duplicate_repairs(&ctx);
+        assert_eq!(
+            search::REPAIR_VISITS.get(),
+            copies,
+            "check only duplicate files"
+        );
+        rows
+    };
+    assert!(repairs(&mut desk).is_empty());
+    desk.write("Twin.md", &desk.text("Scout.md"));
+    let offered = repairs(&mut desk);
+    assert_eq!(offered.len(), 1);
+    let files = offered[0].files.iter().map(|(copy, ..)| copy.path());
+    assert_eq!(
+        files.collect::<BTreeSet<_>>(),
+        ["Scout.md", "Twin.md"].into()
+    );
+}
+
+impl Snapshot {
+    /// Numbered variants keep the range of names and facts in the books.
+    fn more_book_creatures(&mut self, extra: usize) -> usize {
+        let mut creatures = self.creatures.to_vec();
+        let books: Vec<_> = self
+            .creatures
+            .iter()
+            .filter(|c| c.origin == crate::lookup::Origin::Book)
+            .collect();
+        for n in 0..extra {
+            let mut creature = (**books[n % books.len()]).clone();
+            creature.name = format!("{} {}", creature.name, n / books.len() + 1);
+            creature.lower = creature.name.to_lowercase();
+            creature.id = Uuid::from_u128(n as u128 + 1);
+            creatures.push(Arc::new(creature));
+        }
+        creatures.sort_by(|a, b| {
+            a.lower
+                .cmp(&b.lower)
+                .then(a.origin.cmp(&b.origin))
+                .then(a.id.cmp(&b.id))
+        });
+        self.creatures = search::CreatureIndex::new(creatures);
+        self.creatures.len()
+    }
+}
+
+#[test]
+fn the_creature_finder_reads_only_the_rows_on_screen() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::matching::POSTINGS_READ;
+    let costs = [2_500, 20_000].map(|extra| {
+        let mut desk = Desk::new();
+        let page = &mut desk.page;
+        page.new_encounter();
+        let total = page.snapshot.as_mut().unwrap().more_book_creatures(extra);
+        let filter = Filter::default();
+        page.search = "dragon".into();
+        assert!(!page.results(Roster::Encounter, &filter).rows.is_empty());
+        let mut costs = Vec::new();
+        for mode in ["name", "CR", "Recent", "group", "replacement"] {
+            let roster = if mode == "group" {
+                page.new_group();
+                Roster::Group
+            } else {
+                Roster::Encounter
+            };
+            page.sort = match mode {
+                "CR" => ResultSort::Cr,
+                "Recent" => ResultSort::Recent,
+                _ => ResultSort::Name,
+            };
+            for words in ["g", "go", "c", "cr", "type:dragon"] {
+                page.search = words.into();
+                POSTINGS_READ.set(0);
+                let before = entry_work_done();
+                let started = std::time::Instant::now();
+                let count = if mode == "replacement" {
+                    let (rows, start, count) = page.replacement_rows(words, 0, 8);
+                    assert_eq!((start, rows.len()), (0, 8));
+                    let (tail, start, full) = page.replacement_rows(words, count - 8, 8);
+                    assert_eq!((start, tail.len(), full), (count - 8, 8, count));
+                    assert_ne!(rows[0].id, tail[0].id);
+                    count
+                } else {
+                    let found = page.results(roster, &filter);
+                    let count = found.rows.len();
+                    for row in (0..8).chain(count - 8..count) {
+                        let creature = found.rows.get(row).unwrap();
+                        assert!(!creature.name.is_empty());
+                    }
+                    count
+                };
+                assert!(count > 32, "{mode} {words} should give a long list");
+                if words == "cr" {
+                    assert_eq!(count, total);
+                }
+                let elapsed = started.elapsed();
+                let work =
+                    |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+                let cost = (
+                    work(EntryWork::Rank),
+                    work(EntryWork::SearchRow),
+                    POSTINGS_READ.get(),
+                );
+                eprintln!(
+                    "Finder {total} {mode} {words}: {count} matches, {cost:?} in {elapsed:?}"
+                );
+                costs.push(cost);
+            }
+        }
+        costs
+    });
+    assert!(
+        costs
+            .iter()
+            .flatten()
+            .all(|&(ranks, rows, visits)| ranks <= 32 && (1..=32).contains(&rows) && visits <= 64),
+        "creature ranks, rows and visits with 2,500 and 20,000 extra book creatures: {costs:?}"
+    );
 }
 
 /// The first search after a read, an outside edit or a save finds the new words, and only the

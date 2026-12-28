@@ -3,6 +3,7 @@
 mod banner;
 pub(crate) use banner::render as render_banner;
 mod comparison;
+pub(crate) mod fight;
 mod form;
 mod header;
 mod list;
@@ -39,6 +40,7 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 
 #[derive(Default)]
 pub struct State {
+    fight: Option<fight::Pending>,
     pub(crate) planner: planner::State,
     /// The reason the selected note blocked other sessions on the last frame.
     waiting: Option<&'static str>,
@@ -57,7 +59,6 @@ pub struct State {
     /// The list opened from the keyboard: its search takes it, with the open session in view.
     list_opens: bool,
     pub(super) template_keys: crate::gui::kit::KeyList,
-    pub(super) list_index: crate::gui::kit::KeptIndex,
     old_keys: crate::gui::kit::KeyList,
     old_index: crate::gui::kit::KeptIndex,
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
@@ -70,16 +71,33 @@ fn id(words: impl std::fmt::Display) -> gpui::ElementId {
 }
 
 pub(crate) fn poll(root: &mut SplatRoot) {
+    // An unrelated refusal or shortcut may have taken the place of the wait.
+    fn end_wait<W>(acts: &mut Acts<W>, why: &str) {
+        if acts.refusal() == Some(why) {
+            acts.take_refusal();
+        }
+    }
+    if root.app.sessions.used_old_notes().is_some() {
+        let why = crate::timeline::RemovingSessions::WAIT;
+        let app = &mut root.app;
+        end_wait(&mut app.sessions.acts, why);
+        end_wait(&mut app.timeline.acts, why);
+        root.undo
+            .notice
+            .take_if(|words| *words == crate::gui::keys::nothing_recording(why));
+        // A late fight press can report the same wait on the page that sent it.
+        let fight = crate::sessions::page::play::fight_refusal(why);
+        end_wait(&mut app.sessions.acts, &fight);
+        end_wait(&mut app.screen.acts, &fight);
+        end_wait(&mut app.encounters.acts, &fight);
+        if let Some(run) = app.encounters.run_mut() {
+            run.notice.take_if(|words| *words == fight);
+        }
+    }
     planner::follow_play(root);
     let now = locked(root);
     let previous = std::mem::replace(&mut root.pages.sessions.waiting, now);
     if let Some(why) = previous.filter(|_| now.is_none()) {
-        // A different refusal can have taken its place on either page.
-        fn end_wait<W>(acts: &mut Acts<W>, why: &str) {
-            if acts.refusal() == Some(why) {
-                acts.take_refusal();
-            }
-        }
         end_wait(&mut root.app.sessions.acts, why);
         end_wait(&mut root.app.screen.acts, why);
     }
@@ -268,7 +286,7 @@ pub(crate) fn with_plan<R>(
     let sources = app.lookup.index().map(|index| index.loot_sources());
     let plan = Plan {
         party: &party,
-        tables: sources.as_ref().map_or(&[], |sources| &sources.tables),
+        tables: splat_campaign::loot::Tables::of(sources.as_deref()),
         targets: kept.names.clone(),
         fights,
         fight_of_run,
@@ -277,6 +295,7 @@ pub(crate) fn with_plan<R>(
         saved_runs_revision,
         groups,
         group_blocked,
+        initiative_blocked: encounters.initiative_blocked(),
         arrivals_open,
         arrivals_source: encounters.run().map(|run| run.source),
         blocked,
@@ -429,8 +448,7 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     let words = root.app.sessions.folder_fault();
     let words = words.unwrap_or_else(|| NO_FOLDER.to_owned());
     let message = kit::Message::new(kit::Tone::Warning, words).action(edit_folder(cx));
-    let column = kit::v_flex().items_start().max_w(theme::READER_MEASURE);
-    column.child(message).into_any_element()
+    message.into_any_element()
 }
 
 fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {
@@ -446,7 +464,7 @@ fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {
 fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) -> gpui::Div {
     row.w_full()
         .gap(theme::S)
-        .child(number.w(theme::L * 5.).flex_none())
+        .child(number.w(theme::L * 8.).flex_none())
         .child(date.w(theme::L * 5.).flex_none())
         .child(title.flex_1().min_w_0())
         .child(file.flex_1().flex_grow(2.).min_w_0())
@@ -479,8 +497,11 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         let cell = |words: String| kit::text::one_line(theme::Type::Small, c.muted, words);
         let number = match row.number {
             None => cell("World note".to_owned()),
-            Some(n) if row.twice => {
-                let words = format!("{n} · twice");
+            Some(n) if row.uses > 1 => {
+                let words = match row.uses {
+                    2 => format!("{n} · twice"),
+                    count => format!("{n} · {count} files"),
+                };
                 kit::text::one_line(theme::Type::Body, c.result.warning, words)
             }
             Some(n) => kit::text::one_line(theme::Type::Body, c.text, n.to_string()),
@@ -534,20 +555,16 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             OLD_NOTES,
         ),
     };
-    let body = kit::v_flex()
-        .w_full()
+    let detail = crate::Page::Sessions.says(Some(then));
+    let intro = kit::empty_state(icons::SESSIONS, title, detail, None::<gpui::Div>);
+    kit::v_flex()
+        .size_full()
         .gap(theme::XS)
+        .child(intro.pb(theme::S))
         .child(heads)
         .child(list)
-        .child(acts.pt(theme::S).min_h(theme::Density::Read.control()));
-    super::page_empty(
-        crate::Page::Sessions,
-        icons::SESSIONS,
-        title,
-        Some(then),
-        body,
-    )
-    .into_any_element()
+        .child(acts.pt(theme::S).min_h(theme::Density::Read.control()))
+        .into_any_element()
 }
 
 const OLD_NOTES: &str = "Splat adds the number, the date and the title in this list to each note as \
@@ -642,7 +659,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
             templates::create_template(root);
         }
     } else if focused && sessions.gv_form_open() {
-        sessions.gv_form_create(&root.app.timeline);
+        form::submit(root);
     } else if !sessions.gv_form_open() {
         sessions.gv_save_note();
     }

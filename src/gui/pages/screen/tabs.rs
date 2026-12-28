@@ -3,7 +3,7 @@ use super::settings::{self, Field, SettingsKind};
 use super::{acts_on, on_grid, taken, tiles::entries};
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{ENTRY, Grid, Kind, New, Span, Tab, TabKey, Tile, TileKey};
+use crate::screen::{ENTRY, Grid, Kind, New, Selection, Span, Tab, TabKey, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle, Window, div,
     prelude::*, px,
@@ -116,8 +116,16 @@ pub(super) fn put(root: &mut SplatRoot, grid: &str, new: New) -> Result<TileKey,
     if let New::Tab { tab, .. } = &new {
         let tab = tab.id.clone();
         let before = super::current_tab(root, &key).map(|tab| tab.tab);
-        let shows = Some((key.clone(), before));
-        root.app.screen.add(grid, new, shows)?;
+        let title = before.as_ref().and_then(|_| {
+            let grid = root.app.screen.screen().ok()?.grid(grid)?;
+            super::destinations(root, grid).remove(&key.tile)
+        });
+        let shows = Selection {
+            tile: key.clone(),
+            tab: before,
+            title,
+        };
+        root.app.screen.add(grid, new, Some(shows))?;
         super::select_tab(root, &key, Some(tab));
     } else {
         root.app.screen.add(grid, new, None)?;
@@ -160,10 +168,12 @@ pub(super) fn move_items(
 ) -> kit::MenuButton {
     let at = tile.tabs.iter().position(|tab| tab.id == key.tab);
     let ends = [
-        ("Move left", false, at == Some(0)),
-        ("Move right", true, at == tile.tabs.len().checked_sub(1)),
+        ("left", false, at == Some(0)),
+        ("right", true, at == tile.tabs.len().checked_sub(1)),
     ];
-    for (words, later, at_end) in ends {
+    for (side, later, at_end) in ends {
+        let verb = if arranging { "Move tab" } else { "Move" };
+        let words = format!("{verb} {side}");
         let target = key.clone();
         let act = on_grid(cx, &key.tile.grid, arranging, move |root, window, cx| {
             let moved = root.app.screen.move_tab(&target, later);
@@ -217,7 +227,8 @@ pub(super) fn tab_actions(
             .compact()
             .density(Density::Read)
             .name(label)
-            .hint(format!("{hidden} more tabs and tab actions"));
+            .hint(format!("{hidden} more tabs and tab actions"))
+            .hint_above();
         // The widths are rounded: one pixel less, so that the line does not go to and fro.
         let more = button.width(window) - kit::IconButton::SIZE - px(1.);
         root.pages.screen.tile(&key.tile, cx).tabs.more = more.max(px(0.));
@@ -233,7 +244,9 @@ pub(super) fn tab_actions(
         }
         menu
     } else {
-        let button = kit::IconButton::overflow(trigger, label).hint("Tab actions");
+        let button = kit::IconButton::overflow(trigger, label)
+            .hint("Tab actions")
+            .hint_above();
         kit::MenuButton::new(menu_id, button)
     };
     if tile.tabs.len() > 1 {
@@ -272,7 +285,8 @@ pub(super) fn add_menu(
     let menu = if !arranging && tile.tabs.is_empty() {
         kit::MenuButton::link(menu_id, kit::Link::new(add, "Add tab"))
     } else {
-        kit::MenuButton::new(menu_id, kit::IconButton::new(add, icons::ADD, "Add tab"))
+        let button = kit::IconButton::new(add, icons::ADD, "Add tab").hint_above();
+        kit::MenuButton::new(menu_id, button)
     };
     let dest = Destination::Tile(key.clone(), arranging);
     catalog(menu, dest, Some(tile), grid, cx).into_any_element()
@@ -580,7 +594,8 @@ pub(super) fn strip(
             true => ("tabs-right", icons::NEXT, "More tabs after"),
         };
         let handle = handle.clone();
-        kit::IconButton::new(id(key, part), icon, words).on_click(move |_, window, cx| {
+        let button = kit::IconButton::new(id(key, part), icon, words).hint_above();
+        button.on_click(move |_, window, cx| {
             if let Some(at) = cut_tab(&handle, count, after)
                 && let Some(tab) = handle.bounds_for_item(at)
             {

@@ -11,6 +11,14 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
+        let connect = shell.expect_unclipped("id:g-blocked");
+        let why = "Paste your sign-in cookie first.";
+        shell.hint_at(connect.center(), why);
+        shell.capture_layout("gallery-button-hint");
+        let hint = shell.expect_text(why.into());
+        for action in [connect, shell.expect_unclipped("id:g-effect")] {
+            assert!(hint.top() >= action.bottom(), "{hint:?} over {action:?}");
+        }
         shell.expect_contains(
             "Save or discard the open note first. Earlier result (Undo failed) · Removed “Rook”.",
         );
@@ -43,6 +51,12 @@ fn gallery_layouts() {
         shell.press("ctrl-n");
         shell.click("id:g-go-back");
         shell.expect_unclipped("id:g-picker-rematch");
+        shell.type_in("id:g-picker", "Over the ford");
+        shell.settle();
+        shell.expect_words("No existing note matches.");
+        shell.expect_unclipped("Create “Over the ford” · Encounters/Over the ford.md");
+        shell.capture_layout("gallery-picker-file");
+        shell.press("escape escape");
         shell.screen_reader();
         shell.click("Change next fight");
         shell.expect_accessible_focus("Find in Next fight");
@@ -76,10 +90,28 @@ fn gallery_layouts() {
         shell.expect_accessible_focus("Session 2");
         shell.press("end");
         shell.expect_accessible_focus("Session 96");
+        shell.expect_unclipped("id:g-session-95");
         shell.press("home");
         shell.expect_accessible_focus("Session 1");
+        shell.expect_unclipped("id:g-session-0");
+        shell.click("Find a session");
+        let first = "id:g-session-0";
+        let start = shell.expect_bounds(first, "the first session");
+        shell.turn_wheel(start.center(), -6.);
+        let place = shell.expect_bounds(first, "the list moved");
+        assert!(place.top() < start.top());
+        shell.type_in("Find a session", "73");
+        shell.click("Clear search");
+        shell.settle();
+        assert_eq!(shell.bounds(first), Some(place));
         shell.type_in("Find a session", "96");
         shell.expect_accessible_focus("Find a session");
+        shell.press("tab");
+        shell.expect_accessible_focus("Clear search");
+        shell.press("enter");
+        shell.expect_accessible_focus("Find a session");
+        shell.update_and_notify(|root| assert_eq!(samples(root).selected, 0));
+        shell.type_text("96");
         shell.repeat_key("enter");
         shell.expect_words("Session 1");
         shell.press("enter");
@@ -92,7 +124,7 @@ fn gallery_layouts() {
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Cross the ford."));
         // Two copies of a file can have one key. The arrows pass both rows.
-        shell.update_and_notify(|root| samples(root).matches = vec![3, 1, 1, 2]);
+        shell.update_and_notify(|root| samples(root).show(vec![3, 1, 1, 2]));
         shell.click("id:g-session-3");
         shell.press("down down down enter");
         shell.update_and_notify(|root| assert_eq!(samples(root).selected, 2));
@@ -113,6 +145,27 @@ fn gallery_layouts() {
         shell.expect_target("Close find", "the Find field had a composition");
         shell.press("escape");
         shell.expect_no_target("Close find", "the next press closes Find");
+        shell.click("id:g-create-folder");
+        shell.expect_focus(harness::Query::menu("Cancel"));
+        shell.press("escape");
+        shell.expect_focus("id:g-create-folder");
+        shell.capture_layout("gallery-message-choices");
+        let choose = shell.expect_unclipped("id:g-choose-folder");
+        let create = shell.expect_unclipped("id:g-create-folder");
+        assert!(create.top() >= choose.bottom());
+        let message = shell
+            .text_bounds(|s| s == "The campaign folder is missing.")
+            .unwrap();
+        let (_, label) = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(s, at)| s == "Create campaign folder" && create.contains(&at.center()))
+            .expect("the menu trigger");
+        assert_eq!(
+            label.left(),
+            message.left(),
+            "wrapped menu at the text edge"
+        );
         (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);
@@ -122,4 +175,15 @@ fn gallery_layouts() {
     // The picker stops growing at one page of choices.
     assert!(views.minimum.2 <= views.compact.2 && views.compact.2 <= views.desktop.2);
     assert_eq!(views.desktop.2, views.full_4k.2);
+
+    // Return to a whole control even when its edges fall between logical pixels.
+    let mut shell = harness::Shell::new("gallery-controls", Seed::Campaign);
+    shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
+    shell.screen_reader();
+    for scale in [1.25, 1.5] {
+        shell.zoom(scale);
+        shell.click_through(&["List and editor", "Controls"]);
+        shell.expect_unclipped("id:g-primary");
+        shell.expect_accessible_focus("Start fight");
+    }
 }

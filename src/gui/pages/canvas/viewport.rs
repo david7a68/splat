@@ -2050,7 +2050,7 @@ pub(super) fn render(
         .as_ref()
         .and_then(|(drag, to)| Slide::new(root, drag, *to));
     let cards = Rc::new(layout.visible(board, view, front, slide));
-    let lines = arrows::visible(
+    let (lines, revealed) = arrows::visible(
         root,
         &layout,
         view,
@@ -2086,7 +2086,11 @@ pub(super) fn render(
                 .bg(colors().accent.alpha(0.1)),
         )
     });
-    let bar = arrows::bar(root, &lines, &cards, &layout, view, window, cx);
+    let (bar, below) = match arrows::bar(root, &lines, &cards, &layout, view, window, cx) {
+        Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
+        Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
+        None => (None, None),
+    };
     let handles = arrows::handles(
         root,
         &layout,
@@ -2113,7 +2117,7 @@ pub(super) fn render(
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }
-    let mut arrows = Some(arrows::paint(lines.clone(), source.is_some()));
+    let mut arrows = Some(arrows::paint(lines.clone(), revealed, source.is_some()));
     let start = "Type or double-click to add text, or choose Add note.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => Some(state.box_at(start, window.mouse_position())),
@@ -2352,7 +2356,18 @@ pub(super) fn render(
         .children(bar.map(|(bar, _)| bar))
         .children(floating(root, &layout, view, window, cx));
     let area = kit::focus::tab_stop(area, &focus, kit::focus::Ring::Edge, window, cx);
-    kit::target(area, "Canvas area").into_any_element()
+    let area = kit::target(area, "Canvas area");
+    if let Some(bar) = below {
+        kit::v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap(XS)
+            .child(area)
+            .child(kit::h_flex().flex_none().justify_center().child(bar))
+            .into_any_element()
+    } else {
+        area.into_any_element()
+    }
 }
 
 fn floating(
@@ -2376,13 +2391,37 @@ fn floating(
         let done = kit::Button::secondary("canvas-text-done", "Done")
             .density(Density::Read)
             .on_click(kit::clicked(cx, super::cancel));
-        let left = rect.left().min(view.size.width - S - done.width(window));
+        // Keep Done still when a card near the right edge starts or finishes a save.
+        use crate::design::SaveWord;
+        let word = |state: SaveWord| kit::measure::width(window, Type::Small, state.words());
+        let width =
+            kit::status::ICON_WIDTH + XS + word(SaveWord::Edited).max(word(SaveWord::Saved));
+        let left = rect
+            .left()
+            .min(view.size.width - S - done.width(window) - S - width - XS * 2.)
+            .max(S);
+        let status = v.status().map(|word| {
+            let state = kit::status(&kit::Status::of(&word.status()))
+                .id("canvas-text-state")
+                .bg(colors().raised)
+                .rounded(theme::RADIUS_CONTROL)
+                .px(XS)
+                .py(XS);
+            kit::named_target(
+                state,
+                gpui::Role::Status,
+                format!("Text card · {}", word.words()),
+            )
+        });
         let field = kit::placed(kit::menu::raised(), rect)
             .occlude()
             .border(theme::FOCUS_WIDTH)
             .border_color(colors().accent)
             .child(editor);
-        let actions = kit::button::flush_line([done])
+        let actions = kit::h_flex()
+            .gap(S)
+            .child(kit::button::flush_line([done]))
+            .children(status)
             .absolute()
             .occlude()
             .left(left)

@@ -15,6 +15,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 impl Shell {
+    #[track_caller]
+    pub(crate) fn library_text(&mut self, path: &str) -> String {
+        self.settle();
+        let owner = crate::library::OwnerKey::Campaign(self.campaign().id);
+        self.read_app(|app| {
+            let loaded = app.library.loaded.as_ref().unwrap();
+            let at = loaded.file(owner, path).unwrap();
+            loaded.notes[at].text.to_string()
+        })
+    }
+
     pub(crate) fn add_day_to_undo(&mut self) -> String {
         self.update_app(|app| {
             let event = app.timeline.add(crate::timeline::Kind::Day, None);
@@ -88,7 +99,7 @@ impl Shell {
         self.read_app(|app| matches!(app.close_state, CloseState::Prompt(_)))
     }
 
-    fn turn_wheel(&mut self, at: gpui::Point<gpui::Pixels>, y: f32) {
+    pub(super) fn turn_wheel(&mut self, at: gpui::Point<gpui::Pixels>, y: f32) {
         self.scroll(
             at,
             ScrollDelta::Pixels(point(px(0.), px(y))),
@@ -96,6 +107,710 @@ impl Shell {
         );
         self.settle();
     }
+}
+
+/// An outside editor saves one World note while all three catalogue readers are warm.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_outside_body_edit_keeps_the_catalogues() {
+    use crate::content::work::{EntryWork, Reads, entry_work_done, reads_in};
+    use crate::library::{OwnerKey, Scope, Section};
+    use std::fs;
+
+    let measured = [128, 20_000].map(|count| {
+        crate::hermetic::closed::repeatable_uuids(1);
+        let name = format!("outside-body-{count}");
+        let (home, world) = super::harness::open_fixture(&name, Seed::Campaign);
+        let root = home.path().to_owned();
+        let app = world.app();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        let place = |at| campaign.path.join(format!("Notes/Place {at}.md"));
+        for at in 1..count {
+            fs::write(place(at), format!("The ferry stops here at hour {at}.")).unwrap();
+        }
+        let path = "Notes/Greybank Ferry.md";
+        let ferry = campaign.path.join(path);
+        let words = |at| format!("---\ntags: [river]\n---\nThe boat waits at [[Place {at}]].\n");
+        fs::write(&ferry, words(1)).unwrap();
+        let path_of_guide = "Notes/Place 3.md";
+        let guide = place(3);
+        let id = uuid::Uuid::from_u128(0xfee1);
+        let birds = ["kingfisher", "albatross"];
+        let typed = |kind: &str, status: &str, tag: &str, to: usize| {
+            let bird = birds[to - 1];
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Place 3\n\
+                 splat_type: {kind}\nsplat_status: {status}\ntags: [{tag}]\n---\n\n\
+                 # Place 3\n\nThe {bird} waits at [[Place {to}]].\n"
+            )
+        };
+        let first = typed("npc", "alive", "watch", 1);
+        fs::write(&guide, &first).unwrap();
+        let mut shell = Shell::over(app, home, size(px(1200.), px(800.)));
+        let check = |shell: &mut Shell, at| {
+            shell.expect_index();
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                assert_eq!(index.world_pages().len(), count);
+                let note = index.at_path(path).unwrap();
+                assert!(
+                    index.items[note]
+                        .entry
+                        .body
+                        .contains(&format!("Place {at}"))
+                );
+                for target in [1, 2] {
+                    let dest = index.at_path(&format!("Notes/Place {target}.md")).unwrap();
+                    let pages = index.mentions_of(index.items[dest].entry.id);
+                    assert_eq!(pages.contains(&note), at == target);
+                }
+                assert!(app.encounters.searchable_creature("Cinder Wolf"));
+                let library = app.library.loaded.as_ref().unwrap();
+                let owner = OwnerKey::Campaign(campaign.id);
+                assert!(library.file(owner, "Notes/Captain Varra.md").is_some());
+                assert!(library.file(owner, path).is_none());
+                let rows = app.campaign_content.package_rows();
+                let package = rows
+                    .iter()
+                    .find(|row| row.name == crate::fixtures::MODULE)
+                    .unwrap();
+                assert!(package.chosen && package.ticked >= 4);
+                (package.total, package.ticked, package.required)
+            })
+        };
+        shell.show_page(Page::Library);
+        shell.update_app(|app| {
+            app.library.choose_scope(Scope::All);
+            app.library.choose_section(Section::All);
+        });
+        let entries = shell.read_app(|app| app.library.found().unwrap().entries());
+        assert!(entries > 128);
+        let visit = |shell: &mut Shell, guide: Option<(&str, bool)>| {
+            let activation = reads_in(&root, || shell.focus_window_again());
+            let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+            let start = rows();
+            let library = reads_in(&root, || shell.show_page(Page::Library));
+            let made = rows() - start;
+            if let Some((text, fights)) = guide {
+                shell.read_app(|app| {
+                    assert_eq!(app.encounters.searchable_creature("Place 3"), fights);
+                    let library = &app.library;
+                    let loaded = library.loaded.as_ref().unwrap();
+                    let at = loaded
+                        .file(OwnerKey::Campaign(campaign.id), path_of_guide)
+                        .unwrap();
+                    assert_eq!(loaded.notes[at].text.as_str(), text);
+                    assert_eq!(library.found().unwrap().entries(), entries);
+                    for query in birds {
+                        let found = loaded.index().find(
+                            (Scope::All, Section::All),
+                            query,
+                            &Default::default(),
+                        );
+                        assert_eq!(found.row_of(at).is_some(), text.contains(query), "{query}");
+                    }
+                });
+            }
+            let campaign = reads_in(&root, || shell.show_page(Page::Campaign));
+            shell.show_page(Page::Sessions);
+            ([activation, library, campaign], made)
+        };
+        let read = |shell: &mut Shell| visit(shell, None).0;
+        visit(&mut shell, Some((&first, false)));
+        let choices = check(&mut shell, 1);
+        let control = read(&mut shell);
+        assert_eq!(
+            control,
+            [Reads::default(); 3],
+            "the unchanged readers stay warm"
+        );
+        let old = shell.index_generation().unwrap();
+        let staged = campaign.path.join("Notes/sync.tmp");
+        fs::write(&staged, words(2)).unwrap();
+        fs::rename(&staged, &ferry).unwrap();
+        let body = read(&mut shell);
+        assert_ne!(shell.index_generation(), Some(old));
+        assert_eq!(choices, check(&mut shell, 2));
+        let updates = [
+            ("npc", "alive", "watch"),
+            ("npc", "missing", "lost"),
+            ("lore", "missing", "lost"),
+        ]
+        .map(|(kind, status, tag)| {
+            let next = typed(kind, status, tag, 2);
+            fs::write(&staged, &next).unwrap();
+            fs::rename(&staged, &guide).unwrap();
+            let work = visit(&mut shell, Some((&next, false)));
+            assert_eq!(choices, check(&mut shell, 2));
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                let at = index.position(id).unwrap();
+                let note = &index.items[at].entry;
+                assert_eq!(crate::world::world_type(note).as_str(), kind);
+                assert_eq!(crate::world::status(note), status);
+                assert_eq!(crate::world::properties::tags(&note.fields), [tag]);
+                for to in [1, 2] {
+                    let target = index.at_path(&format!("Notes/Place {to}.md")).unwrap();
+                    let pages = index.mentions_of(index.items[target].entry.id);
+                    assert_eq!(pages.contains(&at), to == 2);
+                }
+            });
+            work
+        });
+        fs::write(&ferry, words(2).replace("river", "crossing")).unwrap();
+        let tags = read(&mut shell);
+        assert_eq!(choices, check(&mut shell, 2));
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let note = &index.items[index.at_path(path).unwrap()].entry;
+            assert_eq!(crate::world::properties::tags(&note.fields), ["crossing"]);
+        });
+        // Verify the counter on a change the catalogue readers do need.
+        if count == 128 {
+            fs::write(&ferry, words(2).replace("tags:", "aliases: [Jetty]\ntags:")).unwrap();
+            let [encounters, library, campaign] = read(&mut shell);
+            assert!(encounters.catalogues > 0 && encounters.notes >= count);
+            assert!(library.notes >= count && campaign.notes >= count);
+            let required = crate::fixtures::module_entry_id("ash_wraith");
+            let linked = first.replace(
+                "tags:",
+                &format!(
+                    "splat_stat_block: '[[Cinder Wolf]]'\nsplat_requires: [{required}]\ntags:"
+                ),
+            );
+            fs::write(&guide, &linked).unwrap();
+            visit(&mut shell, Some((&linked, true)));
+            let (total, ticked, needed) = choices;
+            assert_eq!(check(&mut shell, 2), (total, ticked + 1, needed + 1));
+            fs::write(&guide, &first).unwrap();
+            visit(&mut shell, Some((&first, false)));
+            assert_eq!(check(&mut shell, 2), choices);
+        }
+        (control, body, updates, tags)
+    });
+    let [(small, edited_small, ..), (large, edited_large, ..)] = measured;
+    assert_eq!(
+        [edited_small, edited_large],
+        [small, large],
+        "extra reads after changing one World note among 128 and 20,000"
+    );
+    let reads = measured.map(|(_, _, updates, tags)| (updates.map(|(reads, _)| reads), tags));
+    let rows = measured.map(|(_, _, updates, _)| updates.map(|(_, rows)| rows));
+    eprintln!(
+        "First Library All visits after the body, status and tags, and type changed {rows:?}"
+    );
+    assert_eq!(
+        reads,
+        [([[Reads::default(); 3]; 3], [Reads::default(); 3]); 2],
+        "extra reads after typed body, status and tags, type, and plain tags"
+    );
+    assert!(
+        rows.into_iter().flatten().all(|made| made < 128),
+        "first Library All visits {rows:?}"
+    );
+}
+
+/// A link creates a plain note while the catalogue readers are warm.
+#[test]
+fn creating_a_plain_link_keeps_the_catalogues() {
+    use crate::content::work::{EntryWork, Reads, entry_work_done, reads_in};
+    use crate::gui::kit::key_list::take_visits;
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let measured = [128, 20_000].map(|count| {
+        crate::hermetic::closed::repeatable_uuids(1);
+        let name = format!("plain-link-{count}");
+        let (home, world) = super::harness::open_fixture(&name, Seed::Campaign);
+        let root = home.path().to_owned();
+        let app = world.app();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        for at in 1..count {
+            let path = campaign.path.join(format!("Notes/Place {at}.md"));
+            fs::write(path, format!("The ferry stops here at hour {at}.")).unwrap();
+        }
+        let source = "Lore/Journey.md";
+        let host = Shell::write_world_entry(&campaign.path, source, "lore", "");
+        let mut shell = Shell::over(app, home, size(px(1200.), px(800.)));
+        let open = |shell: &mut Shell| {
+            shell.show_page(Page::Library);
+            shell.show_page(Page::Campaign);
+            shell.show_page(Page::World);
+            shell.update_app(|app| app.world_page.press_note(host));
+            shell.expect_index();
+        };
+        open(&mut shell);
+        assert_eq!(reads_in(&root, || open(&mut shell)), Reads::default());
+        let path = "Notes/Oren Vale.md";
+        let warning = |shell: &mut Shell, name: &str| {
+            shell.update_app(|app| {
+                let page = &mut app.encounters;
+                page.new_creature();
+                page.creature_mut().unwrap().fields.name = name.into();
+                let warning = page.creature_name_warning();
+                page.creature_mut().unwrap().fields.name.clear();
+                page.close_creature();
+                warning
+            })
+        };
+        let target = "Oren Vale";
+        assert_eq!(warning(&mut shell, target), None);
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(target);
+        shell.press(&"shift-left ".repeat(target.chars().count()));
+        shell.press("ctrl-k");
+        shell.expect_unclipped("Find a note");
+        let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+        take_visits();
+        let before = rows();
+        let start = std::time::Instant::now();
+        let create = reads_in(&root, || shell.press("enter"));
+        shell.settle();
+        let elapsed = start.elapsed();
+        let enter = (rows() - before, take_visits());
+        let before = rows();
+        let drawn = shell.drawn_words();
+        let redraw = (rows() - before, take_visits());
+        assert!(campaign.path.join(path).is_file());
+        shell.expect_index();
+        let id = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert_eq!(index.world_pages().len(), count + 1);
+            index.items[index.at_path(path).unwrap()].entry.id
+        });
+        assert_eq!(shell.selected_world_note(), Some(host));
+        let row = shell.expect_unclipped(&format!("id:world-note-{}", id.as_u128() as u64));
+        assert!(
+            drawn
+                .iter()
+                .any(|(words, bounds)| words == target && row.contains(&bounds.center())),
+            "the new name is on its own row in Places"
+        );
+        if count == 20_000 {
+            shell.capture("world-link__added__1200x800");
+        }
+        for name in [target, "Notes/Oren Vale"] {
+            assert!(
+                warning(&mut shell, name)
+                    .unwrap()
+                    .contains("which one to open")
+            );
+        }
+        assert_eq!(warning(&mut shell, "Low Tide"), None);
+        take_visits();
+        let before = rows();
+        let save = reads_in(&root, || {
+            shell.press("ctrl-s");
+            shell.click("Search the world");
+        });
+        shell.settle();
+        let saved = (rows() - before, take_visits());
+        eprintln!(
+            "Places at {count}, Enter {elapsed:?}: {enter:?}, next frame {redraw:?}, save {saved:?}"
+        );
+        assert!(
+            fs::read_to_string(campaign.path.join(source))
+                .unwrap()
+                .contains("[[Oren Vale]]")
+        );
+        let library = reads_in(&root, || shell.show_page(Page::Library));
+        let campaign_read = reads_in(&root, || shell.show_page(Page::Campaign));
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert!(
+                index
+                    .mentions_of(id)
+                    .contains(&index.position(host).unwrap())
+            );
+            assert!(app.encounters.searchable_creature("Cinder Wolf"));
+            let library = app.library.loaded.as_ref().unwrap();
+            let owner = OwnerKey::Campaign(campaign.id);
+            let at = library.file(owner, source).unwrap();
+            assert!(
+                library.notes[at].text.contains("[[Oren Vale]]"),
+                "the Library shows the saved host"
+            );
+            assert!(library.file(owner, path).is_none());
+            let rows = app.campaign_content.package_rows();
+            let package = rows
+                .iter()
+                .find(|row| row.name == crate::fixtures::MODULE)
+                .unwrap();
+            assert!(package.chosen && package.ticked >= 4);
+        });
+        if count == 128 {
+            // A second notification before or after creation still reaches all readers.
+            for (name, first) in [("Low Tide", true), ("High Tide", false)] {
+                let changed = fs::read_to_string(campaign.path.join(source)).unwrap() + name;
+                fs::write(campaign.path.join(source), &changed).unwrap();
+                let made =
+                    crate::world::create_made(&campaign, name, &crate::world::WorldType::NONE, "")
+                        .unwrap();
+                shell.update(|root, _, _| {
+                    let other = || crate::lookup::Changed::note(campaign.id, source);
+                    if first {
+                        root.app.lookup.files_written(other());
+                    }
+                    super::links::note_created(root, campaign.id, Ok(made)).unwrap();
+                    if !first {
+                        root.app.lookup.files_written(other());
+                    }
+                });
+                shell.expect_index();
+                shell.show_page(Page::Library);
+                shell.read_app(|app| {
+                    let index = app.lookup.index().unwrap();
+                    assert!(
+                        index.items[index.position(host).unwrap()]
+                            .entry
+                            .body
+                            .contains(name)
+                    );
+                    let loaded = app.library.loaded.as_ref().unwrap();
+                    let at = loaded
+                        .file(OwnerKey::Campaign(campaign.id), source)
+                        .unwrap();
+                    assert_eq!(loaded.notes[at].text.as_str(), changed);
+                });
+                assert!(warning(&mut shell, name).is_some());
+            }
+        }
+        (
+            [create, save, library, campaign_read],
+            [enter, redraw, saved],
+        )
+    });
+    let work = measured.map(|(_, work)| work);
+    let measured = measured.map(|(reads, _)| reads);
+    assert_eq!(
+        measured,
+        [[Reads::default(); 4]; 2],
+        "extra reads after creating a plain note in 128 and 20,000 World notes"
+    );
+    assert!(
+        work.iter()
+            .flatten()
+            .all(|&(rows, visits)| rows <= 128 && (1..=1024).contains(&visits))
+            && work.iter().all(|sample| sample[1].0 == 0),
+        "row selections and list visits for Enter, first redraw and save at 128 and 20,000 notes: {work:?}"
+    );
+}
+
+/// The World reader and Library keep the same words for one typed campaign note.
+#[test]
+fn a_saved_world_text_reaches_its_library_row() {
+    use crate::content::work::{Reads, reads_in};
+    use std::fs;
+
+    let mut shell = Shell::new("world-text-to-library", Seed::Campaign);
+    let campaign = shell.campaign();
+    let source = "Lore/Journey.md";
+    let host = shell.world_entry(source, "lore", "");
+    let guide = "NPCs/Odo.md";
+    let id = shell.flat_note(guide, "splat_type: npc\nsplat_status: alive", "Waits.\n");
+    let file = campaign.path.join(source);
+    let original = fs::read_to_string(&file).unwrap();
+    shell.reload_index(Some(host));
+    shell.show_page(Page::Library);
+    let read = |shell: &mut Shell| shell.library_text(source);
+    assert_eq!(read(&mut shell), original);
+    let root = shell.home().to_path_buf();
+    let guide_file = campaign.path.join(guide);
+    let before = fs::read_to_string(&guide_file).unwrap();
+    assert_eq!(shell.library_text(guide), before);
+    let reads = reads_in(&root, || {
+        shell.show_page(Page::World);
+        shell.update_app(|app| app.world_page.press_note(id));
+        shell.choose_menu("Change Status", "Dead");
+        let change = fs::read_to_string(&guide_file).unwrap();
+        assert!(change.contains("splat_status: dead"));
+        shell.expect_index();
+        let status = shell.library_text(guide);
+        shell.click("Undo change to Status");
+        assert_eq!(fs::read_to_string(&guide_file).unwrap(), before);
+        assert_eq!(shell.library_text(guide), before);
+        shell.press("ctrl-shift-z");
+        assert_eq!(fs::read_to_string(&guide_file).unwrap(), change);
+        let redone = shell.library_text(guide);
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(" At the crossing.");
+        shell.press("ctrl-s");
+        shell.click("Search the world");
+        shell.show_page(Page::Library);
+        let saved = fs::read_to_string(&guide_file).unwrap();
+        assert!(saved.contains("At the crossing.") && saved.contains("splat_status: dead"));
+        assert_eq!(shell.library_text(guide), saved);
+        assert_eq!(read(&mut shell), original);
+        assert_eq!(
+            status, change,
+            "Library missed the status before a text edit"
+        );
+        assert_eq!(redone, change, "Library missed the redone status");
+    });
+    assert_eq!(
+        reads,
+        Reads::default(),
+        "Library reread after status and text"
+    );
+    // The body editor reports a save when it loses focus. A sync can
+    // change the campaign after the write and before this notification.
+    shell.show_page(Page::World);
+    shell.update_app(|app| app.world_page.press_note(host));
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.insert_text("Cross at dawn.");
+    shell.press("ctrl-s");
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("Cross at dawn."));
+    assert_eq!(read(&mut shell), original);
+    let game = file.with_file_name("Campaign.md");
+    let marker = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&game, marker).unwrap();
+    fs::write(&file, format!("{saved}\nOther campaign.\n")).unwrap();
+    shell.click("Search the world");
+    assert_eq!(
+        read(&mut shell),
+        original,
+        "a delayed save took another campaign’s words"
+    );
+    shell.show_page(Page::Library);
+    shell.read_app(|app| {
+        let loaded = app.library.loaded.as_ref().unwrap();
+        let owner = crate::library::OwnerKey::Campaign(campaign.id);
+        assert!(
+            loaded.file(owner, source).is_none(),
+            "the next load leaves the other campaign out"
+        );
+    });
+    fs::remove_file(game).unwrap();
+    fs::write(&file, &saved).unwrap();
+    shell.focus_window_again();
+    shell.reload_index(Some(host));
+    assert_eq!(read(&mut shell), saved);
+
+    let mut stale = Vec::new();
+    for (state, words) in [
+        ("closed", "The ferryman is late."),
+        ("open", " One boat remains."),
+        ("draft", " The tide turns."),
+    ] {
+        if state == "open" {
+            shell.update_app(|app| app.library.edit_copy(host, Some(campaign.id)));
+        }
+        let draft = (state == "draft").then(|| read(&mut shell) + "\nMy crossing.");
+        if let Some(text) = &draft {
+            shell.update_app(|app| app.library.edit_draft(text));
+        }
+        shell.read_app(|app| {
+            assert_eq!(app.library.open_id() == Some(host), state != "closed");
+            assert_eq!(app.library.dirty(), draft.is_some());
+        });
+        shell.show_page(Page::World);
+        shell.update_app(|app| app.world_page.press_note(host));
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(words);
+        shell.press("ctrl-s");
+        shell.click("Search the world");
+        let saved = fs::read_to_string(&file).unwrap();
+        assert!(saved.contains(words));
+        shell.expect_index();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert!(
+                index.items[index.position(host).unwrap()]
+                    .entry
+                    .body
+                    .contains(words)
+            );
+        });
+        shell.show_page(Page::Library);
+        let current = if let Some(draft) = draft {
+            shell.read_app(|app| {
+                assert_eq!(app.library.draft_text(), draft);
+                let disk = app.library.disk.as_ref().and_then(|change| change.text());
+                disk.is_some_and(|text| **text == saved)
+            })
+        } else {
+            read(&mut shell) == saved
+                && (state == "closed"
+                    || shell.read_app(|app| {
+                        app.library.open_id() == Some(host) && app.library.draft_text() == saved
+                    }))
+        };
+        if !current {
+            stale.push(state);
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "Library missed the saved World text when {stale:?}"
+    );
+    let draft = shell.read_app(|app| app.library.draft_text().to_owned());
+    let later = fs::read_to_string(&file).unwrap() + "\nAnother boat arrives.\n";
+    shell.synced_change_of(source, later.as_bytes(), |root| {
+        let index = root.app.lookup.index().unwrap();
+        index.items[index.position(host).unwrap()]
+            .entry
+            .body
+            .contains("Another boat arrives")
+    });
+    shell.read_app(|app| {
+        assert_eq!(app.library.draft_text(), draft);
+        assert_eq!(
+            app.library.disk.as_ref().unwrap().text().unwrap().as_ref(),
+            later
+        );
+    });
+    assert_eq!(fs::read_to_string(file).unwrap(), later);
+}
+
+/// A sync adds a session and updates an existing rule while the Library is open.
+#[test]
+fn a_session_scan_keeps_the_library_current() {
+    use crate::content::work::{Reads, reads_in};
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let mut shell = Shell::new("outside-session-rule", Seed::World);
+    let campaign = shell.campaign();
+    shell.show_page(Page::Campaign);
+    shell.show_page(Page::Library);
+    let path = "Notes/Emberfall Rumours.md";
+    let file = campaign.path.join(path);
+    let saved = fs::read_to_string(&file).unwrap();
+    let words = "A ship sails south.";
+    let read = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let entry = &index.items[index.at_path(path).unwrap()].entry;
+            let library = app.library.loaded.as_ref().unwrap();
+            let at = library.file(OwnerKey::Campaign(campaign.id), path).unwrap();
+            (
+                entry.body.contains(words),
+                library.notes[at].text.contains(words),
+            )
+        })
+    };
+    assert_eq!(read(&mut shell), (false, false));
+    fs::write(file, format!("{saved}\n{words}\n")).unwrap();
+    let folder = crate::sessions::folder(&campaign).unwrap();
+    let id = uuid::Uuid::from_u128(0x5e55_0001);
+    let session = format!(
+        "---\nsession_id: {id}\nsession_number: 1\nsession_title: Harbour\nsession_date: 2026-01-01\n---\n\nNotes.\n"
+    );
+    splat_campaign::file_batch::outside::create(folder.join("Harbour.md"), session).unwrap();
+    shell.advance_clock(std::time::Duration::from_secs(6));
+    shell.settle();
+    let after_scan = read(&mut shell);
+    let control = reads_in(&campaign.path, || shell.focus_window_again());
+    assert_eq!(control, Reads::default(), "the unchanged activation");
+    let after_focus = read(&mut shell);
+    fs::write(campaign.path.join("Setting.md"), "A frozen sea.").unwrap();
+    shell.focus_window_again();
+    let after_note = read(&mut shell);
+    assert_eq!(
+        [after_scan, after_focus, after_note],
+        [(true, true); 3],
+        "Lookup and the Library after the Session scan, focus and another outside edit"
+    );
+
+    // A new plain template changes a preview without replacing the catalogue.
+    shell.show_page(Page::Campaign);
+    shell.show_page(Page::Library);
+    let before = shell.index_generation().unwrap();
+    let template = folder.join("Templates/NPC.md");
+    splat_campaign::file_batch::outside::create(template, "## Rumour\n").unwrap();
+    let preview = reads_in(&campaign.path, || {
+        shell.advance_clock(std::time::Duration::from_secs(6));
+        shell.settle();
+        shell.show_page(Page::Campaign);
+    });
+    assert_ne!(shell.index_generation(), Some(before));
+    assert_eq!(preview, Reads::default(), "the template preview");
+}
+
+/// A different scan can update Lookup's stamps before the drafts see an outside edit.
+#[test]
+fn an_outside_body_edit_still_checks_the_open_and_parked_drafts() {
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let mut shell = Shell::new("outside-body-drafts", Seed::World);
+    let campaign = shell.campaign();
+    shell.show_page(Page::Encounters);
+    super::pages::encounters::tests::open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("Encounter name", "My encounter");
+    shell.click("Back to encounters");
+    shell.show_page(Page::Library);
+    let path = "Notes/Emberfall Rumours.md";
+    let file = campaign.path.join(path);
+    let saved = fs::read_to_string(&file).unwrap();
+    let draft = format!("{saved}\nMy rumour.\n");
+    shell.update_app(|app| {
+        let page = &mut app.library;
+        let owner = OwnerKey::Campaign(campaign.id);
+        let at = page.loaded.as_ref().unwrap().file(owner, path).unwrap();
+        page.edit(at);
+        page.edit_draft(&draft);
+    });
+    let encounter = campaign.path.join("Encounters/Shrine of Cinders.md");
+    let changed = fs::read_to_string(&encounter).unwrap() + "\nAnother enemy.\n";
+    let other = saved + "\nAnother rumour.\n";
+    fs::write(&encounter, &changed).unwrap();
+    fs::write(&file, &other).unwrap();
+    // A named change updates Lookup in place. A full read also informs
+    // the other readers as soon as it accepts a new catalogue.
+    let before = shell.index_generation().unwrap();
+    shell.update_app(|app| {
+        let mut changed = crate::lookup::Changed::note(campaign.id, path);
+        changed.add(crate::lookup::Changed::note(
+            campaign.id,
+            "Encounters/Shrine of Cinders.md",
+        ));
+        app.lookup.files_written(changed);
+    });
+    shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        assert!(index.changed_since(before).is_some());
+        assert!(
+            index.items[index.at_path(path).unwrap()]
+                .entry
+                .body
+                .contains("Another rumour")
+        );
+    });
+    let checked = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            assert_eq!(app.library.draft_text(), draft);
+            let disk = app.library.disk.as_ref().and_then(|change| change.text());
+            let mut editors = app.encounters.editors();
+            let parked = editors
+                .find(|open| open.title().is_some_and(|(_, name)| name == "My encounter"))
+                .unwrap();
+            (disk.map(|text| text.to_string()), parked.not_saved())
+        })
+    };
+    assert_eq!(checked(&mut shell), (None, false));
+    // The only path the new check finds is a healthy plain World note.
+    shell.synced_change_of("Setting.md", b"# Setting\nFlying boats.\n", |root| {
+        let index = root.app.lookup.index().unwrap();
+        index.items[index.at_path("Setting.md").unwrap()]
+            .entry
+            .body
+            .contains("Flying boats")
+    });
+    assert_eq!(checked(&mut shell), (Some(other.clone()), true));
+    assert_eq!(fs::read_to_string(&file).unwrap(), other);
+    assert_eq!(fs::read_to_string(encounter).unwrap(), changed);
+    // A full load can be the first to see still newer words during this comparison.
+    let latest = format!("{other}The scout returns.\n");
+    fs::write(&file, &latest).unwrap();
+    shell.reload_index(None);
+    assert_eq!(checked(&mut shell), (Some(latest.clone()), true));
+    assert_eq!(fs::read_to_string(file).unwrap(), latest);
 }
 
 /// The second press of a double click acts only on the control that took the first press.
@@ -949,6 +1664,7 @@ fn a_side_panel_moves_no_list() {
         filter.toggle(facet, value);
         filter
     };
+    let cut = std::cell::RefCell::new(Vec::new());
     let rows = super::harness::layouts("gpui-list", Seed::Campaign, |shell| {
         let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
         for name in ["Aldith", "Borin", "Corvane"] {
@@ -967,6 +1683,16 @@ fn a_side_panel_moves_no_list() {
             assert!(shell.lookup_open());
             let beside = first(shell, id);
             shell.capture_layout(&format!("gpui-list-{slug}-beside"));
+            let notice = match state {
+                "World search" => Some("Not in results"),
+                "Library close names" => Some("Close matches only."),
+                _ => None,
+            };
+            if let Some(words) = notice
+                && !shell.drawn_words().iter().any(|(line, _)| line == words)
+            {
+                cut.borrow_mut().push((shell.size(), words));
+            }
             shell.press("escape");
             assert!(!shell.lookup_open());
             let after = first(shell, id);
@@ -1054,6 +1780,7 @@ fn a_side_panel_moves_no_list() {
         shell.whole_rows("library-row-")
     });
     assert!(rows.narrow > rows.minimum && rows.tall > rows.desktop);
+    assert_eq!(cut.into_inner(), [], "the notice fits beside Lookup");
 }
 
 /// One line, at one place and of one height, on each page and beside a side panel.
@@ -1894,6 +2621,11 @@ fn the_kit_parts_work() {
     shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
     shell.screen_reader();
     shell.capture("gpui-kit__01-gallery__1200x800");
+    let roll = shell.accessible("Button", "Wolf · Roll 1d20 + 3: Stealth.");
+    assert_eq!(
+        roll["description"],
+        "Right-click or press Shift+F10 for advantage or disadvantage."
+    );
     // A blocked button takes the keyboard, says why, and never acts.
     let reason = "Paste your sign-in cookie first.";
     shell.click("id:g-key");
@@ -2010,6 +2742,7 @@ fn the_kit_parts_work() {
     shell.expect_primary("Save and close");
     shell.press("enter");
     assert!(!open(&mut shell));
+    shell.expect_focus("Open dialog");
     shell.click("Open dialog");
     let focused = |shell: &mut Shell| shell.read_window(gpui::Window::focused).unwrap();
     let start = focused(&mut shell);
@@ -2080,7 +2813,8 @@ fn the_picker_works(shell: &mut Shell) {
     shell.press("escape escape");
     shell.expect_no_target(search, "Escape clears the search, then closes the picker");
     shell.type_in("id:g-picker", "zzz");
-    assert!(shell.shows_text("No choices match. Try fewer words."));
+    shell.expect_words("No existing note matches.");
+    assert!(!shell.shows_text("No choices match. Try fewer words."));
     shell.press("enter");
     assert_eq!(picked(shell), Some(Pick::Create("zzz".to_owned())));
     shell.click("id:g-picker");
@@ -2088,6 +2822,10 @@ fn the_picker_works(shell: &mut Shell) {
     assert_eq!(picked(shell), Some(Pick::Clear));
     // The removal of a value is the last row, in view under the list that scrolls.
     shell.click("Change next fight");
+    shell.insert_text("zzz");
+    shell.expect_words("No choices match. Try fewer words.");
+    assert!(!shell.shows_text("No existing note matches."));
+    shell.press("escape");
     let list = shell.expect_bounds("Next fight choices", "the list");
     let removal = shell.expect_unclipped("Clear value");
     assert!(removal.top() >= list.bottom() && removal.left() >= list.left());
@@ -2747,7 +3485,10 @@ fn a_list_keeps_its_place_after_a_visit() {
         let index = root.app.lookup.index().expect("the index").clone();
         let groups = root.app.world_page.groups(&index);
         let rows = groups.values().next().expect("a note");
-        let row = root.app.world_page.list_row(&index, rows[0].0);
+        let row = root
+            .app
+            .world_page
+            .list_row(&index, rows.get(0).expect("the first note").0);
         format!("{} · {}", row.name, row.detail)
     });
     for (page, row) in [("Session", &session), ("World", &world)] {

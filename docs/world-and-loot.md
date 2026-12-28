@@ -239,7 +239,16 @@ Change or remove the link on the City Watch page. For a new guild, choose
 and select an NPC. Splat adds the guild to that person’s **Member of** list.
 You can undo the change from the guild. For a relationship with your own words,
 select **Add field** → **Relationship…**, type `Mentor of` and choose Mara.
-You can follow the link from either page.
+You can follow the link from either page. A status like **Missing** follows
+the name. If the list says **No existing note matches**, you can create
+a note from the link field. Check the folder and file name in the list
+before you press Enter.
+
+When you leave a thread unfinished, the drafts menu names the note and
+the session. If two sessions have the same number and title, check the
+folder and file name after the title. Choose the draft to continue it.
+If a different session is in play, you can copy the words or discard the
+draft. Play the session that owns the thread to edit it.
 
 New notes use the headings above unless you supply a template. A template or
 plain note keeps any status and dates you set. Giving an existing note a type
@@ -304,8 +313,9 @@ order wins. Missing or invalid tables fall back to the built-in lists.
 
 A table rolls in World and Lookup when its first column holds a die's ranges
 (`1-2`, `3`, `4-6`) that cover every result, or when its header names the dice
-(`d6`). Loot, journeys and the NPC generator need the table's key: select
-**Add to roll tables** under the table, and Splat writes a roll marker above
+(`d6`). A first column headed **Level** rolls only with a marker.
+Loot, journeys and the NPC generator need the table’s key. Select
+**Add to roll tables** under a rollable table, and Splat writes a roll marker above
 it. You can also write the marker yourself. Use numbers or ranges in the first
 column and cover every result the dice can roll.
 

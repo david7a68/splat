@@ -148,6 +148,11 @@ impl<T> Step<T> {
         self.move_at(ResultOrder::issue());
     }
 
+    fn try_again(&mut self) {
+        self.refused = None;
+        self.state = State::Again(ResultOrder::issue());
+    }
+
     fn move_at(&mut self, when: ResultOrder) {
         self.refused = None;
         self.state = if self.applied() {
@@ -597,8 +602,29 @@ impl<W: ?Sized> Acts<W> {
     /// The owner can do an Undo now that it refused before. Ctrl+Z takes it first.
     pub fn try_again(&mut self, id: ResultOrder) {
         if let Some(act) = self.here.iter_mut().find(|act| act.id == id) {
-            act.refused = None;
-            act.state = State::Again(ResultOrder::issue());
+            act.try_again();
+        }
+    }
+
+    /// One change can resolve several Undo refusals. Check the affected reasons in order so
+    /// the keys take the newest step first. Keep the reason if the step must still wait.
+    pub fn recheck_refusals<'a>(
+        &mut self,
+        reasons: &[&str],
+        check: impl Fn(&str) -> Option<&'a str>,
+    ) {
+        for act in &mut self.here {
+            if !act.applied() || act.waiting.is_some() {
+                continue;
+            }
+            let Some(old) = act.refused.as_deref().filter(|why| reasons.contains(why)) else {
+                continue;
+            };
+            match check(&act.object) {
+                None => act.try_again(),
+                Some(now) if now != old => act.refused = Some(now.to_owned()),
+                Some(_) => {}
+            }
         }
     }
 
@@ -636,9 +662,23 @@ impl<W: ?Sized> Acts<W> {
             .filter(|a| a.applied() && a.waiting.is_none() && (a.refused.is_some() || !a.replaced))
     }
 
+    /// Refresh the live parts of a result without reopening it or changing an Undo refusal.
+    pub fn current_mut(&mut self) -> impl Iterator<Item = &mut Act<W>> {
+        self.here.iter_mut().filter(|act| {
+            act.applied() && act.stands() && act.refused.is_none() && act.waiting.is_none()
+        })
+    }
+
     /// False after an Undo of this act, until Redo. None when the history no longer has it.
     pub fn applied(&self, id: ResultOrder) -> Option<bool> {
         self.here.iter().find(|a| a.id == id).map(Step::applied)
+    }
+
+    /// A dismissed or replaced result can still be the latest change to an object.
+    pub fn changed_since(&self, object: &str, id: ResultOrder) -> bool {
+        self.here
+            .iter()
+            .any(|act| act.id > id && act.object == object && act.applied())
     }
 
     /// A draft step already changed the words. Keep its named result in step without

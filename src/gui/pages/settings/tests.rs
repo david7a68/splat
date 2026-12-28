@@ -826,6 +826,59 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
 }
+
+fn expect_settings_controls_clear(shell: &mut Shell) {
+    shell.settle();
+    let result = shell.expect_unclipped("Window results");
+    for button in [
+        "id:settings-keys",
+        "id:settings-report-problem",
+        "id:settings-report-problem-copy",
+        "id:settings-reload",
+        "Less motion",
+    ] {
+        let control = shell.expect_unclipped(button);
+        assert!(
+            !result.intersects(&control),
+            "the rename result {result:?} covers {button} at {control:?}"
+        );
+    }
+}
+
+#[test]
+fn campaign_rename_result_layout() {
+    let sizes = crate::gui::harness::layout(
+        "settings-campaign-rename",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Settings");
+            let more = format!("id:campaign-more-{}", shell.campaign().id);
+            shell.choose_menu(&more, "Rename…");
+            shell.type_text("Emberfall revised");
+            shell.press("enter");
+        },
+        |shell| {
+            assert_eq!(shell.campaign().name, "Emberfall revised");
+            let more = format!("id:campaign-more-{}", shell.campaign().id);
+            let edge = shell.expect_unclipped(&more).right();
+            let beside = shell.expect_unclipped("Connect…").left() > edge;
+            let width = edge - shell.expect_unclipped("Add campaign").left();
+            let visible = shell.whole_rows("settings-keys");
+            if visible == 0 {
+                shell.scroll_into_view("id:settings-keys");
+                shell.capture_step("settings-campaign-rename__about");
+            }
+            expect_settings_controls_clear(shell);
+            (visible, beside, width)
+        },
+    );
+    assert!(sizes.minimum.0 < sizes.narrow.0, "About comes into view");
+    assert!(!sizes.narrow.1 && sizes.compact.1 && sizes.desktop.1);
+    assert!(sizes.compact.2 < sizes.desktop.2, "more room for paths");
+    assert_eq!(sizes.desktop, sizes.tall);
+    assert_eq!(sizes.tall, sizes.full_4k);
+}
+
 #[test]
 fn campaign_and_account_layout() {
     let sizes = crate::gui::harness::layout(
@@ -907,6 +960,10 @@ fn recording_tab() {
     let mut shell = settings("settings-recording", Seed::Campaign);
     shell.block_draft_writes(None);
     shell.click("Recording and processing");
+    shell.click_starting("Model · ");
+    shell.expect_unclipped("Transcript and summary model");
+    shell.expect_no_target("Transcript and summary address", "Codex needs no address");
+    shell.click("id:llm_service-other");
     shell.update_app(|app| app.processing.simulate_no_recorder());
     shell.expect_no_target("Recording input", "no input before the rescan");
     shell.update_app(|app| app.processing.simulate_recorder_plugged_in());
@@ -950,8 +1007,9 @@ fn recording_tab() {
     shell.type_text("temporary");
     assert_eq!(needed(&mut shell), 0);
     assert!(!shell.has_target("Speech model"));
-    shell.click_starting("Other service · api.openai.com · ");
+    shell.click_starting("Address and model · api.openai.com · ");
     shell.expect_unclipped("Speech model");
+    shell.expect_unclipped("Speech address");
     shell.capture("settings-recording__14-other-service__1200x800");
     shell.click_through(&["Discard", "Discard changes"]);
     use crate::processing::settings::Prompt;
@@ -1030,7 +1088,7 @@ fn process_opens_the_missing_service_field() {
     shell.click("Save an OpenAI key in Settings");
     shell.expect_focus("Speech API key");
     // Closing a section must not hide the field that the repair link names.
-    shell.click_through(&["Speech service", "Groq", "Other service"]);
+    shell.click_through(&["Speech service", "Groq", "Address and model"]);
     shell.expect_no_target("Speech model", "the DM closed the section");
     shell.press("ctrl-s");
     shell.click_through(&["Session", "Enter the speech model’s name in Settings."]);
@@ -1087,6 +1145,11 @@ fn recording_keys_and_conflicts() {
     assert_eq!(local_keys, 2);
     shell.click("Discard");
     shell.click_through(&["Transcript and summary service", "Anthropic"]);
+    shell.click_starting("Address and model · api.anthropic.com · ");
+    shell.expect_unclipped("Transcript and summary address");
+    shell.expect_unclipped("Transcript and summary model");
+    shell.capture("settings-recording__15-anthropic__1200x800");
+    shell.click("id:llm_service-other");
     let long = expect_long_paste(
         &mut shell,
         "Transcript and summary API key",
@@ -1549,11 +1612,14 @@ fn signed_in_remote_list_and_link() {
 }
 #[test]
 fn campaign_copy_registered() {
+    use crate::content_workspace::{note_id, patch_fields};
+    use crate::library::note_text;
     use std::fs;
     const NAME: &str = "Emberfall Again";
     let mut shell = settings("campaign-copy-registered", Seed::Campaign);
     let active = shell.campaign();
-    let copy = active.path.with_file_name("emberfall-copy");
+    let vault = active.path.with_file_name("Vault");
+    let copy = vault.join("Again");
     fs::create_dir_all(&copy).unwrap();
     let manifest = copy.join("Campaign.md");
     let original = active.path.join("Campaign.md");
@@ -1612,6 +1678,73 @@ fn campaign_copy_registered() {
     )
     .unwrap();
     fs::write(&manifest, &repaired).unwrap();
+    let note = copy.join("Lore/Guard.md");
+    let words = patch_fields(
+        &note_text("Guard", "rule", None),
+        &[("splat_key", Some("other:rules/night_watch".into()))],
+    )
+    .unwrap();
+    splat_campaign::file_batch::outside::create(&note, &words).unwrap();
+    let ward = note.with_file_name("Ward.md");
+    let needs = vec![note_id(&words).unwrap().to_string()].into();
+    let link = patch_fields(
+        &note_text("Ward", "rule", None),
+        &[("splat_requires", Some(needs))],
+    )
+    .unwrap();
+    fs::write(&ward, &link).unwrap();
+    let game = note.with_file_name("Game.md");
+    let other = note_text("Other", "campaign", Some("other"));
+    let list = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all().to_vec());
+    let before = list(&mut shell);
+    let kept = |shell: &mut Shell, file: &str, current: &str| {
+        let read = |file: &std::path::Path| fs::read_to_string(file).unwrap();
+        assert_eq!(
+            [read(&note), read(&ward)],
+            [words.clone(), link.clone()],
+            "adding the copy changed another campaign’s notes"
+        );
+        assert_eq!(read(&copy.join(file)), current);
+        assert_eq!(read(&manifest), repaired);
+        assert_eq!(read(&original), original_manifest);
+        assert_eq!(shell.campaign(), active);
+        assert_eq!(list(shell), before);
+        shell.expect_contains(file);
+    };
+    // Sync adds a campaign between the copy offer and the write, then empties its file.
+    fs::write(&game, &other).unwrap();
+    shell.click("Add as a new campaign");
+    kept(&mut shell, "Lore/Game.md", &other);
+    fs::write(&game, "").unwrap();
+    shell.click_through(&[
+        "id:campaign-add",
+        "id:campaign-add",
+        "Add as a new campaign",
+    ]);
+    kept(&mut shell, "Lore/Game.md", "");
+    shell.expect_unclipped("Add as a new campaign");
+    shell.capture_step("campaign-copy__empty-manifest");
+    fs::remove_file(&game).unwrap();
+    // Only the parent check sees this file before sync empties it.
+    let book = copy.join("Lore/Book.md");
+    fs::write(&book, &other).unwrap();
+    crate::hermetic::closed::next_folder(vault);
+    shell.click("id:campaign-browse-add");
+    shell.expect_contains("Again/Lore/Book.md");
+    shell.click_through(&["Discard", "Add campaign"]);
+    shell.type_in("Campaign name", NAME);
+    fs::write(&book, "").unwrap();
+    crate::hermetic::closed::next_folder(copy.clone());
+    shell.click_through(&[
+        "id:campaign-browse-add",
+        "Open campaign",
+        "Add as a new campaign",
+    ]);
+    kept(&mut shell, "Lore/Book.md", "");
+    shell.expect_unclipped("Add as a new campaign");
+    shell.capture_step("campaign-copy__after-discard");
+    fs::remove_file(&book).unwrap();
+    fs::write(copy.join("Lore/Blank.md"), "").unwrap();
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
@@ -1625,6 +1758,40 @@ fn campaign_copy_registered() {
     shell.choose_menu(&more, "Rename…");
     shell.type_text("Escaped name");
     shell.press("escape");
+    // Sync added a campaign under Lore after the copy got its new IDs.
+    let changed = fs::read_to_string(&note).unwrap();
+    assert_ne!(changed, words);
+    let new_id = note_id(&changed).unwrap();
+    assert_ne!(Some(new_id), note_id(&words));
+    assert!(
+        fs::read_to_string(&ward)
+            .unwrap()
+            .contains(&new_id.to_string())
+    );
+    let saved = fs::read(&manifest).unwrap();
+    fs::write(&game, &other).unwrap();
+    let added = list(&mut shell);
+    if !shell.has_target("Undo add campaign") {
+        shell.click("Recent actions");
+    }
+    shell.click("Undo add campaign");
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        changed,
+        "Undo changed another campaign’s note"
+    );
+    assert_eq!(fs::read(&manifest).unwrap(), saved);
+    assert_eq!(shell.campaign(), registered);
+    assert_eq!(list(&mut shell), added);
+    assert_eq!(fs::read_to_string(&game).unwrap(), other);
+    shell.expect_contains("Lore/Guard.md");
+    shell.capture_step("campaign-copy__other-campaign");
+    expect_settings_controls_clear(&mut shell);
+    // Lorebook belongs to the same parent but has no files in this Undo.
+    let safe = copy.join("Lorebook");
+    fs::create_dir(&safe).unwrap();
+    let away = safe.join("Game.md");
+    fs::rename(&game, &away).unwrap();
     if !shell.has_target("Undo add campaign") {
         shell.click("Recent actions");
     }
@@ -1632,6 +1799,10 @@ fn campaign_copy_registered() {
     assert_eq!(shell.campaign().id, active.id);
     assert_eq!(shell.campaign().name, "Emberfall revised");
     assert_eq!(fs::read(&manifest).unwrap(), repaired.as_bytes());
+    assert_eq!(fs::read(&note).unwrap(), words.as_bytes());
+    assert_eq!(fs::read(&ward).unwrap(), link.as_bytes());
+    assert_eq!(fs::read_to_string(away).unwrap(), other);
+    assert!(!list(&mut shell).iter().any(|c| c.id == registered.id));
 }
 #[test]
 fn archive_cleanup_in_the_campaign_menu() {

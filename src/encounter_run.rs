@@ -41,7 +41,7 @@ pub(crate) use splat_combat::encounter_run::CarryHp;
 use splat_combat::encounter_run::Changes;
 pub use splat_combat::encounter_run::FightSummary;
 pub use splat_combat::encounter_run::{
-    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase,
+    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase, PlanPlace,
 };
 use splat_combat::encounter_run::{Mark, Recovery, SheetShadow, read_saved_bytes};
 pub use splat_combat::encounter_run::{is_player, party_member};
@@ -49,6 +49,24 @@ use step::Step;
 type RunStep = crate::design::acts::Step<Step>;
 pub use sync::PartySync;
 use sync::{apply_sheet_values, recognized_condition, remote_identity};
+
+#[derive(Default)]
+enum RunPlan {
+    #[default]
+    None,
+    Chosen(PlanPlace),
+    AtBegin(PlanPlace),
+}
+
+impl RunPlan {
+    fn at(&self, phase: &Phase) -> Option<PlanPlace> {
+        match self {
+            Self::None => None,
+            Self::AtBegin(_) if *phase == Phase::Setup => None,
+            Self::Chosen(place) | Self::AtBegin(place) => Some(place.clone()),
+        }
+    }
+}
 
 const UNDO_LIMIT: usize = 100;
 /// The page of an arrival's result that has the fight's own Undo beside it.
@@ -285,6 +303,7 @@ pub struct Run {
     pub name: String,
     pub id: Uuid,
     pub source: Uuid,
+    plan: RunPlan,
     pub roster_source: Option<(PathBuf, String)>,
     roster_stamp: Option<(Option<std::time::SystemTime>, u64)>,
     pub roster_faults: Vec<crate::encounters::RosterFault>,
@@ -393,6 +412,19 @@ pub enum Draft {
 }
 
 impl Run {
+    pub(crate) fn set_plan(&mut self, place: Option<PlanPlace>) {
+        self.plan = place.map_or(RunPlan::None, RunPlan::Chosen);
+    }
+
+    /// A choice at Setup outlives Undo of round one. A line assigned by
+    /// round one belongs to that step and returns with Redo.
+    pub fn begin_on(&mut self, free: Option<PlanPlace>) {
+        self.page.show(Panel::Reference);
+        if self.try_command(Command::Begin) && !matches!(self.plan, RunPlan::Chosen(_)) {
+            self.plan = free.map_or(RunPlan::None, RunPlan::AtBegin);
+        }
+    }
+
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -1201,6 +1233,7 @@ impl Run {
         storage.logged = run.state.log.len();
         run.storage = Some(storage);
         run.unsaved = false;
+        run.set_plan(saved.plan);
         run.recovery = saved.recovery;
         run.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
@@ -1283,6 +1316,7 @@ impl Run {
         SavedRunInfo {
             id: Some(self.id),
             source: self.source,
+            plan: self.plan.at(&state.phase),
             encounter: self.name.clone(),
             creatures: creatures.join(", "),
             label,
@@ -2676,6 +2710,7 @@ mod tests {
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
+        assert!(broken.get("plan").is_none() && matches!(reopened.plan, RunPlan::None));
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();
@@ -5916,9 +5951,81 @@ mod tests {
         };
         let all = ["Cinder Wolf", "Dire Wolf", "Wolf Spider", "Wolf", "Bat"].map(named);
         let creatures = ad_hoc::RunCreatures::new(all.into());
-        let found = creatures.find("wolf").map(|row| row.lower.clone());
+        let matches = creatures.find("wolf");
+        let found = matches
+            .places()
+            .map(|at| creatures.rows()[at].lower.clone());
         let found = Vec::from_iter(found);
         assert_eq!(found, ["wolf", "wolf spider", "cinder wolf", "dire wolf"]);
+    }
+
+    #[test]
+    fn an_arrival_search_counts_groups_and_creatures_without_reading_each_match() {
+        use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+        let mut run = started();
+        let sample = creature();
+        let reads = [2_500, 10_000].map(|size| {
+            let groups = (0..size).map(|at| {
+                let name = format!("Night Watch {at}");
+                let mut group = RunGroup::empty(Uuid::new_v4(), format!("{name}.md"), name);
+                if at == 1 {
+                    group.encounter = Some(run.source);
+                }
+                Arc::new(group)
+            });
+            let groups: Vec<_> = groups.collect();
+            run.planned = Revised::new(Arc::new([groups[0].id].into()));
+            run.groups = Some(Arc::new(groups));
+            let creatures = (0..size).map(|at| {
+                let mut entry = sample.clone();
+                entry.id = Uuid::new_v4();
+                entry.name = format!("Watch Guard {at}");
+                known(entry)
+            });
+            run.creatures = Arc::new(ad_hoc::RunCreatures::new(creatures.collect()));
+            run.refresh_arrivals();
+            let id = |at: usize| run.groups.as_ref().unwrap()[at].id;
+            let [plan, own, other] = [0, 1, 2].map(id);
+            for picked in [other, own, plan] {
+                assert!(run.pick_group(picked));
+                assert_eq!(run.arrival_offer.picks, [other]);
+            }
+            let groups = run.groups.as_ref().unwrap();
+            let group = |at: usize| arrivals::Arrival::Group(groups[at].id);
+            let creature =
+                |at: usize| arrivals::Arrival::Creature(run.creatures.rows()[at].entry.id);
+            let blank = run.find_arrivals("");
+            assert_eq!(blank.key(&run, 0), Some(group(1)));
+            assert_eq!(blank.key(&run, 1), Some(group(0)));
+            assert_eq!(blank.position(&run, group(1)), Some(0));
+            assert_eq!(blank.position(&run, group(2)), None);
+            ["w", "wa", "watch"].map(|words| {
+                POSTINGS_READ.set(0);
+                NAMES_TESTED.set(0);
+                let found = run.find_arrivals(words);
+                assert_eq!(found.divider(), Some(2));
+                assert_eq!(found.count(), size * 2);
+                for (row, key) in [
+                    (0, group(0)),
+                    (1, group(1)),
+                    (2, creature(0)),
+                    (size + 1, creature(size - 1)),
+                    (size + 2, group(2)),
+                    (2 * size - 1, group(size - 1)),
+                ] {
+                    assert_eq!(found.key(&run, row), Some(key));
+                    assert_eq!(found.position(&run, key), Some(row));
+                }
+                (POSTINGS_READ.get(), NAMES_TESTED.get())
+            })
+        });
+        assert!(
+            reads
+                .iter()
+                .flatten()
+                .all(|&(places, names)| (12..=40).contains(&places) && names == 0),
+            "places and names for six arrival rows and their positions at both sizes: {reads:?}"
+        );
     }
 
     /// What a group makes the fight: each member counts on its own side, against the levels of

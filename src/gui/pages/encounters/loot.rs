@@ -10,7 +10,9 @@ use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
 use splat_content_ui::creature_filter::facet_word;
 use splat_content_ui::lookup::card::Destination;
 use splat_encounters_ui::encounter_run::loot::plain_roll;
-use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, Roll, Search};
+use splat_encounters_ui::loot_editor::{
+    self, Catalogue, ItemRows, MAX_QTY, Mode, Reward, Roll, Search,
+};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -26,8 +28,7 @@ pub(crate) struct State {
     items: kit::KeyList,
     /// The field for a new line has the keyboard.
     listens: bool,
-    index: kit::KeptIndex,
-    results: Option<std::sync::Weak<Vec<usize>>>,
+    results: Option<std::sync::Weak<ItemRows>>,
     filter: Filter,
     page: usize,
     /// The line with its words in a text field: its place, its count and the words.
@@ -649,11 +650,8 @@ impl Suggestion {
             let id = name_id(format!("loot-read:{}", self.id));
             linked(id, &self.line, catalogue, Label::Item, cx)
         };
-        let words = kit::v_flex()
-            .min_w_0()
-            .flex_1()
-            .child(title)
-            .child(kit::secondary_text(self.detail.clone()).truncate());
+        let words =
+            kit::list::two_lines(title, kit::secondary_text(self.detail.clone()).truncate());
         let line = self.line.clone();
         let label = if list.in_cell {
             format!("Add {} to {}", self.title, list.name)
@@ -666,7 +664,7 @@ impl Suggestion {
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
-        kit::h_flex().gap(S).child(words).child(add)
+        kit::list::with_actions(words, add)
     }
 }
 
@@ -702,9 +700,9 @@ fn suggestions(
     rows.extend(
         found
             .items
-            .iter()
+            .iter(catalogue)
             .take(QUICK_ITEMS)
-            .map(|&at| Suggestion::item(list, &catalogue.sources.items[at])),
+            .map(|item| Suggestion::item(list, item)),
     );
     rows
 }
@@ -865,23 +863,42 @@ fn item_height() -> Pixels {
     Density::Read.row() + S * 2.0
 }
 
+struct ItemKeys {
+    catalogue: Arc<Catalogue>,
+    rows: Arc<ItemRows>,
+}
+
+impl kit::RowIds for ItemKeys {
+    fn id(&self, row: usize) -> Option<gpui::SharedString> {
+        kit::key_list::visit(1);
+        self.rows
+            .get(&self.catalogue, row)
+            .map(|item| item.link.clone().into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        kit::key_list::visit(1);
+        self.rows.row_of(&self.catalogue, id)
+    }
+}
+
 /// Both the field and the list use the same cached match order. A new search starts
 /// at the top. If the catalogue changes underneath the mark, ask for a fresh choice.
 fn browser(
     root: &mut SplatRoot,
     list: &List,
     catalogue: &Arc<Catalogue>,
-) -> (kit::Keys<SplatRoot>, Arc<Vec<usize>>) {
+) -> (kit::Keys<SplatRoot>, Arc<ItemRows>) {
     let typed = list.typed(root);
     let state = list.state(root);
     let rows = state
         .search
         .find(catalogue, Mode::Items, typed.trim(), &state.filter)
         .items;
-    let link = |&at: &usize| Some(catalogue.sources.items[at].link.clone().into());
-    let index = state
-        .index
-        .of(&rows, |rows| rows.iter().map(link).collect());
+    let index = Rc::new(ItemKeys {
+        catalogue: catalogue.clone(),
+        rows: rows.clone(),
+    });
     let results = Arc::downgrade(&rows);
     match state.results.replace(results.clone()) {
         Some(last) if last.ptr_eq(&results) => {}
@@ -890,21 +907,22 @@ fn browser(
             state.reason = Some("The items changed. Choose an item again.".into());
         }
         None => {
-            let first = rows.first().map(|_| (0, index.id(0)));
+            let first = (!rows.is_empty()).then(|| (0, index.id(0)));
             state.items.replace_results(first, true);
         }
     }
     let (owner, target) = (list.clone(), list.clone());
-    let source = catalogue.clone();
-    let order = rows.clone();
+    let pick = index.clone();
     let keys = kit::Keys::new(
         rows.len(),
         state.items.page(item_height(), QUICK_ITEMS),
         move |root: &mut SplatRoot| &mut owner.state(root).items,
         move |_| index.clone(),
         move |root, at, _, cx| {
-            let line = source.sources.items[order[at]].link.clone();
-            submit(root, &target, Some(line));
+            let Some(item) = pick.rows.get(&pick.catalogue, at) else {
+                return false;
+            };
+            submit(root, &target, Some(item.link.clone()));
             cx.notify();
             true
         },
@@ -957,7 +975,7 @@ fn all_items(
     let draw = kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
         let state = target.state(root);
         let listens = state.listens || state.items.focused(window);
-        let item = &source.sources.items[*rows.get(at)?];
+        let item = rows.get(&source, at)?;
         let suggestion = Suggestion::item(&target, item);
         let row = suggestion
             .row(
@@ -997,7 +1015,7 @@ fn rarity(
         });
         menu = menu.item(kit::MenuItem::new("Clear rarity").on_click(clear));
     }
-    let Some(options) = catalogue.choices.get(&Facet::Rarity) else {
+    let Some(options) = catalogue.choices().get(&Facet::Rarity) else {
         let none = "No items have a rarity.";
         return menu.item(kit::MenuItem::new(none).blocked(Some(none)));
     };
@@ -1350,7 +1368,8 @@ fn linked(
         link.wrap()
     };
     let own = splat_content_ui::library::BUILTIN_NAME;
-    let source = item.filter(|item| item.source != own);
+    // An item suggestion already gives the source in its detail line.
+    let source = item.filter(|item| !matches!(style, Label::Item) && item.source != own);
     let source = source.map(|item| kit::secondary_text(item.source.clone()).truncate());
     row.child(div().min_w_0().child(link)).children(source)
 }

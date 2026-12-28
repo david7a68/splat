@@ -2,18 +2,19 @@ pub mod asked;
 pub mod choices;
 pub mod fts;
 mod index;
+mod labels;
 mod names;
 mod postings;
 pub mod shelf;
+pub use index::{BodyIndex, LiteralIndex, SearchIndex};
 #[cfg(any(test, feature = "test-support"))]
-pub use index::DOCUMENTS_TOKENISED;
-pub use index::{LiteralIndex, SearchIndex};
-pub use names::{KeyedNames, NameList, Shown};
+pub use index::{DOCUMENTS_TOKENISED, LINE_LOOKUPS};
+pub use labels::Labels;
+pub use names::{Columns, KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use names::{NAMES_INDEXED, NAMES_TESTED};
 #[cfg(any(test, feature = "test-support"))]
 pub use postings::POSTINGS_READ;
-pub use postings::Postings;
 
 pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
@@ -47,11 +48,6 @@ impl Rank {
     pub fn is_near(self) -> bool {
         self.tier < if self.typo { 4 } else { 11 }
     }
-}
-
-/// A word of the name is as good as a piece of one.
-pub fn creature_tier(name: &str, query: &str) -> Option<u8> {
-    name_rank(name, query).map(|tier| tier.min(2))
 }
 
 pub fn name_rank(name: &str, query: &str) -> Option<u8> {

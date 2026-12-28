@@ -38,7 +38,7 @@ pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
 pub(crate) use tiles::current::show_section;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
-pub(crate) use tiles::section::notes_key;
+pub(crate) use tiles::section::{log_in_sight, notes_key};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -147,8 +147,6 @@ pub struct State {
     section: Option<String>,
     /// The grid that the window showed in the last frame.
     came_up: Option<String>,
-    /// The Notes panel waits while the log of the grid takes the words.
-    notes_wait: bool,
     pub(crate) composing: Option<tiles::Composing>,
 }
 
@@ -337,7 +335,7 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
 
 /// A refusal stands at the foot of the page. The one that play ends lies over the grid as a result
 /// does and leads to play, so no tile moves under the pointer.
-fn refuse(root: &mut SplatRoot, why: String) {
+pub(super) fn refuse(root: &mut SplatRoot, why: String) {
     match root.app.sessions.on_screen() {
         OnScreen::Next(session)
             if matches!(
@@ -415,25 +413,15 @@ pub(crate) fn notes_give_way(
     }
     root.pages.screen.came_up = grid;
     let writes = root.app.sessions.notes_open;
-    if !writes && !root.app.notes_gave_way && !root.pages.screen.notes_wait {
+    if !writes && root.app.notes_cover.is_none() {
         return;
     }
-    if here && tiles::section::log_takes_words(root, cx) {
-        root.app.sessions.notes_open = false;
-        root.app.notes_gave_way = false;
-        root.pages.screen.notes_wait = true;
-        if writes {
-            let tile = last_tile(root).unwrap_or_else(|| root.focus.clone());
-            window.focus(&tile, cx);
-            notes_key(root, window, cx);
-        }
-    } else if std::mem::take(&mut root.pages.screen.notes_wait)
-        && root.app.sessions.explicit_play().is_some()
-    {
-        match root.app.lookup.place() {
-            crate::lookup::Place::Panel => root.app.notes_gave_way = true,
-            _ => root.app.sessions.notes_open = true,
-        }
+    let takes = here && tiles::section::log_takes_words(root, cx);
+    root.app.cover_notes(crate::NotesCover::Log, takes);
+    if takes && writes {
+        let tile = last_tile(root).unwrap_or_else(|| root.focus.clone());
+        window.focus(&tile, cx);
+        notes_key(root, window, cx);
     }
 }
 
@@ -516,14 +504,14 @@ fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
     }
 }
 
-fn number_repeats(names: &mut [String]) {
+fn number_repeats(names: &mut [String], prefix: &str) {
     let mut counts = HashMap::new();
     for name in &*names {
         *counts.entry(name.clone()).or_insert(0) += 1;
     }
     for (at, name) in names.iter_mut().enumerate() {
         if counts[name] > 1 {
-            *name = format!("{} · {name}", at + 1);
+            *name = format!("{prefix}{} · {name}", at + 1);
         }
     }
 }
@@ -543,8 +531,8 @@ fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
         (short.unwrap_or_else(|| detail.clone()), detail)
     });
     let (mut names, mut details): (Vec<_>, Vec<_>) = named.unzip();
-    number_repeats(&mut names);
-    number_repeats(&mut details);
+    number_repeats(&mut names, "");
+    number_repeats(&mut details, "");
     names.into_iter().zip(details).collect()
 }
 
@@ -564,16 +552,13 @@ fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
             count => format!("{title} +{}", count - 1),
         }
     });
-    let titles: Vec<_> = titles.collect();
-    let repeats = |title: &String| titles.iter().filter(|other| *other == title).count() > 1;
-    let numbered = titles.iter().enumerate().map(|(at, title)| {
-        let title = match repeats(title) {
-            true => format!("Tile {} · {title}", at + 1),
-            false => title.clone(),
-        };
-        (tiles[at].id.clone(), title)
-    });
-    numbered.collect()
+    let mut titles: Vec<_> = titles.collect();
+    number_repeats(&mut titles, "Tile ");
+    tiles
+        .iter()
+        .map(|tile| tile.id.clone())
+        .zip(titles)
+        .collect()
 }
 
 fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
@@ -811,12 +796,13 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
 /// The bar over the grid. Arrange takes its height, so no tile moves when it begins.
 fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let page = root.page_width(window, cx);
+    let on = root.app.sessions.on_screen();
     // During play the bar offers no new session, so Ctrl+N has no act.
-    if !matches!(root.app.sessions.on_screen(), OnScreen::Playing(_)) {
+    if !matches!(on, OnScreen::Playing(_)) {
         let press = kit::on_act(cx, planner::start_new_session);
         kit::new_key::claim("New session", press, window, cx);
     }
-    let bar = planner::play_bar(root, page, cx);
+    let bar = planner::play_bar(root, on, page, cx);
     let height = root.pages.screen.play_height.clone();
     let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
     let bar = div().relative().flex_none().child(bar);
@@ -827,25 +813,28 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
 /// and the page that opens says so. A refusal changes nothing.
 fn start_fight(
     root: &mut SplatRoot,
-    open: impl FnOnce(&mut Encounters, &Campaign),
+    planned: Option<Uuid>,
+    open: impl FnOnce(&mut Encounters, &Campaign) + 'static,
 ) -> Result<(), String> {
-    let Some((session, started)) = root.app.fight_on_screen(open)? else {
-        return Ok(());
-    };
-    planner::began(root, session);
-    let page = match root.app.page {
-        crate::Page::Screen => crate::Page::Run,
-        page => page,
-    };
-    root.pages.screen.pinned = Some(Pinned {
-        from: (page, root.app.screen.revision()),
-        chose: Some((crate::design::ResultOrder::issue(), started, Leads::Nowhere)),
-    });
-    Ok(())
+    let session = root.app.sessions.on_screen().session();
+    super::sessions::fight::start(root, session, planned, move |root, _| {
+        root.app.fight_on_screen(open)
+    })
 }
 
-fn listed_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
-    start_fight(root, |page, active| page.list_act(act, active))
+pub(super) fn play_started(root: &mut SplatRoot, started: String) {
+    root.pages.screen.pinned = Some(Pinned {
+        from: (crate::Page::Run, root.app.screen.revision()),
+        chose: Some((crate::design::ResultOrder::issue(), started, Leads::Nowhere)),
+    });
+}
+
+fn listed_fight(
+    root: &mut SplatRoot,
+    planned: Option<Uuid>,
+    act: ListAction,
+) -> Result<(), String> {
+    start_fight(root, planned, |page, active| page.list_act(act, active))
 }
 
 /// A fight that nobody planned, from a reader on any page.
@@ -853,7 +842,10 @@ pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
     if root.app.page != crate::Page::Screen {
         return root.app.start_fight_with(fight);
     }
-    let started = start_fight(root, |page, active| page.start_fight_with(fight, active));
+    let fight = fight.clone();
+    let started = start_fight(root, None, move |page, active| {
+        page.start_fight_with(&fight, active)
+    });
     taken(root, started);
 }
 
@@ -869,9 +861,13 @@ pub(super) struct Paused {
 impl Paused {
     /// During play only the fights that started or went on in its session, as in the tile: an old
     /// one stays in Encounters.
-    pub(super) fn all(root: &SplatRoot) -> Vec<Self> {
+    pub(super) fn all(root: &SplatRoot, on: OnScreen) -> Vec<Self> {
         let app = &root.app;
-        let played = app.sessions.explicit_play();
+        let (played, wait) = match on {
+            OnScreen::Playing(id) => (Some(id), None),
+            OnScreen::Next(id) => (None, app.sessions.session_use_blocked(id)),
+            OnScreen::Nothing => (None, None),
+        };
         let of_play = |run: &&SavedRunInfo| {
             let of_session = |id| app.timeline.run_is_in(id, played);
             played.is_none() || run.id.is_some_and(of_session)
@@ -881,10 +877,11 @@ impl Paused {
             let target = run.target();
             let saved = run.saved_at.map(splat_party::party::calendar_time);
             let state = [run.state_words(false)].into_iter().chain(saved);
+            let blocked = app.encounters.fight_blocked(run.source, Some(&target));
             Self {
                 name: run.encounter.clone(),
                 state: state.collect::<Vec<_>>().join(" · "),
-                blocked: app.encounters.fight_blocked(run.source, Some(&target)),
+                blocked: blocked.or_else(|| wait.map(str::to_owned)),
                 target,
             }
         });
@@ -918,8 +915,12 @@ impl Paused {
 const FIGHT_WIDTH: Pixels = px(240.);
 
 /// One paused fight as a button, and more of them as a menu.
-pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
-    let mut paused = Paused::all(root);
+pub(super) fn resume_part(
+    root: &SplatRoot,
+    on: OnScreen,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let mut paused = Paused::all(root, on);
     if paused.len() < 2 {
         let button = paused.pop()?.button(cx).density(Density::Read);
         return Some(div().max_w(FIGHT_WIDTH).child(button).into_any_element());
@@ -939,7 +940,7 @@ fn resume(
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root, _, _, cx| {
-        let started = listed_fight(root, ListAction::Resume(target.clone()));
+        let started = listed_fight(root, None, ListAction::Resume(target.clone()));
         taken(root, started);
         cx.notify();
     })

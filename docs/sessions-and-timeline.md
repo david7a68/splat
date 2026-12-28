@@ -4,12 +4,22 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Play at the table
 
-- Choose **Play session** on the Session page. Check the session named
-  on the **DM screen** before you choose **Start fight** there. It starts
-  play in that session as soon as the fight opens, even in setup.
-  From **Encounters**, setup waits for **Start round 1**. Resuming a live
-  fight or starting a recording also starts play. Reading History leaves
-  play alone.
+- Choose **Play session** on the Session page. **Start fight** from the
+  plan or the **DM screen** can also start play in the session shown there.
+  If another session would take the new notes and events, choose which
+  session to use. If their numbers match, check the file paths.
+  Press Escape to cancel. For a past session you already
+  played, choose **Play again** or **New session**.
+- Check the session in the setup header. **No session** means the fight can
+  start without one. From **Encounters** or a plan for the suggested session,
+  setup waits for **Start round 1**. Resuming a live fight or starting a recording also
+  starts play. Reading History leaves play alone.
+- If the session file is missing, you can keep writing in an open draft.
+  If there is no draft, choose **Open Session** under the play bar on the
+  **DM screen**. During play, the link moves into **Notes** when you open
+  that panel. If **Resume session** is waiting after a restart, use the link
+  under the play bar. Choose **Open folder** to see where to restore the
+  note. Press F5 to read the files again.
 - The **DM screen** shows the party, scene and notes together. Before play it
   shows the next session to read, and **Play session** in its bar lets you
   write in the same tiles. Splat keeps
@@ -160,6 +170,21 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   The link opens the file in Obsidian. You can also use a path with `.md`,
   the encounter ID or a unique name. Each link plans one fight.
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
+  If the plan uses the same encounter twice, the numbers follow the order in the note.
+  Start either one first. The other stays in the plan. Ticking a task under a fight
+  keeps its place. You can edit directions for a fight that appears once. For repeated
+  fights, give each line a unique block ID such as `^dusk` before you start setup.
+  If you remove one of two identical lines, the other can stay pending even after play.
+  You can use **Carry over** several times before you resume a paused fight or setup.
+  If you wrote the same item once in each plan, **Carry over** can use the line you
+  wrote. It keeps separate setups on separate lines. If you continue a fight in another
+  session without using **Carry over**, it can complete a matching line there. The words
+  must match and the line must have no setup of its own. If you choose **Start another
+  fight** on a row, playing the new fight completes that row. The earlier setup stays in
+  **Encounters**. If you start from **Encounters**, Splat uses the first line for that
+  encounter that has no setup. The fight takes that line’s travel day. If all the
+  lines have setups, the fight follows the last event and each line stays in the plan.
+  Once you start round one, deleting an older setup cannot change which line you played.
   **Pause fight** on the run page returns to the page where you opened it.
   In setup, choose **Close fight** in the **Fight** menu. After the fight ends, choose it beside the title.
 - Open a row to read the event's title, length, place and notes or the
@@ -187,7 +212,12 @@ The previous session stays as it was. The result has an Undo.
 
 If Splat asks you to check the properties of a session note, `carried_from` holds the
 previous session’s ID. The list in `carried_parts` can contain `recap`, `plan` and
-`threads`. Keep other words in the body of the note.
+`threads`. For a paused fight or setup, `carried_fights` links the saved fight to its
+line in this plan. Keep other words in the body of the note.
+
+If Splat cannot read those fight links, **Events** and **Fights and groups** name the
+note and hide its planned fights. You can still edit the note, use groups and follow the
+session’s events. Restore the property in the named file to see the planned fights again.
 
 A word after the title says where a session stands: **Planned**, **In play** or
 **Played**. Quick notes, automatic World
@@ -228,7 +258,9 @@ For the whole party it gives the age of the oldest sheet.
   It lasts until a later fight or counted rest gives that player HP.
   A change to HP leaves a separate correction to temporary HP intact.
 
-Setup follows Party, even after you switch sessions or reopen setup.
+Setup uses the same rules as Party for the session in the setup header.
+If you choose another session at **Start round 1**, Splat checks HP again
+using that session’s rests.
 A value you set there stays until a newer fight, rest or change to that
 value on Party.
 A sheet change counts when Party uses the sheet for that value. With
@@ -247,13 +279,25 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   record a rest on **Timeline**. Recording alone changes no HP. To count
   a long rest, select **Start at full HP** in the result or tick **Party
   starts at full HP** on the event. The rest needs a session. In a future
-  session it waits until you play that session or a newer one. Clear the
-  tick to keep the event without that effect. This never changes sheets.
+  session the rest waits until you play that session. After its date passes,
+  starting a newer session can also end the wait and count the rest.
+  If you chose **End play** in a newer session, starting a third session
+  does not apply the waiting rest to HP you entered after that play.
+  The same is true if the newer session shows a fight, a recording or
+  words under **What happened**. If you ended play without any of those
+  records, starting the newer session again can still count the rest.
+  **Resume play** continues the same session. Clear the tick to keep the
+  event without its effect.
+  If you restore a rest with **Undo**, it keeps its place in play order.
+  Later fights still count. This never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest counts for starting HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
   number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
   removes the event and its HP ruling. D&D Beyond cannot undo a rest.
+  If the rest went on the Timeline but Splat could not tick its reminder,
+  check the plan before adding another rest. You can still see the warning
+  there after a single player rests. **Dismiss** closes only that warning.
 
 To spend Hit Dice for one character, open **Party**. Use a connected
 sheet with **Combat sync** on.
@@ -409,19 +453,26 @@ To delete the open note, select **Delete session** from its menu in the page hea
 Splat moves the note and any copies with the same ID to the system Trash.
 If a file changed since Splat read it, Splat keeps it and tells you why.
 If several files share the session ID, Splat lists their paths from the session folder
-before deleting. To keep both, check which file should keep the recordings, fights
+before deleting. To keep the files, check which one should keep the recordings, fights
 and Timeline events. In the warning, select **Make `filename` a separate session**
-for the other file. The first choice keeps the history with the file you have open.
+for the file you want to separate. The first choice keeps the history with the open file.
 If that choice would move a Timeline event or leave it without a session, Splat
-keeps both files as they are. Give the file you want to separate a new name.
-Obsidian may update links when you rename a file. In Timeline.md, check that
-each affected Session link names the file that keeps the history. Leave out
-the folder and the extension. For `Chronicle/Winter Ford.md`, use `[[Winter Ford]]`.
-When the list updates, select the new name.
+keeps both files as they are. Rename the file Splat identifies. If two files have
+the same link name, give that file a unique name first. Obsidian may update links
+when you rename a file. In Timeline.md, keep links to other sessions unchanged.
+For this session’s events, use the name of the file that keeps its history. Leave
+out the folder and extension. For `Chronicle/Frozen Ford.md`, use `[[Frozen Ford]]`.
+When the list updates, select the file to separate.
+
+If **Undo reload** still holds an earlier draft for that file, move the other copies
+out of the session folder for now. Press **F5**. Open the file and use its named Undo
+before editing. Save the words you need, then move the copies back and press **F5**.
 
 **Undo separating `filename`** puts the files back as they were. Splat keeps
 the new session if removing it would leave work without a session. For example,
 if you recorded part of the game in that session, the recording needs it.
+If you started a fight from the plan, Splat keeps the session so you can
+resume the unfinished fight, even before round one.
 The same check applies to **Undo use as sessions**.
 
 **Undo delete** restores the original files and links, even after you delete the
@@ -445,13 +496,17 @@ tile takes words, this opens the **Notes** panel. Splat adds any needed line
 breaks with your first words. One **Ctrl+Z** undoes both.
 
 Splat saves notes and templates as Markdown in `Sessions` by default. To move
-the folder, open **Campaign → Link and folder**. Splat counts the files that
-would stay behind. Choose **Move files and save** to move them. If a file already exists at the
-destination, Splat stops the move. Splat skips symbolic links when it lists
-sessions. If a Markdown file or folder is a link, Splat names it and stops
-before moving any files. Move the link by hand and try again, or choose
+the folder, open **Campaign → Link and folder**. Splat counts the files and
+symbolic links separately. Choose **Move files and save** to move the files.
+If a file already exists at the destination, Splat stops the move.
+
+Splat skips linked files and folders when it lists sessions. A symbolic link
+to a folder, Markdown file, template, recording or Timeline file stops the
+move before Splat moves any files. For several links, Splat gives the number
+and a path to start with. Move the links by hand and try again, or choose
 **Save without moving** to leave all files and links in the old folder.
-They drop out of view when Splat opens the new folder.
+Splat then reads sessions, templates, recordings and the Timeline from the
+new folder.
 
 ### Link a name as you write
 
@@ -516,6 +571,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   the selection and return to the words you typed. Press **Ctrl+Shift+Z** to redo it.
 - After you change **Kind** or **Session**, use **Undo change to Kind** or
   **Undo change to Session** below the event details.
+- If **Undo** asks you to restore a session, put the note back with its original
+  session ID and try **Undo** again. A new session with the same name has a different ID.
+  To recover a deleted event without that session, choose **Restore without missing links**.
+  If you redo an addition, Splat restores the event and tells you if it left out a
+  missing session link.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
   A link with a path, such as `[[./Ferry]]`, starts from the folder of the
@@ -551,6 +611,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   If you have no tables, open a table in World and choose **Add to roll tables**.
   If a roll links to an encounter or group, use **Assign session** to choose a
   session for the journey. Then you can plan the encounter without rolling again.
+  You can plan the same fight on different days. In **Events**, **Plan** keeps the
+  journey open and moves the keyboard to the new row's main action.
+  If you plan the same fight for Day 1 and then Day 2, Day 2 comes first in the
+  note. If neither has a setup, starting from **Encounters** uses Day 2.
+  To play Day 1, choose **Start fight** on its row in **Events**.
 - Use **Add to** to file manual entries in another session or choose **No session**.
   A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.
   This choice lasts until you leave Timeline or use the link beside it. Play stays in the same session.
@@ -567,14 +632,15 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   fight's Timeline event. **Started in** identifies the first session and
   **Continued in** links to later sessions. **Undo move** restores the previous sessions.
   You can still use it after editing another event’s location.
-- Use **Copy link** in the event menu, or press **Ctrl+C** on its row. Only Splat
-  can follow a Day link. Paste a reference such as
-  `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the session notes
-  that link to the event. When the title, day number or kind changes,
-  **Update 3 links** changes links that still use the old label, with Undo. Splat checks the notes
-  before restoring them.
-- **Delete event** lists the session notes that still link to the event. You can
-  open each one. Its Undo restores that event, even after another deletion.
+- In the event menu, choose **Copy link** or, for a Day, **Copy day link for Splat**.
+  You can also press **Ctrl+C** on the row. Only Splat can follow a Day link.
+  Paste a reference such as `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note.
+  Splat lists the session notes that link to the event. When the title, day number or kind
+  changes, **Update 3 links** changes links that still use the old label, with Undo.
+  Splat checks the notes before restoring them.
+- Before you delete an event, use **Mentioned in** to open any session note that links to it.
+  After you choose **Delete event**, the result offers **Open** for the first three notes.
+  It lists the other names after **Also**. **Undo** restores the event, even after another deletion.
 - You can write your own text below an event in `Timeline.md`. Indent it by four spaces, also after
   an empty line. It moves with the event. **Delete event** deletes it too and tells you so, and
   Undo restores it. Text that is not indented stays where it is. If the last line above your text is
@@ -583,7 +649,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
 - When you edit `Timeline.md` by hand, line up the field markers under each event. Splat keeps their
   indent. A new field lines up with the first one. If you delete a session, a hand-written
   **Session** link stays in the event. You can still save other edits. Restore the session and
-  the link can find it on the next save. If you rename the file and break the link, or the link
+  the link can find it on the next save. Undo of an edit that kept that link also keeps the
+  session it found. If you rename the file and break the link, or the link
   points to a different session during an edit, Splat keeps your draft. Check the link and the
   file name before you retry.
 - **Notes** can hold code between code marks (three backticks). Splat keeps the indent and empty
@@ -605,7 +672,9 @@ either side of the comparison.
   Select **Compare changes** to see both versions and **Hide comparison** to close them.
   You can still play and record. The DM screen shows your draft. The warning stays at the bottom of the window
   when you close the panel. Until you choose, Splat adds no rewards to this note and ticks no rest in it.
-  Resolve the conflict before opening another session.
+  Resolve the conflict before opening another session. If the file changes again before your
+  choice, Splat shows the latest version. Compare it with your draft and choose again.
+  The same applies to a session template.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.
   - **Use disk version** opens the file. Before you edit the note again, you can undo the reload

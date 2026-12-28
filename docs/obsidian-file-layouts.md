@@ -116,7 +116,7 @@ property when a session title is empty.
 
 Templates are Markdown files in `Templates` in the session folder. Point
 Obsidian's core Templates plugin at the same folder to use them there too.
-A new session can use any template. A new World note of a type starts from
+A new session uses a session template. A new World note of a type starts from
 the template named for its type, such as `NPC.md` or a custom `Faction.md`, if
 there is one. If two files match the type, such as `NPC.md` and `npc.md`, Splat names both and
 waits for you to rename one before it creates the note. If the body starts with the default session heading
@@ -124,7 +124,13 @@ waits for you to rename one before it creates the note. If the body starts with 
 file stays unchanged. Splat fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:<format>}}`
 and `{{time:<format>}}` with Obsidian's format words, such as
 `{{date:dddd, MMMM Do YYYY}}`, and `{{campaign}}` with the name of the campaign.
-A session template also gets `{{number}}`. Splat leaves any other `{{…}}` as written. A name can be a
+A template named for a World type can also start a session if it has `{{number}}` and no `splat_type`.
+Only sessions fill the number. World leaves it as written outside the default heading. If the folder
+cannot be read, restore access and try again. If you chose a session folder on another drive,
+reconnect it and return to Splat. World checks that folder again. You can still create a plain
+note while the drive is offline.
+
+Splat leaves any other `{{…}}` as written. A name can be a
 part of a property, such as `of: {{campaign}}, {{date}} # home`: Splat adds the quotes that its words need. A template's own
 properties stay, and Splat adds its fields to them. A template that holds a
 note's identity (a copy of a Splat note, with `splat_id`, `splat_kind` and the

@@ -3,10 +3,15 @@ use super::*;
 use crate::encounter_run::{Command, Run};
 use crate::encounters::Reveal;
 use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+use crate::gui::pages::sessions::tests::bad_fight_links;
 use crate::gui::pages::sessions::with_plan;
+use crate::gui::pages::timeline::tests::events as timeline_events;
 
 const SHRINE: &str = "Shrine of Cinders";
 const TILE: &str = "fights-and-groups";
+const TALL: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 12, "tabs": [
+            { "id": "view", "kind": "encounters" }] } ] } ] }"#;
 const OUTCOME: &str = "The cult fled through the crypt with the bell and two captives";
 
 /// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
@@ -81,6 +86,108 @@ fn link_of(key: &str) -> String {
 
 fn in_fight(shell: &mut Shell) -> usize {
     shell.read_run(|run| run.state().participants.len())
+}
+
+fn road_tasks(shell: &mut Shell) -> usize {
+    shell
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == "Watch the road.")
+        .count()
+}
+
+fn check_plan_space(views: crate::gui::harness::Layout<(usize, gpui::Size<Pixels>)>) {
+    assert!(
+        views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0,
+        "{views:?}"
+    );
+    assert!(
+        views.minimum.1.height < views.narrow.1.height
+            && views.desktop.1.height < views.tall.1.height
+    );
+    assert!(
+        views.compact.1.width < views.desktop.1.width
+            && views.desktop.1.width < views.full_4k.1.width
+    );
+}
+
+#[test]
+fn a_bad_fight_link_leaves_the_group_and_rest_in_the_plan() {
+    let views = crate::gui::harness::layouts("invalid-carry", Seed::Groups, |shell| {
+        crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
+        let more = "- [ ] Watch the road.\n".repeat(80);
+        let note = format!(
+            "## Plan for tonight\n\n- [[{SHRINE}]]\n- [[{GROUP_GOBLINS}]]\n- [ ] Short rest\n{more}"
+        );
+        load_note(shell, &note);
+        shell.click("Events");
+        let start = format!("Start fight: {SHRINE}");
+        shell.expect_unclipped(&start);
+        change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.expect_no_target(&start, "bad carry links");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped(&format!("More actions for {GROUP_GOBLINS}"));
+        shell.expect_unclipped("More actions for Short rest");
+        shell.capture_layout("invalid-carry-plan");
+        let lines = road_tasks(shell);
+        shell.click("DM screen");
+        write_screen(shell, TALL);
+        shell.expect_tile_text(TILE, "carried_fights", "a problem with the plan");
+        shell.expect_unclipped("Open Session to check planned fights");
+        shell.expect_unclipped(&format!("Read group: {GROUP_GOBLINS}"));
+        shell.expect_no_target(&format!("Start fight for {SHRINE}"), "bad carry links");
+        shell.capture_layout("invalid-carry-screen");
+        let tile = tile_box(shell, TILE).size;
+        change_note_outside(shell, |_, text| {
+            text.replace("carried_fights: my notes\n", "")
+        });
+        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        assert_eq!(tile_box(shell, TILE).size, tile);
+        (lines, tile)
+    });
+    check_plan_space(views);
+}
+
+#[test]
+fn a_repeated_fight_in_the_plan_and_on_the_screen() {
+    let views = crate::gui::harness::layouts("repeated-fight", Seed::Groups, |shell| {
+        crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
+        let more = "- [ ] Watch the road.\n".repeat(80);
+        let note = format!(
+            "## Plan for tonight\n\n- [[{SHRINE}]] at dawn\n- [[{SHRINE}]] at dusk\n{more}"
+        );
+        load_note(shell, &note);
+        shell.click("Events");
+        shell.capture_layout("repeated-fight-plan");
+        let [first, second] =
+            [1, 2].map(|nth| shell.expect_unclipped(&format!("Start fight: {nth} · {SHRINE}")));
+        assert!(first.bottom() <= second.top());
+        let lines = road_tasks(shell);
+        shell.click("DM screen");
+        write_screen(shell, TALL);
+        shell.capture_layout("repeated-fight-screen");
+        let tile = tile_box(shell, TILE);
+        let [first, second] = [1, 2].map(|nth| format!("Start fight for {nth} · {SHRINE}"));
+        shell.expect_unclipped(&first);
+        shell.expect_unclipped(&second);
+        shell.click(&second);
+        assert_eq!(shell.page(), Page::Run);
+        shell.click("DM screen");
+        shell.expect_unclipped(&first);
+        shell.expect_unclipped(&format!("Back to setup for 2 · {SHRINE}"));
+        shell.click("Session");
+        let moved =
+            format!("## Plan for tonight\n\n- [[{SHRINE}]] at dusk\n- [[{SHRINE}]] at dawn\n");
+        load_note(shell, &moved);
+        shell.expect_unclipped(&format!("Back to setup: 1 · {SHRINE}"));
+        shell.expect_unclipped(&format!("Start fight: 2 · {SHRINE}"));
+        load_note(shell, &moved.replace("at dusk", "at noon"));
+        for nth in [1, 2] {
+            shell.expect_unclipped(&format!("Start fight: {nth} · {SHRINE}"));
+        }
+        (lines, tile.size)
+    });
+    check_plan_space(views);
 }
 
 #[test]
@@ -169,11 +276,24 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert!(footer_words(&mut shell).contains(&blocked), "and says why");
     // While the tile has the room, no second line is cut: not beside a blocked button with its
     // icon, and not a long outcome.
-    let tall = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 12, "tabs": [
-            { "id": "view", "kind": "encounters" }] } ] } ] }"#;
-    write_screen(&mut shell, tall);
+    write_screen(&mut shell, TALL);
     shell.press("alt-1");
+    let sizes = [
+        crate::gui::WINDOW_MIN_SIZE,
+        (960., 1080.),
+        crate::gui::WINDOW_SIZE,
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ];
+    let [minimum, narrow, compact, desktop, tall, full] = sizes.map(|(width, height)| {
+        shell.resize(width, height);
+        shell.capture_layout("screen-fight-details");
+        tile_box(&mut shell, TILE).size
+    });
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && desktop.width < full.width);
+    shell.screen_reader();
     let mut taken = Vec::new();
     for width in (1200..=1920).step_by(40) {
         shell.resize(width as f32, 800.);
@@ -183,6 +303,32 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
             |(text, at): &(String, _)| tile.contains(&Bounds::center(at)) && text.contains(" · ");
         let lines: Vec<_> = texts.filter(second).collect();
         assert_eq!(lines.len(), planned.len(), "{lines:?}");
+        if width == 1200 {
+            for name in &planned {
+                let row = shell.expect_unclipped(name.as_str());
+                let (detail, at) = lines
+                    .iter()
+                    .find(|(_, at)| row.contains(&at.center()))
+                    .unwrap();
+                assert_eq!(
+                    shell.accessible("Button", name)["description"],
+                    *detail,
+                    "{name}"
+                );
+                let count = shell.update(|_, window, _| {
+                    crate::gui::kit::measure::plain_lines(
+                        window,
+                        Type::Small,
+                        detail,
+                        at.size.width,
+                    )
+                });
+                assert!(
+                    at.size.height >= Type::Small.line_px() * count as f32,
+                    "{detail} in {at:?}"
+                );
+            }
+        }
         for (text, at) in lines {
             let whole = shell
                 .update(|_, window, _| crate::gui::kit::measure::width(window, Type::Small, &text));
@@ -192,6 +338,32 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         }
         if width == 1200 {
             shell.capture("screen-encounters__02-two-lines__1200x800");
+            let focus = |shell: &mut Shell, capture: &str| {
+                let rivals = &planned[4];
+                shell.press("alt-1 down down down down down");
+                shell.expect_accessible_focus(rivals);
+                shell.capture_step(capture);
+                let row = shell.expect_unclipped(rivals.as_str());
+                let detail = shell.accessible("Button", rivals);
+                let detail = detail["description"].as_str().expect("the roster");
+                assert!(detail.ends_with("2 × Cinder Wolf"), "{detail}");
+                shell
+                    .texts()
+                    .into_iter()
+                    .any(|(text, at)| text == detail && !row.contains(&at.center()))
+            };
+            assert!(
+                !focus(&mut shell, "screen-encounters__03-row-focus"),
+                "the roster fits"
+            );
+            let low = TALL.replace(r#""rows": 12"#, r#""rows": 3"#);
+            write_screen(&mut shell, &low);
+            assert!(
+                focus(&mut shell, "screen-encounters__04-roster"),
+                "show the cut roster"
+            );
+            write_screen(&mut shell, TALL);
+            shell.press("alt-1");
         }
     }
     assert!(taken.contains(&true) && taken.contains(&false));
@@ -208,8 +380,13 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
                 _ => {}
             }
         });
-        shell.expect_unclipped(&format!("Back to {step} for {SHRINE}"));
-        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        let (back, pending) = if step == "setup" {
+            ("1 · ", "2 · ")
+        } else {
+            ("", "")
+        };
+        shell.expect_unclipped(&format!("Back to {step} for {back}{SHRINE}"));
+        shell.expect_unclipped(&format!("Start fight for {pending}{SHRINE}"));
         shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
     }
 
@@ -295,6 +472,14 @@ fn pause(shell: &mut Shell) {
 /// and each tile stands as it did before the fight.
 #[test]
 fn the_log_goes_on_from_the_notes_of_a_fight() {
+    let write_in_fight = |shell: &mut Shell| {
+        shell.click(&format!("Start fight for {SHRINE}"));
+        shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
+        shell.press("ctrl-j");
+        shell.type_text("The key is brass.");
+        shell.click_through(&["Fight menu", "Pause fight"]);
+        assert_eq!(shell.page(), Page::Screen);
+    };
     let logs = crate::gui::harness::layouts("screen-log-after-fight", Seed::Groups, |shell| {
         crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
         load_note(shell, "## What happened\n\nThe ropes were cut.\n");
@@ -304,13 +489,12 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
         let places = |shell: &mut Shell| tiles.map(|id| tile_box(shell, id));
         shell.press("alt-1");
         let before = places(shell);
-        shell.click(&format!("Start fight for {SHRINE}"));
-        shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
-        shell.press("ctrl-j");
-        shell.type_text("The key is brass.");
-        shell.click_through(&["Fight menu", "Pause fight"]);
-        assert_eq!(shell.page(), Page::Screen);
+        write_in_fight(shell);
         shell.capture_layout("screen-after-fight");
+        let resume = format!("Resume fight for {SHRINE}");
+        let button = shell.expect_unclipped(in_table(TILE, &resume));
+        let distance = button.left() - tile_box(shell, TILE).left();
+        let section = words_in(shell, "current-scene");
         assert_eq!(places(shell), before, "each tile is in its place");
         assert!(!shell.notes_open(), "the grid has the log");
         shell.expect_tile_focus("what-happened", "the caret goes on in the log");
@@ -331,10 +515,58 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
         assert!(!shell.notes_open());
         shell.click_through(&["DM screen", "id:run-strip-back"]);
         assert!(!shell.notes_open(), "it stays closed");
-        before[3].size
+        (before[3].size, section, distance)
+    });
+    let logs = logs.map(|(size, section, distance)| {
+        assert!(
+            *distance <= crate::gui::theme::READER_MEASURE,
+            "Resume must stay beside its short fight. It is {distance:?} from the tile edge."
+        );
+        assert!(
+            section.contains(SHRINE),
+            "the next section is tonight’s plan: {section}"
+        );
+        assert!(!section.contains("The key is brass."), "{section}");
+        *size
     });
     assert!(logs.compact.width < logs.desktop.width && logs.desktop.width < logs.full_4k.width);
     assert!(logs.minimum.height < logs.narrow.height && logs.desktop.height < logs.tall.height);
+
+    // Starting play saves the default section, even before the log has its first words.
+    let mut shell = Shell::new("screen-empty-log", Seed::Groups);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Ash on the Road");
+    load_note(&mut shell, "## What happened\n\n");
+    add_to_plan(&mut shell, &[SHRINE]);
+    shell.click("DM screen");
+    write_in_fight(&mut shell);
+    shell.expect_tile_text("what-happened", "The key is brass.", "the first words");
+    shell.capture_step("screen-first-log__03-started-empty");
+    shell.expect_tile_text("current-scene", SHRINE, "the plan beside the new log");
+
+    // The log can be the only section or one that the DM chose.
+    let mut shell = Shell::new("screen-first-log", Seed::Groups);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Harbor");
+    load_note(&mut shell, "## What happened\n\nThe ropes were cut.\n");
+    shell.click("DM screen");
+    let own = |shell: &mut Shell| {
+        shell.expect_tile_text("what-happened", "The ropes were cut.", "the log");
+        shell.expect_tile_text(
+            "current-scene",
+            "The What happened tile has these words.",
+            "one copy",
+        );
+        assert!(!words_in(shell, "current-scene").contains("The ropes were cut."));
+    };
+    own(&mut shell);
+    shell.capture_step("screen-first-log__01-only");
+    load_note(
+        &mut shell,
+        "## What happened\n\nThe ropes were cut.\n\n## The gate\n\nFind the key.\n",
+    );
+    shell.expect_tile_text("current-scene", "Find the key.", "the next section");
+    shell.press("ctrl-shift-pageup");
+    own(&mut shell);
+    shell.capture_step("screen-first-log__02-chosen");
 }
 
 /// The table of a fight that starts on the DM screen: from where, by the state of play. The
@@ -385,9 +617,14 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
             let shown = (shell.page(), shell.selected_session());
             assert_eq!(shown, (Page::Sessions, session), "not the other note");
             shell.expect_contains(gone);
+            shell.expect_contains("then press F5");
+            shell.expect_unclipped("Open folder");
+            shell.expect_unclipped("Back to DM screen");
             shell.capture("screen-fight-plays__04-open-session__1920x1080");
+            shell.click("Back to DM screen");
             fs::rename(&away, &path).unwrap();
-            shell.refresh_sessions();
+            shell.press("f5");
+            shell.expect_words("The ropes were cut.");
         }
 
         // Splat reads no session file while a form is open: the press finds what a sync did.
@@ -498,6 +735,11 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                 let run = shell.read_run(|run| run.id());
                 let owner = shell.read_app(|app| app.timeline.run_session(run));
                 assert_eq!(owner, session, "it started in the first session");
+                assert!(shell.read_app(|app| app.timeline.run_is_in(run, second)));
+                shell.click("Fight menu");
+                shell.expect_contains("The ford");
+                shell.capture_step("screen-fight-plays__08-later-session");
+                shell.press("escape");
                 pause(&mut shell);
                 assert_eq!(rows(&mut shell)[0], format!("Read fight: {RUN}"));
                 shell.expect_unclipped(&format!("Resume fight for {RUN}"));
@@ -515,12 +757,28 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                     fs::remove_file(&other).unwrap();
                 }
                 shell.refresh_sessions();
+                if !only {
+                    shell.click("id:run-strip-back");
+                    shell.press("ctrl-j");
+                    shell.expect_unclipped("id:notes-panel-sessions");
+                    shell.capture_step("screen-fight-plays__09-panel");
+                    shell.click("id:notes-panel-sessions");
+                    assert_eq!(shell.selected_session(), session, "the fight's note");
+                    shell.expect_contains("then press F5");
+                    shell.update_and_notify(|root| root.app.sessions.open(newer));
+                }
                 shell.click("DM screen");
-                click_in(&mut shell, TILE, "Open Session");
+                shell.expect_unclipped("id:play-repair");
+                let links = crate::gui::kit::probe::find_all("Open Session");
+                assert_eq!(links.len(), 1, "one route for the missing session");
+                shell.click("Open Session");
                 let shown = (shell.page(), shell.selected_session());
                 assert_eq!(shown, (Page::Sessions, session), "in play too");
                 let lost = "Splat cannot find the note of “Session 1: Ash on the Road”.";
                 shell.expect_contains(lost);
+                shell.expect_contains("then press F5");
+                shell.expect_unclipped("Open folder");
+                shell.expect_unclipped("Back to DM screen");
                 shell.capture(match only {
                     false => "screen-fight-plays__05-in-play__1920x1080",
                     true => "screen-fight-plays__06-only-session__1920x1080",
@@ -540,6 +798,165 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         assert_eq!(now(&mut shell), (Page::Run, None), "{way} with no session");
         shell.expect_absent("Play of “", "no play starts");
         pause(&mut shell);
+    }
+}
+
+#[test]
+fn a_missing_session_has_one_way_to_repair_and_return() {
+    let size = crate::gui::harness::layouts("screen-session-away", Seed::Campaign, |shell| {
+        harbour(shell);
+        let played = shell.explicit_play().unwrap();
+        let file = session_file(shell);
+        let away = file.with_extension("away");
+        let (newer, _) = synced_session(shell);
+        shell.click("Session");
+        shell.update_and_notify(|root| root.app.sessions.open(newer));
+        fs::rename(&file, &away).unwrap();
+        shell.refresh_sessions();
+        shell.click("DM screen");
+        shell.expect_unclipped("id:play-repair");
+        assert_eq!(crate::gui::kit::probe::find_all("Open Session").len(), 1);
+        let space = tile_box(shell, "what-happened").size;
+        shell.capture_layout("screen-session-away");
+        assert_eq!(shell.selected_session(), Some(newer));
+        shell.click("Open Session");
+        assert_eq!(shell.selected_session(), Some(played));
+        shell.expect_contains("The harbour");
+        let folder = shell.expect_unclipped("Open folder");
+        shell.expect_unclipped("Back to DM screen");
+        shell.capture_layout("screen-session-restore");
+        let message = shell
+            .text_bounds(|s| s.starts_with("Splat cannot find the note of"))
+            .unwrap();
+        let advice = shell.text_bounds(|s| s.contains("then press F5")).unwrap();
+        assert_eq!(advice.left(), message.left());
+        // A Link extends the hit area by XS on each side of the words.
+        assert_eq!(folder.left() + XS, message.left());
+        shell.hint_at(
+            folder.center(),
+            &file.parent().unwrap().display().to_string(),
+        );
+        shell.click("Back to DM screen");
+        assert_eq!(shell.page(), Page::Screen);
+
+        // The same choice in Notes replaces the one under the bar.
+        shell.update_and_notify(|root| root.app.sessions.open(newer));
+        shell.press("ctrl-j");
+        shell.expect_unclipped("id:notes-panel-sessions");
+        assert_eq!(crate::gui::kit::probe::find_all("Open Session").len(), 1);
+        shell.capture_layout("screen-session-panel");
+        shell.click("id:notes-panel-sessions");
+        assert_eq!(shell.selected_session(), Some(played), "the missing note");
+        assert!(!shell.notes_open());
+        shell.expect_contains("then press F5");
+
+        let repair = "Restore the note in “Sessions”, then press F5.";
+        let replies = |shell: &mut Shell| {
+            shell
+                .texts()
+                .iter()
+                .filter(|(words, _)| words.contains(repair))
+                .count()
+        };
+        assert_eq!(replies(shell), 1, "the page itself");
+        let notes = shell.expect_unclipped("id:nav-notes");
+        shell.hint_at(notes.center(), repair);
+        assert_eq!(replies(shell), 2, "the Notes hint agrees with the page");
+        shell.hint_at(
+            folder.center(),
+            &file.parent().unwrap().display().to_string(),
+        );
+        shell.press("ctrl-j");
+        assert_eq!(replies(shell), 2, "Ctrl+J names the same repair");
+        shell.expect_absent("Choose a session to play", "play is still in progress");
+        assert_eq!(shell.selected_session(), Some(played));
+        assert_eq!(
+            shell.read_app(|app| app.sessions.explicit_play()),
+            Some(played)
+        );
+        shell.expect_unclipped("Open folder");
+        shell.expect_unclipped("Back to DM screen");
+        shell.capture_layout("screen-session-notes-away");
+        space
+    });
+    assert!(size.minimum.height < size.narrow.height && size.desktop.height < size.tall.height);
+    assert!(size.compact.width < size.desktop.width && size.desktop.width < size.full_4k.width);
+}
+
+#[test]
+fn a_fight_asks_before_reopening_a_past_session() {
+    for way in WAYS {
+        let name = format!("screen-fight-past-{way}");
+        let size = if way == "bar" {
+            SIZES[1]
+        } else {
+            crate::gui::WINDOW_MIN_SIZE
+        };
+        let mut shell = tonight(&name, size);
+        one_paused(&mut shell);
+        shell.click("End play");
+        let session = shell.selected_session();
+        let path = session_file(&mut shell);
+        change_note_outside(&mut shell, |_, file| {
+            let date = file
+                .lines()
+                .find(|s| s.starts_with("session_date:"))
+                .unwrap();
+            file.replacen(date, "session_date: 2025-12-24", 1)
+        });
+        let before = fs::read(&path).unwrap();
+        shell.click("DM screen");
+        let events = timeline_events(&mut shell);
+        fight_by(&mut shell, way);
+        assert_eq!(shell.page(), Page::Screen, "{way} must wait before opening");
+        shell.expect_contains("2025-12-24");
+        shell.expect_unclipped("Play again");
+        shell.expect_unclipped("id:fight-session-new");
+        shell.expect_focus("id:fight-session-cancel");
+        if way == "Start" {
+            shell.capture_step("screen-fight-past__01-ask");
+        }
+        shell.press("escape");
+        assert_eq!(play_places(&mut shell), [None, None]);
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        assert_eq!(timeline_events(&mut shell), events, "{way} adds no event");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        if way == "Start" {
+            fight_by(&mut shell, way);
+            shell.click("id:fight-session-new");
+            shell.expect_focus("Session title");
+            assert_eq!(play_places(&mut shell), [None, None]);
+            assert_eq!(timeline_events(&mut shell), events);
+            assert_eq!(fs::read(&path).unwrap(), before);
+            shell.press("escape");
+            shell.click("DM screen");
+
+            // The planned fight can change while the question is open.
+            fight_by(&mut shell, way);
+            shell.expect_focus("id:fight-session-cancel");
+            let bad = bad_fight_links(std::str::from_utf8(&before).unwrap());
+            fs::write(&path, &bad).unwrap();
+            shell.click("Play again");
+            assert_eq!(
+                shell.page(),
+                Page::Screen,
+                "check the plan after the answer"
+            );
+            assert_eq!(play_places(&mut shell), [None, None]);
+            assert!(!shell.read_app(|app| app.encounters.has_run()));
+            shell.expect_contains("carried_fights");
+            assert_eq!(timeline_events(&mut shell), events);
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+            fs::write(&path, &before).unwrap();
+            shell.update_and_notify(|root| root.app.sessions.check_files());
+        }
+        fight_by(&mut shell, way);
+        shell.click("Play again");
+        assert_eq!(
+            (shell.page(), shell.explicit_play()),
+            (Page::Run, session),
+            "{way}"
+        );
     }
 }
 

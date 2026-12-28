@@ -673,11 +673,16 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     (rows, flags, duplicates)
 }
 
+/// The file name, without its folder and extension, as Timeline compares it.
+pub fn session_link_key(stem: &str) -> String {
+    stem.to_ascii_lowercase()
+}
+
 fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mut Vec<Flag>) {
     let mut names = HashMap::new();
     for (&id, name) in sessions {
         names
-            .entry(name.to_ascii_lowercase())
+            .entry(session_link_key(name))
             .and_modify(|only| *only = None)
             .or_insert(Some(id));
     }
@@ -692,12 +697,16 @@ fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mu
             }
             let target = Inside::whole(value).unwrap_or(Inside::of(value)).target;
             let target = target.trim_end_matches(".md");
-            match names.get(&target.to_ascii_lowercase()) {
+            match names.get(&session_link_key(target)) {
                 Some(&Some(id)) if !gone => session = Some(id),
-                _ => flags.push(Flag::new(
-                    line.line,
-                    "Session link not found. The saved session id is used.".into(),
-                )),
+                _ => {
+                    let why = if saved.is_some() {
+                        "Session link not found. The saved session id is used.".into()
+                    } else {
+                        format!("Session link {value} has no unique match. No session is linked.")
+                    };
+                    flags.push(Flag::new(line.line, why));
+                }
             }
         }
         row.event.session = session;
@@ -1043,6 +1052,25 @@ fn session_line(text: &str) -> Option<(&str, Option<Uuid>)> {
     Some((&text[line.range.clone()], row.event.session))
 }
 
+fn same_handwritten_link(was: &str, now: &str) -> bool {
+    matches!(session_line(was), Some((line, None)) if session_line(now) == Some((line, None)))
+}
+
+impl Piece {
+    /// Undo can keep a new owner if the same handwritten link survives the edit both ways.
+    pub fn just_resolved(&self, left: &Self, restore: &Self) -> bool {
+        if self.event.session.is_none()
+            || left.event.session.is_some()
+            || restore.event.session.is_some()
+        {
+            return false;
+        }
+        let mut expected = left.clone();
+        expected.event.session = self.event.session;
+        *self == expected && same_handwritten_link(&left.words, &restore.words)
+    }
+}
+
 impl Story {
     /// A hand-written link follows creation and deletion. A rename or reassignment still needs
     /// the DM's decision. Keep the old owner in memory until the write succeeds.
@@ -1064,8 +1092,7 @@ impl Story {
                 _ => continue,
             }
             if let Some((_, was)) = self.saved.get(&event.id)
-                && let Some((line, None)) = session_line(was)
-                && session_line(now) == Some((line, None))
+                && same_handwritten_link(was, now)
             {
                 expected.to_mut()[at].session = owner;
             }
@@ -1920,6 +1947,18 @@ mod tests {
             let text = text.replace("[[Session 2]]", link);
             assert_eq!(found(&text), (Some(first), 1), "the DM took the link away");
         }
+        let missing = text.replace("[[Session 2]]", "[[Missing]]");
+        let fallback = read(&missing, Some(&sessions));
+        assert!(fallback.flags[0].message.contains("saved session id"));
+        let plain = missing.replace(&format!("  %% splat session={first} %%\n"), "");
+        let unlinked = read(&plain, Some(&sessions));
+        assert_eq!(unlinked.events[0].session, None);
+        let why = &unlinked.flags[0].message;
+        assert!(
+            why.contains("[[Missing]]") && why.contains("No session is linked."),
+            "{why}"
+        );
+        assert!(!why.contains("saved session"), "{why}");
         let text = text.replace(&first.to_string(), &gone.to_string());
         assert_eq!(found(&text), (Some(gone), 1));
     }

@@ -324,11 +324,10 @@ fn head(
         let plan = plan.filter(|_| !changed);
         let button = kit::Button::quiet("encounter-plan", words)
             .blocked(plan.is_none().then_some("Save the encounter first."));
-        let button = match plan {
+        match plan {
             Some(plan) => button.on_click(list::act(cx, ListAction::Plan(plan))),
             None => button,
-        };
-        div().flex_none().py(XS).child(button)
+        }
     });
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
@@ -341,25 +340,22 @@ fn head(
         let status = kit::Status::new(icons::RUN, words, colors().muted);
         kit::status(&status)
     });
-    let actions = kit::h_flex()
-        .flex_1()
-        // On the line of Back only when the save state has room beside its button.
-        .min_w(PANEL_MIN_WIDTH + S)
-        .items_start()
-        .gap(S)
-        .child(div().flex_1().min_w_0().child(bar))
-        .children(plan)
-        .children(start.map(|start| start_buttons(&start, state.changed, cx)));
-    let toolbar = kit::wrapping_row()
-        .items_center()
-        .gap_x(S)
-        .gap_y(XS)
-        .child(kit::button::flush_toolbar(back))
-        .children(running);
+    // Reserve room for the save state and its button. The fight buttons can wrap together.
+    let toolbar = |name: Option<Div>| {
+        kit::wrapping_row()
+            .gap_x(S)
+            .gap_y(XS)
+            .child(kit::button::flush_toolbar(back))
+            .children(running)
+            .children(name)
+            .child(div().flex_1().min_w(PANEL_MIN_WIDTH).child(bar))
+            .children(plan)
+            .children(start.map(|start| start_buttons(&start, changed, cx)))
+    };
     let name = div().min_w_0().child(name);
     let head = match layout {
         Layout::Beside(_) => {
-            let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
+            let toolbar = toolbar(Some(name.w(READER_MEASURE)));
             // Split the padding so a result clears the name as well as the rule below.
             let gap = XS / 2.;
             kit::v_flex()
@@ -382,7 +378,7 @@ fn head(
             kit::v_flex()
                 .gap(XS)
                 .pb(XS)
-                .child(toolbar.child(actions))
+                .child(toolbar(None))
                 .child(title)
         }
     };
@@ -392,9 +388,14 @@ fn head(
 fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {
     let press = |cx: &mut Context<SplatRoot>, another: bool| {
         press(cx, move |root| {
-            if let Some(active) = root.app.campaigns.active_campaign() {
-                root.app.encounters.start(another, &active);
-            }
+            let Some(id) = root.app.encounters.open.id() else {
+                return;
+            };
+            crate::gui::pages::sessions::fight::draft(root, id, another, move |root| {
+                if let Some(active) = root.app.campaigns.active_campaign() {
+                    root.app.encounters.start(another, &active);
+                }
+            });
         })
     };
     let first = kit::Button::secondary("encounter-start", start.word)
@@ -418,7 +419,6 @@ fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> D
     kit::h_flex()
         .flex_none()
         .gap(S)
-        .py(XS)
         .child(first)
         .children(another)
 }
@@ -828,21 +828,15 @@ pub(super) struct GroupOwners {
 
 impl kit::PickerSource<SplatRoot> for GroupOwners {
     type Key = Uuid;
-    type Matches = Vec<(Uuid, String)>;
-    type Revision = (
-        Option<crate::design::memo::Revision>,
-        Option<(Uuid, String)>,
-        crate::design::memo::Revision,
-    );
+    type Matches = splat_encounters_ui::encounters::OwnerChoices;
+    type Revision = splat_encounters_ui::encounters::OwnerRevision;
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
-        let page = &root.app.encounters;
-        let open = page
-            .open
-            .draft
-            .as_ref()
-            .map(|draft| (draft.id, draft.name.clone()));
-        (page.plan_revision(), open, page.drafts_revision())
+        root.app.encounters.owner_revision(self.unsaved)
+    }
+
+    fn starting(&self, _: &SplatRoot, found: &Self::Matches, words: &str) -> Option<usize> {
+        found.starting(words)
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
@@ -859,12 +853,12 @@ impl kit::PickerSource<SplatRoot> for GroupOwners {
         found: &Self::Matches,
         range: std::ops::Range<usize>,
     ) -> Vec<kit::PickerRow<Uuid>> {
-        let row = |(id, label): &(Uuid, String)| {
+        let row = |(id, label): (Uuid, String)| {
             use kit::picker::Detail;
             let page = &root.app.encounters;
-            let facts = page.draft_summary(*id).map(SharedString::from);
+            let facts = page.draft_summary(id).map(SharedString::from);
             let name = page
-                .encounter_name(*id)
+                .encounter_name(id)
                 .map(splat_encounters_ui::encounters::shown_name);
             let end = name
                 .and_then(|name| label.strip_prefix(name)?.strip_prefix(' '))
@@ -876,16 +870,19 @@ impl kit::PickerSource<SplatRoot> for GroupOwners {
                 _ => (label.as_str(), facts.map(Detail::Words)),
             };
             kit::PickerRow {
-                key: *id,
+                key: id,
                 words: words.to_owned().into(),
                 detail,
             }
         };
-        found[range].iter().map(row).collect()
+        range
+            .filter_map(|at| found.get(&root.app.encounters, at))
+            .map(row)
+            .collect()
     }
 
     fn position(&self, _: &SplatRoot, found: &Self::Matches, key: &Uuid) -> Option<usize> {
-        found.iter().position(|(id, _)| id == key)
+        found.position(*key)
     }
 }
 

@@ -233,7 +233,7 @@ pub(crate) fn render(
     let pane = if let Some(beside) = beside
         && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
-        let connections = reader::connections(root, &index.items[at], &index, cx);
+        let connections = reader::connections(root, &index.items[at], &index, window, cx);
         let range = reader::CONNECTIONS_WIDTH..spare;
         let size = kit::EdgeColumn::list(kit::edge::CONNECTIONS, beside, range);
         kit::ListDetail::with_aside(
@@ -262,10 +262,11 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return;
     };
     let page = &mut root.app.world_page;
+    let read = root.app.lookup.index_read();
     match page.pane(&index) {
         Pane::Repair => page.save_repair(&campaign, false),
-        Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index),
-        Pane::Creation => page.card_act(CardAct::Save, &campaign, &index),
+        Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index, read),
+        Pane::Creation => page.card_act(CardAct::Save, &campaign, &index, read),
         _ => {}
     }
     cx.notify();
@@ -322,7 +323,7 @@ fn header(
         let status = kit::Status::new(icons::WARN, fixing, c.result.warning);
         let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
         if kit::menu::is_open(&id.into(), window, cx) {
-            for at in index.note_faults().listed() {
+            for &at in index.notes_to_fix() {
                 let id = index.items[at].entry.id;
                 menu = menu.item(
                     kit::MenuItem::keyed(id.to_string(), index.shown_name(at))

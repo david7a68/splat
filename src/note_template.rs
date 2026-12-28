@@ -1,5 +1,7 @@
 //! The templates in the session folder's `Templates`, and the names filled in them: `{{title}}`,
 //! `{{date}}`, `{{date:<format>}}`, `{{time}}` and the caller's own. Other names stay as written.
+use crate::persistence::Campaign;
+use crate::session_notes::CampaignFolders;
 use crate::world::properties::Properties;
 use jiff::{civil, fmt::strtime::BrokenDownTime};
 use serde_yaml_ng::{Mapping, Value};
@@ -19,28 +21,38 @@ pub struct Stored {
     pub body: Result<String, String>,
 }
 
-pub fn stored(sessions: &Path) -> Vec<Stored> {
-    std::fs::read_dir(folder(sessions))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|file| splat::content::is_note_file(&file.path()))
-        .filter_map(|file| {
-            let path = file.path();
-            Some(Stored {
-                name: path.file_stem()?.to_string_lossy().into_owned(),
-                body: std::fs::read_to_string(&path).map_err(|error| {
-                    let fault = splat_content::file_fault::FileFault::read(&path, &error);
-                    if error.kind() == std::io::ErrorKind::InvalidData {
-                        format!("{} Save it as UTF-8.", fault.headline())
-                    } else {
-                        fault.message()
-                    }
-                }),
-                path,
-            })
-        })
-        .collect()
+pub fn stored(sessions: &Path, campaign: Option<&Campaign>) -> Result<Vec<Stored>, String> {
+    use splat_content::file_fault::FileFault;
+    let templates = folder(sessions);
+    let fault = |error| FileFault::read(&templates, &error).message();
+    let entries = match std::fs::read_dir(&templates) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(fault(error)),
+    };
+    CampaignFolders::new(campaign.map(|c| c.files_in(sessions))).check_folder(&templates)?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(fault)?.path();
+        if !splat::content::is_note_file(&path) {
+            continue;
+        }
+        let body = std::fs::read_to_string(&path).map_err(|error| {
+            let fault = FileFault::read(&path, &error);
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                format!("{} Save it as UTF-8.", fault.headline())
+            } else {
+                fault.message()
+            }
+        });
+        let name = path
+            .file_stem()
+            .expect("a template file")
+            .to_string_lossy()
+            .into_owned();
+        files.push(Stored { name, path, body });
+    }
+    Ok(files)
 }
 
 fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
@@ -73,25 +85,103 @@ fn unique<T>(mut files: Vec<T>, path: impl Fn(&T) -> &Path) -> BTreeMap<String, 
     types
 }
 
-pub fn by_type(sessions: &Path) -> BTreeMap<String, Result<Stored, String>> {
-    unique(stored(sessions), |file| &file.path)
+pub(crate) fn by_type(
+    campaign: &Campaign,
+    index: Option<&crate::lookup::ContentIndex>,
+    kind: &crate::world::WorldType,
+) -> Result<Option<Stored>, String> {
+    use crate::content_workspace::{CampaignDocument, CampaignReadError};
+    use crate::world::{template_name, uses_template};
+    let folder = campaign.read_folder()?;
+    let document = CampaignDocument::read_in(campaign, &folder);
+    let index = index.filter(|i| i.belongs_to(campaign));
+    // An explicit Create can still use the starter sections that this campaign offered.
+    // Never borrow the replacement campaign’s settings or drop a promised template.
+    if matches!(document, Err(CampaignReadError::Replaced(_)))
+        && index.is_some_and(|i| !uses_template(i, kind))
+    {
+        return Ok(None);
+    }
+    let prior = index.map(|i| &i.template_folder);
+    let sessions =
+        crate::session_notes::FolderChoice::for_templates(&document, prior).current(campaign)?;
+    let files = stored(&sessions, Some(campaign))?;
+    unique(files, |file| &file.path)
+        .remove(&template_name(kind))
+        .transpose()
 }
 
-/// A change to a readable template's words alone does not change the preview.
-/// Create reads those words again at the press.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Hints {
+    pub folder_error: Option<String>,
+    pub previews: imbl::OrdMap<String, Result<String, String>>,
+    /// Unreadable files and Splat entries belong to the campaign catalogue as well.
+    /// Keep their identity by file, even when two files give the same preview.
+    pub catalogue: imbl::OrdMap<PathBuf, Result<u64, String>>,
+}
+
+impl Hints {
+    pub(crate) fn failed(why: String) -> Self {
+        Self {
+            folder_error: Some(why),
+            ..Self::default()
+        }
+    }
+}
+
+/// A template’s ordinary text does not change its preview. Create reads it at the press.
 pub(crate) fn hints<'a>(
-    files: impl Iterator<Item = (&'a Path, Option<&'a String>)>,
-) -> imbl::OrdMap<String, Result<String, String>> {
-    unique(files.collect(), |file| file.0)
+    root: &Path,
+    sessions: &Path,
+    files: Result<impl Iterator<Item = (&'a Path, Result<&'a str, &'a String>)>, &'a String>,
+) -> Hints {
+    let files = match files {
+        Ok(files) => files.collect::<Vec<_>>(),
+        Err(why) => return Hints::failed(why.clone()),
+    };
+    let mut catalogue = imbl::OrdMap::new();
+    if crate::world::scan_reaches(root, &folder(sessions)) {
+        for &(path, body) in &files {
+            let name = file_name(path);
+            if let Ok(text) = body {
+                let (entry, faults) = splat::content::file_reading(&name, text);
+                if !entry && faults.is_empty() {
+                    continue;
+                }
+            }
+            if !name.starts_with('.')
+                && !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink() || m.is_dir())
+            {
+                let revision = body.map(crate::lookup::text_hash).map_err(Clone::clone);
+                catalogue.insert(path.to_owned(), revision);
+            }
+        }
+    }
+    let previews = unique(files, |file| file.0)
         .into_iter()
         .map(|(name, file)| {
-            let hint = file.and_then(|(path, error)| match error {
-                Some(why) => Err(why.clone()),
-                None => Ok(format!("Template · {}", file_name(path))),
+            let hint = file.and_then(|(path, body)| match body {
+                Err(why) => Err(why.clone()),
+                Ok(text) => {
+                    let mut hint = format!("Template · {}", file_name(path));
+                    let title = session_heading(text);
+                    if text
+                        .match_indices("{{number}}")
+                        .any(|(at, _)| title.as_ref().is_none_or(|range| !range.contains(&at)))
+                    {
+                        hint.push_str(" · World leaves {{number}} as written.");
+                    }
+                    Ok(hint)
+                }
             });
             (name, hint)
         })
-        .collect()
+        .collect();
+    Hints {
+        folder_error: None,
+        previews,
+        catalogue,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,14 +350,18 @@ fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<S
     Some(out)
 }
 
+fn session_heading(template: &str) -> Option<std::ops::Range<usize>> {
+    let body = crate::session_notes::split_note(template)
+        .map_or(template, |(_, body)| body)
+        .trim_start_matches(['\r', '\n']);
+    let start = template.len() - body.len();
+    (body.lines().next() == Some(SESSION_TITLE)).then_some(start..start + SESSION_TITLE.len())
+}
+
 /// Adapt only the default heading at the start of the body, before filling any names.
 pub fn fill_world(mut template: String, title: &str, campaign: &str, stamp: &str) -> String {
-    let body = crate::session_notes::split_note(&template)
-        .map_or(template.as_str(), |(_, body)| body)
-        .trim_start_matches(['\r', '\n']);
-    if body.lines().next() == Some(SESSION_TITLE) {
-        let start = template.len() - body.len();
-        template.replace_range(start..start + SESSION_TITLE.len(), WORLD_TITLE);
+    if let Some(title) = session_heading(&template) {
+        template.replace_range(title, WORLD_TITLE);
     }
     let own = [("campaign", campaign.to_owned())];
     let own = &own;

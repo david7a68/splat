@@ -11,7 +11,7 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{Entry, Reference, creature_filter, links::Inside};
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceGroup, ChoiceList};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
@@ -33,13 +33,31 @@ pub mod filters;
 mod load;
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
+#[path = "lookup/places.rs"]
+mod places;
 #[path = "lookup/rule_links.rs"]
 mod rule_links;
 #[path = "lookup/search.rs"]
 mod search;
+#[path = "lookup/watch.rs"]
+mod watch;
+#[path = "lookup/world_list.rs"]
+mod world_list;
+pub use load::WorldEdit;
 pub use panel_view::*;
+pub use search::{EntryRows, ExactChoice};
+pub use world_list::{BrokenPaths, GroupKey, WorldGroups, WorldList, WorldRows};
+
+fn number(at: usize) -> u32 {
+    u32::try_from(at).expect("fewer than 2^32 notes")
+}
 
 pub const SEARCH_NAME: &str = "Search everything";
+
+#[cfg(test)]
+thread_local! {
+    static OUTLINES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WrittenIn {
@@ -161,8 +179,6 @@ impl NoteFile {
     }
 }
 
-pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
-
 #[derive(Clone)]
 pub struct Item {
     pub entry: Entry,
@@ -196,6 +212,13 @@ pub struct Item {
 pub struct Mention {
     pub source: usize,
     pub line: Option<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOT_CANDIDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TABLE_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static MENTIONS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Finds the notes that a text names, by link or by name.
@@ -337,12 +360,22 @@ impl EntryFile {
     }
 }
 
+/// Which change a reader of the immediately preceding generation can follow.
+#[derive(Clone)]
+enum WorldChange {
+    Replaced(Vec<usize>),
+    Added { at: usize, sources: Arc<[usize]> },
+    Catalogue,
+}
+
 #[derive(Clone, Default)]
 pub struct ContentIndex {
     pub spelling: crate::spelling::Vocabulary,
     pub campaign: Option<Campaign>,
+    pub(crate) other_campaigns: Arc<splat::content::OtherCampaigns>,
     manifest: Option<Result<String, String>>,
     pub(crate) timeline_folder: Option<PathBuf>,
+    pub(crate) template_folder: crate::session_notes::FolderChoice,
     modules: Vec<Module>,
     pub items: imbl::Vector<Arc<Item>>,
     pub(crate) link_generation: u64,
@@ -351,43 +384,49 @@ pub struct ContentIndex {
     generation: u64,
     /// Generation of the last successful read of all folders. Following a note keeps it.
     last_full_read: u64,
-    /// The notes that changed since a generation, when nothing moved.
-    change: Option<(u64, Vec<usize>)>,
+    /// The catalogue that supplied the last full reading, including its file errors.
+    catalogue: Option<design::memo::Revision>,
+    change: Option<(u64, WorldChange)>,
     tables: Arc<load::Tables>,
+    /// Headings follow the text of a note, even when the title did not move.
+    headings: search::Headings,
+    world_order: world_list::Groups,
     pub world_checks: Arc<world::checks::Checks>,
     pub stories: world::stories::Stories,
     spell_cache: Arc<crate::library::spells::SpellCache>,
     images: Arc<world::Images>,
-    canvases: Arc<Vec<String>>,
-    mentions: imbl::HashMap<Uuid, Vec<Mention>>,
+    canvases: Arc<Canvases>,
+    /// Target, then source. One source can name a popular target on several lines.
+    mentions: imbl::OrdMap<(Uuid, usize), Arc<[Mention]>>,
     mention_matcher: Arc<MentionMatcher>,
     groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
     members: imbl::HashMap<Uuid, Vec<usize>>,
-    inside: imbl::HashMap<Uuid, Vec<usize>>,
     residents: imbl::HashMap<Uuid, Vec<usize>>,
     pub(crate) relationships: world::related::Relationships,
     /// The place that each note is in.
-    parents: Arc<HashMap<usize, usize>>,
+    parents: Arc<places::Parents>,
     /// Each file and its stamp before it was read.
-    files_seen: imbl::HashMap<PathBuf, world::Stamp>,
-    pub errors: Vec<String>,
-    loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
+    files_seen: imbl::OrdMap<PathBuf, world::Stamp>,
+    /// Sorted so a reader or an edit can find one file's warnings.
+    pub errors: imbl::Vector<String>,
+    loot: Arc<std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     pub world_lists: Arc<WorldLists>,
-    pub(crate) template_hints: imbl::OrdMap<String, Result<String, String>>,
-    pub broken_world: Vec<(String, String)>,
-    pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
+    pub(crate) template_hints: crate::note_template::Hints,
+    pub broken_world: Arc<Vec<(String, String)>>,
+    pub broken_paths: Arc<BrokenPaths>,
+    pub duplicate_world: Arc<BTreeMap<String, Arc<[DuplicateCopy]>>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
     /// The names and the facts of each item.
     shelf: Shelf,
     /// The text of each note, and the headings of a session. Rules and creatures have `bodies`.
-    texts: matching::SearchIndex,
+    texts: matching::BodyIndex,
     facets: imbl::Vector<Option<creature_filter::Facets>>,
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
-    /// The name and the aliases of each item, each on a line that starts with a line break.
-    name_words: matching::LiteralIndex,
+    /// The titles and aliases that can name a link.
+    name_words: matching::Labels,
+    locations: Arc<matching::shelf::RoaringBitmap>,
     bodies: Arc<crate::body_search::Bodies>,
-    world_counts: Arc<creature_filter::Counts>,
     pub world_choices: Arc<creature_filter::Choices>,
 }
 
@@ -506,6 +545,12 @@ impl Item {
         self.literal_name(words)?.1
     }
 
+    fn location(&self) -> Option<&Entry> {
+        let entry = &self.entry;
+        (entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION)
+            .then_some(entry)
+    }
+
     pub fn in_world(&self) -> bool {
         self.is_world_note() || self.entry.kind == "world"
     }
@@ -520,6 +565,8 @@ impl Item {
 
     /// The headings of a campaign note, without its title.
     fn headings(&self) -> &[(String, bool)] {
+        #[cfg(test)]
+        OUTLINES_READ.set(OUTLINES_READ.get() + 1);
         if !self.is_private() || (self.entry.kind != "world" && !self.is_note()) {
             return &[];
         }
@@ -779,7 +826,7 @@ fn session_names<'a>(
         *stems.entry(stem).or_default() += 1;
     }
     let mut names = HashMap::new();
-    for note in crate::session_notes::list_notes(folder) {
+    for note in crate::session_notes::notes_in(folder, Some(campaign.files_in(folder))) {
         if let Ok(path) = note.path.strip_prefix(&campaign.path) {
             let [_, path] = file_keys(&path.to_string_lossy().replace('\\', "/"));
             names.insert(path, note.label());
@@ -800,6 +847,18 @@ pub enum Changed {
 }
 
 impl Changed {
+    /// A template preview alone can belong to an external folder. The index reports
+    /// a change to the campaign’s unreadable files when the new reading lands.
+    fn affects_other_readers(&self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Notes(files) => files
+                .iter()
+                .any(|(_, path)| path != crate::session_notes::TEMPLATES),
+            Self::Everything => true,
+        }
+    }
+
     pub fn note(campaign: Uuid, path: &str) -> Self {
         Self::file(crate::library::OwnerKey::Campaign(campaign), path)
     }
@@ -898,13 +957,30 @@ fn text_words(item: &Item, add: &mut dyn FnMut(&str)) {
 }
 
 /// The names that a link can use. A transcript has none.
-fn name_words(item: &Item, add: &mut dyn FnMut(&str)) {
+fn name_words(item: &Item) -> Vec<String> {
     if item.note_role() == Some(Role::Transcript) {
-        return;
+        return Vec::new();
     }
-    add(&format!("\n{}", item.lower));
-    for alias in item.aliases() {
-        add(&alias.to_lowercase());
+    let aliases = item.aliases().into_iter().map(str::to_lowercase);
+    std::iter::once(item.lower.clone()).chain(aliases).collect()
+}
+
+#[derive(Default)]
+struct Canvases {
+    names: Vec<String>,
+    labels: matching::Labels,
+}
+
+impl Canvases {
+    fn new(names: Vec<String>) -> Self {
+        let labels = matching::Labels::new(names.iter().map(|name| {
+            if world::canvas::link(name, None).is_none() {
+                return Vec::new();
+            }
+            let lower = name.to_lowercase();
+            vec![lower.clone(), format!("{lower}.canvas")]
+        }));
+        Self { names, labels }
     }
 }
 
@@ -929,6 +1005,9 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
         }
         add(&item.entry.body.to_lowercase());
         crate::link_rename::escaped_paths(&item.entry.body, add);
+    }
+    // A new campaign note can complete a group or other link in a package.
+    if item.is_private() || item.in_world() {
         for (key, value) in item.entry.fields.iter() {
             values(key, add);
             values(value, add);
@@ -1162,10 +1241,12 @@ impl ContentIndex {
         })
     }
 
+    /// Only campaign files can take part in a rename or Undo.
     pub(crate) fn linking_candidates(&self, needle: &str) -> Vec<usize> {
         self.link_words()
             .holding_phrase(needle)
             .into_iter()
+            .filter(|&at| self.items[at].is_private())
             .filter(|&at| {
                 let mut found = false;
                 link_texts(&self.items[at], &mut |words| {
@@ -1211,7 +1292,7 @@ impl ContentIndex {
         use splat::content::links::RelativePath;
         if let Some(link) = RelativePath::canvas(destination) {
             let placed = self.placed(&link, from);
-            let canvas = world::canvas::linked(&self.canvases, &link.path, placed.as_deref());
+            let canvas = world::canvas::linked(&self.canvases.names, &link.path, placed.as_deref());
             return Some(match canvas {
                 Some(name) => RelativeLink::Canvas(name.clone()),
                 None => RelativeLink::Missing(link.path, link.section),
@@ -1297,36 +1378,45 @@ impl ContentIndex {
     }
 
     pub fn loot_sources(&self) -> Arc<splat_campaign::loot::Sources> {
-        self.loot
-            .get_or_init(|| {
-                let items = (0..self.items.len())
-                    .filter(|&at| {
-                        let item = &self.items[at];
-                        item.entry.kind == "item" && self.usable_in_play(item)
-                    })
-                    .filter_map(|at| {
-                        let item = &self.items[at];
-                        let link = self.link_to(at);
-                        let target = Inside::whole(&link)?.target;
-                        if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
-                            return None;
-                        }
-                        Some(splat_campaign::loot::Item {
-                            name: item.entry.name.clone(),
-                            lower: item.lower.clone(),
-                            link,
-                            detail: item.result_detail(None),
-                            source: if item.is_private() { "Campaign".into() } else { item.owner.clone() },
-                            facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
-                        })
-                    })
-                    .collect();
-                Arc::new(splat_campaign::loot::Sources {
-                    tables: splat_campaign::loot::Sources::tables_from(self.bodies_of(|_| true)),
-                    items,
-                })
+        self.loot_sources_ref().clone()
+    }
+
+    fn loot_sources_ref(&self) -> &Arc<splat_campaign::loot::Sources> {
+        self.loot.get_or_init(|| {
+            let items = (0..self.items.len())
+                .filter_map(|at| self.loot_item(at))
+                .collect();
+            Arc::new(splat_campaign::loot::Sources {
+                tables: splat_campaign::loot::Tables::in_campaign(self.bodies_of(|_| true)),
+                items: Arc::new(items),
             })
-            .clone()
+        })
+    }
+
+    fn loot_item(&self, at: usize) -> Option<splat_campaign::loot::Item> {
+        #[cfg(test)]
+        LOOT_CANDIDATES.set(LOOT_CANDIDATES.get() + 1);
+        let item = &self.items[at];
+        if item.entry.kind != "item" || !self.usable_in_play(item) {
+            return None;
+        }
+        let link = self.link_to(at);
+        let target = Inside::whole(&link)?.target;
+        if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
+            return None;
+        }
+        Some(splat_campaign::loot::Item {
+            name: item.entry.name.clone(),
+            lower: item.lower.clone(),
+            link,
+            detail: item.result_detail(None),
+            source: if item.is_private() {
+                "Campaign".into()
+            } else {
+                item.owner.clone()
+            },
+            facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
+        })
     }
 
     pub(crate) fn world_target(&self, entry: &Entry, key: &str) -> Option<usize> {
@@ -1361,7 +1451,7 @@ impl ContentIndex {
         self.members.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// The dated notes about a note, the latest first.
+    /// The dated notes about a note, in History order.
     pub fn history_of(&self, id: Uuid) -> Vec<usize> {
         let Some(here) = self.position(id) else {
             return Vec::new();
@@ -1375,18 +1465,22 @@ impl ContentIndex {
             .chain(self.inside(&self.items[here].entry))
             .filter(|&at| world::when(&self.items[at].entry).is_some())
             .collect();
-        events.sort_by(|&a, &b| self.event_order(a).cmp(&self.event_order(b)));
+        self.sort_events(&mut events);
         events.dedup();
         events
     }
 
-    pub(crate) fn event_order(&self, at: usize) -> (std::cmp::Reverse<Option<u64>>, &str, usize) {
-        let entry = &self.items[at].entry;
-        (
-            std::cmp::Reverse(world::when(entry).and_then(world::ago)),
-            self.items[at].lower.as_str(),
-            at,
-        )
+    /// Parse each date once. Loose dates come last. Break ties by title,
+    /// then by file position.
+    fn sort_events(&self, events: &mut [usize]) {
+        events.sort_by_cached_key(|&at| {
+            let entry = &self.items[at].entry;
+            (
+                std::cmp::Reverse(world::when(entry).and_then(world::ago)),
+                self.items[at].lower.as_str(),
+                at,
+            )
+        });
     }
 
     pub(crate) fn type_folder(&self, kind: &world::WorldType) -> Option<String> {
@@ -1423,7 +1517,7 @@ impl ContentIndex {
     }
 
     pub fn place_of(&self, id: Uuid) -> Option<usize> {
-        self.parents.get(&self.position(id)?).copied()
+        self.parents.of(self.position(id)?)
     }
 
     pub fn place_choices(&self, id: Uuid) -> Vec<usize> {
@@ -1441,11 +1535,14 @@ impl ContentIndex {
 
     /// For a note that shares its name, the end of the folder that tells it apart.
     pub fn shared_folder(&self, at: usize) -> Option<&str> {
+        self.shared_folder_among(at, self.titled(&self.items[at].lower))
+    }
+
+    fn shared_folder_among(&self, at: usize, named: impl Iterator<Item = usize>) -> Option<&str> {
         let own = |at: &usize| self.items[*at].is_private() && self.items[*at].in_world();
         let path = |at: usize| self.items[at].entry.path.as_str();
         let folder = |at: usize| path(at).rsplit_once('/').map_or("", |(folder, _)| folder);
-        let named = self.titled(&self.items[at].lower).filter(own);
-        let folders: Vec<&str> = named.map(folder).collect();
+        let folders: Vec<&str> = named.filter(own).map(folder).collect();
         if !own(&at) || folders.len() < 2 {
             return None;
         }
@@ -1468,35 +1565,29 @@ impl ContentIndex {
         self.named_items(words).nth(1).is_some()
     }
 
-    /// The places from a note back to itself, when each is in the next.
-    fn place_loop(&self, id: Uuid) -> Option<Vec<usize>> {
-        let mut path = vec![self.position(id)?];
-        loop {
-            let next = *self.parents.get(path.last()?)?;
-            if path.contains(&next) {
-                return (next == path[0]).then_some(path);
-            }
-            path.push(next);
-        }
-    }
-
     /// The places that hold this one, the nearest first. In a loop, each of them one time.
     pub(crate) fn places_above(&self, place: usize) -> Vec<usize> {
         let mut above = Vec::new();
-        let mut next = self.parents.get(&place);
-        while let Some(&at) = next.filter(|at| !above.contains(*at)) {
+        let mut seen = HashSet::new();
+        let mut next = self.parents.of(place);
+        while let Some(at) = next.filter(|&at| seen.insert(at)) {
             above.push(at);
-            next = self.parents.get(&at);
+            next = self.parents.of(at);
         }
         above
     }
 
     pub fn in_place_loop(&self, id: Uuid) -> bool {
-        self.place_loop(id).is_some()
+        self.position(id).is_some_and(|at| self.parents.in_loop(at))
     }
 
     pub(crate) fn place_loop_words(&self, id: Uuid) -> Option<String> {
-        let notes = self.place_loop(id)?;
+        let at = self.position(id)?;
+        if !self.parents.in_loop(at) {
+            return None;
+        }
+        let mut notes = self.places_above(at);
+        notes.rotate_right(1);
         let name = |turn: usize| &self.items[notes[turn % notes.len()]].entry.name;
         let parts: Vec<String> = (0..notes.len())
             .map(|turn| format!("{} is in {}", name(turn), name(turn + 1)))
@@ -1552,13 +1643,24 @@ impl ContentIndex {
     }
 
     fn canvas_or_missing(&self, placed: Option<&str>, name: &str) -> Go {
-        let canvas = world::canvas::linked(&self.canvases, name, placed);
+        let canvas = world::canvas::linked(&self.canvases.names, name, placed);
         canvas.map_or_else(|| Go::Missing(name.into()), |name| Go::Canvas(name.clone()))
     }
 
     /// The names of the canvases, in order.
     pub fn canvases(&self) -> &[String] {
-        &self.canvases
+        &self.canvases.names
+    }
+
+    /// A canvas name takes precedence over a match in its file extension.
+    pub fn canvases_named(
+        &self,
+        words: &str,
+    ) -> impl Iterator<Item = ((u8, usize), usize)> + use<> {
+        let ranked = self.canvases.labels.with_fallback(words);
+        ranked
+            .into_iter()
+            .flat_map(|(fit, rows)| rows.into_iter().map(move |at| (fit, at as usize)))
     }
 
     pub fn link_to(&self, position: usize) -> String {
@@ -1692,9 +1794,30 @@ impl ContentIndex {
         &item.entry.name
     }
 
+    fn change_since(&self, generation: u64) -> Option<&WorldChange> {
+        let (since, change) = self.change.as_ref()?;
+        (*since == generation).then_some(change)
+    }
+
+    /// Replacements that preserve positions, membership and order.
     pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
-        let (since, at) = self.change.as_ref()?;
-        (*since == generation).then_some(at)
+        match self.change_since(generation)? {
+            WorldChange::Replaced(notes) => Some(notes),
+            WorldChange::Added { .. } | WorldChange::Catalogue => None,
+        }
+    }
+
+    /// One new plain World file. Old positions remain valid, but ranks and links can change.
+    pub fn added_since(&self, generation: u64) -> Option<usize> {
+        self.added_with_sources(generation).map(|(at, _)| at)
+    }
+
+    /// A new note and the old World rows whose warnings or story links can change.
+    pub fn added_with_sources(&self, generation: u64) -> Option<(usize, &[usize])> {
+        match self.change_since(generation)? {
+            WorldChange::Added { at, sources } => Some((*at, sources)),
+            WorldChange::Replaced(_) | WorldChange::Catalogue => None,
+        }
     }
 
     pub(crate) fn changed_links(&self, since: u64) -> Option<&HashSet<String>> {
@@ -1704,6 +1827,14 @@ impl ContentIndex {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub(crate) fn errors_for(&self, path: &str) -> impl Iterator<Item = &String> {
+        let prefix = format!("{path}:");
+        let first = self.errors.binary_search(&prefix).unwrap_or_else(|at| at);
+        (first..self.errors.len())
+            .map(|at| &self.errors[at])
+            .take_while(move |error| error.starts_with(&prefix))
     }
 
     pub fn image(&self, target: &str) -> world::ImageFound<'_> {
@@ -1779,10 +1910,12 @@ impl ContentIndex {
         if query.trim().is_empty() {
             return Arc::default();
         }
-        let unused = |item: &Item| item.entry.kind == "creature" && !self.usable_in_play(item);
-        let mut found = self.found(Asked::read(query), &(), None, unused);
-        found.retain(|(rank, ..)| !rank.typo);
-        let found = self.first(found, 5).into_iter().map(|at| &self.items[at]);
+        let answer = self.shelf.look(Asked::read(query), &(), None);
+        let shown = &answer.typed & self.tables.unused_creatures.as_ref();
+        let found = self
+            .ordered(&answer, shown, false)
+            .take(5)
+            .map(|at| &self.items[at]);
         let found = found.filter_map(|item| {
             let Folder::Package(owner) = item.folder else {
                 return None;
@@ -1826,11 +1959,6 @@ impl ContentIndex {
             .filter(|&at| own(&self.items[at]))
             .collect()
     }
-    fn location(&self, at: usize) -> Option<&Entry> {
-        let entry = &self.items[at].entry;
-        (entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION)
-            .then_some(entry)
-    }
 
     pub(crate) fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
         std::iter::once(entry.name.as_str()).chain(world::aliases(entry))
@@ -1845,18 +1973,22 @@ impl ContentIndex {
         let mut found = self
             .named_items(lower)
             .filter(|&at| Some(at) != gone)
-            .filter_map(|at| self.location(at))
+            .filter_map(|at| self.items[at].location())
             .filter(|entry| Self::location_names(entry).any(|name| name.to_lowercase() == lower));
         let entry = found.next()?;
         found.next().is_none().then_some(entry)
     }
 
     pub fn place_suggestions<'a>(&'a self, lower: &'a str) -> impl Iterator<Item = &'a str> {
-        let mut named = self.name_words.holding_phrase(lower);
-        self.sort_positions(&mut named);
-        named
-            .into_iter()
-            .filter_map(|at| self.location(at))
+        let mut named = (*self.locations).clone();
+        if !lower.is_empty() {
+            named &= self.name_words.holding(lower);
+        }
+        self.tables
+            .by_name
+            .select(named)
+            .positions()
+            .filter_map(|at| self.items[at].location())
             .filter_map(move |entry| {
                 Self::location_names(entry).find(|name| name.to_lowercase().contains(lower))
             })
@@ -1866,13 +1998,11 @@ impl ContentIndex {
         if entry.kind != "world" {
             return Vec::new();
         }
-        self.inside.get(&entry.id).cloned().unwrap_or_default()
+        self.parents.inside(entry.id).to_vec()
     }
 
     pub fn mentions_of(&self, id: Uuid) -> Vec<usize> {
-        let mut pages: Vec<usize> = self.lines_about(id).iter().map(|m| m.source).collect();
-        pages.dedup();
-        pages
+        self.mention_pages(id).map(|(at, _)| at).collect()
     }
 
     /// The names that lead to an entry from words without a link, in lower case.
@@ -1893,7 +2023,6 @@ impl ContentIndex {
             return Vec::new();
         };
         self.lines_about(NoteFile::session(&campaign.path, session_note).id())
-            .iter()
             .filter_map(|mention| {
                 let line = &self.items[mention.source].lines[mention.line?];
                 (self.items[mention.source].entry.kind == "world" && line.log)
@@ -1902,19 +2031,28 @@ impl ContentIndex {
             .collect()
     }
 
-    pub fn lines_about(&self, id: Uuid) -> &[Mention] {
-        self.mentions.get(&id).map_or(&[], Vec::as_slice)
+    pub(crate) fn mention_pages(&self, id: Uuid) -> impl Iterator<Item = (usize, &[Mention])> {
+        self.mentions
+            .range((id, 0)..=(id, usize::MAX))
+            .map(|(&(_, at), lines)| {
+                #[cfg(test)]
+                MENTIONS_VISITED.set(MENTIONS_VISITED.get() + lines.len());
+                (at, lines.as_ref())
+            })
     }
 
-    pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
-        let creature = |item: &Item| item.entry.kind == "creature";
-        self.first(self.found(Asked::read(query), &(), None, creature), limit)
+    pub(crate) fn is_mentioned(&self, id: Uuid) -> bool {
+        self.mention_pages(id).next().is_some()
     }
 
-    pub fn unique_first(&self, ranked: &[usize], words: &str) -> bool {
-        let tier = |row: usize| self.items[*ranked.get(row)?].name_match(words);
-        let first = tier(0).filter(|_| !words.is_empty());
-        first.is_some_and(|(first, _)| tier(1).is_none_or(|(second, _)| first < second))
+    pub fn lines_about(&self, id: Uuid) -> impl Iterator<Item = &Mention> {
+        self.mention_pages(id).flat_map(|(_, lines)| lines)
+    }
+
+    pub fn unique_first(&self, mut ranked: impl Iterator<Item = usize>, words: &str) -> bool {
+        let mut tier = || self.items[ranked.next()?].name_match(words);
+        let first = tier().filter(|_| !words.is_empty());
+        first.is_some_and(|(first, _)| tier().is_none_or(|(second, _)| first < second))
     }
 
     /// The words that a result shows beside its name: a line of its text, or another name or fact.
@@ -1949,94 +2087,22 @@ impl ContentIndex {
         })
     }
 
-    pub fn world_groups(&self, positions: impl IntoIterator<Item = usize>) -> WorldGroups {
-        let mut groups = WorldGroups::new();
-        let mut locations = Vec::new();
-        for at in positions {
-            let group = self.world_group_key(at);
-            if group.0 == 1 {
-                locations.push(at);
-                continue;
-            }
-            groups.entry(group).or_default().push((at, 0));
-        }
-        self.sort_positions(&mut locations);
-        for rows in groups.values_mut() {
-            rows.sort_by(|&(a, _), &(b, _)| self.compare_items(a, b));
-        }
-        if let Some(events) = groups.get_mut(&(2, HISTORY.to_owned())) {
-            events.sort_by(|&(a, _), &(b, _)| self.event_order(a).cmp(&self.event_order(b)));
-        }
-        if !locations.is_empty() {
-            groups.insert(
-                (1, world::type_group(&world::WorldType::LOCATION)),
-                self.location_tree(&locations),
-            );
-        }
-        groups
-    }
-
-    pub fn world_group_key(&self, position: usize) -> (u8, String) {
-        let entry = &self.items[position].entry;
-        if entry.kind != "world" {
-            let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-            return (3, folder.to_owned());
-        }
-        let kind = world::world_type(entry);
-        if world::when(entry).is_some() {
-            (2, HISTORY.to_owned())
-        } else if kind == world::WorldType::NPC {
-            (0, world::type_group(&kind))
-        } else if kind == world::WorldType::LOCATION {
-            (1, world::type_group(&kind))
-        } else {
-            (2, world::type_group(&kind))
-        }
-    }
-
     pub fn world_facets_of(&self, position: usize) -> Option<&creature_filter::Facets> {
         let facets = self.facets.get(position)?;
         facets.as_ref().filter(|_| self.items[position].in_world())
     }
 
     pub fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
-        let present: HashSet<usize> = locations.iter().copied().collect();
-        let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
-        for &at in locations {
-            let parent = self.parents.get(&at).copied().filter(|parent| {
-                present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
-            });
-            children.entry(parent).or_default().push(at);
-        }
-        let mut rows = Vec::with_capacity(locations.len());
-        let mut stack = vec![(None, 0)];
-        while let Some((parent, depth)) = stack.pop() {
-            if let Some(at) = parent {
-                rows.push((at, depth - 1));
-            }
-            if let Some(group) = children.remove(&parent) {
-                stack.extend(group.into_iter().rev().map(|at| (Some(at), depth + 1)));
-            }
-        }
-        rows
+        self.parents.location_tree(locations)
     }
 
     pub fn has_contents(&self, id: Uuid) -> bool {
-        self.inside.contains_key(&id)
+        !self.parents.inside(id).is_empty()
     }
 
-    pub fn contents(&self, place: Uuid, nested: bool) -> HashSet<usize> {
-        let mut found = HashSet::new();
-        let mut stack = vec![place];
-        while let Some(id) = stack.pop() {
-            for &at in self.inside.get(&id).into_iter().flatten() {
-                let child = self.items[at].entry.id;
-                if child != place && found.insert(at) && nested {
-                    stack.push(child);
-                }
-            }
-        }
-        found
+    pub fn contents(&self, place: Uuid, nested: bool) -> matching::shelf::RoaringBitmap {
+        self.parents
+            .contents(place, nested, |at| self.items[at].entry.id)
     }
 
     pub fn duplicate_copies(&self, item: &Item) -> Option<&[DuplicateCopy]> {
@@ -2200,49 +2266,77 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
     }
 }
 
+/// All note choices use one membership rule. A blank search reads it
+/// in choice order. A typed search asks for the same rows by entry number.
+#[derive(Clone, Default)]
+pub struct ItemChoices {
+    pub list: Arc<ChoiceList<Uuid>>,
+    first: Arc<matching::shelf::RoaringBitmap>,
+    other: Arc<matching::shelf::RoaringBitmap>,
+}
+
+impl ItemChoices {
+    fn new(list: Arc<ChoiceList<Uuid>>, first: matching::shelf::RoaringBitmap) -> Self {
+        Self {
+            list,
+            first: Arc::new(first),
+            other: Arc::default(),
+        }
+    }
+
+    fn set_group(&mut self, at: usize, id: &Uuid, group: ChoiceGroup) {
+        Arc::make_mut(&mut self.list).set_group(id, group);
+        for (mask, shown) in [
+            (&mut self.first, group == ChoiceGroup::First),
+            (&mut self.other, group == ChoiceGroup::Other),
+        ] {
+            let at = number(at);
+            if mask.contains(at) == shown {
+                continue;
+            }
+            if shown {
+                Arc::make_mut(mask).insert(at);
+            } else {
+                Arc::make_mut(mask).remove(at);
+            }
+        }
+    }
+}
+
 /// The choices that the pages offer, in the order that they show.
 #[derive(Clone, Default)]
 pub struct WorldLists {
-    /// The choices of `in:`, `type:` and `mentions:`.
-    filters: [ChoiceList<usize>; 3],
+    in_filter: ChoiceList<usize>,
+    types_filter: std::sync::OnceLock<ChoiceList<usize>>,
     type_folders: world::TypeFolders,
-    pub custom_types: ChoiceList<world::WorldType>,
-    /// The template names of `custom_types`.
-    pub(crate) own_templates: HashSet<String>,
-    pub notes: Arc<ChoiceList<Uuid>>,
-    pub members: Arc<ChoiceList<Uuid>>,
+    custom: std::sync::OnceLock<Arc<CustomTypes>>,
+    pub notes: ItemChoices,
+    pub members: ItemChoices,
     /// Locations, then the notes of the campaign's own types.
-    pub places: Parted,
+    pub places: ItemChoices,
     /// Organizations, then the other notes.
-    pub groups: Parted,
-    pub parents: Arc<ChoiceList<Uuid>>,
-    pub creatures: Arc<ChoiceList<Uuid>>,
+    pub groups: ItemChoices,
+    pub parents: ItemChoices,
+    pub creatures: ItemChoices,
 }
 
-/// The choices of a value: the notes of the type that it asks for, then the others.
-#[derive(Clone, Default)]
-pub struct Parted {
-    pub notes: Arc<ChoiceList<Uuid>>,
-    /// The count of notes before the others.
-    pub first: usize,
+struct CustomTypes {
+    choices: ChoiceList<world::WorldType>,
+    templates: HashSet<String>,
 }
 
 impl WorldLists {
+    fn label(index: &ContentIndex, at: usize) -> String {
+        let entry = &index.items[at].entry;
+        let names = ContentIndex::location_names(entry);
+        let words: Vec<&str> = names.chain([entry.path.as_str()]).collect();
+        words.join("\n")
+    }
+
     fn follow(before: &Self, index: &ContentIndex) -> Self {
-        use world::WorldType;
-        let kind = |at: usize| world::world_type(&index.items[at].entry);
         let mut notes: Vec<usize> = index.world_pages().iter().copied().collect();
         notes.retain(|&at| index.items[at].is_private() && index.items[at].entry.kind == "world");
         index.sort_positions(&mut notes);
-        let first = |asked: &dyn Fn(&WorldType) -> bool| {
-            let mut notes = notes.clone();
-            notes.sort_by_key(|&at| !asked(&kind(at)));
-            let first = notes.partition_point(|&at| asked(&kind(at)));
-            (notes, first)
-        };
-        let (places, locations) = first(&|kind| *kind == WorldType::LOCATION);
-        let (groups, organizations) = first(&world::is_group);
-        let can_hold = |at: &usize| world::can_be_place(&kind(*at));
         let list = |before: &ChoiceList<Uuid>, rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
                 let item = &index.items[at];
@@ -2252,70 +2346,101 @@ impl WorldLists {
             });
             Arc::new(ChoiceList::follow(before, rows.collect()))
         };
-        let named = |rows: &mut dyn Iterator<Item = usize>| -> Vec<_> {
-            let words = |at: usize| {
+        let named = notes.iter().map(|&at| (at, Self::label(index, at), None));
+        // All of the note pickers share the same names. Only the visible rows and
+        // the group shown first depend on a note's type.
+        let named_notes = list(&before.notes.list, &mut notes.iter().copied());
+        let all = ItemChoices::new(named_notes, notes.iter().copied().map(number).collect());
+        let mut lists = Self {
+            in_filter: ChoiceList::follow(&before.in_filter, named.collect()),
+            type_folders: world::type_folders(notes.iter().map(|&at| {
                 let entry = &index.items[at].entry;
-                let names = ContentIndex::location_names(entry);
-                let words: Vec<&str> = names.chain([entry.path.as_str()]).collect();
-                words.join("\n")
-            };
-            rows.map(|at| (at, words(at), None)).collect()
-        };
-        let types = index.world_choices.get(&creature_filter::Facet::WorldType);
-        let types = types.into_iter().flatten().enumerate();
-        let mut filters = [
-            named(&mut places.iter().copied()),
-            types
-                .map(|(i, (name, _))| (i, name.clone(), None))
-                .collect(),
-            named(&mut index.world_pages().iter().copied()),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(op, rows)| ChoiceList::follow(&before.filters[op], rows));
-        let type_folders = world::type_folders(
-            notes
-                .iter()
-                .map(|&at| (index.items[at].entry.path.as_str(), kind(at))),
-        );
-        let custom: Vec<_> = type_folders
-            .kinds()
-            .filter(|kind| !kind.is_none() && kind.definition().is_none())
-            .collect();
-        let own_templates = custom.iter().map(|kind| world::template_name(kind));
-        let own_templates = own_templates.collect();
-        let custom = custom
-            .iter()
-            .map(|&kind| (kind.clone(), kind.as_str().to_owned(), None));
-        let custom = custom.collect();
-        let mut npcs = notes
-            .iter()
-            .copied()
-            .filter(|&at| kind(at) == WorldType::NPC);
-        let parent = |at: &usize| world::SuggestedPlace::eligible(index, *at);
-        Self {
-            own_templates,
-            filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
-            custom_types: ChoiceList::follow(&before.custom_types, custom),
-            notes: list(&before.notes, &mut notes.iter().copied()),
-            members: list(&before.members, &mut npcs),
-            parents: list(&before.parents, &mut notes.iter().copied().filter(parent)),
-            places: Parted {
-                notes: list(
-                    &before.places.notes,
-                    &mut places.iter().copied().filter(can_hold),
+                (entry.path.as_str(), world::world_type(entry))
+            })),
+            notes: all.clone(),
+            members: all.clone(),
+            parents: all.clone(),
+            places: all.clone(),
+            groups: all.clone(),
+            creatures: ItemChoices::new(
+                list(
+                    &before.creatures.list,
+                    &mut index.tables.creatures.iter().copied(),
                 ),
-                first: locations,
-            },
-            groups: Parted {
-                notes: list(&before.groups.notes, &mut groups.iter().copied()),
-                first: organizations,
-            },
-            creatures: list(
-                &before.creatures,
-                &mut index.tables.creatures.iter().copied(),
+                index.tables.creature_set.as_ref().clone(),
             ),
-            type_folders,
+            ..Self::default()
+        };
+        for at in notes {
+            lists.group(index, at, &world::world_type(&index.items[at].entry));
         }
+        lists
+    }
+
+    fn group(&mut self, index: &ContentIndex, at: usize, kind: &world::WorldType) {
+        use ChoiceGroup::{First, Hidden, Other};
+        let id = &index.items[at].entry.id;
+        let location = *kind == world::WorldType::LOCATION;
+        let only = |included| if included { First } else { Hidden };
+        self.in_filter
+            .set_group(&at, if location { First } else { Other });
+        self.groups
+            .set_group(at, id, if world::is_group(kind) { First } else { Other });
+        let place = if location {
+            First
+        } else if world::can_be_place(kind) {
+            Other
+        } else {
+            Hidden
+        };
+        self.places.set_group(at, id, place);
+        self.members
+            .set_group(at, id, only(*kind == world::WorldType::NPC));
+        self.parents
+            .set_group(at, id, only(world::SuggestedPlace::eligible(index, at)));
+    }
+
+    fn retype(&mut self, index: &ContentIndex, at: usize, old: world::WorldType) {
+        let item = &index.items[at];
+        let new = world::world_type(&item.entry);
+        // Only a label entering or leaving the menu changes its ordered choices.
+        if (!old.is_none() && index.type_option(&old).is_none())
+            || index.type_option(&new).is_some_and(|(_, count)| count == 1)
+        {
+            self.types_filter.take();
+        }
+        if !item.is_private() || item.entry.kind != "world" {
+            return;
+        }
+        self.group(index, at, &new);
+        for (kind, add) in [(old, false), (new, true)] {
+            let custom = kind.definition().is_none();
+            if self.type_folders.change(&item.entry.path, kind, add) && custom {
+                self.custom.take();
+            }
+        }
+    }
+
+    fn own(&self) -> &CustomTypes {
+        self.custom.get_or_init(|| {
+            let mut templates = HashSet::new();
+            let own = self
+                .type_folders
+                .kinds()
+                .filter(|kind| kind.definition().is_none());
+            let choices = ChoiceList::new(own.map(|kind| {
+                templates.insert(world::template_name(kind));
+                (kind.clone(), kind.as_str().to_owned(), None)
+            }));
+            Arc::new(CustomTypes { choices, templates })
+        })
+    }
+
+    pub fn custom_types(&self) -> &ChoiceList<world::WorldType> {
+        &self.own().choices
+    }
+
+    pub(crate) fn own_template(&self, name: &str) -> bool {
+        self.own().templates.contains(&name.to_ascii_lowercase())
     }
 }

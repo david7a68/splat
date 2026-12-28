@@ -84,6 +84,32 @@ fn the_lookup_tile_is_the_windows_lookup() {
 }
 
 #[test]
+fn arranging_lookup_keeps_the_same_creatures_count_and_result() {
+    use crate::gui::pages::lookup::tests::read;
+    let mut shell = plain_session_screen("screen-lookup-count", SIZES[1]);
+    shell.expect_index();
+    read(&mut shell, "Aboleth");
+    shell.replace_in("How many to fight", "3");
+    shell.click("Add 3 × Aboleth to an encounter…");
+    shell.click("Add to Shrine of Cinders");
+    shell.expect_unclipped("Undo add Aboleth");
+    shell.click("Arrange");
+    shell.expect_lookup(Place::Arranged, "the preview still has the creature");
+    shell.click("Done");
+    shell.expect_entry("Aboleth", "back in the same tile");
+    shell.capture_step("screen-lookup-count__01-after-arrange");
+    shell.expect_unclipped("Start a fight with 3 × Aboleth");
+    // A return to the reader never replays a timed message.
+    shell.click("Recent actions");
+    shell.expect_unclipped("Undo add Aboleth");
+    shell.click("Undo add Aboleth");
+    shell.expect_no_target("Undo add Aboleth", "the addition was undone");
+    read(&mut shell, "Guard");
+    read(&mut shell, "Aboleth");
+    shell.expect_unclipped("Start a fight with Aboleth");
+}
+
+#[test]
 fn lookup_follows_the_grid_and_the_page() {
     let mut shell = playing_screen("screen-lookup-grids", SIZES[1], LOOKUP_GRIDS);
     shell.expect_index();
@@ -126,6 +152,124 @@ fn lookup_follows_the_grid_and_the_page() {
     shell.expect_lookup(Place::Panel, "the found note is in the panel");
     assert_eq!(scroll(&mut shell).offset().y, px(-240.));
     shell.capture("screen-lookup-grids__01-panel__1920x1080");
+
+    // The first grid has a place for Lookup and no log to take the session's words.
+    shell.press("ctrl-w ctrl-1");
+    shell.click("Encounters");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Note text");
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Notes (waiting)");
+    shell.click("DM screen");
+    shell.expect_lookup(Place::Tile, "the grid takes Lookup");
+    shell.settle();
+    shell.capture("screen-lookup-grids__02-notes__1920x1080");
+    shell.expect_unclipped("Close Notes");
+    shell.click("Encounters");
+    shell.expect_lookup(Place::Panel, "the panel takes Lookup again");
+    shell.expect_unclipped("Notes (waiting)");
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Close Notes");
+}
+
+#[test]
+fn image_import_in_lookup_can_restart_in_the_panel() {
+    image_import("lookup-image-to-panel", Place::Tile, Place::Panel);
+}
+
+#[test]
+fn image_import_in_lookup_can_restart_in_the_tile() {
+    image_import("lookup-image-to-tile", Place::Panel, Place::Tile);
+}
+
+#[test]
+fn image_import_in_lookup_keeps_the_first_drop_in_the_same_panel() {
+    image_import("lookup-image-stays", Place::Panel, Place::Panel);
+}
+
+fn image_import(name: &str, from: Place, to: Place) {
+    let mut shell = playing_screen(name, SIZES[1], LOOKUP_GRIDS);
+    let file = "Locations/Quay.md";
+    let body = "By the ford.\n";
+    let quay = shell.flat_note(file, "splat_type: location", body);
+    shell.reload_index(Some(quay));
+    let campaign = shell.campaign();
+    let path = campaign.path.join(file);
+    let before = fs::read(&path).unwrap();
+    let retry = campaign.path.parent().unwrap().join("Bridge.png");
+    image::RgbImage::from_pixel(24, 24, image::Rgb([120, 80, 10]))
+        .save(&retry)
+        .unwrap();
+    // Open the panel first so it returns when the DM leaves the tile.
+    shell.click("Timeline");
+    shell.press("ctrl-k");
+    shell.insert_text("Quay");
+    shell.press("enter");
+    shell.click(if from == Place::Tile {
+        "DM screen"
+    } else {
+        "Library"
+    });
+    shell.expect_lookup(from, "the first drop");
+    let editor = |root: &SplatRoot| root.pages.lookup.jump.editor(campaign.id, quay);
+    let note = shell.read(editor);
+    let visit = shell.read_app(|app| app.lookup.here.seen.passage);
+    let destination = |place| {
+        if place == Place::Tile {
+            ("ctrl-alt-1", Page::Screen)
+        } else {
+            ("ctrl-alt-5", Page::World)
+        }
+    };
+    let (key, page) = destination(to);
+    let first = shell.change_page_during_drop(&note, &path, key, Some(&retry));
+    assert_eq!(shell.page(), page);
+    shell.expect_lookup(to, "the retry");
+    assert!(shell.read(editor) == note);
+    assert_eq!(shell.read_app(|app| app.lookup.here.seen.passage), visit);
+    assert!(!shell.read_window(|window, cx| note.focused(window, cx)));
+    let moved = "Lookup moved between its tile and the side panel.";
+    let busy = "The previous import was still in progress. Try again.";
+    let (added, skipped, source, why) = if from == to {
+        ("Ford.png", "Bridge.png", first, busy)
+    } else {
+        ("Bridge.png", "Ford.png", retry, moved)
+    };
+    let expected = format!("By the ![[Locations/{added}]]ford.\n");
+    assert_eq!(
+        shell.inspect(|cx| note.read(cx).words.to_string()),
+        expected
+    );
+    let copy = path.with_file_name(added);
+    assert_eq!(fs::read(&copy).unwrap(), fs::read(source).unwrap());
+    assert!(!path.with_file_name(skipped).exists());
+    shell.expect_words(&format!("Splat skipped 1 image for “{file}”. {why}"));
+    shell.expect_absent(if from == to { moved } else { busy }, "the correct reason");
+    shell.expect_unclipped("Window results");
+    shell.capture_step(name);
+    shell.click("id:older-results");
+    shell.click(&format!("Undo add “{added}”"));
+    assert_eq!(shell.inspect(|cx| note.read(cx).words.to_string()), body);
+    assert!(!copy.exists());
+    shell.update(|_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    if from != to {
+        // Go back without a retry. The first drop must stop even if no second drop displaces it.
+        shell.press("f6");
+        let (key, page) = destination(from);
+        shell.change_page_during_drop(&note, &path, key, None);
+        assert_eq!(shell.page(), page);
+        shell.expect_lookup(from, "back where the first drop started");
+        shell.expect_words(&format!(
+            "Splat skipped 1 image for “{file}”. {moved} Try again."
+        ));
+        shell.expect_unclipped("Window results");
+        shell.capture_step(&format!("{name}-return"));
+        assert!(!path.with_file_name("Ford.png").exists());
+        assert_eq!(shell.inspect(|cx| note.read(cx).words.to_string()), body);
+    }
 }
 
 #[test]

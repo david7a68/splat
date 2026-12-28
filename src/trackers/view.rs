@@ -7,7 +7,8 @@ use crate::design::{parse_signed, signed, whole};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef, ValueChange};
 use splat_campaign::and_list;
 use splat_content::dice::Dice;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// Where the DM pressed: the Trackers view, or a DM screen tile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,9 +44,62 @@ pub enum Asked {
 }
 
 impl Asking {
+    pub(super) fn amount(&self) -> Option<i64> {
+        parse_signed(&self.typed).filter(|n| i32::try_from(*n).is_ok())
+    }
+
+    pub(super) fn unchanged(&self, amount: Option<i64>) -> bool {
+        amount.is_some() && amount == self.original
+    }
+
+    pub(super) fn applies_on_leave(&self) -> bool {
+        matches!(self.asked, Asked::Value(_)) && self.warning().is_none()
+    }
+
+    pub fn entered(&self) -> Option<&str> {
+        (!self.typed.trim().is_empty()).then_some(&self.typed)
+    }
+
+    /// A ledger warning can hide the field before it loses focus, or after a write failed.
+    pub fn hidden_value(&self, rules: &Rules) -> Option<String> {
+        let Asked::Value(line) = &self.asked else {
+            return None;
+        };
+        let amount = self.amount();
+        if self.unchanged(amount) {
+            return None;
+        }
+        let name = place_name(rules, &line.tracker, line.line.as_deref());
+        let typed = &self.typed;
+        let repair = "Fix the file and choose Try again.";
+        Some(if amount.is_none() {
+            let problem = match self.entered() {
+                Some(words) => format!("“{words}” is not valid for {name}."),
+                None => format!("The value for {name} is empty."),
+            };
+            format!("{problem} Closing Trackers will not save it. {repair}")
+        } else if self.applies_on_leave() {
+            format!(
+                "“{typed}” is pending for {name}. Splat will try to save it when you close Trackers."
+            )
+        } else {
+            format!(
+                "“{typed}” was not saved for {name}. Closing Trackers will not retry. {repair} Then press Enter in the field."
+            )
+        })
+    }
+
     pub fn warning(&self) -> Option<&str> {
+        self.warning_for("Type a whole number. Enter applies it. Escape cancels.")
+    }
+
+    pub fn hidden_warning(&self) -> Option<&str> {
+        self.warning_for("When the field returns, type a whole number.")
+    }
+
+    fn warning_for(&self, invalid: &'static str) -> Option<&str> {
         match &self.state {
-            InputState::Invalid => Some("Type a whole number. Enter applies it. Escape cancels."),
+            InputState::Invalid => Some(invalid),
             InputState::Refused(why) => Some(why),
             _ => None,
         }
@@ -93,7 +147,12 @@ pub struct TrackerLine {
     pub line: Option<String>,
 }
 
-pub(super) fn line_object(tracker: &str, line: Option<&str>) -> String {
+pub(super) fn not_recorded(name: &str, why: &str) -> String {
+    format!("Nothing was recorded for {name}. {why}")
+}
+
+/// The identity shared by a tracker row and the results of its actions.
+pub fn line_object(tracker: &str, line: Option<&str>) -> String {
     format!("{tracker}/{}", line.unwrap_or_default())
 }
 
@@ -131,22 +190,75 @@ pub(super) fn roll_words(change: &ValueChange) -> Option<String> {
 
 /// The names of marks. Marks that share a name also show their values.
 fn told_apart(marks: Vec<(String, i64)>) -> Vec<String> {
-    let same = |name| marks.iter().filter(|(other, _)| other == name).count() > 1;
-    let shown = marks.iter().map(|(name, at)| match same(name) {
+    let mut counts = HashMap::new();
+    for (name, _) in &marks {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    let shown = marks.iter().map(|(name, at)| match counts[name] > 1 {
         true => format!("{name} at {}", whole(*at)),
         false => name.clone(),
     });
     shown.collect()
 }
 
-/// What one act did: the notice it ended or rolled on, the values it left, and the notices that
-/// came or went with them.
-pub(super) fn result_words(
+/// The values a press left are history. A notice it raised can go away and come back.
+pub(super) struct Outcome {
+    recorded: Vec<String>,
+    raised: Vec<(NoticeRef, Option<String>)>,
+    lowered: Vec<String>,
+}
+
+impl Outcome {
+    pub(super) fn words(&self) -> String {
+        self.show(|_| true).0
+    }
+
+    pub(super) fn follow(
+        &self,
+        act: &mut crate::design::acts::Act<super::Trackers>,
+        due: &HashSet<&NoticeRef>,
+    ) {
+        if self.raised.is_empty() {
+            return;
+        }
+        let (words, notice) = self.show(|id| due.contains(id));
+        act.words = words;
+        act.offers.retain(|(label, _)| label != "Show notice");
+        if let Some(notice) = notice {
+            let show =
+                move |trackers: &mut super::Trackers| trackers.wants_notice = Some(notice.clone());
+            act.offers.insert(0, ("Show notice".into(), Rc::new(show)));
+        }
+    }
+
+    fn show(&self, open: impl Fn(&NoticeRef) -> bool) -> (String, Option<NoticeRef>) {
+        let mut first = None;
+        let mut raised = Vec::new();
+        for (id, name) in &self.raised {
+            if !open(id) {
+                continue;
+            }
+            first.get_or_insert(id);
+            if let (NoticeRef::Value { at, .. }, Some(name)) = (id, name) {
+                raised.push((name.clone(), *at));
+            }
+        }
+        let mut words = self.recorded.clone();
+        if !raised.is_empty() {
+            let are = if raised.len() > 1 { "are" } else { "is" };
+            words.push(format!("{} {are} due.", and_list(&told_apart(raised))));
+        }
+        words.extend(self.lowered.iter().cloned());
+        (words.join(" "), first.cloned())
+    }
+}
+
+pub(super) fn outcome(
     rules: &Rules,
     ledger: &impl ChangeLookup,
     state: &State,
     entries: &[Entry],
-) -> String {
+) -> Outcome {
     let mut words = Vec::new();
     if let Some(Action::Notice { notice, act }) = head(entries).map(|entry| &entry.action) {
         let name = notice_name(rules, ledger, notice);
@@ -177,11 +289,22 @@ pub(super) fn result_words(
         let (key, line) = (change.tracker.as_str(), change.instance.as_deref());
         let effect = state.effects.get(&entry.id);
         // A mark without words of its own says the value, so one sentence is enough.
-        let plain = |at: &&i64| plain_reminder(rules, key, line, **at).is_some();
-        let all = effect.iter().flat_map(|did| &did.raised);
-        let (reached, worded): (Vec<_>, Vec<_>) = all.partition(plain);
+        let mut reached = Vec::new();
+        for &at in effect.iter().flat_map(|did| &did.raised) {
+            let id = NoticeRef::Value {
+                change: entry.id.clone(),
+                at,
+            };
+            let name = if let Some(reminder) = plain_reminder(rules, key, line, at) {
+                reached.push((at, format!("{reminder}.")));
+                None
+            } else {
+                Some(short_name(rules, key, line, at))
+            };
+            raised.push((id, name));
+        }
         if let Some(Effect { value: after, .. }) = effect
-            && !reached.contains(&after)
+            && !reached.iter().any(|(at, _)| at == after)
         {
             let name = rules.def(key).map_or(key, |def| def.name.as_str());
             let line = line.map_or(String::new(), |line| format!(" for {line}"));
@@ -189,24 +312,31 @@ pub(super) fn result_words(
         }
         words.extend(roll_words(change));
         let named = |at: &i64| (short_name(rules, key, line, *at), *at);
-        words.extend(reached.into_iter().map(|at| format!("{}.", named(at).0)));
-        raised.extend(worded.into_iter().map(named));
+        words.extend(reached.into_iter().map(|(_, reminder)| reminder));
         lowered.extend(effect.iter().flat_map(|did| &did.lowered).map(named));
     }
-    let [raised, lowered] = [raised, lowered].map(told_apart);
-    if !raised.is_empty() {
-        let are = if raised.len() > 1 { "are" } else { "is" };
-        words.push(format!("{} {are} due.", and_list(&raised)));
+    let lowered = told_apart(lowered)
+        .into_iter()
+        .map(|name| format!("{name} is no longer due."))
+        .collect();
+    Outcome {
+        recorded: words,
+        raised,
+        lowered,
     }
-    for name in lowered {
-        words.push(format!("{name} is no longer due."));
-    }
-    words.join(" ")
 }
 
-/// A proposed change's own identity: its tracker, its line, what it does, and which of the equal
-/// changes it is.
-pub type ChangeKey = (String, Option<String>, String, usize);
+/// The tracker, line and effect shared by identical proposals.
+pub type Proposal = (String, Option<String>, String);
+
+/// Only the number and order of identical copies matter to a choice or its keyboard focus.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ChangeKey {
+    pub proposal: Proposal,
+    pub occurrence: usize,
+    pub copies: usize,
+}
+
 pub type Tick = (NoticeRef, ChangeKey);
 /// The next roll of a notice on a table: the notice, the table, the rolls made before it, and the
 /// name it is for.
@@ -214,7 +344,8 @@ pub type RollKey = (NoticeRef, String, usize, Option<String>);
 
 fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
     let mut seen = HashMap::new();
-    mark.changes
+    let changes: Vec<_> = mark
+        .changes
         .iter()
         .map(|change| {
             let tracker = change.tracker.clone().unwrap_or_else(|| notice.key.clone());
@@ -223,7 +354,18 @@ fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
             let count = seen.entry(same.clone()).or_insert(0);
             let nth = *count;
             *count += 1;
-            (notice.id.clone(), (same.0, same.1, same.2, nth))
+            (same, nth)
+        })
+        .collect();
+    changes
+        .into_iter()
+        .map(|(proposal, occurrence)| {
+            let key = ChangeKey {
+                copies: seen[&proposal],
+                proposal,
+                occurrence,
+            };
+            (notice.id.clone(), key)
         })
         .collect()
 }
@@ -331,6 +473,22 @@ pub struct DueRoll {
 }
 
 impl DueRow {
+    /// The question comes first so it is also visible on a short Due tile.
+    pub(super) fn ask_again(&mut self, ask: bool) {
+        if self.asking == ask {
+            return;
+        }
+        const AGAIN: &str = "Choose the changes again. ";
+        self.asking = ask;
+        for words in std::iter::once(&mut self.words).chain(&mut self.under_heading) {
+            if ask {
+                words.insert_str(0, AGAIN);
+            } else {
+                words.drain(..AGAIN.len());
+            }
+        }
+    }
+
     /// The notice as one sentence. A reminder without words of its own is one already.
     pub fn is_due(&self) -> String {
         let due = || format!("{} is due", self.short);
@@ -354,6 +512,7 @@ impl DueRoll {
 #[derive(Clone)]
 pub struct DueRow {
     pub notice: Notice,
+    asking: bool,
     pub words: String,
     /// The words under a day mark's own heading.
     pub under_heading: Option<String>,
@@ -446,6 +605,7 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
     let checks = mark.changes.iter().map(words);
     let days = notice.days.len();
     let mut row = DueRow {
+        asking: false,
         words: mark.say.to_owned(),
         under_heading: None,
         rolls,

@@ -1,5 +1,5 @@
 //! The Lookup panel: its search and results, what it shows, its history and the NPC it made.
-use super::search::{Hit, Matches, Snapshot, WrittenNotes};
+use super::search::{Hit, Matches, RepeatedTitles, Snapshot, WrittenNotes};
 use super::*;
 use crate::history::{Step, Trail};
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
@@ -126,6 +126,7 @@ pub enum Host {
 /// What the next index or search answer opens.
 enum WaitingFor {
     Id(Uuid),
+    New(world::TextFocus),
     Search { accept: bool },
     Link(card::PendingLink),
 }
@@ -210,12 +211,85 @@ enum Search {
 /// How the index follows the files.
 #[derive(Default)]
 struct Load {
-    answer: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
+    disk: Disk,
     next: Changed,
-    scope: Option<(Option<Uuid>, Vec<Uuid>)>,
-    checking: Option<mpsc::Receiver<Changed>>,
+    modules: Option<Vec<Module>>,
     checked: bool,
     background: Option<StateContext>,
+}
+
+/// Only one check consumes watch events. It returns paths, so a save can
+/// update the index before the check lands without losing an outside edit.
+enum Disk {
+    Ready(watch::Watches),
+    Checking {
+        answer: mpsc::Receiver<(watch::Watches, Changed, Option<load::WatchedNote>)>,
+        following: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
+    },
+    Loading {
+        answer: mpsc::Receiver<Result<(watch::Watches, ContentIndex), String>>,
+        /// Defer the catalogue decision only until this particular read lands.
+        single: Option<Single>,
+    },
+}
+
+/// Work left for readers of the other catalogues after a narrow file check.
+pub enum ReaderCheck {
+    None,
+    Drafts,
+    Added(Entry),
+    Updated(WorldEdit),
+}
+
+/// A change whose effect on other readers depends on the note we read back.
+enum Single {
+    Watched(load::WatchedNote),
+    Created { path: String, source: u64 },
+}
+
+impl Single {
+    fn accepted(&self, before: &ContentIndex, next: &ContentIndex) -> Option<ReaderCheck> {
+        match self {
+            Self::Watched(note) => note.accepted(before, next),
+            Self::Created { path, source } => {
+                // Only the first index that added this unique plain file can vouch for it.
+                let at = next.added_since(before.generation())?;
+                let item = next.items.get(at)?;
+                (item.entry.path == *path && item.source_text() == Some(*source))
+                    .then(|| ReaderCheck::Added(item.entry.clone()))
+            }
+        }
+    }
+}
+
+impl Disk {
+    fn follow(
+        ctx: &StateContext,
+        watches: watch::Watches,
+        index: Arc<ContentIndex>,
+        files: BTreeSet<crate::library::FileId>,
+        single: Option<Single>,
+    ) -> Self {
+        Self::Loading {
+            single,
+            answer: ctx
+                .background(move || index.follow_files(&files).map(|index| (watches, index))),
+        }
+    }
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self::Ready(watch::Watches::default())
+    }
+}
+
+fn read_result<T>(answer: &mpsc::Receiver<Result<T, String>>) -> Option<Result<T, String>> {
+    match answer.try_recv() {
+        Ok(result) => Some(result),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err("Reading stopped.".into())),
+    }
 }
 
 /// The search and what is open. Another campaign starts it again.
@@ -230,6 +304,7 @@ pub struct Here {
     pub seen: Seen,
     pub highlight: Option<usize>,
     written: Arc<design::memo::Revised<WrittenNotes>>,
+    repeated: RepeatedTitles,
     open: Showing,
     /// The open entry after a rename that gave it a new id, until the index has it.
     moved: Option<EntryFile>,
@@ -282,24 +357,32 @@ impl Lookup {
     }
 
     fn read_in_flight(&self) -> bool {
-        self.load.answer.is_some() || self.load.checking.is_some() || self.search_pending()
+        !matches!(self.load.disk, Disk::Ready(_)) || self.search_pending()
     }
 
     pub fn wait_for_load(&mut self) -> bool {
         if let Search::Pending(answer) = &mut self.here.search {
             crate::state_context::wait_for_answer(answer);
         }
-        if let Some(checking) = &mut self.load.checking {
-            crate::state_context::wait_for_answer(checking);
-        }
-        if let Some(pending) = &mut self.load.answer {
-            crate::state_context::wait_for_answer(pending);
+        match &mut self.load.disk {
+            Disk::Ready(_) => {}
+            Disk::Checking {
+                following: Some(answer),
+                ..
+            } if self.load.next != Changed::Everything => {
+                crate::state_context::wait_for_answer(answer)
+            }
+            Disk::Checking { answer, .. } => crate::state_context::wait_for_answer(answer),
+            Disk::Loading { answer, .. } => crate::state_context::wait_for_answer(answer),
         }
         self.read_in_flight()
     }
 
     pub fn stop_reading(&mut self) {
-        self.load.answer = Some(mpsc::channel().1);
+        self.load.disk = Disk::Loading {
+            answer: mpsc::channel().1,
+            single: None,
+        };
         self.index = None;
     }
 }
@@ -314,12 +397,21 @@ impl Lookup {
     }
 
     pub fn updating_index(&self) -> bool {
-        self.load.answer.is_some() || self.load.next != Changed::Nothing
+        self.load.next != Changed::Nothing
+            || match &self.load.disk {
+                Disk::Ready(_) => false,
+                Disk::Checking { following, .. } => following.is_some(),
+                Disk::Loading { .. } => true,
+            }
+    }
+
+    fn scan_pending(&self) -> bool {
+        !self.load.checked || matches!(self.load.disk, Disk::Checking { .. })
     }
 
     /// Even before the scan finds a changed file, a search result can be out of date.
     pub fn index_read(&self) -> IndexRead<'_> {
-        if !self.load.checked || self.load.checking.is_some() || self.updating_index() {
+        if self.scan_pending() || self.updating_index() {
             IndexRead::Reading
         } else if let Some(why) = &self.error {
             IndexRead::Failed(why)
@@ -338,73 +430,219 @@ impl Lookup {
 
     pub fn custom_types(&self) -> Option<(u64, &ChoiceList<WorldType>)> {
         let index = self.index.as_ref()?;
-        Some((index.generation(), &index.world_lists.custom_types))
+        Some((index.generation(), index.world_lists.custom_types()))
     }
 
-    pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> ReaderCheck {
         self.load.background = Some(ctx.clone());
-        if !std::mem::replace(&mut self.load.checked, true) {
-            let index = self.index.clone();
-            self.load.checking = index.map(|index| ctx.background(move || index.changed_on_disk()));
-        }
-        let changed = self.load.checking.as_ref().map(mpsc::Receiver::try_recv);
-        if let Some(Ok(changed)) = changed {
-            self.load.checking = None;
-            self.files_changed |= changed != Changed::Nothing;
-            self.load.next.add(changed);
-        }
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
+        let moved =
+            self.campaign.as_ref().map(Campaign::place) != active.as_ref().map(Campaign::place);
         if self.campaign.as_ref().map(|campaign| campaign.id) != id {
             self.leave_campaign(id);
         }
         self.campaign = active;
-        let scope = Some((id, campaigns.modules().iter().map(|m| m.id).collect()));
-        if self.load.scope != scope {
-            self.load.scope = scope;
+        let check = if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
+            self.files_changed |= matches!(
+                self.load.disk,
+                Disk::Checking { .. }
+                    | Disk::Loading {
+                        single: Some(_),
+                        ..
+                    }
+            );
+            self.load.modules = Some(campaigns.modules().to_vec());
+            self.load.checked = true;
             self.load.next = Changed::Nothing;
-            self.start_load(ctx, campaigns);
-        }
-        let answer = self.load.answer.as_ref().map(mpsc::Receiver::try_recv);
-        if let Some(Ok(_) | Err(TryRecvError::Disconnected)) = answer {
-            self.load.answer = None;
-        }
-        match answer {
-            Some(Ok(Ok(index))) => self.take_index(index),
-            Some(Ok(Err(error))) => self.error = Some(error),
-            Some(Err(TryRecvError::Disconnected)) => self.error = Some("Reading stopped.".into()),
-            Some(Err(TryRecvError::Empty)) | None => {}
-        }
-        match std::mem::take(&mut self.load.next) {
-            Changed::Nothing => {}
-            Changed::Notes(files) if self.load.answer.is_some() => {
-                self.load.next = Changed::Notes(files);
-            }
-            Changed::Notes(files) => match self.index.clone() {
-                Some(index)
-                    if index.modules == campaigns.modules() && index.campaign == self.campaign =>
-                {
-                    self.load.answer = Some(ctx.background(move || index.follow_files(&files)));
-                }
-                _ => self.start_load(ctx, campaigns),
-            },
-            Changed::Everything => self.start_load(ctx, campaigns),
-        }
+            self.load.disk = self.start_load(ctx, campaigns, watch::Watches::default());
+            ReaderCheck::None
+        } else {
+            self.poll_disk(ctx, campaigns)
+        };
         if let Search::Pending(answer) = &self.here.search
             && let Ok(found) = answer.try_recv()
         {
             self.keep_matches(found);
         }
+        check
     }
 
-    fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> ReaderCheck {
+        // Finish this save before applying any paths the check found. A later
+        // save joins those paths or starts another read. A full refresh
+        // supersedes this read, but still needs the check's outside changes.
+        if self.load.next != Changed::Everything
+            && let Disk::Checking { following, .. } = &mut self.load.disk
+            && let Some(answer) = following
+        {
+            let Some(result) = read_result(answer) else {
+                return ReaderCheck::None;
+            };
+            *following = None;
+            match result {
+                Ok(index) => self.take_index(index),
+                Err(why) => {
+                    self.error = Some(why);
+                    self.load.next = Changed::Everything;
+                }
+            }
+        }
+        let current = |index: &ContentIndex, campaign: &Option<Campaign>| {
+            index.modules == campaigns.modules() && index.campaign == *campaign
+        };
+        let mut single = None;
+        let mut check = ReaderCheck::None;
+        let mut watches = match &mut self.load.disk {
+            Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => {
+                return ReaderCheck::None;
+            }
+            Disk::Ready(watches) => std::mem::take(watches),
+            Disk::Checking { answer, following } => match answer.try_recv() {
+                Ok((watches, changed, note)) => {
+                    if self.load.checked
+                        && self.load.next == Changed::Nothing
+                        && self.error.is_none()
+                        && let Some(note) = note
+                    {
+                        single = Some(Single::Watched(note));
+                        check = ReaderCheck::Drafts;
+                    }
+                    self.files_changed |= single.is_none() && changed.affects_other_readers();
+                    self.load.next.add(changed);
+                    if self.load.checked && self.load.next == Changed::Nothing {
+                        // No further index is coming. A later save cannot answer this request.
+                        self.here
+                            .waiting_for
+                            .take_if(|w| matches!(w, WaitingFor::Id(_)));
+                    }
+                    watches
+                }
+                Err(TryRecvError::Empty) => {
+                    if let Changed::Notes(files) = &mut self.load.next
+                        && let Some(index) = self.index.as_ref()
+                        && current(index, &self.campaign)
+                    {
+                        let index = index.clone();
+                        let files = std::mem::take(files);
+                        self.load.next = Changed::Nothing;
+                        *following = Some(ctx.background(move || index.follow_files(&files)));
+                    }
+                    return ReaderCheck::None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.files_changed = true;
+                    self.load.next = Changed::Everything;
+                    watch::Watches::default()
+                }
+            },
+            Disk::Loading { single, .. } if self.load.next == Changed::Everything => {
+                self.files_changed |= single.is_some();
+                watch::Watches::default()
+            }
+            Disk::Loading { answer, single } => {
+                let Some(result) = read_result(answer) else {
+                    return ReaderCheck::None;
+                };
+                if let Some(note) = single {
+                    if self.load.checked
+                        && self.load.next == Changed::Nothing
+                        && let Ok((_, index)) = &result
+                        && current(index, &self.campaign)
+                        && let Some(before) = &self.index
+                        && let Some(accepted) = note.accepted(before, index)
+                    {
+                        check = accepted;
+                    } else {
+                        self.files_changed = true;
+                    }
+                }
+                match result {
+                    Ok((watches, index)) => {
+                        self.take_index(index);
+                        watches
+                    }
+                    Err(why) => {
+                        self.error = Some(why);
+                        watch::Watches::default()
+                    }
+                }
+            }
+        };
+        let next = std::mem::take(&mut self.load.next);
+        self.load.disk = match (next, self.index.clone()) {
+            (Changed::Nothing, Some(index)) if !self.load.checked => {
+                self.load.checked = true;
+                Disk::Checking {
+                    answer: ctx.background(move || {
+                        let (changed, note) = index.changed_on_disk(Some(&mut watches));
+                        (watches, changed, note)
+                    }),
+                    following: None,
+                }
+            }
+            (Changed::Nothing, _) => {
+                self.load.checked = true;
+                Disk::Ready(watches)
+            }
+            (Changed::Notes(files), Some(index)) if current(&index, &self.campaign) => {
+                Disk::follow(ctx, watches, index, files, single)
+            }
+            _ => {
+                self.files_changed |= single.is_some();
+                self.start_load(ctx, campaigns, watches)
+            }
+        };
+        check
+    }
+
+    /// Only an idle reader can vouch for one new plain note. An earlier request
+    /// or a check already in progress keeps the ordinary refresh.
+    pub fn follow_created(&mut self, campaign: Uuid, note: &world::MadeNote) -> bool {
+        if matches!(self.index_read(), IndexRead::Current)
+            && let Some(index) = &self.index
+            && index
+                .campaign
+                .as_ref()
+                .is_some_and(|active| active.id == campaign)
+            && note.id == world::note_id(&note.relative)
+            && let Some(ctx) = &self.load.background
+            && let Disk::Ready(watches) = &mut self.load.disk
+            && let Changed::Notes(files) = Changed::note(campaign, &note.relative)
+        {
+            let single = Single::Created {
+                path: note.relative.clone(),
+                source: text_hash(note.text()),
+            };
+            let watches = std::mem::take(watches);
+            self.load.disk = Disk::follow(ctx, watches, index.clone(), files, Some(single));
+            return true;
+        }
+        false
+    }
+
+    fn start_load(
+        &mut self,
+        ctx: &StateContext,
+        campaigns: &Campaigns,
+        retired: watch::Watches,
+    ) -> Disk {
+        let previous = std::mem::take(&mut self.load.disk);
         let (modules, campaign) = (campaigns.modules().to_vec(), self.campaign.clone());
         let id = |campaign: &Option<Campaign>| campaign.as_ref().map(|c| c.id);
         let before = self.index.clone();
         let before = before.filter(|index| id(&index.campaign) == id(&campaign));
-        self.load.answer = Some(ctx.background(move || {
-            ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())
-        }));
+        Disk::Loading {
+            single: None,
+            answer: ctx.background(move || {
+                // A queued reply can own watches too. Close them off the window thread.
+                drop((previous, retired));
+                let watches = watch::Watches::start(&modules, campaign.as_ref());
+                let index =
+                    ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())?;
+                Ok((watches, index))
+            }),
+        }
     }
 
     fn take_index(&mut self, index: ContentIndex) {
@@ -420,13 +658,26 @@ impl Lookup {
             world::CreateError::follow(&mut self.here.create_error, &index);
         }
         self.reader.many = None;
+        // A Session scan can find an outside edit. World can add or rename
+        // an entry without reading the whole catalogue.
+        if let Some(old) = &self.index
+            && old.campaign.as_ref().map(Campaign::place)
+                == index.campaign.as_ref().map(Campaign::place)
+        {
+            let change = index.change_since(old.generation);
+            self.files_changed |=
+                old.catalogue != index.catalogue || matches!(change, Some(WorldChange::Catalogue));
+        }
         if index.last_full_read == index.generation {
             self.error = None;
         }
+        // A save can open its own note now. Only the scan can supply a missing link target.
+        let wait = self.scan_pending()
+            && matches!(self.here.waiting_for, Some(WaitingFor::Id(id)) if index.position(id).is_none());
         self.index = Some(Arc::new(index));
         self.check_target();
         self.restart_search();
-        if self.load.next == Changed::Nothing {
+        if self.load.next == Changed::Nothing && !wait {
             self.finish_waiting();
         }
     }
@@ -452,7 +703,7 @@ impl Lookup {
     fn leave_campaign(&mut self, next: Option<Uuid>) {
         self.kept = self.recent_to_keep();
         self.acts.campaign(next);
-        if self.load.scope.is_some() {
+        if self.load.modules.is_some() {
             self.index = None;
             self.error = None;
             self.here = Here::default();
@@ -603,6 +854,7 @@ impl Lookup {
 
     pub fn close(&mut self) {
         self.here.waiting_for = None;
+        self.reader.focus_text = None;
         self.finish_search();
         self.focus_search = SearchFocus::Keep;
         if self.place() != Place::Tile {
@@ -689,6 +941,7 @@ impl Lookup {
     }
 
     fn land(&mut self, to: Showing) {
+        self.reader.focus_text = None;
         let here = &mut self.here;
         here.seen = Seen {
             results_open: here.seen.results_open,
@@ -830,6 +1083,7 @@ impl Lookup {
     pub fn recent(&self) -> Vec<(Shown, String, String)> {
         let here = self.place_of(self.showing());
         let mut found: Vec<(Shown, String, String)> = Vec::new();
+        let mut entries = Vec::new();
         let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
         for place in self.here.recent.iter().cloned().chain(kept) {
             if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
@@ -838,6 +1092,7 @@ impl Lookup {
             let (title, detail) = match (self.find(&place), &self.index) {
                 (Some(Showing::Entry(at)), Some(index)) => {
                     let title = index.name_of(&index.items[at]).to_owned();
+                    entries.push((found.len(), at));
                     (title, index.result_detail(at))
                 }
                 (Some(Showing::Written(at)), _) => {
@@ -849,6 +1104,18 @@ impl Lookup {
             found.push((place, title, detail));
             if found.len() == RECENT_SHOWN {
                 break;
+            }
+        }
+        // Only compare the entries in Recent. A large campaign can have many more of one name.
+        if let Some(index) = &self.index {
+            for &(row, at) in &entries {
+                let named = entries
+                    .iter()
+                    .filter(|(other, _)| found[*other].1 == found[row].1);
+                if let Some(folder) = index.shared_folder_among(at, named.map(|(_, at)| *at)) {
+                    let detail = &mut found[row].2;
+                    *detail = format!("{folder} · {detail}");
+                }
             }
         }
         found
@@ -1071,15 +1338,20 @@ impl Lookup {
         self.here.waiting_for = Some(what);
     }
 
+    fn show_indexed(&mut self, id: Uuid, focus: Option<world::TextFocus>) {
+        let Some(at) = self.index.as_ref().and_then(|index| index.position(id)) else {
+            return;
+        };
+        if self.showing() != Showing::Entry(at) {
+            self.show_now(Showing::Entry(at), false);
+        }
+        self.reader.focus_text = focus;
+    }
+
     fn finish_waiting(&mut self) {
         match self.here.waiting_for.take() {
-            Some(WaitingFor::Id(id)) => {
-                if let Some(at) = self.index.as_ref().and_then(|index| index.position(id))
-                    && self.showing() != Showing::Entry(at)
-                {
-                    self.show_now(Showing::Entry(at), false);
-                }
-            }
+            Some(WaitingFor::Id(id)) => self.show_indexed(id, None),
+            Some(WaitingFor::New(focus)) => self.show_indexed(focus.id(), Some(focus)),
             Some(search @ WaitingFor::Search { .. }) if self.drawn() => {
                 self.here.waiting_for = Some(search);
                 self.refresh_matches();
@@ -1261,6 +1533,7 @@ impl Lookup {
             let source = Snapshot {
                 index: index.clone(),
                 written: self.here.written.clone(),
+                repeated: self.here.repeated.rows.clone(),
             };
             let words = query.clone();
             let inline = query.is_empty() || source.len() <= crate::body_search::INLINE_LIMIT;
@@ -1278,6 +1551,9 @@ impl Lookup {
     fn restart_search(&mut self) {
         let pending = self.search_pending();
         self.here.search = Search::Idle;
+        if let Some(index) = &self.index {
+            self.here.repeated.follow(index, &self.here.written);
+        }
         if pending {
             self.refresh_matches();
         }
@@ -1315,19 +1591,18 @@ impl Lookup {
 
     fn hit(&self, row: usize) -> Option<(&Matches, Hit)> {
         let found = self.matches()?;
-        Some((found, *found.hits.get(row)?))
+        Some((found, found.hit(row)?))
     }
 
     fn keep_matches(&mut self, found: Matches) {
-        let row = |hit: Hit| found.hits.iter().position(|other| *other == hit);
         let highlight = match self.here.open {
             _ if !self.here.seen.found => None,
             _ if self.here.seen.words.trim().to_lowercase() != found.query => None,
-            Showing::Written(at) => row(Hit::Written(at)),
+            Showing::Written(at) => found.hits.row_of(Hit::Written(at)),
             Showing::Entry(at) => {
                 let heading = self.target_heading();
-                let heading = heading.and_then(|n| row(Hit::Heading(at, n)));
-                heading.or_else(|| row(Hit::Entry(at)))
+                let heading = heading.and_then(|n| found.hits.row_of(Hit::Heading(at, n)));
+                heading.or_else(|| found.hits.row_of(Hit::Entry(at)))
             }
             _ => None,
         };
@@ -1667,12 +1942,12 @@ impl Lookup {
                 let change = Changed::note(campaign.id, &made.relative);
                 let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);
                 let card = card.map(world::files::SavedCard::Lookup);
-                let id = files.record(campaign, made, card);
+                let focus = world::TextFocus::after_create(campaign, &made, self.index_read());
+                files.record(campaign, made, card);
                 self.replace_query("");
                 self.here.seen.results_open = false;
                 self.files_written(change);
-                self.here.waiting_for = Some(WaitingFor::Id(id));
-                self.reader.focus_text = Some(id);
+                self.here.waiting_for = Some(WaitingFor::New(focus));
             }
             Err(error @ world::CreateError::Template(..)) => {
                 // The generated card has its own preview. A named note has no

@@ -57,7 +57,8 @@ use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::links::with_edits;
 use splat::content::{
-    Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
+    Entry, Reference, art::FORMATS, hidden, overrides::Overrides, resource_key,
+    written::Written as Read,
 };
 use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
@@ -199,11 +200,6 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
     }
 }
 
-fn hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-}
-
 pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
     let Ok(inside) = folder.strip_prefix(root) else {
         return false;
@@ -238,6 +234,10 @@ pub fn is_own_file(front: &str) -> bool {
         .any(|line| own.iter().any(|name| line.starts_with(name)))
 }
 
+fn session_subfolder(name: &std::ffi::OsStr) -> bool {
+    name == sessions::TEMPLATES || name == sessions::RECORDINGS
+}
+
 fn role_of(relative: &str, front: Option<&str>, inside_sessions: Option<&Path>) -> Option<Role> {
     let has = |name: &str| front.is_some_and(|front| front.lines().any(|l| l.starts_with(name)));
     if front.is_some_and(is_own_file)
@@ -254,7 +254,7 @@ fn role_of(relative: &str, front: Option<&str>, inside_sessions: Option<&Path>) 
     }
     if let Some(inside) = inside_sessions
         && let Some(Component::Normal(first)) = inside.components().next()
-        && (first == sessions::TEMPLATES || first == sessions::RECORDINGS)
+        && session_subfolder(first)
     {
         return None;
     }
@@ -271,11 +271,13 @@ fn transcript_name(path: &Path) -> Option<String> {
         .then(|| format!("{stem}, transcript"))
 }
 
+fn timeline_name(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(timeline::FILE))
+}
+
 fn timeline_at(path: &Path, sessions_folder: &Path) -> bool {
-    path.parent() == Some(sessions_folder)
-        && path
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case(timeline::FILE))
+    path.parent() == Some(sessions_folder) && timeline_name(path)
 }
 
 /// The path, the name and the role of a plain note in the index. `None`: the index has no such
@@ -341,21 +343,32 @@ pub fn indexed_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+#[cfg(test)]
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
-    scan_after(root, sessions_folder, None)
+    let campaign = Campaign::local(Uuid::nil(), "", root);
+    scan_after(&campaign, sessions_folder, &Default::default(), None)
 }
 
-pub(crate) fn scan_after(
-    root: &Path,
+pub fn scan_after(
+    campaign: &Campaign,
     sessions_folder: &Path,
+    other_campaigns: &splat::content::OtherCampaigns,
     before: Option<&ContentIndex>,
 ) -> Scan {
+    let root = &campaign.path;
     let mut scan = Scan::default();
     scan.images.vault_prefix = attach::vault_prefix(root);
     let mut files = Vec::new();
     walk(root, &mut files);
     if !sessions_folder.starts_with(root) {
-        walk(sessions_folder, &mut files);
+        let mut folders = sessions::CampaignFolders::new(Some(campaign.files_in(sessions_folder)));
+        let _ = splat::content::walk_files(sessions_folder, &mut |file| {
+            if let Ok(path) = file
+                && folders.check_note(&path).is_ok()
+            {
+                files.push(path);
+            }
+        });
     }
     if let Some(folder) = attach::vault_attachments(root)
         && let Ok(entries) = fs::read_dir(folder)
@@ -368,6 +381,12 @@ pub(crate) fn scan_after(
         }
     }
     for path in files {
+        if path
+            .strip_prefix(root)
+            .is_ok_and(|relative| other_campaigns.contains(relative))
+        {
+            continue;
+        }
         if is_image(&path.to_string_lossy()) {
             if let Ok(place) = path.strip_prefix(root) {
                 scan.images.add(&place.to_string_lossy(), path.clone());
@@ -385,15 +404,20 @@ pub(crate) fn scan_after(
     scan
 }
 
+pub(crate) fn tracked(path: &Path) -> bool {
+    splat::content::is_note_file(path)
+        || path.extension().is_some_and(|e| {
+            e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
+        })
+}
+
 pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
     for path in files {
-        let counted = splat::content::is_note_file(&path)
-            || path.extension().is_some_and(|e| {
-                e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
-            });
-        if counted && let Some(stamp) = Stamp::at(&path) {
+        if tracked(&path)
+            && let Some(stamp) = Stamp::at(&path)
+        {
             into.insert(path, stamp);
         }
     }
@@ -684,6 +708,15 @@ pub fn status_words(entry: &Entry) -> String {
     crate::design::reader::human_label(status(entry).trim())
 }
 
+/// A name in a list or a link needs only the status that is unusual.
+pub fn status_beside_name(entry: &Entry) -> String {
+    let status = status_words(entry);
+    if status == "Alive" && world_type(entry) == WorldType::NPC {
+        return String::new();
+    }
+    status
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
@@ -730,6 +763,36 @@ pub fn date_words(entry: &Entry) -> Option<String> {
         Some(number) => format!("{number} to {until}"),
         None => format!("{when} to {until}"),
     })
+}
+
+/// A World note joins the roster through its stat block. Keep its name, aliases,
+/// identity and links. Its own words, tags and dates do not appear on the roster.
+pub fn same_roster_fields(before: &Entry, after: &Entry) -> bool {
+    fn fields(entry: &Entry) -> Option<Mapping> {
+        if !matches!(entry.kind.as_str(), "world" | NOTE_KIND)
+            || !entry.flags.is_empty()
+            || !entry.inventory.is_empty()
+        {
+            return None;
+        }
+        let mut fields = (*entry.fields).clone();
+        fields.remove("tag");
+        fields.remove("tags");
+        if entry.kind == "world" {
+            let world = fields.get_mut("splat_world")?.as_mapping_mut()?;
+            for key in ["status", "when", "until"] {
+                world.remove(key);
+            }
+            if !world.contains_key("creature") {
+                world.remove("type");
+            }
+        }
+        Some(fields)
+    }
+    before.kind == after.kind
+        && fields(before)
+            .zip(fields(after))
+            .is_some_and(|(a, b)| a == b)
 }
 
 pub fn fights(entry: &Entry) -> bool {
@@ -991,11 +1054,18 @@ pub fn uses_template(index: &ContentIndex, kind: &WorldType) -> bool {
 pub(crate) fn campaign_template<'a>(
     index: &'a ContentIndex,
     kind: &WorldType,
-) -> Option<&'a Result<String, String>> {
+) -> Option<Result<&'a String, &'a String>> {
     if kind.is_none() {
         return None;
     }
-    index.template_hints.get(&template_name(kind))
+    if let Some(why) = &index.template_hints.folder_error {
+        return Some(Err(why));
+    }
+    index
+        .template_hints
+        .previews
+        .get(&template_name(kind))
+        .map(Result::as_ref)
 }
 
 /// A template may change after the preview. Its next read can resolve this
@@ -1051,13 +1121,12 @@ pub(crate) fn template_name(kind: &WorldType) -> String {
 
 /// The new notes of a type that this campaign has of its own start from the template `name`.
 pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
-    let names = &index.world_lists.own_templates;
-    names.contains(&name.to_ascii_lowercase())
+    index.world_lists.own_template(name)
 }
 
 /// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    campaign_template(index, kind)?.as_ref().ok().cloned()
+    campaign_template(index, kind)?.ok().cloned()
 }
 
 fn entry_fields(
@@ -1097,19 +1166,15 @@ fn entry_fields(
 
 fn typed_text(
     campaign: &Campaign,
+    index: Option<&ContentIndex>,
     id: Uuid,
     name: &str,
     kind: &WorldType,
     has_details: bool,
 ) -> Result<String, CreateError> {
     use crate::note_template::{by_type, fill_world, note_from};
-    let folder =
-        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let refused = |why| CreateError::Template(kind.clone(), why);
-    let template = by_type(&folder)
-        .remove(&template_name(kind))
-        .transpose()
-        .map_err(refused)?;
+    let template = by_type(campaign, index, kind).map_err(refused)?;
     let Some(template) = template else {
         return Ok(format!(
             "{}\n{}{}",
@@ -1185,47 +1250,54 @@ fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
     }
 }
 
-/// The notes with a fault, in the order of the list, and the row of each note in it.
+/// The fault belongs to the note. Only the open menu needs the order of its group.
 #[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
-    listed: imbl::OrdMap<usize, (usize, String)>,
-    rows: Arc<HashMap<usize, usize>>,
+    faults: imbl::OrdMap<usize, String>,
+    listed: std::sync::OnceLock<Arc<[usize]>>,
 }
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups(index.world_pages().iter().copied());
-        let notes = groups.values().flatten().enumerate();
-        let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
-        let faults = rows.iter();
-        let faults = faults.filter_map(|(&at, &row)| Some((row, (at, note_fault(at, index)?))));
+        let notes = index.world_pages().iter().copied();
+        let faults = notes.filter_map(|at| Some((at, note_fault(at, index)?)));
         Self {
-            listed: faults.collect(),
-            rows: Arc::new(rows),
+            faults: faults.collect(),
+            listed: Default::default(),
         }
     }
 
-    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
-        let Some(&row) = self.rows.get(&at) else {
-            return;
-        };
-        match note_fault(at, index) {
-            Some(fault) => self.listed.insert(row, (at, fault)),
-            None => self.listed.remove(&row),
+    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex, reordered: bool) {
+        let fault = note_fault(at, index);
+        if reordered || fault.is_some() != self.faults.contains_key(&at) {
+            self.listed.take();
+        }
+        match fault {
+            Some(fault) => self.faults.insert(at, fault),
+            None => self.faults.remove(&at),
         };
     }
 
     pub fn of_note(&self, at: usize) -> Option<&str> {
-        let (_, fault) = self.listed.get(self.rows.get(&at)?)?;
-        Some(fault)
+        self.faults.get(&at).map(String::as_str)
     }
 
-    pub fn listed(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        self.listed.values().map(|(at, _)| *at)
+    pub fn count(&self) -> usize {
+        self.faults.len()
     }
+}
 
-    pub fn notes(&self) -> usize {
-        self.rows.len()
+impl ContentIndex {
+    pub fn notes_to_fix(&self) -> &[usize] {
+        let faults = self.note_faults();
+        faults.listed.get_or_init(|| {
+            let groups = self.world_groups(self.world_pages().iter().copied());
+            groups
+                .into_values()
+                .flatten()
+                .filter_map(|(at, _)| faults.faults.contains_key(&at).then_some(at))
+                .collect()
+        })
     }
 }
 
@@ -1234,22 +1306,30 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     let entry = &item.entry;
     let mut problems = Vec::new();
     let mut add = |words: String| problems.push(words);
-    let lost = |key| reader_field(entry, key).is_some() && index.world_target(entry, key).is_none();
+    // Keep the count in view even when the list must cut a long field name.
+    let matches = |label: &str, count: usize| format!("{count} matches · {label}");
+    let ambiguous = |label: &str, value: &Value| match index.name_choice(value) {
+        Some(crate::lookup::card::Destination::Several { files, .. }) => {
+            Some(matches(label, files.len()))
+        }
+        _ => None,
+    };
     if reader_field(entry, "in").is_some() && index.place_of(entry.id).is_none() {
         match index.place_choices(entry.id).len() {
             0 if only_text(entry, "in", index) => {}
             0 => add("Place not found".into()),
-            count => add(format!("Place has {count} matches")),
+            count => add(matches("Place", count)),
         }
     }
-    if lost("home") {
-        add("Home base not found".into());
+    for (key, label) in [("home", "Home base"), ("creature", "Stat block")] {
+        if let Some(value) = reader_field(entry, key)
+            && index.world_target(entry, key).is_none()
+        {
+            add(ambiguous(label, value).unwrap_or_else(|| format!("{label} not found")));
+        }
     }
     if index.in_place_loop(entry.id) {
         add("Place loop".into());
-    }
-    if lost("creature") {
-        add("Stat block not found".into());
     }
     let (kind, found) = (world_type(entry), index.groups_of(entry));
     for (at, value) in link_values(entry, "part_of").iter().enumerate() {
@@ -1258,12 +1338,13 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
             _ => index.world_value_target(value),
         };
         if target.is_none() && !empty_optional(value) {
-            add("Group not found".into());
+            add(ambiguous("Group", value).unwrap_or_else(|| "Group not found".into()));
         }
     }
     related::each_relationship(entry, index, |key, _, target| {
-        if target.is_none() {
-            add(format!("{} link not found", link_label(key, &kind)));
+        if let Err(value) = target {
+            let label = link_label(key, &kind);
+            add(ambiguous(label, value).unwrap_or_else(|| format!("{label} link not found")));
         }
     });
     let count = problems.len();
@@ -1279,27 +1360,60 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
 
 /// How many notes of each type each folder has.
 #[derive(Clone, Default)]
-pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, imbl::OrdMap<String, usize>>);
+pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, FolderCounts>);
+
+#[derive(Clone, Default)]
+struct FolderCounts {
+    by_name: imbl::OrdMap<String, usize>,
+    by_count: imbl::OrdSet<(std::cmp::Reverse<usize>, String)>,
+}
 
 impl TypeFolders {
     pub(crate) fn kinds(&self) -> impl Iterator<Item = &WorldType> {
         self.0.keys()
     }
 
+    /// Whether a type appeared or disappeared.
+    pub(crate) fn change(&mut self, path: &str, kind: WorldType, add: bool) -> bool {
+        if kind.is_none() {
+            return false;
+        }
+        use std::cmp::Reverse;
+        let folder = path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder)
+            .to_owned();
+        let folders = self.0.entry(kind.clone()).or_default();
+        let first = folders.by_name.is_empty();
+        let old = folders.by_name.get(&folder).copied().unwrap_or_default();
+        if old > 0 {
+            folders.by_count.remove(&(Reverse(old), folder.clone()));
+        }
+        let new = if add { old + 1 } else { old - 1 };
+        if new == 0 {
+            folders.by_name.remove(&folder);
+        } else {
+            folders.by_name.insert(folder.clone(), new);
+            folders.by_count.insert((Reverse(new), folder));
+        }
+        if folders.by_name.is_empty() {
+            self.0.remove(&kind);
+            return true;
+        }
+        first
+    }
+
     /// The folder with the most notes of a type, the first by name when two are equal.
     pub(crate) fn preferred(&self, kind: &WorldType) -> Option<String> {
-        let folders = self.0.get(kind)?.iter();
-        let most = folders.min_by_key(|(folder, count)| (std::cmp::Reverse(**count), *folder));
-        most.map(|(folder, _)| folder.clone())
+        let (_, folder) = self.0.get(kind)?.by_count.iter().next()?;
+        Some(folder.clone())
     }
 }
 
 pub(crate) fn type_folders<'a>(entries: impl Iterator<Item = (&'a str, WorldType)>) -> TypeFolders {
     let mut types = TypeFolders::default();
-    for (path, kind) in entries.filter(|(_, kind)| !kind.is_none()) {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let folders = types.0.entry(kind).or_default();
-        *folders.entry(folder.to_owned()).or_default() += 1;
+    for (path, kind) in entries {
+        types.change(path, kind, true);
     }
     types
 }
@@ -1344,7 +1458,7 @@ fn entry_title(name: &str) -> &str {
 fn invalid_entry_path(
     relative: &str,
     campaign: &Campaign,
-    sessions_folder: &Path,
+    sessions_folder: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<String> {
     let stem = relative.strip_suffix(".md").unwrap_or(relative);
     let leaf = stem.rsplit('/').next().unwrap_or_default();
@@ -1360,9 +1474,16 @@ fn invalid_entry_path(
         return Some(INVALID_ENTRY_PATH.to_owned());
     }
     let path = campaign.path.join(relative);
-    (timeline_at(&path, sessions_folder)
+    // Only these names need the current session folder. It can be above the campaign.
+    let folder = (timeline_name(&path) || path.iter().any(session_subfolder))
+        .then(|| sessions_folder().unwrap_or_else(|| campaign.path.join(sessions::DEFAULT_FOLDER)));
+    let (timeline, inside) = match folder.as_deref() {
+        Some(folder) => (timeline_at(&path, folder), path.strip_prefix(folder).ok()),
+        None => (false, None),
+    };
+    (timeline
         || relative.eq_ignore_ascii_case(splat_campaign::trackers::ledger::FILE)
-        || role_of(relative, None, path.strip_prefix(sessions_folder).ok()).is_none())
+        || role_of(relative, None, inside).is_none())
     .then(|| format!("{relative} is reserved. Choose another name."))
 }
 
@@ -1471,6 +1592,10 @@ fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(),
 
 /// Removes a note that a link made, while it is as Splat wrote it.
 pub fn unmake(campaign: &Campaign, made: &MadeNote) -> Result<(), UnmakeError> {
+    campaign
+        .read_folder()
+        .and_then(|folder| folder.other_campaigns.check_destination(&made.relative))
+        .map_err(UnmakeError::Retry)?;
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
     let entry = Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
@@ -1500,14 +1625,14 @@ pub fn entry_name_error(why: &str) -> bool {
 
 pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String> {
     let campaign = index.campaign.as_ref()?;
-    let folder = index
-        .timeline_folder
-        .clone()
-        .unwrap_or_else(|| campaign.path.join(sessions::DEFAULT_FOLDER));
-    if let Some(problem) = invalid_entry_path(relative, campaign, &folder) {
+    let folder = || index.timeline_folder.clone();
+    if let Some(problem) = invalid_entry_path(relative, campaign, folder) {
         return Some(problem);
     }
-    let unread = index.broken_world.iter().any(|(path, _)| path == relative);
+    let unread = index.broken_paths.position(relative).is_some();
+    if let Err(why) = index.other_campaigns.check_destination(relative) {
+        return Some(why);
+    }
     (unread || index.campaign_file(campaign.id, relative).is_some())
         .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
@@ -1534,6 +1659,16 @@ pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result
     Ok(relative)
 }
 
+/// A failed root read still permits explicit Create at a free path and
+/// the placement of that note. Neither file may be in a nested campaign.
+pub fn check_explicit_create((id, root): (Uuid, &Path), file: &str) -> Result<(), String> {
+    let owners = splat::content::campaign_paths(root, id, file)?;
+    if owners.contains(file) {
+        owners.check_destination(file)?;
+    }
+    Ok(())
+}
+
 pub fn planned_entry(
     campaign: &Campaign,
     index: Option<&ContentIndex>,
@@ -1548,13 +1683,41 @@ pub fn planned_entry(
         return Err(problem);
     }
     let relative = new_entry_path(index, name, kind);
-    let folder =
-        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
-    if let Some(problem) = invalid_entry_path(&relative, campaign, &folder) {
+    let folder = || sessions::folder(campaign).ok();
+    if let Some(problem) = invalid_entry_path(&relative, campaign, folder) {
         return Err(problem);
     }
     if note_path(&campaign.path, &relative)?.exists() {
         return Err(format!("{relative}{TAKEN_ENTRY_NAME}"));
+    }
+    let index = index.filter(|i| i.belongs_to(campaign));
+    if let Some(index) = index {
+        index.other_campaigns.check_destination(&relative)?;
+        // Check for a newly synced campaign in a subfolder. A failed read of
+        // the open root still allows an explicit Create at a free path.
+        for folder in Path::new(&relative).ancestors().skip(1) {
+            if folder.as_os_str().is_empty() {
+                break;
+            }
+            let file = campaign.path.join(folder).join("Campaign.md");
+            if Stamp::at(&file).is_none_or(|now| index.stamp_of(&file) == Some(now)) {
+                continue;
+            }
+            let name = indexed_path(&campaign.path, &file);
+            let text = file_fault::read_note(&campaign.path, &name)?;
+            if splat::content::another_campaign(campaign.id, &name, &text) {
+                return Err(format!(
+                    "{name} changed. Check the campaign folder before creating {relative}."
+                ));
+            }
+        }
+        check_explicit_create(campaign.place(), &relative)?;
+    } else {
+        // The link picker can open before the campaign's index is ready.
+        campaign
+            .read_folder()?
+            .other_campaigns
+            .check_destination(&relative)?;
     }
     Ok(relative)
 }
@@ -1660,7 +1823,7 @@ pub fn create_placed(
         Ok::<_, String>(("in", link.ok_or_else(why)?))
     });
     let id = crate::hermetic::new_uuid();
-    let text = new_text(campaign, id, field.transpose()?, name, kind, details)?;
+    let text = new_text(campaign, index, id, field.transpose()?, name, kind, details)?;
     create_at(campaign, id, relative, name, kind, text).map_err(Into::into)
 }
 
@@ -1674,13 +1837,14 @@ pub fn create_known(
     details: &str,
 ) -> Result<MadeNote, CreateError> {
     let relative = planned_entry(campaign, index, name, kind)?;
-    let text = new_text(campaign, id, None, name, kind, details)?;
+    let text = new_text(campaign, index, id, None, name, kind, details)?;
     create_at(campaign, id, relative, name, kind, text).map_err(Into::into)
 }
 
 /// The words of a new note, with those of the template of its type.
 fn new_text(
     campaign: &Campaign,
+    index: Option<&ContentIndex>,
     id: Uuid,
     field: Option<(&str, Value)>,
     name: &str,
@@ -1691,7 +1855,7 @@ fn new_text(
     let mut text = if kind.is_none() {
         plain_body(name, details)
     } else {
-        let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
+        let text = typed_text(campaign, index, id, name, kind, !details.is_empty())?;
         match field {
             Some((key, value)) => fields::patch(&text, key, value)?,
             None => text,
@@ -1736,6 +1900,7 @@ fn create_at(
             .1
             .into_act()
     };
+    splat::content::campaign_note_written(&campaign.path, campaign.id, &relative);
     let id = if kind.is_none() {
         note_id(&relative)
     } else {
@@ -1978,7 +2143,15 @@ pub fn make_npc_note(
     let relative = planned_entry(campaign, index, name, kind)?;
     let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
     let id = crate::hermetic::new_uuid();
-    let text = new_text(campaign, id, Some(("creature", link)), name, kind, "")?;
+    let text = new_text(
+        campaign,
+        index,
+        id,
+        Some(("creature", link)),
+        name,
+        kind,
+        "",
+    )?;
     create_at(campaign, id, relative, name, kind, text)
 }
 

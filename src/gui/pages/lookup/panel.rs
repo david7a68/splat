@@ -949,7 +949,7 @@ fn result_commands(
                 cx.notify();
             }
         });
-        commands.push(add.blocked(add_to::count(root, from, id).err()));
+        commands.push(add.blocked(add_to::miscounted(root, from, id)));
     } else if offered && let Some((_, name)) = root.app.encounters.library_destination() {
         let add = kit::RowCommand::menu(
             label(&format!("Add to {name}")),
@@ -964,7 +964,7 @@ fn result_commands(
             kit::RowCommand::menu(label(add_to::LABEL), move |root: &mut SplatRoot, _, cx| {
                 add_to::ask(root, id, from, cx);
             });
-        commands.push(ask.blocked(add_to::blocked(root, id)));
+        commands.push(ask.blocked(add_to::blocked(root, from, id)));
     }
     commands
 }

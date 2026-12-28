@@ -10,7 +10,6 @@ use crate::gui::pages::sessions::{
 use crate::gui::theme::{self, Density, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, ShownGrid, TabKey};
-use crate::sessions::WHAT_HAPPENED;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled as _, Window};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
@@ -31,7 +30,7 @@ const STEPS: [(Step, &str, &str, &str); 2] = [
     ),
 ];
 const OPEN: &str = "Open note";
-/// In the whole note, in place of the words of the log.
+/// In place of the words of the log when the grid already shows them.
 const IN_ITS_TILE: &str = "The What happened tile has these words.";
 const NO_TILE: &str = "This grid has no Current section tile. Choose Arrange to add one.";
 
@@ -62,6 +61,7 @@ pub(super) fn view(room: &mut Room) -> View {
                     };
                     Some(list.draw(room, menu))
                 }
+                LiveIssue::Note(planner::NO_NOTE) => None,
                 LiveIssue::NoSession | LiveIssue::Note(_) => section::open_session(room),
             };
             return View::empty(issue.words(), way);
@@ -83,9 +83,7 @@ pub(super) fn view(room: &mut Room) -> View {
     let actions = actions(room, &section);
     let read_only =
         section::session_here(room.root, section::Access::Read).and_then(|(_, why)| why);
-    let log = section.outline.inside(section.at, WHAT_HAPPENED);
-    let log = log.filter(|log| !section.words[log.clone()].trim().is_empty());
-    let log = log.filter(|_| section::log_in_sight(room.root));
+    let log = section.outline.separate_log(room.root, section.at);
     let locked = read_only.filter(|_| section.outline.has_task(&section.body, log.as_ref()));
     let LiveSection {
         revision,

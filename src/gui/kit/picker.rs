@@ -1,10 +1,13 @@
 use super::field::SearchEdit;
+use super::markdown::select::CutHint;
 pub use super::menu::open_popup as open;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, child, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, TypeFace, XS, colors,
+};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -391,7 +394,8 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
     fn row_height(&self) -> Pixels {
         match self.form {
             RowForm::Line | RowForm::Wide => self.density.control(),
-            RowForm::TwoLines | RowForm::Stacked => Density::Glance.row(),
+            RowForm::TwoLines => Density::Glance.row(),
+            RowForm::Stacked => Density::Glance.row() + S,
             RowForm::Command => MIN_TARGET,
         }
     }
@@ -402,6 +406,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     frame: ChoiceFrame,
     choices: Choices<V, S>,
     search_name: SharedString,
+    search_heading: Option<SharedString>,
     initial_search: SharedString,
     open_search: bool,
     choices_width: Option<Pixels>,
@@ -418,6 +423,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         let (id, name) = (id.into(), name.into());
         Self {
             search_name: format!("Find in {name}").into(),
+            search_heading: None,
             initial_search: SharedString::default(),
             open_search: false,
             frame: ChoiceFrame::new(id.clone(), name.clone()),
@@ -471,6 +477,8 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     properties! {
         search_name(impl Into<SharedString>),
+        /// Name the subject when the choices can cover it.
+        search_heading(text),
         initial_search(impl Into<SharedString>),
         /// Give the search the keyboard as its form opens. Escape returns to this choice.
         open_search(bool),
@@ -630,6 +638,7 @@ struct Found<M, R> {
     words: String,
     matches: M,
     unusable: Option<SharedString>,
+    creation: Option<Detail>,
 }
 
 struct PickerState<V, S: PickerSource<V>> {
@@ -718,6 +727,11 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             words: typed.to_owned(),
             matches,
             unusable,
+            creation: if choices.popup && layout.create {
+                source.create_detail(view, typed)
+            } else {
+                None
+            },
         });
         if suggest || !same_words || row.is_none() {
             self.active = row.and_then(|row| self.identity(row, source, view));
@@ -788,18 +802,53 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         // The fixed choice is a match too.
         let shown = state.layout.matches + state.layout.lead;
         let empty = shown == 0 && !state.words.trim().is_empty();
-        let unusable = state
-            .found
-            .as_ref()
-            .and_then(|found| found.unusable.clone());
-        let line = unusable.or_else(|| empty.then(|| crate::design::no_matches("choices").into()));
+        let found = state.found.as_ref();
+        let file = match found.and_then(|found| found.creation.as_ref()) {
+            Some(Detail::Path(path)) => Some(path),
+            _ => None,
+        };
+        let unusable = found.and_then(|found| found.unusable.clone());
+        let line = unusable.or_else(|| {
+            empty.then(|| match file {
+                Some(_) => "No existing note matches.".into(),
+                None => crate::design::no_matches("choices").into(),
+            })
+        });
         let line = line.map(super::menu::blocked_reason);
+        // A list row has a fixed height. If its path would lose the first folders, let
+        // the active destination wrap under the search before Enter writes a file.
+        let path = if hosted.choices.form == RowForm::TwoLines
+            && matches!(state.active, Some(Active::Create))
+            && let Some(path) = file
+        {
+            let used = FOCUS_WIDTH * 2. + crate::gui::theme::SCROLL_BAR_WIDTH + S * 2. + ICON_SLOT;
+            Some((
+                super::measure::width(window, Type::Small, path) + used,
+                path.clone(),
+            ))
+        } else {
+            None
+        };
+        let heading = self.search_heading.map(|words| {
+            super::text::one_line(Type::Strong, colors().text, words)
+                .flex_none()
+                .px(S)
+                .pt(XS)
+        });
         let content = v_flex()
+            .children(heading)
             .child(div().flex_none().py(XS).child(field))
-            .children(line)
-            .children(list);
+            .children(line);
         // The list gives way inside the frame, so that the search and the ends of the rows stay in view.
-        let fit = move |widest: Pixels, tallest| content.min_w(width.min(widest)).max_h(tallest);
+        let fit = move |widest: Pixels, tallest| {
+            let width = width.min(widest);
+            let path = path.filter(|(needed, _)| *needed > width);
+            content
+                .min_w(width)
+                .max_h(tallest)
+                .children(path.map(|(_, path)| super::menu::blocked_reason(path)))
+                .children(list)
+        };
         super::menu::open_fitting(column, &id, true, fit, window, cx)
     }
 }
@@ -929,8 +978,16 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             Some(match layout.slot(row)? {
                 Slot::Clear => (fixed(Active::Clear, choices.clear.clone()?, None), None),
                 Slot::Create => {
-                    let label = format!("{} “{words}”", choices.create.as_ref()?).into();
-                    let detail = choices.source.create_detail(view, words);
+                    let detail = if choices.popup {
+                        state.found.as_ref()?.creation.clone()
+                    } else {
+                        choices.source.create_detail(view, words)
+                    };
+                    let title = match detail {
+                        Some(Detail::Path(_)) => words.rsplit('/').next().unwrap_or(words),
+                        _ => words,
+                    };
+                    let label = format!("{} “{title}”", choices.create.as_ref()?).into();
                     (fixed(Active::Create, label, detail), Some(icons::ADD))
                 }
                 Slot::Alternate(way) => {
@@ -994,7 +1051,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let checked = self.choices.start.as_ref() == Some(&choice);
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
-        let title = super::text::one_line(Type::Body, c.text, words.clone());
+        let hint = if active
+            && window.last_input_was_keyboard()
+            && matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
+        {
+            let gap = if below {
+                Type::Small.line_px()
+            } else {
+                Pixels::ZERO
+            };
+            CutHint::Keyboard(child(&self.choices.id, "active-title"), gap)
+        } else {
+            CutHint::Hover
+        };
+        let title = super::text::hinted_line(Type::Body, c.text, words.clone(), hint);
         let suffix = row.detail.as_ref().and_then(|detail| {
             let Detail::Suffix(end, _) = detail else {
                 return None;

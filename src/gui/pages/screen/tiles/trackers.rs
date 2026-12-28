@@ -4,8 +4,10 @@ use super::quick;
 use crate::gui::kit;
 use crate::gui::pages::trackers;
 use crate::gui::theme::{L, MIN_TARGET, S, Type, XS, colors};
+use crate::trackers::Trackers;
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{Asked, QuickAction};
+use crate::trackers::view::{Asked, QuickAction, line_object};
+use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::collections::HashMap;
 
@@ -31,8 +33,7 @@ impl Line<'_> {
     }
 }
 
-fn lines<'a>(room: &'a Room) -> Vec<Line<'a>> {
-    let trackers = &room.root.app.trackers;
+fn lines(trackers: &Trackers) -> Vec<Line<'_>> {
     let rules = &trackers.rules;
     let mut due_rows: HashMap<_, Vec<_>> = HashMap::new();
     for due in &trackers.due_rows {
@@ -47,7 +48,7 @@ fn lines<'a>(room: &'a Room) -> Vec<Line<'a>> {
             let due = due.into_iter().flatten();
             let due = due.map(|due| (due.notice.id.clone(), format!("Due: {}", due.short)));
             let shown = Line {
-                id: format!("{}-{}", tracker.key, line.unwrap_or_default()),
+                id: line_object(&tracker.key, line),
                 name: match line {
                     Some(line) => format!("{} · {line}", def.name),
                     None => def.name.clone(),
@@ -71,8 +72,8 @@ pub(super) fn view(room: &mut Room) -> View {
     }
     let from = super::asked_in(&room.key);
     let focus = !room.arranging && room.root.app.trackers.take_focus_asking(&from);
-    let room = &*room;
-    let lines = lines(room);
+    let tile = room.state().focus.clone();
+    let lines = lines(&room.root.app.trackers);
     if lines.is_empty() {
         let open = (!room.arranging).then(|| {
             let open = room.link("open-trackers", "Open Trackers", |root, _, _| {
@@ -93,15 +94,50 @@ pub(super) fn view(room: &mut Room) -> View {
         NAME_LEAST + actions.sum::<Pixels>() + L + value <= room.content_width() - XS
     };
     let beside = lines.iter().all(fits);
-    let lines = lines
-        .iter()
-        .map(|line| draw(room, line, value, beside, focus));
+    let asking = room.root.app.trackers.asking(&from);
+    // Enter in an amount field returns the keyboard to the tile. Until the next input,
+    // the result identifies the row whose buttons must stay clear.
+    let submitted = if !room.arranging && tile.is_focused(room.window) {
+        let mut acts = room.root.app.trackers.acts.newest_first();
+        acts.next().filter(|act| !act.id.input_since())
+    } else {
+        None
+    };
     // The values keep clear of the scroll bar.
-    let column = kit::v_flex().gap(S).w_full().pr(XS).children(lines);
+    let mut column = kit::v_flex().gap(S).w_full().pr(XS);
+    for line in lines {
+        let mut keep_clear = submitted.is_some_and(|act| act.object == line.id);
+        let mut actions = Vec::new();
+        for action in line.actions.iter().filter(|_| !room.arranging) {
+            let chosen = &action.reference;
+            let words = quick::words(action);
+            let asked =
+                asking.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
+            if let Some(ask) = asked {
+                actions.push(quick::amount(room, chosen, ask, &words, focus));
+                continue;
+            }
+            let id = room.id(&quick::id_part(chosen));
+            let stop = kit::focus::own_stop(&id, room.window, room.cx);
+            keep_clear |= stop.is_focused(room.window);
+            let (button, width) = quick::press(room, action, words, None);
+            actions.push(trackers::quick_button(button.track(&stop), width));
+        }
+        let row = draw(room, &line, value, beside, actions);
+        column = column.child(row.when(keep_clear, |row| {
+            row.relative().child(kit::results::keep_clear())
+        }));
+    }
     View::body(Body::Content(column.into_any_element()))
 }
 
-fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> gpui::Div {
+fn draw(
+    room: &Room,
+    line: &Line,
+    width: Pixels,
+    beside: bool,
+    actions: Vec<AnyElement>,
+) -> gpui::Div {
     let c = colors();
     let show = |part: &str, words: &str, notice: Option<NoticeRef>| {
         let id = room.id(&format!("{part}-{}", line.id));
@@ -132,8 +168,6 @@ fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> g
         .join(" ");
     let value = kit::target(value, format!("{}: {described}", line.name));
 
-    let actions = line.actions.iter().filter(|_| !room.arranging);
-    let actions: Vec<AnyElement> = actions.map(|action| button(room, action, focus)).collect();
     let actions = (!actions.is_empty()).then(|| {
         let row = kit::wrapping_row().items_start().gap(S).children(actions);
         if beside {
@@ -166,15 +200,4 @@ fn draw(room: &Room, line: &Line, width: Pixels, beside: bool, focus: bool) -> g
         .child(head)
         .children(under)
         .children(due)
-}
-
-fn button(room: &Room, action: &QuickAction, focus: bool) -> AnyElement {
-    let chosen = &action.reference;
-    let words = quick::words(action);
-    let asking = room.root.app.trackers.asking(&super::asked_in(&room.key));
-    let asked = asking.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
-    match asked {
-        Some(ask) => quick::amount(room, chosen, ask, &words, focus),
-        None => quick::press(room, action, words, None),
-    }
 }

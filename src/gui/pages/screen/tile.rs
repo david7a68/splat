@@ -422,6 +422,9 @@ pub(super) fn render(
         .gap(if tight { px(0.0) } else { S })
         .h(TITLE_LINE)
         .flex_none()
+        .when(focused, |line| {
+            line.relative().child(kit::results::keep_clear())
+        })
         .pr(if close {
             px(0.)
         } else {
@@ -648,6 +651,7 @@ impl Control {
 pub(super) struct RowContent {
     pub name: String,
     pub hover: Option<String>,
+    pub detail: Option<(String, bool)>,
     pub content: AnyElement,
     pub act: RowAct,
     pub button: Option<Control>,
@@ -663,6 +667,7 @@ impl RowContent {
         Self {
             name: name.into(),
             hover: None,
+            detail: None,
             content: content.into_any_element(),
             act,
             button: None,
@@ -986,6 +991,10 @@ impl Room<'_, '_> {
             .selected(controls.focused)
             .height(height)
             .on_click(self.on(move |root, _, window, cx| act(root, window, cx)));
+        let row = match given.detail {
+            Some((words, cut)) => row.detail(words, cut),
+            None => row,
+        };
         let button = given.button;
         let button = button.map(|button| button.draw(row_id("act", name), &handles[1], self));
         let row = if given.below {

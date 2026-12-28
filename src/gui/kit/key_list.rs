@@ -277,17 +277,7 @@ impl KeyList {
         }
         let row = self.line_for(row);
         match &self.measured {
-            Some(state) if whole_in_view(state, row) => {}
-            Some(state)
-                if row > state.logical_scroll_top().item_ix
-                    && state.bounds_for_item(row).is_none() =>
-            {
-                state.scroll_to(gpui::ListOffset {
-                    item_ix: row,
-                    offset_in_item: Pixels::ZERO,
-                });
-            }
-            Some(state) => state.scroll_to_reveal_item(row),
+            Some(state) => super::virtual_list::reveal(state, row),
             None => self
                 .scroll
                 .scroll_to_item(row, gpui::ScrollStrategy::Nearest),
@@ -381,12 +371,6 @@ impl KeyList {
         row_has_keyboard(self.focus.as_ref()?, self.field.as_ref(), window)
             .then_some(self.active)?
     }
-}
-
-fn whole_in_view(list: &gpui::ListState, line: usize) -> bool {
-    let view = list.viewport_bounds();
-    let line = list.bounds_for_item(line);
-    line.is_some_and(|line| line.top() >= view.top() && line.bottom() <= view.bottom())
 }
 
 fn row_has_keyboard(focus: &FocusHandle, field: Option<&FocusHandle>, window: &Window) -> bool {

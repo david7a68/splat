@@ -5,7 +5,7 @@ use crate::{
         CampaignDocument, Catalogue, Closure, CopyPlan, CopyRefusal, CopySource, EntryUse, Made,
         WholePackages, check_destination, note_id,
     },
-    library::{OwnerKey, copy_folder, read_disk},
+    library::{CheckedFile, OwnerKey, copy_folder},
     lookup::EntryFile,
     persistence::Campaign,
     state_context::StateContext,
@@ -13,7 +13,7 @@ use crate::{
 use splat::content::{Entry, links};
 use splat_content::recovery;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -39,6 +39,14 @@ struct CopyDraft {
     not_used: bool,
 }
 
+fn source_package(root: &Path, campaigns: &Campaigns) -> Option<Uuid> {
+    let package = campaigns
+        .modules()
+        .iter()
+        .find(|module| module.path == root)?;
+    Some(package.id)
+}
+
 impl CopyDraft {
     fn key(&self) -> String {
         format!("{:?}:{}:{:?}", self.root, self.path, note_id(&self.text))
@@ -49,8 +57,17 @@ impl CopyDraft {
         if self.campaign.is_some() && campaigns.active_id() != self.campaign {
             return None;
         }
-        let file = self.root.as_deref();
-        let file = file.and_then(|root| read_disk(root, &self.path).ok()?);
+        let file = self.root.as_deref().and_then(|root| {
+            // A removed package cannot supply new words. The copy can still
+            // finish if its source passes the ownership and byte checks.
+            if self.campaign.is_none() {
+                source_package(root, campaigns)?;
+            }
+            CheckedFile::new(root, self.campaign, &self.path)
+                .ok()?
+                .read()
+                .ok()?
+        });
         let file = file.filter(|text| note_id(text) == note_id(&self.text));
         let read = |text: String| Some((Entry::parse(&self.path, &text).ok()?, text));
         let (entry, text) = file.and_then(read).or_else(|| read(self.text.clone()))?;
@@ -249,6 +266,11 @@ impl CopyNames {
             other: notes.flat_map(|entry| links::names_of(&entry)).collect(),
             last: splat_content::memo::Memo::new(1),
         }
+    }
+
+    pub fn add_plain(&mut self, entry: &Entry) {
+        self.other.extend(links::names_of(entry));
+        self.last = splat_content::memo::Memo::new(1);
     }
 
     /// The roster can ask again each frame while the name stays the same.
@@ -556,8 +578,8 @@ impl CopyDialog {
                 contents,
             );
             self.review = match plan {
-                Ok(plan) => {
-                    let warning = self.name_warning(to.campaign, &plan);
+                Ok(mut plan) => {
+                    let warning = self.name_warning(to.campaign, &mut plan);
                     self.plan = Some(plan);
                     Review::Ready(warning)
                 }
@@ -605,7 +627,12 @@ impl CopyDialog {
         let written = to
             .ok_or_else(|| "The place to copy to is no longer in Splat.".to_owned())
             .and_then(|to| {
-                check_destination(&to.path, to.id, to.campaign)?;
+                if let Some(root) = &self.source.root {
+                    let campaign = self.source.campaign.as_ref().map(|owner| owner.id);
+                    CheckedFile::new(root, campaign, &self.source.entry.path)?;
+                }
+                // The copy and all entries coming with it share the chosen folder.
+                check_destination(&to.path, to.id, to.campaign, &plan.relative)?;
                 if to.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
@@ -622,7 +649,8 @@ impl CopyDialog {
                 return None;
             }
         };
-        let mut made = Made::new(act, &plan.root, campaigns);
+        let opens = !to.campaign || !matches!(usage, EntryUse::Elsewhere);
+        let made = Made::new(act, &plan.root, to.owner(), campaigns, usage);
         let two_kinds = destinations
             .iter()
             .any(|other| other.campaign != to.campaign && other.label == to.label);
@@ -639,18 +667,8 @@ impl CopyDialog {
             .map(|name| format!("“{name}”"))
             .collect();
         let mut words = format!("Copied {} to {place}.", names.join(", "));
-        let mut opens = true;
-        match usage {
-            EntryUse::Active(_, Some(choice)) => made = made.with_choice(*choice),
-            EntryUse::Active(..) => {}
-            EntryUse::ChoiceFailed(_, why) => words.push_str(&format!(
-                " Splat could not choose it for this campaign. {why} Choose it in Campaign → Packages."
-            )),
-            EntryUse::Elsewhere if to.campaign => {
-                opens = false;
-                words.push_str(&format!(" Open {} to edit it.", to.label));
-            }
-            EntryUse::Elsewhere => {}
+        if !opens {
+            words.push_str(&format!(" Open {} to edit it.", to.label));
         }
         Some(Copied {
             id: entry.id,
@@ -669,10 +687,7 @@ impl CopyDialog {
         let owner = match (&self.source.campaign, &self.source.root) {
             (Some(campaign), _) => OwnerKey::Campaign(campaign.id),
             (None, None) => OwnerKey::Builtin,
-            (None, Some(root)) => {
-                let package = campaigns.modules().iter().find(|m| m.path == *root)?;
-                OwnerKey::Package(package.id)
-            }
+            (None, Some(root)) => OwnerKey::Package(source_package(root, campaigns)?),
         };
         Some(EntryFile {
             folder: (&owner).into(),
@@ -689,7 +704,7 @@ impl CopyDialog {
         }
     }
 
-    fn name_warning(&self, campaign: bool, plan: &CopyPlan) -> Option<String> {
+    fn name_warning(&self, campaign: bool, plan: &mut CopyPlan) -> Option<String> {
         let Loading::Ready(contents) = &self.contents else {
             return None;
         };
@@ -698,19 +713,42 @@ impl CopyDialog {
             let names = contents.names.as_ref()?;
             return names.campaign_warning(&self.name, Some(self.source.entry.id), "", &required);
         }
-        let lower = links::fold(self.name.trim());
         let catalogue = contents
             .names
             .as_ref()
             .map_or(&contents.catalogue, |names| &names.catalogue);
-        let matches = catalogue.links().files_named(&lower);
-        let other = contents
-            .names
-            .as_ref()
-            .is_some_and(|names| names.other.contains(&lower));
-        (other || matches.into_iter().any(crate::lookup::is_content)).then(|| {
-            name_taken_warning("If a campaign uses both, a link by name asks which one to open.")
-        })
+        let taken = |name: &str| {
+            let lower = links::fold(name.trim());
+            let matches = catalogue.links().files_named(&lower);
+            let other = contents
+                .names
+                .as_ref()
+                .is_some_and(|names| names.other.contains(&lower));
+            other || matches.into_iter().any(crate::lookup::is_content)
+        };
+        let required: HashMap<_, _> = plan
+            .dependencies
+            .iter()
+            .filter_map(|(label, id)| {
+                let entry = contents.catalogue.entries.get(id)?;
+                Some((links::fold(&entry.entry.name), label))
+            })
+            .collect();
+        for file in &mut plan.shared {
+            file.name_warning = match required.get(&links::fold(&file.name)) {
+                Some(other) => Some(format!("Same name as {other}.")),
+                None => {
+                    taken(&file.name).then(|| format!("Another entry is named “{}”.", file.name))
+                }
+            };
+        }
+        let why = "If a campaign uses both, a link by name asks which one to open.";
+        if taken(&self.name) {
+            return Some(name_taken_warning(why));
+        }
+        let conflict = plan.shared.iter().any(|file| file.name_warning.is_some());
+        conflict
+            .then(|| format!("A copied entry shares a name. {why} Links with an id do not change."))
     }
 }
 

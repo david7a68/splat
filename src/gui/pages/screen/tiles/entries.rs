@@ -290,6 +290,7 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
         }
         if let Some(facts) = party::member_preview(room.root, item.entry.id) {
             return column
+                .child(kit::secondary_text("Summary"))
                 .children(facts.into_iter().map(kit::secondary_text))
                 .into_any_element();
         }
@@ -305,6 +306,13 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
         let kind = (item.entry.kind == "item").then(|| card.kind.clone());
         let facts: Vec<_> = kind.into_iter().chain(facts).collect();
         if !facts.is_empty() {
+            if item.entry.kind == "creature" {
+                // The source text can repeat every fact of the stat block.
+                let summary = format!("Summary · {}", facts.join(" · "));
+                return column
+                    .child(kit::secondary_text(summary))
+                    .into_any_element();
+            }
             column = column.child(kit::secondary_text(facts.join(" · ")));
         }
     }
@@ -409,10 +417,18 @@ fn results(
         };
         let name = [Some(&*entry.name), Some(&*detail), status];
         let name = name.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let rating = crate::library::presentation::creature_subtitle_fact(entry);
+        // A rating already tells the reader this is a creature. Use the space for its name.
+        let detail = match &rating {
+            Some(cr) if detail == format!("Creature · {cr}") => String::new(),
+            Some(cr) => detail.replacen(&format!(" · {cr}"), "", 1),
+            None => detail,
+        };
         let words = kit::flex_row().items_baseline().gap(S).w_full().min_w_0();
         let words = words
             .overflow_hidden()
             .child(kit::text::one_line(Type::Body, c.text, entry.name.clone()))
+            .children(rating.map(|cr| kit::secondary_text(cr).flex_none()))
             .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
             .children(status.map(|words| kit::secondary_text(words).flex_none()));
         let (target, id) = (key.clone(), entry.id);
@@ -604,7 +620,7 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
             room.link("write-here", "Write here", move |root, window, cx| {
                 lookup_for_link(root, &key, window, cx, |root| {
                     root.app.lookup.open_id(id);
-                    root.app.lookup.reader.focus_text = Some(id);
+                    root.app.lookup.reader.focus_text = Some(crate::world::TextFocus::Note(id));
                 });
             })
         });

@@ -162,6 +162,9 @@ impl Sessions {
     /// what is played has no note. A fight that goes on after a restart has its session: the DM
     /// writes there before the answer to the offer.
     pub(super) fn notes_session(&self) -> Option<Uuid> {
+        if self.explicit_play().is_some() {
+            return self.play_note();
+        }
         self.takes_notes().filter(|id| match self.destination() {
             Some(play) => play == Some(*id),
             None => self.place().is_none(),
@@ -182,7 +185,10 @@ impl Sessions {
         let note = self.gv_selected_note();
         let date = note.map(|note| note.date.clone());
         NotesPanel::Note {
-            title: note.map_or_else(|| "Notes".to_owned(), Note::label),
+            title: self
+                .selected
+                .and_then(|id| self.gv_name_of(id))
+                .unwrap_or_else(|| "Notes".to_owned()),
             date: date.filter(|date| !date.is_empty()),
         }
     }
@@ -196,11 +202,21 @@ impl Sessions {
             (self.notes_open && self.notes_session().is_some()).then_some(NoteLine::Play);
     }
 
+    pub fn restore_note_advice(&self) -> String {
+        format!(
+            "Restore the note in “{}”, then press F5.",
+            self.saved_folder()
+        )
+    }
+
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
             return "Press Escape to leave the form, then press Ctrl+J for Notes.".into();
         }
         let Some(id) = self.notes_session() else {
+            if self.missing_play_note() {
+                return self.restore_note_advice();
+            }
             let words = match self.resume_offer() {
                 Some(_) => "Resume the last session or end its play before taking notes.",
                 None => "Choose a session to play before taking notes.",
@@ -254,11 +270,12 @@ impl Sessions {
         }
     }
 
-    pub fn notes_come_back(&mut self) {
+    /// Ctrl+J asks for the keyboard. Closing Lookup only uncovers Notes.
+    pub fn notes_come_back(&mut self, take_keyboard: bool) {
         self.gv_cancel_note_jump();
         if self.selected.is_some() && self.notes_session() == self.selected {
             self.notes_open = true;
-            self.refocus_note = true;
+            self.refocus_note |= take_keyboard;
         } else if !self.on_page {
             self.toggle_notes(false);
         }

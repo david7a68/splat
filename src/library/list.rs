@@ -78,7 +78,7 @@ pub struct Place {
     pub file: FileId,
     /// An explicit jump can leave and enter the same file.
     #[serde(skip)]
-    pub passage: u64,
+    pub passage: Visit,
     /// The entry in the file, if it could be read.
     pub id: Option<Uuid>,
     pub view: View,
@@ -98,7 +98,7 @@ impl Place {
         let (scope, section) = (self.view.scope, self.view.section);
         Self {
             file: self.file.clone(),
-            passage: 0,
+            passage: Visit::default(),
             id: self.id,
             view: View {
                 scope,
@@ -395,6 +395,11 @@ impl Library {
         outside.then(|| note.name())
     }
 
+    pub fn outside_label(&self) -> Option<String> {
+        self.outside()?;
+        Some(self.loaded.as_ref()?.name_with_source(self.open?))
+    }
+
     pub fn count(&self, section: Section) -> usize {
         let scope = self.view.scope;
         self.loaded
@@ -631,9 +636,10 @@ impl Library {
         let stays = fault || line.folder.is_some();
         // What the search found takes the place of the facts that matter less.
         let excerpt = found.excerpt(at, note);
+        let in_body = excerpt.is_some();
         let words = if let Some(words) = excerpt {
             hover = format!("{hover}\n{words}");
-            Some((1, words.to_owned()))
+            Some((1, words))
         } else {
             let kept = 1 + usize::from(self.view.section == Section::All);
             let fact = found.matched_fact(loaded, at);
@@ -644,7 +650,7 @@ impl Library {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
             line.rest.clear();
-            if excerpt.is_some() {
+            if in_body {
                 line.source.clear();
             }
         }

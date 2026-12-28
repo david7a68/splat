@@ -418,17 +418,35 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, values, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
+  At 125% or 150% display scale, open **List and editor**, then return to **Controls**.
+  When **Start fight** is fully visible, Enter activates it without scrolling.
+  Hover over **Connect**. Its reason leaves both **Connect** and **Enter room** in view.
+  Tab to **+3** after the two dice. A screen reader names the wolf’s Stealth roll and gives Shift+F10 once.
+  Use Shift+F10 to choose advantage or disadvantage.
   In **Name**, type `Mi`. Tab hides **Mira**. Return to **Name** and press Enter or click **Mira**.
+  With the keyboard in **Name**, click **Open dialog**. Press Enter on **Go back**. The keyboard
+  returns to **Open dialog**. Press Enter to open it again.
   In **Sample code**, type a long example. Press Tab then Space to show it.
   Use Left and Right to scroll. Home and End go to the ends. Tab again to hide it.
+  In **Spell level**, leave the value empty. Hover over the arrow, then Tab to it.
+  Its hint leaves the warning below the field in view. Choose **1** to clear the warning.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
+  Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
+  with the first letter of **Create campaign folder** on the next line.
   Hover over the task below Ash or use Tab to see why it waits.
+  Below **Find “key”**, check that the Level table has no roll button. The image warning
+  names `Keep.png` and says how to try again.
+  Open **Fight**. Type a name. **Fight for Session 3** stays above the search.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
   **Clear value**. A screen reader names both choices.
+  Open **Rematch**. Arrow to Fight 4 and Fight 5. Read the full names in the hints to find
+  the east and west towers. Move the pointer to another name to leave the keyboard hint.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter. Tab from the search to the sessions. Move down a row and press
   Shift+F10. A screen reader names the session, then **Copy link**, then the same session after Escape.
+  Press End, then Home. Session 96 and then Session 1 come fully into view.
+  Scroll down, search for a session, then clear the search. The list returns to its saved position.
 
 The gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 

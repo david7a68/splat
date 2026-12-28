@@ -1,14 +1,18 @@
 //! The state of the Sessions page: notes, templates and recordings, one campaign at a time.
 //! The recorder and the processing job keep going while the DM uses other pages.
+#[cfg(test)]
+use super::create_note;
 use super::{
-    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording, Template,
-    body_of, clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
-    list_templates, parts_of, plain_links, recording_title, said_of_plan, without_own_heading,
+    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording,
+    StorageCount, Template, body_of, clip::new_recording_path, folder_setting, insert_in_note,
+    insert_in_plan, list_templates, parts_of, plain_links, recording_title, said_of_plan,
+    without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};
+use crate::saved_runs::SavedRuns;
 use crate::state_context::StateContext;
 use crate::timeline::{self, Book};
 use crate::{encounters::PlanFight, persistence::Campaign};
@@ -23,7 +27,7 @@ use splat_content_ui::requests::{Ask, LINK_INDEX};
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -84,7 +88,7 @@ pub use recap::LastTimeView;
 use recap::{excerpt_source, recorded_events, words_to_read};
 pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
-    Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
+    Live, Notice, ProcessBlock, Reading, ReadingScroll, RecordRequest, clock, processing_llm,
     recording_destination,
 };
 pub use rewards::{RewardOffer, RewardRow, RewardStatus, RunRewards};
@@ -108,6 +112,7 @@ pub struct Plan<'a> {
     pub fights_revision: design::memo::Revision,
     pub groups: &'a [Arc<crate::encounter_run::RunGroup>],
     pub group_blocked: Option<&'a str>,
+    pub initiative_blocked: Option<&'a str>,
     pub arrivals_open: bool,
     pub arrivals_source: Option<Uuid>,
     pub blocked: Option<&'a str>,
@@ -116,7 +121,7 @@ pub struct Plan<'a> {
     pub run_directory: Option<PathBuf>,
     pub open_fight: Option<OpenFight>,
     pub party: &'a [Uuid],
-    pub tables: &'a [crate::roll_table::Table],
+    pub tables: &'a splat_campaign::loot::Tables,
 }
 
 /// The fight that is open now.
@@ -143,6 +148,7 @@ impl Plan<'_> {
             fights_revision: revision,
             groups: &[],
             group_blocked: None,
+            initiative_blocked: None,
             arrivals_open: false,
             arrivals_source: None,
             blocked: None,
@@ -151,7 +157,7 @@ impl Plan<'_> {
             run_directory: None,
             open_fight: None,
             party: &[],
-            tables: &[],
+            tables: splat_campaign::loot::Tables::of(None),
         }
     }
 }
@@ -203,7 +209,7 @@ pub struct Sessions {
     pub identity_refusal: Option<String>,
     /// The last Save wrote the folder that the field shows.
     pub(super) folder_saved: bool,
-    folder_files: Option<Result<usize, String>>,
+    folder_files: Option<Result<StorageCount, String>>,
     folder_read: super::folder_read::SessionFolder,
     notes: design::memo::Revised<Vec<Note>>,
     notes_revision: u64,
@@ -243,7 +249,7 @@ pub struct Sessions {
     pub other_forms: Vec<Form>,
     pub focus_form: Option<FormFocus>,
 
-    pub templates: Vec<Template>,
+    templates: Option<Result<Vec<Template>, files::TemplateFault>>,
     pub template: Option<String>,
     template_draft: Option<Draft>,
     template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
@@ -252,6 +258,8 @@ pub struct Sessions {
 
     /// The first note of each day.
     days: HashMap<String, Uuid>,
+    /// Unlike the session list, threads and recaps show no date beside the label.
+    same_label: HashSet<Uuid>,
     pub running: Option<Uuid>,
     pub play: play::Play,
     /// The start of play that the DM can take back.
@@ -273,6 +281,8 @@ pub struct Sessions {
     timeline_links: Option<links::TimelineLinks>,
 
     pub recordings: Vec<Recording>,
+    /// Recording rows whose status and recovery controls were in the last frame.
+    pub recording_rows: Rc<std::cell::RefCell<HashSet<PathBuf>>>,
     pub recordings_error: Option<String>,
     pub live: Option<Live>,
     pub asks_to_record: bool,
@@ -304,6 +314,15 @@ pub struct Sessions {
 }
 
 impl Sessions {
+    fn file_owner(&self) -> Option<super::CampaignFiles> {
+        let campaign = self.campaign.as_ref()?;
+        Some(campaign.files_in(self.folder.as_deref().unwrap_or(&campaign.path)))
+    }
+
+    fn owned_draft(&self, draft: Draft) -> Draft {
+        draft.in_campaign(self.file_owner(), self.folder.as_deref())
+    }
+
     pub(crate) fn campaign_root(&self) -> Option<PathBuf> {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
@@ -320,7 +339,13 @@ impl Sessions {
         Names::of(self.campaign.as_ref())
     }
 
-    pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
+    pub fn poll_with_runs(
+        &mut self,
+        ctx: &StateContext,
+        active: Option<&Campaign>,
+        book: &mut Book,
+        runs: impl FnOnce() -> SavedRuns,
+    ) {
         if self.campaign.as_ref().map(Campaign::place) != active.map(Campaign::place) {
             self.open_campaign(active);
         } else if self.campaign.as_ref() != active {
@@ -329,8 +354,8 @@ impl Sessions {
         }
         self.acts.open(self.page_shown());
         self.link_book(book);
-        book.open(self.folder.as_deref());
-        self.answer_identity_undo(book);
+        book.open_campaign(self.folder.as_deref(), self.campaign.as_ref());
+        self.answer_identity_undo(book, runs);
         self.follow_fight(book);
         self.move_run_here(book);
         self.follow_run_that_stays(book);
@@ -373,12 +398,15 @@ impl Sessions {
             if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
                 && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
                 && let Some(index) = ctx.get(LINK_INDEX)
+                && let Some(templates) = &self.templates
             {
-                let files = self
-                    .templates
-                    .iter()
-                    .filter_map(|file| Some((file.path.as_deref()?, file.body.as_ref().err())));
-                if index.templates_changed(campaign, folder, files) {
+                let files = templates.as_ref().map(|files| {
+                    files.iter().filter_map(|file| {
+                        let body = file.body.as_ref().map(|body| body.source.as_str());
+                        Some((file.path.as_deref()?, body))
+                    })
+                });
+                if index.templates_changed(campaign, folder, files.map_err(|fault| &fault.why)) {
                     self.index_change
                         .add(crate::lookup::Changed::templates(campaign.id));
                 }
@@ -504,7 +532,8 @@ impl Sessions {
                 });
             }
             self.days.clear();
-            self.templates.clear();
+            self.same_label.clear();
+            self.templates = None;
             self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
             return;
@@ -520,10 +549,12 @@ impl Sessions {
             return;
         }
         self.folder_error = None;
-        if self
-            .folder_read
-            .scan_preferring(&folder, std::time::SystemTime::now(), preferred)
-        {
+        if self.folder_read.scan_preferring(
+            &folder,
+            std::time::SystemTime::now(),
+            preferred,
+            self.campaign.as_ref(),
+        ) {
             self.take_folder_read();
         }
         self.last_time = None;
@@ -531,15 +562,20 @@ impl Sessions {
         if let Err(error) = self.folder_read.remember() {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
-        self.templates = list_templates(&folder);
+        self.read_templates();
     }
 
     fn take_folder_read(&mut self) {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         self.days.clear();
+        self.same_label.clear();
+        let mut first = HashMap::with_capacity(notes.len());
         for note in &notes {
             self.days.entry(note.date.clone()).or_insert(note.id);
+            if let Some(other) = first.insert(note.label(), note.id) {
+                self.same_label.extend([other, note.id]);
+            }
         }
         let named =
             |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
@@ -588,17 +624,31 @@ impl Sessions {
         if self.followed_write.as_ref() == Some(&now) {
             return;
         }
-        self.followed_write = Some(now.clone());
-        if now.1 > 0 {
-            self.read_files_again([now.0.as_path()]);
+        self.followed_write = Some(now);
+        if draft.writes() > 0 {
+            self.read_draft_again();
         }
     }
 
-    fn read_files_again<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
+    fn read_draft_again(&mut self) {
+        if let Some(draft) = &self.draft
+            && self.owns_note(&draft.path)
+        {
+            self.read_checked_file(&draft.path.clone());
+        }
+    }
+
+    fn read_checked_file(&mut self, path: &Path) {
         let now = std::time::SystemTime::now();
-        if self.folder_read.read_again(paths, now) {
+        if self.folder_read.read_checked(path, now) {
             self.take_folder_read();
         }
+    }
+
+    /// A folder can change hands between the Session scan and an editor or preview read.
+    fn owns_note(&self, path: &Path) -> bool {
+        self.file_owner()
+            .is_none_or(|campaign| campaign.check_note(path).is_ok())
     }
 
     pub fn save_pending(&mut self) {
@@ -660,6 +710,25 @@ impl Sessions {
         self.notes.get(at)
     }
 
+    pub fn shares_label(&self, id: Uuid) -> bool {
+        self.same_label.contains(&id)
+    }
+
+    fn distinct_label(&self, note: &Note) -> String {
+        let label = note.label();
+        if self.shares_label(note.id) {
+            format!("{label} ({})", self.relative_file(&note.path))
+        } else {
+            label
+        }
+    }
+
+    pub fn gv_labeled_note(&mut self, id: Uuid) -> Option<(&Note, String)> {
+        let at = *self.note_places().get(&id)?;
+        let note = &self.notes[at];
+        Some((note, self.distinct_label(note)))
+    }
+
     /// The name of a session. Splat keeps it for the one in play, or that waits, when its file is
     /// gone.
     pub fn gv_name_of(&self, id: Uuid) -> Option<String> {
@@ -686,6 +755,11 @@ impl Sessions {
 
     pub fn gv_selected_note(&self) -> Option<&Note> {
         self.notes.get(self.place_of(self.selected?)?)
+    }
+
+    /// Where to restore the missing note, including a folder outside the campaign.
+    pub fn note_folder(&self) -> Option<&Path> {
+        self.folder.as_deref().filter(|_| !self.folder_missing())
     }
 
     pub fn note_name(&self) -> Option<String> {
@@ -744,9 +818,7 @@ impl Sessions {
         if self.gv_editing_details() && self.selected != session {
             self.leave_form();
         }
-        if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
-            self.read_files_again([path.as_path()]);
-        }
+        self.read_draft_again();
         if self.notes_open && session != self.notes_session() {
             self.notes_open = false;
         }
@@ -766,8 +838,9 @@ impl Sessions {
         self.gv_cancel_note_jump();
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
+            .filter(|note| self.owns_note(&note.path))
             .and_then(|note| self.rewards.open(note).ok())
-            .map(|draft| draft.in_campaign(self.campaign_root().as_deref()));
+            .map(|draft| self.owned_draft(draft));
         self.reading = None;
         self.scenes.open = None;
         self.reads.fight = None;
@@ -973,6 +1046,11 @@ impl Sessions {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
+    /// A fixture without saved fights.
+    pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
+        self.poll_with_runs(ctx, active, book, SavedRuns::default);
+    }
+
     pub fn simulate_job(&mut self, progress: processing::Progress) {
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
@@ -1184,15 +1262,25 @@ mod tests {
         let one = sessions.notes.iter().find(|note| note.title == "One");
         let one = one.unwrap().id;
         assert_eq!(next(&mut sessions, &book), [one, today]);
+        // A sync moves the recording to the right session. The number of folders is the same.
+        let clips = |id| crate::sessions::clip::recordings_folder(&folder, id);
+        fs::rename(clips(recorded), clips(today)).unwrap();
+        sessions.refresh();
+        assert_eq!(sessions.stage(recorded, &book), None);
+        assert_eq!(sessions.stage(today, &book), Some(Played));
+        assert_eq!(next(&mut sessions, &book), [one, later]);
+        fs::rename(clips(today), clips(recorded)).unwrap();
+        sessions.refresh();
+        assert_eq!(next(&mut sessions, &book), [one, today]);
         // Splat guesses no year for a date that stands in the file.
         sessions.select(Some(someday));
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Title, "River");
         let file = path(&mut sessions, someday);
         let before = fs::read(&file).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, None);
         assert_eq!(fs::read(&file).unwrap(), before);
-        assert!(sessions.form_ready().is_err());
+        assert!(sessions.form_ready(None).is_err());
         sessions.form = None;
         // The fight that the DM recorded goes to another session, and back.
         let fought = |sessions: &Sessions, book: &Book| {
@@ -1481,9 +1569,19 @@ mod tests {
 
     #[test]
     fn a_refused_delete_keeps_the_recording_and_its_result() {
-        let folder = tempfile::tempdir().unwrap();
+        recording_delete(None);
+        let outside = tempfile::tempdir().unwrap();
+        recording_delete(Some(outside.path()));
+    }
+
+    fn recording_delete(outside: Option<&Path>) {
+        let (_dirs, [a, b]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&a, folder.to_str().unwrap()).unwrap();
+        }
+        let folder = super::super::open_folder(&a).unwrap();
         let session = Uuid::from_u128(1);
-        let recordings = super::super::clip::recordings_folder(folder.path(), session);
+        let recordings = super::super::clip::recordings_folder(&folder, session);
         fs::create_dir_all(&recordings).unwrap();
         let [recording, other] = ["Evening.wav", "Dawn.wav"].map(|name| recordings.join(name));
         let summary = processing::summary_path(&recording);
@@ -1492,7 +1590,8 @@ mod tests {
         let transcript = "## 00:00:00\nDusk.\n## 00:10:00\nNight.\n";
         fs::write(processing::transcript_path(&other), transcript).unwrap();
         let mut page = Sessions {
-            folder: Some(folder.path().to_owned()),
+            folder: Some(folder),
+            campaign: Some(a),
             selected: Some(session),
             ..Sessions::default()
         };
@@ -1540,6 +1639,23 @@ mod tests {
         let review = Made::Review.path(&recording);
         fs::write(&review, "Old review.").unwrap();
         page.read_made(&recording, Made::Review);
+        // A new review and transcript arrive together. The hidden transcript
+        // keeps its own time, even when the old part number no longer exists.
+        fs::write(&review, "New review.").unwrap();
+        write(
+            3,
+            "## 00:00:00\nDusk.\n## 00:04:00\nRain.\n## 00:10:00\nNight.",
+        );
+        ends(&mut page, &recording, Ok(None));
+        assert_eq!(&*page.reading.as_ref().unwrap().body, "New review.");
+        page.read_made(&recording, Made::Transcript);
+        assert_eq!(page.reading.as_ref().unwrap().part, 2);
+        page.read_made(&recording, Made::Review);
+        write(3, "## 00:00:00\nDusk.\n## 00:09:00\nNight.");
+        ends(&mut page, &recording, Ok(None));
+        page.read_made(&recording, Made::Transcript);
+        assert_eq!(page.reading.as_ref().unwrap().part, 1);
+        page.read_made(&recording, Made::Review);
         fs::remove_file(&review).unwrap();
         ends(&mut page, &recording, Ok(None));
         assert!(page.reading.is_none());
@@ -1553,8 +1669,441 @@ mod tests {
         delete(&mut page, 0o555);
         assert_eq!(fs::read_to_string(&summary).unwrap(), "The session summary");
         assert_eq!(word(&page), Some("Processed"));
+        let manifest = recordings.parent().unwrap().join("Campaign.md");
+        fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        delete(&mut page, 0o755);
+        assert!(recording.exists() && says(&page, "Evening.wav"));
+        assert_eq!(fs::read(&summary).unwrap(), b"The session summary");
+        fs::remove_file(&manifest).unwrap();
         delete(&mut page, 0o755);
         assert!(!recording.exists() && word(&page).is_none());
+    }
+
+    #[test]
+    fn a_session_walk_checks_shared_parents_once_without_a_watch() {
+        use splat_content::content::work::{EntryWork, entry_work_done};
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::SystemTime;
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, book) = opened(&campaign);
+        let folder = sessions.folder.clone().unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        for number in 2..=9 {
+            let arc = folder.join(number.to_string());
+            fs::create_dir(&arc).unwrap();
+            let id = note_in(&arc, number, "", "").id;
+            fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, id)).unwrap();
+            ids.insert(id);
+        }
+        // Start a reader while one directory cannot be watched, then give it back.
+        let mode = fs::metadata(&folder).unwrap().permissions();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        campaign.read_folder().unwrap();
+        fs::set_permissions(&folder, mode).unwrap();
+        let visits = || entry_work_done()[EntryWork::OwnershipFolder as usize];
+        let before = visits();
+        let scan = &mut sessions.folder_read;
+        scan.scan_preferring(&folder, std::time::SystemTime::now(), None, Some(&campaign));
+        assert_eq!(scan.notes().len(), ids.len() + 1);
+        assert!(ids.iter().all(|id| scan.was_played(*id) == Some(true)));
+        let listed = visits();
+        let files = crate::sessions::storage_files(&folder, Some(&campaign)).unwrap();
+        assert_eq!(files.count().files, ids.len() + 2);
+        let moved = visits();
+        sessions
+            .may_remove_sessions(&book, SavedRuns::none(), &ids, None)
+            .unwrap();
+        // Campaign, Sessions and Recordings, plus each note and recording directory.
+        // Move includes Templates. Undo checks Timeline separately.
+        let both = 3 + 2 * ids.len();
+        assert_eq!(
+            [listed - before, moved - listed, visits() - moved],
+            [both, both + 1, 5 + ids.len()]
+        );
+
+        // A read in the same clock tick cannot vouch for the directory listing.
+        let scan = &mut sessions.folder_read;
+        let mut poll = |now| {
+            let before = visits();
+            scan.scan_preferring(&folder, now, None, Some(&campaign));
+            assert!(ids.iter().all(|id| scan.was_played(*id) == Some(true)));
+            visits() - before
+        };
+        let settled = SystemTime::now() + Duration::from_secs(10);
+        assert_eq!(poll(SystemTime::UNIX_EPOCH), both);
+        assert_eq!(poll(settled), both);
+        assert_eq!(poll(settled), both - ids.len(), "quiet recording folders");
+    }
+
+    #[test]
+    fn a_recording_counts_only_while_its_folder_is_ours() {
+        use crate::sessions::clip::recordings_folder;
+        use std::os::unix::fs::PermissionsExt;
+        let outside = tempfile::tempdir().unwrap();
+        for external in [false, true] {
+            let (_dirs, [campaign, other]) = two_campaigns();
+            if external {
+                super::super::move_storage(&campaign, outside.path().to_str().unwrap()).unwrap();
+            }
+            let (mut sessions, _) = opened(&campaign);
+            let folder = sessions.folder.clone().unwrap();
+            let a = sessions.gv_selected_note().unwrap().id;
+            let b = note_in(&folder, 2, "Two", "").id;
+            let [one, two] = [a, b].map(|id| recordings_folder(&folder, id));
+            fs::create_dir_all(&one).unwrap();
+            fs::create_dir_all(&two).unwrap();
+            let owner = campaign.files_in(&folder);
+            let mode = fs::metadata(&one).unwrap().permissions();
+            fs::set_permissions(&one, fs::Permissions::from_mode(0o000)).unwrap();
+            splat_content::content::read_campaign(&owner.root, Some(owner.id)).unwrap();
+            fs::set_permissions(&one, mode).unwrap();
+            let now = std::time::SystemTime::now() + Duration::from_secs(10);
+            let mut check = |expected: [bool; 2]| {
+                let scan = &mut sessions.folder_read;
+                scan.scan_preferring(&folder, now, None, Some(&campaign));
+                assert_eq!([a, b].map(|id| scan.was_played(id)), expected.map(Some));
+            };
+            let both = [true, true];
+            check(both);
+            check(both);
+            let manifest = fs::read(other.path.join("Campaign.md")).unwrap();
+            let note = one.join("Map.MD");
+            fs::write(&note, "The old mill.").unwrap();
+            check(both);
+            check(both);
+            // Editing a file in place leaves its directory stamp alone.
+            fs::write(&note, &manifest).unwrap();
+            check([false, true]);
+            fs::write(&note, "").unwrap();
+            check([false, true]);
+            fs::remove_file(&note).unwrap();
+            check(both);
+            let parent = one.parent().unwrap().join("Guide.md");
+            fs::write(&parent, &manifest).unwrap();
+            check([false, false]);
+            fs::remove_file(&parent).unwrap();
+            check(both);
+            fs::remove_dir(&one).unwrap();
+            check([false, true]);
+            fs::create_dir(&one).unwrap();
+            check(both);
+            fs::remove_dir(&one).unwrap();
+            fs::create_dir(&one).unwrap();
+            fs::write(&note, &manifest).unwrap();
+            check([false, true]);
+            fs::remove_file(&note).unwrap();
+            check(both);
+            // A save cannot rely on the last successful poll.
+            fs::write(&note, &manifest).unwrap();
+            let audio = one.join("Evening.wav");
+            assert!(owner.check_note(&audio).is_err());
+            assert!(owner.check_files([audio.as_path()]).is_err());
+            check([false, true]);
+            let mode = fs::metadata(&two).unwrap().permissions();
+            fs::set_permissions(&two, fs::Permissions::from_mode(0o000)).unwrap();
+            check([false, false]);
+            fs::set_permissions(&two, mode).unwrap();
+            check([false, true]);
+        }
+    }
+
+    #[test]
+    fn a_synced_campaign_keeps_its_sessions_through_delete_and_undo() {
+        session_delete_and_undo(None);
+        let outside = tempfile::tempdir().unwrap();
+        session_delete_and_undo(Some(outside.path()));
+    }
+
+    fn session_delete_and_undo(outside: Option<&Path>) {
+        use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+        let (_dirs, [campaign, other]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
+        }
+        let (mut sessions, book) = opened(&campaign);
+        let own = sessions.gv_selected_note().unwrap().clone();
+        let inside = sessions.folder.clone().unwrap().join("Other");
+        let manifest = inside.join("Campaign.md");
+        let folder = inside.join("Sessions");
+        fs::create_dir_all(&folder).unwrap();
+        let note = note_in(&folder, 2, "Two", "Words to keep\n");
+        let bytes = fs::read(&note.path).unwrap();
+        let arrive = || fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        sessions.refresh();
+        sessions.select(Some(note.id));
+        let seen = sessions.session_files(note.id);
+        assert_eq!(seen.len(), 1);
+        set_test_trash(TestTrash::default());
+        sessions.ask_to_delete(&book, note.id, &seen);
+        let ask = sessions.deleting.take().unwrap();
+        arrive();
+        sessions.delete_session(&book, &ask);
+        assert_eq!(
+            fs::read(&note.path).ok(),
+            Some(bytes.clone()),
+            "stale Delete"
+        );
+        assert!(says(&sessions, &sessions.relative_file(&note.path)));
+        sessions.read_folder();
+        assert!(sessions.gv_note_of(note.id).is_none());
+        assert_eq!(sessions.gv_selected_note(), Some(&own));
+        assert!(
+            sessions.unlisted_folders().is_empty(),
+            "a separate campaign below"
+        );
+        fs::remove_file(&manifest).unwrap();
+        sessions.refresh();
+        let trash = tempfile::tempdir().unwrap();
+        set_test_trash(TestTrash {
+            data: Some(trash.path().to_owned()),
+            top: None,
+        });
+        sessions.ask_to_delete(&book, note.id, &seen);
+        assert!(!note.path.exists());
+        set_test_trash(TestTrash::default());
+        arrive();
+        let undo_delete = "Undo delete Session 2: Two";
+        assert!(
+            undo(&mut sessions, undo_delete)
+                .unwrap()
+                .contains("Other/Sessions")
+        );
+        assert!(!note.path.exists());
+        sessions.select(Some(own.id));
+        sessions.gv_note_set("The door opened.\n");
+        sessions.flush();
+        let written = fs::read(&own.path).unwrap();
+        assert!(written.ends_with(b"The door opened.\n"));
+        fs::remove_file(&manifest).unwrap();
+        assert_eq!(undo(&mut sessions, undo_delete), None);
+        assert_eq!(fs::read(&note.path).unwrap(), bytes);
+        assert_eq!(fs::read(&own.path).unwrap(), written);
+    }
+
+    #[test]
+    fn a_synced_campaign_keeps_its_sessions_through_recovery() {
+        session_recovery(None, false);
+        for unreadable in [false, true] {
+            let outside = tempfile::tempdir().unwrap();
+            session_recovery(Some(outside.path()), unreadable);
+        }
+    }
+
+    fn session_recovery(outside: Option<&Path>, unreadable: bool) {
+        use splat_content_ui::note_draft::Failure;
+        use std::os::unix::fs::PermissionsExt;
+        let (_dirs, [campaign, other]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
+        }
+        let (mut sessions, _) = opened(&campaign);
+        let folder = sessions.folder.clone().unwrap();
+        let note = sessions.gv_selected_note().unwrap().clone();
+        let before = fs::read(&note.path).unwrap();
+        sessions.select_template("Mine");
+        sessions.gv_note_set("A note in progress.\n");
+        typed(sessions.template_draft.as_mut().unwrap(), " in progress.");
+        let manifest = folder.join("Campaign.md");
+        fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        sessions.flush();
+        assert_eq!(fs::read(&note.path).unwrap(), before, "unsaved note");
+        let template = folder.join("Templates/Mine.md");
+        assert_eq!(fs::read(&template).unwrap(), b"Mine");
+        assert!(
+            sessions
+                .draft
+                .as_ref()
+                .unwrap()
+                .problem()
+                .unwrap()
+                .contains(&note.link())
+        );
+        sessions.read_folder();
+        assert!(sessions.gv_notes().is_empty());
+        assert!(
+            matches!(
+                sessions.unlisted_folders(), [why] if why.contains("belongs to another campaign")
+            ),
+            "the chosen folder needs a reason: {:?}",
+            sessions.unlisted_folders()
+        );
+        if let Some(folder) = outside {
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            assert!(
+                sessions.unlisted_folders()[0].contains(name),
+                "name the separate folder"
+            );
+        }
+        assert_eq!(
+            sessions.draft.as_ref().unwrap().body.as_str(),
+            "A note in progress.\n"
+        );
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        sessions.recover(&mut drafts);
+        drafts.restart();
+        let (mut resumed, _) = opened(&campaign);
+        resumed.recover(&mut drafts);
+        resumed.flush();
+        assert_eq!(fs::read(&note.path).unwrap(), before);
+        assert_eq!(fs::read(&template).unwrap(), b"Mine");
+        assert_eq!(
+            resumed.draft.as_ref().unwrap().body.as_str(),
+            "A note in progress.\n"
+        );
+        assert_eq!(
+            resumed.template_draft.as_ref().unwrap().body.as_str(),
+            "Mine in progress."
+        );
+        fs::remove_file(&manifest).unwrap();
+        resumed.read_folder();
+        assert!(resumed.unlisted_folders().is_empty());
+        assert_eq!(resumed.gv_notes(), std::slice::from_ref(&note));
+        resumed.flush();
+        assert!(
+            fs::read(&note.path)
+                .unwrap()
+                .ends_with(b"A note in progress.\n")
+        );
+        assert_eq!(fs::read(&template).unwrap(), b"Mine in progress.");
+
+        // Before the next folder scan the editor still knows both paths.
+        let (mut active, mut book) = opened(&campaign);
+        active.select_template("Mine");
+        let file = fs::read_to_string(&note.path).unwrap();
+        let theirs = file.replace("A note in progress.", "Another campaign's words.");
+        assert_ne!(file, theirs);
+        let host = active.draft.as_ref().unwrap().body.revision();
+        assert!(active.gv_check_link(host).is_ok());
+        fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        assert!(
+            matches!(active.gv_check_link(host), Err(crate::world::UnmakeError::Retry(why)) if why.contains(&note.link()))
+        );
+        fs::write(&note.path, &theirs).unwrap();
+        fs::write(&template, "Another template.").unwrap();
+        active.last_check = None;
+        active.last_scan = Some(crate::frame_clock::now());
+        active.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert_eq!(
+            active.draft.as_ref().unwrap().body.as_str(),
+            "A note in progress.\n"
+        );
+        assert_eq!(
+            active.template_draft.as_ref().unwrap().body.as_str(),
+            "Mine in progress."
+        );
+        active.select(None);
+        assert_eq!(
+            active.gv_compare(&note).as_deref(),
+            Some("A note in progress.\n")
+        );
+        active.select(Some(note.id));
+        active.select_template("Standard session");
+        active.select_template("Mine");
+        assert!(active.draft.is_none());
+        assert!(active.template_draft.is_none());
+
+        // Recovery must compare with this campaign's files. An identical copy
+        // elsewhere does not mean that the DM's words have been saved here.
+        resumed.gv_note_set("My unsaved words.\n");
+        typed(resumed.template_draft.as_mut().unwrap(), " More.");
+        let mut pending = splat_content::recovery::Drafts::new(Some(campaign.id));
+        resumed.recover(&mut pending);
+        pending.restart();
+        let copy = resumed.draft.as_ref().unwrap().text();
+        fs::write(&note.path, &copy).unwrap();
+        let (mut back, _) = opened(&campaign);
+        back.recover(&mut pending);
+        let recovered = back.draft.as_ref().unwrap();
+        assert_eq!(recovered.body.as_str(), "My unsaved words.\n");
+        assert!(recovered.unsaved());
+        let mine = back.template_draft.as_ref().unwrap();
+        assert_eq!(mine.body.as_str(), "Mine in progress. More.");
+        assert!(mine.disk().is_none());
+        back.flush();
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
+        assert_eq!(fs::read_to_string(&template).unwrap(), "Another template.");
+        fs::write(&note.path, file).unwrap();
+        fs::write(&template, "Mine in progress.").unwrap();
+        fs::remove_file(manifest).unwrap();
+        back.flush();
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
+        assert_eq!(
+            fs::read_to_string(&template).unwrap(),
+            "Mine in progress. More."
+        );
+
+        // An idle save and two disk checks see the whole folder offline.
+        back.gv_note_set("Across the bridge.\n");
+        let mine = back.draft.as_ref().unwrap().text();
+        typed(back.template_draft.as_mut().unwrap(), " Rain.");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("Offline");
+        let mut check = |sessions: &mut Sessions| {
+            sessions.last_check = None;
+            sessions.last_scan = None;
+            sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        };
+        let mode = fs::metadata(&folder).unwrap().permissions();
+        if unreadable {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(folder.try_exists().unwrap());
+            assert_eq!(
+                fs::read(&note.path).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        } else {
+            fs::rename(&folder, &away).unwrap();
+        }
+        back.save_pending();
+        let first = back.draft.as_ref().unwrap().state.clone();
+        check(&mut back);
+        check(&mut back);
+        let mut changed = back.draft.as_ref().unwrap().clone();
+
+        // The unchanged note resumes. The template needs a comparison.
+        if unreadable {
+            let refused = changed.apply(note.id, |text| Ok(format!("{text}More.")));
+            fs::set_permissions(&folder, mode).unwrap();
+            assert!(refused.unwrap_err().words().contains(&note.link()));
+            fs::write(&template, "Their template.").unwrap();
+        } else {
+            assert!(!folder.exists());
+            fs::write(away.join("Templates/Mine.md"), "Their template.").unwrap();
+            fs::rename(&away, &folder).unwrap();
+        }
+        check(&mut back);
+        back.save_pending();
+        assert_eq!(back.draft.as_ref().unwrap().state, DraftState::Saved);
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), mine);
+        if unreadable {
+            for state in [&first, &changed.state] {
+                assert!(
+                    matches!(state, DraftState::Failed(Failure::Read(why)) if why.contains(&note.link()))
+                );
+            }
+        } else {
+            assert!(first.is_missing() && changed.state.is_missing());
+        }
+        let draft = back.template_draft.as_ref().unwrap();
+        assert_eq!(draft.body.as_str(), "Mine in progress. More. Rain.");
+        assert_eq!(draft.disk(), Some("Their template."));
+        assert_eq!(fs::read_to_string(&template).unwrap(), "Their template.");
+
+        // The same waiting note can come back changed, or under another owner.
+        let mut claimed = changed.clone();
+        fs::write(&note.path, &theirs).unwrap();
+        changed.follow_disk();
+        assert_eq!(changed.disk(), Some(theirs.as_str()));
+        assert_eq!(changed.text(), mine);
+        fs::write(&note.path, &copy).unwrap();
+        fs::copy(other.path.join("Campaign.md"), folder.join("Campaign.md")).unwrap();
+        claimed.follow_disk();
+        let why = claimed.problem().unwrap();
+        assert!(why.contains(&note.link()) && why.contains("belongs to another campaign"));
+        assert!(!claimed.waits_for_file());
+        assert!(claimed.save().is_none());
+        assert_eq!(claimed.text(), mine);
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
     }
 
     #[test]
@@ -1579,7 +2128,7 @@ mod tests {
 
     #[test]
     fn undo_of_reload_and_overwrite_puts_back_the_exact_words() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
         sessions.select_template("Mine");
         for (is_template, name) in [(false, "Session 1: One"), (true, "Mine")] {
@@ -1610,6 +2159,13 @@ mod tests {
             open(&mut sessions, &|draft| typed(draft, "Mine alone.\n"));
             outside(&mut sessions, &theirs);
             let mine = words(&mut sessions);
+            let manifest = path.with_file_name("Campaign.md");
+            fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+            press(&mut sessions, DraftAct::Reload);
+            assert_eq!(words(&mut sessions), mine);
+            assert!(says(&sessions, path.file_name().unwrap().to_str().unwrap()));
+            assert_eq!(open(&mut sessions, &|_| ()).disk(), Some(theirs.as_str()));
+            fs::remove_file(manifest).unwrap();
             press(&mut sessions, DraftAct::Reload);
             assert!(words(&mut sessions).contains("Outside"));
             // A template does not keep this Undo when another one opens.
@@ -1776,6 +2332,7 @@ mod tests {
 
     #[test]
     fn a_deleted_template_waits_for_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
         let (_dirs, [a, b]) = two_campaigns();
         let (mut sessions, mut book) = opened(&a);
         let delete = |sessions: &mut Sessions| {
@@ -1788,6 +2345,15 @@ mod tests {
         assert!(!path.exists());
         let folder = path.parent().unwrap();
         let away = folder.with_file_name("Offline");
+        let manifest = folder.join("Campaign.md");
+        fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        let why = undo(&mut sessions, "Undo delete Mine");
+        assert!(
+            !path.exists(),
+            "Undo restored a template in another campaign"
+        );
+        assert!(why.unwrap().contains("Mine.md"));
+        fs::remove_file(&manifest).unwrap();
         fs::rename(folder, &away).unwrap();
         assert!(undo(&mut sessions, "Undo delete Mine").is_some());
         assert!(!folder.exists());
@@ -1818,7 +2384,90 @@ mod tests {
         sessions.template_draft.as_mut().unwrap().follow_disk();
         act(&mut sessions, DraftAct::Overwrite);
         assert_eq!(read(), "Mine Rain.");
+        let mut late = sessions.editor_draft(true).unwrap().clone();
+        typed(&mut late, " Fog.");
         gone(&mut sessions, " Fog.");
+        // The campaign still owns the path while the Templates folder is absent.
+        let mut check = |sessions: &mut Sessions| {
+            sessions.check_files();
+            sessions.poll(&ctx, Some(&a), &mut book);
+            sessions.editor_draft(true).unwrap().problem()
+        };
+        for unreadable in [false, true] {
+            fs::remove_dir(folder).unwrap();
+            act(&mut sessions, DraftAct::SaveAgain);
+            assert!(
+                check(&mut sessions)
+                    .unwrap()
+                    .contains("Session folder is gone.")
+            );
+            assert!(!folder.exists());
+            fs::create_dir(folder).unwrap();
+            if unreadable {
+                let mode = fs::metadata(folder).unwrap().permissions();
+                fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
+                assert!(fs::read_dir(folder).is_err());
+                let why = check(&mut sessions);
+                fs::set_permissions(folder, mode).unwrap();
+                assert!(why.unwrap().contains("no permission to read"));
+            }
+            assert_eq!(check(&mut sessions), None, "the Templates folder is back");
+            let draft = sessions.editor_draft(true).unwrap();
+            assert!(draft.state.is_missing() && draft.body.ends_with(" Fog."));
+            assert!(!path.exists());
+        }
+        // One idle save saw the gap in the restore. The other first sees the new folder.
+        let mut returned = sessions.editor_draft(true).unwrap().clone();
+        fs::remove_dir(folder).unwrap();
+        act(&mut sessions, DraftAct::SaveAgain);
+        assert!(
+            check(&mut sessions)
+                .unwrap()
+                .contains("Session folder is gone.")
+        );
+        fs::create_dir(folder).unwrap();
+        fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        let why = check(&mut sessions).unwrap();
+        assert!(
+            why.contains("Mine.md") && why.contains("belongs to another campaign"),
+            "{why}"
+        );
+        let draft = sessions.editor_draft(true).unwrap();
+        assert!(draft.state.is_missing());
+        assert_eq!(draft.body.as_str(), "Mine Rain. Fog.");
+        assert!(!path.exists());
+        let refused = |draft: &Draft| {
+            draft
+                .problem()
+                .unwrap()
+                .contains("belongs to another campaign")
+        };
+        late.save();
+        assert!(refused(&late));
+        assert!(late.discard(), "the first save also found no template");
+        assert_eq!(late.body.as_str(), "Mine Rain.");
+        late.undo_dropped();
+        assert!(late.state.is_missing() && late.body.ends_with(" Fog."));
+        assert!(!path.exists());
+        assert!(returned.discard(), "the template is still missing");
+        returned.undo_dropped();
+        assert!(returned.state.is_missing() && returned.body.ends_with(" Fog."));
+        fs::write(&path, "Another campaign's template.").unwrap();
+        late.follow_disk();
+        late.save_again();
+        assert!(refused(&late) && !late.state.is_missing() && !late.discard());
+        assert!(late.body.ends_with(" Fog.") && late.disk().is_none());
+        assert!(!returned.discard());
+        assert!(refused(&returned));
+        assert!(returned.body.ends_with(" Fog.") && returned.disk().is_none());
+        assert_eq!(read(), "Another campaign's template.");
+        fs::remove_file(&path).unwrap();
+        fs::remove_file(&manifest).unwrap();
+        assert_eq!(
+            check(&mut sessions),
+            None,
+            "the Templates folder is ours again"
+        );
         act(&mut sessions, DraftAct::Discard);
         assert_eq!(sessions.open_template().unwrap(), "Mine");
         assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);
@@ -1893,15 +2542,17 @@ mod tests {
             "kept name",
             "missing link",
             "handwritten in a subfolder",
+            "the other session’s link",
         ] {
             let (_dirs, [campaign, _]) = two_campaigns();
             let (mut sessions, mut book) = opened(&campaign);
             let note = sessions.gv_selected_note().unwrap().clone();
+            let other_link = source == "the other session’s link";
             let copy = if source == "same name" {
                 let dir = note.path.with_file_name("Copies");
                 fs::create_dir(&dir).unwrap();
                 dir.join(note.path.file_name().unwrap())
-            } else if source == "handwritten in a subfolder" {
+            } else if other_link || source == "handwritten in a subfolder" {
                 let dir = note.path.with_file_name("Chronicle");
                 fs::create_dir(&dir).unwrap();
                 dir.join("Winter Ford.md")
@@ -1918,13 +2569,77 @@ mod tests {
                 assert_eq!(book.error, None);
             };
             match source {
-                "handwritten in a subfolder" => {
+                "handwritten in a subfolder" | "the other session’s link" => {
                     let event = "---\ntimeline_version: 3\n---\n- Travel ^a\n  - Session: ";
                     let path = book.path().unwrap().to_owned();
                     fs::write(&path, format!("{event}[[{}]]\n", note.link())).unwrap();
                     assert!(book.read_if_changed());
                     let recap = recorded_events(&book, note.id);
                     assert_eq!(recap.len(), 1);
+                    // The proposed name already belongs to an unrelated session in another folder.
+                    let south = note.path.with_file_name("South");
+                    fs::create_dir(&south).unwrap();
+                    let second = south.join("winter ford.md");
+                    let south_id = Uuid::new_v4();
+                    let other = String::from_utf8(before.clone())
+                        .unwrap()
+                        .replace(&note.id.to_string(), &south_id.to_string());
+                    fs::write(&second, &other).unwrap();
+                    sessions.refresh();
+                    sessions.separate_copy(&seen, &note.path, &mut book);
+                    let reason = &sessions.acts.newest_first().next().unwrap().words;
+                    assert!(reason.contains("Chronicle/Winter Ford.md"), "{reason}");
+                    assert!(reason.contains("South/winter ford.md"), "{reason}");
+                    assert!(reason.contains("unique name"), "{reason}");
+                    assert!(!reason.contains("[[Winter Ford]]"), "{reason}");
+                    assert_eq!(fs::read(&note.path).unwrap(), before);
+                    assert_eq!(fs::read(&copy).unwrap(), before);
+                    assert_eq!(fs::read_to_string(&second).unwrap(), other);
+                    assert_eq!(recorded_events(&book, note.id), recap);
+                    if other_link {
+                        // The bare link names South. Neither choice should move its event to Chronicle.
+                        let text = format!("{event}[[Winter Ford]]\n");
+                        fs::write(&path, &text).unwrap();
+                        assert!(book.read_if_changed());
+                        assert_eq!(book.events()[0].session, Some(south_id));
+                        sessions.acts.take_refusal();
+                        for choice in [&note.path, &copy] {
+                            sessions.separate_copy(&seen, choice, &mut book);
+                            let reason = sessions
+                                .acts
+                                .take_refusal()
+                                .expect("the link would lose its owner");
+                            assert!(
+                                reason.contains("Give Chronicle/Winter Ford.md a unique name"),
+                                "{reason}"
+                            );
+                            assert!(
+                                reason.contains("keep links to South/winter ford.md unchanged"),
+                                "{reason}"
+                            );
+                            assert_eq!(
+                                reason.contains("only for this session’s events"),
+                                choice == &note.path,
+                                "{reason}"
+                            );
+                            assert_eq!(fs::read(&note.path).unwrap(), before);
+                            assert_eq!(fs::read(&copy).unwrap(), before);
+                            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+                        }
+                        let unique = copy.with_file_name("Frozen Ford.md");
+                        fs::rename(&copy, &unique).unwrap();
+                        sessions.refresh();
+                        sessions.separate_copy(&sessions.copies().unwrap(), &note.path, &mut book);
+                        let (mut restarted, read) = opened(&campaign);
+                        assert_eq!(restarted.gv_notes().len(), 3);
+                        assert_eq!(restarted.gv_note_of(note.id).unwrap().path, unique);
+                        assert_eq!(read.events()[0].session, Some(south_id));
+                        assert_eq!(fs::read_to_string(path).unwrap(), text);
+                        assert_eq!(fs::read_to_string(second).unwrap(), other);
+                        continue;
+                    }
+                    fs::remove_file(second).unwrap();
+                    sessions.refresh();
                     sessions.separate_copy(&seen, &note.path, &mut book);
                     assert_eq!(fs::read(&note.path).unwrap(), before);
                     assert_eq!(fs::read(&copy).unwrap(), before);
@@ -2003,16 +2718,18 @@ mod tests {
     }
 
     fn undo_identity(sessions: &mut Sessions, book: &mut Book, label: &str) -> Option<String> {
-        undo(sessions, label).or_else(|| finish_identity_undo(sessions, book, label))
+        undo(sessions, label)
+            .or_else(|| finish_identity_undo(sessions, book, label, SavedRuns::default()))
     }
 
     fn finish_identity_undo(
         sessions: &mut Sessions,
         book: &mut Book,
         label: &str,
+        runs: SavedRuns,
     ) -> Option<String> {
         let walks = splat_content::content::work::folders_walked();
-        sessions.answer_identity_undo(book);
+        sessions.answer_identity_undo(book, || runs);
         assert_eq!(splat_content::content::work::folders_walked(), walks);
         sessions
             .acts
@@ -2028,6 +2745,7 @@ mod tests {
             "event",
             "synced",
             "continued fight",
+            "unfinished fight",
             "processing",
             "scene",
             "parked draft",
@@ -2057,6 +2775,7 @@ mod tests {
             sessions.open(new);
             sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
             match work {
+                "unfinished fight" => {}
                 "event" => {
                     book.add(Kind::Travel, Some(new));
                 }
@@ -2120,7 +2839,23 @@ mod tests {
             let label = "Undo separating Second.md";
             assert_eq!(undo(&mut sessions, label), None);
             // Sync can change the folder after the key and before the next poll.
+            let mut runs = SavedRuns::default();
             match work {
+                "unfinished fight" | "other" => {
+                    use crate::encounter_run::{PlanPlace, SavedRunInfo, Standing};
+                    let session = if work == "other" { note.id } else { new };
+                    let mut setup =
+                        SavedRunInfo::fixture("Setup.json", "Ford", Standing::Unfinished);
+                    setup.id = Some(Uuid::new_v4());
+                    setup.round = 0;
+                    setup.plan = Some(PlanPlace {
+                        session,
+                        key: "dusk".into(),
+                        copies: 1,
+                        single: true,
+                    });
+                    runs = SavedRuns::new(vec![setup]);
+                }
                 "changed files" => {
                     fs::copy(&copy, note.path.with_file_name("Third.md")).unwrap();
                 }
@@ -2129,7 +2864,7 @@ mod tests {
                 }
                 _ => {}
             }
-            let refused = finish_identity_undo(&mut sessions, &mut book, label);
+            let refused = finish_identity_undo(&mut sessions, &mut book, label, runs);
             if work == "other" {
                 assert_eq!(refused, None);
                 assert_eq!(fs::read(&copy).unwrap(), fs::read(&note.path).unwrap());
@@ -2156,7 +2891,7 @@ mod tests {
 
     #[test]
     fn undo_of_a_conversion_keeps_the_new_sessions_work() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
         let folder = sessions.folder.clone().unwrap();
         let old = folder.join("Session 2 - Mill.md");
@@ -2171,6 +2906,13 @@ mod tests {
             .unwrap()
             .id;
         let after = fs::read(&old).unwrap();
+        let manifest = folder.join("Campaign.md");
+        fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        let why = undo_identity(&mut sessions, &mut book, "Undo use as sessions");
+        assert_eq!(fs::read(&old).unwrap(), after);
+        assert!(why.unwrap().contains("Session 2 - Mill.md"));
+        fs::remove_file(&manifest).unwrap();
+        sessions.refresh();
         let clips = crate::sessions::clip::recordings_folder(&folder, new);
         fs::create_dir_all(&clips).unwrap();
         let wav = clips.join("Evening.wav");
@@ -2213,6 +2955,102 @@ mod tests {
         book.save();
         assert_eq!(fs::read_to_string(&timeline).unwrap(), exact);
         assert_eq!(book.events()[0].session, Some(missing));
+    }
+
+    #[test]
+    fn a_synced_campaign_keeps_its_timeline_through_undo_and_recovery() {
+        let (_dirs, [campaign, other]) = two_campaigns();
+        let folder = super::super::save_folder(&campaign, "Other/Sessions").unwrap();
+        let manifest = campaign.path.join("Other/Campaign.md");
+        let arrive = || fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        let path = folder.join("Timeline.md");
+        let (_, mut book) = opened(&campaign);
+        let event = book.add(Kind::Event, None);
+        let add = book
+            .record_added(&event, None, crate::saved_runs::SavedRuns::none())
+            .unwrap();
+        book.edit_event(&event, |e| e.notes = "At the mill.".into());
+        book.save();
+        let before = fs::read(&path).unwrap();
+        arrive();
+        assert!(
+            !book.undo(add),
+            "Undo removed a saved event in another campaign"
+        );
+        let why = book.act(add).unwrap().refused.as_deref().unwrap();
+        assert!(why.contains("Other/Sessions/Timeline.md"), "{why}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(book.events()[0].notes, "At the mill.");
+        fs::remove_file(&manifest).unwrap();
+        assert!(book.undo(add));
+        assert!(book.events().is_empty());
+        assert!(book.undo(add));
+        book.save();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        book.edit_event(&event, |e| e.notes = "Changed at the mill.".into());
+        arrive();
+        book.save();
+        assert!(
+            book.error
+                .as_deref()
+                .unwrap()
+                .contains("Other/Sessions/Timeline.md")
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        book.recover(&mut drafts);
+        drafts.restart();
+        let (_, mut resumed) = opened(&campaign);
+        resumed.recover(&mut drafts);
+        resumed.save();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&manifest).unwrap();
+        resumed.retry_read();
+        resumed.save();
+        assert_eq!(resumed.events()[0].notes, "Changed at the mill.");
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("Changed at the mill.")
+        );
+
+        let outside = tempfile::tempdir().unwrap();
+        super::super::save_folder(&campaign, outside.path().to_str().unwrap()).unwrap();
+        let (_, mut book) = opened(&campaign);
+        let event = book.add(Kind::Event, None);
+        let add = book
+            .record_added(&event, None, crate::saved_runs::SavedRuns::none())
+            .unwrap();
+        let nested = outside.path().join("Archive");
+        fs::create_dir(&nested).unwrap();
+        let source = other.path.join("Campaign.md");
+        fs::copy(&source, nested.join("Game.md")).unwrap();
+        book.edit_event(&event, |e| e.notes = "In the inn.".into());
+        book.save();
+        assert!(
+            fs::read_to_string(outside.path().join("Timeline.md"))
+                .unwrap()
+                .contains("In the inn.")
+        );
+        let path = outside.path().join("Timeline.md");
+        let before = fs::read(&path).unwrap();
+        let manifest = outside.path().join("Game.md");
+        fs::copy(&source, &manifest).unwrap();
+        assert!(
+            !book.undo(add),
+            "Undo in another campaign's external folder"
+        );
+        book.edit_event(&event, |e| e.notes = "Out by the well.".into());
+        book.save();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&manifest).unwrap();
+        book.retry_read();
+        book.save();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("Out by the well.")
+        );
     }
 
     #[test]
@@ -2271,6 +3109,57 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_label_follows_the_files_with_the_same_name() {
+        let (_dirs, [a, b]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&a);
+        let note = sessions.gv_selected_note().unwrap().clone();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&a)).unwrap();
+        sessions.play_shown(note.id, &book).unwrap();
+        let label = |page: &mut Sessions| page.open_threads(&index).unwrap().label.clone();
+        let plain = note.label();
+        let named = format!("{plain} ({})", sessions.relative_file(&note.path));
+        let other = note.path.with_file_name("Other.md");
+        let id = Uuid::new_v4();
+        assert_eq!(label(&mut sessions), plain);
+        // Keep the note in play open and the World index fixed. Only the other file changes.
+        for (number, title, expected) in [
+            (1, "One", &named),
+            (1, "Another", &plain),
+            (1, "One", &named),
+            (10, "One", &plain),
+            (1, "One", &named),
+        ] {
+            let words = format!(
+                "---\nsession_id: {id}\nsession_number: {number}\nsession_title: {title}\n---\n"
+            );
+            fs::write(&other, words).unwrap();
+            sessions.refresh();
+            assert_eq!(&label(&mut sessions), expected);
+        }
+        let moved = note.path.with_file_name("Moved.md");
+        fs::rename(&note.path, &moved).unwrap();
+        sessions.refresh();
+        assert_eq!(label(&mut sessions), format!("{plain} (Moved.md)"));
+        fs::rename(&moved, &note.path).unwrap();
+        let twin = fs::read(&other).unwrap();
+        fs::remove_file(&other).unwrap();
+        sessions.refresh();
+        assert_eq!(label(&mut sessions), plain);
+
+        // A separate campaign can start as a copy of this session with the same ID.
+        let other_folder = super::super::open_folder(&b).unwrap();
+        let other_file = crate::sessions::list_notes(&other_folder)[0].path.clone();
+        fs::copy(&note.path, other_file).unwrap();
+        fs::write(&other, twin).unwrap();
+        sessions.refresh();
+        assert_eq!(label(&mut sessions), named);
+        sessions.poll(&StateContext::new(), Some(&b), &mut book);
+        sessions.play_shown(note.id, &book).unwrap();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&b)).unwrap();
+        assert_eq!(sessions.open_threads(&index).unwrap().label, plain);
+    }
+
+    #[test]
     fn a_copy_becomes_a_separate_session_until_undo() {
         let (_dirs, [campaign, _]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
@@ -2288,6 +3177,35 @@ mod tests {
             sessions.refresh();
             sessions.gv_note_of(note.id).unwrap().also[0].clone()
         };
+        // The last reload can still give back an earlier draft. No edit is pending.
+        typed(sessions.draft.as_mut().unwrap(), "Mine alone.\n");
+        let mine = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
+        let theirs = format!("{before}Outside.\n");
+        fs::write(&note.path, &theirs).unwrap();
+        sessions.flush();
+        let shown = sessions.draft.as_ref().unwrap().revision();
+        sessions.draft_act(false, shown, DraftAct::Reload);
+        assert!(!sessions.draft.as_ref().unwrap().unsaved());
+        let reload = format!("Undo reload {}", note.label());
+        found(&mut sessions);
+        separate(&mut sessions, &mut book, &note.path);
+        let reason = &sessions.acts.newest_first().next().unwrap().words;
+        assert!(reason.contains(&reload), "{reason}");
+        assert!(
+            reason.contains("other copies") && reason.contains("F5"),
+            "{reason}"
+        );
+        assert_eq!(read(&note.path), theirs);
+        assert_eq!(read(&copy), before);
+        fs::remove_file(&copy).unwrap();
+        sessions.refresh();
+        assert_eq!(undo(&mut sessions, &reload), None);
+        assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), mine);
+        assert_eq!(read(&note.path), theirs);
+        sessions.draft.as_mut().unwrap().reload().unwrap();
+        fs::write(&note.path, &before).unwrap();
+        sessions.refresh();
+
         let also = found(&mut sessions);
         let other = before.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&also, &other).unwrap();
@@ -2399,7 +3317,16 @@ mod tests {
 
     #[test]
     fn integrity_d16_a_same_named_world_note_keeps_ambiguous_links() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        session_rename_links(None);
+        let outside = tempfile::tempdir().unwrap();
+        session_rename_links(Some(outside.path()));
+    }
+
+    fn session_rename_links(outside: Option<&Path>) {
+        let (_dirs, [campaign, other]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
+        }
         let (mut sessions, _) = opened(&campaign);
         let words = |sessions: &Sessions| sessions.draft.as_ref().unwrap().body.as_str().to_owned();
         sessions.gv_note_set("[[Ash Pack#Members]]\n");
@@ -2411,6 +3338,47 @@ mod tests {
         fs::remove_file(place).unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
         assert_eq!(words(&sessions), "[[Cinder Pack#Members]]\n");
+
+        // A sync can put a campaign around two sessions after the list was read.
+        let inside = sessions.folder.clone().unwrap().join("Other");
+        let folder = inside.join("Sessions");
+        fs::create_dir_all(&folder).unwrap();
+        let link = "[[Ash Pack]]\n";
+        let open = note_in(&folder, 2, "Two", link);
+        let closed = note_in(&folder, 3, "Three", link);
+        let own = sessions.draft.as_ref().unwrap().path.clone();
+        sessions.gv_note_set(link);
+        sessions.refresh();
+        sessions.select(Some(open.id));
+        sessions.gv_note_set("[[Ash Pack]] and my draft\n");
+        let before = words(&sessions);
+        let read = |note: &Note| fs::read_to_string(&note.path).unwrap();
+        let files = [read(&open), read(&closed)];
+        fs::copy(other.path.join("Campaign.md"), inside.join("Campaign.md")).unwrap();
+        fs::write(inside.join("Ash Pack.md"), "# Ash Pack\n").unwrap();
+        sessions.rename_links("Ash Pack", "Cinder Pack");
+        assert_eq!(words(&sessions), before, "another campaign's draft");
+        assert_eq!([read(&open), read(&closed)], files);
+        assert!(
+            fs::read_to_string(&own)
+                .unwrap()
+                .contains("[[Cinder Pack]]")
+        );
+        sessions
+            .move_links(
+                "Ash Pack",
+                crate::sessions::NewName::File("Encounters/Ford"),
+            )
+            .unwrap();
+        assert_eq!(words(&sessions), before);
+        assert_eq!([read(&open), read(&closed)], files);
+
+        let external = tempfile::tempdir().unwrap();
+        super::super::save_folder(&campaign, external.path().to_str().unwrap()).unwrap();
+        note_in(external.path(), 4, "Four", link);
+        let (mut external, _) = opened(&campaign);
+        external.rename_links("Ash Pack", "Cinder Pack");
+        assert!(words(&external).contains("[[Cinder Pack]]"));
     }
 
     #[test]
@@ -2818,6 +3786,15 @@ mod tests {
             sessions.recover(drafts);
             sessions
         };
+        let protected = |sessions: &mut Sessions, words: &str, path: &str| {
+            let drafts = sessions.draft_uses(&a.path, &Book::default());
+            assert!(
+                drafts
+                    .iter()
+                    .any(|d| d.path == path && d.words.contains(words)),
+                "World rename missed {words:?} in {path:?}"
+            );
+        };
         scene(&mut sessions, first.id, "Meet the guide");
         sessions.refresh();
         sessions.open(second.id);
@@ -2827,9 +3804,22 @@ mod tests {
         sessions.open(first.id);
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "Third");
+        protected(
+            &mut sessions,
+            "Cross the pass",
+            "Sessions/Session 2 - Second.md",
+        );
+        protected(&mut sessions, "2026-", "Sessions/Session 2 - Second.md");
+        protected(&mut sessions, "Third", "");
         sessions.open(second.id);
         sessions.gv_edit_details();
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
+        protected(
+            &mut sessions,
+            "Meet the guide",
+            "Sessions/Session 1 - One.md",
+        );
+        protected(&mut sessions, "Third", "");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
         let mut outside = Draft::open(&second.path, second.id).unwrap();
@@ -2843,7 +3833,7 @@ mod tests {
         assert_eq!(line(&sessions), Some((second.id, "Cross the pass".into())));
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         sessions.gv_form_set(FormField::Date, "2026-12-12");
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, None);
         assert!(sessions.form.as_ref().unwrap().error.is_some());
         assert!(fs::read(&second.path).unwrap() == outside);
         sessions.gv_form_cancel();
@@ -2856,6 +3846,7 @@ mod tests {
         fs::remove_file(&second.path).unwrap();
         let mut sessions = restart(&mut drafts, &a);
         assert!(!sessions.has_unsent_forms());
+        protected(&mut sessions, "Cross the pass", "");
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
         sessions.gv_form_cancel();
@@ -2879,10 +3870,11 @@ mod tests {
         let moved = second.path.with_file_name("Moved.md");
         fs::rename(&second.path, &moved).unwrap();
         let mut sessions = restart(&mut drafts, &a);
+        protected(&mut sessions, "After the move", "Sessions/Moved.md");
         sessions.open(second.id);
         sessions.gv_edit_details();
         let before = fs::read_to_string(&moved).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, None);
         assert!(!sessions.gv_editing_details());
         let after = fs::read_to_string(&moved).unwrap();
         assert!(after.contains("After the move"));
@@ -2954,9 +3946,26 @@ mod tests {
         sessions.discard_folder();
         fs::write(&mine, "Changed outside").unwrap();
         sessions.gv_form_set(FormField::Number, " 2 ");
-        let file = sessions.form_ready().unwrap().unwrap();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&a)).unwrap();
+        let file = sessions.form_ready(Some(&index)).unwrap().unwrap();
         assert_eq!(file, "Session 2 - Unsent.md");
-        sessions.gv_form_create(&book);
+        // Mine has no number. It could be a World type until the campaign finishes opening.
+        sessions.gv_form_create(&book, None);
+        assert!(
+            !folder.as_ref().unwrap().join(&file).exists(),
+            "wait for the campaign’s World types before writing"
+        );
+        assert_eq!(sessions.form.as_ref().unwrap().title, "Unsent");
+        let manifest = folder.as_ref().unwrap().join("Campaign.md");
+        fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        sessions.gv_form_create(&book, Some(&index));
+        assert!(
+            !folder.as_ref().unwrap().join(&file).exists(),
+            "foreign folder"
+        );
+        assert_eq!(sessions.form.as_ref().unwrap().title, "Unsent");
+        fs::remove_file(&manifest).unwrap();
+        sessions.gv_form_create(&book, Some(&index));
         sessions.recover(&mut drafts);
         assert!(sessions.form.is_none() && drafts.is_empty());
         let mut made = sessions.notes.iter().filter(|note| note.title == "Unsent");
@@ -2965,7 +3974,7 @@ mod tests {
         // The next form starts at the last template. That template is gone at the press.
         open(&mut sessions, "Second");
         fs::remove_file(&mine).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, Some(&index));
         assert_eq!(sessions.notes.len(), 2);
         assert_eq!(sessions.form.as_ref().unwrap().title, "Second");
         // The other campaign has a template of that name. Its form starts at the standard one.
@@ -2976,6 +3985,7 @@ mod tests {
         sessions.gv_open_form();
         let standard = super::super::BUILT_IN_TEMPLATES[0].0;
         assert_eq!(sessions.form.as_ref().unwrap().template, standard);
+        assert!(sessions.form_ready(None).unwrap().is_some(), "built-in");
     }
 
     #[test]
@@ -2996,6 +4006,10 @@ mod tests {
             "reading skips links"
         );
         sessions.set_folder_text("Moved");
+        assert_eq!(
+            sessions.folder_question().unwrap(),
+            "The current folder keeps 2 files and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand."
+        );
         sessions.folder_act(&book, FolderAct::Move);
         let why = sessions
             .folder_problem()
@@ -3004,6 +4018,17 @@ mod tests {
         assert_eq!(crate::sessions::folder(&a).unwrap(), old);
         assert!(link.is_symlink() && note.path.exists() && !moved.exists());
         fs::remove_file(link).unwrap();
+        fs::create_dir_all(moved.join("Templates")).unwrap();
+        let manifest = moved.join("Templates/Campaign.md");
+        fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(
+            note.path.exists(),
+            "Move changed files before checking the destination"
+        );
+        assert_eq!(fs::read(old.join("Templates/Mine.md")).unwrap(), b"Mine");
+        assert!(sessions.folder_problem().unwrap().contains("Mine.md"));
+        fs::remove_file(&manifest).unwrap();
         sessions.folder_act(&book, FolderAct::Move);
         assert!(says(&sessions, "Moved 2 files to Moved."));
         let aside = a.path.join("Kept aside");
@@ -3108,16 +4133,29 @@ mod tests {
         assert!(sessions.notes.is_empty() && sessions.draft.is_none());
         assert!(sessions.links().is_empty());
 
-        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        // One file becomes one link. The total stays the same, but the choice changes.
         let empty = a.path.join("Empty");
         let link = empty.join("One.md");
-        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        fs::copy(&one.path, &link).unwrap();
         sessions.refresh();
         sessions.set_folder_text("Elsewhere");
         let question = sessions.folder_question();
-        sessions.folder_act(&book, FolderAct::Save);
+        assert!(question.unwrap().contains("keeps 1 file."));
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert!(sessions.folder_problem().unwrap().contains("choose again"));
         assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
         let elsewhere = a.path.join("Elsewhere");
+        assert!(!elsewhere.exists());
+
+        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        assert_eq!(
+            sessions.folder_question().unwrap(),
+            "The current folder keeps 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand."
+        );
+        sessions.folder_act(&book, FolderAct::Save);
+        assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
         assert!(!elsewhere.exists());
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert_eq!(
@@ -3125,7 +4163,6 @@ mod tests {
             elsewhere,
             "Save without moving must leave a linked note in place"
         );
-        assert!(question.unwrap().contains("keeps 1 file."));
         assert!(sessions.folder_problem().is_none());
         assert!(link.is_symlink() && one.path.exists() && !elsewhere.join("One.md").exists());
     }

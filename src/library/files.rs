@@ -2,15 +2,35 @@
 use super::*;
 use splat_content::file_fault;
 
+/// Add folder and later acts on the copy must agree that this is a package folder.
+fn read_package(
+    path: &Path,
+    conflict: impl FnOnce(&str) -> String,
+) -> Result<Arc<content::Folder>, String> {
+    let folder = content::read_folder(path)?;
+    if let Some(file) = folder.campaigns_in_package(path, None)?.files.first() {
+        return Err(conflict(file));
+    }
+    Ok(folder)
+}
+
+pub fn package_without_campaign(path: &Path) -> Result<Arc<content::Folder>, String> {
+    read_package(path, |file| {
+        format!("Check {file} in the copy. Move the campaign outside the package, then try again.")
+    })
+}
+
 pub fn local_module(path: &Path) -> Result<Module, String> {
     let path = path.canonicalize().map_err(file_fault::on_read(path))?;
-    let folder = content::read_folder(&path)?;
-    let of_kind = |kind: &'static str| folder.entries.iter().filter(move |e| e.kind == kind);
-    let manifests: Vec<_> = of_kind("package").collect();
+    let folder = read_package(&path, |_| {
+        "This folder has a campaign. Choose the folder of one package.".into()
+    })?;
+    let manifests: Vec<_> = folder
+        .entries
+        .iter()
+        .filter(|e| e.kind == "package")
+        .collect();
     let manifest = match &manifests[..] {
-        _ if of_kind("campaign").next().is_some() => {
-            Err("This folder has a campaign. Choose the folder of one package.".into())
-        }
         [] => {
             let unread = crate::content_workspace::unread_manifest(&folder, &path);
             let mut faults = crate::content_workspace::folder_faults(&folder);
@@ -303,13 +323,62 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
     (relative.is_empty() || !normal).then_some("Use a relative note path within the package.")
 }
 
-/// The text of a note's file now, or nothing when the file is gone.
-pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFault> {
-    let Ok(path) = note_path(root, relative) else {
-        return Ok(None);
-    };
-    file_fault::if_there(fs::read_to_string(path))
-        .map_err(|error| FileFault::read(relative, &error))
+/// The campaign of a cached path can change before the Library loads again.
+/// Check it when using the file, including when the words have not changed.
+pub struct CheckedFile<'a> {
+    root: &'a Path,
+    relative: &'a str,
+}
+
+impl OwnerKey {
+    pub(crate) fn campaign_id(self) -> Option<Uuid> {
+        match self {
+            Self::Campaign(id) => Some(id),
+            Self::Package(_) | Self::Builtin => None,
+        }
+    }
+}
+
+impl Owner {
+    pub fn checked_file<'a>(&'a self, relative: &'a str) -> Result<CheckedFile<'a>, String> {
+        let root = self.root().ok_or("Built-in entries have no file.")?;
+        CheckedFile::new(root, self.key().campaign_id(), relative)
+    }
+
+    pub fn check_files(&self, files: &[PathBuf]) -> Result<(), String> {
+        let Some(root) = self.root() else {
+            return Ok(());
+        };
+        let paths = files.iter().filter_map(|path| path.strip_prefix(root).ok());
+        content::check_file_owners(root, self.key().campaign_id(), paths)
+    }
+}
+
+impl<'a> CheckedFile<'a> {
+    pub(crate) fn new(
+        root: &'a Path,
+        campaign: Option<Uuid>,
+        relative: &'a str,
+    ) -> Result<Self, String> {
+        // A folder typed in New entry must stay inside its owner before we list it.
+        if let Some(rule) = note_path_rule(relative) {
+            return Err(rule.into());
+        }
+        match campaign {
+            Some(id) => content::check_campaign_note(root, id, relative)?,
+            None => content::check_package_note(root, relative)?,
+        }
+        Ok(Self { root, relative })
+    }
+
+    /// The text of the file now, or nothing when it is gone.
+    pub fn read(&self) -> Result<Option<String>, FileFault> {
+        let Ok(path) = note_path(self.root, self.relative) else {
+            return Ok(None);
+        };
+        file_fault::if_there(fs::read_to_string(path))
+            .map_err(|error| FileFault::read(self.relative, &error))
+    }
 }
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -494,7 +563,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         folders.push(read);
     }
     if let Some(campaign) = campaign {
-        let choices = content::read_folder(&campaign.path).and_then(|folder| {
+        let choices = campaign.read_folder().and_then(|folder| {
             notes.extend(campaign_notes(campaign, &folder)?);
             let document = CampaignDocument::from_folder(campaign, &folder)?;
             folders.push(Ok(folder));

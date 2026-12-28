@@ -55,6 +55,7 @@ pub(crate) struct Gallery {
     receipt: Option<gpui::SharedString>,
     pub name: String,
     sample_code: Option<String>,
+    level: String,
     pub remember: bool,
     pub sync: bool,
     filter: Filter,
@@ -98,6 +99,16 @@ fn fight(key: u32) -> (String, Option<String>) {
             "Bridge Ambush".to_owned(),
             Some("Encounters/South/Bridge Ambush.md".to_owned()),
         ),
+        // In Rematch, arrow to either long name to see its end above or below both lines.
+        4 | 5 => {
+            let side = if key == 4 { "east" } else { "west" };
+            (
+                format!(
+                    "Fight {key} at the old river crossing beyond the harbour wall by the {side} tower"
+                ),
+                None,
+            )
+        }
         _ => (format!("Fight {key}"), None),
     }
 }
@@ -140,6 +151,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
     }
 
     fn create_detail(&self, _: &V, words: &str) -> Option<kit::picker::Detail> {
+        // Type an unknown name to see the file destination and the message above Create.
         Some(kit::picker::Detail::Path(
             format!("Encounters/{words}.md").into(),
         ))
@@ -383,6 +395,7 @@ fn controls<V: Host>(
         let take = move |window: &mut Window, cx: &mut gpui::App| input.replace("Mira", window, cx);
         let field = div().child(name.on_enter(take.clone()));
         let row = kit::Row::new("g-name-mira", "Mira")
+            .detail("The miller at North Gate", true)
             .selected(true)
             .on_click(move |_, window, cx| take(window, cx))
             .child(kit::body_text("Mira"));
@@ -412,6 +425,8 @@ fn controls<V: Host>(
             gallery.fight,
         )
         .search_name("Find a fight")
+        .search_heading("Fight for Session 3")
+        .choices_width(theme::FORM_WIDTH)
         .clear("No fight")
         .create("Create")
         .create_alternate("Create a rematch", |root, words, _, _| {
@@ -498,10 +513,16 @@ fn controls<V: Host>(
         })
     };
     let values = || {
-        std::sync::Arc::new(std::collections::BTreeMap::from([
-            (Facet::Challenge, vec![("1/4".into(), 3), ("1".into(), 2)]),
-            (Facet::Type, vec![("Fey".into(), 3), ("Dragon".into(), 2)]),
-            (Facet::Size, vec![("Small".into(), 5)]),
+        std::sync::Arc::new(kit::creature_filter::Choices::from([
+            (
+                Facet::Challenge,
+                [("1/4".into(), 3), ("1".into(), 2)].into(),
+            ),
+            (
+                Facet::Type,
+                [("Fey".into(), 3), ("Dragon".into(), 2)].into(),
+            ),
+            (Facet::Size, [("Small".into(), 5)].into()),
         ]))
     };
     let filter = kit::FilterBar::with_shortcuts(
@@ -548,6 +569,7 @@ fn controls<V: Host>(
                 )
                 .toggle(
                     kit::IconButton::new("g-tabs-details", icons::DETAILS, "Show details")
+                        .hint_above()
                         .on_click(press(cx, "Show details")),
                 )
                 .on_select(kit::on_edit(cx, |root, index: &usize| {
@@ -599,7 +621,9 @@ fn controls<V: Host>(
             ),
             "Wolf".into(),
         ))
-        .child(kit::help("Shift+F10 on +3 shows the roll modes."));
+        .child(kit::help(
+            "Shift+F10 opens Roll. A combat roll moves the keyboard from text outside the fight to the card.",
+        ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
@@ -607,7 +631,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::help("Short results fit in a free header line. They stay for eight seconds. Recent actions opens them again."))
+        .child(kit::help("Short results fit in a free header line. Pickers open over results. After eight seconds, use Recent actions."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(
@@ -670,13 +694,19 @@ fn controls<V: Host>(
                 ),
         )
         .child(
-            kit::Message::new(kit::Tone::Warning, "The campaign folder is missing.")
-                .confirm_action(
-                    kit::Button::quiet("g-create-folder", "Create campaign folder"),
-                    kit::MenuItem::new("Create empty folder")
-                        .detail("This will not restore your notes.")
-                        .on_click(press(cx, "Create empty folder")),
-                ),
+            div().w(px(320.0)).child(
+                kit::Message::new(kit::Tone::Warning, "The campaign folder is missing.")
+                    .action(
+                        kit::Button::secondary("g-choose-folder", "Choose the new folder…")
+                            .on_click(press(cx, "Choose the new folder…")),
+                    )
+                    .confirm_action(
+                        kit::Button::quiet("g-create-folder", "Create campaign folder"),
+                        kit::MenuItem::new("Create empty folder")
+                            .detail("This will not restore your notes.")
+                            .on_click(press(cx, "Create empty folder")),
+                    ),
+            ),
         );
     let players = gallery.layouts.players;
     let set_players = || {
@@ -712,6 +742,24 @@ fn controls<V: Host>(
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(0..words.len(), &Default::default(), |_, _, _| {});
+    let warning = gallery
+        .level
+        .is_empty()
+        .then(|| "Enter a spell level.".into());
+    let level = kit::TextField::new("g-level", gallery.level.clone())
+        .name("Spell level")
+        .warning(warning.clone())
+        .on_enter(kit::on_act(cx, |root| {
+            root.gallery_mut().record("Submitted spell level")
+        }))
+        .on_change(kit::on_edit(cx, |root, level: &str| {
+            level.clone_into(&mut root.gallery_mut().level)
+        }));
+    let choose = kit::IconButton::new("g-level-choose", icons::DOWN, "Suggestions for spell level");
+    let set = kit::clicked(cx, |root: &mut V| root.gallery_mut().level = "1".into());
+    let levels = kit::MenuButton::new("g-level-list", choose)
+        .item(kit::MenuItem::new("1").on_click(set))
+        .in_field(level);
     let controls = v_flex()
         .gap(S)
         .child(kit::field(
@@ -724,6 +772,15 @@ fn controls<V: Host>(
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         .child(v_flex().child(bar).child(reason))
+        .child(kit::list::with_actions(
+            kit::list::two_lines(
+                kit::body_text("Lina"),
+                kit::secondary_text("Level 5 · AC 16"),
+            ),
+            kit::Button::row_add("g-roster-add")
+                .name("Add Lina to the roster")
+                .on_click(press(cx, "Add Lina to the roster")),
+        ))
         .child(
             div().h(px(160.)).child(
                 kit::DraftComparison::new(
@@ -733,7 +790,8 @@ fn controls<V: Host>(
                 )
                 .file_first(),
             ),
-        );
+        )
+        .child(kit::field("Spell level", None, warning, levels));
     let mut page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)
@@ -749,6 +807,8 @@ fn controls<V: Host>(
             .child(controls.flex_1().min_w_0()),
     );
     let find = gallery.find.clone();
+    let note = "See **[[Guide.pdf|Fireball]]**, the ==silver key== and the [brass key](splat-missing:Vault.canvas).";
+    let table = "| Level | Bonus |\n|---|---|\n| 1–2 | +2 |\n| 3–4 | +3 |";
     let example = v_flex()
         .child(kit::button::line([kit::Button::quiet(
             "g-find-key",
@@ -759,13 +819,16 @@ fn controls<V: Host>(
         })]))
         .child(kit::FindBar::new("g-find-bar", &gallery.find))
         .child(
-            kit::Markdown::new(
-                "g-find-note",
-                "A ==silver key== opens the gate. A [brass key](splat-missing:Vault.canvas) opens the vault. See [[Map.pdf|the map]].",
-            )
-            .find(&gallery.find),
+            kit::Markdown::new("g-find-note", format!("{note}\n\n{table}"))
+                .passage(Some(0..note.len()))
+                .find(&gallery.find),
         );
-    page = page.child(example);
+    let map = "Keep.png".as_ref();
+    let thumbnail = div()
+        .size(theme::XXL * 2.0)
+        .child(kit::markdown::framed_error(map));
+    let error = kit::secondary_text(kit::markdown::image_error(map));
+    page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)));
     if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

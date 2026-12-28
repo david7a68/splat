@@ -21,7 +21,7 @@ use splat_content_ui::note_draft::headings::{self, LinkHeading, link_heading_wor
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::npc_generator::{Generated, Tables};
 use splat_note_editor::LinkContext;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -29,7 +29,8 @@ use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
 pub(crate) mod offers;
-use offers::Offers;
+use offers::{Offers, Targets};
+use splat_content_ui::note_editor::parsed_link as parsed;
 
 const NO_CAMPAIGN: &str = "Open a campaign first.";
 const LOADING: &str = "The campaign’s notes are still loading.";
@@ -203,7 +204,7 @@ impl Host {
             Self::Session(Some(id)) => app.sessions.gv_note_of(*id)?.label(),
             Self::Session(None) => return app.sessions.gv_selected().is_none().then(String::new),
             Self::Template(path) => {
-                let mut templates = app.sessions.templates.iter();
+                let mut templates = app.sessions.templates().iter();
                 templates.find(|template| template.path.as_deref() == Some(path.as_ref()))?;
                 path.file_stem()?.to_string_lossy().into_owned()
             }
@@ -442,10 +443,8 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
 
 /// `None`: a link cannot hold this name.
 fn canvas_link(name: &str, shown: Option<&str>, context: LinkContext) -> Option<NoteLink> {
-    let shown = shown.unwrap_or(name);
-    let link = format!("[[{name}.canvas|{shown}]]");
-    let whole = !name.contains('#') && parsed(&link)? == (format!("{name}.canvas"), shown.into());
-    whole.then(|| NoteLink::Vault(for_context(&link, context)))
+    let link = crate::world::canvas::link(name, shown)?;
+    Some(NoteLink::Vault(for_context(&link, context)))
 }
 
 /// The link to an event. Obsidian follows it only when `Timeline.md` has a block for the event.
@@ -601,7 +600,11 @@ pub(crate) fn note_created(
     made: Result<MadeNote, CreateError>,
 ) -> Result<MadeNote, CreateError> {
     match &made {
-        Ok(note) => note_written(root, campaign, &note.relative),
+        Ok(note) => {
+            if !root.app.lookup.follow_created(campaign, note) {
+                note_written(root, campaign, &note.relative);
+            }
+        }
         Err(CreateError::Template(..)) => {
             root.app.lookup.files_written(Changed::templates(campaign))
         }
@@ -704,6 +707,169 @@ impl Image {
     }
 }
 
+/// The task owns the request. An editor or picture field can close before the task reports back.
+pub(crate) struct ImageImport<T>(std::rc::Weak<Waiting<T>>);
+
+impl<T> Default for ImageImport<T> {
+    fn default() -> Self {
+        Self(std::rc::Weak::new())
+    }
+}
+
+/// An inline image belongs to its editor in this place. A portrait follows the field itself.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ImagePlace {
+    Page(Page),
+    Panel,
+    LookupTile,
+    Portrait,
+}
+
+impl ImagePlace {
+    fn lookup_moved(self, now: Self) -> bool {
+        matches!(
+            (self, now),
+            (Self::LookupTile, Self::Panel) | (Self::Panel, Self::LookupTile)
+        )
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Skipped {
+    busy: usize,
+    changed: usize,
+    moved: usize,
+}
+
+pub(crate) struct Waiting<T> {
+    campaign: Uuid,
+    note: PathBuf,
+    count: usize,
+    pub(crate) place: ImagePlace,
+    pub(crate) target: T,
+    /// A retry at a changed target takes the report. Only the last request can show it.
+    skipped: Cell<Option<Skipped>>,
+}
+
+impl<T: PartialEq> ImageImport<T> {
+    pub(crate) fn start(
+        &mut self,
+        campaign: Uuid,
+        note: &Path,
+        place: ImagePlace,
+        target: T,
+        count: usize,
+    ) -> Result<Rc<Waiting<T>>, String> {
+        let mut skipped = Skipped::default();
+        if let Some(first) = self.0.upgrade()
+            && first.campaign == campaign
+            && first.note == note
+            && let Some(prior) = first.skipped.take()
+        {
+            skipped = prior;
+            if first.place.lookup_moved(place) {
+                skipped.moved += first.count;
+            } else if first.place == place && first.target == target {
+                skipped.busy += count;
+                first.skipped.set(Some(skipped));
+                return Err(first.busy(skipped.busy));
+            } else {
+                skipped.changed += first.count;
+            }
+        }
+        let waiting = Rc::new(Waiting {
+            campaign,
+            note: note.to_owned(),
+            count,
+            place,
+            target,
+            skipped: Cell::new(Some(skipped)),
+        });
+        self.0 = Rc::downgrade(&waiting);
+        Ok(waiting)
+    }
+
+    pub(crate) fn owns(&self, waiting: &Rc<Waiting<T>>) -> bool {
+        self.0.ptr_eq(&Rc::downgrade(waiting))
+    }
+}
+
+impl<T> Waiting<T> {
+    fn busy(&self, busy: usize) -> String {
+        let count = crate::design::count(busy, "image", "images");
+        let note = splat_content::file_fault::shown(&self.note);
+        format!(
+            "Splat skipped {count} for “{note}”. The previous import was still in progress. Try again."
+        )
+    }
+
+    /// An editor can disappear. A completed edit can also replace the refusal of a later request
+    /// in that pane. Keep the explanation with the window in both cases.
+    pub(crate) fn finish(&self, root: &mut SplatRoot, at: Option<ImagePlace>) {
+        let Some(mut skipped) = self.skipped.take() else {
+            return;
+        };
+        let mut messages = Vec::new();
+        let note = splat_content::file_fault::shown(&self.note);
+        let moved = at.is_some_and(|now| self.place.lookup_moved(now));
+        if moved {
+            skipped.moved += self.count;
+        } else if at != Some(self.place) {
+            let count = crate::design::count(self.count, "image", "images");
+            let why = if root.app.campaigns.active_id() == Some(self.campaign) {
+                "The note is no longer open for this import."
+            } else {
+                "The campaign changed."
+            };
+            messages.push(format!(
+                "Splat did not add {count} to “{note}”. {why} Open the note and try again."
+            ));
+        }
+        if skipped.moved > 0 {
+            let count = crate::design::count(skipped.moved, "image", "images");
+            let retry = if moved { " Try again." } else { "" };
+            messages.push(format!(
+                "Splat skipped {count} for “{note}”. Lookup moved between its tile and the side panel.{retry}"
+            ));
+        }
+        if skipped.changed > 0 {
+            let count = crate::design::count(skipped.changed, "image", "images");
+            messages.push(format!(
+                "Splat skipped {count} for “{note}”. The note or selection changed before the next import."
+            ));
+        }
+        if skipped.busy > 0 {
+            messages.push(self.busy(skipped.busy));
+        }
+        root.image_warnings
+            .retain(|warning| warning.campaign != self.campaign || warning.note != self.note);
+        if !messages.is_empty() {
+            root.image_warnings.push(ImageWarning {
+                shown_in: root.app.campaigns.active_id(),
+                campaign: self.campaign,
+                note: self.note.clone(),
+                order: ResultOrder::issue(),
+                words: messages.join(" "),
+            });
+        }
+    }
+}
+
+pub(super) struct ImageWarning {
+    pub(super) shown_in: Option<Uuid>,
+    campaign: Uuid,
+    note: PathBuf,
+    order: ResultOrder,
+    words: String,
+}
+
+impl ImageWarning {
+    pub(super) fn show(&self, cx: &Context<SplatRoot>) {
+        let warning = || kit::Message::new(kit::Tone::Warning, self.words.clone());
+        kit::results::report(cx, self.order, warning, false);
+    }
+}
+
 pub(crate) type Prepared = (Option<String>, Result<Image, String>);
 
 /// Read and stage a whole drop in order. The worker owns the bytes, including a clipboard image.
@@ -713,9 +879,18 @@ pub(crate) fn prepare_images(
     images: Vec<kit::NewImage>,
     cx: &App,
 ) -> gpui::Task<Vec<Prepared>> {
-    let campaign = campaign.path.clone();
-    let note = campaign.join(note);
+    let campaign = campaign.clone();
+    let note = campaign.path.join(note);
     cx.background_executor().spawn(async move {
+        let folder = match campaign.read_folder() {
+            Ok(folder) => folder,
+            Err(why) => return vec![(None, Err(why))],
+        };
+        let owners = &folder.other_campaigns;
+        let campaign = &campaign.path;
+        if let Err(why) = owners.check_destination(indexed_path(campaign, &note)) {
+            return vec![(None, Err(why))];
+        }
         let mut taken = HashSet::new();
         images
             .into_iter()
@@ -725,7 +900,7 @@ pub(crate) fn prepare_images(
                     kit::NewImage::Pasted { .. } => None,
                 };
                 let name = name.map(|name| name.to_string_lossy().into_owned());
-                (name, prepare(&campaign, &note, image, &mut taken))
+                (name, prepare(campaign, &note, owners, image, &mut taken))
             })
             .collect()
     })
@@ -734,6 +909,7 @@ pub(crate) fn prepare_images(
 fn prepare(
     campaign: &Path,
     note: &Path,
+    owners: &splat::content::OtherCampaigns,
     image: kit::NewImage,
     taken: &mut HashSet<PathBuf>,
 ) -> Result<Image, String> {
@@ -757,7 +933,8 @@ fn prepare(
                 .read_to_end(&mut bytes)
                 .map_err(fault)?;
             attach::dropped(&name, &bytes)?;
-            if path.starts_with(campaign) {
+            if let Ok(relative) = path.strip_prefix(campaign) {
+                owners.check_destination(relative)?;
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
                     return attach::embed_for(campaign, &path).map(Image::Existing);
@@ -771,7 +948,7 @@ fn prepare(
             (bytes, words(path.file_stem()), extension)
         }
     };
-    let folder = attach::folder_for(campaign, note);
+    let folder = attach::folder_for(campaign, note, owners);
     let copy = attach::prepare(campaign, &folder, &stem, &extension, &bytes, taken)?;
     let words = if Some(folder.as_path()) == note.parent() {
         "the note’s folder".to_owned()
@@ -811,28 +988,6 @@ pub(crate) fn discard_images<T: 'static>(
         }
     })
     .detach();
-}
-
-fn parsed(link: &str) -> Option<(String, String)> {
-    use pulldown_cmark::{Event, Tag, TagEnd};
-    let mut events = splat_content_ui::note_editor::parse(link).map(|(event, _)| event);
-    let Some(Event::Start(Tag::Paragraph)) = events.next() else {
-        return None;
-    };
-    let Some(Event::Start(Tag::Link { dest_url, .. })) = events.next() else {
-        return None;
-    };
-    let mut shown = String::new();
-    loop {
-        match events.next()? {
-            Event::Text(text) => shown.push_str(&text),
-            Event::End(TagEnd::Link) => break,
-            _ => return None,
-        }
-    }
-    let ends = matches!(events.next(), Some(Event::End(TagEnd::Paragraph)));
-    let whole = ends && events.next().is_none() && link.starts_with("[[");
-    whole.then(|| (dest_url.into_string(), shown))
 }
 
 fn for_context(link: &str, context: LinkContext) -> String {
@@ -1110,8 +1265,7 @@ impl CampaignLinks {
     pub fn offers(&self, near: &[NoteKey], from: Option<&NoteFile>, words: &str) -> Offers {
         let (index, events) = (self.index(), self.events.upgrade());
         index.map_or_else(Offers::default, |index| {
-            let canvases = index.canvases();
-            Offers::new(&index, events.as_deref(), canvases, near, from, words)
+            Offers::new(&index, Targets::All(events.as_deref()), near, from, words)
         })
     }
 
@@ -1224,11 +1378,47 @@ impl CampaignLinks {
         self.owner.as_ref().map(|(host, _)| host)
     }
 
-    pub(crate) fn campaign(&self, cx: &App) -> Result<Campaign, String> {
-        self.root
-            .upgrade()
-            .and_then(|root| root.read(cx).app.campaigns.active_campaign())
-            .ok_or_else(|| NO_CAMPAIGN.to_owned())
+    /// A side panel can keep its editor when the page beside it changes.
+    /// A page or a tile can show the same note in a different editor.
+    pub(crate) fn image_target(
+        &self,
+        editor: &kit::NoteHandle,
+        cx: &App,
+    ) -> Result<(Campaign, ImagePlace), String> {
+        use super::pages::{lookup, sessions};
+        let root = self.root.upgrade().ok_or(NO_CAMPAIGN)?;
+        let root = root.read(cx);
+        let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+        let lookup = lookup::reading(root).is_some_and(|id| {
+            let visit = root.app.lookup.here.seen.passage;
+            root.pages
+                .lookup
+                .jump
+                .shows_editor(campaign.id, id, visit, editor)
+        });
+        let notes = !root.lookup_beside()
+            && root.notes_beside()
+            && sessions::note::handle(root, sessions::NoteView::Panel).as_ref() == Some(editor);
+        let place = if notes || lookup && root.lookup_beside() {
+            ImagePlace::Panel
+        } else if lookup && root.app.page == Page::Screen {
+            ImagePlace::LookupTile
+        } else {
+            ImagePlace::Page(root.app.page)
+        };
+        Ok((campaign, place))
+    }
+
+    pub(crate) fn finish_images<T>(
+        &self,
+        waiting: &Waiting<T>,
+        at: Option<ImagePlace>,
+        cx: &mut App,
+    ) {
+        let _ = self.in_root(cx, |root| {
+            waiting.finish(root, at);
+            Ok(())
+        });
     }
 
     pub(crate) fn added_image(
@@ -1245,7 +1435,11 @@ impl CampaignLinks {
         });
         let root = self.root.clone();
         let (name, path) = (made.name.clone(), made.path.clone());
+        let campaign = campaign.clone();
         let unmake = move |cx: &mut App| {
+            campaign
+                .check_files([made.path.as_path()])
+                .map_err(UnmakeError::Retry)?;
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {
                 root.app.lookup.files_written(written.clone());
@@ -1330,7 +1524,7 @@ impl CampaignLinks {
     pub fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
         let index = self.index();
         index.map_or_else(Default::default, |index| {
-            index.world_lists.custom_types.clone()
+            index.world_lists.custom_types().clone()
         })
     }
 
@@ -1416,7 +1610,7 @@ impl kit::PickerSource<SplatRoot> for Notes {
         };
         let file = offers::session_file(root, Some(self.0));
         let near = offers::near(root, file.as_ref(), ("", ""));
-        Offers::new(&index, None, &[], &near, None, words)
+        Offers::new(&index, Targets::Notes, &near, None, words)
     }
 
     fn count(&self, found: &Offers) -> usize {
@@ -1457,23 +1651,41 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 }
 
-/// The link for a pick of `Notes`. A pick of Create makes the note, with a result that names it.
-pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<String, String> {
+/// Append the pick to the scene. A new note keeps the scene with its Undo.
+pub(crate) fn picked_scene(
+    root: &mut SplatRoot,
+    pick: kit::Pick<NoteKey>,
+    session: Uuid,
+    before: String,
+) -> Result<String, String> {
+    use crate::world::files::{SavedCard, SceneLink};
+    let append = |link: &str| {
+        format!("{} {link}", before.trim_end())
+            .trim_start()
+            .to_owned()
+    };
     match pick {
         kit::Pick::Row(NoteKey::File { id, path }) => {
             let index = root.app.lookup.index().ok_or(GONE)?;
             let at = index.at_file(id, &path).ok_or(GONE)?;
             let link = written_link(&index, at, None, LinkContext::Prose)?;
-            Ok(link.text().to_owned())
+            Ok(append(link.text()))
         }
         kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
             let made = make(root, &new, None, &campaign)?;
-            let id = root.app.world_page.files.record(&campaign, made, None);
-            root.pages.sessions.made_note = Some(id);
-            Ok(new.link)
+            let words = append(&new.link);
+            let scene = SceneLink {
+                session,
+                before,
+                after: words.clone(),
+            };
+            let source = SavedCard::Scene(Arc::new(scene));
+            let files = &mut root.app.world_page.files;
+            root.pages.sessions.made_note = Some(files.record(&campaign, made, Some(source)));
+            Ok(words)
         }
         kit::Pick::Clear => Err(String::new()),
     }
@@ -1719,13 +1931,36 @@ mod tests {
             let made = items.find(|item| item.entry.name == name);
             dir.join(&made.expect("the made note").entry.path)
         };
+        // A plain note takes a path even though the Library has no row for it.
+        shell.show_page(Page::Library);
+        shell.update_app(|app| {
+            app.library.open_new_entry();
+            app.library.edit_new_entry(|entry| {
+                entry.set_folder("Notes");
+                entry.name = "Quiet Mere".into();
+            });
+        });
+        let blocked = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                assert_eq!(app.library.new_entry.path(), "Notes/Quiet Mere.md");
+                app.library.create_blocked(&app.campaigns)
+            })
+        };
+        assert_eq!(blocked(&mut shell), None);
+        shell.show_page(Page::World);
         let mere = make(&mut shell, "Quiet Mere");
+        shell.show_page(Page::Library);
+        assert_eq!(
+            blocked(&mut shell).as_deref(),
+            Some("Notes/Quiet Mere.md is already there.")
+        );
         let path = file(&mut shell, "Quiet Mere");
         // An editor that saves other line endings changes no word.
         let words = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, words.replace('\n', "\r\n")).unwrap();
         assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
         assert!(!path.exists());
+        assert_eq!(blocked(&mut shell), None);
         let pool = make(&mut shell, "Still Pool");
         let file = file(&mut shell, "Still Pool");
         std::fs::write(&file, "More words.\n").unwrap();
