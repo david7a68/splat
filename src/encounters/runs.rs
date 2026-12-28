@@ -702,6 +702,15 @@ impl Encounters {
         let draft = Encounter::open(&active.path, path)?;
         if self.has_draft(draft.id) {
             self.visit(draft.id, open::Destination::Page, None)?;
+            // Any stop in this editor, including a failed write, needs the same way back.
+            if let Some(line) = place.as_ref().filter(|line| line.has_line()) {
+                self.open.retry = Some(PlanRetry {
+                    session: line.session,
+                    encounter: draft.id,
+                    key: line.key.clone(),
+                    copies: line.copies,
+                });
+            }
             self.start_from(true, active, place);
             return Ok(());
         }

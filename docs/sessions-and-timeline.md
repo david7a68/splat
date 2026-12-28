@@ -173,6 +173,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   Choose a free name for a new fight. If a name is taken, **Create group** shows
   the number Splat will add to the name.
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
+  If Splat asks which encounter changes to keep, make your choice and select **Session**.
+  In **Events**, check the selected line and start the fight again. Choosing a version
+  never starts the fight.
   If the plan uses the same encounter twice, the numbers follow the order in the note.
   Start either one first. The other stays in the plan. Ticking a task under a fight
   keeps its place. You can edit directions for a fight that appears once. For repeated
@@ -221,6 +224,16 @@ line in this plan. Keep other words in the body of the note.
 If Splat cannot read those fight links, **Events** and **Fights and groups** name the
 note and hide its planned fights. You can still edit the note, use groups and follow the
 session’s events. Restore the property in the named file to see the planned fights again.
+The warning stays beside **Add** when **Events** is closed. The path starts in your sessions
+folder. If you made a copy and all the links still point to the original session, you can
+use the local fights while you correct the other properties.
+
+At round one, Splat tells you if it cannot use a travel check because the links are damaged,
+the chosen line is gone or the journey is in an earlier session. You can still play the
+fight. It has no day from that journey.
+
+If those links changed while you were writing, resolve the note conflict in **Session**
+before you try the fight again.
 
 A word after the title says where a session stands: **Planned**, **In play** or
 **Played**. Quick notes, automatic World
@@ -619,6 +632,7 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   journey open and moves the keyboard to the new row's main action.
   If you plan the same fight for Day 1 and then Day 2, Day 2 comes first in the
   note. If neither has a setup, starting from **Encounters** uses Day 2.
+  Check the day beside the session in setup. Hover over it to see the journey name.
   To play Day 1, choose **Start fight** on its row in **Events**.
 - Use **Add to** to file manual entries in another session or choose **No session**.
   A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.

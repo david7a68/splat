@@ -189,6 +189,11 @@ fn perform(
     Ok(())
 }
 
+pub(crate) fn warning(rows: &crate::sessions::page::Rows) -> Option<kit::Message> {
+    let (title, why) = rows.fight_warning()?;
+    Some(kit::Message::new(kit::Tone::Warning, format!("{title}. {why}")).small())
+}
+
 fn refuse(root: &mut SplatRoot, why: String) {
     match root.app.page {
         Page::Screen => screen::refuse(root, why),
@@ -201,7 +206,12 @@ fn refuse(root: &mut SplatRoot, why: String) {
 pub(super) fn plan(root: &mut SplatRoot, act: PlanAct) {
     let planned = match &act {
         PlanAct::StartPlanned(_, place) => Some(place.session),
-        PlanAct::Resume(_, from) => *from,
+        PlanAct::Resume(target, from) => {
+            if let Some(why) = root.app.encounters.resume_blocked(target, false) {
+                return refuse(root, why);
+            }
+            *from
+        }
         PlanAct::StartFight(_) | PlanAct::ContinueFight(_) => None,
         PlanAct::WholeRun(_)
         | PlanAct::NewFight

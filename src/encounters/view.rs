@@ -29,10 +29,15 @@ pub struct SyncState {
 
 impl Encounters {
     pub fn back_to(&self) -> (&'static str, &'static str) {
-        match self.open.from_session {
-            Some(_) => ("Session", "Back to session"),
-            None => ("Encounters", "Back to encounters"),
+        if self.open.from_session.is_some() || self.retrying_fight() {
+            ("Session", "Back to session")
+        } else {
+            ("Encounters", "Back to encounters")
         }
+    }
+
+    pub fn retrying_fight(&self) -> bool {
+        self.open.retry.is_some()
     }
 
     pub fn difficulty(&self) -> Option<Difficulty> {

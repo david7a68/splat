@@ -123,7 +123,14 @@ fn a_bad_fight_link_leaves_the_group_and_rest_in_the_plan() {
         shell.click("Events");
         let start = format!("Start fight: {SHRINE}");
         shell.expect_unclipped(&start);
+        shell.click("Events");
         change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.expect_contains("Planned fights are hidden.");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped("Add a fight");
+        shell.capture_layout("invalid-carry-closed");
+        let closed = road_tasks(shell);
+        shell.click("Events");
         shell.expect_no_target(&start, "bad carry links");
         shell.expect_contains("carried_fights");
         shell.expect_unclipped(&format!("More actions for {GROUP_GOBLINS}"));
@@ -143,9 +150,59 @@ fn a_bad_fight_link_leaves_the_group_and_rest_in_the_plan() {
         });
         shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
         assert_eq!(tile_box(shell, TILE).size, tile);
-        (lines, tile)
+        ((lines, tile), closed)
     });
-    check_plan_space(views);
+    check_plan_space(views.map(|view| view.0));
+    assert!(
+        views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1,
+        "the warning leaves more road tasks in view at each larger size"
+    );
+}
+
+#[test]
+fn the_same_carry_warning_names_the_same_file_from_another_note() {
+    use crate::gui::pages::sessions::tests::{
+        external_sessions, new_session_on_page, session_file,
+    };
+    for outside in [false, true] {
+        let mut shell = Shell::new("carry-warning-path", Seed::Groups);
+        let folder = outside.then(|| external_sessions(&mut shell));
+        new_session_on_page(&mut shell, "Ford");
+        let id = shell.selected_session().unwrap();
+        let file = session_file(&mut shell);
+        assert!(
+            folder
+                .as_ref()
+                .is_none_or(|folder| file.starts_with(folder.path()))
+        );
+        let warning = format!(
+            "Check carried_fights in {}.",
+            file.file_name().unwrap().to_str().unwrap()
+        );
+        load_note(
+            &mut shell,
+            "## Plan for tonight\n\n- [[Shrine of Cinders]]\n",
+        );
+        shell.play_shown(id);
+        change_note_outside(&mut shell, |_, text| bad_fight_links(text));
+        shell.click("Events");
+        shell.expect_contains(&warning);
+        new_session_on_page(&mut shell, "Landing");
+        let landing = shell.selected_session().unwrap();
+        assert_ne!(landing, id);
+        shell.click("DM screen");
+        write_screen(&mut shell, TALL);
+        shell.update_and_notify(|root| root.app.sessions.open(landing));
+        assert_eq!(shell.selected_session(), Some(landing));
+        assert_eq!(shell.explicit_play(), Some(id));
+        let scope = if outside { "external" } else { "campaign" };
+        shell.capture_step(&format!("invalid-carry-path__{scope}"));
+        shell.expect_tile_text(
+            TILE,
+            &warning,
+            "a session file is relative to its own folder",
+        );
+    }
 }
 
 #[test]

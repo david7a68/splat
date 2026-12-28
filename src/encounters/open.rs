@@ -43,6 +43,9 @@ pub struct Open {
     pub(super) saved: Option<Result<(), String>>,
     /// The session that opened the editor.
     pub from_session: Option<Uuid>,
+    /// Only this visit can return to an interrupted start.
+    #[serde(skip)]
+    pub(super) retry: Option<PlanRetry>,
     /// The first save links the encounter in the plan of that session.
     pub(super) plan_on_save: bool,
     /// The number belongs to this editor through discard, Undo and recovery.
@@ -402,6 +405,7 @@ impl Encounters {
             self.open.plan_on_save = false;
         }
         self.open.from_session = session;
+        // A visit from the drafts menu can stay in this editor. Only a switch ends its retry.
         Ok(())
     }
 
@@ -465,13 +469,10 @@ impl Encounters {
 
     /// A draft moves whole. Only the editor on screen owns its editable values.
     fn show(&mut self, mut next: Open) {
+        self.end_session_route();
         self.keep_rolls(None);
         let mut old = self.open.id().filter(|_| self.open.kept()).map(|id| {
             let mut was = std::mem::take(&mut self.open);
-            // A new note for a plan still goes there with its first save.
-            if !was.plan_on_save {
-                was.from_session = None;
-            }
             was.creature = was.creature.filter(CreatureDraft::dirty);
             was.focus = None;
             was.release_clean_groups(&mut self.rolls);
@@ -653,12 +654,15 @@ impl Encounters {
         };
         let name = self.editor_label(&self.open).expect("discarded editor");
         let mut open = std::mem::take(&mut self.open);
+        // The visit owns the return to the plan. The discarded draft never owns it.
+        let retry = open.retry.take();
         open.release_clean_groups(&mut self.rolls);
         self.open.from_session = open.from_session;
         let id = open.id().expect("discarded editor");
         self.drafts.forget_title(&open);
         let gone = match self.fresh(&open, id) {
-            Ok(Some(fresh)) => {
+            Ok(Some(mut fresh)) => {
+                fresh.retry = retry;
                 self.open = fresh;
                 false
             }
@@ -679,7 +683,9 @@ impl Encounters {
             }
             let to = Destination::FromSession(draft.from_session);
             let opens = world.open.id() != Some(id);
+            let retry = world.open.retry.take_if(|line| line.encounter == id);
             world.visit(id, to, Some(draft))?;
+            world.open.retry = retry;
             if opens {
                 world.resume_open();
             }

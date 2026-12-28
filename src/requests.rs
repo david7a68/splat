@@ -22,6 +22,15 @@ pub struct EncounterRenamed {
     pub moves: Result<bool, String>,
 }
 
+/// A planned start stopped at the editor. Back can point to the same line, never start it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanRetry {
+    pub session: Uuid,
+    pub encounter: Uuid,
+    pub key: Arc<str>,
+    pub copies: usize,
+}
+
 /// A part that has no app in hand leaves this in its own `asks`. `Splat::route` takes them all.
 pub enum Ask {
     Entry(Uuid),
@@ -37,6 +46,7 @@ pub enum Ask {
     Session(Uuid),
     /// The session whose plan opened the editor, and the file that it showed.
     BackToSession(Uuid, Option<Uuid>),
+    BackToFight(PlanRetry),
     SessionsPage,
     /// The form of a new session. The way out of it goes back to the page that asked.
     SessionForm,

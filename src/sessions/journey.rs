@@ -1,16 +1,19 @@
 //! The travel checks of a journey and the plan: a fight that a check gave goes into the plan
 //! with a mark, and starts at its place on the road.
 use super::{
-    Plan, Sessions,
+    Note, Plan, Sessions,
     plan::{AddFile, Files, Reveal, Rows, Targets, Words, plan_link_to, read_plan_file},
     play::Stage,
 };
 use crate::{
     design::memo::{Memo, Revised, Revision},
     saved_runs::SavedRuns,
-    sessions::{ActFault, NotShown, insert_in_plan, inserted_in, plan_section, said_of_plan},
+    sessions::{
+        ActFault, Draft, NotShown, insert_in_plan, inserted_in, plan_section, said_of_plan,
+    },
     timeline::{self, Book, checks},
 };
+use splat_campaign::file_batch::Print;
 use splat_session_records::encounters::NextSession;
 use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
@@ -20,6 +23,18 @@ use uuid::Uuid;
 pub struct Travel {
     pub block: checks::State,
     pub focus_length: bool,
+    setup: Option<(SetupRead, Option<String>)>,
+}
+
+/// A save can change which plan round one reads without changing the draft's words.
+#[derive(PartialEq)]
+struct SetupRead {
+    session: Uuid,
+    disk: Option<Print>,
+    draft: Option<(u64, bool)>,
+    words: u64,
+    book: Revision,
+    files: [Revision; 2],
 }
 
 /// The fight that starts, and the campaign's files at that moment.
@@ -190,6 +205,53 @@ impl Sessions {
         &mut self.travel
     }
 
+    /// Preview the same line round one will check again. Reading the plan and the open run
+    /// touches disk, so do it only when one of their inputs changes.
+    pub fn setup_day(
+        &mut self,
+        session: Uuid,
+        book: &Book,
+        files: [Revision; 2],
+        fight: impl FnOnce() -> RoadFight,
+    ) -> Option<&str> {
+        // A sync copy can leave the open draft unchanged but its plan ambiguous.
+        let Some(note) = self
+            .folder_read
+            .unique(session)
+            .filter(|_| book.unreadable().is_none() && !book.conflict())
+        else {
+            self.travel.setup = None;
+            return None;
+        };
+        let key = SetupRead {
+            session,
+            disk: self.folder_read.note_print(&note.path),
+            draft: self
+                .plan_draft(note)
+                .map(|draft| (draft.writes(), draft.autosaves())),
+            words: self.words_revision(session),
+            book: book.session_revision(session),
+            files,
+        };
+        if self
+            .travel
+            .setup
+            .as_ref()
+            .is_none_or(|(read, _)| *read != key)
+        {
+            let mark = self.road_mark(Some(session), &fight(), book, None);
+            let day = mark.and_then(|mark| mark.day_words(book, Some(session)));
+            self.travel.setup = Some((key, day));
+        }
+        self.travel.setup.as_ref()?.1.as_deref()
+    }
+
+    fn plan_draft(&self, note: &Note) -> Option<&Draft> {
+        self.draft
+            .as_ref()
+            .filter(|draft| draft.note_id() == Some(note.id) && draft.path == note.path)
+    }
+
     /// The plan and encounter as they stand at this read.
     fn fight_plan(
         &mut self,
@@ -204,12 +266,9 @@ impl Sessions {
         let disk = read_plan_file(note, self.campaign.as_ref(), self.folder.as_deref()).ok()?;
         // A fresh choice can still be waiting for autosave. Use the open note
         // only while the file still has the words that the DM edited.
-        let draft = self.draft.as_ref().filter(|draft| {
-            draft.note_id() == Some(session)
-                && draft.path == note.path
-                && draft.autosaves()
-                && draft.file_text() == Some(&disk)
-        });
+        let draft = self
+            .plan_draft(note)
+            .filter(|draft| draft.autosaves() && draft.file_text() == Some(&disk));
         let text = draft.map_or(disk, |draft| draft.text());
         let at = fight.targets.run_fight(fight.source?)?;
         let files = Files {
@@ -240,18 +299,6 @@ impl Sessions {
         rows.first_free(at, session)
     }
 
-    fn planned_line(
-        &mut self,
-        session: Option<Uuid>,
-        fight: &RoadFight,
-        book: &Book,
-        before: Option<Uuid>,
-    ) -> Option<crate::sessions::PlanLink> {
-        let (rows, at) = self.fight_plan(session, fight, book, before)?;
-        let place = fight.runs.open().and_then(|run| rows.local(run));
-        rows.fight_line(Some(at), place).cloned()
-    }
-
     pub fn road_mark(
         &mut self,
         session: Option<Uuid>,
@@ -259,7 +306,9 @@ impl Sessions {
         book: &Book,
         before: Option<Uuid>,
     ) -> Option<checks::RoadMark> {
-        self.planned_line(session, fight, book, before)?.mark
+        let (rows, at) = self.fight_plan(session, fight, book, before)?;
+        let place = fight.runs.open().and_then(|run| rows.local(run));
+        rows.fight_line(Some(at), place)?.mark.clone()
     }
 
     /// Where a fight that starts now is played, from the files as they are now. `None` for a
@@ -269,26 +318,41 @@ impl Sessions {
         book: &mut Book,
         session: Option<Uuid>,
         fight: &RoadFight,
-    ) -> Option<Result<(checks::RoadMark, timeline::Within), &'static str>> {
+    ) -> Option<Result<(checks::RoadMark, timeline::Within), String>> {
         let read = book.read_if_changed() && book.unreadable().is_none();
-        let selected = fight.runs.open().and_then(|run| run.plan.as_ref());
+        let plan = self.fight_plan(session, fight, book, None);
+        // Carry over can give the open setup a new line in this session.
+        let selected = fight.runs.open().and_then(|run| {
+            plan.as_ref()
+                .and_then(|(rows, _)| rows.local(run))
+                .or(run.plan.as_ref())
+        });
         if selected.is_some_and(|place| !place.has_line() || Some(place.session) != session) {
             return None;
         }
-        let Some(line) = self.planned_line(session, fight, book, None) else {
+        if let Some((rows, at)) = &plan
+            && rows.hidden_days.contains(at)
+            && let Some(why) = rows.fight_problem()
+        {
+            return Some(Err(format!("Splat cannot use the travel check. {why}")));
+        }
+        let line = plan
+            .as_ref()
+            .and_then(|(rows, at)| rows.fight_line(Some(*at), selected));
+        let Some(line) = line else {
             selected?;
-            return Some(Err(
-                "Splat cannot find the chosen plan line. This fight follows the last event.",
-            ));
+            let mut why = String::from("Splat cannot find the chosen plan line.");
+            if read && !book.shape().of_session(session).is_empty() {
+                why.push_str(" This fight follows the last event.");
+            }
+            return Some(Err(why));
         };
-        let mark = line.mark?;
+        let mark = line.mark.clone()?;
         if !read {
-            return Some(Err(
-                "Splat cannot read its travel check now, so this fight follows the last event.",
-            ));
+            return Some(Err("Splat cannot read its travel check now.".into()));
         }
         let placed = mark.place(book, session);
-        Some(placed.map(|within| (mark, within)))
+        Some(placed.map(|within| (mark, within)).map_err(str::to_owned))
     }
 
     /// After the save of a fight placed at `mark`: the reason when its check is not there any

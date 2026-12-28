@@ -4,6 +4,7 @@ use super::{
     Campaign, Note, OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
+use crate::sessions::folder_read::relative_to;
 use crate::{
     design::{Tone, memo::Revision, resolved::Resolved},
     encounter_run::{DeletedRun, FightSummary, FindRunFault, PlanPlace, RunTarget, SavedRunInfo},
@@ -20,7 +21,7 @@ use crate::{
 use splat::content::links::{Inside, same_name};
 use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::requests::{Ask, SceneLog};
+use splat_content_ui::requests::{Ask, PlanRetry, SceneLog};
 use splat_session_records::difficulty::{Difficulty, Summary};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -225,6 +226,8 @@ pub struct Rows {
     pub list: Vec<Row>,
     /// None for a view with no session note. An unreadable map cannot act as an empty one.
     pub(super) carried: Option<FightLinks>,
+    /// Encounters whose travel marks a damaged carry map hid.
+    pub(super) hidden_days: HashSet<usize>,
     pub(super) started: HashSet<Uuid>,
     /// The first pending row for a file, and the row for each travel check.
     pub(super) planned: HashMap<(Target, Option<checks::RoadMark>), usize>,
@@ -358,7 +361,24 @@ fn plays(
 /// A carried run is attached to the link as inserted in this note. The run
 /// keeps its own original choice. A later carry may put it on another line.
 pub(super) type Carried = BTreeMap<Uuid, PlanPlace>;
-pub(super) type FightLinks = Result<Carried, String>;
+pub(super) type FightLinks = Result<Carried, LinkFault>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LinkFault {
+    /// At least one link may claim a setup here.
+    Hidden(String),
+    /// This note is a copy. Every claim still belongs to a different session.
+    Elsewhere(String),
+}
+
+fn local_links(links: &FightLinks) -> Result<&Carried, &str> {
+    static EMPTY: Carried = Carried::new();
+    match links {
+        Ok(links) => Ok(links),
+        Err(LinkFault::Hidden(why)) => Err(why),
+        Err(LinkFault::Elsewhere(_)) => Ok(&EMPTY),
+    }
+}
 
 fn local<'a>(run: &'a SavedRunInfo, carried: &'a Carried) -> Option<&'a PlanPlace> {
     let original = run.plan.as_ref()?;
@@ -587,17 +607,26 @@ impl Rows {
         let mut started: Vec<_> = plays(book, note.session)
             .filter(|(_, _, run)| Some(*run) != before)
             .collect();
-        let mut matching = note.carried.as_ref().ok().map(|links| {
+        let mut matching = local_links(&note.carried).ok().map(|links| {
             let played = played_in(started.iter().copied(), note.session, links, runs, false);
             (played, Paused::new(note.session, links, runs))
         });
         // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
+        let mut hidden_days = HashSet::new();
         let mut read = |link: &PlanLink, scene: bool| {
             let name = &link.name;
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
             let waiting = if fight {
-                let (played, paused) = matching.as_mut()?;
+                let Some((played, paused)) = matching.as_mut() else {
+                    if !scene
+                        && link.mark.is_some()
+                        && let Resolved::One(Target::Fight(at)) = found
+                    {
+                        hidden_days.insert(at);
+                    }
+                    return None;
+                };
                 let source = targets.occurrence_id(&found);
                 let waiting = source.and_then(|id| paused.at(id, link));
                 if scene || !take_played(played, source, link, waiting) {
@@ -711,6 +740,7 @@ impl Rows {
         Self {
             list,
             carried: Some(note.carried.clone()),
+            hidden_days,
             started: matching
                 .map(|(played, _)| played.started)
                 .unwrap_or_default(),
@@ -724,12 +754,19 @@ impl Rows {
         }
     }
 
-    pub fn fight_problem(&self) -> Option<&str> {
-        self.carried.as_ref()?.as_ref().err().map(String::as_str)
+    pub fn fight_warning(&self) -> Option<(&'static str, &str)> {
+        Some(match self.carried.as_ref()?.as_ref().err()? {
+            LinkFault::Hidden(why) => ("Planned fights are hidden", why),
+            LinkFault::Elsewhere(why) => ("Fight links for another session", why),
+        })
+    }
+
+    pub(super) fn fight_problem(&self) -> Option<&str> {
+        local_links(self.carried.as_ref()?).err()
     }
 
     pub(super) fn local<'a>(&'a self, run: &'a SavedRunInfo) -> Option<&'a PlanPlace> {
-        local(run, self.carried.as_ref()?.as_ref().ok()?)
+        local(run, local_links(self.carried.as_ref()?).ok()?)
     }
 
     /// One line per check for a fight. A group has one row in the whole plan.
@@ -750,6 +787,21 @@ impl Rows {
     pub fn check_key(&self, name: &str, mark: &checks::RoadMark) -> Option<String> {
         let found = *self.targets.resolve(name).one()?;
         let row = self.planned_row(found, Some(mark))?;
+        Some(row.id.key(row.number))
+    }
+
+    pub fn retry_key(&self, plan: &Plan<'_>, line: &PlanRetry) -> Option<String> {
+        // A retry has no saved setup. Even a sole link must still be the one the DM chose.
+        let place = PlanPlace {
+            session: line.session,
+            key: line.key.clone(),
+            copies: line.copies,
+            single: false,
+        };
+        let row = self.list.iter().find(|row| {
+            matches!(row.what, What::Fight(at, _) if plan.fights[at].id == line.encounter)
+                && row.holds(Some(&place))
+        })?;
         Some(row.id.key(row.number))
     }
 
@@ -887,15 +939,12 @@ struct Watched {
     snapshot: Option<Snapshot>,
 }
 
-fn named(path: &Path, root: Option<&Path>) -> String {
-    let short = root.and_then(|root| path.strip_prefix(root).ok());
-    short.unwrap_or(path).display().to_string()
-}
-
 /// Two files have the id of one session, so only the DM can say which is its note.
 pub(super) fn two_files(path: &Path, also: &[PathBuf], root: Option<&Path>) -> String {
     let files = std::iter::once(path).chain(also.iter().map(PathBuf::as_path));
-    let files = files.map(|path| named(path, root)).collect::<Vec<_>>();
+    let files = files
+        .map(|path| relative_to(path, root))
+        .collect::<Vec<_>>();
     format!(
         "Two files claim this session’s note: {}.",
         files.join(" and ")
@@ -910,10 +959,9 @@ impl Watched {
     ) -> Result<(String, FightLinks), PlayedFault> {
         let text = read_plan_file(note, campaign, folder)?;
         let text = splat_content_ui::note_editor::normalise_line_endings(&text);
-        let root = campaign.map(|campaign| campaign.path.as_path());
         Ok((
             crate::sessions::body_of(&text).to_owned(),
-            super::carry::fights(&text, note.id, named(&note.path, root)),
+            super::carry::fights(&text, note.id, relative_to(&note.path, folder)),
         ))
     }
 }
@@ -943,7 +991,7 @@ pub(super) fn read_plan_file(
             .check_note(path)
             .map_err(fault)?;
     }
-    let name = || named(path, root);
+    let name = || relative_to(path, root);
     let text = std::fs::read_to_string(path).map_err(|error| {
         let why = splat_content::file_fault::cause(&error);
         fault(format!(
@@ -1073,6 +1121,8 @@ pub enum Reveal {
     Focus(String),
     /// `Focus` for the first row of this encounter or group.
     File(Uuid),
+    /// The action of the exact line that opened the editor on a save conflict.
+    Retry(PlanRetry),
     /// The main action of the line that a travel check added.
     Check(String, checks::RoadMark),
     Added,
@@ -1248,7 +1298,7 @@ impl Sessions {
         move |sessions| {
             let shown = rows
                 .as_ref()
-                .and_then(|rows| rows.carried.as_ref()?.as_ref().ok());
+                .and_then(|rows| local_links(rows.carried.as_ref()?).ok());
             sessions.check_planned_fight(session, shown)
         }
     }
@@ -1263,20 +1313,39 @@ impl Sessions {
             .get(&session)
             .ok_or("This session’s note is gone.")?;
         let note = &self.notes[at];
-        let links = Watched::look(note, self.campaign.as_ref(), self.folder.as_deref())
-            .map_err(|fault| fault.words)
-            .and_then(|(_, links)| links);
-        if links.as_ref().is_ok_and(|now| Some(now) == shown) {
+        let read = Watched::look(note, self.campaign.as_ref(), self.folder.as_deref());
+        let links = read
+            .as_ref()
+            .map_err(|fault| fault.words.as_str())
+            .and_then(|(_, links)| local_links(links));
+        if links.is_ok_and(|now| Some(now) == shown) {
             return Ok(());
         }
-        let why = links.err().unwrap_or_else(|| {
-            let file = named(&note.path, self.campaign_root().as_deref());
-            format!("The fight links in {file} changed. Check the plan again.")
-        });
+        let file = self.relative_file(&note.path);
         // Follow the selection before the page assigns its refusal to a missing note.
         self.last_check = None;
         self.scan_folder();
-        Err(why)
+        let next = if self.selected == Some(session) && self.gv_conflict() {
+            "Resolve the note conflict in Session."
+        } else {
+            "Check the plan again."
+        };
+        Err(links
+            .err()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("The fight links in {file} changed. {next}")))
+    }
+
+    pub fn return_to_fight(&mut self, line: PlanRetry) {
+        if self.selected != Some(line.session) || !self.panel_available() {
+            self.acts
+                .refuse("Open the session and choose the fight in Events.");
+            return;
+        }
+        if !self.agenda_open() {
+            self.toggle_agenda();
+        }
+        self.scenes.reveal = Some(Reveal::Retry(line));
     }
 
     /// The plan of the open note.
@@ -1291,14 +1360,15 @@ impl Sessions {
         rows.and_then(Result::ok).unwrap_or_default()
     }
 
-    pub fn gv_plan_count(
+    pub fn plan_with_count(
         &mut self,
         book: &Book,
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
-    ) -> usize {
+    ) -> (usize, Rc<Rows>) {
         let events = book.shape().of_session(self.selected).len();
-        events + self.open_plan(book, plan, index).list.len()
+        let rows = self.open_plan(book, plan, index);
+        (events + rows.list.len(), rows)
     }
 
     pub fn gv_played(&mut self) -> Option<Uuid> {

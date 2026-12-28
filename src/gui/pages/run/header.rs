@@ -243,13 +243,13 @@ pub(super) fn at_rest(
     root: &SplatRoot,
     run: &Run,
     (title, about, acts): (String, impl IntoElement, gpui::Div),
+    mut session: Option<AnyElement>,
     width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     // Give the session the longer line so that the initiative message keeps its room.
     let narrow = width < px(theme::RUN_REGULAR.max_width);
-    let mut session = (!run.ended()).then(|| super::setup::session(root, run));
     let after = session.take_if(|_| !narrow);
     let title = kit::text::one_line(Type::Title, colors().text, title);
     let title = kit::h_flex()

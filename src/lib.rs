@@ -505,16 +505,27 @@ impl Splat {
         }
     }
 
-    fn road_fight(&mut self) -> sessions::page::RoadFight {
+    fn road_fight(encounters: &mut encounters::Encounters) -> sessions::page::RoadFight {
         sessions::page::RoadFight {
-            source: self.encounters.run().map(|run| run.source),
-            targets: self.encounters.plan_kept().names,
-            runs: self.encounters.saved_runs(),
+            source: encounters.run().map(|run| run.source),
+            targets: encounters.plan_kept().names,
+            runs: encounters.saved_runs(),
         }
     }
 
+    fn setup_day(&mut self, session: Uuid) -> Option<&str> {
+        let encounters = &mut self.encounters;
+        let files = [
+            encounters.plan_fights_revision(),
+            encounters.saved_runs_revision(),
+        ];
+        self.sessions.setup_day(session, &self.timeline, files, || {
+            Self::road_fight(encounters)
+        })
+    }
+
     pub(crate) fn begin_round_one(&mut self, session: Option<Uuid>) {
-        let fight = self.road_fight();
+        let fight = Self::road_fight(&mut self.encounters);
         let place = self
             .sessions
             .first_free_at_start(&mut self.timeline, session, &fight);
@@ -531,7 +542,10 @@ impl Splat {
         if fact.state != timeline::RunState::Running || self.timeline.knows_run(fact) {
             return None;
         }
-        let (session, fight) = (self.sessions.current(), self.road_fight());
+        let (session, fight) = (
+            self.sessions.current(),
+            Self::road_fight(&mut self.encounters),
+        );
         let road = self
             .sessions
             .road_at_begin(&mut self.timeline, session, &fight)?;
@@ -539,7 +553,10 @@ impl Splat {
     }
 
     fn confirm_road(&mut self, fact: &timeline::RunFact, mark: &timeline::checks::RoadMark) {
-        let (session, fight) = (self.sessions.current(), self.road_fight());
+        let (session, fight) = (
+            self.sessions.current(),
+            Self::road_fight(&mut self.encounters),
+        );
         let book = &mut self.timeline;
         if let Some(why) = self
             .sessions
@@ -1195,6 +1212,10 @@ impl Splat {
                 self.sessions.select(Some(id));
                 self.sessions.plan_view().reveal = file.map(sessions::page::Reveal::File);
                 self.page = Page::Sessions;
+            }
+            Ask::BackToFight(line) => {
+                self.open_session(line.session);
+                self.sessions.return_to_fight(line);
             }
             Ask::SessionsPage => self.page = Page::Sessions,
             Ask::SessionForm => self.show_form_on(Page::Sessions),

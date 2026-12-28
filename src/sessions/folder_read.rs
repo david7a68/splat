@@ -23,6 +23,11 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(super) fn relative_to(path: &Path, root: Option<&Path>) -> String {
+    let short = root.and_then(|root| path.strip_prefix(root).ok());
+    short.unwrap_or(path).display().to_string()
+}
+
 fn changed(any: bool) -> Changed {
     if any { Changed::Yes } else { Changed::No }
 }
@@ -423,11 +428,7 @@ impl SessionFolder {
     }
 
     pub(super) fn relative_file(&self, path: &Path) -> String {
-        let folder = self.folder.as_deref().unwrap_or(Path::new(""));
-        path.strip_prefix(folder)
-            .unwrap_or(path)
-            .display()
-            .to_string()
+        relative_to(path, self.folder.as_deref())
     }
 
     pub(super) fn excerpt(&self, note: &Note, query: &str) -> Option<String> {

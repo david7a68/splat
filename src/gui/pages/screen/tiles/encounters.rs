@@ -28,7 +28,8 @@ pub(super) fn view(room: &mut Room) -> View {
         let coming = rows.map(|rows| {
             (
                 coming(&rows, book, plan, index),
-                rows.fight_problem().map(str::to_owned),
+                rows.fight_warning()
+                    .map(|(title, why)| (title, why.to_owned())),
             )
         });
         // A fight that ended goes on by the Timeline.
@@ -42,12 +43,12 @@ pub(super) fn view(room: &mut Room) -> View {
         Ok(coming) => coming,
         Err(fault) => return View::missing(fault.words, Some(fault.next)),
     };
-    if let Some(why) = &problem {
+    if let Some((title, why)) = &problem {
         coming.insert(
             0,
             Coming {
                 key: "plan-problem".into(),
-                name: "Planned fights are hidden".into(),
+                name: (*title).into(),
                 what: ComingWhat::Problem(why.clone()),
             },
         );
@@ -124,7 +125,7 @@ pub(super) fn view(room: &mut Room) -> View {
             )
         }),
     );
-    view.warning = problem;
+    view.warning = problem.map(|(_, why)| why);
     view
 }
 

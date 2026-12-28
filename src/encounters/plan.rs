@@ -538,8 +538,9 @@ impl Encounters {
         }
     }
 
-    /// The DM went to another page. A new note for a plan still goes there with its first save.
+    /// The DM left the editor. A new note for a plan still goes there with its first save.
     pub fn end_session_route(&mut self) {
+        self.open.retry = None;
         if !self.open.plan_on_save {
             self.open.from_session = None;
         }
