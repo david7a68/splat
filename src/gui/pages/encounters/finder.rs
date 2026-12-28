@@ -590,9 +590,7 @@ fn result(
     let name = row.name.clone();
     let row = kit::v_flex()
         .id(name_id(format!("result:{id}")))
-        .relative()
         .justify_center()
-        .px(S)
         .h(Density::Read.control() + Type::Small.line_px() * lines + S)
         .child(line)
         .child(detail)

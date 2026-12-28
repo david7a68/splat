@@ -2474,6 +2474,10 @@ fn a_warning_keeps_the_last_row_whole() {
     shell.expect_contains("Not counted");
     assert!(whole(&mut shell, &rows[last]), "the row with its warning");
     shell.capture("timeline-warning-edge__1200x640");
+    let before = shell.expect_unclipped(&rows[last]);
+    shell.tab_to_active_row("Search the timeline");
+    expect_active(&mut shell, &ids[last]);
+    assert_eq!(shell.expect_unclipped(&rows[last]), before);
 }
 
 #[test]

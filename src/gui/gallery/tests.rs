@@ -112,6 +112,12 @@ fn gallery_layouts() {
         shell.click("Clear search");
         shell.settle();
         assert_eq!(shell.bounds(first), Some(place));
+        // Tab reveals the part cut by the wheel. Coming back a second time keeps the row still.
+        shell.tab_to_active_row("Find a session");
+        shell.expect_accessible_focus("Session 1");
+        let whole = shell.expect_unclipped(first);
+        shell.tab_to_active_row("Find a session");
+        assert_eq!(shell.expect_unclipped(first), whole);
         shell.type_in("Find a session", "96");
         shell.expect_accessible_focus("Find a session");
         shell.press("tab");
@@ -174,6 +180,9 @@ fn gallery_layouts() {
             message.left(),
             "wrapped menu at the text edge"
         );
+        shell.scroll_into_view("Add Lina to the roster");
+        shell.expect_unclipped("Add Lina to the roster");
+        shell.capture_layout("gallery-roster");
         (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);
