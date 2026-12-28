@@ -667,6 +667,16 @@ fn rejects_duplicate_yaml_keys_at_any_depth_and_future_schema() {
     let raw =
         note("bad", "item", "splat_item: {}", "").replace("splat_schema: 2", "splat_schema: 3");
     assert!(Entry::parse("bad", &raw).unwrap_err().contains("must be 2"));
+    let wrong_kind =
+        |kind| Entry::parse("bad", &note("bad", kind, "splat_item: {}", "")).unwrap_err();
+    assert_eq!(
+        wrong_kind("ITEM"),
+        "Change splat_kind from “ITEM” to “item”."
+    );
+    assert_eq!(
+        wrong_kind("gear"),
+        "Splat knows no kind “gear”. Correct splat_kind, for example to creature or item."
+    );
 }
 
 #[test]

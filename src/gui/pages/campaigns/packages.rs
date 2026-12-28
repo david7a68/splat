@@ -54,27 +54,33 @@ pub(crate) fn render(
     if matches!(active.path.try_exists(), Ok(false)) {
         faults = faults.child(missing_folder(root, &active, cx));
     } else if let Some(error) = root.app.campaign_content.error() {
-        let missing = error.missing();
+        let restore = error.can_restore_at_free_path();
+        let choose = error.can_choose_folder();
         let held = root.app.campaigns.held_path(active.id);
         let path = held.as_deref().unwrap_or("Campaign.md");
-        let occupied = missing && root.app.campaigns.restore_path_occupied(active.id);
+        let occupied = restore && root.app.campaigns.restore_path_occupied(active.id);
         let words = if occupied {
             crate::content_workspace::occupied_campaign_path(path)
-        } else if missing && held.is_some() {
+        } else if restore && held.is_some() {
             format!(
                 "{path} is missing. Choose the campaign folder or write the copy that Splat last read."
             )
-        } else if missing {
+        } else if restore {
             "Campaign.md is missing. Choose the campaign folder or write a new file with the default packages.".to_owned()
+        } else if choose {
+            format!(
+                "{path} is missing. Choose the new folder or check the notes and try again.\n{}",
+                error.message()
+            )
         } else {
             error.message().to_owned()
         };
-        let tone = if missing { Tone::Warning } else { Tone::Error };
+        let tone = if restore { Tone::Warning } else { Tone::Error };
         let mut message = Message::new(tone, words);
-        if missing {
+        if choose {
             message = message.action(choose_folder(root, &active, cx));
         }
-        if missing && !occupied {
+        if restore && !occupied {
             let owner = active.clone();
             let write = kit::clicked(cx, move |root| {
                 let app = &mut root.app;

@@ -286,6 +286,10 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
     }
     let kind = string(fields, "splat_kind")?.to_owned();
     if required_field(&kind).is_none() {
+        let lower = kind.to_ascii_lowercase();
+        if required_field(&lower).is_some() {
+            return Err(format!("Change splat_kind from “{kind}” to “{lower}”."));
+        }
         return Err(format!(
             "Splat knows no kind “{kind}”. Correct splat_kind, for example to creature or item."
         ));
@@ -1534,6 +1538,18 @@ impl Folder {
         errors.all(|error| self.by_path.contains_key(&error.path))
     }
 
+    /// A damaged campaign can have any name. Rule out a fault at the default
+    /// path, and exclude only known campaigns in separate folders.
+    pub fn no_campaign_found(&self) -> bool {
+        let claims = &self.other_campaigns;
+        self.read_all()
+            && self.errors.iter().all(|error| error.path != "Campaign.md")
+            && claims
+                .manifests
+                .iter()
+                .all(|(path, owner)| *owner != Manifest::Unknown && claims.contains(path))
+    }
+
     /// The path and the properties of each note without Splat fields.
     pub fn plain_notes(&self) -> impl Iterator<Item = (&str, Option<Arc<str>>)> {
         let plain = self
@@ -1573,9 +1589,14 @@ impl Folder {
         if let Some((path, _)) = own.next() {
             let path = path.to_str()?;
             let text = self.text(path)?;
+            let found = file_id(text).named();
+            // A matching ID allows a typo, but never another known kind.
+            let conflicts = |kind: &str| {
+                kind != "campaign" && (found.is_none() || required_field(kind).is_some())
+            };
             return (own.next().is_none()
-                && file_id(text).named().is_none_or(|found| found == id)
-                && !Manifest::kind_matches(text, |kind| kind != "campaign"))
+                && found.is_none_or(|found| found == id)
+                && !Manifest::kind_matches(text, conflicts))
             .then_some(path);
         }
         // A prior claim can outlive the line that gave the file its kind.

@@ -124,7 +124,7 @@ enum Pending {
 
 impl Fault {
     fn new(campaign: &Campaign, error: &CampaignReadError) -> Self {
-        let file = if error.missing() {
+        let file = if error.can_choose_folder() {
             FileIssue::Missing {
                 occupied: matches!(error, CampaignReadError::Occupied),
             }
@@ -1999,6 +1999,19 @@ mod tests {
             let error = CampaignDocument::read_in(&home, &folder).err().unwrap();
             error.repair().map(|fault| fault.path.clone())
         };
+        let typo = original.replace("splat_kind: campaign", "splat_kind: Campaign");
+        fs::write(&admin, &typo).unwrap();
+        assert_eq!(
+            repair().as_deref(),
+            Some("Admin/Campaign.md"),
+            "mistyped kind"
+        );
+        let changed = typo.replacen(&home.id.to_string(), &Uuid::new_v4().to_string(), 1);
+        fs::write(&admin, changed).unwrap();
+        assert_eq!(repair(), None, "the ID changed too");
+        let item = original.replace("splat_kind: campaign", "splat_kind: item");
+        fs::write(&admin, item).unwrap();
+        assert_eq!(repair(), None, "an item with the same ID");
         let item = "---\nsplat_kind: item\nsplat_name: Lantern\n---\n";
         fs::write(&admin, item).unwrap();
         assert_eq!(repair(), None, "an item replaced the known campaign");

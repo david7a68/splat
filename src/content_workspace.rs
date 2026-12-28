@@ -1453,11 +1453,19 @@ impl<'a> CampaignRead<'a> {
             })
     }
 
-    pub fn build(mut self) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
+    pub fn build(self) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
+        let (file, catalogue) = self.build_for_packages();
+        Ok((file, catalogue?))
+    }
+
+    /// A package fault cannot undo the successful read of the campaign file.
+    pub fn build_for_packages(mut self) -> (CampaignDocument, Result<Arc<Catalogue>, String>) {
         self.packages.push(Ok(self.own));
-        let catalogue = Catalogue::from_folders(self.modules, Some(self.campaign), self.packages)?;
-        self.document.selections = catalogue.choices(&self.document.selections);
-        Ok((self.document, catalogue))
+        let catalogue = Catalogue::from_folders(self.modules, Some(self.campaign), self.packages);
+        if let Ok(catalogue) = &catalogue {
+            self.document.selections = catalogue.choices(&self.document.selections);
+        }
+        (self.document, catalogue)
     }
 }
 
@@ -1789,7 +1797,9 @@ impl Catalogue {
         result.built = Default::default();
         for (module, read) in modules.iter().zip(folders) {
             match read {
-                Ok(folder) => result.add_package(module, folder)?,
+                Ok(folder) => result
+                    .add_package(module, folder)
+                    .map_err(|why| format!("{}: {why}", module.name))?,
                 Err(error) => result.errors.push(format!("{}: {error}", module.name)),
             }
         }
@@ -2465,6 +2475,7 @@ pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, 
 mod selections;
 pub use selections::Dependencies;
 
+#[derive(Debug)]
 pub struct CampaignDocument {
     pub campaign: Campaign,
     pub path: String,
@@ -2482,6 +2493,8 @@ pub enum CampaignReadError {
     Absent,
     /// A plain note or another entry occupies the default path.
     Occupied,
+    /// No campaign was found, but other notes prevent a safe restore.
+    OtherNotes(String),
     Replaced(String),
     Unreadable(String),
     Repair(content::Diagnostic),
@@ -2508,7 +2521,7 @@ impl CampaignReadError {
             Self::Occupied => {
                 "Campaign.md is missing its campaign settings. Open Packages to check where to restore the campaign file."
             }
-            Self::Replaced(why) | Self::Unreadable(why) => why,
+            Self::Replaced(why) | Self::Unreadable(why) | Self::OtherNotes(why) => why,
             Self::Repair(error) => &error.message,
         }
     }
@@ -2520,8 +2533,12 @@ impl CampaignReadError {
         }
     }
 
-    pub fn missing(&self) -> bool {
+    pub fn can_restore_at_free_path(&self) -> bool {
         matches!(self, Self::Absent | Self::Occupied)
+    }
+
+    pub fn can_choose_folder(&self) -> bool {
+        self.can_restore_at_free_path() || matches!(self, Self::OtherNotes(_))
     }
 }
 
@@ -2736,6 +2753,7 @@ impl CampaignDocument {
                     format!("{path}: {message}")
                 },
             }),
+            None if folder.no_campaign_found() => CampaignReadError::OtherNotes(message),
             None => CampaignReadError::Unreadable(message),
         };
         let Some(manifest) = campaign_manifest_in(folder, Some(campaign.id)).map_err(fault)? else {
