@@ -2639,6 +2639,56 @@ fn world_facts_questions_tick_and_undo() {
     assert_eq!(after, ticked, "a double click ticks one line of the note");
     shell.show_page(Page::Library);
     assert_eq!(shell.library_text("Lore/Horn Rings.md"), ticked);
+
+    // A plain note can keep its questions when its properties cannot be read.
+    let path = shell.campaign().path.join("Charts.md");
+    let body = "- [ ] Who drew the chart?\n- [x] Check the chart.\n";
+    let broken = format!("---\ntags: [harbour\n---\n{body}");
+    std::fs::write(&path, &broken).unwrap();
+    shell.show_page(Page::World);
+    shell.open_note(crate::world::note_id("Charts.md"));
+    shell.screen_reader();
+    shell.resize(960., 640.);
+    shell.click("Answer questions (1)");
+    let question = "Resolve: Who drew the chart?";
+    shell.press("tab");
+    shell.expect_accessible_focus(question);
+    shell.capture_step("world-facts__keyboard");
+    shell.press("space enter");
+    expect_disk(&path, &broken, "the keyboard cannot change a blocked task");
+    let blocked = |shell: &mut Shell, name: &str, state: &str, view: &str| {
+        let at = shell.expect_unclipped(name);
+        shell.expect_accessible_toggle("CheckBox", name, state);
+        let check = shell.accessible("CheckBox", name);
+        let why = check["description"].as_str().unwrap();
+        assert!(
+            why.contains("Charts.md") && why.contains("properties"),
+            "{why}"
+        );
+        shell.hint_at(at.center(), "Fix them in Obsidian.");
+        shell.capture_step(&format!("world-facts__{view}"));
+        shell.click(name);
+        expect_disk(&path, &broken, "a blocked task cannot change the note");
+    };
+    blocked(&mut shell, question, "False", "reader");
+    shell.expect_no_target("Answer Who drew the chart?", "the question must wait");
+    shell.click_starting("Tasks and questions ·");
+    shell.click_starting("Open ");
+    shell.type_in("Filter tasks and questions", "chart");
+    blocked(&mut shell, question, "False", "open");
+    shell.expect_no_target("Answer Who drew the chart?", "the list must wait too");
+    shell.click_starting("Resolved ");
+    blocked(&mut shell, "Reopen: Check the chart.", "True", "resolved");
+    std::fs::write(&path, body).unwrap();
+    shell.reload_index(None);
+    shell.click_starting("Open ");
+    shell.expect_unclipped("Answer Who drew the chart?");
+    shell.click(question);
+    expect_disk(
+        &path,
+        &body.replace("[ ]", "[x]"),
+        "the repair releases the task",
+    );
 }
 
 #[test]
@@ -9035,7 +9085,7 @@ fn unfinished_answers_return_from_the_rail() {
     shell.reload_index(None);
     shell.open_draft("Unfinished answers · World");
     shell.settle();
-    shell.expect_contains("Check the file for Ira. Splat needs one readable copy.");
+    shell.expect_words("Check the file for Ira. Splat needs one readable copy.");
     shell.expect_no_target("Move answer to Why?", "neither copy can take the answer");
     let field = "Your answer to Why?";
     shell.click(field);
@@ -9069,6 +9119,49 @@ fn unfinished_answers_return_from_the_rail() {
     let answered = closed.replace("- [ ] Why?", "- [x] Why? To get home");
     expect_disk(&copy, &answered, "save the answer under its own question");
     expect_disk(&path, &other, "leave the question at the old path open");
+
+    // A plain note has no ID inside its file. Its new name makes a new owner.
+    let path = moved.join("Docks.md");
+    let renamed = moved.join("Pier.md");
+    let body = "- [ ] Who rows?\n";
+    std::fs::write(&path, body).unwrap();
+    shell.reload_index(None);
+    shell.replace_in("Filter tasks and questions", "Who rows");
+    shell.click("Answer Who rows?");
+    shell.insert_text(words);
+    std::fs::rename(&path, &renamed).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    let advice = "If you moved or renamed a plain note, restore its name and folder or copy your draft to the new file.";
+    shell.expect_contains(advice);
+    shell.expect_no_target(
+        "Move answer to Who rows?",
+        "the new name is a different owner",
+    );
+    shell.expect_unclipped("Answer Who rows?");
+    shell.capture_step("answer-rail__03-renamed");
+    shell.resize(960., 640.);
+    shell.expect_contains("Check the file for Docks.");
+    shell.expect_contains(advice);
+    shell.expect_unclipped("Copy my draft");
+    shell.expect_unclipped("Your answer to Who rows?");
+    shell.expect_unclipped("Save answer to Who rows?");
+    shell.capture_step("answer-rail__03-renamed");
+    shell.clip("other".to_owned());
+    shell.click("Copy my draft");
+    shell.expect_clipboard(words, "copy all the words for the new file");
+    shell.click("Save answer to Who rows?");
+    expect_disk(&renamed, body, "the new owner never gets the old draft");
+    assert!(!path.exists());
+    std::fs::rename(&renamed, &path).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_no_target("Copy my draft", "the original file has its draft again");
+    shell.clip("other".to_owned());
+    shell.click("Your answer to Who rows?");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard(words, "the same draft returned");
+    expect_disk(&path, body, "the return of the file submits nothing");
 }
 
 /// The DM looks at what a long note links to, comes back to its place, and starts again there.

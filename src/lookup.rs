@@ -416,6 +416,8 @@ pub struct ContentIndex {
     pub broken_world: Arc<Vec<(String, String)>>,
     pub broken_paths: Arc<BrokenPaths>,
     pub duplicate_world: Arc<BTreeMap<String, Arc<[DuplicateCopy]>>>,
+    /// The IDs on disk, before each duplicate gets its own temporary ID.
+    duplicate_world_ids: Arc<HashSet<Uuid>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
     /// The names and the facts of each item.
     shelf: Shelf,
@@ -2158,6 +2160,10 @@ impl ContentIndex {
             .get(&item.entry.path)
             .filter(|_| item.is_private())
             .map(AsRef::as_ref)
+    }
+
+    pub fn missing_world_note(&self, id: Uuid) -> bool {
+        self.files_with_id(id).is_empty() && !self.duplicate_world_ids.contains(&id)
     }
 
     pub fn position(&self, id: Uuid) -> Option<usize> {

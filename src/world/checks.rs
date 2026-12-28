@@ -96,6 +96,14 @@ pub struct Found {
     pub asks: bool,
 }
 
+impl Found {
+    /// A broken properties block leaves the task readable but stops its edit.
+    pub fn task_fault(&self, index: &ContentIndex) -> Option<String> {
+        self.open_box.as_ref()?;
+        index.items[self.page].property_fault()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Findings {
     pages: OrdMap<usize, Arc<Vec<Found>>>,
