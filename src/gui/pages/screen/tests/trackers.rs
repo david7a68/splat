@@ -883,7 +883,7 @@ fn a_fixed_change_does_not_move_an_open_amount() {
             "Fight minute\n>       add: ask",
             "Fight minute\n>       add: 3",
         );
-        [("quick", SEAL), ("all", "Collect soul")].map(|(tile, next)| {
+        let amounts = [("quick", SEAL), ("all", "Collect soul")].map(|(tile, next)| {
             click_in(shell, tile, "Fight minute…");
             shell.type_text("-00005");
             let field = amount_field(shell, tile, "Fight minute", "Enter");
@@ -915,17 +915,75 @@ fn a_fixed_change_does_not_move_an_open_amount() {
             shell.press("escape");
             assert_eq!(clock(shell), 0);
             (after.bottom() - first.top(), visible)
-        })
+        });
+        (amounts, remove_both_action_lists(shell, original))
     });
+    let height = sizes.map(|(_, height)| *height);
+    assert!(height.narrow > height.compact, "{height:?}");
+    assert!(height.compact > height.desktop, "{height:?}");
+    assert!(height.desktop > height.full_4k, "{height:?}");
+    assert_eq!(height.full_4k, Type::Body.line_px());
     for slot in 0..2 {
-        let span = sizes.map(|tiles| tiles[slot].0);
+        let span = sizes.map(|(tiles, _)| tiles[slot].0);
         assert!(span.narrow > span.desktop, "{span:?}");
         assert!(span.desktop >= span.full_4k, "{span:?}");
-        let visible = sizes.map(|tiles| tiles[slot].1);
+        let visible = sizes.map(|(tiles, _)| tiles[slot].1);
         assert!(visible.minimum < visible.narrow, "{visible:?}");
         assert!(visible.compact < visible.desktop, "{visible:?}");
         assert_eq!(visible.desktop, visible.tall);
     }
+}
+
+/// A sync removes both quick action lists. Measure the taller of the two messages.
+fn remove_both_action_lists(shell: &mut Shell, mut gone: String) -> Pixels {
+    for end in [">     marks:", ">   souls:"] {
+        let start = gone.find(">     quick:").unwrap();
+        let stop = gone.find(end).unwrap();
+        gone.replace_range(start..stop, "");
+    }
+    changed(shell, &gone);
+    for key in ["race_clock", "favor"] {
+        assert!(shell.read_app(|app| app.trackers.rules.def(key).unwrap().quick.is_empty()));
+    }
+    let names = [UNAVAILABLE, "Crowd Favor · Fight minute (not in play)"];
+    for name in names {
+        shell.expect_text(in_table("twins", name));
+    }
+    shell.expect_text(in_table("quick", "Fight minute (not in play)"));
+    let tile = tile_box(shell, "twins");
+    let height = shell
+        .texts()
+        .into_iter()
+        .filter(|(words, at)| tile.contains(&at.center()) && words.ends_with("(not in play)"))
+        .map(|(_, at)| at.size.height)
+        .max()
+        .unwrap();
+    shell.capture_layout("screen-fixed-amount-removed");
+    let before = shell.read_app(|app| app.trackers.ledger.clone());
+    shell.press("alt-3");
+    shell.expect_tile_focus("twins", "the unavailable actions have the keyboard");
+    shell.press("1 2");
+    assert_eq!(typed(shell), None);
+    assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), before);
+    click_in(shell, "twins", "Tab actions for Quick actions");
+    shell.click(Query::menu("Change actions…"));
+    let first = shell.expect_unclipped("Take seal: Party · Seals (Party) +1");
+    let down = gpui::ScrollDelta::Lines(gpui::point(0., -100.));
+    shell.scroll(first.center(), down, Modifiers::default());
+    for (key, name) in ["Key 1", "Key 2"].into_iter().zip(names) {
+        shell.expect_unclipped(Query::under("quick-choices", name).role(gpui::Role::CheckBox));
+        let key = shell.expect_text(Query::under("quick-order", key));
+        assert_eq!(
+            shell
+                .expect_text(Query::under("quick-order", name))
+                .center()
+                .y,
+            key.center().y,
+            "{name}"
+        );
+    }
+    shell.capture_layout("screen-fixed-amount-choices");
+    height
 }
 
 /// A ledger that cannot be read stops each tile and names the repair.

@@ -5673,8 +5673,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   to 9 press the buttons while the tile has the keyboard, and each button then shows its digit. While an amount
   field is open in any view, the digits do nothing and the tile says `Number keys paused`.
 - An action that asks for an amount opens the field in the button's place. An action that is not in play keeps
-  its place and digit as muted words with `(not in play)`. Add the tracker's name when two chosen actions have
-  one label. Let the full message wrap in a narrow tile. When the file names more than nine, show the first nine, say
+  its place and digit as muted words with `(not in play)`. When two chosen actions share a label, show each
+  tracker’s name in the tile and both lists in **Change actions**, even if the tracker has no actions left.
+  Let the full message wrap in a narrow tile. When the file names more than nine, show the first nine, say
   `This tile shows nine. 3 more are chosen.`, and keep the rest in the file.
 - When an amount field closes, the tile has the keyboard, so the next digit presses the next button. When the
   control with the keyboard goes (the Undo of a result), or the DM comes back to the page, the tile that had the
@@ -5694,7 +5695,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   cannot be read, and keep the notices that work. With nothing due, say `Nothing is due`.
 - The Quick actions and Trackers tiles keep an open amount when the same button gets a new effect.
   Keep its label, width and place on its own tracker and line. In the field, show `Esc` while the
-  effect differs and `Enter` when the original effect returns. Escape cancels the amount.
+  effect differs and `Enter` when the original effect returns. Omit both hints if the field has
+  too little room for `Enter`. Escape cancels the amount.
   Only Enter can apply it, and only to the original effect.
 - Trackers owns the result of the three tiles, and the window shows it with its Undo. When the trackers'
   file cannot be read, they point to Trackers for the repair.

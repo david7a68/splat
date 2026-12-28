@@ -44,6 +44,22 @@ fn resolve<'a>(root: &'a SplatRoot, chosen: &ActionRef) -> Option<&'a QuickActio
     actions.find(|action| action.reference == *chosen)
 }
 
+fn chosen_words(
+    trackers: &Trackers,
+    shown: &[ActionRef],
+    chosen: &ActionRef,
+    asks: bool,
+) -> String {
+    let words = chosen.button_words(asks);
+    let twin = |other: &ActionRef| other.tracker != chosen.tracker && other.label == chosen.label;
+    if shown.iter().any(twin)
+        && let Some(name) = trackers.tracker_name(&chosen.tracker)
+    {
+        return format!("{name} · {words}");
+    }
+    words
+}
+
 pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
     if chosen.is_empty() {
         let choose = settings::quick_button(&room.key, room.cx).into_any_element();
@@ -67,17 +83,8 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
     let slots = shown.iter().map(|chosen| {
         let asked = asking.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
         let action = resolve(root, chosen);
-        let mut words = chosen.button_words(asked.is_some() || action.is_some_and(|a| a.asks));
-        let twin =
-            |other: &ActionRef| other.tracker != chosen.tracker && other.label == chosen.label;
-        // A different effect makes this choice unavailable. Its tracker can still name it.
-        if shown.iter().any(twin)
-            && let Some(line) = trackers
-                .actions_of(&chosen.tracker, chosen.line.as_deref())
-                .next()
-        {
-            words = format!("{} · {words}", line.tracker);
-        }
+        let asks = asked.is_some() || action.is_some_and(|a| a.asks);
+        let words = chosen_words(trackers, shown, chosen, asks);
         (chosen, action, asked, words)
     });
     if room.arranging {
@@ -267,7 +274,8 @@ pub(crate) fn form(
         .iter()
         .filter(|chosen| resolve(root, chosen).is_none());
     let gone = gone.map(|gone| {
-        let words = format!("{} (not in play)", gone.words());
+        let words = chosen_words(&root.app.trackers, chosen, gone, false);
+        let words = format!("{words} (not in play)");
         (gone.clone(), words.clone(), words)
     });
     let boxes: Vec<_> = boxes.chain(gone).collect();
