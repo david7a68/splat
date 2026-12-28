@@ -4481,8 +4481,10 @@ newest. When it is not the open note, a line says where events go, with a button
 the window's result line. For a file conflict, missing file or failed save, show a banner below the page
 ([Keeping a draft](#keeping-a-draft)). **Compare changes** puts the disk version above the local draft.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
-choices. Keep the folder warning and the choices for an unsaved draft. Show the file warnings
-that still apply after the next successful scan.
+choices. Keep the folder warning and the choices for an unsaved draft. Only the same campaign
+and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
+no sessions from the previous campaign. Open the usual session when the folder becomes readable.
+Show the file warnings that still apply after the next successful scan.
 When files share a session ID, the banner offers to make any one a separate session.
 Name the file that keeps the recordings, fights and Timeline events beside each choice
 and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).

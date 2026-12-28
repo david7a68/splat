@@ -183,6 +183,11 @@ impl SessionFolder {
         self.scan_preferring(folder, now, None, None)
     }
 
+    pub(super) fn belongs_to(&self, folder: &Path, campaign: Option<&Campaign>) -> bool {
+        self.folder.as_deref() == Some(folder)
+            && self.campaign.as_ref().map(Campaign::place) == campaign.map(Campaign::place)
+    }
+
     /// Undo of a separation restores which of the copies the DM was editing.
     pub(super) fn scan_preferring(
         &mut self,
@@ -191,8 +196,7 @@ impl SessionFolder {
         preferred: Option<(Uuid, &Path)>,
         campaign: Option<&Campaign>,
     ) -> bool {
-        let fresh = self.folder.as_deref() != Some(folder)
-            || self.campaign.as_ref().map(Campaign::place) != campaign.map(Campaign::place);
+        let fresh = !self.belongs_to(folder, campaign);
         if fresh {
             *self = Self {
                 campaign: campaign.cloned(),

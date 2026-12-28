@@ -7581,6 +7581,102 @@ fn a_resume_that_does_nothing_says_why() {
     assert_eq!(shell.explicit_play(), played, "only a press ends play");
 }
 
+#[test]
+fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
+    use std::fs;
+
+    let mut shell = Shell::new("session-owner", Seed::Campaign);
+    let first = shell.campaign();
+    let other = shell.read_app(|app| {
+        let mut all = app.campaigns.all().iter();
+        all.find(|campaign| campaign.id != first.id)
+            .unwrap()
+            .clone()
+    });
+    let outside = tempfile::tempdir().unwrap();
+    let evenings = outside.path().join("Evenings");
+    let folder = crate::sessions::save_folder(&other, evenings.to_str().unwrap()).unwrap();
+    let harbor = crate::sessions::create_note(
+        &folder,
+        &crate::sessions::NewNote {
+            number: 2,
+            title: "Harbor",
+            date: "2026-11-01",
+            campaign: &other.name,
+            template: "# Session 2: Harbor\n\n## Quay\n",
+        },
+    )
+    .unwrap();
+    let kept = fs::read(&harbor.path).unwrap();
+    new_session_on_page(&mut shell, "Ferry");
+    let ferry = shell.selected_session().unwrap();
+    let file = session_file(&mut shell);
+    let before = fs::read(&file).unwrap();
+    assert!(shell.read_app(|app| app.timeline.session_links.contains_key(&ferry)));
+
+    // A direct switch keeps the same window. The new folder permits traversal but no listing.
+    shell.click("Settings");
+    folder_mode(&folder, 0o300);
+    shell.click(&format!("Open {}", other.name));
+    assert_eq!(shell.campaign().id, other.id);
+    shell.click("Session");
+    shell.expect_contains("no permission to read Evenings");
+    assert_eq!(shell.selected_session(), None);
+    assert!(shell.read_app(|app| app.sessions.note_choices().is_empty()));
+    shell.capture_step("session-owner__folder");
+    shell.focus_window_again();
+    shell.click("Timeline");
+    shell.expect_words("No sessions yet");
+    shell.expect_no_target(
+        "Session for new events",
+        "no destination from the last campaign",
+    );
+    assert!(shell.read_app(|app| app.timeline.session_links.is_empty()));
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    shell.capture_step("session-owner__timeline");
+    shell.click("DM screen");
+    shell.expect_words("No session yet");
+    shell.expect_no_target(
+        "Play session",
+        "the last campaign’s session cannot start here",
+    );
+    shell.capture_step("session-owner__screen");
+
+    // Even a late press must leave no play to resume in the new campaign.
+    let played = shell.update_app(|app| app.sessions.play_shown(ferry, &app.timeline));
+    shell.settle();
+    assert!(played.is_err());
+    assert!(!shell.read_app(|app| app.sessions.play.places.contains_key(&other.id)));
+
+    folder_mode(&folder, 0o700);
+    shell.focus_window_again();
+    shell.click("Timeline");
+    if shell.has_target("Try again") {
+        shell.click("Try again");
+    }
+    assert!(shell.read_app(|app| app.timeline.unreadable().is_none()));
+    assert_eq!(
+        shell.update_app(|app| app.sessions.timeline_destination()),
+        Some(harbor.id)
+    );
+    shell.expect_words("Session 2");
+    shell.capture_step("session-owner__timeline-restored");
+    shell.click("Session");
+    assert_eq!(shell.selected_session(), Some(harbor.id));
+    shell.expect_in_note("## Quay", "the restored folder opens its own note");
+    assert_eq!(
+        shell.read_app(|app| app.timeline.session_links.clone()),
+        [(harbor.id, harbor.link())].into()
+    );
+    shell.capture_step("session-owner__restored");
+    shell.click("Settings");
+    shell.click(&format!("Open {}", first.name));
+    shell.click("Session");
+    assert_eq!(shell.selected_session(), Some(ferry));
+    assert_eq!(fs::read(file).unwrap(), before);
+    assert_eq!(fs::read(harbor.path).unwrap(), kept);
+}
+
 /// The offer to resume belongs to its campaign. A fight and a live recording keep their session.
 #[test]
 fn resume_play_respects_the_fight_and_the_recording() {
