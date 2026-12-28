@@ -4203,11 +4203,14 @@ go on is the selected row, so Enter resumes it. After the end no row is selected
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
 **The results** have the title, the outcome with the XP, `Continue fight` and `Close fight`. While the
-ending is the newest step, only `Undo: end fight` shows. When two saves share the fight ID, show
-`Keep one file for this fight.` under the header in place of `Continue fight`. On the press, check that
-the original file is the only save for this fight, even while the campaign loads after a restart.
-If the list is unavailable, give the reason under the results and let the DM try again.
-A later fight or rest still blocks [Continue](encounters-and-runs.md#running-an-encounter-as-dm).
+ending is the newest step, `Undo: end fight` takes the place of Continue. After Continue from History
+and its Undo, show why Redo waits even when the DM can undo the ending. When two saves share the fight ID, show
+`Keep one file for this fight.` under the header in place of `Continue fight`. On Continue and its
+Redo, check that the original file is the only save for this fight, even while the campaign loads
+after a restart. If the folder is missing or unreadable, ask the DM to put it back or restore
+access to it. An open fight keeps its original path. Give the reason under the results and allow
+a retry. A later fight or rest blocks both [Continue](encounters-and-runs.md#running-an-encounter-as-dm)
+and its Redo. Put the keyboard hints for Undo and Redo above the buttons so the reason stays in view.
 Show `This fight cannot go on: a later fight or rest was played.` there. The next End starts with the last outcome.
 
 The body shows `Final state` with the fight's own rows, then the loot. Beside it stand the open sync blocks and

@@ -366,10 +366,10 @@ Undo removes a group as one step.
   turn and keep recorded loot. **Undo: continue fight** restores the ending.
 
 If a sync leaves two saves of the same fight, compare the files and move the extra copy
-out of the run folder before you choose **Continue fight**. While the results are open, keep the
-original file in its place, even after a restart.
+out of the run folder before you choose **Continue fight** or redo it. While the results are open,
+keep the original file in its place, even after a restart. If you moved the folder, put it back.
 
-**Continue fight** requires a readable Timeline, the fight's own Timeline
+**Continue fight** and its Redo require a readable Timeline, the fight's own Timeline
 event, and no later fight or long rest. Close other runs first. If a later
 fight or rest has happened, open **Encounters → History** and select the fight.
 If its encounter still exists, choose **Start another fight**.

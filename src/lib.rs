@@ -1471,9 +1471,16 @@ impl Splat {
         }
     }
 
+    fn take_run_action(&mut self, id: design::ResultOrder) -> Option<String> {
+        self.encounters
+            .take_run_action(id, &self.campaigns, &mut self.timeline)
+    }
+
     pub(crate) fn continue_open_run(&mut self) {
-        if let Some(active) = self.campaigns.active_campaign()
-            && self.encounters.allow_open_continue(&active)
+        if self
+            .encounters
+            .open_continue_refusal(&self.campaigns)
+            .is_none()
         {
             self.continue_run();
         }

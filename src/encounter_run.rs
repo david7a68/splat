@@ -878,17 +878,21 @@ impl Run {
     }
 
     pub fn unend(&mut self, timeline: &mut crate::timeline::Book) {
-        if !self.ended() {
-            return;
+        if self.ended() && self.check_continue_timeline(timeline).is_none() {
+            self.run_command(Command::Continue);
         }
+    }
+
+    pub(crate) fn check_continue_timeline(
+        &mut self,
+        timeline: &mut crate::timeline::Book,
+    ) -> Option<&'static str> {
         self.continue_blocked = if timeline.read_if_changed() {
             continue_blocked(timeline.events(), timeline.unreadable().is_none(), self.id)
         } else {
             Some(CONTINUE_DISK_CHANGED)
         };
-        if self.continue_blocked.is_none() {
-            self.run_command(Command::Continue);
-        }
+        self.continue_blocked
     }
 
     pub fn log_text(&self) -> String {

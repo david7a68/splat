@@ -1149,6 +1149,9 @@ fn a_changed_run_file_is_kept_at_every_close() {
     sessions::move_run_outside(directory, &moved);
     shell.click("id:run-close-save-new");
     shell.expect_contains("could not save a new file");
+    shell.expect_contains("put it back");
+    assert!(!shell.has_text(|line| line.contains("Choose its new place")));
+    shell.capture_step("run-edge-states__06b-missing-folder");
     assert!(shell.read_run(|run| run.has_disk_conflict() && run.closing()));
     sessions::move_run_outside(&moved, directory);
     shell.press("escape");
@@ -1807,6 +1810,15 @@ fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     shell.capture_message("run-restored__04-folder", ink.error, |line| {
         line.contains("Splat cannot find the run folder") && line.contains("put it back")
     });
+    assert!(!shell.has_text(|line| line.contains("Choose its new place")));
+    outside::write(folder, b"not a folder").unwrap();
+    refused(&mut shell);
+    shell.capture_message("run-restored__05-unreadable-folder", ink.error, |line| {
+        line.contains("Splat cannot read the run folder")
+    });
+    shell.expect_contains("Restore access to this folder");
+    assert!(!shell.has_text(|line| line.contains("choose another folder")));
+    splat_campaign::file_batch::remove_read(folder, b"not a folder").unwrap();
     sessions::move_run_outside(&moved, folder);
 
     // A save from another campaign with this ID must not block the one that belongs here.
@@ -1818,10 +1830,36 @@ fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     assert_eq!(phase(&mut shell), Phase::Running);
     assert!(!shell.read_app(|app| app.encounters.is_read()));
     splat_campaign::file_batch::remove_read(&copy, &foreign).unwrap();
+    let playing = fs::read(&path).unwrap();
+    let before = reads();
     shell.click("Undo: continue fight");
     wait_for_fight_save(&mut shell);
     assert!(shell.read_run(Run::ended));
+    assert_eq!(reads(), before, "Undo needs no folder read");
     let saved = fs::read(&path).unwrap();
+    // The same path now holds a late copy of this fight. The campaign is still loading.
+    let timeline = fight_timeline(&mut shell);
+    outside::write(&copy, &saved).unwrap();
+    shell.press("ctrl-shift-z");
+    wait_for_fight_save(&mut shell);
+    assert!(
+        shell.read_run(Run::ended),
+        "Redo must check the open folder"
+    );
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(fs::read(&copy).unwrap(), saved);
+    assert_eq!(fight_timeline(&mut shell), timeline);
+    shell.expect_contains("Keep one file for this fight.");
+    shell.capture_step("run-restored__06-redo-before-load");
+    splat_campaign::file_batch::remove_read(&copy, &saved).unwrap();
+    shell.press("ctrl-shift-z");
+    wait_for_fight_save(&mut shell);
+    assert_eq!(phase(&mut shell), Phase::Running);
+    assert_eq!(fs::read(&path).unwrap(), playing);
+    assert!(!shell.read_app(|app| app.encounters.is_read()));
+    shell.click("Undo: continue fight");
+    wait_for_fight_save(&mut shell);
+    assert_eq!(fs::read(&path).unwrap(), saved);
 
     // A failed first read must not prevent a valid retry in the fight's own folder.
     let settings = active.path.join("Campaign.md");
@@ -1909,6 +1947,24 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click(&row.expect("the ended fight"));
     continue_waits_for_one_file(&mut shell);
     shell.click("Continue fight");
+    assert_eq!(phase(&mut shell), Phase::Running);
+    // Here Undo of the ending remains available even when Redo of Continue must wait.
+    shell.click("Undo: continue fight");
+    wait_for_fight_save(&mut shell);
+    shell.expect_unclipped("Undo: end fight");
+    let ended = fs::read(&path).unwrap();
+    outside::write(&copy, &ended).unwrap();
+    shell.click("Redo: continue fight");
+    wait_for_fight_save(&mut shell);
+    assert!(
+        shell.read_run(Run::ended),
+        "only Undo of the ending can go on"
+    );
+    shell.expect_words("Keep one file for this fight.");
+    shell.expect_unclipped("Undo: end fight");
+    shell.capture_step("run-continue__04-redo-beside-undo");
+    splat_campaign::file_batch::remove_read(&copy, &ended).unwrap();
+    shell.press("ctrl-shift-z");
     assert_eq!(phase(&mut shell), Phase::Running);
     shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
@@ -2149,6 +2205,107 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.click_at_count(at, 2);
     let after = shell.read_run(Run::step_count);
     assert_eq!(after, steps, "a double click on Continue fight");
+
+    // A copy can arrive between Undo and Redo, even after the first press away from Run.
+    wait_for_fight_save(&mut shell);
+    let path = run_path(&mut shell);
+    let copy = path.with_file_name("Twin.json");
+    let playing = fs::read(&path).unwrap();
+    for via in ["button", "key", "hidden"] {
+        shell.click("Undo: continue fight");
+        wait_for_fight_save(&mut shell);
+        let ended = fs::read(&path).unwrap();
+        let timeline = fight_timeline(&mut shell);
+        let redo = shell.expect_unclipped("Redo: continue fight").center();
+        let step = shell.read_run(|run| run.next_action(true).unwrap().id);
+        if via == "hidden" {
+            shell.show_page(Page::Party);
+            shell.press("ctrl-shift-z");
+            shell.expect_contains("Run · continue fight. Press again to redo.");
+        }
+        outside::write(&copy, &ended).unwrap();
+        if via == "button" {
+            shell.click_at(redo);
+        } else {
+            shell.press("ctrl-shift-z");
+        }
+        wait_for_fight_save(&mut shell);
+        assert!(
+            shell.read_run(Run::ended),
+            "Redo by {via} must wait for one file"
+        );
+        assert_eq!(fs::read(&path).unwrap(), ended, "{via}");
+        assert_eq!(fs::read(&copy).unwrap(), ended, "{via}");
+        assert_eq!(fight_timeline(&mut shell), timeline, "{via}");
+        assert_eq!(
+            shell.read_run(|run| run.next_action(true).map(|action| action.id)),
+            Some(step)
+        );
+        shell.expect_contains("Keep one file for this fight.");
+        if via == "hidden" {
+            assert_eq!(
+                shell.read(|root| root.undo.notice.clone()).as_deref(),
+                Some("Keep one file for this fight.")
+            );
+            shell.capture_step("run-loot__11-redo-away-from-run");
+            shell.show_page(Page::Run);
+        } else if via == "button" {
+            shell.capture_step("run-loot__10-redo-two-saves");
+        }
+        // Removing the other file is enough. The retry checks the folder again.
+        splat_campaign::file_batch::remove_read(&copy, &ended).unwrap();
+        shell.press("ctrl-shift-z");
+        wait_for_fight_save(&mut shell);
+        assert_eq!(phase(&mut shell), Phase::Running);
+        assert_eq!(fs::read(&path).unwrap(), playing);
+        assert_eq!(
+            shell.read_run(|run| run.next_action(false).unwrap().id),
+            step
+        );
+    }
+
+    // Sync records a later rest just before Redo. The Timeline poll has not seen it yet.
+    shell.click("Undo: continue fight");
+    wait_for_fight_save(&mut shell);
+    let ended = fs::read(&path).unwrap();
+    let book = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let (open, mut events, original) = fight_timeline(&mut shell);
+    let mut rest =
+        crate::timeline::Event::new("rest".into(), crate::timeline::Kind::LongRest, second);
+    rest.played_order = crate::timeline::next_order(&events);
+    events.push(rest);
+    let later = crate::timeline::formats::render(&events, &Default::default());
+    outside::write(&book, &later).unwrap();
+    shell.press("ctrl-shift-z");
+    wait_for_fight_save(&mut shell);
+    assert!(shell.read_run(Run::ended), "Redo must check the Timeline");
+    assert_eq!(fs::read(&path).unwrap(), ended);
+    assert_eq!(
+        fight_timeline(&mut shell),
+        (open, events, later.into_bytes())
+    );
+    shell.expect_contains("a later fight or rest was played");
+    // The key leaves the keyboard on Undo. Neither hint may hide the reason below it.
+    let undo = shell.bounds("id:run-undo").unwrap();
+    assert!(
+        shell
+            .unique_text(|words, at| words == "Undo: loot roll on gems" && !at.intersects(&undo))
+            .is_some_and(|(_, hint)| hint.bottom() <= undo.top())
+    );
+    shell.capture_step("run-loot__12-redo-after-rest");
+    shell.press("tab");
+    let redo = shell.bounds("id:run-redo").unwrap();
+    assert!(
+        shell
+            .text_bounds(|words| words == "Redo: continue fight")
+            .is_some_and(|hint| hint.bottom() <= redo.top())
+    );
+    shell.capture_step("run-loot__13-redo-hint");
+    outside::write(&book, original).unwrap();
+    shell.click("id:run-redo");
+    wait_for_fight_save(&mut shell);
+    assert_eq!(phase(&mut shell), Phase::Running);
+    assert_eq!(fs::read(path).unwrap(), playing);
 }
 
 #[test]
