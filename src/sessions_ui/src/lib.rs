@@ -5,8 +5,7 @@ use splat_content::content;
 pub use splat_design::{frame_clock, state_context};
 
 use splat_content_ui::{
-    auth, content_workspace, design, hermetic, lookup, matching, note_editor, persistence,
-    roll_table, world,
+    auth, content_workspace, design, hermetic, lookup, matching, note_editor, persistence, world,
 };
 use splat_session_records::{difficulty, encounter_run, encounters, saved_runs};
 

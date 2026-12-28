@@ -121,7 +121,7 @@ pub struct Plan<'a> {
     pub run_directory: Option<PathBuf>,
     pub open_fight: Option<OpenFight>,
     pub party: &'a [Uuid],
-    pub tables: &'a [crate::roll_table::Table],
+    pub tables: &'a splat_campaign::loot::Tables,
 }
 
 /// The fight that is open now.
@@ -157,7 +157,7 @@ impl Plan<'_> {
             run_directory: None,
             open_fight: None,
             party: &[],
-            tables: &[],
+            tables: splat_campaign::loot::Tables::of(None),
         }
     }
 }

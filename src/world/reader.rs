@@ -1052,10 +1052,8 @@ impl Reader {
             }
             TableAct::Mark(table) => table,
         };
-        let taken = |key: &str| {
-            let tables = &index.loot_sources().tables;
-            tables.iter().any(|table| table.key == key)
-        };
+        let sources = index.loot_sources();
+        let taken = |key: &str| sources.table(key).is_some();
         let stem = table.marker.key.clone();
         for n in 2.. {
             if !taken(&table.marker.key) {

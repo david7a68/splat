@@ -1015,7 +1015,7 @@ fn rarity(
         });
         menu = menu.item(kit::MenuItem::new("Clear rarity").on_click(clear));
     }
-    let Some(options) = catalogue.choices.get(&Facet::Rarity) else {
+    let Some(options) = catalogue.choices().get(&Facet::Rarity) else {
         let none = "No items have a rarity.";
         return menu.item(kit::MenuItem::new(none).blocked(Some(none)));
     };

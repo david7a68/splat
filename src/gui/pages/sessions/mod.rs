@@ -286,7 +286,7 @@ pub(crate) fn with_plan<R>(
     let sources = app.lookup.index().map(|index| index.loot_sources());
     let plan = Plan {
         party: &party,
-        tables: sources.as_ref().map_or(&[], |sources| &sources.tables),
+        tables: splat_campaign::loot::Tables::of(sources.as_deref()),
         targets: kept.names.clone(),
         fights,
         fight_of_run,

@@ -198,13 +198,6 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && (x.kind == "creature") == (y.kind == "creature")
 }
 
-/// With unchanged links, only items and marked tables can change the loot choices.
-fn changes_loot(old: &Item, new: &Item) -> bool {
-    let marked = |item: &Item| item.entry.body.contains(splat::content::ROLLS_MARKER);
-    new.entry.kind == "item"
-        || (new.is_private() && old.entry.body != new.entry.body && (marked(old) || marked(new)))
-}
-
 pub(super) fn roots<'a>(
     modules: &'a [Module],
     campaign: Option<&'a Campaign>,
@@ -914,12 +907,9 @@ impl ContentIndex {
             next.put(at, item);
         }
         // A new name or alias can change the link that selects an item.
-        if !in_place
-            || canvases
-            || read
-                .iter()
-                .any(|&at| changes_loot(&self.items[at], &next.items[at]))
-        {
+        if in_place && !canvases {
+            next.follow_loot(self, read.iter().copied());
+        } else {
             next.loot = Default::default();
         }
         if in_place {
@@ -957,6 +947,39 @@ impl ContentIndex {
         pages.extend(read);
         next.connect(Some(self), Some(&pages));
         Some(next)
+    }
+
+    /// The same links still reach the same items. Only the changed files can
+    /// supply different roll tables. A cold cache must stay private to its snapshot.
+    fn follow_loot(&mut self, before: &Self, read: impl IntoIterator<Item = usize>) {
+        self.loot = before.loot.clone();
+        for at in read {
+            let item = &self.items[at];
+            if item.entry.kind == "item" {
+                self.loot = Default::default();
+                return;
+            }
+            if !item.is_private() {
+                continue;
+            }
+            let old = before
+                .items
+                .get(at)
+                .map_or("", |old| old.entry.body.as_ref());
+            let new = item.entry.body.as_ref();
+            let marked = |body: &str| body.contains(splat::content::ROLLS_MARKER);
+            if old == new || !(marked(old) || marked(new)) {
+                continue;
+            }
+            let Some(sources) = self.loot.get() else {
+                self.loot = Default::default();
+                return;
+            };
+            let mut sources = (**sources).clone();
+            if sources.tables.replace(&item.entry.path, old, new) {
+                self.loot = Arc::new(std::sync::OnceLock::from(Arc::new(sources)));
+            }
+        }
     }
 
     /// A new plain file adds no typed name to the mention matcher. If one of its
@@ -1010,13 +1033,7 @@ impl ContentIndex {
             .collect();
         self.change = Some((before.generation, WorldChange::Added { at, sources }));
         self.changed_links = Some((before.link_generation, Arc::new(names)));
-        if !self.items[at]
-            .entry
-            .body
-            .contains(splat::content::ROLLS_MARKER)
-        {
-            self.loot = before.loot.clone();
-        }
+        self.follow_loot(before, [at]);
         for page in pages {
             let old = before
                 .items
