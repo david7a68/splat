@@ -134,7 +134,7 @@ fn top(
     // After Continue from History the DM can have both Undo of the ending and Redo of Continue.
     let blocked = blocked.filter(|_| !undo_end || run.continue_redo().is_some());
     let why = [blocked, run.close_block()].into_iter().flatten();
-    header::at_rest(root, run, (title, line, acts), width, window, cx)
+    header::at_rest(root, run, (title, line, acts), None, width, window, cx)
         .children(why.map(kit::secondary_text))
 }
 

@@ -99,19 +99,20 @@ pub(super) fn render(
         sessions.gv_last_time(book, plan)
     })
     .flatten();
-    let events = {
+    let (events, rows) = {
         let index = root.app.lookup.index();
-        let count = with_plan(root, |sessions, _, book, plan| {
-            sessions.gv_plan_count(book, plan, index.as_deref())
+        let (count, rows) = with_plan(root, |sessions, _, book, plan| {
+            sessions.plan_with_count(book, plan, index.as_deref())
         })
         .unwrap_or_default();
-        kit::FoldHeading::new("draft-events", "Events", expanded)
+        let events = kit::FoldHeading::new("draft-events", "Events", expanded)
             .child(kit::text::group_label("Events", count))
             .on_toggle(cx.listener(move |root, _, _, cx| {
                 toggle_events(root, width);
                 cx.notify();
             }))
-            .into_any_element()
+            .into_any_element();
+        (events, rows)
     };
     // What the fields in the header say takes the place of `Last time`. The line has its room also
     // without the two, so nothing moves.
@@ -180,7 +181,8 @@ pub(super) fn render(
                 body.child(left.render(width, div().size_full().pr(S).child(content), window, cx));
         }
     }
-    let mut plan = expanded.then(|| super::plan::render(root, carry, plan_width, window, cx));
+    let mut plan =
+        expanded.then(|| super::plan::render(root, &rows, carry, plan_width, window, cx));
     if let Some(plan) = plan.take_if(|_| beside) {
         body = body.child(
             div()
@@ -194,13 +196,13 @@ pub(super) fn render(
         );
     }
     // The rows and the note are one page under the Add strip.
-    let (head, rows) = plan.map(|plan| (plan.head, plan.rows)).unzip();
+    let (head, lines) = plan.map(|plan| (plan.head, plan.rows)).unzip();
     // Closed, Events keeps its Add strip at the same place.
     let head = match expanded {
         true => head,
-        false => Some(super::plan::head(root, plan_width, window, cx)),
+        false => Some(super::plan::head(root, &rows, None, plan_width, window, cx)),
     };
-    let above = rows.map_or_else(div, |rows| rows.pb(theme::M));
+    let above = lines.map_or_else(div, |rows| rows.pb(theme::M));
     let note = super::note::render(root, NoteView::Page, Some(above), window, cx).0;
     let writing = kit::v_flex()
         .flex_1()

@@ -41,6 +41,7 @@ pub(super) fn render(
             run.focus_row(index, RowFocus::SetupTotal);
         }
     }
+    let destination = session(root);
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
@@ -73,7 +74,7 @@ pub(super) fn render(
         .w(width)
         .flex_none()
         .child(kit::layer::scroll_room_start(px(0.)))
-        .child(top(root, run, begin, width, window, cx))
+        .child(top(root, run, destination, begin, width, window, cx))
         .children(faults)
         .child(list)
         .children(kit::panes::message_footer("run-setup-rows", notes))
@@ -112,6 +113,7 @@ fn not_here(run: &Run, cx: &Context<SplatRoot>) -> Option<AnyElement> {
 fn top(
     root: &SplatRoot,
     run: &Run,
+    destination: AnyElement,
     begin_focus: Option<&gpui::FocusHandle>,
     width: Pixels,
     window: &Window,
@@ -191,28 +193,47 @@ fn top(
         true => run.name.clone(),
         false => format!("Setup: {}", run.name),
     };
-    header::at_rest(root, run, (title, ready, acts), width, window, cx)
+    header::at_rest(
+        root,
+        run,
+        (title, ready, acts),
+        Some(destination),
+        width,
+        window,
+        cx,
+    )
 }
 
-/// The number fits even beside a long encounter name. Keep the full name for hover and speech.
-pub(super) fn session(root: &SplatRoot, run: &Run) -> impl IntoElement + use<> {
+/// Keep the session and travel day in view. Hover and speech include both full names.
+fn session(root: &mut SplatRoot) -> AnyElement {
     let sessions = &root.app.sessions;
-    let to = sessions.fight_destination(run.page.setup_session);
+    let to = root
+        .app
+        .encounters
+        .run()
+        .and_then(|run| sessions.fight_destination(run.page.setup_session));
     let absent = if to.is_some() {
         "Note missing"
     } else {
         "No session"
     };
-    let which = sessions
+    let mut which = sessions
         .added_to_name(to)
         .unwrap_or_else(|| absent.to_owned());
-    let name = to
+    let mut name = to
         .and_then(|id| sessions.distinct_name(id))
         .unwrap_or_else(|| which.clone());
+    if let Some(id) = to
+        && let Some(day) = root.app.setup_day(id)
+    {
+        let when = day.split_once(" · ").map_or(day, |(when, _)| when);
+        which = format!("{which} · {when}");
+        name = format!("{name} · {day}");
+    }
     let label = kit::secondary_text(which)
         .id("run-setup-session")
         .flex_none();
-    kit::named_target(label.with_tooltip(name.clone()), gpui::Role::Label, name)
+    kit::named_target(label.with_tooltip(name.clone()), gpui::Role::Label, name).into_any_element()
 }
 
 fn rows(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> gpui::Div {

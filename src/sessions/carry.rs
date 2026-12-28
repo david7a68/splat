@@ -3,6 +3,7 @@ use super::plan::{self, Paused, Targets};
 use super::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, plan_order::item_words, recap::has_prose, written_prose};
 use crate::note_editor::comments::Commented;
+use crate::sessions::folder_read::relative_to;
 use crate::{
     content_workspace::patch_fields,
     design,
@@ -47,10 +48,7 @@ struct Carried {
 /// Replacing an unknown part with our own list could erase the DM's words.
 fn markers(text: &str) -> Option<Carried> {
     let note: Carried = serde_yaml_ng::from_str(properties_yaml(text)?).ok()?;
-    if note
-        .carried_fights
-        .values()
-        .any(|place| place.session == note.session_id)
+    if claims(&note.carried_fights, note.session_id)
         && (note.carried_from.is_none() || !note.carried_parts.iter().any(|part| part == "plan"))
     {
         return None;
@@ -61,13 +59,17 @@ fn markers(text: &str) -> Option<Carried> {
         .then_some(note)
 }
 
+fn claims(links: &plan::Carried, session: Uuid) -> bool {
+    links.values().any(|place| place.session == session)
+}
+
 fn checked_markers(
     text: &str,
     path: &Path,
     folder: &Path,
     expected: Uuid,
 ) -> Result<Carried, String> {
-    let file = path.strip_prefix(folder).unwrap_or(path).display();
+    let file = relative_to(path, Some(folder));
     let Some(note) = markers(text) else {
         return Err(format!(
             "Check the session ID, carried_from, carried_parts and carried_fights in {file}."
@@ -84,6 +86,7 @@ fn checked_markers(
 /// A note without fight links can have older, unrelated carry properties. Only
 /// a map needs its source and list of parts to decide which setup belongs here.
 pub(super) fn fights(text: &str, session: Uuid, file: impl std::fmt::Display) -> plan::FightLinks {
+    use plan::LinkFault::{Elsewhere, Hidden};
     if let Some(note) = markers(text)
         && note.session_id == session
     {
@@ -98,13 +101,18 @@ pub(super) fn fights(text: &str, session: Uuid, file: impl std::fmt::Display) ->
     }
     let links = properties_yaml(text).and_then(|yaml| serde_yaml_ng::from_str::<Links>(yaml).ok());
     let Some(note) = links else {
-        return Err(format!("Check carried_fights in {file}."));
+        return Err(Hidden(format!("Check carried_fights in {file}.")));
     };
     if note.session_id != session {
-        return Err(format!("Check the session ID in {file}."));
+        return Err(Hidden(format!("Check the session ID in {file}.")));
     }
-    if note.carried_fights.is_some_and(|map| !map.is_empty()) {
-        return Err(format!("Check carried_from and carried_parts in {file}."));
+    if let Some(links) = note.carried_fights.filter(|links| !links.is_empty()) {
+        let why = format!("Check carried_from and carried_parts in {file}.");
+        return Err(if claims(&links, session) {
+            Hidden(why)
+        } else {
+            Elsewhere(why)
+        });
     }
     Ok(plan::Carried::new())
 }
@@ -240,8 +248,8 @@ impl Source {
         }
         let name = format!("Session {}", note.number);
         let text = fs::read_to_string(&note.path).map_err(|_| {
-            let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
-            format!("Splat cannot read {}.", file.display())
+            let file = relative_to(&note.path, Some(folder));
+            format!("Splat cannot read {file}.")
         })?;
         let carried = checked_markers(&text, &note.path, folder, note.id)?.fights();
         let played = plan::finished_in(book, note.id, &carried, plan.saved_runs);
@@ -829,7 +837,7 @@ impl Sessions {
             }
             Err(fault) => {
                 let why = fault.words();
-                let file = path.strip_prefix(folder).unwrap_or(&path).display();
+                let file = relative_to(&path, Some(folder));
                 let message = match fault {
                     ActFault::Changed
                     | ActFault::Missing

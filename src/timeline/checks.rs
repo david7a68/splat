@@ -84,19 +84,28 @@ impl RoadMark {
         book: &Book,
         session: Option<uuid::Uuid>,
     ) -> Result<usize, &'static str> {
-        let at = book.position(&self.journey).ok_or(ROAD_CHANGED)?;
+        let changed = || {
+            if book.shape().of_session(session).is_empty() {
+                "Its travel check changed."
+            } else {
+                ROAD_CHANGED
+            }
+        };
+        let at = book.position(&self.journey).ok_or_else(changed)?;
         let journey = &book.events()[at];
         if journey.kind != Kind::Travel {
-            return Err(ROAD_CHANGED);
+            return Err(changed());
         }
         if !journey.is_in(session) {
-            return Err(
-                "Its journey is in an earlier session, so this fight follows the last event.",
-            );
+            return Err(if book.shape().of_session(session).is_empty() {
+                "Its journey is in an earlier session."
+            } else {
+                "Its journey is in an earlier session, so this fight follows the last event."
+            });
         }
         let same = |check: &Check| check.at == Some(self.at) && words_sum(&check.words) == self.sum;
         if !covers(journey, self.at) || !journey.checks.iter().any(same) {
-            return Err(ROAD_CHANGED);
+            return Err(changed());
         }
         Ok(at)
     }

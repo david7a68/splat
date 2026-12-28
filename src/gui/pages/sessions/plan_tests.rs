@@ -1516,10 +1516,76 @@ fn the_first_free_fight_stays_with_its_directions() {
     shell.expect_in_note(&reversed, "the DM can still reorder the plan");
 }
 
+fn edit_planned_fight(shell: &mut Shell, menu: &str) -> std::path::PathBuf {
+    shell.click_through(&[menu, "Edit encounter"]);
+    shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
+    shell.click("Back to session");
+    shell
+        .campaign()
+        .path
+        .join("Encounters/Shrine of Cinders.md")
+}
+
+fn interrupt_start(shell: &mut Shell, menu: &str, start: &[&str]) -> String {
+    let file = edit_planned_fight(shell, menu);
+    let outside = fs::read_to_string(&file).unwrap() + "\nA different watch.\n";
+    fs::write(&file, &outside).unwrap();
+    shell.click_through(start);
+    shell.expect_unclipped("Use disk version");
+    outside
+}
+
+#[test]
+fn a_planned_fight_retry_layout() {
+    let views = crate::gui::harness::layouts("plan-retry", Seed::Campaign, |shell| {
+        plan_open(shell, TITLE);
+        expect_fights(shell);
+        set_plan_text(shell, DUSK);
+        flush(shell);
+        interrupt_start(
+            shell,
+            "More actions for Shrine of Cinders",
+            &["Start fight: Shrine of Cinders"],
+        );
+        shell.click_through(&["Overwrite with my draft", "Replace file"]);
+        shell.expect_unclipped("Back to session");
+        shell.expect_words("Return to Session to start the fight from its plan line.");
+        shell.expect_no_target("Start fight", "only the plan still knows the line");
+        shell.capture_layout("plan-retry");
+        // The roster scrolls. Even in the lowest window the note starts in view.
+        let (field, view) = Query::from("Read-aloud and notes").control();
+        assert!(view.contains(&field.origin));
+        if field.bottom() > view.bottom() {
+            let at = shell.expect_text("Encounter loot".into()).center();
+            let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), -field.size.height));
+            shell.scroll(at, down, Default::default());
+        }
+        let notes = shell.expect_unclipped("Read-aloud and notes");
+        let adds = shell.whole_rows("add:");
+        change_note_outside(shell, |_, text| text.replace("at dusk", "at dawn"));
+        shell.click("Back to session");
+        shell.expect_contains("The plan line changed.");
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        (notes, adds)
+    });
+    assert!(
+        views.full_4k.0.top() < views.compact.0.top(),
+        "the notes fit beside the roster"
+    );
+    assert!(
+        views.desktop.1 > views.compact.1 && views.tall.1 > views.desktop.1,
+        "the finder shows more participants at once"
+    );
+}
+
 /// Play the second day by choice or while the first day already holds a setup.
 #[test]
 fn a_planned_fight_keeps_its_day() {
     play_on_day_two("plan-fight-on-day-two", FightRoute::Plan);
+    play_on_day_two("plan-retry-day-two", FightRoute::Conflict);
+    play_on_day_two("plan-discard-day-two", FightRoute::Discard);
+    play_on_day_two("screen-undo-day-two", FightRoute::UndoDiscard);
+    play_on_day_two("plan-write-day-two", FightRoute::WriteFailed);
     play_on_day_two(
         "encounters-day-after-restart",
         FightRoute::EncountersAfterRestart,
@@ -1531,19 +1597,25 @@ fn a_planned_fight_keeps_its_day() {
 #[derive(PartialEq, Eq)]
 enum FightRoute {
     Plan,
+    Conflict,
+    Discard,
+    UndoDiscard,
+    WriteFailed,
     Encounters,
     EncountersAfterRestart,
     DeleteSetup,
 }
 
-fn play_on_day_two(window: &str, from: FightRoute) {
-    use crate::timeline::{Check, checks::RoadMark};
-    let mut shell = Shell::new(window, Seed::Campaign);
-    expect_fights(&mut shell);
-    new_session_on_page(&mut shell, "The Crossing");
-    plan_travel_on_new_day(&mut shell);
-    let journey = timeline_events(&mut shell).last().unwrap().id.clone();
-    let checks = [0, 24].map(|at| Check::new(at, "19 · [[Shrine of Cinders]]".into()));
+fn checks_on_the_road<const N: usize>(
+    shell: &mut Shell,
+    hours: [u64; N],
+) -> (String, [crate::timeline::Check; N]) {
+    use crate::timeline::Check;
+    expect_fights(shell);
+    new_session_on_page(shell, "The Crossing");
+    plan_travel_on_new_day(shell);
+    let journey = timeline_events(shell).last().unwrap().id.clone();
+    let checks = hours.map(|at| Check::new(at, "19 · [[Shrine of Cinders]]".into()));
     shell.update_and_notify(|root| {
         let book = &mut root.app.timeline;
         book.edit_event(&journey, |event| {
@@ -1552,6 +1624,12 @@ fn play_on_day_two(window: &str, from: FightRoute) {
         });
         book.save();
     });
+    (journey, checks)
+}
+
+fn plan_on_the_road<const N: usize>(shell: &mut Shell, hours: [u64; N]) -> (String, String) {
+    use crate::timeline::checks::RoadMark;
+    let (journey, checks) = checks_on_the_road(shell, hours);
     shell.click("Travel");
     let plan: String = checks
         .iter()
@@ -1560,9 +1638,154 @@ fn play_on_day_two(window: &str, from: FightRoute) {
             format!("- [[Shrine of Cinders]] {}\n", mark.comment())
         })
         .collect();
-    set_plan_text(&mut shell, &plan);
-    flush(&mut shell);
+    set_plan_text(shell, &plan);
+    flush(shell);
     shell.settle();
+    (journey, plan)
+}
+
+fn expect_setup_day(shell: &mut Shell, day: usize) {
+    shell.settle();
+    shell.expect_words(&format!("Session 1 · Day {day}"));
+    let name = format!("Session 1: The Crossing · Day {day} · Travel");
+    let day = shell.expect_unclipped(Query::under("run-setup-session", &name));
+    let begin = shell.expect_unclipped("Start round 1");
+    assert!(!day.intersects(&begin));
+}
+
+/// Plan adds the later check first in the note. Only an explicit choice takes the second line.
+#[test]
+fn setup_shows_the_day_round_one_will_use() {
+    let views = crate::gui::harness::layouts("plan-setup-day", Seed::Campaign, |shell| {
+        let (journey, checks) = checks_on_the_road(shell, [0, 24]);
+        shell.click("Travel");
+        for check in checks {
+            let plan = format!(
+                "id:plan-checks-{journey}-plan-Shrine of Cinders-{}",
+                check.label
+            );
+            shell.click(&plan);
+        }
+        shell.click("Travel");
+        let note = note_words(shell);
+        assert!(note.find(" at=24 ").unwrap() < note.find(" at=0 ").unwrap());
+        let session = shell.selected_session().unwrap();
+        shell.play_shown(session);
+        let compact = shell.size() == gpui::size(px(1200.), px(800.));
+        let sync = |shell: &mut Shell, another: bool| {
+            let file = session_file(shell);
+            let copy = file.with_file_name("Synced copy.md");
+            let also = if another {
+                fs::copy(&file, &copy).unwrap();
+                vec![copy]
+            } else {
+                fs::remove_file(&copy).unwrap();
+                vec![]
+            };
+            check_files(shell);
+            let note = shell.session_named("The Crossing").unwrap();
+            assert_eq!((note.path, note.also), (file, also));
+        };
+        if compact {
+            sync(shell, true);
+        }
+        shell.click_through(&["Encounters", "Start fight for Shrine of Cinders"]);
+        let run = ready_planned_fight(shell);
+        // Setup can open with two files, or a sync can bring a copy while it is open.
+        if compact {
+            shell.expect_words("Session 1");
+            sync(shell, false);
+            expect_setup_day(shell, 2);
+            sync(shell, true);
+            shell.expect_words("Session 1");
+            shell.expect_unclipped(Query::under("run-setup-session", "Session 1: The Crossing"));
+            shell.capture_step("plan-setup-day__copies");
+            sync(shell, false);
+        }
+        expect_setup_day(shell, 2);
+        shell.capture_layout("plan-setup-day");
+        let (_, roster) = Query::from("Name of Brannoch Vale").control();
+        if compact {
+            let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+            let start = |shell: &mut Shell, run, hour| {
+                shell.click("Start round 1");
+                shell.settle();
+                let events = crate::timeline::parse(&fs::read_to_string(&file).unwrap()).unwrap();
+                let fight = events.iter().find(|event| event.run == Some(run)).unwrap();
+                assert_eq!(fight.session, Some(session));
+                let within = fight.within.as_ref().expect("a fight on the road");
+                assert_eq!((&within.journey, within.at), (&journey, hour));
+            };
+            start(shell, run, 24);
+            shell.press("ctrl-z");
+            shell.settle();
+            close_planned_setup(shell);
+            shell.click("Start fight: 2 · Shrine of Cinders");
+            let chosen = ready_planned_fight(shell);
+            expect_setup_day(shell, 1);
+            shell.capture_step("plan-setup-day__chosen");
+            start(shell, chosen, 0);
+        }
+        roster.size
+    });
+    assert!(views.narrow.height > views.minimum.height);
+    assert!(views.desktop.width > views.compact.width);
+    assert!(views.tall.height > views.desktop.height);
+}
+
+/// Setup reads the disk plan during a conflict or write failure, then follows the accepted order.
+#[test]
+fn setup_follows_the_session_plan_after_overwrite() {
+    change_setup_plan("plan-setup-overwrite", true);
+}
+
+#[test]
+fn setup_follows_the_session_plan_after_a_failed_save() {
+    change_setup_plan("plan-setup-retry", false);
+}
+
+fn change_setup_plan(name: &str, overwrite: bool) {
+    let mut shell = Shell::sized(name, Seed::Campaign, 1920., 1080.);
+    let (journey, plan) = plan_on_the_road(&mut shell, [24, 0]);
+    let session = shell.selected_session().unwrap();
+    shell.play_shown(session);
+    shell.click_through(&["Encounters", "Start fight for Shrine of Cinders"]);
+    let run = ready_planned_fight(&mut shell);
+    shell.press("ctrl-j");
+    expect_setup_day(&mut shell, 2);
+
+    let (late, early) = plan.trim_end().split_once('\n').unwrap();
+    let reversed = format!("{early}\n{late}\n");
+    shell.replace_in_note(&plan, &reversed);
+    expect_setup_day(&mut shell, 1);
+    if overwrite {
+        edit_on_disk_then_flush(&mut shell);
+        assert!(conflict(&mut shell));
+        expect_setup_day(&mut shell, 2);
+        shell.click_through(&["Compare changes", "Overwrite with my draft"]);
+    } else {
+        fail_writes(&mut shell, true);
+        shell.update_and_notify(|root| root.app.sessions.flush());
+        fail_writes(&mut shell, false);
+        shell.settle();
+        shell.expect_contains("Disk is full.");
+        expect_setup_day(&mut shell, 2);
+        shell.click("Try to save again");
+    }
+    assert!(saved(&mut shell).contains(&reversed));
+    expect_setup_day(&mut shell, 1);
+    shell.click("Start round 1");
+    shell.settle();
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let events = crate::timeline::parse(&fs::read_to_string(file).unwrap()).unwrap();
+    let fight = events.iter().find(|event| event.run == Some(run)).unwrap();
+    let within = fight.within.as_ref().expect("a fight on the road");
+    assert_eq!((&within.journey, within.at), (&journey, 0));
+}
+
+fn play_on_day_two(window: &str, from: FightRoute) {
+    let mut shell = Shell::new(window, Seed::Campaign);
+    let (journey, plan) = plan_on_the_road(&mut shell, [0, 24]);
     let session = shell.selected_session().unwrap();
     let item_at = |index| {
         let row = RowId::Item {
@@ -1572,7 +1795,85 @@ fn play_on_day_two(window: &str, from: FightRoute) {
         row.key(0)
     };
     let action_at = |index| format!("id:plan-action-{}", item_at(index));
-    let waiting = if from != FightRoute::Plan {
+    let waiting = if matches!(
+        from,
+        FightRoute::Conflict
+            | FightRoute::Discard
+            | FightRoute::UndoDiscard
+            | FightRoute::WriteFailed
+    ) {
+        let menu = format!("id:plan-menu-button-{}", item_at(1));
+        let retry = |shell: &mut Shell| {
+            shell.expect_words("Return to Session to start the fight from its plan line.");
+            shell.expect_no_target("Start fight", "an editor start could use Day 1");
+            shell.expect_no_target("Save and start", "a draft must also keep Day 2");
+            shell.expect_unclipped("Back to session");
+        };
+        let (file, outside) = if from == FightRoute::WriteFailed {
+            let file = edit_planned_fight(&mut shell, &menu);
+            let before = fs::read_to_string(&file).unwrap();
+            let folder = file.parent().unwrap();
+            let kept = fs::metadata(folder).unwrap().permissions();
+            let locked = std::os::unix::fs::PermissionsExt::from_mode(0o555);
+            fs::set_permissions(folder, locked).unwrap();
+            shell.click(&action_at(1));
+            fs::set_permissions(folder, kept).unwrap();
+            assert!(shell.read_app(|app| app.encounters.save_error().is_some()));
+            assert!(shell.read_app(|app| app.encounters.encounter_dirty()));
+            retry(&mut shell);
+            shell.capture_step("plan-retry-day-two__write-failed");
+            shell.open_draft("Shrine of Cinders · Encounters");
+            retry(&mut shell);
+            (file, before)
+        } else {
+            let outside = if from == FightRoute::UndoDiscard {
+                interrupt_start(
+                    &mut shell,
+                    &menu,
+                    &["DM screen", "Start fight for 2 · Shrine of Cinders"],
+                )
+            } else {
+                interrupt_start(&mut shell, &menu, &[&action_at(1)])
+            };
+            let file = shell
+                .campaign()
+                .path
+                .join("Encounters/Shrine of Cinders.md");
+            if from == FightRoute::Conflict {
+                shell.capture("plan-retry-day-two__01-conflict__1200x800");
+            }
+            shell.click("Use disk version");
+            retry(&mut shell);
+            if from == FightRoute::Conflict {
+                shell.capture("plan-retry-day-two__02-resolved__1200x800");
+            } else {
+                shell.update_and_notify(|root| {
+                    root.app.encounters.set_count("actor_cultist_1", &Ok(3))
+                });
+                shell.click("Discard");
+                assert!(!shell.read_app(|app| app.encounters.encounter_dirty()));
+                retry(&mut shell);
+                if from == FightRoute::UndoDiscard {
+                    shell.click("Undo discard of Shrine of Cinders");
+                    assert!(shell.read_app(|app| app.encounters.encounter_dirty()));
+                    retry(&mut shell);
+                    shell.capture_step("plan-retry-day-two__undo");
+                } else {
+                    shell.capture_step("plan-retry-day-two__discard");
+                }
+            }
+            (file, outside)
+        };
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        assert_eq!(fs::read_to_string(file).unwrap(), outside);
+        shell.click("Back to session");
+        shell.expect_focus(&action_at(1));
+        if from == FightRoute::Conflict {
+            shell.capture("plan-retry-day-two__03-chosen__1200x800");
+        }
+        shell.press("enter");
+        None
+    } else if from != FightRoute::Plan {
         let id = pause_planned_setup(&mut shell, 1, 12);
         shell.click_through(&["Play session", "Encounters"]);
         let menu = shell.read_app(|app| {
@@ -1600,6 +1901,9 @@ fn play_on_day_two(window: &str, from: FightRoute) {
         shell.show_page(Page::Run);
     }
     assert_eq!(shell.read_run(|run| run.id()), id);
+    if from != FightRoute::EncountersAfterRestart {
+        expect_setup_day(&mut shell, 2);
+    }
     shell.click("Start round 1");
     shell.settle();
     if from == FightRoute::EncountersAfterRestart {
@@ -1774,6 +2078,10 @@ fn split_planned_copy(shell: &mut Shell) -> Uuid {
     new_session_on_page(shell, "Ford");
     set_plan_text(shell, &format!("{DAWN}{DUSK}"));
     flush(shell);
+    separate_copy(shell)
+}
+
+fn separate_copy(shell: &mut Shell) -> Uuid {
     let file = session_file(shell);
     let copy = file.with_file_name("Second.md");
     fs::copy(&file, &copy).unwrap();
@@ -2025,6 +2333,10 @@ fn carried_setup(name: &str) -> (Shell, Uuid) {
     let mut shell = Shell::new(name, Seed::Campaign);
     plan_open(&mut shell, TITLE);
     set_plan_text(&mut shell, DUSK);
+    carry_the_setup(shell)
+}
+
+fn carry_the_setup(mut shell: Shell) -> (Shell, Uuid) {
     shell.click("Start fight: Shrine of Cinders");
     let setup = ready_planned_fight(&mut shell);
     close_planned_setup(&mut shell);
@@ -2038,6 +2350,72 @@ fn carried_setup(name: &str) -> (Shell, Uuid) {
     shell.click("Play session");
     shell.click("Session");
     (shell, setup)
+}
+
+#[test]
+fn the_journey_of_a_carried_setup_stays_in_the_previous_session() {
+    let mut shell = Shell::new("plan-warning-carried", Seed::Campaign);
+    let (journey, _) = plan_on_the_road(&mut shell, [24]);
+    let first = shell.selected_session();
+    let (mut shell, run) = carry_the_setup(shell);
+    let next = shell.selected_session();
+    assert_ne!(first, next);
+    shell.click_through(&["Resume fight: Shrine of Cinders", "Start round 1"]);
+    shell.expect_contains("Its journey is in an earlier session");
+    let events = timeline_events(&mut shell);
+    let played = events.iter().find(|event| event.run == Some(run)).unwrap();
+    assert_eq!(played.session, next);
+    assert!(played.within.is_none());
+    assert_eq!(event(&mut shell, &journey).session, first);
+    shell.capture_step("plan-warning-carried");
+}
+
+#[test]
+fn missing_plan_words_do_not_invent_a_previous_event() {
+    let mut shell = Shell::new("plan-warning-first", Seed::Campaign);
+    plan_open(&mut shell, TITLE);
+    set_plan_text(&mut shell, DUSK);
+    let session = shell.selected_session();
+    shell.click("Start fight: Shrine of Cinders");
+    let run = ready_planned_fight(&mut shell);
+    shell.click("Session");
+    shell.replace_in_note(DUSK, "");
+    flush(&mut shell);
+    assert!(!saved(&mut shell).contains("[[Shrine of Cinders]]"));
+    shell.show_page(Page::Run);
+    shell.click("Start round 1");
+    shell.expect_contains("Splat cannot find the chosen plan line.");
+    assert!(!shell.has_text(|words| words.contains("last event")));
+    let events = timeline_events(&mut shell);
+    let here: Vec<_> = events
+        .iter()
+        .filter(|event| event.session == session)
+        .collect();
+    assert_eq!(here.len(), 1);
+    assert_eq!(here[0].run, Some(run));
+    shell.capture_step("plan-warning-first");
+}
+
+#[test]
+fn a_broken_carry_map_explains_the_missing_travel_day() {
+    let mut shell = Shell::new("plan-warning-map", Seed::Campaign);
+    plan_on_the_road(&mut shell, [24]);
+    let session = shell.selected_session().unwrap();
+    shell.play_shown(session);
+    change_note_outside(&mut shell, |_, text| bad_fight_links(text));
+    let bad = saved(&mut shell);
+    shell.expect_contains("carried_fights");
+    crate::gui::pages::run::tests_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
+    let run = ready_planned_fight(&mut shell);
+    shell.click("Start round 1");
+    shell.expect_contains("Splat cannot use the travel check.");
+    shell.expect_contains("carried_fights");
+    let events = timeline_events(&mut shell);
+    let played = events.iter().find(|event| event.run == Some(run)).unwrap();
+    assert_eq!(played.session, Some(session));
+    assert!(played.within.is_none());
+    assert_eq!(saved(&mut shell), bad);
+    shell.capture_step("plan-warning-map");
 }
 
 fn finish_setup(shell: &mut Shell) {
@@ -2122,9 +2500,80 @@ fn a_carried_setup_waits_for_the_same_links_while_choosing_a_session() {
 }
 
 #[test]
+fn a_session_conflict_explains_why_a_fight_waits_on_the_screen() {
+    let (mut shell, setup) = carried_setup("plan-retry-screen");
+    let file = session_file(&mut shell);
+    let changed = saved(&mut shell);
+    change_note_outside(&mut shell, |_, text| {
+        crate::content_workspace::patch_fields(text, &[("carried_fights", None)]).unwrap()
+    });
+    shell.expect_unclipped("Start fight: Shrine of Cinders");
+    let draft = note_words(&mut shell) + "\nWait for a signal.\n";
+    set_note(&mut shell, &draft);
+    fs::write(&file, &changed).unwrap();
+    flush(&mut shell);
+    shell.settle();
+    assert!(conflict(&mut shell));
+    shell.click("DM screen");
+    for _ in 0..2 {
+        shell.click("Start fight for Shrine of Cinders");
+        shell.expect_contains("Resolve the note conflict in Session.");
+        shell.expect_contains(file.file_name().unwrap().to_str().unwrap());
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+    }
+    shell.capture("plan-retry-screen__refused__1200x800");
+    assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+    shell.click("Session");
+    shell.expect_note(&draft, "the unsaved words are still here");
+    shell.click_through(&["Compare changes", "Use disk version", "DM screen"]);
+    shell.click("Resume fight for Shrine of Cinders");
+    assert_eq!(shell.read_run(Run::id), setup);
+}
+
+#[test]
 fn a_bad_carry_link_does_not_offer_a_fresh_start() {
     let (shell, setup) = carried_setup("carry-bad-setup");
     check_carried_setup(shell, setup, false);
+}
+
+#[test]
+fn a_copied_carry_map_does_not_hide_local_fights() {
+    let (mut shell, setup) = carried_setup("plan-warning-copy");
+    let original = shell.selected_session();
+    let original_path = session_file(&mut shell);
+    let original_words = saved(&mut shell);
+    let copy = separate_copy(&mut shell);
+    assert_ne!(Some(copy), original);
+    shell.open_session(Some(copy));
+    if !shell.read_app(|app| app.sessions.agenda_open()) {
+        shell.click("Events");
+    }
+    set_plan_text(&mut shell, "- [[Bridge Ambush]]\n");
+    flush(&mut shell);
+    shell.expect_unclipped("Resume fight: Bridge Ambush");
+    change_note_outside(&mut shell, |_, text| {
+        let parts = serde_yaml_ng::Value::Sequence(vec!["my notes".into()]);
+        crate::content_workspace::patch_fields(text, &[("carried_parts", Some(parts))]).unwrap()
+    });
+    let changed = saved(&mut shell);
+    assert!(changed.contains(&setup.to_string()));
+    shell.expect_contains("carried_parts");
+    shell.capture_step("plan-warning-copy__session");
+    shell.expect_unclipped("More actions for Bridge Ambush");
+    shell.expect_no_target(
+        "Resume fight: Shrine of Cinders",
+        "the setup belongs to the original",
+    );
+    shell.expect_unclipped("Start fight: Shrine of Cinders");
+    shell.play_shown(copy);
+    shell.click("DM screen");
+    shell.expect_contains("carried_parts");
+    shell.expect_unclipped("Start fight for Shrine of Cinders");
+    shell.capture_step("plan-warning-copy__screen");
+    shell.click("Start fight for Shrine of Cinders");
+    assert_ne!(shell.read_run(Run::id), setup);
+    assert_eq!(fs::read_to_string(original_path).unwrap(), original_words);
+    assert_eq!(saved(&mut shell), changed);
 }
 
 #[test]
@@ -3478,6 +3927,25 @@ fn a_planned_setup_keeps_its_session_until_round_one() {
     assert_eq!(shell.explicit_play(), harbor);
     assert_eq!(timeline_events(&mut shell), events);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    // The active fight must take priority over a possible choice of session.
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    let active = |shell: &mut Shell| shell.read_run(|run| (run.id(), run.state().log.clone()));
+    let before = active(&mut shell);
+    assert_ne!(before.0, run);
+    shell.click("Session");
+    shell.open_session(landing);
+    shell.update_and_notify(|root| {
+        if root.app.sessions.open_plan_row() != Some(event.id.as_str()) {
+            root.app.sessions.toggle_row(event.id.clone());
+        }
+    });
+    shell.click("Whole run");
+    shell.expect_no_target("Use Session 2", "this run cannot resume yet");
+    shell.expect_contains(crate::encounters::BLOCKED_BY_RUN);
+    assert_eq!(shell.explicit_play(), harbor);
+    assert_eq!(active(&mut shell), before);
+    shell.capture_step("plan-warning-live-run");
 }
 
 /// The same two lines in two notes. The choice in Setup must not consume either plan.

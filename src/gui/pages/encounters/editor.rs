@@ -314,7 +314,8 @@ fn head(
     }
     // A save comes first: the plan links the file. The button keeps its place, so Save does not move.
     // An encounter in a fight has one more button there, and its row keeps the act.
-    let start = page.start_button().filter(|_| !group);
+    let retry = page.retrying_fight();
+    let start = page.start_button().filter(|_| !group && !retry);
     let in_fight = start
         .as_ref()
         .is_some_and(|start| start.another().is_some());
@@ -381,6 +382,11 @@ fn head(
                 .child(toolbar(None))
                 .child(title)
         }
+    };
+    let help = if retry {
+        Some("Return to Session to start the fight from its plan line.")
+    } else {
+        help
     };
     head.children(help.map(kit::help))
 }

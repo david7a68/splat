@@ -127,10 +127,9 @@ pub(crate) fn render_in(
         return column.into_any_element();
     }
     if host == Host::Timeline
-        && let Some(why) = rows.fight_problem()
+        && let Some(warning) = crate::gui::pages::sessions::fight::warning(rows)
     {
-        let words = format!("Planned fights are hidden. {why}");
-        column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
+        column = column.child(warning);
     }
     let line = |label: &str, inside: AnyElement| {
         let label = div()

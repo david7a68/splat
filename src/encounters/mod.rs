@@ -22,7 +22,7 @@ use splat::content::{
 use splat_campaign::changes::{ANY, Seen};
 use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
-use splat_content_ui::requests::Ask;
+use splat_content_ui::requests::{Ask, PlanRetry};
 use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
 use std::{
@@ -474,11 +474,15 @@ impl Encounters {
 
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
-        let session = self.open.from_session;
-        let file = self.open.id();
+        let ask = match self.open.retry.take() {
+            Some(line) => Some(Ask::BackToFight(line)),
+            None => self
+                .open
+                .from_session
+                .map(|id| Ask::BackToSession(id, self.open.id())),
+        };
         self.leave_for_list();
-        self.asks
-            .extend(session.map(|session| Ask::BackToSession(session, file)));
+        self.asks.extend(ask);
     }
 
     pub fn toggle_row(&mut self, key: &str) {

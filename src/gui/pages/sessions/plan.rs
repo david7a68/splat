@@ -92,6 +92,7 @@ const ICONS_FROM: Pixels = px(380.0);
 
 pub(super) fn render(
     root: &mut SplatRoot,
+    rows: &Rc<Rows>,
     carry: bool,
     width: Pixels,
     window: &mut Window,
@@ -99,18 +100,8 @@ pub(super) fn render(
 ) -> Drawn {
     let opening = std::mem::take(&mut root.app.sessions.plan_view().opens);
     let index = root.app.lookup.index();
-    let rows = with_plan(root, |sessions, _, book, plan| {
-        sessions.open_plan(book, plan, index.as_deref())
-    });
-    let Some(rows) = rows else {
-        return Drawn {
-            head: div(),
-            rows: div(),
-        };
-    };
-    let details = event_details(root, &rows, window, cx);
-    let head = head(root, width, window, cx);
-    let lines = plan_rows(root, &rows, details, window, cx);
+    let details = event_details(root, rows, window, cx);
+    let lines = plan_rows(root, rows, details, window, cx);
 
     let sessions = &mut root.app.sessions;
     let scene = scene_field(sessions, cx);
@@ -136,17 +127,10 @@ pub(super) fn render(
         });
         kit::v_flex().child(heading).children(lines)
     });
-    let problem = rows.fight_problem().map(|why| {
-        kit::Message::new(
-            kit::Tone::Warning,
-            format!("Planned fights are hidden. {why}"),
-        )
-        .small()
-    });
-    let empty = lines.is_empty() && scene.is_none() && problem.is_none();
+    let empty = lines.is_empty() && scene.is_none() && rows.fight_warning().is_none();
     // The note scrolls to the new task on Enter. Its field stays at the Add
     // strip, even when Events and the note share a scroll.
-    let head = head.children(scene).children(problem);
+    let head = head(root, rows, scene, width, window, cx);
     let empty = empty.then(|| {
         let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
@@ -169,6 +153,8 @@ pub(super) fn render(
 /// The Add strip and this plan's rest messages. They stay while **Events** is closed.
 pub(super) fn head(
     root: &mut SplatRoot,
+    rows: &Rows,
+    scene: Option<AnyElement>,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -182,7 +168,13 @@ pub(super) fn head(
         let footer = kit::panes::message_footer("session-rests", lines)?;
         Some(footer.max_h(window.viewport_size().height / 3.0))
     });
-    kit::v_flex().flex_none().child(strip).children(rests)
+    let problem = super::fight::warning(rows);
+    kit::v_flex()
+        .flex_none()
+        .child(strip)
+        .children(rests)
+        .children(scene)
+        .children(problem)
 }
 
 /// What the open plan says at the foot of the page.
@@ -1033,7 +1025,6 @@ fn plan_rows(
     with_plan(root, |sessions, _, book, plan| {
         let session = sessions.gv_selected();
         let primary = !sessions.asks_to_record;
-        let view = sessions.plan_view();
         let shape = book.shape();
         let events = shape.of_session(session);
 
@@ -1046,12 +1037,21 @@ fn plan_rows(
             });
             row.map(|row| Reveal::Focus(row.id.key(row.number)))
         };
-        let reveal = match view.reveal.take() {
+        let reveal = match sessions.plan_view().reveal.take() {
             Some(Reveal::File(file)) => row_of(file),
             reveal => reveal,
         };
         let command = match &reveal {
             Some(Reveal::Check(name, mark)) => rows.check_key(name, mark),
+            Some(Reveal::Retry(line)) => {
+                let key = rows.retry_key(plan, line);
+                if key.is_none() {
+                    sessions
+                        .acts
+                        .refuse("The plan line changed. Choose a fight in Events.");
+                }
+                key
+            }
             _ => None,
         };
         let count = events.len() + rows.list.len();
@@ -1062,7 +1062,7 @@ fn plan_rows(
         let mut draw = Draw {
             rows,
             plan,
-            open: view.open.clone(),
+            open: sessions.plan_view().open.clone(),
             details,
             primary,
         };
@@ -1080,7 +1080,7 @@ fn plan_rows(
                 Some(Reveal::Row(key) | Reveal::Focus(key)) => *key == line.key,
                 Some(Reveal::Added) => slot + 1 == count,
                 Some(Reveal::File(_)) => false,
-                Some(Reveal::Check(..)) => command.as_ref() == Some(&line.key),
+                Some(Reveal::Check(..) | Reveal::Retry(_)) => command.as_ref() == Some(&line.key),
                 Some(Reveal::AfterRemoval(at)) => {
                     kit::pane_step::neighbor(*at, count) == Some(slot)
                 }

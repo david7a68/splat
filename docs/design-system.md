@@ -4499,10 +4499,12 @@ IDs and carry properties before offering the action and again before writing. If
 name the file and leave both notes unchanged. Write the links and lines in one act. Its Undo removes
 both and keeps unrelated edits.
 
-When Splat cannot read a plan’s fight links, name the note and the property to check.
-Keep the warning with the Add strip in **Events**, even with no rows. Hide the planned fights
-and their actions in this note. Keep its events, groups, rests and editor available.
-Journey checks still work, but cannot add a fight to this plan until its links can be read.
+When Splat cannot read a plan’s fight links, name the note from the sessions folder and
+the property to check. Keep the warning with the Add strip even when **Events** is closed.
+Hide the planned fights and their actions in this note. Keep its events, groups, rests and
+editor available. Journey checks still work, but cannot add a fight to this plan until its
+links can be read. If every link belongs to a different session, warn about a damaged
+carry property but keep this note’s own fights available.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
@@ -4840,8 +4842,15 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   in the menu. Number repeated fights in plan order on both **Events** and the DM screen.
   **Setup** and **Resume fight** stay with the chosen line until the fight has an event. Then the event
   offers the way back. **Start another fight** on that row also completes the row at round one.
+  If saving a draft stops a planned start at a conflict, resolving it leaves the editor open.
+  Show how to return to **Session** in place of starting from the editor. **Back to session**
+  opens **Events** and focuses the same line’s action. If the line changed, ask the DM to
+  choose again. If changed fight links block a start during a session note conflict, name the
+  file and direct the DM to resolve the conflict in **Session**.
   A fight started without choosing a line uses the first line for its encounter that has no setup.
-  Use that line for its travel day and for completion. If every line has a setup, take no day
+  Use that line for its travel day and for completion. In setup, show the day beside the session.
+  Before the first day, show the time since departure. Include the journey name on hover and
+  in speech. Check the plan again at the start of round one. If every line has a setup, take no day
   and complete no line. Keep that decision at round one. Deleting an older setup or
   moving a line cannot transfer a completed fight to a different line. Undo of round one releases
   the automatic choice. Redo restores it. Other lines keep their own actions.
@@ -4851,13 +4860,17 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   Each **Carry over** keeps **Resume fight** on the matching or newly inserted link. A completed parent,
   a heading or a played fight on the same line can drop out. The other links keep their
   own state. Playing the copied fight takes only its line, even after another carry.
+  Check the line in the new session before using a travel day. Say when its journey is in
+  an earlier session, the chosen line is gone or unreadable links hide the check. Name a
+  previous event only if the session has one.
   Starting in a different session without carrying the plan takes neither session’s line.
   A continuation can use an exact match in that session only if the line has no setup of its own.
   The fallback for a single edited line applies only within the plan that chose the fight.
   An open row lists the members. An encounter with only its party says `No creatures yet.` and has
   **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
-  it was, and links to the whole run and the Timeline.
+  it was, and links to the whole run and the Timeline. Before asking which session to use
+  for an unfinished run, check that the fight can resume.
 - **Group.** **Add to fight…** and **Edit**. **Edit** opens the group in Encounters, as the one of a fight does.
 - **Planned rest.** An open task `Short rest` or `Long rest` of the plan. It has an order, and no action of its own:
   the rest of the party ticks it.
