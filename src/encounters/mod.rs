@@ -248,12 +248,18 @@ impl Encounters {
         {
             if key.is_none_or(|key| self.needs_catalogue(key)) {
                 self.reading.want();
-            } else if !self.reading.busy() {
-                // An earlier file check can have installed this snapshot without
-                // changing the editor. Lookup now confirms the same files.
+            } else if !self.reading.busy() && self.read_is_current(&active, campaigns.modules()) {
+                // A file check can install a snapshot without updating the editor.
+                // Lookup can confirm it, but its reply can predate our last save.
                 self.refresh_editor();
             }
         }
+    }
+
+    fn read_is_current(&self, active: &Campaign, modules: &[Module]) -> bool {
+        self.basis
+            .as_ref()
+            .is_some_and(|basis| basis.holds(active, modules))
     }
 
     // Never do this in read_now. Starting a fight must check the roster the DM saw.
@@ -303,11 +309,7 @@ impl Encounters {
         let first = self.snapshot.is_none();
         let since = (!first).then(|| self.note_words.seen());
         let read = self.reading.poll(&active, &self.modules, since, ctx);
-        let holds = |basis: &Basis| basis.holds(&active, &self.modules);
-        if !self.reading.busy()
-            && read.is_none()
-            && self.basis.as_ref().is_some_and(|basis| !holds(basis))
-        {
+        if !self.reading.busy() && read.is_none() && !self.read_is_current(&active, &self.modules) {
             self.reading.want();
         }
         self.active = Some(active);
