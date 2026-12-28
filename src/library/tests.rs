@@ -1258,6 +1258,123 @@ fn a_discarded_draft_goes_back_to_its_own_entry() {
         }
     }
 
+    // A copy in the campaign permits a rename inside the package. The list
+    // on screen still shows Wolf alone when the draft follows it to Grey.
+    #[derive(Debug)]
+    enum Rename {
+        Discard,
+        FromBear,
+        Save,
+        Reload,
+        KeepMoved,
+        ReloadMoved,
+        Reselect,
+        Restart,
+    }
+    for case in [
+        Rename::Discard,
+        Rename::FromBear,
+        Rename::Save,
+        Rename::Reload,
+        Rename::KeepMoved,
+        Rename::ReloadMoved,
+        Rename::Reselect,
+        Rename::Restart,
+    ] {
+        let mut bench = Bench::new(&["Bear", "Wolf"]);
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        let wolf = bench.file("Wolf.md");
+        let grey = bench.file("Grey.md");
+        let copy = bench.campaign.path.join("Pack.md");
+        let dawn = bench.draft("Wolf.md", "Leave at dawn.");
+        bench.library.save();
+        bench.frame();
+        let first = format!("{dawn}\nWait here.\n");
+        let dusk = first.replace("dawn", "dusk");
+        let outside = format!("{dawn}\nStay together.\n");
+        let expected = match case {
+            Rename::Discard | Rename::FromBear => &dawn,
+            Rename::Reload | Rename::ReloadMoved => &outside,
+            Rename::KeepMoved => &dusk,
+            Rename::Save | Rename::Reselect | Rename::Restart => &first,
+        };
+        // Make the bytes match the eventual baseline, so a wrong destination
+        // would pass the writer's check and silently replace Pack.
+        fs::write(&copy, expected).unwrap();
+        bench.library.refresh_destination(&bench.module.path);
+        if matches!(case, Rename::FromBear) {
+            bench.during_load(|b| {
+                b.library.edit(b.visible_row("Bear.md"));
+                b.library
+                    .edit_draft(&(b.read("Bear.md") + "\nIn the den.\n"));
+            });
+            bench.library.edit(bench.visible_row("Wolf.md"));
+        } else {
+            bench.during_load(|b| b.library.edit_draft(&first));
+            match case {
+                Rename::Discard => bench.library.discard(),
+                Rename::Reload => {
+                    bench.write("Wolf.md", &outside);
+                    bench.library.refresh_destination(&bench.module.path);
+                    assert_eq!(bench.disk(), "changed");
+                    bench.library.lose_draft();
+                }
+                // Save lets even the old product reach the second choice.
+                _ => bench.library.save(),
+            }
+        }
+        let mut words = bench.read("Wolf.md").replace("dawn", "dusk");
+        let changed = matches!(case, Rename::KeepMoved | Rename::ReloadMoved);
+        bench.during_load(|b| {
+            b.library.edit_draft(&words);
+            fs::rename(&wolf, &grey).unwrap();
+            if changed {
+                b.write("Grey.md", &outside);
+            }
+            b.library.refresh_destination(&b.module.path);
+        });
+        if changed {
+            assert_eq!(bench.disk(), "moved", "{case:?}");
+            if matches!(case, Rename::KeepMoved) {
+                bench.library.keep_draft();
+            } else {
+                bench.library.lose_draft();
+            }
+            words = format!("{expected}\nFollow the stream.\n");
+            bench.during_load(|b| {
+                b.library.edit_draft(&words);
+                b.library.refresh_destination(&b.campaign.path);
+            });
+        } else if matches!(case, Rename::Reselect) {
+            bench.library.edit_draft(expected);
+            bench.library.edit(bench.visible_row("Bear.md"));
+            bench.library.edit(bench.visible_row("Grey.md"));
+            bench.library.edit_draft(&words);
+        }
+        assert_eq!(bench.library.open_file().as_ref(), Some(&grey), "{case:?}");
+        assert_eq!(bench.read("Grey.md"), *expected, "{case:?}");
+        assert!(bench.library.dirty());
+        assert_eq!(bench.library.draft_text(), words);
+        if matches!(case, Rename::Restart) {
+            let mut drafts = Drafts::new(Some(bench.campaign.id));
+            restart(&mut bench, &mut drafts, |_| fs::remove_file(&grey).unwrap());
+        } else {
+            fs::remove_file(&grey).unwrap();
+        }
+        let files = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(
+            fs::read_to_string(&copy).unwrap(),
+            *expected,
+            "keep the campaign copy after rename and {case:?}"
+        );
+        assert_eq!(bench.disk(), "missing", "Grey is gone after {case:?}");
+        assert_eq!(bench.library.draft_text(), words);
+        assert_eq!(bench.files(), files, "Save after rename and {case:?}");
+    }
+
     // Undo can follow a move, but a known copy cannot become the missing file.
     for seen in [true, false] {
         let mut bench = Bench::new(&["Ash", "Birch"]);

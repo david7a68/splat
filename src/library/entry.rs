@@ -804,7 +804,8 @@ impl Library {
             Owner::Campaign(_) => note.owner.checked_file(&note.path).err(),
             _ => None,
         };
-        if refusal.is_some() || matches!(self.move_id(), Some(MoveId::InSource { .. })) {
+        let origin = self.move_id();
+        if refusal.is_some() || matches!(origin, Some(MoveId::InSource { .. })) {
             files.retain(|&at| new.notes[at].owner.key() == note.owner.key());
         }
         if files.len() != 1
@@ -825,6 +826,19 @@ impl Library {
                 let Note { owner, path, .. } = new.notes[file].clone();
                 if let Err(why) = owner.checked_file(&path) {
                     return self.set_disk(Err(why));
+                }
+                // The old list can lack a known copy. Carry the check to both
+                // the draft and the new row, even if the DM must choose first.
+                if here.is_none()
+                    && let Some(id) = draft_id(&note)
+                {
+                    let checked =
+                        origin.and_then(|id| id.checked(&mut DraftScan::new(new), owner.key()));
+                    self.draft_origin = DraftOrigin::Checked(checked);
+                    self.checkpoint = None;
+                    self.next_edits.remove(&(note.file(), id));
+                    self.next_edits
+                        .insert((new.notes[file].file(), id), NextEdit::Checked(checked));
                 }
                 let text = Arc::from(&*new.notes[file].text);
                 if note.manifest_gone || *text != *note.text {
