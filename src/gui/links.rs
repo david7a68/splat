@@ -600,7 +600,11 @@ pub(crate) fn note_created(
     made: Result<MadeNote, CreateError>,
 ) -> Result<MadeNote, CreateError> {
     match &made {
-        Ok(note) => note_written(root, campaign, &note.relative),
+        Ok(note) => {
+            if !root.app.lookup.follow_created(campaign, note) {
+                note_written(root, campaign, &note.relative);
+            }
+        }
         Err(CreateError::Template(..)) => {
             root.app.lookup.files_written(Changed::templates(campaign))
         }
@@ -1927,13 +1931,36 @@ mod tests {
             let made = items.find(|item| item.entry.name == name);
             dir.join(&made.expect("the made note").entry.path)
         };
+        // A plain note takes a path even though the Library has no row for it.
+        shell.show_page(Page::Library);
+        shell.update_app(|app| {
+            app.library.open_new_entry();
+            app.library.edit_new_entry(|entry| {
+                entry.set_folder("Notes");
+                entry.name = "Quiet Mere".into();
+            });
+        });
+        let blocked = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                assert_eq!(app.library.new_entry.path(), "Notes/Quiet Mere.md");
+                app.library.create_blocked(&app.campaigns)
+            })
+        };
+        assert_eq!(blocked(&mut shell), None);
+        shell.show_page(Page::World);
         let mere = make(&mut shell, "Quiet Mere");
+        shell.show_page(Page::Library);
+        assert_eq!(
+            blocked(&mut shell).as_deref(),
+            Some("Notes/Quiet Mere.md is already there.")
+        );
         let path = file(&mut shell, "Quiet Mere");
         // An editor that saves other line endings changes no word.
         let words = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, words.replace('\n', "\r\n")).unwrap();
         assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
         assert!(!path.exists());
+        assert_eq!(blocked(&mut shell), None);
         let pool = make(&mut shell, "Still Pool");
         let file = file(&mut shell, "Still Pool");
         std::fs::write(&file, "More words.\n").unwrap();

@@ -268,6 +268,11 @@ impl CopyNames {
         }
     }
 
+    pub fn add_plain(&mut self, entry: &Entry) {
+        self.other.extend(links::names_of(entry));
+        self.last = splat_content::memo::Memo::new(1);
+    }
+
     /// The roster can ask again each frame while the name stays the same.
     pub fn warning(&self, name: &str, source: Option<Uuid>, path: &str) -> Option<String> {
         let id = source.as_ref().map_or(&[][..], |id| id.as_bytes());

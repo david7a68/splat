@@ -1626,7 +1626,11 @@ impl Splat {
         let root = open.as_ref().map(|campaign| &*campaign.path);
         self.screen
             .follow(root, self.page == Page::Screen, activated, ctx);
-        let check_drafts = self.lookup.poll(ctx, &self.campaigns);
+        let check = self.lookup.poll(ctx, &self.campaigns);
+        let check_drafts = !matches!(check, lookup::ReaderCheck::None);
+        if matches!(check, lookup::ReaderCheck::Added(_)) {
+            self.library.plain_note_added();
+        }
         let index = self.lookup.index();
         let generation = index.as_ref().map(|index| index.generation());
         let members = &mut self.party.by_hand;
@@ -1645,6 +1649,10 @@ impl Splat {
         }
         if reload || check_drafts && self.encounters.needs_file_check() {
             self.encounters.refresh_content(&self.campaigns);
+        } else if let lookup::ReaderCheck::Added(entry) = check
+            && let Some(campaign) = &open
+        {
+            self.encounters.add_plain_name(campaign, &entry);
         }
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);

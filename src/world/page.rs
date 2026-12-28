@@ -565,6 +565,7 @@ pub struct WorldPage {
     /// The changes to equal tasks must be undone newest first.
     ticks: HashMap<TaskGroup, VecDeque<TaskUndo>>,
     checks: Option<(u64, Arc<Checks>)>,
+    broken_for: Arc<Vec<(String, String)>>,
     /// Each note that cannot be read: its path, the cause and the whole words.
     broken: Vec<(String, String, String)>,
     groups: Option<GroupsKept>,
@@ -811,6 +812,11 @@ impl WorldPage {
             });
             !changes.is_empty()
         });
+        // The same message on a new read can have a different cause.
+        if Arc::ptr_eq(&self.broken_for, &index.broken_world) {
+            return;
+        }
+        self.broken_for = index.broken_world.clone();
         self.broken = index
             .broken_world
             .iter()
@@ -3221,5 +3227,152 @@ mod tests {
         assert!(step(&mut page, act).is_some(), "Redo needs the same draft");
         assert_eq!(text(), open);
         assert_eq!(page.matching(&to).unwrap().tick.answer, "Instead");
+    }
+
+    #[test]
+    fn one_note_edit_shares_the_other_files_warnings() {
+        use splat::content::work::folders_walked;
+
+        for count in [128, 20_000] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+            let write =
+                |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+            for i in 0..count {
+                write(
+                    &format!("Wrong {i}.md"),
+                    "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+                );
+            }
+            let id = Uuid::from_u128(5);
+            let gate = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: location\nsplat_status: Sealed\n---\n\n# Gate\n"
+            );
+            write("Gate.md", &gate);
+            write("Market.md", "# Market\n\nQuiet.\n");
+            let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let mut page = WorldPage::default();
+            page.follow_campaign(campaign.id);
+            page.refresh(&index, &campaign);
+            assert_eq!(page.broken.len(), count);
+            let rows = page.broken.as_ptr();
+            let walks = folders_walked();
+            for (path, text) in [
+                ("Gate.md", gate.replace("Sealed", "Open")),
+                ("Market.md", "# Market\n\nBusy.\n".into()),
+            ] {
+                write(path, &text);
+                let next = index.followed(&[path.into()].into()).unwrap();
+                page.refresh(&next, &campaign);
+                assert_eq!(folders_walked(), walks);
+                assert_eq!(next.errors.len(), count);
+                assert_eq!(next.broken_world.len(), count);
+                assert!(
+                    std::ptr::eq(&index.errors[0], &next.errors[0]),
+                    "{path}: share diagnostics at {count}"
+                );
+                assert!(
+                    std::ptr::eq(&index.broken_world[0], &next.broken_world[0]),
+                    "{path}: share file names at {count}"
+                );
+                assert_eq!(
+                    page.broken.as_ptr(),
+                    rows,
+                    "{path}: keep explanations at {count}"
+                );
+                index = next;
+            }
+
+            for (front, wrong) in [("---\ntags: [coast\n---\n", true), ("", false)] {
+                write("Market.md", &format!("{front}# Market\n\nBusy.\n"));
+                let next = index.followed(&["Market.md".into()].into()).unwrap();
+                let at = next.at_path("Market.md").unwrap();
+                let facts = page.reader.facts(&next.items[at], &next);
+                assert_eq!(facts.warnings.len(), usize::from(wrong));
+                if wrong {
+                    assert!(facts.warnings[0].starts_with("Market.md: "));
+                }
+                assert_eq!(next.errors.len(), count + usize::from(wrong));
+                assert_eq!(folders_walked(), walks);
+                index = next;
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_repair_follows_disk_and_the_list_follows_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+        let file = dir.path().join("Pier.md");
+        let market = dir.path().join("Market.md");
+        let list = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        let group = "---\nsplat_schema: 2\nsplat_id: {\n---\nAn outside edit.\n";
+        std::fs::write(&file, list).unwrap();
+        let header = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000005\nsplat_kind: world\nsplat_name: Market\nsplat_type: location\n---\n\n# Market\n\n";
+        std::fs::write(&market, format!("{header}- [ ] Who owns the quay?\n")).unwrap();
+        std::fs::write(dir.path().join("Bell.md"), [0xff]).unwrap();
+        let before = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        let mut page = WorldPage::default();
+        page.follow_campaign(campaign.id);
+        page.reader
+            .follow_index(Some(&campaign), Some(&before), true);
+        page.refresh(&before, &campaign);
+        let question = before.world_checks.questions.iter().next().unwrap();
+        assert!(
+            page.decide(page.question(&before, question).unwrap()),
+            "{:?}",
+            page.acts.refusal()
+        );
+        let tick = page.acts.next(false).unwrap().id;
+        let rows = page.broken.clone();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|(path, why, _)| path == "Pier.md" && why.contains("opens a list"))
+        );
+        assert!(page.press_repair(&campaign, "Pier.md"));
+        page.edit_repair("My unfinished repair.");
+
+        // The outside edit is still waiting for a scan when another note is saved.
+        std::fs::write(&file, group).unwrap();
+        std::fs::write(&market, format!("{header}Two quays.\n")).unwrap();
+        let mut index = Arc::new(before.followed(&["Market.md".into()].into()).unwrap());
+        page.refresh(&index, &campaign);
+        let open = page.open_repair().unwrap();
+        assert_eq!(
+            open.disk.as_deref(),
+            Some(group),
+            "the editor checks the file"
+        );
+        assert!(
+            !page.acts.newest_first().any(|act| act.id == tick),
+            "the outside edit ends the tick's Undo"
+        );
+        assert_eq!(page.broken, rows, "the list belongs to the accepted scan");
+
+        for (text, cause) in [
+            (group, Some("opens a group")),
+            ("# Pier\n\nRepaired.\n", None),
+            (list, Some("opens a list")),
+            ("# Pier\n\nRepaired again.\n", None),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            index = index.checked().unwrap();
+            page.refresh(&index, &campaign);
+            let found = page.broken_rows().find(|(path, ..)| path == "Pier.md");
+            assert_eq!(found.is_some(), cause.is_some(), "{text}");
+            if let Some(cause) = cause {
+                assert!(found.unwrap().1.contains(cause), "{text}");
+            }
+            assert!(
+                page.broken_rows()
+                    .any(|(path, why, _)| path == "Bell.md" && why == "Not a text file")
+            );
+            assert_eq!(
+                page.open_repair().unwrap().draft.as_str(),
+                "My unfinished repair."
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
     }
 }

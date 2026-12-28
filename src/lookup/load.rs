@@ -9,7 +9,7 @@ use splat::content::{Requirements, required_references};
 
 type NameOrder = (Vec<(String, u64)>, String, Uuid);
 
-/// What follows from the items alone.
+/// Shared while existing items keep their positions and identities.
 #[derive(Clone, Default)]
 pub(super) struct Tables {
     /// The relative order of the original positions stays fixed across additions.
@@ -29,6 +29,9 @@ pub(super) struct Tables {
     pub names: imbl::OrdMap<String, Vec<usize>>,
     pub world: imbl::Vector<usize>,
     pub world_set: RoaringBitmap,
+    /// World notes whose saved requirements are literal and resolved in this catalogue.
+    /// Rebuilding the tables without a catalogue drops this evidence.
+    literal_requirements: RoaringBitmap,
     /// What a search finds, by section.
     pub sections: HashMap<presentation::Section, Arc<RoaringBitmap>>,
 }
@@ -83,11 +86,14 @@ impl Tables {
         }
     }
 
-    pub(super) fn of(index: &ContentIndex) -> Self {
+    pub(super) fn of(index: &ContentIndex, catalogue: Option<&Catalogue>) -> Self {
         let items = &index.items;
         let mut t = Self::default();
-        for at in 0..items.len() {
+        for (at, item) in items.iter().enumerate() {
             t.add(index, at);
+            if item.in_world() && catalogue.is_some_and(|c| item.literal_requirements(c)) {
+                t.literal_requirements.insert(at as u32);
+            }
         }
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_cached_key(|&at| items[at].name_order());
@@ -102,6 +108,25 @@ impl Tables {
 }
 
 impl Item {
+    /// A name can become an ID in the catalogue. Check the saved fields before that step.
+    fn literal_requirements(&self, catalogue: &Catalogue) -> bool {
+        if !self.is_private()
+            || self.is_note()
+            || !self.entry.flags.is_empty()
+            || !self.entry.fields.contains_key("splat_requires")
+        {
+            return false;
+        }
+        let folder = catalogue.campaign_files.as_ref();
+        let Some(saved) = folder.and_then(|folder| folder.note(&self.entry.path)) else {
+            return false;
+        };
+        !saved.fields.values().any(has_link_mapping)
+            && requirements(saved).is_some_and(|needs| {
+                !needs.is_empty() && needs.iter().all(|need| catalogue.resolves_once(need))
+            })
+    }
+
     pub(super) fn name_order(&self) -> NameOrder {
         (
             crate::library::natural_key(&self.lower),
@@ -370,6 +395,7 @@ impl ContentIndex {
             errors.extend(items.iter().filter_map(Item::property_fault));
             images = scan.images;
         }
+        errors.sort();
         items.sort_by_cached_key(Item::name_order);
         for group in items.chunk_by_mut(|a, b| a.lower == b.lower) {
             let shared = group
@@ -403,8 +429,8 @@ impl ContentIndex {
             modules: modules.to_vec(),
             items: items.into_iter().map(Arc::new).collect(),
             usable,
-            duplicate_world,
-            errors,
+            duplicate_world: Arc::new(duplicate_world),
+            errors: errors.into(),
             generation,
             last_full_read: generation,
             catalogue: Some(catalogue.revision()),
@@ -412,12 +438,12 @@ impl ContentIndex {
             images: Arc::new(images),
             canvases: Arc::new(Canvases::new(canvases)),
             spelling,
-            broken_world,
+            broken_world: Arc::new(broken_world),
             session_names: Arc::new(session_names),
             ..Default::default()
         };
         index.template_hints = index.read_templates();
-        index.tables = Arc::new(Tables::of(&index));
+        index.tables = Arc::new(Tables::of(&index, Some(&catalogue)));
         let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
         index.bodies = Arc::new(crate::body_search::Bodies::new(
             index.items.iter().enumerate().filter_map(|(at, item)| {
@@ -573,7 +599,7 @@ impl ContentIndex {
         next.world_order.replace(at, Some(&self.items[at]), &item);
         next.items[at] = Arc::new(item);
         next.loot = Default::default();
-        next.tables = Arc::new(Tables::of(&next));
+        next.tables = Arc::new(Tables::of(&next, None));
         next
     }
 
@@ -774,6 +800,30 @@ impl ContentIndex {
         let mut regroup = false;
         for (at, item) in notes {
             let kept = kept(at, &item);
+            if item.entry.fields.contains_key("splat_requires") && (!kept || files.len() != 1) {
+                return None;
+            }
+            // An edit to one other World note can reuse the choice of copies only
+            // while the same files own the same names and IDs.
+            if !self.duplicate_world.is_empty() && at.is_none_or(|at| self.items[at].has_mentions())
+            {
+                let at = at?;
+                let healthy = |note: &Item| {
+                    note.is_private()
+                        && note.in_world()
+                        && note.entry.flags.is_empty()
+                        && note.property_fault().is_none()
+                        && !note.entry.fields.contains_key("splat_requires")
+                };
+                if files.len() != 1
+                    || !kept
+                    || self.files_with_id(item.entry.id) != [at]
+                    || !healthy(&self.items[at])
+                    || !healthy(&item)
+                {
+                    return None;
+                }
+            }
             let old = at.or(gone).map(|at| &self.items[at]);
             let builtin = |item: &Item| {
                 let mut same = self.titled(&item.lower);
@@ -863,7 +913,7 @@ impl ContentIndex {
         {
             return next.add_plain(self, at, names);
         }
-        next.tables = Arc::new(Tables::of(&next));
+        next.tables = Arc::new(Tables::of(&next, None));
         // A second file with an id is a choice for the DM, which a load prepares.
         let alone = |&at: &usize| next.files_with_id(next.items[at].entry.id) == [at];
         if !moved.iter().all(alone) {
@@ -979,6 +1029,20 @@ impl ContentIndex {
             && self.world_target(entry, "creature") == Some(*at)
     }
 
+    /// The tables keep the identity of each target. A later edit can have left it with a fault.
+    fn still_available(&self, at: usize, needs: &[Reference]) -> bool {
+        let ready = |need: &Reference| {
+            self.position_of(need).is_some_and(|at| {
+                let target = &self.items[at];
+                self.files_with_id(target.entry.id) == [at]
+                    && !target.is_note()
+                    && target.entry.flags.is_empty()
+                    && self.usable_in_play(target)
+            })
+        };
+        self.tables.literal_requirements.contains(at as u32) && needs.iter().all(ready)
+    }
+
     /// The place of a changed file, and its new item. A file that is gone has none.
     fn read_changed(
         &self,
@@ -1017,10 +1081,7 @@ impl ContentIndex {
         {
             return None;
         }
-        let linked = old.is_none_or(|old| old.has_mentions());
-        if old.is_some_and(|old| old.duplicate_identity)
-            || linked && !self.duplicate_world.is_empty()
-        {
+        if old.is_some_and(|old| old.duplicate_identity) {
             return None;
         }
         let stamp = world::Stamp::at(&file).filter(|_| !external);
@@ -1054,16 +1115,19 @@ impl ContentIndex {
         let item = if splat_note {
             let mut entry = Entry::parse(path, &text).ok()?;
             let kind = old.map_or("world", |old| &old.entry.kind);
+            let explicit = entry.fields.get("splat_requires");
+            let needs = requirements(&entry)?;
             if entry.kind != kind
                 || (old.is_none() && entry.key.is_some())
-                || entry.fields.contains_key("splat_requires")
-                || old.is_some_and(|old| old.entry.fields.contains_key("splat_requires"))
+                || explicit != old.and_then(|old| old.entry.fields.get("splat_requires"))
                 || entry.fields.values().any(has_link_mapping)
+                || explicit.is_some()
+                    && (!entry.flags.is_empty() || !self.still_available(at?, &needs))
             {
                 return None;
             }
             if let Some(old) = old
-                && requirements(&entry)? != requirements(&old.entry)?
+                && needs != requirements(&old.entry)?
             {
                 return None;
             }
@@ -1101,7 +1165,8 @@ impl ContentIndex {
     /// Put the item at its position with its words. The connections follow after.
     fn put(&mut self, at: usize, item: Item) {
         let item = Arc::new(item);
-        if let Some(old) = self.items.get(at) {
+        let previous = self.items.get(at);
+        if let Some(old) = previous {
             old.spelling(&mut self.spelling, false);
         }
         item.spelling(&mut self.spelling, true);
@@ -1109,9 +1174,19 @@ impl ContentIndex {
             words.replace(at, |add| link_texts(&item, add));
         }
         if item.is_note() {
-            let prefix = format!("{}: ", item.entry.path);
-            self.errors.retain(|error| !error.starts_with(&prefix));
-            self.errors.extend(item.property_fault());
+            // A move takes the old path's property warning with it.
+            let old = previous.and_then(|note| note.property_fault());
+            let new = item.property_fault();
+            if old != new {
+                if let Some(old) = old
+                    && let Ok(at) = self.errors.binary_search(&old)
+                {
+                    self.errors.remove(at);
+                }
+                if let Some(new) = new {
+                    self.errors.insert_ord(new);
+                }
+            }
         }
         let old = self
             .items
