@@ -16,6 +16,35 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     shell.expect_index();
     shell.screen_reader();
     let file = shell.screen_file();
+    // The search sits over Party. Its buttons move neither the choice nor the row behind it.
+    shell.press("alt-1 down");
+    shell.expect_row(0, "Down enters the Party list");
+    shell.press("alt-n");
+    shell.type_text("goblin");
+    let first = shell.target_starting("Goblin Boss · ");
+    assert_eq!(shell.accessible("Button", &first)["selected"], true);
+    shell.press("tab");
+    shell.expect_focus("Clear search");
+    shell.press("down");
+    shell.expect_focus("Clear search");
+    assert_eq!(shell.accessible("Button", &first)["selected"], true);
+    shell.press("space");
+    shell.expect_focus("Search entries to pin");
+    shell.expect_no_target(&first, "Space clears the search");
+    shell.type_text("goblin");
+    shell.press("down");
+    let second = shell.target_starting("Goblin Minion · ");
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    shell.press("tab tab");
+    shell.expect_focus("Cancel");
+    shell.press("up");
+    shell.expect_focus("Cancel");
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    shell.capture_step("screen-tile-tabs__entry-cancel");
+    shell.press("enter");
+    shell.expect_no_target("Search entries to pin", "Enter on Cancel closes the search");
+    file.expect_bytes(MIXED.as_bytes(), "Cancel adds nothing");
+
     shell.press("alt-1 tab right");
     shell.expect_tab_of("mixed", "Lookup", "Right in the strip");
     shell.press("left ctrl-k");

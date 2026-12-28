@@ -98,12 +98,10 @@ impl Search {
         chosen.or(ids.first().copied())
     }
 
-    pub(crate) fn step(&mut self, index: &ContentIndex, key: &gpui::Keystroke) -> bool {
+    fn step(&mut self, index: &ContentIndex, command: kit::ListCommand) -> bool {
         let chosen = self.chosen(index);
         let ids = self.ids(index);
-        let command = kit::ListCommand::from_key(key, true).filter(|key| key.is_arrow());
-        let at = ids.iter().position(|id| Some(*id) == chosen);
-        if let Some((command, at)) = command.zip(at)
+        if let Some(at) = ids.iter().position(|id| Some(*id) == chosen)
             && let Some(next) = command.step(Some(at), ids.len(), 1, false)
         {
             self.chosen = Some(ids[next]);
@@ -112,6 +110,10 @@ impl Search {
         }
         false
     }
+}
+
+fn arrow(event: &gpui::KeyDownEvent) -> Option<kit::ListCommand> {
+    kit::ListCommand::from_key(&event.keystroke, true).filter(|key| key.is_arrow())
 }
 
 /// The search of a tile, or of the dialog in Arrange.
@@ -126,17 +128,14 @@ fn search_at<'a>(
     }
 }
 
-/// The field of a search, and the handler of the arrows that move its choice.
+/// The input owns the arrow keys and Enter.
 pub(crate) fn field(
     root: &mut SplatRoot,
     id: impl Into<ElementId>,
     tile: Option<&TileKey>,
     take: impl Fn(&mut SplatRoot, Uuid, &mut Window, &mut Context<SplatRoot>) + 'static,
     cx: &mut Context<SplatRoot>,
-) -> Option<(
-    kit::TextField,
-    impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
-)> {
+) -> Option<kit::TextField> {
     let search = search_at(root, tile, cx)?;
     let label = match search.replaces {
         None => SEARCH_HINT,
@@ -164,15 +163,16 @@ pub(crate) fn field(
             }
         }));
     let step = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-        if let Some(index) = root.app.lookup.index()
+        if let Some(command) = arrow(event)
+            && let Some(index) = root.app.lookup.index()
             && let Some(search) = search_at(root, stepped.as_ref(), cx)
-            && search.step(&index, &event.keystroke)
+            && search.step(&index, command)
         {
             cx.stop_propagation();
             cx.notify();
         }
     });
-    Some((field, step))
+    Some(field.list_keys(step))
 }
 
 fn id(key: &TileKey, part: &str) -> ElementId {
@@ -351,7 +351,7 @@ pub(crate) fn picker(
             self::take(root, &taken, id, window, cx);
         }
     };
-    let (field, step) = field(root, id(key, "search"), Some(key), take, cx)?;
+    let field = field(root, id(key, "search"), Some(key), take, cx)?;
     let close = on_grid(cx, &key.grid, false, move |root, window, cx| {
         close(root, &closed, window, cx);
     });
@@ -364,7 +364,12 @@ pub(crate) fn picker(
         .density(Density::Read)
         .on_click(move |_, window, cx| close(&(), window, cx));
     let line = kit::h_flex()
-        .capture_key_down(step)
+        // An unused arrow here would focus a row in the tile behind the search.
+        .on_key_down(|event, _, cx| {
+            if arrow(event).is_some() {
+                cx.stop_propagation();
+            }
+        })
         .h(Density::Read.row())
         .child(div().flex_1().min_w_0().child(field))
         .child(cancel);

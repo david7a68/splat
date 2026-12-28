@@ -4,7 +4,7 @@ use super::tabs::Destination;
 use super::tiles::entries::{self, MORE_MATCH, MORE_THAN_ONE, Search};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, Pin, resolve_at, resolved::Resolved};
-use gpui::{AnyElement, Context, InteractiveElement, ParentElement, Window, div};
+use gpui::{AnyElement, Context, ParentElement, Window};
 
 pub(super) struct GridSearch {
     dest: Destination,
@@ -60,8 +60,7 @@ pub(super) fn dialog(
         return None;
     }
     const SEARCH: &str = "arrange-entry-search";
-    let (field, step) = entries::field(root, SEARCH, None, choose, cx)?;
-    let field = div().capture_key_down(step).child(field);
+    let field = entries::field(root, SEARCH, None, choose, cx)?;
     let search = &mut root.pages.screen.grid_search.as_mut()?.search;
     let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
     if let Some(index) = root.app.lookup.index() {

@@ -227,7 +227,30 @@ fn an_entry_can_be_added_a_second_time() {
     let mut shell = world_at("screen-arrange-twice", crate::gui::WINDOW_SIZE);
     playing(&mut shell);
     shell.expect_index();
+    shell.screen_reader();
     shell.click("Arrange");
+    shell.click_through(&["Add tile", "Entry"]);
+    shell.type_text("goblin");
+    let first = shell.target_starting("Goblin Boss · ");
+    shell.expect_accessible_toggle("Button", &first, "True");
+    shell.press("tab");
+    shell.expect_focus("Clear search");
+    shell.press("down");
+    shell.expect_focus("Clear search");
+    shell.expect_accessible_toggle("Button", &first, "True");
+    shell.capture_step("screen-arrange-twice__entry-clear");
+    shell.press("shift-tab up down");
+    shell.expect_focus("Search entries to pin");
+    let second = shell.target_starting("Goblin Minion · ");
+    shell.expect_accessible_toggle("Button", &second, "True");
+    shell.press("up");
+    shell.expect_accessible_toggle("Button", &first, "True");
+    tab_within(&mut shell, 12, "", "Cancel");
+    shell.press("down");
+    shell.expect_focus("Cancel");
+    shell.expect_accessible_toggle("Button", &first, "True");
+    shell.press("enter");
+
     for name in ["Verori", "Cinder Wolf", "Verori"] {
         shell.click_through(&["Add tile", "Entry"]);
         shell.type_text(name);
