@@ -354,9 +354,6 @@ impl Encounters {
         if let Some(old) = &self.snapshot {
             new.keep_names(old);
         }
-        if let Some(run) = &mut self.run {
-            run.run_index = new.runs.index.clone();
-        }
         if !self.waiting.is_empty()
             && let Ok(files) = disk::Files::new(&campaign.path, &new)
         {
@@ -373,6 +370,7 @@ impl Encounters {
         self.settings.read(&new.options);
         self.note_words.follow(new.notes_read.take(), &new);
         self.snapshot = Some(new);
+        self.share_run_index();
         self.basis = Some(basis);
         self.note_run_folder();
     }

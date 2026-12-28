@@ -183,11 +183,28 @@ impl Encounters {
 
     fn install_run(&mut self, mut run: Run, entry: RunEntry) {
         run.hold_file(InWindow(()));
-        if let Some(snapshot) = &self.snapshot {
-            run.run_index = snapshot.runs.index.clone();
-        }
         self.run = Some(run);
+        self.share_run_index();
         self.go_to_run = Some(entry);
+    }
+
+    /// The campaign list and the open fight can arrive in either order.
+    /// Only share the index if both read the same folder for the same campaign.
+    pub(super) fn share_run_index(&mut self) {
+        let index = self
+            .matching_run_list()
+            .map(|(_, files)| files.index.clone());
+        if let (Some(run), Some(index)) = (&mut self.run, index) {
+            run.run_index = index;
+        }
+    }
+
+    fn matching_run_list(&self) -> Option<(&Campaign, &snapshot::Runs)> {
+        let active = self.active.as_ref()?;
+        let folder = self.run()?.path_in(active.id)?.parent()?;
+        let snapshot = self.snapshot.as_ref()?;
+        (snapshot.runs_directory(active).as_deref() == Ok(folder))
+            .then_some((active, &snapshot.runs))
     }
 
     fn open_paused(&mut self, path: &Path, active: &Campaign) -> Result<(), String> {
@@ -220,9 +237,7 @@ impl Encounters {
     pub fn open_duplicate_reason(&self) -> Option<&'static str> {
         let run = self.run()?;
         let reason = self.saved_files().duplicate_reason(run.id())?;
-        let active = self.active.as_ref()?;
-        let folder = run.path_in(active.id)?.parent()?;
-        (self.run_directory(active).as_deref() == Some(folder)).then_some(reason)
+        self.matching_run_list().map(|_| reason)
     }
 
     /// Redo replays the original step, but the save and the Timeline may have changed since Undo.
@@ -271,12 +286,16 @@ impl Encounters {
         };
         let folder = path.parent()?;
         let mut own;
-        let files = if self.run_directory(active).as_deref() == Some(folder) {
-            self.read_runs_again(active);
+        let files = if let Some((listed, _)) = self.matching_run_list() {
+            // The list keeps its original campaign path while the fight is open.
+            self.read_runs_again(&listed.clone());
             &self.snapshot.as_ref()?.runs
         } else {
-            // A restored fight can precede the first read or outlive a failed one.
-            own = snapshot::Runs::default();
+            // The open fight keeps its own file observations until the list covers it.
+            own = snapshot::Runs {
+                index: run.run_index.clone(),
+                ..Default::default()
+            };
             let folder = Ok(folder.to_owned());
             own.read(active, folder, Again::Changes { written: false });
             &own
