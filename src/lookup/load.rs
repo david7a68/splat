@@ -587,7 +587,7 @@ impl ContentIndex {
                 self.groups.insert(entry.id, groups);
             }
         }
-        self.parents = Arc::new(parents);
+        self.parents = Arc::new(places::Parents::new(parents));
         self.relationships = world::related::Relationships::load(self);
         let checks = kept.map(|(before, pages)| (&*before.world_checks, pages));
         self.world_checks = Arc::new(world::checks::run(self, checks));

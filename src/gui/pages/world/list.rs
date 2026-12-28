@@ -115,9 +115,8 @@ impl OpenTree {
     fn of(page: &WorldPage, index: &ContentIndex, notes: &WorldRows) -> Self {
         let mut tree = Self::default();
         let mut closed = None;
-        for n in 0..notes.len() {
+        for (at, depth) in notes.all_rows() {
             kit::key_list::visit(1);
-            let (at, depth) = notes.get(n).expect("a note in the tree");
             if closed.is_some_and(|closed| depth > closed) {
                 continue;
             }
@@ -638,8 +637,7 @@ fn rows(
         if !open {
             continue;
         }
-        for n in 0..notes.len() {
-            let (at, depth) = notes.get(n).expect("a note in this group");
+        for (at, depth) in notes.all_rows() {
             let id = index.items[at].entry.id;
             kit::key_list::visit(1);
             rows.push(Flat::Note { id, depth });

@@ -2244,6 +2244,218 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
 }
 
 #[test]
+fn a_common_place_search_reads_only_the_requested_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use matching::POSTINGS_READ;
+    let work = [200usize, 2_000].map(|size| {
+        let (dir, campaign) = campaign_with(&[]);
+        let name = |n: usize| {
+            let site = match n % 10 {
+                0 => "Atoll",
+                1 => "Mire",
+                2..=5 => "East Moor",
+                _ => "West Mire",
+            };
+            format!("{site} {n}")
+        };
+        for n in 0..size {
+            let mut fields = String::from("type: location");
+            if !n.is_multiple_of(10) {
+                let offset = match n % 10 {
+                    1 => 0,
+                    2..=5 => 1,
+                    _ => 2,
+                };
+                fields += &format!("\nin: '[[{}]]'", name(n / 10 * 10 + offset));
+            }
+            let title = name(n);
+            let text = new_world(&title, &fields, &format!("# {title}\n\nBy the water.\n"));
+            put(dir.path(), &format!("Sites/{title}.md"), &text);
+        }
+        let index = load(&campaign);
+        let filter = creature_filter::Filter::default();
+        // Atoll drops out first. The second letter hides East Moor as well.
+        [("m", 9), ("mi", 5)].map(|(words, per_island)| {
+            let count = size / 10 * per_island;
+            let before = entry_work_done();
+            POSTINGS_READ.set(0);
+            let (found, answer) = index.world_found(words, &filter);
+            let groups = index.world_list(&found, false);
+            let best = index.world_best(answer.as_ref(), found).unwrap();
+            let rows = &groups[&(1, "Locations".to_owned())];
+            assert_eq!(rows.len(), count);
+            assert_eq!(rows.first_in(&best), Some(0));
+            for row in (0..36).chain([count / 2, count - 1]) {
+                let (at, depth) = rows.get(row).unwrap();
+                assert_eq!(rows.row_of(&index, at), Some(row));
+                let expected = if words == "mi" {
+                    let root_count = size / 10;
+                    if row < root_count {
+                        (1 + row * 10, 0)
+                    } else {
+                        let n = row - root_count;
+                        (n / 4 * 10 + 6 + n % 4, 0)
+                    }
+                } else {
+                    let offset = [1, 2, 6, 7, 8, 9, 3, 4, 5][row % 9];
+                    let depth = [0, 1, 2, 2, 2, 2, 1, 1, 1][row % 9];
+                    (row / 9 * 10 + offset, depth)
+                };
+                assert_eq!(
+                    (&index.items[at].entry.name, depth),
+                    (&name(expected.0), expected.1)
+                );
+            }
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            )
+        })
+    });
+    assert!(
+        work.iter().flatten().all(|&(rank, rows, postings)| {
+            rank <= 128 && (38..=128).contains(&rows) && postings <= 128
+        }),
+        "ranks, rows and postings at 200 and 2,000 notes {work:?}"
+    );
+}
+
+#[test]
+fn filtered_places_follow_the_shown_parents_in_name_order() {
+    use matching::shelf::RoaringBitmap;
+    let (dir, campaign) = campaign_with(&[]);
+    let sites = [
+        ("Bay", "Pool"),
+        ("Cave 10", "Bay"),
+        ("Cave 2", "Bay"),
+        ("Cove", "Gone"),
+        ("Dock", "Cave 2"),
+        ("Isle", "Isle"),
+        ("Jetty", "Bay"),
+        ("Pool", "Reef"),
+        ("Reef", "Pool"),
+    ];
+    let write = |i: usize, title: &str, parent: &str, fields: &str, text: &str| {
+        let fields = format!("in: '[[{parent}]]'\n{fields}");
+        let note = world_file(Uuid::from_u128(i as u128 + 1), title, &fields, text);
+        let path = format!("{}.md", sites[i].0);
+        put(dir.path(), &path, &note);
+        path
+    };
+    let location = "type: location";
+    for (i, &(title, parent)) in sites.iter().enumerate() {
+        write(i, title, parent, location, "");
+    }
+    let initial = load(&campaign);
+    let position =
+        |index: &ContentIndex, i: usize| index.position(Uuid::from_u128(i as u128 + 1)).unwrap();
+    let positions = |index: &ContentIndex| {
+        (0..sites.len())
+            .map(|i| position(index, i))
+            .collect::<Vec<_>>()
+    };
+    let id = |i| initial.items[position(&initial, i)].entry.id;
+    assert!(!initial.in_place_loop(id(0)));
+    assert!(initial.in_place_loop(id(5)));
+    assert_eq!(
+        initial.place_loop_words(id(5)).as_deref(),
+        Some("Isle is in Isle. Change one of them.")
+    );
+    assert_eq!(
+        initial.place_loop_words(id(7)).as_deref(),
+        Some("Pool is in Reef, and Reef is in Pool. Change one of them.")
+    );
+    let key = (1, "Locations".to_owned());
+    let listed = |index: &ContentIndex| {
+        let found = index.world_found("", &creature_filter::Filter::default()).0;
+        index.world_list(&found, false).remove(&key).unwrap()
+    };
+    let old = listed(&initial);
+    let expected = [
+        (3, 0),
+        (5, 0),
+        (7, 0),
+        (0, 1),
+        (2, 2),
+        (4, 3),
+        (1, 2),
+        (6, 2),
+        (8, 0),
+    ];
+    let original = || {
+        assert_eq!(old.len(), expected.len());
+        for (row, (i, depth)) in expected.into_iter().enumerate() {
+            assert_eq!(old.get(row), Some((position(&initial, i), depth)));
+        }
+    };
+    original();
+    let compare = |index: &ContentIndex| {
+        let mut sites = positions(index);
+        sites.retain(|&at| index.world_group_key(at) == key);
+        index.sort_positions(&mut sites);
+        for mask in 1usize..(1 << sites.len()) {
+            let subset: Vec<_> = sites
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &at)| (mask & (1 << i) != 0).then_some(at))
+                .collect();
+            let want = index.location_tree(&subset);
+            let found: RoaringBitmap = subset.iter().copied().map(number).collect();
+            let rows = index.world_list(&found, false).remove(&key).unwrap();
+            assert_eq!(rows.len(), subset.len());
+            assert_eq!(rows.get(rows.len()), None);
+            for (row, &(at, depth)) in want.iter().enumerate() {
+                assert_eq!(rows.get(row), Some((at, depth)));
+                assert_eq!(rows.row_of(index, at), Some(row));
+                assert_eq!(
+                    rows.first_in(&RoaringBitmap::from_iter([number(at)])),
+                    Some(row)
+                );
+            }
+            for at in &sites {
+                if !found.contains(number(*at)) {
+                    assert_eq!(rows.row_of(index, *at), None);
+                }
+            }
+            let best: RoaringBitmap = sites.iter().step_by(2).copied().map(number).collect();
+            let first = want.iter().position(|&(at, _)| best.contains(number(at)));
+            assert_eq!(rows.first_in(&best), first);
+        }
+    };
+    compare(&initial);
+    let mut index = initial.clone();
+    for (title, parent, fields, text, same_links) in [
+        ("Bay", "Pool", location, "A harbour.", true),
+        ("Bay", "Pool", "type: npc", "", true),
+        ("Bay", "Pool", "type: location\nwhen: 2026-01-01", "", true),
+        ("Bay", "Reef", location, "", false),
+        ("West Bay", "Reef", location, "", false),
+    ] {
+        let path = write(0, title, parent, fields, text);
+        let next = index.followed(&[path].into()).unwrap();
+        assert_eq!(Arc::ptr_eq(&index.parents, &next.parents), same_links);
+        if !text.is_empty() {
+            assert!(old.keeps_order(&listed(&next)));
+        }
+        compare(&next);
+        original();
+        let names = |index: &ContentIndex| {
+            let rows = listed(index);
+            (0..rows.len())
+                .map(|row| {
+                    let (at, depth) = rows.get(row).unwrap();
+                    (index.items[at].entry.name.clone(), depth)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&next), names(&load(&campaign)));
+        index = next;
+    }
+}
+
+#[test]
 fn places_groups_and_events_connect_from_both_ends() {
     let city = Uuid::new_v4();
     let zarel = "  type: npc\n  in: '[[The Arena]]'\n  part_of: ['[[Guild]]', '[[Nobody]]']";
