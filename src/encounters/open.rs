@@ -45,6 +45,8 @@ pub struct Open {
     pub from_session: Option<Uuid>,
     /// The first save links the encounter in the plan of that session.
     pub(super) plan_on_save: bool,
+    /// The number belongs to this editor through discard, Undo and recovery.
+    pub(super) draft_number: Option<list::DraftNumber>,
     pub expanded: Option<String>,
     /// The DM went on from the name to the search.
     pub past_name: bool,
@@ -301,8 +303,8 @@ pub(super) enum Destination {
 }
 
 impl Encounters {
-    pub(super) fn park(&mut self, id: Uuid, open: Open) {
-        self.drafts.put(id, &open);
+    pub(super) fn park(&mut self, id: Uuid, mut open: Open) {
+        self.drafts.put(id, &mut open);
         self.waiting.insert(id, open);
     }
 
@@ -476,7 +478,7 @@ impl Encounters {
             (id, was)
         });
         if let Some((key, _)) = self.open.title() {
-            self.drafts.forget_title(self.open.id().expect("an editor"));
+            self.drafts.forget_title(&self.open);
             // A result of `Add to encounter` ends with the draft that it can change.
             self.acts.move_owner(key, &mut Acts::default());
         }
@@ -505,6 +507,12 @@ impl Encounters {
             if held.kept() {
                 self.park(id, held);
             }
+        }
+        // A discard or a restart releases the number while the editor is away.
+        if next.draft_number.is_some()
+            && let Some(id) = next.id()
+        {
+            self.drafts.put_title(id, &mut next);
         }
         self.open = next;
         self.ledger.forget();
@@ -648,7 +656,7 @@ impl Encounters {
         open.release_clean_groups(&mut self.rolls);
         self.open.from_session = open.from_session;
         let id = open.id().expect("discarded editor");
-        self.drafts.forget_title(id);
+        self.drafts.forget_title(&open);
         let gone = match self.fresh(&open, id) {
             Ok(Some(fresh)) => {
                 self.open = fresh;

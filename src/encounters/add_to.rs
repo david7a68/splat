@@ -244,8 +244,10 @@ impl Encounters {
             rows.remove(at);
             open.expanded.take_if(|open| *open == made.key);
         }
-        if !open.kept() && self.take_parked(id).is_some() {
-            self.drafts.forget_title(id);
+        if !open.kept()
+            && let Some(removed) = self.take_parked(id)
+        {
+            self.drafts.forget_title(&removed);
         }
         self.ledger.forget();
         Ok(())

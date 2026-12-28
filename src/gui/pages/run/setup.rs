@@ -207,7 +207,7 @@ pub(super) fn session(root: &SplatRoot, run: &Run) -> impl IntoElement + use<> {
         .added_to_name(to)
         .unwrap_or_else(|| absent.to_owned());
     let name = to
-        .and_then(|id| sessions.gv_name_of(id))
+        .and_then(|id| sessions.distinct_name(id))
         .unwrap_or_else(|| which.clone());
     let label = kit::secondary_text(which)
         .id("run-setup-session")

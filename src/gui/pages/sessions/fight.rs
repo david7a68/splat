@@ -170,13 +170,12 @@ fn perform(
     if !open(root, Some(id))? {
         return Ok(());
     }
-    if matches!(root.app.page, Page::Sessions | Page::Encounters)
-        && let Some(run) = root.app.encounters.run_mut()
+    if let Some(run) = root.app.encounters.run_mut()
         && run.state().phase == Phase::Setup
     {
-        // The plan row can be in a different session. Returning to Setup keeps the choice.
+        // A named setup keeps its session even when play waits after a restart.
         run.page.setup_session = Some(id);
-        if !confirmed {
+        if !confirmed && root.app.page != Page::Screen {
             return Ok(());
         }
     }

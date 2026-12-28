@@ -368,6 +368,8 @@ pub(super) struct LedgerInputs {
     start_blocked: Option<&'static str>,
 }
 
+pub type FightDetails = Result<ReadRun, (Tone, String)>;
+
 /// A played fight, read from its file.
 pub struct ReadRun {
     pub id: Uuid,
@@ -397,21 +399,34 @@ fn fight_row_id(path: &Path, id: Option<Uuid>) -> String {
 
 pub(super) type Prints = HashMap<Box<str>, Option<Print>>;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct DraftNumber {
+    title: (bool, String),
+    number: usize,
+}
+
 /// The parked editors have no file in common with a saved fight, even when their
 /// encounter has the same id. Only the editor entering or leaving the list changes.
 #[derive(Default)]
 pub(super) struct DraftIndex {
     notes: KeyedNames<Uuid>,
     pub(super) owners: plan::OwnerCache,
-    titles: HashMap<Uuid, ((bool, String), usize)>,
     twins: HashMap<(bool, String), BTreeMap<usize, Uuid>>,
     pub(super) changed: Revised<()>,
 }
 
 impl DraftIndex {
-    fn number(&self, id: Uuid, key: &(bool, String)) -> Option<usize> {
-        let (old, number) = self.titles.get(&id)?;
-        (old == key).then_some(*number)
+    fn number(&self, open: &Open, key: &(bool, String)) -> Option<usize> {
+        let label = open
+            .draft_number
+            .as_ref()
+            .filter(|label| &label.title == key)?;
+        // A new draft can take the number between a discard and its Undo.
+        let owner = self
+            .twins
+            .get(key)
+            .and_then(|twins| twins.get(&label.number));
+        (owner.is_none() || owner.copied() == open.id()).then_some(label.number)
     }
 
     fn next(&self, key: &(bool, String)) -> usize {
@@ -419,35 +434,37 @@ impl DraftIndex {
         last.map_or(1, |(n, _)| n + 1)
     }
 
-    pub(super) fn put(&mut self, id: Uuid, open: &Open) {
+    pub(super) fn put(&mut self, id: Uuid, open: &mut Open) {
         self.put_title(id, open);
         self.notes.put(id, open.notes());
     }
 
-    pub(super) fn put_title(&mut self, id: Uuid, open: &Open) {
+    pub(super) fn put_title(&mut self, id: Uuid, open: &mut Open) {
         let group = open.group.is_some();
-        let name = open.title().expect("an editor").1;
-        let name = shown_name(&name);
+        let name = open.title_and_path().expect("an editor").0;
+        let name = shown_name(name);
         let key = (group, links::fold(name));
-        if self.number(id, &key).is_none() {
-            self.forget_title(id);
+        let number = self.number(open, &key).unwrap_or_else(|| {
+            self.forget_title(open);
             let number = self.next(&key);
-            self.twins
-                .entry(key.clone())
-                .or_default()
-                .insert(number, id);
-            self.titles.insert(id, (key, number));
-        }
+            open.draft_number = Some(DraftNumber {
+                title: key.clone(),
+                number,
+            });
+            number
+        });
+        self.twins.entry(key).or_default().insert(number, id);
         self.changed.revise(|_| Changed::Yes);
     }
 
-    pub(super) fn forget_title(&mut self, id: Uuid) {
-        if let Some((key, number)) = self.titles.remove(&id)
-            && let Some(twins) = self.twins.get_mut(&key)
+    pub(super) fn forget_title(&mut self, open: &Open) {
+        if let Some(label) = &open.draft_number
+            && let Some(twins) = self.twins.get_mut(&label.title)
+            && twins.get(&label.number).copied() == open.id()
         {
-            twins.remove(&number);
+            twins.remove(&label.number);
             if twins.is_empty() {
-                self.twins.remove(&key);
+                self.twins.remove(&label.title);
             }
         }
     }
@@ -460,6 +477,23 @@ impl DraftIndex {
 }
 
 impl Open {
+    /// A draft with a file uses the folder for display only. An unfiled draft’s number
+    /// belongs to its name in the search too.
+    fn title_and_path(&self) -> Option<(&str, Option<&str>)> {
+        if let Some(group) = &self.group {
+            let path = group.baseline.as_ref().map(|_| group.path.as_str());
+            return Some((&group.name, path));
+        }
+        let draft = self.draft.as_ref()?;
+        let path = draft.baseline.as_ref().map(|_| draft.path.as_str());
+        Some((&draft.name, path))
+    }
+
+    pub(super) fn filed_name(&self) -> Option<&str> {
+        let (name, path) = self.title_and_path()?;
+        path.map(|_| shown_name(name))
+    }
+
     pub(super) fn notes(&self) -> &NoteBody {
         match &self.draft {
             Some(draft) => &draft.notes,
@@ -635,20 +669,15 @@ impl Encounters {
             return design::layout::label_with_file(name, path);
         }
         let number = self
-            .drafts
-            .number(id, &key)
+            .editor(id)
+            .and_then(|open| self.drafts.number(open, &key))
             .unwrap_or_else(|| self.drafts.next(&key));
         format!("{name} · Draft {number}")
     }
 
     pub fn editor_label(&self, open: &Open) -> Option<String> {
-        if let Some(group) = &open.group {
-            let path = group.baseline.as_ref().map(|_| group.path.as_str());
-            return Some(self.draft_label(group.id, &group.name, true, path));
-        }
-        let draft = open.draft.as_ref()?;
-        let path = draft.baseline.as_ref().map(|_| draft.path.as_str());
-        Some(self.draft_label(draft.id, &draft.name, false, path))
+        let (name, path) = open.title_and_path()?;
+        Some(self.draft_label(open.id()?, name, open.group.is_some(), path))
     }
 
     pub fn saved_runs(&self) -> SavedRuns {
@@ -872,16 +901,15 @@ impl Encounters {
     }
 
     /// The saved fight at `target`, when it still is the one that the row showed.
-    pub fn read_fight(
-        &self,
-        target: &RunTarget,
-        ended: bool,
-        active: &Campaign,
-    ) -> Result<ReadRun, String> {
-        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
+    pub fn read_fight(&self, target: &RunTarget, ended: bool, active: &Campaign) -> FightDetails {
+        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)
+            .map_err(|why| (Tone::Error, why))?;
         let summary = saved.state.summary(saved.id);
         if summary.ended != ended || Some(summary.id) != target.id {
-            return Err("This saved fight changed. Press F5 to read it again.".into());
+            return Err((
+                Tone::Warning,
+                "This saved fight changed. Press F5 to read it again.".into(),
+            ));
         }
         Ok(read_run(summary, Rewards::from_saved(&saved)))
     }
@@ -1254,7 +1282,6 @@ impl Open {
         creatures: String,
     ) -> ListRow {
         let group = self.group.is_some();
-        let name = self.title().expect("an editor").1;
         let summary = if let Some(group) = &self.group {
             let cost = page.member_cost(group);
             design::joined([creatures.clone(), cost])
@@ -1287,7 +1314,7 @@ impl Open {
         ListRow {
             id: format!("draft:{id}"),
             name: page.editor_label(self).expect("an editor"),
-            plain_name: Some(shown_name(&name).to_owned()),
+            plain_name: self.filed_name().map(str::to_owned),
             detail: Detail::Text(detail.into()),
             creatures,
             sessions: String::new(),
@@ -1604,7 +1631,8 @@ impl Snapshot {
             item(
                 DELETE_FIGHT,
                 ListAction::Delete(target.clone()),
-                now.loading,
+                now.loading
+                    .or_else(|| target.duplicate_reason(page.saved_files())),
             )
         });
         let enter = if open {
@@ -1615,7 +1643,7 @@ impl Snapshot {
                 .then(|| ListAction::Resume(target.clone()))
         };
         ListRow {
-            id: run_row_id(&run.target()),
+            id: run_row_id(&target),
             name: run.encounter.clone(),
             plain_name: None,
             detail,
@@ -1827,10 +1855,16 @@ impl Snapshot {
                 ));
             }
         }
+        let target = run.target();
+        let duplicate = target.duplicate_reason(page.saved_files());
         let closed = open.then_some("Close this fight before deleting its save.");
-        items.push(item(DELETE_FIGHT, ListAction::Delete(run.target()), closed));
+        items.push(item(
+            DELETE_FIGHT,
+            ListAction::Delete(target.clone()),
+            closed.or(duplicate),
+        ));
         ListRow {
-            id: run_row_id(&run.target()),
+            id: run_row_id(&target),
             name: run.encounter.clone(),
             plain_name: None,
             detail: match run.saved_at {
@@ -1848,9 +1882,9 @@ impl Snapshot {
             items,
             kind: RowKind::Past {
                 source: run.source,
-                target: run.target(),
+                target,
                 encounter,
-                blocked: now.start.filter(|_| !open),
+                blocked: duplicate.or(now.start.filter(|_| !open)),
             },
         }
     }

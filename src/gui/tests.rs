@@ -3641,7 +3641,11 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
             shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
         }
         shell.type_in(field, "zzqq");
-        shell.expect_words(&format!("No {things} match “zzqq”."));
+        let subject = match page {
+            Page::Encounters => "ready encounters",
+            _ => things,
+        };
+        shell.expect_words(&format!("No {subject} match “zzqq”."));
         for (width, height) in [(960., 640.), (1920., 1080.), (1200., 800.)] {
             shell.resize(width, height);
             shell.expect_unclipped("Clear the search");

@@ -440,8 +440,8 @@ impl Encounters {
         if runs.unique(id).is_some() {
             return None;
         }
-        if file_named && runs.duplicate_on_disk(id) {
-            return Some(splat_session_records::encounter_run::KEEP_ONE_SAVE.to_owned());
+        if file_named && let Some(why) = target.duplicate_reason(runs) {
+            return Some(why.to_owned());
         }
         let directory = self.run_directory(self.active.as_ref()?)?;
         runs.resolve(&directory, id).err().map(|why| why.message())

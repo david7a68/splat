@@ -850,7 +850,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             let Some(row) = column.and_then(|column| column.row(at)) else {
                 return false;
             };
-            // A fight that cannot resume has no action, and is still the row that Delete takes.
+            // Keep the selected row even when it cannot resume.
             if let Some(action) = row.enter.clone() {
                 run(root, action);
                 cx.notify();
@@ -1052,7 +1052,7 @@ fn line(
         }
         Some(Line::Words(words)) => return Item::heading(kit::secondary_text(words.clone())),
         Some(Line::NoMatches(words)) => {
-            let things = ["encounters", "groups", "fights"][column.section as usize];
+            let things = ["ready encounters", "groups", "fights"][column.section as usize];
             return Item::heading(kit::NoMatches::new(SEARCH, things, words));
         }
         Some(Line::Columns) => return Item::heading(column_names(column.section, compact)),
@@ -1253,7 +1253,7 @@ fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
     let id = |part: &'static str| {
         ElementId::NamedChild(Arc::new(ElementId::Path(file.path.clone())), part.into())
     };
-    let message = kit::Message::new(kit::Tone::Warning, SharedString::from(file.words.clone()))
+    let message = kit::Message::new(kit::Tone::Error, SharedString::from(file.words.clone()))
         .small()
         .whole(id("words"), SharedString::from(file.detail.clone()));
     message.action(kit::OpenFile::Show(file.path.to_path_buf()).link(id("show")))
