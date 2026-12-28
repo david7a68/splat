@@ -10,7 +10,7 @@ pub use index::{BodyIndex, LiteralIndex, SearchIndex};
 #[cfg(any(test, feature = "test-support"))]
 pub use index::{DOCUMENTS_TOKENISED, LINE_LOOKUPS};
 pub use labels::Labels;
-pub use names::{KeyedNames, NameList, Shown};
+pub use names::{Columns, KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use names::{NAMES_INDEXED, NAMES_TESTED};
 #[cfg(any(test, feature = "test-support"))]

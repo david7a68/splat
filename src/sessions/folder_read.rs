@@ -106,7 +106,6 @@ pub struct SessionFolder {
     known: Known,
     now: Option<SystemTime>,
     notes: Vec<Note>,
-    rows: HashMap<Uuid, usize>,
     unreadable: Vec<Unreadable>,
     /// Why Splat could not list a folder in the session folder.
     unlisted: Vec<String>,
@@ -115,7 +114,7 @@ pub struct SessionFolder {
     old_notes: OldNotes,
     planned: Revised<PlannedIn>,
     remember_due: bool,
-    words: splat_content::matching::KeyedNames<PathBuf>,
+    words: super::search::Search,
     /// It goes up at each read of a note and each removal.
     words_revision: u64,
     /// The sessions with a folder of recordings. It stays when the DM deletes the audio: the
@@ -227,7 +226,9 @@ impl SessionFolder {
         let (words, revision) = (&mut self.words, &mut self.words_revision);
         self.files.retain(|path, kept| {
             if kept.seen != scan {
-                words.remove(path);
+                if let Some(note) = &kept.found.note {
+                    words.forget(path, note.id);
+                }
                 *revision += 1;
                 changed = true;
             }
@@ -269,14 +270,15 @@ impl SessionFolder {
         if before.is_some() && found.whole().is_some() {
             self.changed_notes.insert(path.clone());
         }
-        let words = found.note.as_ref().map(|note| {
-            let body = body.as_deref().unwrap_or_default();
-            format!("{}\n{}\n{body}", note.label(), note.date)
-        });
-        let words = words.unwrap_or_default().to_lowercase();
-        let words: std::collections::BTreeSet<_> = splat_content::matching::words(&words).collect();
-        self.words
-            .put(path.clone(), &Vec::from_iter(words).join(" "));
+        if let Some(note) = before.as_ref().and_then(|file| file.note.as_ref())
+            && found.note.as_ref().is_none_or(|after| after.id != note.id)
+        {
+            self.words.forget(&path, note.id);
+        }
+        if let Some(note) = &found.note {
+            self.words
+                .put(&path, note, body.as_deref().unwrap_or_default());
+        }
         self.words_revision += 1;
         // The list of old notes holds the print, so a plain note with other words is a change.
         let changed = before.as_ref() != Some(&found) || found.plain;
@@ -367,9 +369,9 @@ impl SessionFolder {
         {
             known.to_mut().insert(id, relative.to_owned());
         }
-        self.notes = order_notes(folder, notes, &known);
-        let rows = self.notes.iter().enumerate();
-        self.rows = rows.map(|(at, note)| (note.id, at)).collect();
+        let notes = order_notes(folder, notes, &known);
+        self.words.sort(&self.notes, &notes);
+        self.notes = notes;
         self.remember_due = true;
         self.follow_plans(folder);
     }
@@ -379,7 +381,7 @@ impl SessionFolder {
     }
 
     fn row_path(&self, id: Uuid) -> Option<&PathBuf> {
-        Some(&self.notes[*self.rows.get(&id)?].path)
+        Some(&self.notes[*self.words.rows().get(&id)?].path)
     }
 
     fn found(&self, id: Uuid) -> Option<&Found> {
@@ -387,7 +389,7 @@ impl SessionFolder {
     }
 
     pub(super) fn unique(&self, id: Uuid) -> Option<&Note> {
-        let note = self.notes.get(*self.rows.get(&id)?)?;
+        let note = self.notes.get(*self.words.rows().get(&id)?)?;
         self.found(id)?.whole()?;
         note.also.is_empty().then_some(note)
     }
@@ -396,7 +398,7 @@ impl SessionFolder {
         if self.any_unread {
             return None;
         }
-        let earlier = self.notes[*self.rows.get(&id)? + 1..].iter();
+        let earlier = self.notes[*self.words.rows().get(&id)? + 1..].iter();
         let mut awards = earlier.map(|note| &self.files[&note.path].found.awards);
         awards.find_map(|awards| {
             let (_, xp) = awards
@@ -406,13 +408,15 @@ impl SessionFolder {
         })
     }
 
-    pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
-        let search = search.to_lowercase();
-        let mut words = splat_content::matching::words(&search).peekable();
-        words.peek()?;
-        let paths = self.words.holding_each(words);
-        let ids = paths.filter_map(|path| Some(self.files.get(path)?.found.note.as_ref()?.id));
-        Some(ids.filter(|id| self.rows.contains_key(id)).collect())
+    pub(super) fn matches(&self, words: &str) -> super::search::Matches {
+        self.words.find(words)
+    }
+
+    #[cfg(test)]
+    pub(super) fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
+        splat_content::matching::words(search).next()?;
+        let rows = self.matches(&search.to_lowercase());
+        Some((0..rows.len()).map(|row| rows.id(row).unwrap()).collect())
     }
 
     pub(super) fn relative_file(&self, path: &Path) -> String {
@@ -466,7 +470,7 @@ impl SessionFolder {
     }
 
     fn follow_plans(&mut self, folder: &Path) {
-        let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
+        let (notes, rows, files) = (&self.notes, self.words.rows(), &self.files);
         let plans = |note: &Note| files.get(&note.path)?.found.plans.clone();
         self.planned.revise(|planned| {
             let mut any = false;

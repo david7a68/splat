@@ -59,7 +59,6 @@ pub struct State {
     /// The list opened from the keyboard: its search takes it, with the open session in view.
     list_opens: bool,
     pub(super) template_keys: crate::gui::kit::KeyList,
-    pub(super) list_index: crate::gui::kit::KeptIndex,
     old_keys: crate::gui::kit::KeyList,
     old_index: crate::gui::kit::KeptIndex,
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
