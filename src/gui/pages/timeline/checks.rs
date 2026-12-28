@@ -237,7 +237,11 @@ fn table_row(root: &SplatRoot, at: usize) -> kit::PickerRow<String> {
     let row = choices.get(key).expect("a listed table");
     let detail = row.detail.map(|_| {
         let file = &sources.tables.table(key).expect("a listed table").path;
-        kit::picker::Detail::FileKey(file.clone().into(), key.clone().into())
+        kit::picker::Detail::FileKey {
+            file: file.clone().into(),
+            key: key.clone().into(),
+            differences: sources.tables.key_differences(at).to_vec(),
+        }
     });
     kit::PickerRow {
         key: row.key,
@@ -291,12 +295,12 @@ fn table_field(
         None if !logic::shown(view.event) => picker.chosen(word, None),
         None => picker.placeholder(word),
     };
-    let dice = dice.map(|dice| kit::secondary_text(format!("· {dice}")).max_w_full());
-    let line = kit::wrapping_row()
-        .gap_x(S)
-        .gap_y(XS)
-        .child(controls(picker))
-        .children(dice);
+    let line = match dice {
+        Some(dice) => {
+            kit::fact::dotted_after(controls(picker), kit::secondary_text(dice).min_w_0())
+        }
+        None => kit::wrapping_row().child(controls(picker)),
+    };
     let has_results = !view.event.checks.is_empty();
     let help = has_results.then(|| "Changing tables keeps earlier rolls.".into());
     kit::field("Table for new rolls", help, None, line).pb(XS)

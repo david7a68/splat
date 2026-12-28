@@ -1917,8 +1917,8 @@ fn journey_table_choices_draw_only_the_visible_rows() {
     }
 }
 
-/// A plan between Outline and Lookup can be narrower than either panel. Each pair of tables
-/// shares a heading and the end of its keys. A roll of 17 tells us which one we used.
+/// A plan between Outline and Lookup can be narrower than either panel. Several tables
+/// share a heading. A roll of 17 tells us which one we used.
 #[test]
 fn journey_checks_fit_between_the_panels() {
     use crate::gui::kit::probe;
@@ -1928,16 +1928,65 @@ fn journey_checks_fit_between_the_panels() {
         let dice = "2d20kh1+1d4+1d6+5";
         let bridge = "The river by the ruined bridge after nightfall";
         let end = "river-crossing-by-the-ruined-bridge_2";
+        let table = |title: &str, key: &str, result: &str| {
+            format!(
+                "## {title}\n\n<!-- splat:rolls key={key} dice={dice} per=12h -->\n\n| Roll | Sight |\n| --- | --- |\n| 8-35 | {result} |\n"
+            )
+        };
+        let patrol = [
+            (
+                "harbour-crossing-north-by-the-ruined-bridge",
+                "harbour",
+                "bridge",
+            ),
+            (
+                "river-crossing-north-by-the-ruined-bridge",
+                "north",
+                "river",
+            ),
+            (
+                "river-crossing-south-by-the-ruined-bridge",
+                "south",
+                "river",
+            ),
+            ("river-crossing-south-by-the-ruined-bridge_2", "_2", "south"),
+        ];
+        let watch = [
+            (
+                "river-crossing-north-by-the-ruined-tower",
+                "north",
+                "ruined",
+            ),
+            (
+                "river-crossing-north-by-the-walled-tower",
+                "north",
+                "walled",
+            ),
+            (
+                "river-crossing-south-by-the-ruined-tower",
+                "south",
+                "ruined",
+            ),
+            (
+                "river-crossing-south-by-the-walled-tower",
+                "south",
+                "walled",
+            ),
+        ];
+        let groups = [("Watch", watch), ("Patrol", patrol)];
+        let road: String = groups
+            .iter()
+            .flat_map(|(title, choices)| {
+                choices.iter().map(move |(key, ..)| table(title, key, key))
+            })
+            .collect();
+        fs::write(shell.campaign().path.join("Patrol.md"), road).unwrap();
         for (road, side, result) in [
             ("North", "north", "A wolf howls."),
             ("South", "south", "A ferry arrives."),
         ] {
             let file = shell.campaign().path.join(format!("{road} Road.md"));
-            let table = |title: &str, key: &str| {
-                format!(
-                    "## {title}\n\n<!-- splat:rolls key={key} dice={dice} per=12h -->\n\n| Roll | Sight |\n| --- | --- |\n| 8-35 | {result} |\n"
-                )
-            };
+            let table = |title: &str, key: &str| table(title, key, result);
             let ford = table(heading, &format!("{side}-ford"));
             let river = table(
                 &format!("{heading} at high water"),
@@ -2083,6 +2132,28 @@ fn journey_checks_fit_between_the_panels() {
             let value = shell.expect_unclipped("Table for new rolls value");
             shell.expect_words(&south);
             shell.expect_contains(&format!("{dice} every 12 hours"));
+            let drawn = shell.drawn_words();
+            let (words, at) = drawn
+                .iter()
+                .find(|(s, _)| s.contains(dice))
+                .expect("the dice");
+            let below = at.top() >= button.bottom();
+            let dot = drawn.iter().any(|(s, dot)| {
+                s == "·"
+                    && dot.center().y >= at.top()
+                    && dot.center().y <= at.bottom()
+                    && dot.right() <= at.left()
+                    && dot.left() >= button.left() - crate::gui::theme::S
+            });
+            assert!(
+                !words.starts_with('·'),
+                "no leading dot before wrapped dice"
+            );
+            assert_eq!(dot, !below, "a dot only beside the table button on {host}");
+            if below {
+                let caption = shell.expect_text("Table for new rolls".into());
+                assert_eq!(at.left(), caption.left(), "align the dice with the field");
+            }
             // Scroll past the middle of the first field to see the whole row.
             shell.scroll_into_view("Enter a roll for Day 1, 12:00");
             shell.click(input);
@@ -2126,6 +2197,62 @@ fn journey_checks_fit_between_the_panels() {
             let changed = on_disk(&path, &id);
             assert_eq!(changed.checks_table.as_deref(), Some("north-ford"));
             assert_eq!(changed.checks, saved.checks);
+
+            // Two sets of four tables in one note. Show all the words that tell them apart.
+            shell.press("ctrl-k");
+            shell.scroll_into_view(&field);
+            shell.click(&field);
+            let label = |name, key| format!("{name} · Patrol.md · {key}");
+            for (name, choices) in groups {
+                shell.replace_in("Find a roll table", name);
+                shell.capture_layout(&format!("journey-{host}-{}", name.to_lowercase()));
+                let drawn = shell.drawn_words();
+                let mut seen = std::collections::HashSet::new();
+                for (key, a, b) in choices {
+                    let row = shell.expect_unclipped(&label(name, key));
+                    let shown = drawn
+                        .iter()
+                        .find(|(text, at)| {
+                            row.contains(&at.center()) && text.contains(a) && text.contains(b)
+                        })
+                        .map(|(s, _)| s.as_str())
+                        .unwrap_or_default();
+                    assert!(
+                        !shown.is_empty(),
+                        "show {a} and {b} in {key} on {host} at {:?}",
+                        shell.size()
+                    );
+                    assert!(seen.insert(shown), "a distinct key on each row");
+                    if shell.size().width >= px(1200.) {
+                        assert_eq!(shown, key, "show the whole key when there is room");
+                    }
+                }
+            }
+            let key = patrol[2].0;
+            let full = label("Patrol", key);
+            if host == "plan" {
+                if shell.size() == size(px(960.), px(640.)) {
+                    let row = shell.expect_unclipped(&full);
+                    shell.hint_at(row.center(), &full);
+                    shell.capture_step("journey-plan__patrol-hover");
+                    let search = shell.expect_unclipped("Find a roll table");
+                    shell.pointer_batch(vec![pointer::hover(search.center())]);
+                    shell.press("down down");
+                    shell.tab_into("Table for new rolls choices", 2);
+                    shell.settle();
+                    shell.capture_step("journey-plan__patrol-focus");
+                    assert!(shell.drawn_words().iter().any(|(text, _)| text == &full));
+                }
+                shell.click(&full);
+            } else {
+                shell.press("down down enter");
+            }
+            dismiss(shell);
+            let chosen = on_disk(&path, &id);
+            assert_eq!(chosen.checks_table.as_deref(), Some(key));
+            assert_eq!(chosen.checks, saved.checks);
+            shell.click("Close Lookup");
+            shell.scroll_into_view("Clear the check for Day 1");
             shell.click("Clear the check for Day 1");
             dismiss(shell);
             (button.size, visible)
