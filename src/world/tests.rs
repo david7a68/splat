@@ -377,6 +377,40 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
 
 #[test]
 fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
+    // A field's result goes to Recent actions only when that field has other words.
+    let mut desk = Desk::hob(&NEAR);
+    let status = InlineField::Status;
+    let recent = |desk: &Desk| desk.reader.acts.newest_first().next().unwrap().dismissed;
+    desk.reader.choose_words(status, "missing");
+    let changed = desk.read(HOB).replace("calm", "watchful");
+    desk.put(HOB, &changed);
+    desk.load();
+    desk.field(InlineField::Occupation, "Captain");
+    desk.show("Locations/Gate.md");
+    desk.field(status, "Guarded");
+    assert!(!recent(&desk), "other fields and notes keep the result");
+    desk.show(HOB);
+    desk.field(status, "away");
+    assert!(recent(&desk), "a draft supersedes the result");
+    desk.undo().unwrap();
+    assert_eq!(desk.read(HOB), hob().replace("calm", "watchful"));
+    assert_eq!(desk.reader.field_words(status), Some("away"));
+    assert_eq!(
+        desk.reader.field_words(InlineField::Occupation),
+        Some("Captain")
+    );
+    desk.show("Locations/Gate.md");
+    assert_eq!(desk.reader.field_words(status), Some("Guarded"));
+
+    let mut desk = Desk::hob(&NEAR);
+    desk.reader.choose_words(status, "missing");
+    let synced = desk.read(HOB).replace("missing", "wounded");
+    desk.put(HOB, &synced);
+    desk.load();
+    assert!(recent(&desk), "a sync supersedes the result");
+    assert!(desk.undo().unwrap_err().contains(HOB));
+    assert_eq!(desk.read(HOB), synced);
+
     let mut desk = Desk::hob(&NEAR);
     WRITES[0].1(&mut desk);
     let first = desk.read(HOB);

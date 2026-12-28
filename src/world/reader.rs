@@ -390,10 +390,31 @@ impl TextFocus {
     }
 }
 
+/// The value that a save result describes. Its Undo checks the file separately.
+struct FieldResult {
+    note: Uuid,
+    key: String,
+    saved: Value,
+}
+
+impl FieldResult {
+    fn superseded(&self, index: &ContentIndex) -> bool {
+        let Some(at) = index.position(self.note) else {
+            return true;
+        };
+        let entry = &index.items[at].entry;
+        let now = reader_field(entry, &self.key);
+        // Until the index catches up, it can still hold the words we replaced.
+        !holds_value(index, &self.key, now, &self.saved, &self.saved)
+            && index.is_current(&entry.path)
+    }
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub acts: Acts<Reader>,
     watch: Watch,
+    field_results: HashMap<ResultOrder, FieldResult>,
     /// Results that another note shows too: the group of a new member, the source of a reminder.
     elsewhere: Vec<(String, Uuid)>,
     pub campaign: Option<Campaign>,
@@ -480,6 +501,7 @@ impl Reader {
         let moved = generation(self.index.as_ref()) != generation(index);
         if self.campaign.as_ref().map(Campaign::place) != place {
             self.focus_text = None;
+            self.field_results.clear();
             self.campaign = campaign.cloned();
             self.acts.campaign(campaign.map(|campaign| campaign.id));
         }
@@ -491,6 +513,7 @@ impl Reader {
             return;
         }
         if let Some(index) = index {
+            self.retire_results(|result| result.superseded(index));
             for draft in self.fields.iter_mut().filter(|draft| !draft.dirty()) {
                 // An index from before a write holds the value that the write replaced.
                 if let Some(at) = index.position(draft.note)
@@ -555,6 +578,7 @@ impl Reader {
         *self = Self {
             acts: old.acts,
             watch: old.watch,
+            field_results: old.field_results,
             elsewhere: old.elsewhere,
             campaign: old.campaign,
             index: old.index,
@@ -791,6 +815,45 @@ impl Reader {
 
 /// Writes and their results.
 impl Reader {
+    fn record_field(
+        &mut self,
+        campaign: &Campaign,
+        note: Uuid,
+        change: Change,
+        key: &str,
+        saved: Value,
+    ) -> String {
+        let object = self.record(campaign, note, change);
+        // Keep only the values of results in this reader's history.
+        let active = self
+            .acts
+            .newest_first()
+            .map(|act| act.id)
+            .collect::<HashSet<_>>();
+        self.field_results.retain(|id, _| active.contains(id));
+        let result = FieldResult {
+            note,
+            key: key.to_owned(),
+            saved,
+        };
+        self.field_results.insert(ResultOrder::latest(), result);
+        object
+    }
+
+    /// A newer draft or saved value sends the message to Recent actions. The checked Undo stays.
+    fn retire_results(&mut self, superseded: impl Fn(&FieldResult) -> bool) {
+        let ended = self
+            .acts
+            .newest_first()
+            .filter(|act| !act.dismissed && act.refused.is_none())
+            .filter(|act| self.field_results.get(&act.id).is_some_and(&superseded))
+            .map(|act| act.id)
+            .collect::<Vec<_>>();
+        for id in ended {
+            self.acts.dismiss(id);
+        }
+    }
+
     fn record(&mut self, campaign: &Campaign, note: Uuid, change: Change) -> String {
         let object = object(campaign.id, note, "");
         self.changed_files(&change);
@@ -1112,6 +1175,7 @@ impl Reader {
         let stamp = self.log_as();
         let texts = self.texts.clone();
         let (mut word, mut made) = (String::new(), None);
+        let mut saved = Value::Null;
         let making = plan.as_ref().and_then(PlannedNote::words);
         let written = texts.write(&campaign, &entry.path, entry.id, |now| {
             // A link joins the list as it is now. One value takes the place of what the DM saw.
@@ -1136,8 +1200,9 @@ impl Reader {
             } else {
                 to.unwrap_or_default()
             };
-            let stored = edit::stored_value(&index, value.clone());
-            let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
+            saved = edit::stored_value(&index, value.clone());
+            let (before, after) =
+                set_value(&index, now, key, &value, saved.clone(), stamp.as_deref())?;
             if let Some(plan) = plan {
                 made = Some(plan.make(&texts, &campaign)?);
             }
@@ -1165,7 +1230,9 @@ impl Reader {
             Ok(Some(mut change)) => {
                 change.created.extend(made);
                 self.wrote = Some(change.undo.written().to_owned());
-                Ok(Some(self.record(&campaign, entry.id, change)))
+                Ok(Some(
+                    self.record_field(&campaign, entry.id, change, key, saved),
+                ))
             }
             Ok(None) => Ok(None),
             Err(why) => Err(match made.map(|made| (unmake(&campaign, &made), made)) {
@@ -1581,6 +1648,10 @@ impl Reader {
         } else {
             FieldState::Idle
         };
+        if matches!(draft.state, FieldState::Waiting(_)) {
+            let note = draft.note;
+            self.retire_results(|result| result.note == note && result.key == field.key());
+        }
         // An Undo of the letters came back to the words before a save. The file follows now, so that
         // the next press takes an older act, and not this save, which the DM sees undone.
         let saved = |save: &SavedField| save.before.trim() == words.trim();
@@ -1871,9 +1942,10 @@ impl Reader {
         };
         let mut draft = self.fields[at].clone();
         let (field, key) = (draft.field, draft.field.key());
-        let Some(item) = index.position(draft.note).map(|at| &index.items[at]) else {
+        let Some(position) = index.position(draft.note) else {
             return;
         };
+        let item = &index.items[position];
         if !edit::editable(item, &index) || matches!(draft.state, FieldState::Conflict(_)) {
             return;
         }
@@ -1932,9 +2004,15 @@ impl Reader {
                     if change.undo.written() == change.undo.replaced() {
                         self.changed_files(&change);
                     } else {
-                        change.word = change_words(label, &replaced, &saved);
+                        change.word = if field == InlineField::Relationships {
+                            let names = |words: &str| Related::titles(words, &index);
+                            let label = format!("{label} for {}", index.shown_name(position));
+                            change_words(&label, &names(&replaced), &names(&saved))
+                        } else {
+                            change_words(label, &replaced, &saved)
+                        };
                         let undo = change.undo.clone();
-                        self.record(&campaign, entry.id, change);
+                        self.record_field(&campaign, entry.id, change, key, value);
                         draft.saved.push(SavedField {
                             acts: vec![ResultOrder::latest()],
                             undo,

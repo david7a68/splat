@@ -19,51 +19,67 @@ fn object((campaign, note, session): Key) -> String {
     format!("{campaign}/{note}/{session}")
 }
 
-fn untouched(words: &str, link: &str) -> bool {
-    let words = words.trim();
-    words.is_empty() || words == link
+/// The DM can type exactly the link that the editor suggests.
+enum Field {
+    Suggested,
+    Edited(String),
+}
+
+impl Field {
+    fn draft(&self) -> Option<&String> {
+        match self {
+            Self::Edited(words) if !words.trim().is_empty() => Some(words),
+            _ => None,
+        }
+    }
+
+    fn words(&self, index: &ContentIndex, note: Uuid) -> Option<String> {
+        Some(match self {
+            Self::Suggested => format!("{} ", index.link_to(index.position(note)?)),
+            Self::Edited(words) => words.clone(),
+        })
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Fields {
     draft_editor: Editor,
-    drafts: BTreeMap<Key, String>,
+    open: BTreeMap<Key, Field>,
     pub(crate) acts: Acts<Fields>,
     focus: Option<Key>,
 }
 
 impl Fields {
     /// Closes the draft. Words that the DM typed leave an Undo.
-    fn close(&mut self, key: Key, name: &str, untouched: bool) {
-        let Some(words) = self.drafts.remove(&key).filter(|_| !untouched) else {
+    fn close(&mut self, key: Key, name: &str) {
+        let Some(words) = self
+            .open
+            .remove(&key)
+            .and_then(|field| field.draft().cloned())
+        else {
             return;
         };
         self.acts
             .discarded(object(key), name, move |fields: &mut Self| {
-                if fields.drafts.contains_key(&key) {
+                if fields.open.contains_key(&key) {
                     return Err("Save or discard the new thread first.".into());
                 }
-                fields.drafts.insert(key, words.clone());
+                fields.open.insert(key, Field::Edited(words.clone()));
                 fields.focus = Some(key);
                 Ok(())
             });
     }
 
-    fn of_note(&self, campaign: Uuid, note: Uuid) -> impl Iterator<Item = (Key, &String)> {
-        let drafts = self.drafts.iter().map(|(&key, words)| (key, words));
-        drafts.filter(move |(key, _)| (key.0, key.1) == (campaign, note))
+    fn drafts(&self, campaign: Uuid, note: Option<Uuid>) -> impl Iterator<Item = (Key, &String)> {
+        let start = (campaign, note.unwrap_or_else(Uuid::nil), Uuid::nil());
+        let end = (campaign, note.unwrap_or_else(Uuid::max), Uuid::max());
+        self.open
+            .range(start..=end)
+            .filter_map(|(&key, field)| Some((key, field.draft()?)))
     }
 
-    pub(super) fn has_field(&self, campaign: Uuid, note: Uuid) -> bool {
-        self.of_note(campaign, note).next().is_some()
-    }
-
-    pub(super) fn has_draft(&self, campaign: Uuid, note: Uuid, index: &ContentIndex) -> bool {
-        self.of_note(campaign, note).any(|(_, words)| {
-            index
-                .position(note)
-                .is_none_or(|at| !untouched(words, &index.link_to(at)))
-        })
+    pub(super) fn has_draft(&self, campaign: Uuid, note: Uuid) -> bool {
+        self.drafts(campaign, Some(note)).next().is_some()
     }
 
     /// Whether a result is about a draft of the note.
@@ -74,21 +90,20 @@ impl Fields {
 
 impl super::State {
     pub(super) fn thread_uses(&self, campaign: Uuid) -> impl Iterator<Item = DraftUse> {
-        let drafts = self.threads.drafts.iter();
-        drafts
-            .filter(move |((owner, ..), words)| *owner == campaign && !words.is_empty())
-            .map(|(&(_, note, _), words)| DraftUse::of(None, Some(note), words))
+        self.threads
+            .drafts(campaign, None)
+            .map(|((_, note, _), words)| DraftUse::of(None, Some(note), words))
     }
 
     pub(crate) fn thread_drafts(&self, campaign: Uuid) -> impl Iterator<Item = Key> {
-        let keys = self.threads.drafts.keys().copied();
-        keys.filter(move |&(owner, ..)| owner == campaign)
+        self.threads.drafts(campaign, None).map(|(key, _)| key)
     }
 
     /// Goes to the draft, or shows its words when the note is gone.
     pub(crate) fn resume_thread(root: &mut SplatRoot, key: Key, name: String) {
         let position = |root: &SplatRoot| root.app.lookup.index()?.position(key.1);
-        let Some(words) = root.pages.world.threads.drafts.get(&key).cloned() else {
+        let fields = &root.pages.world.threads;
+        let Some(words) = fields.open.get(&key).and_then(Field::draft).cloned() else {
             return;
         };
         if position(root).is_some() {
@@ -102,10 +117,10 @@ impl super::State {
         let (id, label, shown) = (object(key), name.clone(), words.clone());
         root.review_draft(id, label, reason, shown, move |root| {
             let threads = &mut root.pages.world.threads;
-            if threads.drafts.get(&key) != Some(&words) {
+            if threads.open.get(&key).and_then(Field::draft) != Some(&words) {
                 return None;
             }
-            threads.close(key, &name, false);
+            threads.close(key, &name);
             let id = threads.acts.of(object(key))?.id;
             Some(Box::new(move |root| {
                 let threads = &mut root.pages.world.threads;
@@ -120,12 +135,14 @@ impl super::State {
             drafts.claim::<Vec<(Uuid, Uuid, String)>>(&fields.draft_editor, Kind::WORLD_THREADS);
         for (session, note, words) in saved.unwrap_or_default() {
             let key = (campaign, note, session);
-            fields.drafts.entry(key).or_insert(words);
+            // Older drafts do not record who supplied a link. Keep their exact words.
+            if !matches!(fields.open.get(&key), Some(Field::Edited(_))) {
+                fields.open.insert(key, Field::Edited(words));
+            }
         }
-        let active = fields.drafts.iter();
-        let active = active.filter(|((owner, ..), _)| *owner == campaign);
-        let active: Vec<_> = active
-            .map(|(&(_, note, session), words)| (session, note, words))
+        let active: Vec<_> = fields
+            .drafts(campaign, None)
+            .map(|((_, note, session), words)| (session, note, words))
             .collect();
         draft.changes(drafts, !active.is_empty(), || active);
     }
@@ -137,10 +154,14 @@ fn change(root: &mut SplatRoot, index: &ContentIndex, (_, note, session): Key, e
 }
 
 fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
-    if let Some(words) = root.pages.world.threads.drafts.get(&key).cloned()
+    let fields = &root.pages.world.threads;
+    if let Some(words) = fields
+        .open
+        .get(&key)
+        .and_then(|field| field.words(index, key.1))
         && change(root, index, key, Edit::Add(words))
     {
-        root.pages.world.threads.drafts.remove(&key);
+        root.pages.world.threads.open.remove(&key);
     }
 }
 
@@ -154,7 +175,7 @@ pub(super) fn render(
 ) -> Option<AnyElement> {
     let id = item.entry.id;
     let campaign = root.app.campaigns.active_id()?;
-    let link = index.link_to(index.position(id)?);
+    let at = index.position(id)?;
     let threads = root.app.sessions.open_threads(index);
     let open = threads.as_ref().map(|threads| threads.on(id));
     let open = open.unwrap_or_default();
@@ -187,7 +208,7 @@ pub(super) fn render(
         });
     }
     let key = threads.as_ref().map(|open| (campaign, id, open.session));
-    let of_note = root.pages.world.threads.of_note(campaign, id);
+    let of_note = root.pages.world.threads.drafts(campaign, Some(id));
     let waiting = of_note.filter(|(draft, _)| Some(*draft) != key);
     let waiting: Vec<_> = waiting.map(|(key, words)| (key, words.clone())).collect();
     if key.is_none() && waiting.is_empty() {
@@ -209,6 +230,10 @@ pub(super) fn render(
             kit::pane_step::request(part("copy").into(), window, cx);
         }
         let (session, help) = match root.app.sessions.gv_labeled_note(key.2) {
+            Some((note, label)) if !note.also.is_empty() => (
+                label,
+                "Several files share this session ID. On the Session page, choose which file keeps the session history.".into(),
+            ),
             Some((_, label)) => {
                 let help = format!("Play {label} to edit this thread.");
                 (label, help)
@@ -223,7 +248,7 @@ pub(super) fn render(
         let discard = kit::Button::quiet(part("discard"), "Discard")
             .density(crate::gui::theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| {
-                root.pages.world.threads.close(key, &name, false);
+                root.pages.world.threads.close(key, &name);
             }));
         let message = kit::Message::new(kit::Tone::Warning, said).detail(kit::secondary_text(help));
         column = column
@@ -245,8 +270,9 @@ pub(super) fn render(
         );
     }
     let fields = &mut root.pages.world.threads;
-    let Some(words) = fields.drafts.get(&key).cloned() else {
+    let Some(field) = fields.open.get(&key) else {
         let button = if crate::world::stories::is_story(item) && open.is_empty() {
+            let link = index.link_to(at);
             let label = threads.map_or_else(String::new, |threads| threads.label.clone());
             kit::Button::quiet("world-thread-story", format!("Add to {label}")).on_click(act(
                 cx,
@@ -260,7 +286,7 @@ pub(super) fn render(
                 move |root| {
                     let threads = &mut root.pages.world.threads;
                     threads.acts.changed(object(key));
-                    threads.drafts.insert(key, format!("{link} "));
+                    threads.open.insert(key, Field::Suggested);
                     threads.focus = Some(key);
                 },
             ))
@@ -268,18 +294,22 @@ pub(super) fn render(
         let add = kit::button::flush_line([button]);
         return Some(column.child(add).into_any_element());
     };
-    let untouched = untouched(&words, &link);
+    let words = field.words(index, id)?;
     let name = match &threads {
         Some(open) if root.app.sessions.shares_label(open.session) => {
             format!("{name} in {}", open.label)
         }
         _ => name,
     };
-    let discard = if untouched { "Cancel" } else { "Discard" };
+    let discard = if field.draft().is_some() {
+        "Discard"
+    } else {
+        "Cancel"
+    };
     let discard = kit::Button::quiet("world-thread-discard", discard)
         .name(format!("{discard} {name}"))
         .on_click(kit::clicked(cx, move |root| {
-            root.pages.world.threads.close(key, &name, untouched)
+            root.pages.world.threads.close(key, &name)
         }));
     let save = kit::Button::secondary("world-thread-save", "Save thread")
         .on_click(act(cx, move |root, _, index, _, _| add(root, index, key)));
@@ -290,16 +320,17 @@ pub(super) fn render(
         .placeholder("Link the people involved")
         .focus(focus == Some(key))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            if let Some(field) = root.pages.world.threads.drafts.get_mut(&key) {
-                words.clone_into(field);
+            if let Some(field) = root.pages.world.threads.open.get_mut(&key) {
+                *field = Field::Edited(words.to_owned());
             }
         }))
         .on_enter(on_key(cx, move |root, _, index, _, _| {
             add(root, index, key)
         }));
     let leave = on_key(cx, move |root, _, _, window, cx| {
-        if untouched {
-            root.pages.world.threads.close(key, "", true);
+        let fields = &mut root.pages.world.threads;
+        if fields.open.get(&key).and_then(Field::draft).is_none() {
+            fields.open.remove(&key);
         }
         kit::pane_step::leave(&root.focus, window, cx);
     });

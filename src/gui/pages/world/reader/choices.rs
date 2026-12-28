@@ -225,7 +225,8 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     }
 
     fn allow_create(&self, root: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {
-        let free = |found: &Matches| found.named == ExactChoice::Nothing;
+        let free =
+            |found: &Matches| matches!(found.named, ExactChoice::Nothing | ExactChoice::Partial);
         let free = found.as_ref().is_some_and(free);
         let taken = || matches!(self.creation(root, words), Some(Creation::Taken(_)));
         free && !crate::lookup::filters::Query::parse(words).filtered() && !taken()
@@ -242,7 +243,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         let why = match found.named {
             ExactChoice::Row => return None,
             ExactChoice::Note(at) => self.why_not(&index, at),
-            ExactChoice::Nothing => {
+            ExactChoice::Nothing | ExactChoice::Partial => {
                 let plan = self.creation(root, name);
                 let plan = plan.filter(|plan| creates || matches!(plan, Creation::Taken(_)));
                 plan?.made().err()?
@@ -254,6 +255,18 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     fn create_detail(&self, root: &SplatRoot, words: &str) -> Option<kit::picker::Detail> {
         let (path, _) = self.creation(root, words)?.made().ok()?;
         Some(kit::picker::Detail::Path(path.into()))
+    }
+
+    fn no_match_for_create(&self, found: &Option<Matches>) -> Option<&'static str> {
+        if found.as_ref()?.named != ExactChoice::Partial {
+            return None;
+        }
+        let kind = crate::world::field_creation(self.key)?.kind();
+        Some(if kind == WorldType::LOCATION {
+            "No matching place."
+        } else {
+            "No matching choice."
+        })
     }
 
     fn rows(

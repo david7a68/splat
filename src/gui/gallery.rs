@@ -151,7 +151,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
     }
 
     fn create_detail(&self, _: &V, words: &str) -> Option<kit::picker::Detail> {
-        // Type an unknown name to see the file destination and the message above Create.
+        // Type an unknown name to see the file destination and the default line above Create.
+        // A list that excludes matches can name the kind it needs with PickerSource::no_match_for_create.
         Some(kit::picker::Detail::Path(
             format!("Encounters/{words}.md").into(),
         ))

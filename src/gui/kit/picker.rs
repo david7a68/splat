@@ -83,6 +83,12 @@ pub trait PickerSource<V>: 'static {
         None
     }
 
+    /// A filtered list can have no choice even though a note matches. Name the missing kind
+    /// above the new file without disabling Create.
+    fn no_match_for_create(&self, _: &Self::Matches) -> Option<&'static str> {
+        None
+    }
+
     /// The detail of the other ways to create, in the order that the picker got them.
     fn alternate_detail(&self, _: &V, _way: usize, _words: &str) -> Option<Detail> {
         None
@@ -810,7 +816,10 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let unusable = found.and_then(|found| found.unusable.clone());
         let line = unusable.or_else(|| {
             empty.then(|| match file {
-                Some(_) => "No existing note matches.".into(),
+                Some(_) => found
+                    .and_then(|found| hosted.choices.source.no_match_for_create(&found.matches))
+                    .unwrap_or("No existing note matches.")
+                    .into(),
                 None => crate::design::no_matches("choices").into(),
             })
         });

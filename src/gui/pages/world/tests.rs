@@ -1870,6 +1870,7 @@ fn world_long_lists_layout() {
         shell.open_note(hill);
         // It is one list, so a group and the details move no other part of the page.
         let field = shell.expect_unclipped("id:world-search");
+        let mut summaries = [0; 2];
         for (group, row) in [
             ("Types", "NPCs "),
             ("Folders", "NPCs/ "),
@@ -1882,6 +1883,25 @@ fn world_long_lists_layout() {
             assert!(names.iter().any(|name| name.starts_with(row)), "{names:?}");
             assert_eq!(shell.expect_unclipped("id:world-search"), field, "{group}");
             shell.capture_layout(&format!("world-list-{}", group.to_lowercase()));
+            if group == "Stories" {
+                // A story with no open task or reminder still says what it is about.
+                for (step, count) in summaries.iter_mut().enumerate() {
+                    shell.settle();
+                    if step == 1 {
+                        shell.capture_layout("world-journal-details");
+                    }
+                    let name = shell.target_starting(row);
+                    let bounds = shell.expect_unclipped(name.as_str());
+                    *count = shell
+                        .drawn_words()
+                        .into_iter()
+                        .filter(|(_, at)| bounds.contains(&at.center()))
+                        .map(|(line, _)| line.matches("Who rings it?").count())
+                        .sum::<usize>();
+                    assert_eq!(name.matches("Who rings it?").count(), *count, "{name}");
+                    group_by(shell, "Show details");
+                }
+            }
         }
         if shell.has_target(GROUPS) {
             shell.click(GROUPS);
@@ -1959,7 +1979,15 @@ fn world_long_lists_layout() {
         shell.click("New note for Missing 01");
         assert!(shell.read_app(|app| new_name(app) == "Missing 01"));
         shell.expect_contains("Notes/Missing 01.md");
-        [questions, missing, inside]
+        ([questions, missing, inside], summaries)
+    });
+    let sizes = sizes.map(|(rows, summaries)| {
+        assert_eq!(
+            *summaries,
+            [1, 1],
+            "the Journal shows the summary once with details off and on"
+        );
+        *rows
     });
     let names = [
         "Tasks and questions",
@@ -2416,9 +2444,13 @@ fn world_edit_round_trip() {
     assert!(saved.contains("ready now") && !saved.contains("A waiting line"));
     shell.reload_index(None);
     assert!(!editing(&mut shell));
+    let undo_status = "Undo change to Status";
+    shell.expect_unclipped(undo_status);
     shell.click("Change Status");
     shell.press("end");
     shell.type_text(" later");
+    shell.settle();
+    let while_typing = shell.has_target(undo_status);
     let baseline = read_note(&path);
     let outside = baseline.replace("ready now", "fled");
     std::fs::write(&path, &outside).unwrap();
@@ -2438,6 +2470,14 @@ fn world_edit_round_trip() {
     shell.expect_contains("The file now has “returned” for Status.");
     shell.expect_unclipped("Use disk version");
     shell.capture("world-edit-round-trip__02-new-value__1200x800");
+    assert!(!while_typing, "the draft superseded the saved Status");
+    shell.expect_no_target(
+        undo_status,
+        "the conflict shows only the two current values",
+    );
+    shell.click("Recent actions");
+    shell.expect_unclipped(undo_status);
+    shell.press("escape");
     shell.click("Use disk version");
     expect_disk(&path, &outside, "Reload writes nothing");
     assert!(!shell.has_target("Use disk version"));
@@ -2958,8 +2998,40 @@ fn world_link_status_layout() {
         shell.scroll_into_view(Query::link("Sailor 01"));
         shell.expect_words("(Held in the tower)");
         shell.capture_layout("lookup-link-status");
-        (rows, beside)
+        shell.press("escape");
+        shell.show_page(Page::World);
+        for folder in ["North", "South"] {
+            shell.flat_note(&format!("{folder}/Twin.md"), "splat_type: location", "");
+        }
+        let status = "Closed until the winter market opens";
+        let fields = format!(
+            "splat_type: location\nsplat_status: {status}\nsplat_relationships: ['Watches [[Twin]]']"
+        );
+        let isle = shell.flat_note("Isle.md", &fields, "");
+        shell.open_note(isle);
+        shell.settle();
+        shell.capture_layout("world-list-long-status");
+        let name = shell.target_starting("Isle · ");
+        let bounds = shell.expect_unclipped(name.as_str());
+        let ink = shell.drawn_words();
+        let in_row = |part: &str| {
+            ink.iter()
+                .any(|(line, at)| bounds.contains(&at.center()) && line.contains(part))
+        };
+        let fault = in_row("2 matches · Relationship");
+        (rows, beside, fault, ["Closed until", status].map(in_row))
     });
+    let status = views.map(|&(_, _, fault, status)| {
+        assert!(
+            fault,
+            "the full match count and field fit before a long status"
+        );
+        status
+    });
+    assert!(
+        !status.compact[0] && status.desktop[0] && status.full_4k[1],
+        "a wider list also shows the start of the status, then the whole line: {views:?}"
+    );
     assert!(!views.narrow.1 && views.desktop.1);
     assert!(
         views.minimum.0 < views.narrow.0 && views.desktop.0 < views.tall.0,
@@ -4179,6 +4251,22 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     let region = shell.expect_bounds(list("Long Marsh"), "a note of the campaign's own type");
     assert!(place.top() < heading.top() && heading.top() < region.top());
     assert!(list("Gilded Hand").starting().is_none() && list("Rook").starting().is_none());
+    // Part of an organization's name or alias matches a note, but no place. The name is still free.
+    let partial = |shell: &mut Shell, view: &str| {
+        for words in ["Gilded", "Pal"] {
+            shell.press("ctrl-a");
+            shell.type_text(words);
+            shell.settle();
+            if words == "Gilded" {
+                shell.capture(&format!("world-typed-names__{view}-place__1200x800"));
+            }
+            shell.expect_words("No matching place.");
+            assert!(!shell.shows_text("No existing note matches."));
+            shell.expect_unclipped(&format!("Create location “{words}” · Locations/{words}.md"));
+            shell.expect_unclipped("Create by type…");
+        }
+    };
+    partial(&mut shell, "world");
     typed_names(
         &mut shell,
         ("World", "world-picker-in".into()),
@@ -4260,6 +4348,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     look_up(&mut shell, "Rook");
     shell.edit_fields();
     shell.click("Change Place");
+    partial(&mut shell, "lookup");
     typed_names(
         &mut shell,
         ("Lookup", "lookup-world-picker-in".into()),
@@ -4503,6 +4592,10 @@ fn world_escape_closes_a_picker() {
         "{saved}"
     );
     shell.reload_index(Some(rook));
+    shell.capture("world-escape__02-relationships__1200x800");
+    shell.expect_words(
+        "Set Relationships for Rook to “Guards Gate House (North), Avoids Gate House (South)”.",
+    );
     shell.type_in("Search the world", "North");
     shell.replace_in("Search the world", "Gate House");
     shell.settle();
@@ -4735,6 +4828,8 @@ fn world_rows_go_to_another_place() {
     shell.press("enter");
     shell.reload_index(Some(rook));
     assert_eq!(place(&mut shell, rook), Some(keep), "the title moved it");
+    let undo = "Undo change to Place";
+    shell.expect_unclipped(undo);
     // A place that is only text opens the same list, from the value and from the menu.
     let text = read_note(&path);
     let line = text.lines().find(|line| line.starts_with("splat_in:"));
@@ -4742,6 +4837,10 @@ fn world_rows_go_to_another_place() {
     std::fs::write(&path, text.replace(&line, "splat_in: Drowned Hall")).unwrap();
     shell.reload_index(Some(rook));
     shell.expect_contains("Drowned Hall");
+    shell.expect_no_target(undo, "the file superseded the saved Place");
+    shell.click("Recent actions");
+    shell.expect_unclipped(undo);
+    shell.press("escape");
     shell.click("Change Place");
     shell.expect_target("Find a location", "Change Place opens the list");
     shell.capture("world-text-place");
@@ -5460,6 +5559,18 @@ fn world_log_and_inline_fields_in_lookup() {
     assert_eq!(words(&mut shell).as_deref(), Some("Guards"));
     shell.press("ctrl-a backspace escape");
     assert_eq!(words(&mut shell), None);
+    let before = read_note(&path);
+    shell.choose_menu("Add field", "Relationships as text");
+    shell.type_text("Guards [[Setting]]");
+    shell.press("enter");
+    shell.settle();
+    shell.expect_words("Set Relationships for Garrow Watch to “Guards Setting”.");
+    shell.click("Undo change to Relationships");
+    expect_disk(
+        &path,
+        &before,
+        "Lookup restores the exact relationship field",
+    );
     shell.choose_menu("Add field", "Status");
     shell.type_text("Ready");
     shell.press("escape");
@@ -7332,6 +7443,22 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.capture_layout("world-thread-opener");
         shell.click("Add thread…");
         shell.replace_in("Thread", thread);
+        let copy = first.with_file_name("Fog copy.md");
+        outside::create(&copy, read_note(&first)).unwrap();
+        shell.refresh_sessions();
+        shell.open_draft(FOG);
+        shell.expect_focus("Copy my draft");
+        shell.expect_unclipped("Copy my draft");
+        shell.expect_unclipped("Discard");
+        shell.capture_layout("world-thread-session-copies");
+        shell.expect_contains("On the Session page, choose which file keeps the session history.");
+        assert!(!shell.shows_text("Play Session 1: Fog to edit this thread."));
+        shell.press("enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+        shell.clip("other".to_owned());
+        std::fs::remove_file(copy).unwrap();
+        shell.refresh_sessions();
+        shell.expect_unclipped("Thread");
         assert!(shell.update_app(|app| app.sessions.gv_end_play()));
         let (day, second) = play(shell, "Daybreak");
         show(shell, id);
@@ -7534,6 +7661,32 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.click("Save thread");
     shell.expect_no_target("Thread", "the thread is written");
     assert!(read_note(&first).contains(thread));
+
+    // Leave the suggested link alone for Ira. Type exactly the suggested words for Esen.
+    shell.click("Add thread…");
+    show(&mut shell, esen);
+    shell.click("Add thread…");
+    shell.press("ctrl-a ctrl-c");
+    let link = shell.clipboard_text().unwrap();
+    assert!(link.contains("[[Esen]]"));
+    shell.replace_in("Thread", "Take the map");
+    shell.replace_in("Thread", &link);
+    let mut shell = shell.reopen(NAME);
+    show(&mut shell, ira);
+    shell.expect_no_target("Copy my draft", "an untouched link does not come back");
+    show(&mut shell, esen);
+    shell.clip("other".to_owned());
+    shell.click("Copy my draft");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(link.as_str()));
+    shell.click_through(&["DM screen", "Resume session"]);
+    shell.open_draft("Thread · Esen · Session 1: Fog · World");
+    shell.press("escape");
+    shell.expect_unclipped("Discard thread on Esen");
+    shell.click("Discard thread on Esen");
+    shell.click("Undo discard of thread on Esen");
+    shell.clip("other".to_owned());
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(link.as_str()));
 }
 
 #[test]
@@ -7739,6 +7892,16 @@ fn world_continuity() {
     followed(&mut shell, "- [x]");
     shell.show_note(keeper);
     shell.click("Add thread…");
+    shell.update_and_notify(|root| root.checkpoint());
+    let campaign = shell.campaign().id;
+    assert!(
+        shell.read(|root| root.pages.world.thread_drafts(campaign).next().is_none()),
+        "the suggested link must not appear in the draft menu"
+    );
+    assert!(
+        shell.read(|root| root.pages.world.thread_uses(campaign).next().is_none()),
+        "a suggestion cannot block a rename"
+    );
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
     shell.press("ctrl-s");
     followed(&mut shell, "will take");
@@ -7800,6 +7963,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     group_by(&mut shell, "Stories");
     shell.settle();
     shell.expect_world_note(story, "the journal opens its first story");
+    shell.expect_unclipped("The seal · Court");
     shell.click("Canvases");
     let back = shell.expect_unclipped("id:nav-back").center();
     shell.hint_at(back, "Back to Notes (Alt+Left)");
@@ -8749,9 +8913,11 @@ fn a_relationship_and_a_portrait_are_chosen() {
     shell.reload_index(None);
     shell.expect_words("Mentor of");
     shell.capture("world-chosen-values__01-relationship__1200x800");
+    shell.expect_words("Set Relationships for Varra to “Mentor of Pell”.");
     shell.expect_unclipped("Change Relationships");
     shell.choose_menu("Change Relationships", "Remove Mentor of Pell");
     assert!(!read_note(&file).contains("Mentor"));
+    shell.expect_words("Cleared Relationships for Varra. It was “Mentor of Pell”.");
     shell.click("Undo change to Relationships");
     assert_eq!(read_note(&file), saved);
 

@@ -476,12 +476,14 @@ impl EntryRows {
     }
 }
 
-/// What has exactly the typed name, as its name or an alias.
+/// What the typed name matches among names and aliases.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum ExactChoice {
     /// Nothing, so a new note can have it.
     #[default]
     Nothing,
+    /// No exact name and no rows, but the search found a note outside this list.
+    Partial,
     Row,
     /// A note that is no choice.
     Note(usize),
@@ -766,14 +768,18 @@ impl ContentIndex {
             }
         }
         let rows = EntryRows::new(groups);
-        let named = if ranks[0].is_empty() {
-            ExactChoice::Nothing
-        } else if rows.has_any(&ranks[0]) {
+        let named = if rows.has_any(&ranks[0]) {
             ExactChoice::Row
+        } else if let Some(at) = self.campaign_notes(&ranks[0]).max() {
+            ExactChoice::Note(at as usize)
+        } else if rows.is_empty()
+            && ranks[1..]
+                .iter()
+                .any(|rank| !self.campaign_notes(rank).is_empty())
+        {
+            ExactChoice::Partial
         } else {
-            self.exact_notes(&ranks[0])
-                .max()
-                .map_or(ExactChoice::Nothing, |at| ExactChoice::Note(at as usize))
+            ExactChoice::Nothing
         };
         (rows, first, named)
     }
@@ -819,13 +825,13 @@ impl ContentIndex {
         })
     }
 
-    /// The campaign's notes that have this name or alias.
-    fn exact_notes(&self, exact: &RoaringBitmap) -> RoaringBitmap {
-        exact & &self.tables.private & &self.tables.world_set
+    /// The campaign's notes among the matches of a name or alias.
+    fn campaign_notes(&self, matches: &RoaringBitmap) -> RoaringBitmap {
+        matches & &self.tables.private & &self.tables.world_set
     }
 
     fn notes_named(&self, name: &str) -> RoaringBitmap {
-        self.exact_notes(&self.name_words.exact(&name.trim().to_lowercase()))
+        self.campaign_notes(&self.name_words.exact(&name.trim().to_lowercase()))
     }
 
     pub fn first_note_named(&self, name: &str) -> Option<usize> {

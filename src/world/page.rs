@@ -2176,20 +2176,20 @@ impl WorldPage {
     pub fn list_row(&self, index: &ContentIndex, position: usize) -> ListRow {
         let mut row = list_row(index, position);
         let item = &index.items[position];
-        // The heading says the stage, so the row says what comes next.
+        let details = self.details();
+        // A task comes before the reminder target already on the row. Details add the summary below.
         if self.at.layout == Layout::Storylines
             && row.kept.is_empty()
             && world::stories::is_story(item)
         {
-            let next = index.world_checks.questions.on(position).first();
-            let next = next.map(|task| task.words.clone());
-            let target = index.stories.targets(position).next();
-            let target = || target.map(|at| index.shown_name(at));
-            row.detail = next.or_else(target).unwrap_or_default();
+            if let Some(task) = index.world_checks.questions.on(position).first() {
+                row.detail.clone_from(&task.words);
+            } else if row.detail.is_empty() && !details {
+                row.detail = item.summary().to_owned();
+            }
             row.status.clear();
         }
         // The tree says the place of a note, and the heading of a type says its type.
-        let details = self.details();
         if details {
             let kind = match self.at.layout {
                 Layout::Places | Layout::Within(_) | Layout::Folders => note_kind(item),
