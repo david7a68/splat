@@ -220,18 +220,46 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     // The Scene field of a session whose note went away has no page.
     shell.click_through(&["Session", "Events"]);
     shell.type_in("Add a scene", "The toll bridge");
+    let session = shell.selected_session().unwrap();
+    let label = format!("Scene draft · Session {session}");
+    let id = session.to_string();
+    let expect_id = |shell: &mut Shell| {
+        assert!(
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(text, _)| text.contains(&id))
+        );
+    };
     let text = std::fs::read(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
     shell.refresh_sessions();
     let review = |shell: &mut Shell| {
         shell.click("id:rail-saved-drafts-trigger");
         shell.click_starting("Review The toll bridge · Session");
+        shell.expect_words(&label);
+        expect_id(shell);
+        shell.expect_unclipped("Copy draft");
+        shell.expect_unclipped("Discard draft");
     };
     review(&mut shell);
     shell.capture("unfinished-session__scene-review__1200x800");
+    shell.resize(960., 640.);
+    expect_id(&mut shell);
+    shell.capture_step("unfinished-session__scene-review");
     shell.click("Copy draft");
     shell.expect_clipboard("The toll bridge", "the words of the scene");
-    shell.click_through(&["Discard draft", "Undo discard of Scene draft"]);
+    shell.click("Discard draft");
+    let undo = format!("Undo discard of {label}");
+    let result = format!("Discarded the draft of “{label}”.");
+    shell.expect_unclipped(&result);
+    shell.expect_unclipped(&undo);
+    shell.capture_step("unfinished-session__scene-undo");
+    shell.resize(1200., 800.);
+    shell.expect_unclipped(&result);
+    shell.expect_unclipped(&undo);
+    shell.capture_step("unfinished-session__scene-undo");
+    shell.click(&undo);
     review(&mut shell);
     shell.click("id:close-draft-review");
     std::fs::write(&file, text).unwrap();

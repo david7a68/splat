@@ -1164,7 +1164,10 @@ fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize
 }
 
 fn task_parts(line: &str) -> Option<(bool, &str)> {
-    let rest = bullet(line)?;
+    checkbox(bullet(line)?)
+}
+
+fn checkbox(rest: &str) -> Option<(bool, &str)> {
     let (done, words) = if let Some(words) = rest.strip_prefix("[ ]") {
         (false, words)
     } else {

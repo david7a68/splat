@@ -2289,6 +2289,91 @@ fn editing_the_only_planned_fight_keeps_its_play() {
     );
 }
 
+#[test]
+fn an_edited_repeat_leaves_the_choice_with_the_dm() {
+    let warning = "Splat cannot tell which “Shrine of Cinders” line you played.";
+    let start = "Start fight: 2 · Shrine of Cinders";
+    for mark in ["", " ^dusk"] {
+        let mut shell = Shell::new("plan-edited-repeat", Seed::Campaign);
+        plan_open(&mut shell, TITLE);
+        expect_fights(&mut shell);
+        let dusk = DUSK.replace("]]", &format!("]]{mark}"));
+        set_plan_text(&mut shell, &format!("{DAWN}{dusk}"));
+        shell.click(start);
+        let run = ready_planned_fight(&mut shell);
+        finish_setup(&mut shell);
+        let only = "Start fight: Shrine of Cinders";
+        shell.expect_unclipped(only);
+        assert!(!shell.has_text(|line| line.contains(warning)));
+        shell.replace_in_note("at dusk", "after sunset");
+        flush(&mut shell);
+        shell.settle();
+        assert!(
+            timeline_events(&mut shell)
+                .iter()
+                .any(|event| event.played_run() == Some(run))
+        );
+        let original = session_file(&mut shell);
+        let before = fs::read(&original).unwrap();
+        if mark.is_empty() {
+            shell.expect_contains(warning);
+            shell.expect_unclipped("Start fight: 1 · Shrine of Cinders");
+            shell.expect_unclipped(start);
+            shell.capture_step("plan-edited-repeat__events");
+            shell.click("DM screen");
+            shell.expect_contains(warning);
+            shell.capture_step("plan-edited-repeat__screen");
+            shell.click("Session");
+        } else {
+            shell.expect_unclipped(only);
+            shell.expect_no_target(start, "the block ID still identifies the played line");
+            assert!(!shell.has_text(|line| line.contains(warning)));
+        }
+        shell.click("End play");
+        new_session(&mut shell, "Across the ford");
+        shell.expect_unclipped("Carry over");
+        if mark.is_empty() {
+            let [minimum, narrow, compact, desktop, tall, full] = [
+                (960., 640.),
+                (960., 1080.),
+                (1200., 800.),
+                (1920., 1080.),
+                (1920., 2160.),
+                (3840., 2160.),
+            ]
+            .map(|(w, h)| {
+                shell.resize(w, h);
+                shell.capture_layout("plan-edited-repeat-carry");
+                shell.expect_contains(warning);
+                shell.expect_unclipped("Carry over");
+                shell.expect_unclipped("Note text").size.height
+            });
+            assert!(minimum < narrow && compact < desktop && desktop < tall && tall <= full);
+            shell.resize(1200., 800.);
+        } else {
+            assert!(!shell.has_text(|line| line.contains(warning)));
+        }
+        shell.click("Carry over");
+        shell.settle();
+        let carried = note_words(&mut shell);
+        assert!(carried.contains(DAWN), "{carried}");
+        assert_eq!(
+            carried.contains("after sunset"),
+            mark.is_empty(),
+            "{carried}"
+        );
+        assert_eq!(
+            carried.matches("[[Shrine of Cinders]]").count(),
+            if mark.is_empty() { 2 } else { 1 }
+        );
+        assert_eq!(fs::read(&original).unwrap(), before);
+        assert_eq!(
+            shell.has_text(|line| line.contains(warning)),
+            mark.is_empty()
+        );
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum CarryPlan {
     Next,

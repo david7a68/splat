@@ -1638,7 +1638,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   shows its row in Ready, where Resume is.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
-  **Discarded drafts**, which stays in the menu after the last draft goes.
+  **Discarded drafts**, which stays in the menu after the last draft goes. For a scene whose session note
+  is missing, show the session ID in the review and the discard result so the DM can search for the file.
 - `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
   step. The advice for open work comes first. Splat retries a failed write by itself.
 - When this version cannot read the draft of a form, Splat keeps its text in a file, and names the form and
@@ -4479,12 +4480,18 @@ session's Timeline events with their results, else the first written line. **Car
 - the recap, as the embed `![[<note>#What happened]]`. While **What happened** is empty, it is the processed
   recap under a line that says it was written automatically; the embed replaces it later.
 - unfinished plan items, with their nested directions. An open scene leaves its completed tasks and
-  played fights behind. A pending fight or group can outlive its parent. Its directions follow it.
+  played fights behind. When a whole direction in that scene stays with a played fight, name the
+  fight in the result. Point to **Last time** so the DM can copy any words still needed.
+  If a fight on the same line is still to come, keep the words and remove only the played link’s brackets.
+  A pending fight or group can outlive its parent. Its directions follow it.
   A tick on a fight link does not record play. The carried link starts unticked.
   Keep a list item with words outside its links, including directions under a link.
   Keep the link with any open task or pending fight or group under it. Skip empty items
   and references that stand alone after completed work is removed.
 - the open threads.
+
+For both the plan and open threads, **Carry over** reads `[ ]`, `[x]` and `[X]` after
+a bullet or a numbered list marker such as `1.` or `2)`. Keep the numbering as written.
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
@@ -4494,10 +4501,11 @@ and `carried_parts` properties record it. For a paused fight or setup, `carried_
 to its line in this plan. Reuse the same item if each fight to resume appears once in each plan,
 has the same context, has no special mark and has no setup here. Compare the words of each line.
 Ignore the bullet, checkbox and spaces at either end. Keep the line as the DM wrote it here.
-Otherwise insert the item. Keep separate setups on separate lines. Check both notes'
-IDs and carry properties before offering the action and again before writing. If a value is wrong,
-name the file and leave both notes unchanged. Write the links and lines in one act. Its Undo removes
-both and keeps unrelated edits.
+Otherwise insert the item. Keep separate setups on separate lines. Before offering the action and
+again before writing, check both session IDs and all carry properties of the receiving note.
+Read the earlier note’s fight links. Its other carry properties matter only when a link needs them.
+If a required value is wrong, name the file and leave both notes unchanged. Write the links and
+lines in one act. Its Undo removes both and keeps unrelated edits.
 
 When Splat cannot read a plan’s fight links, name the note from the sessions folder and
 the property to check. Keep the warning with the Add strip even when **Events** is closed.
@@ -4857,6 +4865,9 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   Ignore ticks in the line and its directions. Edits keep a fight that appears just once in the
   whole plan and has no travel mark or block ID. A repeated fight needs the same line, even if
   only one is left to play. Another line keeps its roster and **Start fight**.
+  When a play no longer matches its line and that encounter still has a free line, name it in
+  **Events** and on the DM screen. Ask the DM to check the plan before **Carry over** and
+  in the result. Leave the choice of line to the DM.
   Each **Carry over** keeps **Resume fight** on the matching or newly inserted link. A completed parent,
   a heading or a played fight on the same line can drop out. The other links keep their
   own state. Playing the copied fight takes only its line, even after another carry.
@@ -5005,6 +5016,7 @@ The form and the **Events** row show one line for each check. Before the first d
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Each check can have one pending line for that fight.
 A group has one row. Add a fight before the first one still to come, ahead of its whole scene when nested.
+Keep a blank line between the new item and a following paragraph so the paragraph stays separate.
 In **Events**, keep the journey open and give the new row's main action the keyboard.
 Splat only plans or starts a fight when the DM asks. After a change of the length, a result with no line
 stays under `Outside this journey now` until the DM clears it. Split a journey with more than 31 checks.

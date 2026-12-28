@@ -525,6 +525,22 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         assert_eq!(road.page.undo("to the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
+    // A paragraph below a list needs a blank line, or Markdown reads it as directions.
+    let prose = "Meet [[Bridge]] at the ford.\nBring the map.\n";
+    let mut road = Road::new(&format!("\n{prose}"));
+    let before = road.page.file(0);
+    road.plan("Shrine").unwrap();
+    let after = road.page.file(0);
+    let line = after
+        .lines()
+        .find(|line| line.contains("[[Shrine]]"))
+        .unwrap();
+    assert_eq!(
+        after,
+        before.replacen(prose, &format!("{line}\n\n{prose}"), 1)
+    );
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), before);
     // The note has no plan section: the act makes one and says so.
     let mut road = Road::new("");
     let own = road.page.file(0).replace("Plan for tonight", "On the road");

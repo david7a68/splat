@@ -647,7 +647,11 @@ fn last_time(
         let button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
         let (button, parts) = match carry {
             Ok(parts) => {
-                let hint = format!("Add the last session’s {parts} to this note.");
+                let mut hint = format!("Add the last session’s {parts} to this note.");
+                if let Some(why) = &last.carry_warning {
+                    hint.push(' ');
+                    hint.push_str(why);
+                }
                 (button.hint(hint), Some(parts))
             }
             Err(reason) => (button.blocked(Some(reason)), None),
@@ -693,7 +697,19 @@ fn last_time(
         true => Some(words),
         false => two_lines.then(|| kit::h_flex().h(theme::MIN_TARGET)),
     };
-    line.children(words).children(carry)
+    let line = line.children(words).children(carry);
+    let Some(why) = last.carry_warning else {
+        return line;
+    };
+    kit::v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(line)
+        .child(kit::text::one_line(
+            Type::Small,
+            colors().result.warning,
+            why,
+        ))
 }
 
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {

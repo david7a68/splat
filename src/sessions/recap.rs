@@ -10,7 +10,7 @@ pub(super) struct LastTime {
     /// The fights, their saved runs and the events that `source` was read with.
     with: [design::memo::Revision; 3],
     pub(super) source: Option<Result<carry::Source, String>>,
-    pub(super) offer: Option<(u64, Option<String>)>,
+    pub(super) offer: Option<(u64, Option<carry::OfferText>)>,
 }
 
 pub struct LastTimeView {
@@ -19,6 +19,7 @@ pub struct LastTimeView {
     pub preview: String,
     pub full: String,
     pub carry: Option<Result<String, String>>,
+    pub carry_warning: Option<String>,
 }
 
 pub(super) fn words_to_read(body: &str) -> String {
@@ -278,7 +279,10 @@ impl Sessions {
             label: last.label.clone(),
             preview: first.unwrap_or_default().to_owned(),
             full: format!("Last time: {} — {words}", last.label),
-            carry,
+            carry_warning: carry
+                .as_ref()
+                .and_then(|r| r.as_ref().ok()?.warning.clone()),
+            carry: carry.map(|r| r.map(|text| text.listed)),
         })
     }
 

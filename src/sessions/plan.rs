@@ -226,6 +226,8 @@ pub struct Rows {
     pub list: Vec<Row>,
     /// None for a view with no session note. An unreadable map cannot act as an empty one.
     pub(super) carried: Option<FightLinks>,
+    /// A played fight no longer has a matching line. Its other lines stay playable.
+    pub(super) unmatched: Option<String>,
     /// Encounters whose travel marks a damaged carry map hid.
     pub(super) hidden_days: HashSet<usize>,
     pub(super) started: HashSet<Uuid>,
@@ -492,8 +494,21 @@ pub(super) struct Played {
     started: HashSet<Uuid>,
     pub(super) counts: BTreeMap<Uuid, usize>,
     chosen: Choices,
+    pending: Vec<(Uuid, String)>,
     continued: Choices,
     single: HashSet<Uuid>,
+}
+
+impl Played {
+    fn unmatched(&self, id: &Uuid) -> bool {
+        self.chosen.get(id).is_some_and(|keys| !keys.is_empty())
+    }
+
+    /// A later row can still match the play. Wait until every link has had its turn.
+    pub(super) fn warning(&self) -> Option<String> {
+        let (_, name) = self.pending.iter().find(|(id, _)| self.unmatched(id))?;
+        Some(format!("Splat cannot tell which “{name}” line you played."))
+    }
 }
 
 fn played_in<'a>(
@@ -566,6 +581,10 @@ pub(super) fn take_played(
     let copies = |choices: &Choices| choices.get(&id)?.get(link.key.as_str()).copied();
     // Start another fight on this row completes it even if an older setup remains.
     if link.holds(copies(&played.chosen), played.single.contains(&id)) {
+        // Each link has its own key, even when the DM repeats an identical line.
+        if let Some(keys) = played.chosen.get_mut(&id) {
+            keys.remove(link.key.as_str());
+        }
         return false;
     }
     if waiting.is_some() {
@@ -574,9 +593,14 @@ pub(super) fn take_played(
     if link.holds(copies(&played.continued), false) {
         return false;
     }
-    let done = played.counts.get_mut(&id);
-    let done = done.filter(|done| **done > 0);
-    done.map(|done| *done -= 1).is_none()
+    if let Some(done) = played.counts.get_mut(&id).filter(|done| **done > 0) {
+        *done -= 1;
+        return false;
+    }
+    if played.unmatched(&id) {
+        played.pending.push((id, link.name.clone()));
+    }
+    true
 }
 
 impl Rows {
@@ -740,6 +764,7 @@ impl Rows {
         Self {
             list,
             carried: Some(note.carried.clone()),
+            unmatched: matching.as_ref().and_then(|(played, _)| played.warning()),
             hidden_days,
             started: matching
                 .map(|(played, _)| played.started)
@@ -755,9 +780,10 @@ impl Rows {
     }
 
     pub fn fight_warning(&self) -> Option<(&'static str, &str)> {
-        Some(match self.carried.as_ref()?.as_ref().err()? {
-            LinkFault::Hidden(why) => ("Planned fights are hidden", why),
-            LinkFault::Elsewhere(why) => ("Fight links for another session", why),
+        Some(match self.carried.as_ref()? {
+            Err(LinkFault::Hidden(why)) => ("Planned fights are hidden", why),
+            Err(LinkFault::Elsewhere(why)) => ("Fight links for another session", why),
+            Ok(_) => ("Check the plan", self.unmatched.as_deref()?),
         })
     }
 
