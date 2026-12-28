@@ -369,8 +369,8 @@ impl Trackers {
     }
 
     fn replace_rules(&mut self, rules: Rules) {
-        if let Some(ask) = &self.asking {
-            let field = ask.field(&rules);
+        if let Some(ask) = &mut self.asking {
+            let field = ask.refresh(&rules);
             if field.open() {
                 ask.update_advice(&mut self.acts, Some(field));
             } else {
@@ -728,6 +728,7 @@ impl Trackers {
             note,
             asked,
             original,
+            status: Field::Current,
             typed: original.map(|n| n.to_string()).unwrap_or_default(),
             state: view::InputState::Editing,
             from: from.clone(),
@@ -823,7 +824,7 @@ impl Trackers {
                 let Err(why) = self.try_act(object, None, act) else {
                     return;
                 };
-                let field = asking.field(&self.rules);
+                let field = asking.refresh(&self.rules);
                 let refusal = view::Refusal::new(&name, &why, field);
                 // A visible amount reports in the results and always waits for Enter.
                 asking.state = if matches!(asking.asked, Asked::Amount(_)) && field.open() {
