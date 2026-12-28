@@ -463,6 +463,31 @@ fn a_campaign_gets_its_name_in_its_row() {
     shell.expect_words("Folder available");
     assert_eq!(shell.campaign(), healthy);
     assert_eq!(std::fs::read_to_string(&after).unwrap(), corrected);
+
+    // A rename and a typo can arrive together, before Splat has seen this path.
+    shell.click("id:nav-settings");
+    let new = file.with_file_name("Willow Bay.md");
+    let typo = corrected.replace("splat_kind: campaign", "splat_kind: Campaign");
+    std::fs::rename(&after, &new).unwrap();
+    std::fs::write(&new, &typo).unwrap();
+    shell.focus_window_again();
+    let correction = "Willow Bay.md: Change splat_kind from “Campaign” to “campaign”.";
+    shell.expect_contains(correction);
+    shell.expect_no_target("Choose the new folder…", "the ID still matches");
+    shell.capture_step("folder-after-read__05-kind");
+    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.expect_words("Check campaign file");
+    shell.expect_no_target("Choose the new folder…", "the file needs a correction");
+    shell.capture_step("folder-after-read__05b-link");
+    shell.click("Packages");
+    shell.expect_campaign_content();
+    shell.expect_contains(correction);
+    shell.expect_no_target("id:content-repair", "no earlier claim on this file");
+    shell.expect_no_target("Choose the new folder…", "the file is here");
+    shell.expect_no_target("id:content-write-campaign", "the file is here");
+    shell.expect_unclipped("Try again");
+    shell.capture_step("folder-after-read__06-packages");
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), typo);
 }
 
 #[test]

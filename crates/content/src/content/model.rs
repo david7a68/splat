@@ -13,7 +13,7 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
         name,
         kind,
         key,
-    } = identity(&fields)?;
+    } = identity(&fields, None)?;
     let (inventory, inventory_containers) = markdown::read(body, &mut fields)?;
     if kind == "creature" && !fields.contains_key("splat_character") {
         read_identity(body, &mut fields);

@@ -26,10 +26,19 @@ use uuid::Uuid;
 
 /// Why a note does not parse, and the line to look at.
 pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>) {
+    repair_problem_in(path, text, None)
+}
+
+pub(crate) fn repair_problem_in(
+    path: &str,
+    text: &str,
+    campaign: Option<Uuid>,
+) -> (Option<String>, Option<usize>) {
     static PROBLEMS: splat::memo::Memo<(Option<String>, Option<usize>)> =
         splat::memo::Memo::new(64);
-    PROBLEMS.get_or(&[path.as_bytes(), text.as_bytes()], || {
-        let Err(problem) = Entry::parse(path, text) else {
+    let owner = campaign.as_ref().map_or(&[][..], |id| id.as_bytes());
+    PROBLEMS.get_or(&[path.as_bytes(), text.as_bytes(), owner], || {
+        let Err(problem) = Entry::parse_in_campaign(path, text, campaign) else {
             return (None, None);
         };
         let yaml = splat_content::properties_yaml(text).unwrap_or_default();
@@ -73,7 +82,8 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
 pub fn folder_faults(folder: &content::Folder) -> impl Iterator<Item = (String, String)> + '_ {
     folder.errors.iter().map(|error| {
         let text = folder.text(&error.path);
-        let why = text.and_then(|text| repair_problem(&error.path, text).0);
+        let why =
+            text.and_then(|text| repair_problem_in(&error.path, text, folder.expected_campaign).0);
         let why = why.unwrap_or_else(|| error.message.clone());
         (error.path.clone(), why)
     })
@@ -2784,8 +2794,9 @@ impl CampaignDocument {
     pub(crate) fn read(campaign: &Campaign, path: &str) -> Result<Self, String> {
         let text = fs::read_to_string(note_path(&campaign.path, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-        let entry = Entry::parse(path, &text).map_err(|error| {
-            let why = repair_problem(path, &text).0;
+        let owner = Some(campaign.id);
+        let entry = Entry::parse_in_campaign(path, &text, owner).map_err(|error| {
+            let why = repair_problem_in(path, &text, owner).0;
             format!("{path}: {}", why.unwrap_or(error))
         })?;
         if entry.kind != "campaign" || entry.id != campaign.id {

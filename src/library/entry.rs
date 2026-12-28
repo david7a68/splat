@@ -2,7 +2,6 @@
 use super::*;
 use crate::content_workspace::{
     Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, RepairKey, note_id,
-    repair_problem,
 };
 use crate::link_rename::{
     LinkEdits, Linking, OwnWords, Place, PlannedEdits, Renames, Shows, by_name, kept_links,
@@ -472,7 +471,7 @@ impl Library {
         if self.parsed()?.lost == Lost::Kind {
             return Some(ITEM_OR_CONTAINER.into());
         }
-        repair_problem(&self.open_note()?.path, &self.draft).0
+        self.open_note()?.repair_problem(&self.draft).0
     }
 
     pub fn save_state(&self) -> design::Save<'_> {
@@ -1439,7 +1438,7 @@ impl Library {
 
     pub(super) fn problem_line(&self) -> Option<usize> {
         let note = self.open_note()?;
-        repair_problem(&note.path, &self.draft)
+        note.repair_problem(&self.draft)
             .1
             .or(self.missing_link_line())
     }
@@ -1458,7 +1457,7 @@ impl Library {
         {
             return Some(error.clone());
         }
-        let parses = repair_problem(&note.path, &note.text).0.is_none();
+        let parses = note.repair_problem(&note.text).0.is_none();
         problem
             .or_else(|| self.refusal())
             .or_else(|| parses.then(|| error.clone()))

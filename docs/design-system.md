@@ -2512,8 +2512,11 @@ folder that Splat cannot read, Splat names them and changes nothing. For a missi
 the destination, ask the DM to move or rename the note and offer `Try again`. When the campaign
 file is damaged, offer `Try again`. If Splat can identify
 one file and read its text, offer `Repair <file> in Library` with its actual path, even after a rename.
-The known campaign ID takes priority. If the file still has that ID, offer repair for a mistyped
-`splat_kind`. Refuse a different known kind, such as `item`, even if the ID matches.
+The known campaign ID takes priority. If the file still has that ID and its `splat_kind` is
+unknown, name the file and tell the DM to use `campaign`. Do this even on a first read or after
+a rename. For a mistyped kind, offer repair only if Splat already knew this file as the
+campaign in this window and it still has the same ID. Refuse a different known kind, such as
+`item`, even if the ID matches.
 Without a known ID, offer repair only for one visible file at the root of the campaign folder
 with `splat_kind: campaign`.
 Library checks again before opening it. If it no longer matches, ask the DM to check Packages again.

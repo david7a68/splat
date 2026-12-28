@@ -406,10 +406,11 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
         ("type", "splat_namespace:", "[]"),
         ("settings", "splat_dndbeyond_campaign_id:", "bad"),
         ("kind", "splat_kind:", "Campaign"),
+        ("spelling", "splat_kind:", "campain"),
     ] {
         let check_kind = |shell: &mut Shell| {
             if field == "splat_kind:" {
-                shell.expect_contains("Change splat_kind from “Campaign” to “campaign”.");
+                shell.expect_contains(&format!("Change splat_kind from “{wrong}” to “campaign”."));
             }
         };
         let damaged = valid.replace(field, &format!("{field} {wrong} #"));

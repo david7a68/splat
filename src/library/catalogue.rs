@@ -324,7 +324,7 @@ impl Note {
     /// A note as its file reads.
     pub fn read(owner: Owner, path: &str, text: impl Into<SharedText>) -> Self {
         let text = text.into();
-        let parsed = Entry::parse(path, &text);
+        let parsed = Entry::parse_in_campaign(path, &text, owner.key().campaign_id());
         Self {
             path: path.to_owned(),
             error: parsed.as_ref().err().cloned(),
@@ -337,6 +337,11 @@ impl Note {
 
     pub fn file(&self) -> FileId {
         (self.owner.key(), self.path.clone())
+    }
+
+    pub fn repair_problem(&self, text: &str) -> (Option<String>, Option<usize>) {
+        let campaign = self.owner.key().campaign_id();
+        crate::content_workspace::repair_problem_in(&self.path, text, campaign)
     }
 
     pub fn is_manifest(&self) -> bool {
@@ -913,7 +918,7 @@ impl Loaded {
             }
             (None, Some(fault)) => format!("{} {}", icons::ERROR, fault.cause()),
             (None, None) => {
-                let (_, line) = crate::content_workspace::repair_problem(&note.path, &note.text);
+                let (_, line) = note.repair_problem(&note.text);
                 let line = line.map(|line| format!("Line {line}"));
                 format!(
                     "{} {}",

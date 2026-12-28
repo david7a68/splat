@@ -182,7 +182,7 @@ impl Loaded {
         let mut problems: Vec<_> = found.into_iter().map(of).collect();
         if let Some(error) = &note.error {
             let readable = note.fault.is_none() && !note.manifest_gone;
-            let repair = crate::content_workspace::repair_problem(&note.path, &note.text);
+            let repair = note.repair_problem(&note.text);
             let correction = repair.0.filter(|_| readable && repair.1.is_some());
             problems.push(of(correction.unwrap_or_else(|| error.clone())));
         }
