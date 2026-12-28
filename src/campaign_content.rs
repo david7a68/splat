@@ -2,7 +2,7 @@
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, CatalogueKey, CatalogueRead, ChoiceWrite, Closure,
+        CampaignDocument, Catalogue, CatalogueChange, CatalogueRead, ChoiceWrite, Closure,
         Dependencies, EntryRef, ModuleIndex, PackageSelection, Selection, choice_changed,
         folder_faults,
     },
@@ -630,8 +630,8 @@ impl CampaignContent {
             Err(mpsc::TryRecvError::Empty) => return,
             loaded => loaded.unwrap_or_else(|_| Err("Loading stopped. Try again.".into())),
         };
-        let key = loaded.as_ref().ok().map(|s| s.catalogue.source_key());
-        if pending.stale(key) {
+        let source = loaded.as_ref().ok().map(|s| s.catalogue.source());
+        if pending.stale(source.as_ref()) {
             return self.reload(ctx, campaigns);
         }
         self.pending = None;
@@ -670,9 +670,9 @@ impl CampaignContent {
         self.refresh_pending = self.active.is_some();
     }
 
-    pub fn needs_catalogue(&mut self, key: &Arc<CatalogueKey>) -> bool {
-        let current = self.snapshot.as_ref().map(|s| s.catalogue.source_key());
-        CatalogueRead::needed(self.pending.as_mut(), current, key)
+    pub fn needs_catalogue(&mut self, change: &CatalogueChange) -> bool {
+        let current = self.snapshot.as_ref().map(|s| s.catalogue.source());
+        CatalogueRead::needed(self.pending.as_mut(), current.as_ref(), change)
     }
 
     pub fn needs_file_check(&self) -> bool {

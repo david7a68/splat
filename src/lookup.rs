@@ -3,7 +3,7 @@
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Catalogue, CatalogueKey, DuplicateCopy, IndexedEntry},
+    content_workspace::{Catalogue, CatalogueChange, CatalogueKey, DuplicateCopy, IndexedEntry},
     design::{self, icons},
     library::{BUILTIN_SHORT, presentation, view},
     persistence::{Campaign, Module},
@@ -365,7 +365,7 @@ impl EntryFile {
 enum WorldChange {
     Replaced(Vec<usize>),
     Added { at: usize, sources: Arc<[usize]> },
-    Catalogue,
+    Catalogue(Option<CatalogueChange>),
 }
 
 #[derive(Clone, Default)]
@@ -1803,7 +1803,7 @@ impl ContentIndex {
     pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
         match self.change_since(generation)? {
             WorldChange::Replaced(notes) => Some(notes),
-            WorldChange::Added { .. } | WorldChange::Catalogue => None,
+            WorldChange::Added { .. } | WorldChange::Catalogue(_) => None,
         }
     }
 
@@ -1816,7 +1816,7 @@ impl ContentIndex {
     pub fn added_with_sources(&self, generation: u64) -> Option<(usize, &[usize])> {
         match self.change_since(generation)? {
             WorldChange::Added { at, sources } => Some((*at, sources)),
-            WorldChange::Replaced(_) | WorldChange::Catalogue => None,
+            WorldChange::Replaced(_) | WorldChange::Catalogue(_) => None,
         }
     }
 

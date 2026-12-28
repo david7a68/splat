@@ -4713,6 +4713,14 @@ fn library_search_follows_world_file_commands() {
     let campaign = shell.campaign();
     let owner = crate::library::OwnerKey::Campaign(campaign.id);
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
+    for (path, name, link) in [
+        ("North.md", "Crossing", ""),
+        ("South.md", "Crossing", ""),
+        ("Routes.md", "Routes", "[[Crossing|Choose crossing]]"),
+    ] {
+        let rule = crate::library::note_text(name, "rule", None);
+        std::fs::write(campaign.path.join(path), format!("{rule}\n{link}\n")).unwrap();
+    }
     let guide = "NPCs/Odo.md";
     let odo = shell.flat_note(guide, "splat_type: npc\nsplat_status: alive", "Waits.\n");
     std::fs::rename(
@@ -4755,6 +4763,40 @@ fn library_search_follows_world_file_commands() {
     shell.update_app(|app| app.world_page.press_note(rook));
     shell.click("Rename the file to Rook Ambry.md");
     check(&mut shell, "Rook Ambry", "Rook Vale");
+
+    // Undo the World move while Library is visible. Let Library finish first.
+    library(&mut shell);
+    let before = shell.index_generation();
+    shell.update_app(|app| {
+        app.lookup.hold_reads = true;
+        app.encounters.hold_reads = true;
+    });
+    shell.press("ctrl-z ctrl-z");
+    assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    let restored = "NPCs/Rook Vale.md";
+    let saved = read(campaign.path.join(restored));
+    assert_eq!(shell.library_text(restored), saved);
+    search(&mut shell, "Routes");
+    open_row(&mut shell, "Routes · ");
+    shell.click(Query::link("Choose crossing"));
+    let choices = |shell: &mut Shell| {
+        shell.read_app(|app| app.library.link_choices.as_ref().map(|c| c.rows.len()))
+    };
+    assert_eq!(choices(&mut shell), Some(2));
+    let extra = crate::content::work::reads_in(&campaign.path, || {
+        shell.update_app(|app| app.lookup.hold_reads = false);
+    });
+    shell.expect_index();
+    assert_ne!(shell.index_generation(), before);
+    shell.update_app(|app| app.encounters.hold_reads = false);
+    assert_eq!(shell.library_text(restored), saved);
+    assert_eq!(
+        (extra.folders, choices(&mut shell)),
+        (0, Some(2)),
+        "Library already read the move: {extra:?}"
+    );
+    shell.capture("file-updates__choices-after-undo__1200x800");
+    shell.press("escape");
 
     // A refused command reads the sync edit before the next focus check.
     let file = campaign.path.join(guide);
@@ -5553,10 +5595,62 @@ fn library_navigation() {
     assert!(heading_shown(&mut shell, "Travel"));
     shell.press("alt-left");
     shell.expect_entry_after("Routes", "Back restores the link source");
+    let edit = |shell: &mut Shell, words: &str| {
+        std::fs::write(&routes, read(&routes) + words).unwrap();
+        shell.update_app(|app| {
+            app.lookup.hold_reads = true;
+            app.folder_changed(&folder);
+        });
+        assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    };
+    // A broken picture index does not change which Guide a link can open.
+    let art = folder.join("Art Index.md");
+    let pictures = read(&art);
+    let art_error = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.library
+                .loaded
+                .as_ref()
+                .unwrap()
+                .issues(app.lookup.index().as_ref())
+                .rows
+                .iter()
+                .any(|issue| issue.words.contains("Art Index.md: no JSON block"))
+        })
+    };
+    std::fs::write(&art, "No pictures yet.").unwrap();
+    edit(&mut shell, "\nBy cart.\n");
+    // Encounters normally gets its first notice from Lookup. Let it read
+    // the change now so the folder count below measures only repeat reads.
+    shell.update_app(|app| app.encounters.refresh_content(&app.campaigns, None));
+    assert!(shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()));
+    shell.expect_words("By cart.");
+    assert!(art_error(&mut shell));
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south));
+    let generation = shell.index_generation();
+    let reads = crate::content::work::reads_in(&folder, || {
+        shell.update_app(|app| app.lookup.hold_reads = false);
+    });
+    shell.expect_index();
+    assert_ne!(shell.index_generation(), generation);
+    assert!(art_error(&mut shell));
+    assert_eq!(
+        (
+            reads.folders,
+            shell.has_target(north),
+            shell.has_target(south)
+        ),
+        (0, true, true),
+        "package notes already read despite the art error: {reads:?}"
+    );
+    shell.press("escape");
+    std::fs::write(&art, pictures).unwrap();
     // Lookup alone notices the next change.
     std::fs::write(&routes, first + "\nBy sea.\n").unwrap();
     shell.reload_index(None);
     shell.expect_words("By sea.");
+    assert!(!art_error(&mut shell));
     shell.click(Query::link("Storm at the ford"));
     assert_eq!(
         shell
@@ -5585,6 +5679,55 @@ fn library_navigation() {
     );
     assert!(heading_shown(&mut shell, "Travel"));
     shell.capture("library-navigation__02-after-campaign-switch__1200x800");
+
+    // The same packages also work with no campaign open.
+    shell.update_app(|app| app.campaigns.choose(None));
+    assert!(shell.read_app(|app| app.campaigns.active_id().is_none()));
+    search(&mut shell, "Routes");
+    open_row(&mut shell, "Routes · ");
+    edit(&mut shell, "\nBy rail.\n");
+    shell.expect_words("By rail.");
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south));
+    let before = shell.index_generation();
+    let first = crate::content::work::reads_in(&folder, || {
+        shell.update_app(|app| app.lookup.hold_reads = false);
+    });
+    shell.expect_index();
+    assert_ne!(shell.index_generation(), before);
+    let kept = shell.has_target(north) && shell.has_target(south);
+    shell.capture("library-navigation__03-without-campaign__1200x800");
+    shell.press("escape");
+
+    // Leave the Library reply waiting until after Lookup reports the edit.
+    let queued = |shell: &mut Shell, words| {
+        shell.show_page(Page::Settings);
+        let before = shell.index_generation();
+        edit(shell, words);
+        shell.update(|root, _, _| {
+            let app = &mut root.app;
+            app.library.reload(&root.ctx, &app.campaigns);
+            app.library.wait_for_load();
+            app.lookup.hold_reads = false;
+        });
+        shell.expect_index();
+        assert_ne!(shell.index_generation(), before);
+        assert!(shell.read_app(|app| app.library.loading()));
+    };
+    queued(&mut shell, "\nBy air.\n");
+    let pending = crate::content::work::reads_in(&folder, || shell.show_page(Page::Library));
+    shell.expect_words("By air.");
+    // A second edit makes the queued answer too old.
+    queued(&mut shell, "\nBy road.\n");
+    std::fs::write(&routes, read(&routes) + "\nBy boat.\n").unwrap();
+    shell.reload_index(None);
+    shell.show_page(Page::Library);
+    shell.expect_words("By boat.");
+    assert_eq!(
+        (first.folders, pending.folders, kept),
+        (0, 0, true),
+        "same package choices: {first:?}, {pending:?}"
+    );
 }
 
 #[test]

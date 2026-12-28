@@ -475,6 +475,83 @@ fn creating_a_plain_link_keeps_the_catalogues() {
                 });
                 assert!(warning(&mut shell, name).is_some());
             }
+
+            let file = campaign.path.join(source);
+            fs::write(
+                &file,
+                fs::read_to_string(&file).unwrap() + "\n[[Rita Moss]]\n",
+            )
+            .unwrap();
+            shell.reload_index(None);
+            let missing = |shell: &mut Shell| {
+                shell.read_app(|app| {
+                    let entry = (OwnerKey::Campaign(campaign.id), source.to_owned());
+                    let loaded = app.library.loaded.as_ref().unwrap();
+                    let issues = loaded.issues(app.lookup.index().as_ref());
+                    issues.rows.iter().any(|row| {
+                        row.file.as_ref() == Some(&entry) && row.words.ends_with("1 broken link")
+                    })
+                })
+            };
+            assert!(missing(&mut shell));
+            // A link to a new NPC needs one read by each reader. Lookup follows
+            // that file without rebuilding the catalogue and answers last.
+            let create = |shell: &mut Shell, name| {
+                let note =
+                    crate::world::create_made(&campaign, name, &crate::world::WorldType::NPC, "")
+                        .unwrap();
+                shell.update(|root, _, _| {
+                    root.app.lookup.hold_reads = true;
+                    super::links::note_created(root, campaign.id, Ok(note.clone())).unwrap();
+                });
+                assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+                note
+            };
+            let before = shell.index_generation();
+            let npc = create(&mut shell, "Rita Moss");
+            shell.show_page(Page::Campaign);
+            shell.expect_campaign_content();
+            shell.show_page(Page::Library);
+            assert_eq!(shell.library_text(&npc.relative), npc.text());
+            assert!(warning(&mut shell, &npc.name).is_some());
+            assert!(missing(&mut shell));
+            let extra = reads_in(&campaign.path, || {
+                shell.update_app(|app| app.lookup.hold_reads = false);
+                assert!(!missing(&mut shell), "Journey now reaches Rita");
+                shell.show_page(Page::Campaign);
+                shell.show_page(Page::Library);
+            });
+            shell.expect_index();
+            assert_ne!(shell.index_generation(), before);
+            assert_eq!(shell.library_text(&npc.relative), npc.text());
+            // A waiting Library answer must include the next NPC too.
+            shell.show_page(Page::Settings);
+            let second = create(&mut shell, "Jay Bay");
+            shell.update(|root, _, _| {
+                let app = &mut root.app;
+                app.library.reload(&root.ctx, &app.campaigns);
+                app.library.wait_for_load();
+                app.lookup.hold_reads = false;
+            });
+            shell.expect_index();
+            assert!(shell.read_app(|app| app.library.loading()));
+            let waiting = reads_in(&campaign.path, || shell.show_page(Page::Library));
+            assert_eq!(shell.library_text(&second.relative), second.text());
+            // Lookup alone follows a new name in that same file.
+            let renamed = second.text().replace("Jay Bay", "May Bay");
+            assert_ne!(renamed, second.text());
+            fs::write(campaign.path.join(&second.relative), &renamed).unwrap();
+            shell.update_app(|app| {
+                app.lookup
+                    .files_written(crate::lookup::Changed::note(campaign.id, &second.relative))
+            });
+            shell.expect_index();
+            assert_eq!(shell.library_text(&second.relative), renamed);
+            assert_eq!(
+                [extra, waiting],
+                [Reads::default(); 2],
+                "same NPC, read and queued"
+            );
         }
         (
             [create, save, library, campaign_read],

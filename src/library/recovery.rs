@@ -117,13 +117,8 @@ impl Left {
     }
 
     /// The next load has the owner of the file, or only this copy has the words.
-    pub fn stays(&self, (campaign, packages): &LoadKey) -> bool {
-        let here = match self.source.file.0 {
-            OwnerKey::Package(id) => packages.contains(&id),
-            OwnerKey::Campaign(id) => *campaign == Some(id),
-            OwnerKey::Builtin => false,
-        };
-        here || !self.written
+    pub fn stays(&self, campaigns: &Campaigns) -> bool {
+        !self.written || source_root(self.source.file.0, campaigns).is_some()
     }
 
     fn write(&mut self, drafts: &mut Drafts) {
@@ -405,11 +400,13 @@ impl Library {
             left.write(drafts);
         }
 
-        let key = self.load_key.as_ref();
-        if self.loaded.is_none() || key.is_some_and(|key| key.0 != campaigns.active_id()) {
+        let Some(key) = self.load_key.as_ref() else {
+            return;
+        };
+        if self.loaded.is_none() || key.campaign() != campaigns.active_id() {
             return;
         }
-        if self.pending.is_none() && !self.stale && *key.unwrap() == load_key(campaigns) {
+        if self.pending.is_none() && !self.stale && key.matches(campaigns) {
             self.take_waiting(drafts);
         }
         let claim = self.draft_slot.kept(drafts);

@@ -929,7 +929,8 @@ impl ContentIndex {
         }
         // Changed names or links affect the other catalogue readers.
         // A unique plain note can narrow this to an addition in add_plain.
-        next.change = Some((self.generation, WorldChange::Catalogue));
+        let change = next.typed_files(self, gone, &read, files.len());
+        next.change = Some((self.generation, WorldChange::Catalogue(change)));
         next.link_generation = next.generation;
         if files.len() == 1
             && let [at] = moved[..]
@@ -948,6 +949,35 @@ impl ContentIndex {
         pages.extend(read);
         next.connect(Some(self), Some(&pages));
         Some(next)
+    }
+
+    /// Only the typed notes of this campaign have the same text in every
+    /// catalogue. Account for the old path and every rewritten link too.
+    fn typed_files(
+        &self,
+        before: &Self,
+        gone: Option<usize>,
+        read: &BTreeSet<usize>,
+        count: usize,
+    ) -> Option<CatalogueChange> {
+        if read.len() + usize::from(gone.is_some()) != count {
+            return None;
+        }
+        let mut files = Vec::with_capacity(count);
+        if let Some(at) = gone {
+            files.push((before.items[at].entry.path.clone(), None));
+        }
+        for &at in read {
+            let item = &self.items[at];
+            if !item.is_private() || item.is_note() {
+                return None;
+            }
+            files.push((item.entry.path.clone(), Some(item.source_text()?)));
+        }
+        Some(CatalogueChange::World {
+            from: self.catalogue.clone()?,
+            files: files.into(),
+        })
     }
 
     /// The same links still reach the same items. One private file can supply

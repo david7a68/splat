@@ -1,6 +1,6 @@
 //! Campaign encounters and groups: the list, the open drafts, and the fights they start.
 
-use crate::content_workspace::{Catalogue, CatalogueKey, EntryRef, note_id};
+use crate::content_workspace::{Catalogue, CatalogueChange, EntryRef, note_id};
 use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
 use crate::encounter_run::{Carry, FaultKind, RunGroup};
@@ -242,11 +242,11 @@ impl Encounters {
         }
     }
 
-    pub fn refresh_content(&mut self, campaigns: &Campaigns, key: Option<&Arc<CatalogueKey>>) {
+    pub fn refresh_content(&mut self, campaigns: &Campaigns, change: Option<&CatalogueChange>) {
         if let (Some(own), Some(active)) = (&self.active, campaigns.active_campaign())
             && own.place() == active.place()
         {
-            if key.is_none_or(|key| self.needs_catalogue(key)) {
+            if change.is_none_or(|change| self.needs_catalogue(change)) {
                 self.reading.want();
             } else if !self.reading.busy() && self.read_is_current(&active, campaigns.modules()) {
                 // A file check can install a snapshot without updating the editor.

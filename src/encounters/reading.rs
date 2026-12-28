@@ -95,10 +95,10 @@ impl Encounters {
         }
     }
 
-    pub(super) fn needs_catalogue(&mut self, key: &Arc<CatalogueKey>) -> bool {
-        let current = self.snapshot.as_ref().map(|s| s.catalogue.source_key());
+    pub(super) fn needs_catalogue(&mut self, change: &CatalogueChange) -> bool {
+        let current = self.snapshot.as_ref().map(|s| s.catalogue.source());
         let pending = self.reading.flight.as_mut().map(|flight| &mut flight.read);
-        self.reading.failed.is_some() || CatalogueRead::needed(pending, current, key)
+        self.reading.failed.is_some() || CatalogueRead::needed(pending, current.as_ref(), change)
     }
 
     /// A new snapshot checks the files of both open and parked editors.
@@ -152,8 +152,8 @@ impl Reading {
             Err(_) => Err("Loading stopped. Reload to retry.".into()),
             Ok(result) => result,
         };
-        let key = result.as_ref().ok().map(|s| s.catalogue.source_key());
-        if read.stale(key) {
+        let source = result.as_ref().ok().map(|s| s.catalogue.source());
+        if read.stale(source.as_ref()) {
             self.want();
             ctx.request_repaint();
             return None;
