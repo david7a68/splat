@@ -496,21 +496,23 @@ fn place_field(
     let lookup = root.app.lookup.index();
     let page = &mut root.app.timeline_page;
     let help = page.place_help_of(words, lookup.as_deref());
-    let (names, link) = match help {
-        PlaceHelp::None => (Vec::new(), None),
-        PlaceHelp::Close(names) => (names, None),
-        PlaceHelp::Exact(place, name) => {
-            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx);
-            let link = link.act().wrap();
-            (Vec::new(), Some(link.into_any_element()))
-        }
-    };
     let mut field = event_field(id, "Where", |event| &mut event.place, words.to_owned(), cx)
         .on_enter(kit::on_window_act(cx, super::leave_field));
     // Keep one input and its Undo when the suggestions appear or disappear.
     let edit = field.search_edit(window, cx);
+    let names = match help {
+        PlaceHelp::None => Vec::new(),
+        PlaceHelp::Close(names) => names,
+        PlaceHelp::Exact(place, name) => {
+            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx);
+            // A line below Where would take a line from Notes and move the input as the DM types.
+            let end = kit::h_flex().pl(S).max_w(gpui::relative(0.5));
+            field = field.trailing(end.child(link.act().small().cut()));
+            Vec::new()
+        }
+    };
     if names.is_empty() {
-        return kit::field("Where", None, None, field).children(link);
+        return kit::field("Where", None, None, field);
     }
     let more = kit::IconButton::overflow(part(id, "place-more"), "Similar places");
     let menu = kit::MenuButton::new(part(id, "place-names"), more).in_field(field);

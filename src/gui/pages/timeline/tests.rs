@@ -3316,6 +3316,40 @@ fn the_timeline_at_each_window_size() {
         );
         shell.expect_text(Query::under(format!("timeline-row-{rest}"), &warning));
         shell.capture_layout("timeline-warning-after-click");
+
+        shell.click(&row(&rest));
+        shell.scroll_into_view("Place this event after");
+        shell.type_in("Where", "Low Qua");
+        shell.settle();
+        let layout = |shell: &mut Shell| {
+            let field = shell.expect_unclipped("Where");
+            let notes = shell.expect_bounds(NOTES, "long note");
+            (field, notes.size.height)
+        };
+        let before = layout(shell);
+        shell.type_text("y");
+        shell.capture_layout("timeline-where__exact");
+        let link = shell.expect_unclipped("Read Low Quay");
+        let exact = layout(shell);
+        assert_eq!(
+            exact, before,
+            "matching a place keeps Where and Notes steady"
+        );
+        shell.pointer_batch(vec![pointer::hover(link.center())]);
+        assert_eq!(layout(shell), exact, "pointing at the link moves nothing");
+        shell.press("backspace");
+        shell.settle();
+        shell.expect_no_target("Read Low Quay", "the name no longer matches");
+        assert_eq!(self::event(shell, &rest).place, "Low Qua");
+        assert_eq!(
+            layout(shell),
+            exact,
+            "removing a letter keeps Where and Notes steady"
+        );
+        shell.type_text("y");
+        shell.press("tab enter");
+        shell.expect_unclipped("Close Lookup");
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Low Quay"));
         view
     });
     assert_eq!(views.full_4k.6, 2, "each fact has room");
