@@ -119,9 +119,14 @@ enum Wanted {
         campaign: Option<Uuid>,
         id: Uuid,
     },
-    Repair(PathBuf),
+    Repair(RepairTarget),
     /// Unsaved changes that `recover` takes back.
     Draft(WaitingSource),
+}
+
+enum RepairTarget {
+    File(PathBuf),
+    Campaign(FileId),
 }
 
 /// An entry to show beside the open draft.
@@ -1069,7 +1074,14 @@ impl Library {
     /// Open a file at the line to repair. `link` names the link that leads nowhere.
     pub fn repair_file_link(&mut self, path: PathBuf, link: Option<(Reference, String)>) {
         self.missing_link = link.map(|(target, words)| (path.clone(), target, words));
-        self.want(Wanted::Repair(path));
+        self.want(Wanted::Repair(RepairTarget::File(path)));
+        self.stale = true;
+    }
+
+    pub fn repair_campaign(&mut self, campaign: Uuid, path: String) {
+        self.missing_link = None;
+        let file = (OwnerKey::Campaign(campaign), path);
+        self.want(Wanted::Repair(RepairTarget::Campaign(file)));
         self.stale = true;
     }
 
@@ -1110,12 +1122,22 @@ impl Library {
                     crate::design::RELOAD
                 )),
             },
-            Some(Wanted::Repair(path)) => {
-                let here = |note: &Note| {
-                    let root = note.owner.root();
-                    root.is_some_and(|root| root.join(&note.path) == path)
+            Some(Wanted::Repair(target)) => {
+                let at = match target {
+                    RepairTarget::File(path) => loaded.notes.iter().position(|note| {
+                        note.owner
+                            .root()
+                            .is_some_and(|root| root.join(&note.path) == path)
+                    }),
+                    RepairTarget::Campaign(file) => match loaded.campaign_to_repair(&file) {
+                        Some(at) if self.load_error.is_none() => Some(at),
+                        _ => return self.acts.refuse(format!(
+                            "Splat cannot confirm that {} is the campaign file. Check Packages again.",
+                            file.1
+                        )),
+                    },
                 };
-                if let Some(at) = loaded.notes.iter().position(here) {
+                if let Some(at) = at {
                     let note = &loaded.notes[at];
                     self.view.scope = match &note.owner {
                         Owner::Package(package) if note.is_manifest() => Scope::Package(package.id),

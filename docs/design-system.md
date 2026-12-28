@@ -2479,8 +2479,10 @@ alone. Any draft stays open.
 With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
-packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and
-`Try again`. If Splat cannot identify a campaign in a subfolder, keep that folder’s notes separate.
+packages. Both have Undo. When the campaign file is damaged, offer `Try again`. If Splat can identify
+one file and read its text, offer `Repair <file> in Library` with its actual path, even after a rename.
+Library checks again before opening it. If it no longer matches, ask the DM to check Packages again.
+If Splat cannot identify a campaign in a subfolder, keep that folder’s notes separate.
 If the open campaign has no other manifest, name the file and ask the DM to check `splat_id`.
 Offer `Try again` and keep `Rename` blocked until Splat can identify the campaign.
 

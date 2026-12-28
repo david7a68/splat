@@ -514,7 +514,11 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
     Ok(notes)
 }
 
-fn campaign_notes(campaign: &Campaign, folder: &content::Folder) -> Result<Vec<Note>, String> {
+fn campaign_notes(
+    campaign: &Campaign,
+    folder: &content::Folder,
+    repair: Option<&content::Diagnostic>,
+) -> Result<Vec<Note>, String> {
     let owner = Owner::Campaign(campaign.clone());
     let mut notes = Vec::new();
     for entry in folder.entries.iter().filter(|entry| {
@@ -523,7 +527,10 @@ fn campaign_notes(campaign: &Campaign, folder: &content::Folder) -> Result<Vec<N
         let text = loaded_text(&campaign.path, folder, &entry.path)?;
         notes.push(Note::from_entry(entry.clone(), text, owner.clone()));
     }
-    for error in folder.errors.iter().cloned() {
+    // Bad settings can stop a campaign file that parsed. List its source for
+    // repair, without repeating files the parser already found.
+    let repair = repair.filter(|fault| folder.errors.iter().all(|e| e.path != fault.path));
+    for error in folder.errors.iter().chain(repair).cloned() {
         notes.push(problem_note(&campaign.path, folder, error, owner.clone())?);
     }
     Ok(notes)
@@ -546,6 +553,7 @@ fn builtin_notes() -> Result<Vec<Note>, String> {
 pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loaded, String> {
     let mut notes = builtin_notes()?;
     let mut load_errors = Vec::new();
+    let mut campaign_repair = None;
     let mut folders = Vec::with_capacity(modules.len() + 1);
     let (mut whole, mut chosen, mut uses) = Default::default();
     let mut key = None;
@@ -567,8 +575,12 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     if let Some(campaign) = campaign {
         let choices = campaign.read_folder().and_then(|folder| {
-            notes.extend(campaign_notes(campaign, &folder)?);
-            let document = CampaignDocument::from_folder(campaign, &folder)?;
+            let document = CampaignDocument::read_in(campaign, &folder);
+            let repair = document.as_ref().err().and_then(|error| error.repair());
+            notes.extend(campaign_notes(campaign, &folder, repair)?);
+            campaign_repair =
+                repair.map(|error| (OwnerKey::Campaign(campaign.id), error.path.clone()));
+            let document = document?;
             folders.push(Ok(folder));
             let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;
             key = Some(catalogue.source());
@@ -589,6 +601,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
                 );
                 chosen = Some(direct);
             }
+            Err(_) if campaign_repair.is_some() => {}
             Err(error) => load_errors.push(format!("{}: {error}", campaign.name)),
         }
     } else {
@@ -604,6 +617,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         whole,
         chosen,
         uses,
+        campaign_repair,
         load_errors,
         ..Loaded::new(notes)
     };

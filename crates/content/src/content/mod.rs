@@ -1560,6 +1560,19 @@ impl Folder {
         self.broken.get(path)
     }
 
+    /// The campaign file that can open for repair. A damaged note can still identify
+    /// its campaign, but two copies or a file without readable text give no target.
+    pub fn campaign_to_repair(&self, id: Uuid) -> Option<&str> {
+        let claims = &self.other_campaigns;
+        let mut own = claims.manifests.iter().filter(|(path, owner)| {
+            **owner == Manifest::Owner(id) && claims.check_destination(path).is_ok()
+        });
+        let path = own.next()?.0.to_str()?;
+        let text = self.text(path)?;
+        (own.next().is_none() && file_id(text).named().is_none_or(|found| found == id))
+            .then_some(path)
+    }
+
     pub fn unknown(&self) -> impl Iterator<Item = &Diagnostic> {
         self.errors
             .iter()
