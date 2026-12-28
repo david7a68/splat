@@ -891,7 +891,7 @@ mod tests {
     fn a_common_name_needs_only_the_shown_rows_in_the_library() {
         let costs = [25_000, 100_000].map(|size| {
             let notes = (0..size).map(|at| {
-                let name = format!("Mimic {at}");
+                let name = format!("Mimic meeting {at}");
                 let mut entry =
                     crate::world::note_entry(&format!("{name}.md"), &name, String::new());
                 entry.kind = "rule".to_owned();
@@ -900,12 +900,25 @@ mod tests {
             let loaded = Loaded::new(notes.collect());
             let index = loaded.index();
             index.find((Scope::All, Section::All), "dragon", &Filter::default());
-            ["m", "mi", "mimic"].map(|words| {
+            [
+                "m",
+                "mi",
+                "mimic",
+                "mimic m",
+                "mimic me",
+                "meeting mi",
+                "mimci",
+                "mimci m",
+                "meetign mi",
+            ]
+            .map(|words| {
                 POSTINGS_READ.set(0);
                 let before = entry_work_done();
                 let started = std::time::Instant::now();
                 let found = index.find((Scope::All, Section::All), words, &Filter::default());
                 assert_eq!(found.len(), size);
+                let typo = words.starts_with("mimci") || words.starts_with("meetign");
+                assert_eq!(found.typo_from(), if typo { 0 } else { size });
                 assert_eq!(found.entries(), size);
                 assert_eq!(found.in_kind(Section::All), Some(size));
                 assert_eq!(found.hidden.map(|(_, count)| count), None);
@@ -946,7 +959,7 @@ mod tests {
     }
 
     #[test]
-    fn one_word_keeps_the_order_of_names_paths_facts_and_other_forms_after_a_move() {
+    fn searches_keep_the_order_of_names_paths_facts_and_other_forms_after_a_move() {
         let make = |at: usize, name: &str| {
             let path = format!("Mimic/{at}.md");
             let mut entry = crate::world::note_entry(&path, name, String::new());
@@ -1009,7 +1022,21 @@ mod tests {
         loaded.set(3, make(96, "Aardvark"));
         loaded.push(make(100, "Mimic army"));
         assert_eq!(old.notes(), old_rows);
-        for words in ["m", "mi", "mimic", "mimics", "ogres", "creature", "rule"] {
+        for words in [
+            "m",
+            "mi",
+            "mimic",
+            "mimics",
+            "ogres",
+            "creature",
+            "rule",
+            "mimic m",
+            "mimic rule",
+            "creature mimic",
+            "mimci",
+            "mimci m",
+            "mimci rule",
+        ] {
             check(&loaded, words);
         }
     }

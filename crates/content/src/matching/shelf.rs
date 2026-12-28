@@ -1,9 +1,8 @@
 //! One search over the names, the facts and the text of entries. An entry must have each part of
 //! what the DM asks for, in any of the three. The indexes answer: only a rank reads a name.
 use super::asked::{Asked, Part, is_number, one_letter, stem};
-use super::index::Lines;
-use super::names::Columns;
-use super::{Rank, SearchIndex, assign, fts::Vocabulary, name_rank, typos_allowed, words};
+use super::labels::{Spellings, name_length};
+use super::{Labels, Rank, SearchIndex, assign, fts::Vocabulary, name_rank, typos_allowed, words};
 use crate::content::creature_filter::FactIndex;
 #[cfg(any(test, feature = "test-support"))]
 use crate::content::work::{EntryWork, entry_work};
@@ -136,13 +135,19 @@ impl Had {
 /// replaces only the headings of that note.
 #[derive(Clone, Default)]
 pub struct HeadingNames {
-    names: Columns,
+    names: Labels,
     notes: RoaringBitmap,
 }
 
 impl HeadingNames {
     pub fn replace(&mut self, at: usize, old: &str, new: &str) {
-        let lower = |s: &str| Lines::names(&s.to_lowercase().replace(['\n', '\t'], " "));
+        let lower = |s: &str| {
+            if s.is_empty() {
+                vec![]
+            } else {
+                vec![s.to_lowercase()]
+            }
+        };
         self.names.replace(at, &lower(old), &lower(new));
         if new.is_empty() {
             self.notes.remove(at as u32);
@@ -159,17 +164,17 @@ impl HeadingNames {
     ) -> BTreeMap<Rank, RoaringBitmap> {
         let mut ranks = BTreeMap::<Rank, RoaringBitmap>::new();
         let mut typed = &self.notes & &answer.typed;
-        let mut read = &self.notes & &answer.close;
-        if let Some(part) = answer.single_word() {
-            part.group_names(&self.names, &RoaringBitmap::new(), &mut typed, &mut ranks);
+        let mut close = &self.notes & &answer.close;
+        if plain_words(&answer.parts, &answer.phrases) {
+            answer.group_names(&self.names, &RoaringBitmap::new(), &mut typed, &mut ranks);
+            answer.group_words(&self.names, true, &mut close, &mut ranks);
         } else {
-            read |= typed;
-        }
-        for at in read {
-            #[cfg(any(test, feature = "test-support"))]
-            entry_work(EntryWork::Rank);
-            if let Some(rank) = answer.name_rank(at, &name(at), false) {
-                ranks.entry(rank).or_default().insert(at);
+            for at in typed | close {
+                #[cfg(any(test, feature = "test-support"))]
+                entry_work(EntryWork::Rank);
+                if let Some(rank) = answer.name_rank(at, &name(at), false) {
+                    ranks.entry(rank).or_default().insert(at);
+                }
             }
         }
         ranks
@@ -179,45 +184,27 @@ impl HeadingNames {
 fn take_group(
     ranks: &mut BTreeMap<Rank, RoaringBitmap>,
     left: &mut RoaringBitmap,
-    tier: u8,
+    rank: Rank,
     set: RoaringBitmap,
 ) {
     let group = &*left & &set;
     if !group.is_empty() {
         *left -= &group;
-        ranks.insert(Rank::typed(tier), group);
+        ranks.insert(rank, group);
     }
 }
 
-impl Had {
-    fn group_names(
-        &self,
-        names: &Columns,
-        flat: &RoaringBitmap,
-        left: &mut RoaringBitmap,
-        ranks: &mut BTreeMap<Rank, RoaringBitmap>,
-    ) {
-        if left.is_empty() {
-            return;
-        }
-        let word = &self.words[0];
-        let mut take = |tier, set| take_group(ranks, left, tier, set);
-        let exact = |word: &str| names.holding(&format!("\n{word}\n"));
-        let other = |word: &String| exact(word);
-        take(0, exact(word));
-        take(
-            1,
-            names.holding(&format!("\n{word}")) | self.words[1..].iter().map(other).union(),
-        );
-        let name = names.holding(word);
-        let whole = self
-            .words
+/// One or two ordinary words, with no numbers, quotes, punctuation or
+/// omitted words. Each other spelling is another form of the same phrase.
+fn plain_words(parts: &[Had], phrases: &[String]) -> bool {
+    let [phrase] = phrases else { return false };
+    matches!(parts, [_] | [_, _])
+        && parts
             .iter()
-            .map(|word| Lines::word_in_name(names, word, true))
-            .union();
-        take(2, whole | (&name & flat));
-        take(3, name);
-    }
+            .all(|part| matches!(&part.part, Part::Word(word) if !ends_in_number(word)))
+        && phrase
+            .split(' ')
+            .eq(parts.iter().map(|part| part.words[0].as_str()))
 }
 
 /// More parts than this are as far from a name as any: eleven tiers come before them.
@@ -276,6 +263,7 @@ impl Shelf {
         let parts: Vec<_> = parts.map(|part| self.had(part, text, of)).collect();
         let phrases = asked.phrases.iter().filter(|phrase| !one_letter(phrase));
         let phrases: Vec<_> = phrases.cloned().map(Form::Text).collect();
+        let ordinary = self.lines.fields.is_some() && plain_words(&parts, &asked.phrases);
         // For a single spelling, a hit in the line already gives the
         // best available rank and the exact words to mark. A World note
         // often repeats its name in the first heading of its text.
@@ -286,11 +274,24 @@ impl Shelf {
             {
                 self.missing(of, &part.line)
             }
+            ([a, b], [Form::Text(phrase)]) if ordinary && self.lines.at_most(phrase) > 32 => {
+                // An exact phrase already in the title has no excerpt.
+                // An alias or a path can still need one beside the title.
+                self.lines.fields.as_ref().and_then(|lines| {
+                    let shown = lines.names.in_title(phrase) & &a.line & &b.line;
+                    self.missing(of, &shown)
+                })
+            }
             _ => None,
         };
         let phrase = text.holding(&phrases, rest.as_ref().or(of));
         let mut typed = all(parts.iter().map(|part| &part.line | &part.text));
-        typed |= &phrase | self.lines.holding(&phrases, of);
+        typed |= &phrase;
+        // A literal phrase already implies each word in the line, except
+        // for a single letter, which normally finds only names.
+        if !ordinary || parts.iter().any(|part| one_letter(&part.words[0])) {
+            typed |= self.lines.holding(&phrases, of);
+        }
         if asked.phrases.is_empty() {
             typed = of.cloned().unwrap_or_default();
         }
@@ -321,13 +322,20 @@ impl Shelf {
         for part in parts.iter_mut() {
             part.near = self.lines.holding(&part.close, of);
         }
-        let mut close = all(parts.iter().map(|part| &part.line | &part.near));
-        if read {
-            let near =
-                |part: &Had| &part.line | &part.near | &part.text | text.holding(&part.close, of);
-            close |= all(parts.iter().map(near));
-        }
-        answer.close = close - &answer.typed;
+        let near = |part: &Had| {
+            let mut found = &part.line | &part.near;
+            if read {
+                found |= &part.text;
+                if !part.close.is_empty() {
+                    // The body often repeats the title and headings. A
+                    // correction there can only add a remaining entry.
+                    let rest = self.missing(of, &found);
+                    found |= text.holding(&part.close, rest.as_ref().or(of));
+                }
+            }
+            found
+        };
+        answer.close = all(parts.iter().map(near)) - &answer.typed;
     }
 
     /// Only the text of remaining entries can add matches. A small set
@@ -411,8 +419,8 @@ impl Shelf {
         }
     }
 
-    /// Group by rank before asking for any rows. The common case of one
-    /// typed word can be answered with sets of names, facts and paths.
+    /// Group by rank before asking for rows. Ordinary one- and two-word
+    /// searches can use sets of names, facts and paths.
     pub fn ranks(
         &self,
         answer: &Answer,
@@ -425,17 +433,57 @@ impl Shelf {
             return BTreeMap::from([(Rank::typed(8), of)]);
         }
         if of.len() > 32
-            && let (Some(lines), Some(part)) = (&self.lines.fields, answer.single_word())
+            && let Some(lines) = &self.lines.fields
+            && plain_words(&answer.parts, &answer.phrases)
         {
             let mut left = &of & &answer.typed;
             of -= &left;
-            part.group_names(&lines.names, flat, &mut left, &mut ranks);
-            let mut take = |tier, set| take_group(&mut ranks, &mut left, tier, set);
-            let in_line = |word: &String| lines.line.holding(&format!(" {word} "));
-            take(10, part.words.iter().map(in_line).union());
-            take(11, &part.line | &answer.phrase);
+            answer.group_names(&lines.names, flat, &mut left, &mut ranks);
             if !left.is_empty() {
-                ranks.insert(Rank::typed(12), left);
+                let line = answer.parts.iter().map(|part| &part.line);
+                let present = line.clone().intersection();
+                let mut whole = &left & &present;
+                // The last word is often unfinished. Stop as soon as no
+                // entry can have all the words as whole words.
+                for part in answer.parts.iter().rev() {
+                    if whole.is_empty() {
+                        break;
+                    }
+                    let complete = |word: &String| lines.line.word(word, true, Some(&whole));
+                    whole = part.words.iter().map(complete).union();
+                }
+                take_group(&mut ranks, &mut left, Rank::typed(10), whole);
+                take_group(
+                    &mut ranks,
+                    &mut left,
+                    Rank::typed(11),
+                    present | &answer.phrase,
+                );
+                if answer.parts.len() == 2 {
+                    take_group(&mut ranks, &mut left, Rank::typed(12), line.union());
+                }
+                if !left.is_empty() {
+                    ranks.insert(Rank::typed(11 + answer.parts.len() as u8), left);
+                }
+            }
+            let mut close = &of & &answer.close;
+            of -= &close;
+            answer.group_words(&lines.names, true, &mut close, &mut ranks);
+            if !close.is_empty() {
+                // Each missing word is a match in the body only.
+                let line = answer.parts.iter().map(|part| &part.line | &part.near);
+                take_group(
+                    &mut ranks,
+                    &mut close,
+                    Rank::typo(4),
+                    line.clone().intersection(),
+                );
+                if answer.parts.len() == 2 {
+                    take_group(&mut ranks, &mut close, Rank::typo(5), line.union());
+                }
+                if !close.is_empty() {
+                    ranks.insert(Rank::typo(4 + answer.parts.len() as u8), close);
+                }
             }
         }
         for at in of {
@@ -468,15 +516,65 @@ impl Shelf {
 }
 
 impl Answer {
-    fn single_word(&self) -> Option<&Had> {
-        let [part] = self.parts.as_slice() else {
-            return None;
-        };
-        let Part::Word(word) = &part.part else {
-            return None;
-        };
-        (self.phrases.len() == 1 && self.phrases[0] == *word && !ends_in_number(word))
-            .then_some(part)
+    fn group_names(
+        &self,
+        names: &Labels,
+        flat: &RoaringBitmap,
+        left: &mut RoaringBitmap,
+        ranks: &mut BTreeMap<Rank, RoaringBitmap>,
+    ) {
+        if left.is_empty() {
+            return;
+        }
+        let [exact, prefix, whole, inside] = names.ranks(&self.phrases[0]);
+        let other = self.other_forms.iter().map(|(_, form)| form);
+        take_group(ranks, left, Rank::typed(0), exact);
+        let alternate = other.clone().map(|form| names.exact(form)).union();
+        take_group(ranks, left, Rank::typed(1), prefix | alternate);
+        let forms = other.map(|form| names.word(form, true)).union();
+        take_group(
+            ranks,
+            left,
+            Rank::typed(2),
+            whole | forms | (&inside & flat),
+        );
+        take_group(ranks, left, Rank::typed(3), inside);
+        if self.parts.len() == 2 {
+            self.group_words(names, false, left, ranks);
+        }
+    }
+
+    /// Each word needs its own position. For a correction, prefer a
+    /// complete title or alias within each tier of spelling matches.
+    fn group_words(
+        &self,
+        names: &Labels,
+        corrected: bool,
+        left: &mut RoaringBitmap,
+        ranks: &mut BTreeMap<Rank, RoaringBitmap>,
+    ) {
+        if left.is_empty() {
+            return;
+        }
+        let mut parts = self.parts.iter().map(|part| Spellings {
+            words: &part.words,
+            close: if corrected { &part.close } else { &[] },
+        });
+        let first = parts.next().expect("one or two plain words");
+        let second = parts.next();
+        for exact in [true, false] {
+            let [short, all] = names.with_words(first, second, exact);
+            if corrected {
+                let tier = if exact { 0 } else { 2 };
+                take_group(ranks, left, Rank::typo(tier), short);
+                take_group(ranks, left, Rank::typo(tier + 1), all);
+            } else {
+                take_group(ranks, left, Rank::typed(if exact { 8 } else { 9 }), all);
+            }
+            if left.is_empty() {
+                break;
+            }
+        }
     }
 
     /// The entries that the search found: as typed, then those with a close spelling.
@@ -553,7 +651,7 @@ impl Answer {
                 }
             }
         }
-        let whole = words(name.split(" [").next().unwrap_or(name)).count();
+        let whole = name_length(name);
         let fits_all = found.len() <= names.len() && assign(&found);
         fits_all.then_some(found.len() >= whole)
     }
@@ -657,6 +755,192 @@ mod tests {
             ("bat", "rat", false),
         ] {
             assert_eq!(close(name, words), found.then_some(true), "{words}");
+        }
+    }
+
+    #[test]
+    fn groups_keep_the_same_matches_and_ranks_as_reading_each_name() {
+        let names = [
+            "magic",
+            "magic m",
+            "magic mirror",
+            "magic-mirror",
+            "magic  mirror",
+            "magic\tmirror",
+            "the mirror of magic",
+            "market\tred magic mirror",
+            "mountain\nguild of magic",
+            "blue guild\nmagic m",
+            "anti-magic m",
+            "wolves dire",
+            "wolf dire",
+            "dire wolf",
+            "wolf wolf",
+            "xwolf wolf wolf",
+            "river gate",
+            "river\tgate",
+            "river-gate",
+            "river\ngate",
+            "gate river",
+            "other",
+            "café du marché",
+            "marché café",
+            "magick mirror",
+            "magik",
+            "magik m",
+            "m magik whistle",
+            "magik [m]",
+            "magik mirror",
+            "magik [mirror]",
+            "magik-mirror",
+            "magik magik",
+            "magik mirror moon",
+            "magiks [condition]",
+            "magiks mirror",
+            "magikum merchant",
+            "magik\tmirror",
+            "tower\tmirror magik",
+            "market\tmagik mirror",
+            "magik inn\tmagik [mirror]",
+            "magik\nmirror",
+            "magik\nmeeting",
+            "café magik",
+            "mirror cafe",
+            "wolves [dire]",
+            "wolf [dire]",
+            "wolf howl",
+            "river\nold gate",
+            "river wolf",
+            "river meeting",
+            "magik wolf",
+            "river\tmagik m",
+            "old magic mirror",
+            "mmagic mirror",
+            "mirror\tmagik",
+            "magik [condition] m",
+            "magic [mirror]",
+        ];
+        let count = names.len() * 40;
+        let line = |at: usize| names[at % names.len()];
+        let mut indexed = Shelf {
+            lines: SearchIndex::for_lines(count, |at, add| add(line(at))),
+            ..Default::default()
+        };
+        let mut read = Shelf {
+            lines: SearchIndex::new(count, |at, add| add(line(at))),
+            ..Default::default()
+        };
+        let text = SearchIndex::new(count, |at, add| {
+            add([
+                "magic mirror",
+                "wolves",
+                "river gate",
+                "the magic of mirrors",
+                "",
+            ][at % 5]);
+        });
+        let mut headings = HeadingNames::default();
+        let title = |at: usize| line(at).split(['\t', '\n']).next().unwrap();
+        for at in 0..count {
+            headings.replace(at, "", title(at));
+        }
+        let before = (indexed.clone(), read.clone(), headings.clone());
+        let changed = "magic mirror\tgate of the river";
+        for at in [0, 1, 3, 5, 14, 16, 18, 20, 25, 26, 27, 28, 32, 33, 38, 40] {
+            indexed.lines.replace(at, |add| add(changed));
+            read.lines.replace(at, |add| add(changed));
+            headings.replace(at, title(at), "magic mirror");
+        }
+        let flat = (0..count as u32).step_by(2).collect::<RoaringBitmap>();
+        for (indexed, read, headings) in [before, (indexed, read, headings)] {
+            let as_typed = [
+                "magic",
+                "magic m",
+                "magic mi",
+                "magic mirror",
+                "mirror magic",
+                "wolf wolf",
+                "wolves wolf",
+                "dire wolves",
+                "river g",
+                "gate river",
+                "café m",
+                "marché café",
+                "wolff dire",
+            ];
+            let suggested = [
+                "magci",
+                "magci m",
+                "magci mi",
+                "magci mirror",
+                "magci miror",
+                "miror magci",
+                "miror magik",
+                "magci magci",
+                "magik magci",
+                "m magci",
+                "rivre gate",
+                "rivre wolf",
+                "rivre meeting",
+                "wlof dire",
+                "diee wolves",
+                "wolf wlof",
+                "cafe m",
+                "café magci",
+            ];
+            for query in as_typed.into_iter().chain(suggested) {
+                let typed = Asked::read(query);
+                let expected = read.search(typed.clone(), &text);
+                let actual = indexed.search(typed, &text);
+                if as_typed.contains(&query) {
+                    assert!(expected.typed.len() > 32, "{query}");
+                }
+                if suggested.contains(&query) || query == "magic m" {
+                    assert!(expected.close.len() > 32, "{query}");
+                }
+                assert_eq!(actual.typed, expected.typed, "{query}");
+                assert_eq!(actual.close, expected.close, "{query}");
+                let mut ranks = BTreeMap::<Rank, RoaringBitmap>::new();
+                let mut titles = BTreeMap::<Rank, RoaringBitmap>::new();
+                let name = |at: u32| {
+                    read.lines
+                        .text(at as usize)
+                        .split(['\t', '\n'])
+                        .next()
+                        .unwrap()
+                };
+                for at in expected.found() {
+                    let rank = read.rank(&expected, at, flat.contains(at));
+                    ranks.entry(rank).or_default().insert(at);
+                    if let Some(rank) = expected.name_rank(at, name(at), false) {
+                        titles.entry(rank).or_default().insert(at);
+                    }
+                    assert_eq!(
+                        actual.words_beside(at, name(at)),
+                        expected.words_beside(at, name(at)),
+                        "{query}, {at}"
+                    );
+                    if expected.from_text(at) {
+                        assert_eq!(
+                            actual.text_words(at),
+                            expected.text_words(at),
+                            "{query}, {at}"
+                        );
+                    }
+                }
+                let found = actual.found().collect::<RoaringBitmap>();
+                assert_eq!(
+                    indexed.lines.name_contains(query, &found),
+                    read.lines.name_contains(query, &found),
+                    "{query}"
+                );
+                assert_eq!(indexed.ranks(&actual, found, &flat), ranks, "{query}");
+                assert_eq!(
+                    headings.ranks(&actual, |at| name(at).to_owned()),
+                    titles,
+                    "{query}"
+                );
+            }
         }
     }
 

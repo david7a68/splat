@@ -1,7 +1,7 @@
 use super::names::Columns;
 use super::postings::took;
 use super::shelf::{Form, Texts};
-use super::{fts::Vocabulary, words};
+use super::{Labels, fts::Vocabulary, words};
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -180,34 +180,40 @@ impl<const RANKED: bool> Index<RANKED> {
     }
 }
 
-/// Name and word boundaries for one-word searches. A tab separates aliases.
+/// Each title and alias keeps its own word boundaries. The line also
+/// includes the facts and paths that can match outside a name.
 #[derive(Clone)]
 pub(super) struct Lines {
-    pub names: Columns,
+    pub names: Labels,
     pub line: Columns,
 }
 
 impl Lines {
-    pub(super) fn names(text: &str) -> String {
+    fn names(text: &str) -> Vec<String> {
         let names = text.split('\n').next().unwrap_or_default();
         if names.is_empty() {
-            return String::new();
+            return Vec::new();
         }
-        let mut out = String::from("\n");
-        out.extend(names.chars().map(|c| match c {
-            '\t' => '\n',
-            c if c.is_alphanumeric() => c,
-            _ => ' ',
-        }));
-        out.push('\n');
-        out
+        names.split('\t').map(str::to_owned).collect()
     }
 
+    /// Bound every word with a space. Only a literal single space can
+    /// join words in a phrase, so keep a wider gap at any other break.
     fn line(text: &str) -> String {
         let mut out = String::new();
-        for word in words(text) {
-            out.push(' ');
-            out.push_str(word);
+        let mut gap = " ";
+        for c in text.chars() {
+            if c.is_alphanumeric() {
+                out.push_str(gap);
+                out.push(c);
+                gap = "";
+            } else {
+                gap = if c == ' ' && gap.is_empty() {
+                    " "
+                } else {
+                    "  "
+                };
+            }
         }
         if !out.is_empty() {
             out.push(' ');
@@ -220,29 +226,15 @@ impl Lines {
         self.line.replace(at, &Self::line(old), &Self::line(new));
     }
 
-    pub fn word_in_name(names: &Columns, word: &str, whole: bool) -> RoaringBitmap {
-        let mut matches = RoaringBitmap::new();
-        for start in [" ", "\n"] {
-            if whole {
-                for end in [" ", "\n"] {
-                    matches |= names.holding(&format!("{start}{word}{end}"));
-                }
-            } else {
-                matches |= names.holding(&format!("{start}{word}"));
-            }
-        }
-        matches
-    }
-
     fn holding(&self, form: &Form) -> Option<RoaringBitmap> {
         let word = form.words();
-        if word.is_empty() || !word.chars().all(char::is_alphanumeric) {
-            return None;
-        }
+        let plain = |word: &str| !word.is_empty() && word.chars().all(char::is_alphanumeric);
         Some(match form {
-            Form::Word(_) => self.line.holding(&format!(" {word} ")),
-            Form::Start(_) => self.line.holding(&format!(" {word}")),
-            Form::Text(_) if !super::shelf::ends_in_number(word) => self.line.holding(word),
+            Form::Word(_) if plain(word) => self.line.word(word, true, None),
+            Form::Start(_) if plain(word) => self.line.word(word, false, None),
+            Form::Text(_) if !super::shelf::ends_in_number(word) && word.split(' ').all(plain) => {
+                self.line.holding(word)
+            }
             _ => return None,
         })
     }
@@ -254,7 +246,7 @@ impl SearchIndex {
     pub fn for_lines(len: usize, texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
         let mut index = Self::new(len, texts);
         index.fields = Some(Arc::new(Lines {
-            names: Columns::new(index.rows.iter().map(|row| Lines::names(row))),
+            names: Labels::new(index.rows.iter().map(|row| Lines::names(row))),
             line: Columns::new(index.rows.iter().map(|row| Lines::line(row))),
         }));
         index
@@ -264,7 +256,6 @@ impl SearchIndex {
     pub fn name_contains(&self, words: &str, of: &RoaringBitmap) -> bool {
         if let Some(fields) = &self.fields
             && !words.is_empty()
-            && words.chars().all(char::is_alphanumeric)
         {
             return !fields.names.holding(words).is_disjoint(of);
         }
@@ -293,7 +284,7 @@ impl SearchIndex {
             && let Form::Start(word) = form
             && word.chars().all(char::is_alphanumeric)
         {
-            let mut rows = Lines::word_in_name(&lines.names, word, false);
+            let mut rows = lines.names.word(word, false);
             if let Some(of) = of {
                 rows &= of;
             }
