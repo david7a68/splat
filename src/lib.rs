@@ -1471,7 +1471,15 @@ impl Splat {
         }
     }
 
-    pub(crate) fn continue_run(&mut self) {
+    pub(crate) fn continue_open_run(&mut self) {
+        if let Some(active) = self.campaigns.active_campaign()
+            && self.encounters.allow_open_continue(&active)
+        {
+            self.continue_run();
+        }
+    }
+
+    fn continue_run(&mut self) {
         // The DM screen can open and continue the fight before the first poll.
         self.recover_fight_event();
         if let Some(run) = self.encounters.run_mut().filter(|run| run.ended()) {

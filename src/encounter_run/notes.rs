@@ -61,6 +61,9 @@ impl Run {
         if let Some(words) = &self.copy_failure {
             notes.push(Note::new(Tone::Error, words));
         }
+        if let Some((tone, why)) = &self.continue_refusal {
+            notes.push(Note::new(*tone, why).dismiss());
+        }
         let problem = self.save_problem();
         // A refused act ends with the reason: one note says both.
         let says = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
@@ -214,6 +217,7 @@ impl Run {
                 }
             }
             Fix::Dismiss => {
+                self.continue_refusal = None;
                 (self.error, self.notice, self.kept_temp) = (None, None, None);
                 self.page.give_keyboard_back();
             }

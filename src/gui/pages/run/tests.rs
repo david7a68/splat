@@ -1648,6 +1648,209 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.capture("run-absent-player__08-menu-at-the-edge__960x640");
 }
 
+fn wait_for_fight_save(shell: &mut Shell) {
+    shell.advance_clock(std::time::Duration::from_secs(3));
+    shell.settle();
+    assert!(!shell.read_run(Run::needs_save));
+}
+
+fn fight_timeline(
+    shell: &mut Shell,
+) -> (
+    Option<crate::timeline::RunFact>,
+    Vec<crate::timeline::Event>,
+    Vec<u8>,
+) {
+    shell.read_app(|app| {
+        let book = &app.timeline;
+        (
+            book.open_fight.clone(),
+            book.events().to_vec(),
+            fs::read(book.path().unwrap()).unwrap(),
+        )
+    })
+}
+
+/// Keep the results open while a second file arrives, both in Run and in History.
+fn continue_waits_for_one_file(shell: &mut Shell) {
+    wait_for_fight_save(shell);
+    let path = run_path(shell);
+    let copy = path.with_file_name("Twin.json");
+    let bytes = fs::read(&path).unwrap();
+    let id = shell.read_run(Run::id);
+    let before = fight_timeline(shell);
+    let refresh = |shell: &mut Shell| {
+        shell.update_app(|app| app.check_files());
+        shell.settle();
+    };
+    let retry = |shell: &mut Shell| {
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fight_timeline(shell), before);
+        splat_campaign::file_batch::remove_read(&copy, &bytes).unwrap();
+        refresh(shell);
+        shell.expect_unclipped("Continue fight");
+    };
+    let results = shell.page() == Page::Run;
+    if results {
+        outside::write(&copy, &bytes).unwrap();
+        refresh(shell);
+        assert!(shell.read_app(|app| app.encounters.saved_files().duplicate_on_disk(id)));
+        shell.expect_no_target("Continue fight", "both files are already known");
+        shell.expect_words("Keep one file for this fight.");
+        shell.capture("run-loot__09-two-saves__960x1080");
+        retry(shell);
+    }
+    // The next copy arrives after the last draw. The click itself must check the folder.
+    let press = shell.expect_unclipped("Continue fight").center();
+    outside::write(&copy, &bytes).unwrap();
+    shell.click_at(press);
+    wait_for_fight_save(shell);
+    assert!(
+        shell.read_run(Run::ended),
+        "a late copy must leave the fight ended"
+    );
+    if results {
+        shell.expect_words("Keep one file for this fight.");
+    } else {
+        shell.expect_contains("Keep one file for this fight.");
+        shell.capture("run-continue__03-copy-in-history__1200x800");
+    }
+    retry(shell);
+}
+
+#[test]
+fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
+    // Reopen a real result from the saved window, before the first campaign read returns.
+    crate::hermetic::closed::repeatable_uuids(1);
+    let (home, world) = crate::gui::harness::open_fixture("run-restored", Seed::History);
+    let mut previous = world.app();
+    let active = read_fights(&mut previous);
+    let rows = previous.encounters.saved_files();
+    let saves = rows.len();
+    let row = rows
+        .iter()
+        .find(|row| row.encounter == "Goblin Crossing")
+        .unwrap();
+    let path = row.path.clone();
+    previous.encounters.restore_run(&path, &active);
+    let state = previous.ui_state_now(Default::default(), None, Default::default());
+    assert!(previous.ui_store.save(&state));
+    drop(previous);
+
+    let mut app = world.app();
+    app.encounters.hold_reads = true;
+    let mut shell = Shell::over(app, home, gpui::size(px(960.), px(640.)));
+    assert_eq!(shell.page(), Page::Run);
+    assert!(shell.read_run(Run::ended));
+    assert!(!shell.read_app(|app| app.encounters.is_read()));
+    let saved = fs::read(&path).unwrap();
+    let copy = path.with_file_name("Twin.json");
+    let id = shell.read_run(Run::id);
+    let ink = crate::gui::theme::colors().result;
+    let act = |shell: &mut Shell| {
+        shell.click("Continue fight");
+        if shell.has_target("Play again") {
+            shell.click("Play again");
+        }
+        wait_for_fight_save(shell);
+    };
+    let refused = |shell: &mut Shell| {
+        let before = fight_timeline(shell);
+        act(shell);
+        assert!(
+            shell.read_run(Run::ended),
+            "a restored fight must check its own save"
+        );
+        assert_eq!(fight_timeline(shell), before);
+        assert_eq!(run_path(shell), path);
+    };
+    outside::write(&copy, &saved).unwrap();
+    let reads = splat_combat::encounter_run::body_reads;
+    let before = reads();
+    refused(&mut shell);
+    assert_eq!(
+        reads() - before,
+        saves + 1,
+        "each save and the new copy once"
+    );
+    shell.capture_message("run-restored__01-two-saves", ink.warning, |line| {
+        line.contains("Keep one file for this fight.")
+    });
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    // Only the other path still has this ID. Never switch to it.
+    splat_campaign::file_batch::remove_read(&path, &saved).unwrap();
+    refused(&mut shell);
+    assert!(!path.exists());
+    let name = path.file_name().unwrap().to_string_lossy();
+    shell.capture_message("run-restored__02-original-moved", ink.warning, |line| {
+        line.contains(&*name) && line.contains("Put the original file back")
+    });
+    let mut other: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    other["id"] = crate::hermetic::new_uuid().to_string().into();
+    let other = serde_json::to_vec(&other).unwrap();
+    outside::write(&path, &other).unwrap();
+    refused(&mut shell);
+    shell.expect_contains("Put the original file back");
+    assert_eq!(fs::read(&copy).unwrap(), saved);
+    splat_campaign::file_batch::remove_read(&path, &other).unwrap();
+    outside::write(&path, b"{").unwrap();
+    refused(&mut shell);
+    shell.capture_message("run-restored__03-unreadable", ink.error, |line| {
+        line.contains(&*name) && line.contains("Fix the file")
+    });
+    splat_campaign::file_batch::remove_read(&path, b"{").unwrap();
+    sessions::move_run_outside(&copy, &path);
+    let folder = path.parent().unwrap();
+    let moved = folder.with_file_name("Moved runs");
+    sessions::move_run_outside(folder, &moved);
+    refused(&mut shell);
+    shell.capture_message("run-restored__04-folder", ink.error, |line| {
+        line.contains("Splat cannot find the run folder") && line.contains("put it back")
+    });
+    sessions::move_run_outside(&moved, folder);
+
+    // A save from another campaign with this ID must not block the one that belongs here.
+    let mut foreign: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    foreign["campaign"] = crate::hermetic::new_uuid().to_string().into();
+    let foreign = serde_json::to_vec(&foreign).unwrap();
+    outside::write(&copy, &foreign).unwrap();
+    act(&mut shell);
+    assert_eq!(phase(&mut shell), Phase::Running);
+    assert!(!shell.read_app(|app| app.encounters.is_read()));
+    splat_campaign::file_batch::remove_read(&copy, &foreign).unwrap();
+    shell.click("Undo: continue fight");
+    wait_for_fight_save(&mut shell);
+    assert!(shell.read_run(Run::ended));
+    let saved = fs::read(&path).unwrap();
+
+    // A failed first read must not prevent a valid retry in the fight's own folder.
+    let settings = active.path.join("Campaign.md");
+    let words = fs::read(&settings).unwrap();
+    outside::write(&settings, "---\nsplat_id: [\n---\n").unwrap();
+    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+    shell.settle();
+    assert!(shell.read_app(|app| !app.encounters.is_read() && !app.encounters.busy()));
+    outside::write(&copy, &saved).unwrap();
+    refused(&mut shell);
+    shell.expect_contains("Keep one file for this fight.");
+    splat_campaign::file_batch::remove_read(&copy, &saved).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    let other = path.with_file_name("Unrelated.json");
+    outside::write(&other, b"{").unwrap();
+    act(&mut shell);
+    assert_eq!(phase(&mut shell), Phase::Running);
+    assert!(!shell.has_text(|line| line.contains("Keep one file for this fight.")));
+    let played = splat_combat::encounter_run::read_saved(&path, active.id).unwrap();
+    assert_eq!(played.id, id);
+    assert_eq!(played.state.phase, Phase::Running);
+    assert_eq!(fs::read(&other).unwrap(), b"{");
+    outside::write(settings, words).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(shell.read_app(|app| app.encounters.is_read()));
+    assert_eq!(phase(&mut shell), Phase::Running);
+}
+
 #[test]
 fn an_ending_can_be_left_taken_back_and_closed() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
@@ -1673,8 +1876,19 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     assert_eq!(shell.clipboard_text(), Some(xp));
     // Nothing can be applied now. The Undo brings the number back, and the keyboard to Amount.
     assert!(!shell.read_run(Run::has_inputs));
+    // Undo belongs to this open fight, even when a sync has copied the file.
+    wait_for_fight_save(&mut shell);
+    let path = run_path(&mut shell);
+    let copy = path.with_file_name("Twin.json");
+    let ended = fs::read(&path).unwrap();
+    outside::write(&copy, &ended).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    shell.expect_no_target("Continue fight", "the newest step is the ending");
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
+    splat_campaign::file_batch::remove_read(&copy, &ended).unwrap();
+    shell.update_app(|app| app.check_files());
     shell.expect_words(&format!("Not applied: 7 damage for {HERO}."));
     let steps = shell.read_run(Run::step_count);
     shell.press("enter");
@@ -1693,6 +1907,7 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click_starting("History ");
     let row = unique_name(|name| name.starts_with("id:history-open:"));
     shell.click(&row.expect("the ended fight"));
+    continue_waits_for_one_file(&mut shell);
     shell.click("Continue fight");
     assert_eq!(phase(&mut shell), Phase::Running);
     shell.click_through(&["Fight menu", "Pause fight"]);
@@ -1923,6 +2138,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
             .unwrap()
             .contains("**Vault Guard**\n- ")
     );
+    continue_waits_for_one_file(&mut shell);
     // `Next turn` comes under the pointer. A double click ends no turn.
     shell.resize(1920., 1080.);
     let go_on = shell.expect_unclipped("Continue fight");

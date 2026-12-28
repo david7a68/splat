@@ -938,17 +938,17 @@ impl Encounters {
         target.verify(self.saved_files(), folder.as_deref(), active.id)
     }
 
-    /// The list does not follow the saves of the open fight: only another file is checked.
+    /// Only another file must match the version in the list. An open fight can save between draws.
     fn go_on(
         &mut self,
         target: &RunTarget,
         active: &Campaign,
-        act: fn(&mut Self, &Path, &Campaign),
+        act: fn(&mut Self, &RunTarget, &Campaign),
     ) -> Result<(), String> {
         if !self.is_open(target) {
             self.checked_run(target, active)?;
         }
-        act(self, &target.path, active);
+        act(self, target, active);
         Ok(())
     }
 
@@ -968,7 +968,9 @@ impl Encounters {
             ListAction::Edit(path) => self.edit_file(&path, false, active),
             ListAction::Run(path) => self.run_path(&path, active),
             ListAction::StartPlanned(path, place) => self.run_from(&path, active, Some(place)),
-            ListAction::Resume(target) => self.go_on(&target, active, Self::open_saved_run),
+            ListAction::Resume(target) => self.go_on(&target, active, |page, target, active| {
+                page.open_saved_run(&target.path, active)
+            }),
             ListAction::ContinueFight(target) => {
                 self.go_on(&target, active, Self::continue_saved_run)
             }

@@ -315,6 +315,7 @@ impl Run {
         self.changed();
         self.added.clear();
         (self.id, self.recovery, self.storage) = (id, recovery, Some(copy));
+        self.continue_refusal = None;
         (self.fault, self.error) = (None, None);
         self.saved();
         Ok(())
@@ -330,6 +331,11 @@ impl Run {
 
     pub fn path(&self) -> Option<&Path> {
         self.storage.as_ref().map(|storage| storage.path.as_path())
+    }
+
+    pub(crate) fn path_in(&self, campaign: Uuid) -> Option<&Path> {
+        let storage = self.storage.as_ref()?;
+        (storage.campaign == campaign).then_some(&storage.path)
     }
 }
 
@@ -549,6 +555,7 @@ impl Run {
 
     /// A typed total goes when its row gets another one.
     pub(super) fn install(&mut self, state: State) -> Phase {
+        self.continue_refusal = None;
         // Both commands and Undo start with the current state. Only End adds to the set.
         debug_assert!(self.state.past_outcomes.is_subset(&state.past_outcomes));
         let old = std::mem::replace(&mut self.state, state);
