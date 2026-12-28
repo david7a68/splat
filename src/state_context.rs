@@ -107,6 +107,11 @@ impl Waker {
     }
 }
 
+const SEARCH_ANSWERS: Slot<async_channel::Sender<()>> = Slot::new("search-answers");
+
+#[cfg(any(test, feature = "test-support"))]
+const NEXT_ANSWER: Slot<(mpsc::Receiver<()>, mpsc::Sender<bool>)> = Slot::new("next-answer");
+
 #[derive(Clone)]
 pub struct StateContext(Rc<Inner>);
 
@@ -140,15 +145,70 @@ impl StateContext {
         self.0.waker.clone()
     }
 
+    /// Hold the next worker before it sends. Releasing it waits for its repaint request
+    /// and reports whether the receiver was still there.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_next_answer(&self) -> impl FnOnce() -> bool + use<> {
+        let (release, wait) = mpsc::channel();
+        let (sent, answer) = mpsc::channel();
+        self.set(NEXT_ANSWER, (wait, sent));
+        move || {
+            release.send(()).expect("the worker is waiting");
+            answer
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a worker finished")
+        }
+    }
+
+    /// The window listens once. A single frame can collect several answers.
+    pub fn watch_searches(&self) -> async_channel::Receiver<()> {
+        let (send, receive) = async_channel::bounded(1);
+        self.set(SEARCH_ANSWERS, send);
+        receive
+    }
+
+    /// Wake the window as soon as the search can show results for what the DM typed.
+    pub fn background_search<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
+        self.worker(work, self.get(SEARCH_ANSWERS))
+    }
+
     pub fn background<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> mpsc::Receiver<T> {
+        self.worker(work, None)
+    }
+
+    fn worker<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        search: Option<async_channel::Sender<()>>,
+    ) -> mpsc::Receiver<T> {
         let (send, receive) = mpsc::channel();
         let waker = self.waker();
+        #[cfg(any(test, feature = "test-support"))]
+        let held = self.take(NEXT_ANSWER);
         std::thread::spawn(move || {
-            let _ = send.send(work());
-            waker.request_repaint();
+            let value = work();
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some((wait, _)) = &held {
+                let _ = wait.recv();
+            }
+            let delivered = send.send(value).is_ok();
+            match search {
+                Some(ready) if delivered => {
+                    let _ = ready.try_send(());
+                }
+                Some(_) => {} // The query changed before the answer arrived.
+                None => waker.request_repaint(),
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some((_, sent)) = held {
+                let _ = sent.send(delivered);
+            }
         });
         receive
     }
@@ -208,6 +268,37 @@ mod tests {
         assert_eq!((ctx.get(WORDS), ctx.get(FLAG.with(1))), (None, None));
         assert_eq!((ctx.get(FLAG), ctx.take(FLAG)), (Some(true), Some(true)));
         assert_eq!(ctx.clone().get(FLAG), None);
+    }
+
+    #[test]
+    fn searches_wake_once_and_leave_the_next_timer_alone() {
+        let ctx = StateContext::new();
+        let ready = ctx.watch_searches();
+        let waker = ctx.waker();
+        ctx.request_repaint_after(Duration::from_secs(60));
+
+        let first = ctx.hold_next_answer();
+        let library = ctx.background_search(|| 1);
+        let second = ctx.hold_next_answer();
+        let lookup = ctx.background_search(|| 2);
+        assert!(first() && second());
+        assert_eq!(ready.try_recv(), Ok(()));
+        assert!(ready.is_empty());
+        assert_eq!(library.try_recv(), Ok(1));
+        assert_eq!(lookup.try_recv(), Ok(2));
+        assert!(waker.pending() && !waker.take_due());
+
+        let cancel = ctx.hold_next_answer();
+        drop(ctx.background_search(|| ()));
+        assert!(!cancel());
+        assert!(ready.is_empty());
+        assert!(waker.pending() && !waker.take_due());
+
+        let ordinary = ctx.hold_next_answer();
+        drop(ctx.background(|| ()));
+        assert!(!ordinary());
+        assert!(waker.take_due() && !waker.pending());
+        assert!(ready.is_empty());
     }
 
     #[test]

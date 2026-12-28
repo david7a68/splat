@@ -178,6 +178,7 @@ pub struct SplatRoot {
     #[cfg(test)]
     opened_files: Vec<String>,
     _poll: Task<()>,
+    _searches: Task<()>,
     _keys: Vec<gpui::Subscription>,
     #[cfg(test)]
     pub(crate) gallery: Option<gallery::Gallery>,
@@ -192,6 +193,7 @@ impl SplatRoot {
         let mut root = Self {
             app,
             _poll: Self::poll_between_frames(ctx.waker(), window, cx),
+            _searches: Self::follow_searches(&ctx, window, cx),
             _keys: Self::watch_keys(&ctx, window, cx),
             ctx,
             pages: Default::default(),
@@ -331,6 +333,29 @@ impl SplatRoot {
             }
         });
         vec![lost, escape, activation, kit::menu::watch_keys(cx)]
+    }
+
+    /// A search can finish between the last keystroke and the next timer tick.
+    /// Leave other deadlines for the timer. Rendering collects the answers.
+    fn follow_searches(ctx: &StateContext, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        let answers = ctx.watch_searches();
+        cx.spawn_in(window, async move |this, cx| {
+            while answers.recv().await.is_ok() {
+                let redraw = |root: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    let app = &root.app;
+                    let lookup = app.lookup.drawn()
+                        && !app.lookup.on_trackers()
+                        && app.lookup.search_pending();
+                    let library = app.page == Page::Library && app.library.searching_bodies();
+                    if lookup || library {
+                        cx.notify();
+                    }
+                };
+                if this.update_in(cx, redraw).is_err() {
+                    break;
+                }
+            }
+        })
     }
 
     fn poll_between_frames(

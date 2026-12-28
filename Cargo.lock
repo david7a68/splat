@@ -2273,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "gpui"
-version = "0.3.0+splat.7"
+version = "0.3.0+splat.8"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -6874,6 +6874,7 @@ dependencies = [
 name = "splat-design"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "proc-macro2",
  "similar",
  "syn 2.0.119",
