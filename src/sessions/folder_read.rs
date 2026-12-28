@@ -132,14 +132,19 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
 /// bytes of `body` that show the match. When only the target of a link holds the match, the line
 /// names the target too: `Reeds (ferryman)`. A match in a comment gives the words of the comment.
 pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
-    excerpt_up_to(body, needle, 120)
+    // The narrowest row still has room for the match after so few letters.
+    excerpt_with(body, needle, |words, hit| {
+        cut_from(words, hit.start, 8, 120)
+    })
 }
 
-pub(crate) fn excerpt_up_to(
+/// The caller decides how much of the matching line to show. Keep the original
+/// Markdown range for opening it, even when a link has different words.
+pub(crate) fn excerpt_with<T>(
     body: &str,
     needle: &str,
-    limit: usize,
-) -> Option<(Range<usize>, String)> {
+    show: impl Fn(&str, Range<usize>) -> T,
+) -> Option<(Range<usize>, T)> {
     // The list finds a part of a number too.
     let first = |words: &str| {
         let mut places = find_ignoring_case(words, 0..words.len(), needle).into_iter();
@@ -149,12 +154,10 @@ pub(crate) fn excerpt_up_to(
     let start = body[..hit.start].rfind('\n').map_or(0, |end| end + 1);
     let end = body[hit.end..].find('\n');
     let end = end.map_or(body.len(), |end| hit.end + end);
-    // The narrowest row still has room for the match after so few letters.
-    let cut = |words: &str, at| cut_from(words, at, 8, limit);
     let read = |targets| {
         let line = plain_words(body, start..end, targets);
         let found = first(&line.shown)?;
-        Some((line.source(&found), cut(&line.shown, found.start)))
+        Some((line.source(&found), show(&line.shown, found)))
     };
     read(false).or_else(|| read(true)).or_else(|| {
         let from = body[start..hit.start].rfind("<!--");
@@ -162,7 +165,7 @@ pub(crate) fn excerpt_up_to(
         let to = body[hit.end..end].find("-->");
         let words = body[from..to.map_or(end, |at| hit.end + at)].trim();
         let found = first(words)?;
-        Some((hit, cut(words, found.start)))
+        Some((hit, show(words, found)))
     })
 }
 

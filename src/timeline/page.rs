@@ -8,7 +8,7 @@ use crate::saved_runs::SavedRuns;
 use crate::state_context::StateContext;
 use splat_content::matching::{LiteralIndex, shelf::has_words};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{collections::HashSet, ops::Range, path::Path, sync::Arc};
 use uuid::Uuid;
 
 pub use super::{SessionLink, choices::Session};
@@ -220,13 +220,37 @@ fn passages(event: &Event) -> impl Iterator<Item = (DetailReveal, &str)> {
 // without shaping an entire note that the DM wrote on one line.
 const PREVIEW_CHARS: usize = 1_024;
 
-/// Keep the start close to the match in a narrow row.
-fn excerpt(body: &str, needle: &str) -> Option<(std::ops::Range<usize>, String)> {
-    crate::sessions::folder_read::excerpt_up_to(body, needle, PREVIEW_CHARS)
+/// A search row can cut either end of the line. Keep the day and the match in view.
+pub struct Passage {
+    pub day: Option<u64>,
+    pub words: String,
+    pub found: Range<usize>,
+}
+
+impl Passage {
+    fn new(words: &str, hit: Range<usize>) -> Self {
+        let before = &words[..hit.start];
+        let mut line = match before.char_indices().rev().nth(PREVIEW_CHARS) {
+            Some((at, letter)) => format!("…{}", &before[at + letter.len_utf8()..]),
+            None => before.to_owned(),
+        };
+        let start = line.len();
+        line += &crate::matching::cut_from(&words[hit.start..], 0, 0, PREVIEW_CHARS);
+        let end = line.floor_char_boundary(start + hit.len());
+        Self {
+            day: None,
+            words: line,
+            found: start..end,
+        }
+    }
+}
+
+fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, Passage)> {
+    crate::sessions::folder_read::excerpt_with(body, needle, Passage::new)
 }
 
 /// The first line of the notes or the checks that holds the search, else one of its parts.
-fn matching_passage(event: &Event, search: &str) -> Option<(DetailReveal, String)> {
+fn matching_passage(event: &Event, search: &str) -> Option<(DetailReveal, Passage)> {
     let mut needles = needles(search).filter(|needle| !needle.is_empty());
     needles.find_map(|needle| {
         passages(event).find_map(|(field, text)| {
@@ -494,7 +518,7 @@ impl TimelinePage {
     }
 
     /// The list preview and the form must point to the same roll, even when its words repeat.
-    pub fn passage(&self, book: &Book, at: usize) -> Option<(DetailReveal, String)> {
+    pub fn passage(&self, book: &Book, at: usize) -> Option<(DetailReveal, Passage)> {
         let event = &book.events()[at];
         let typed = self.filters.search.trim();
         if typed.is_empty() {
@@ -534,26 +558,28 @@ impl TimelinePage {
             return Some((DetailReveal::Notes(hit.start), line));
         }
         let (_, at, check) = best?;
-        // Keep a short roll whole. The matching words may be hidden in a link target.
+        // The matching words may be hidden in a link target.
         let plain = crate::sessions::plain_links(&check.words);
         let words = plain.trim();
-        let line = crate::matching::first_found(words, &search.parts)
-            .map(|hit| {
-                let short = crate::matching::MATCH_LINE_WIDTH;
-                if words.chars().nth(short).is_none() {
-                    words.to_owned()
-                } else {
-                    crate::matching::cut_from(words, hit.start, short / 3, PREVIEW_CHARS)
-                }
+        let mut line = crate::matching::first_found(words, &search.parts)
+            .filter(|hit| {
+                // A Markdown link still has its destination in these words. The row hides it.
+                !words.contains("](")
+                    || !splat_content::content::written::Written::of_line(words)
+                        .destinations
+                        .values()
+                        .any(|(to, _)| to.contains(&hit.start))
             })
+            .map(|hit| Passage::new(words, hit))
             .or_else(|| {
                 search
                     .parts
                     .iter()
                     .find_map(|part| Some(excerpt(&check.words, part)?.1))
             })
-            .unwrap_or(plain);
-        Some((DetailReveal::Check(at), format!("Day {day} · {line}")))
+            .unwrap_or_else(|| Passage::new(words, 0..0));
+        line.day = Some(day);
+        Some((DetailReveal::Check(at), line))
     }
 
     pub fn open_match(&mut self, id: String, book: &Book) {
