@@ -413,10 +413,9 @@ impl Encounters {
                 difficulty: template.difficulty.clone(),
             }
         });
-        let claimed = snapshot.catalogue.claimed(&["encounter"]).map(|copy| {
-            let entry = &copy.entry;
-            PlanFight::unprepared(entry.id, entry.name.clone(), entry.path.clone())
-        });
+        let claimed = snapshot
+            .claimed_fights()
+            .map(|entry| PlanFight::unprepared(entry.id, entry.name.clone(), entry.path.clone()));
         ready.chain(claimed).collect()
     }
 
@@ -462,11 +461,18 @@ impl Encounters {
         matching_name(base, |name| self.name_taken(name))
     }
 
-    fn name_taken(&self, name: &str) -> bool {
-        let id = Uuid::nil();
+    pub fn has_fight_name(&self, name: &str) -> bool {
         self.snapshot
             .as_ref()
-            .is_some_and(|s| s.group_names.taken(name, id) || s.encounter_names.taken(name, id))
+            .is_some_and(|s| s.encounter_names.taken(name, Uuid::nil()))
+    }
+
+    fn name_taken(&self, name: &str) -> bool {
+        self.has_fight_name(name)
+            || self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.group_names.taken(name, Uuid::nil()))
     }
 
     pub fn check_new_name(&self, name: &str) -> Result<(), String> {

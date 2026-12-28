@@ -350,6 +350,7 @@ fn add_menu(
 
 impl AddMenu {
     fn picker(&self, cx: &mut App) -> FilePicker {
+        use kit::picker::Proposal;
         let group = self.group;
         let (list, icon) = match group {
             true => ("Groups", icons::GROUP),
@@ -397,10 +398,14 @@ impl AddMenu {
         let create = self.blocked.is_none().then(|| create.into());
         let picker = kit::picker::Hosted::new(key, list, source, create, pick, cx).stacked();
         picker.create_as(match group {
-            true => |root, name| Ok(root.app.encounters.next_group_name(name)),
+            true => |root, name| Proposal::Create(root.app.encounters.next_group_name(name)),
             false => |root, name| {
-                root.app.encounters.check_new_name(name)?;
-                Ok(name.to_owned())
+                let encounters = &root.app.encounters;
+                match encounters.check_new_name(name) {
+                    Ok(()) => Proposal::Create(name.to_owned()),
+                    Err(_) if encounters.has_fight_name(name) => Proposal::Listed,
+                    Err(why) => Proposal::Blocked(why),
+                }
             },
         })
     }

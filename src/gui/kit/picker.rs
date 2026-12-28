@@ -373,7 +373,14 @@ enum DetailHint {
     FileKey { width: Pixels, focused: bool },
 }
 
-type CreateAs<V> = fn(&V, &str) -> Result<String, String>;
+/// The host knows whether the object with this name appears in the list.
+pub enum Proposal {
+    Create(String),
+    Listed,
+    Blocked(String),
+}
+
+type CreateAs<V> = fn(&V, &str) -> Proposal;
 
 /// What a list of choices offers, and what a choice does.
 struct Choices<V: 'static, S: PickerSource<V>> {
@@ -721,8 +728,10 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         }
         let matches = source.find(view, &words);
         let named = !words.is_empty();
-        let creates =
+        let mut creates =
             named && choices.create.is_some() && source.allow_create(view, &matches, &words);
+        // A proposal only decides the main Create row. Other ways to create keep their own rules.
+        let alternates = if creates { choices.alternates.len() } else { 0 };
         let unusable = named.then(|| source.unusable(view, &matches, typed, creates));
         let mut unusable = unusable.flatten();
         let mut proposed = None;
@@ -731,8 +740,9 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             && let Some(propose) = choices.create_as
         {
             match propose(view, typed) {
-                Ok(name) => proposed = Some(name),
-                Err(why) => unusable = Some(why.into()),
+                Proposal::Create(name) => proposed = Some(name),
+                Proposal::Listed => creates = false,
+                Proposal::Blocked(why) => unusable = Some(why.into()),
             }
         }
         let clear = choices.clear.as_ref();
@@ -740,7 +750,7 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         let layout = Layout::new(
             clear,
             creates && unusable.is_none(),
-            if creates { choices.alternates.len() } else { 0 },
+            alternates,
             source.count(&matches),
         )
         .second_part(source.second_part(&matches).map(|part| part.0))
@@ -1213,6 +1223,17 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         for fact in detail.iter().map(|(shown, _)| shown).chain(&sides.facts) {
             name.push_str(&format!(" · {fact}"));
         }
+        // One hint for both lines when both are cut. A title without a detail has its own hint.
+        if let Some(DetailHint::IfCut(width)) = detail_hint
+            && detail.is_some()
+            && super::measure::width(window, Type::Body, &words) > width - row_inset()
+        {
+            extra = Some(if extra.is_some() {
+                name.clone().into()
+            } else {
+                words.clone()
+            });
+        }
         if cut_key && matches!(detail_hint, Some(DetailHint::FileKey { focused: true, .. })) {
             extra = Some(name.clone().into());
         }
@@ -1469,8 +1490,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self.with(|choices| choices.form = RowForm::TwoLines)
     }
 
-    /// Give the exact proposed name both to the row and to Create. A refusal hides the
-    /// choice and explains why if there is no match to take instead.
+    /// Give the same proposed name to the row and to Create. Show a refusal beside
+    /// partial matches. An existing row with that name needs no explanation.
     pub fn create_as(self, propose: CreateAs<V>) -> Self {
         self.with(|choices| choices.create_as = Some(propose))
     }
@@ -1559,9 +1580,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let count = self.count(cx);
         let state = self.state.read(cx);
         let refused = match (&state.refused, &state.found) {
-            (None, Some(found)) if count == 0 && self.choices.create_as.is_some() => {
-                found.unusable.clone()
-            }
+            (None, Some(found)) if self.choices.create_as.is_some() => found.unusable.clone(),
             (why, _) => why.clone(),
         };
         let refused = refused.map(super::menu::blocked_reason);
