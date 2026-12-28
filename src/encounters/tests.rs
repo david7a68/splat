@@ -4004,6 +4004,96 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     assert!(!desk.page.has_run() && desk.page.go_to_run.is_none());
     assert!(matches!(&desk.page.reveal, Some(Reveal::Run(p, _)) if *p == path));
     assert_eq!(fs::read(&path).unwrap(), ended);
+    restored_fight_folder(desk, &path, &ended);
+}
+
+/// Restore this result before the first read, then choose another run folder on disk.
+fn restored_fight_folder(mut desk: Desk, path: &Path, ended: &[u8]) {
+    use splat_combat::encounter_run::body_reads;
+    use splat_session_records::encounter_run::KEEP_ONE_SAVE;
+    use std::time::{Duration, SystemTime};
+
+    let active = desk.active.clone();
+    let settings = tempfile::tempdir().unwrap();
+    let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+    campaigns.open_for_test(&active);
+    desk.page = Encounters::default();
+    desk.page.restore_run(path, &active);
+    let check = |page: &mut Encounters| {
+        let before = body_reads();
+        let problem = page.open_continue_refusal(&campaigns);
+        (problem, body_reads() - before)
+    };
+    let duplicate = |reads| (Some(KEEP_ONE_SAVE.to_owned()), reads);
+    let folder = path.parent().unwrap();
+    let twin = folder.join("Twin.json");
+    fs::write(&twin, ended).unwrap();
+    assert_eq!(check(&mut desk.page), duplicate(2), "both files once");
+
+    // As in the index tests, let the real file stamps settle without sleeping.
+    let settle = |index: &crate::encounter_run::RunIndex, folder: &Path| {
+        let later = SystemTime::now() + Duration::from_secs(60);
+        index.files().refresh(folder, active.id, later).unwrap();
+    };
+    settle(&desk.page.run().unwrap().run_index, folder);
+    assert_eq!(check(&mut desk.page), duplicate(0), "unchanged retry");
+    fs::write(&twin, b"{").unwrap();
+    assert_eq!(check(&mut desk.page), (None, 1), "the copy changed");
+    fs::remove_file(&twin).unwrap();
+    let late = folder.join("Late.json");
+    fs::write(&late, ended).unwrap();
+    assert_eq!(check(&mut desk.page), duplicate(1), "a new copy");
+    assert_eq!(fs::read(&late).unwrap(), ended);
+    fs::remove_file(&late).unwrap();
+    assert_eq!(check(&mut desk.page), (None, 0), "the copy is gone");
+
+    // The campaign list has a pending change of its own. A check in the open
+    // fight's folder must neither consume that change nor displace the list.
+    let selected = active.path.join("Other");
+    fs::create_dir(&selected).unwrap();
+    fs::write(selected.join("One.json"), ended).unwrap();
+    let original = desk.text("Campaign.md");
+    let manifest = original.replace(
+        "splat_schema: 2",
+        "splat_schema: 2\nsplat_run_folder: Other",
+    );
+    desk.write("Campaign.md", &manifest);
+    desk.read();
+    assert_eq!(desk.page.run_directory(&active).as_ref(), Some(&selected));
+    assert_eq!(desk.page.saved_files().len(), 1);
+    fs::write(selected.join("Two.json"), ended).unwrap();
+    settle(&desk.page.snapshot.as_ref().unwrap().runs.index, &selected);
+    assert_eq!(check(&mut desk.page), (None, 0), "the list arrived second");
+    let before = body_reads();
+    desk.page.read_runs_again(&active);
+    assert_eq!(body_reads(), before, "the list kept its observations");
+    assert_eq!(desk.page.saved_files().len(), 2);
+
+    // The same two folders, with the list installed before the fight.
+    desk.page.close_shown_run(&active, false);
+    desk.page.restore_run(path, &active);
+    assert_eq!(check(&mut desk.page), (None, 1), "the fight arrived second");
+    let before = body_reads();
+    desk.page.read_runs_again(&active);
+    assert_eq!(body_reads(), before, "the list still owns its folder");
+
+    // Once both point to the same folder, the list gets the fight's new observation.
+    desk.write("Campaign.md", &original);
+    desk.read();
+    fs::write(&late, ended).unwrap();
+    settle(&desk.page.run().unwrap().run_index, folder);
+    assert_eq!(check(&mut desk.page), duplicate(0), "one shared index");
+    assert_eq!(desk.page.open_duplicate_reason(), Some(KEEP_ONE_SAVE));
+
+    let (_other, campaign) = temp_campaign(arena);
+    campaigns.open_for_test(&campaign);
+    let before = body_reads();
+    assert_eq!(
+        desk.page.open_continue_refusal(&campaigns).as_deref(),
+        Some("Open the campaign that holds this fight.")
+    );
+    assert_eq!(body_reads(), before, "the wrong campaign reads no saves");
+    assert_eq!(fs::read(path).unwrap(), ended);
 }
 
 #[test]
