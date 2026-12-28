@@ -5595,10 +5595,58 @@ fn library_navigation() {
     assert!(heading_shown(&mut shell, "Travel"));
     shell.press("alt-left");
     shell.expect_entry_after("Routes", "Back restores the link source");
+    let edit = |shell: &mut Shell, words: &str| {
+        std::fs::write(&routes, read(&routes) + words).unwrap();
+        shell.update_app(|app| {
+            app.lookup.hold_reads = true;
+            app.folder_changed(&folder);
+        });
+        assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    };
+    // A broken picture index does not change which Guide a link can open.
+    let art = folder.join("Art Index.md");
+    let pictures = read(&art);
+    let art_error = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.library
+                .loaded
+                .as_ref()
+                .unwrap()
+                .issues(app.lookup.index().as_ref())
+                .rows
+                .iter()
+                .any(|issue| issue.words.contains("Art Index.md: no JSON block"))
+        })
+    };
+    std::fs::write(&art, "No pictures yet.").unwrap();
+    edit(&mut shell, "\nBy cart.\n");
+    shell.expect_words("By cart.");
+    assert!(art_error(&mut shell));
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south));
+    let generation = shell.index_generation();
+    let reads = crate::content::work::reads_in(&folder, || {
+        shell.update_app(|app| app.lookup.hold_reads = false);
+    });
+    shell.expect_index();
+    assert_ne!(shell.index_generation(), generation);
+    assert!(art_error(&mut shell));
+    assert_eq!(
+        (
+            reads.folders,
+            shell.has_target(north),
+            shell.has_target(south)
+        ),
+        (0, true, true),
+        "package notes already read despite the art error: {reads:?}"
+    );
+    shell.press("escape");
+    std::fs::write(&art, pictures).unwrap();
     // Lookup alone notices the next change.
     std::fs::write(&routes, first + "\nBy sea.\n").unwrap();
     shell.reload_index(None);
     shell.expect_words("By sea.");
+    assert!(!art_error(&mut shell));
     shell.click(Query::link("Storm at the ford"));
     assert_eq!(
         shell
@@ -5633,14 +5681,6 @@ fn library_navigation() {
     assert!(shell.read_app(|app| app.campaigns.active_id().is_none()));
     search(&mut shell, "Routes");
     open_row(&mut shell, "Routes · ");
-    let edit = |shell: &mut Shell, words: &str| {
-        std::fs::write(&routes, read(&routes) + words).unwrap();
-        shell.update_app(|app| {
-            app.lookup.hold_reads = true;
-            app.folder_changed(&folder);
-        });
-        assert!(shell.update_app(|app| app.lookup.wait_for_load()));
-    };
     edit(&mut shell, "\nBy rail.\n");
     shell.expect_words("By rail.");
     ask(&mut shell);
