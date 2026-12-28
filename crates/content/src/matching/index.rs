@@ -10,6 +10,8 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static DOCUMENTS_TOKENISED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Searches answered by the columns of a line, including an empty result.
+    pub static LINE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 type Sets = OrdMap<u32, Arc<RoaringBitmap>>;
@@ -315,6 +317,8 @@ impl Texts for SearchIndex {
             if let Some(lines) = &self.fields
                 && let Some(mut rows) = lines.holding(form)
             {
+                #[cfg(any(test, feature = "test-support"))]
+                LINE_LOOKUPS.set(LINE_LOOKUPS.get() + 1);
                 if let Some(of) = of {
                     rows &= of;
                 }

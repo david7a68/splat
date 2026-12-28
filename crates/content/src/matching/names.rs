@@ -65,7 +65,7 @@ impl Columns {
         }
     }
 
-    fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
+    pub(super) fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
         words
             .bytes()
             .enumerate()
@@ -148,6 +148,12 @@ impl NameList {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown(Arc<RoaringBitmap>);
+
+impl From<RoaringBitmap> for Shown {
+    fn from(rows: RoaringBitmap) -> Self {
+        Self(Arc::new(rows))
+    }
+}
 
 impl Shown {
     pub fn len(&self) -> usize {

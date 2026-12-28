@@ -92,6 +92,16 @@ fn gallery_layouts() {
         shell.expect_accessible_focus("Session 96");
         shell.press("home");
         shell.expect_accessible_focus("Session 1");
+        shell.click("Find a session");
+        let first = "id:g-session-0";
+        let start = shell.expect_bounds(first, "the first session");
+        shell.turn_wheel(start.center(), -6.);
+        let place = shell.expect_bounds(first, "the list moved");
+        assert!(place.top() < start.top());
+        shell.type_in("Find a session", "73");
+        shell.click("Clear search");
+        shell.settle();
+        assert_eq!(shell.bounds(first), Some(place));
         shell.type_in("Find a session", "96");
         shell.expect_accessible_focus("Find a session");
         shell.press("tab");
@@ -112,7 +122,7 @@ fn gallery_layouts() {
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Cross the ford."));
         // Two copies of a file can have one key. The arrows pass both rows.
-        shell.update_and_notify(|root| samples(root).matches = vec![3, 1, 1, 2]);
+        shell.update_and_notify(|root| samples(root).show(vec![3, 1, 1, 2]));
         shell.click("id:g-session-3");
         shell.press("down down down enter");
         shell.update_and_notify(|root| assert_eq!(samples(root).selected, 2));

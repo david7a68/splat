@@ -15,7 +15,7 @@ use gpui::{
     ParentElement, Pixels, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use splat::content::creature_filter::Filter;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -173,6 +173,7 @@ struct Rows {
     /// Repairs that follow the results, or the whole list without a search.
     fixed: Vec<Flat>,
     ids: Rc<kit::RowIndex>,
+    headings: OnceCell<HashMap<kit::RowKey, usize>>,
     answer: Option<Rc<Answer>>,
     excerpts: RefCell<HashMap<Uuid, Excerpt>>,
 }
@@ -182,9 +183,38 @@ impl Rows {
         self.results.as_ref().map_or(0, |r| r.count)
     }
 
-    fn keys(&self) -> impl Iterator<Item = kit::RowKey> {
-        let found = (0..self.offset()).map(|at| self.get(at).expect("a row").key());
-        found.chain(self.fixed.iter().map(Flat::key))
+    /// The list keeps its top by object, including headings that the keyboard skips.
+    fn position(&self, row: &Flat) -> Option<usize> {
+        if let Some(id) = row.id() {
+            return self.row_of(&id);
+        }
+        if let Flat::Heading { key, .. } = row
+            && let Some(results) = &self.results
+            && let Ok(at) = results
+                .sections
+                .binary_search_by(|section| section.key.cmp(key))
+            && results.sections[at].heading
+        {
+            return Some(results.sections[at].start);
+        }
+        let headings = self.headings.get_or_init(|| {
+            kit::key_list::visit(self.fixed.len());
+            self.fixed
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| !matches!(row, Flat::Note { .. } | Flat::File { .. }))
+                .map(|(at, row)| (row.key(), self.offset() + at))
+                .collect()
+        });
+        headings.get(&row.key()).copied()
+    }
+
+    fn remeasure(&self, state: &ListState, index: &ContentIndex, changed: &[usize]) {
+        for &at in changed {
+            if let Some(row) = self.row_of(&index.items[at].entry.id.to_string()) {
+                state.splice(row..row + 1, 1);
+            }
+        }
     }
 
     fn len(&self) -> usize {
@@ -266,7 +296,6 @@ impl kit::RowIds for Rows {
 struct Key {
     layout: Layout,
     details: bool,
-    generation: u64,
     search: String,
     filter: Filter,
     folds: u64,
@@ -275,6 +304,8 @@ struct Key {
 
 pub(super) struct ListCache {
     key: Option<Key>,
+    generation: u64,
+    groups: Arc<WorldList>,
     rows: Rc<Rows>,
     state: ListState,
     pub(super) keys: kit::KeyList,
@@ -299,6 +330,8 @@ impl Default for ListCache {
     fn default() -> Self {
         Self {
             key: None,
+            generation: 0,
+            groups: Arc::default(),
             rows: Rc::default(),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
             keys: kit::KeyList::default(),
@@ -352,9 +385,7 @@ pub(super) fn after_delete(root: &mut SplatRoot, index: &ContentIndex) {
 }
 
 /// The rows on the page. A folded group or place leaves out what it holds.
-fn rows(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: &Key) -> Rows {
-    let page = &mut root.app.world_page;
-    let groups = page.groups(index);
+fn rows(page: &WorldPage, index: &Arc<ContentIndex>, key: &Key, groups: Arc<WorldList>) -> Rows {
     let mut rows = Vec::new();
     let searching = !key.search.trim().is_empty();
     if searching && !groups.is_empty() {
@@ -411,6 +442,7 @@ fn rows(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: &Key) -> Rows {
             }
             let id = index.items[at].entry.id;
             closed = (page.tree_shown() && !page.place_open(id)).then_some(depth);
+            kit::key_list::visit(1);
             rows.push(Flat::Note { id, depth });
         }
     }
@@ -422,16 +454,47 @@ fn rows(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: &Key) -> Rows {
     }
 }
 
+fn same_groups(groups: &Arc<WorldList>, previous: &Arc<WorldList>) -> bool {
+    Arc::ptr_eq(groups, previous)
+        || (!groups.is_empty()
+            && groups.len() == previous.len()
+            && groups
+                .iter()
+                .zip(previous.iter())
+                .all(|((key, a), (was, b))| key == was && a.keeps_order(b)))
+}
+
 /// Makes the rows again after a change, and keeps the heights of the rows that stay.
 fn follow(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: Key) {
-    let mut made = rows(root, index, &key);
+    let page = &mut root.app.world_page;
+    let groups = page.groups(index);
     let cache = &mut root.pages.world.list;
+    let generation = std::mem::replace(&mut cache.generation, index.generation());
+    let previous = std::mem::replace(&mut cache.groups, groups.clone());
+    cache.keys.forget_copy();
+    // One saved field usually leaves every note in its place. Keep the plain rows.
+    // A search still needs the new answer and its own cache of excerpts.
+    if cache.key.as_ref() == Some(&key)
+        && let Some(edited) = index.changed_since(generation)
+        && same_groups(&groups, &previous)
+    {
+        if cache.rows.results.is_some() {
+            let mut made = rows(page, index, &key, groups);
+            made.ids = cache.rows.ids.clone();
+            cache.rows = Rc::new(made);
+        }
+        cache.rows.remeasure(&cache.state, index, edited);
+        return;
+    }
+    let mut made = rows(page, index, &key, groups);
     let old = &cache.rows;
     let indexed = made.results.is_some() || old.results.is_some();
     // The words of the search and the details give each row another height.
-    let alike = |old: &&Key| (&old.search, old.details) == (&key.search, key.details);
-    let before = cache.key.as_ref().filter(alike);
-    let rebuild = indexed || before.is_none();
+    let rebuild = indexed
+        || cache
+            .key
+            .as_ref()
+            .is_none_or(|old| old.search != key.search || old.details != key.details);
     let (top, end) = if rebuild {
         (0, 0)
     } else {
@@ -446,29 +509,20 @@ fn follow(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: Key) {
     cache
         .state
         .splice(top..old.len() - end, made.len() - top - end);
-    // A saved field leaves every row in its place. Then the ids of 20,000 rows stay too.
     made.ids = if !indexed && top == old.len() && top == made.len() {
         old.ids.clone()
     } else {
         Rc::new(kit::RowIndex::new(made.fixed.iter().map(Flat::id)))
     };
-    if !rebuild
-        && let Some(before) = before
-        && before.generation != key.generation
-    {
-        if let Some(changed) = index.changed_since(before.generation)
+    if !rebuild && generation != index.generation() {
+        if let Some(changed) = index.changed_since(generation)
             && key.search.trim().is_empty()
         {
-            for &at in changed {
-                if let Some(row) = made.ids.row_of(&index.items[at].entry.id.to_string()) {
-                    cache.state.splice(row..row + 1, 1);
-                }
-            }
+            made.remeasure(&cache.state, index, changed);
         } else {
             cache.state.splice(0..made.len(), made.len());
         }
     }
-    cache.keys.forget_copy();
     cache.rows = Rc::new(made);
     cache.key = Some(key);
 }
@@ -491,7 +545,6 @@ pub(super) fn render(
     let key = Key {
         layout,
         details: page.details(),
-        generation: index.generation(),
         search: search.clone(),
         filter: filter.clone(),
         folds: page.folds,
@@ -499,35 +552,30 @@ pub(super) fn render(
     };
     let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
         .view(&(layout, search.as_str()));
-    let kept = root.pages.world.list.key.as_ref();
-    let changed = kept != Some(&key);
+    let list = &root.pages.world.list;
+    let kept = list.key.as_ref();
+    let changed = list.generation != index.generation() || kept != Some(&key);
     let query_changed = kept
         .is_none_or(|kept| kept.search != search || kept.layout != layout || kept.filter != filter);
     let searching = !search.trim().is_empty();
-    let refresh = changed && kept.is_some_and(|old| old.search == search && old.layout == layout);
     if changed {
-        // Only a refresh of the same search needs the old order. The
-        // measured list can then follow the row below a removed top row.
-        if searching && refresh {
-            let list = &root.pages.world.list;
-            root.pages
-                .lists
-                .measured(&place, &list.state, true, list.rows.keys());
-        }
+        let old = list.rows.clone();
         follow(root, index, key);
+        let rows = &root.pages.world.list.rows;
+        root.pages.lists.rebuilt_by(&place, old.len(), |at| {
+            kit::key_list::visit(2);
+            let row = old.get(at).expect("an old row");
+            let key = row.key();
+            let same = rows.get(at).is_some_and(|now| now.key() == key);
+            (key, same.then_some(at).or_else(|| rows.position(&row)))
+        });
     }
     let list = &root.pages.world.list;
     let (rows, state) = (list.rows.clone(), list.state.clone());
     let count = rows.len();
-    if searching && !refresh {
-        root.pages
-            .lists
-            .keep(&place, &state, count, |row| Some(rows.get(row)?.key()));
-    } else {
-        root.pages
-            .lists
-            .measured(&place, &state, changed, rows.keys());
-    }
+    root.pages
+        .lists
+        .keep(&place, &state, count, |row| Some(rows.get(row)?.key()));
     if query_changed {
         root.pages.world.list.keys.reset();
     }

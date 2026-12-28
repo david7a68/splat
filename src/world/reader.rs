@@ -940,7 +940,7 @@ impl Reader {
         });
         let rest = match keeps_name {
             true => format!(" “{old}” stays as an alias."),
-            false if index.mentions_of(item.entry.id).is_empty() => String::new(),
+            false if !index.is_mentioned(item.entry.id) => String::new(),
             false => " Links that use the old name were not changed.".into(),
         };
         let word = format!("Name changed to {stem}.{rest}");

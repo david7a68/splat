@@ -91,6 +91,12 @@ impl From<Vec<(usize, usize)>> for WorldRows {
 }
 
 impl WorldRows {
+    /// A search can keep the measured rows of a group that still has the same notes
+    /// in the same order. A new tree or stage has to supply its rows again.
+    pub fn keeps_order(&self, other: &Self) -> bool {
+        matches!((&self.0, &other.0), (WorldOrder::Indexed(a), WorldOrder::Indexed(b)) if a.same_rows(b))
+    }
+
     pub fn len(&self) -> usize {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.len(),

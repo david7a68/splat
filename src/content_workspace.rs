@@ -4899,7 +4899,7 @@ mod tests {
             fs::write(
                 &path,
                 fixture(&format!(
-                    "splat_id: {package}\nsplat_kind: package\nsplat_name: {name}\nsplat_namespace: p\n"
+                    "splat_id: {package}\nsplat_kind: package\nsplat_name: \"{name}\"\nsplat_namespace: p\n"
                 )),
             )
             .unwrap();
@@ -4911,6 +4911,7 @@ mod tests {
             ("_Q_", "- [x] **- [x] _Q_**"),
             ("Field Guide", "- [x] **x Field _Guide_**"),
             ("Field Guide Book", "- [x] Field _Guide_ Book"),
+            ("Field Guide: Book", "- [x] Field _Guide_: Book"),
         ] {
             choose(task);
             held(&rename(title), &format!("Campaign.md, line {line}."));
@@ -4922,6 +4923,11 @@ mod tests {
         let q = other.id;
         let both = [modules[0].clone(), other];
         for tasks in [
+            "- [x] **[x]** **P**".to_owned(),
+            "- [x] *[ ]* *P*".to_owned(),
+            "- [x] **x** **P**".to_owned(),
+            "- [x] **-** **P**".to_owned(),
+            "- [x] ***x Guide***".to_owned(),
             "- [x] **x P**".to_owned(),
             "- [x] **- P**".to_owned(),
             "- [x] **x _Guide_**".to_owned(),
@@ -5097,6 +5103,9 @@ mod tests {
             "- [x] [Homebrew] See [Tome](url)".to_owned(),
             "- [x] [Homebrew] Monsters (2014)".to_owned(),
             "- [x] [Homebrew] [DM] Monsters".to_owned(),
+            "- [x] **[x]** **[[Q|P]]**".to_owned(),
+            "- [x] **x** **[[Q|P]]**".to_owned(),
+            "- [x] ***- [[Q|P]]***".to_owned(),
             "- [x] **x [[Q|P]]**".to_owned(),
             "- [x] **- [[Q|P]]**".to_owned(),
             "- [x] x **[[Q|P]]**".to_owned(),
@@ -5219,6 +5228,7 @@ mod tests {
             ("highlight", "==Guide=="),
             ("destination", "[P](P.md"),
             ("inline", "`Guide`"),
+            ("italic", "*Guide*"),
             ("open", "**P"),
             ("early", "x[ ] P"),
             ("late", "[ ]x P"),

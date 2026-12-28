@@ -1652,7 +1652,9 @@ fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
 
 /// Keep marks that belong to the title inside a pasted line.
 fn inside_marks(words: &str) -> impl Iterator<Item = &str> {
-    [2, 1].into_iter().filter_map(move |len| {
+    // Try each single pair before combined emphasis. In **_P_** the
+    // registered title _P_ takes priority over a different package P.
+    [2, 1, 3].into_iter().filter_map(move |len| {
         let (open, body) = words.split_at_checked(len)?;
         if !open.chars().all(|c| MARKS.contains(&c)) {
             return None;
@@ -1745,17 +1747,28 @@ fn past_mark<'a>(name: &'a str, rest: Option<&'a str>, known: &impl Fn(&str) -> 
         .unwrap_or(rest.trim())
 }
 
-/// A paste can include a tick, a bullet and a marked title. A pair of marks
-/// already on the line can surround that whole paste.
+fn pasted_tick<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
+    if let Some((_, words)) = misplaced_box(name, known) {
+        return Some(words);
+    }
+    if let Some((first, rest)) = name.split_once(char::is_whitespace)
+        && inside_marks(first).any(|token| matches!(token, "x" | "X" | "-" | "+" | "*"))
+    {
+        return Some(rest);
+    }
+    name.strip_prefix(['x', 'X'])
+        .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
+}
+
+/// Try separate marks on the tick and title before treating the first and
+/// last marks as a pair around the whole paste.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
-    let pasted = past_mark(name, inside_marks(name).next(), known);
-    let tick = misplaced_box(pasted, known)
-        .map(|(_, words)| words)
-        .or_else(|| {
-            pasted
-                .strip_prefix(['x', 'X'])
-                .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
-        });
+    let innermost = inside_marks(name).min_by_key(|inner| inner.len());
+    let pasted = past_mark(name, innermost, known);
+    let tick = match pasted_tick(name, known) {
+        None if pasted != name => pasted_tick(pasted, known),
+        tick => tick,
+    };
     let label = past_mark(pasted, tick, known);
     let label = past_mark(label, super::written::bullet(label), known);
     let plain = past_mark(label, unmarked(label), known);
@@ -1765,14 +1778,20 @@ fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a 
 /// Emphasis on one word can be the only sign of a damaged choice.
 /// A literal title or a link to a known package still takes priority.
 fn title_hint(name: &str, known: &impl Fn(&str) -> bool) -> Option<String> {
-    if !name.contains(MARKS) || !name.contains(char::is_whitespace) || known(name) {
+    if !name.contains(MARKS) || known(name) {
         return None;
     }
-    let title = name
-        .split_whitespace()
-        .map(|word| word.trim_matches(MARKS))
-        .collect::<Vec<_>>()
-        .join(" ");
+    // Keep punctuation after a marked word and underscores inside a word.
+    let boundary = |c: char| !c.is_alphanumeric() && !MARKS.contains(&c);
+    let mut title = String::with_capacity(name.len());
+    let mut start = 0;
+    for (at, separator) in name.match_indices(boundary) {
+        title.push_str(name[start..at].trim_matches(MARKS));
+        title.push_str(separator);
+        start = at + separator.len();
+    }
+    title.push_str(name[start..].trim_matches(MARKS));
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     known(&title).then_some(title)
 }
 

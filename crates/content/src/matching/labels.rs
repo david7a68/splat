@@ -9,10 +9,18 @@ use std::sync::Arc;
 type Sets = BTreeMap<usize, Arc<RoaringBitmap>>;
 type Fits = BTreeMap<(u8, usize), RoaringBitmap>;
 
+/// Links rank the start of a later word. A World value needs the whole word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Match {
+    Link,
+    Value,
+}
+
 #[derive(Clone, Default)]
 struct Field {
     names: Columns,
     starts: Sets,
+    ends: Sets,
     lengths: Sets,
 }
 
@@ -30,42 +38,59 @@ impl Field {
             }
         };
         edit(&mut self.lengths, name.chars().count());
+        edit(&mut self.ends, name.len());
         for (from, c) in name.char_indices() {
             if !c.is_alphanumeric() {
                 edit(&mut self.starts, from + c.len_utf8());
+                edit(&mut self.ends, from);
             }
         }
     }
 
-    /// The same non-overlapping occurrences as `name_fit`. A match
-    /// inside a word can hide the start of the next match.
-    fn tiers(&self, words: &str) -> [RoaringBitmap; 4] {
+    fn exact(&self, prefix: &RoaringBitmap, words: &str) -> RoaringBitmap {
+        let length = self.lengths.get(&words.chars().count());
+        length.map_or_else(RoaringBitmap::new, |of| prefix & &**of)
+    }
+
+    fn tiers(&self, words: &str, kind: Match) -> [RoaringBitmap; 4] {
         let mut tiers = std::array::from_fn(|_| RoaringBitmap::new());
         let mut recent = VecDeque::<(usize, RoaringBitmap)>::new();
         for (from, mut rows) in self.names.occurrences(words) {
             if from == 0 {
-                if let Some(length) = self.lengths.get(&words.chars().count()) {
-                    tiers[0] = &rows & &**length;
-                }
+                tiers[0] = self.exact(&rows, words);
                 tiers[1] = rows;
                 continue;
             }
             // A prefix already wins over every later occurrence.
             rows -= &tiers[1];
-            while recent.front().is_some_and(|(end, _)| *end <= from) {
-                recent.pop_front();
-            }
-            for (_, earlier) in &recent {
-                rows -= earlier;
+            let end = from + words.len();
+            if kind == Match::Link {
+                // Keep non-overlapping occurrences, just like name_fit.
+                while recent.front().is_some_and(|(end, _)| *end <= from) {
+                    recent.pop_front();
+                }
+                for (_, earlier) in &recent {
+                    rows -= earlier;
+                }
             }
             if rows.is_empty() {
                 continue;
             }
             if let Some(start) = self.starts.get(&from) {
-                tiers[2] |= &rows & &**start;
+                let first = &rows & &**start;
+                match kind {
+                    Match::Link => tiers[2] |= first,
+                    Match::Value => {
+                        if let Some(after) = self.ends.get(&end) {
+                            tiers[2] |= first & &**after;
+                        }
+                    }
+                }
             }
             tiers[3] |= &rows;
-            recent.push_back((from + words.len(), rows));
+            if kind == Match::Link {
+                recent.push_back((end, rows));
+            }
         }
         tiers
     }
@@ -131,6 +156,37 @@ impl Labels {
         found
     }
 
+    /// Keep each note at its best title or alias rank.
+    pub fn ranks(&self, words: &str) -> [RoaringBitmap; 4] {
+        let mut ranks = std::array::from_fn(|_| RoaringBitmap::new());
+        if !words.is_empty() {
+            for field in &self.0 {
+                let tiers = field.tiers(words, Match::Value);
+                for (rank, rows) in ranks.iter_mut().zip(tiers) {
+                    *rank |= rows;
+                }
+            }
+            let mut used = RoaringBitmap::new();
+            for rows in &mut ranks {
+                *rows -= &used;
+                used |= &*rows;
+            }
+        }
+        ranks
+    }
+
+    /// Items with this exact title or alias.
+    pub fn exact(&self, words: &str) -> RoaringBitmap {
+        let mut matched = RoaringBitmap::new();
+        if !words.is_empty() {
+            for field in &self.0 {
+                let prefix = field.names.starting_at(0, words);
+                matched |= field.exact(&prefix, words);
+            }
+        }
+        matched
+    }
+
     /// Use the best name or alias for each row.
     pub fn fits(&self, words: &str) -> Fits {
         self.ordered(words, false)
@@ -158,7 +214,7 @@ impl Labels {
         }
         let mut already = RoaringBitmap::new();
         for field in &self.0 {
-            let mut tiers = field.tiers(words);
+            let mut tiers = field.tiers(words, Match::Link);
             for (tier, rows) in tiers.iter_mut().enumerate() {
                 *rows -= &already;
                 if rows.is_empty() {

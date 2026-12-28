@@ -484,7 +484,10 @@ impl ContentIndex {
                 self.swap_mentions(at, ids.collect());
             }
         } else {
-            self.mentions = self.all_mentions();
+            self.mentions.clear();
+            for at in 0..self.items.len() {
+                self.swap_mentions(at, Vec::new());
+            }
         }
         self.inside.clear();
         self.members.clear();
@@ -1109,23 +1112,28 @@ impl ContentIndex {
     }
 
     /// Replace what the page at `at` mentions. `ids` are the notes that it mentioned before.
-    fn swap_mentions(&mut self, at: usize, mut ids: Vec<Uuid>) -> Vec<usize> {
+    fn swap_mentions(&mut self, at: usize, ids: Vec<Uuid>) -> Vec<usize> {
         let new = self.sources_named(at, &self.items[at]);
-        let outgoing: Vec<usize> = new.keys().copied().collect();
-        ids.extend(outgoing.iter().map(|&at| self.items[at].entry.id));
-        for id in ids {
-            if let Some(list) = self.mentions.get_mut(&id) {
-                list.retain(|mention| mention.source != at);
-                if list.is_empty() {
-                    self.mentions.remove(&id);
-                }
-            }
+        let outgoing = new.keys().copied().collect();
+        // A target can move. An old ID with no new lines loses just this source.
+        let mut rows: BTreeMap<_, Vec<Mention>> =
+            ids.into_iter().map(|id| (id, Vec::new())).collect();
+        for (target, lines) in new {
+            rows.entry(self.items[target].entry.id)
+                .or_default()
+                .extend(lines);
         }
-        for (target, mentions) in new {
-            let id = self.items[target].entry.id;
-            let list = self.mentions.entry(id).or_default();
-            let place = list.partition_point(|mention| mention.source < at);
-            list.splice(place..place, mentions);
+        for (id, lines) in rows {
+            let key = (id, at);
+            let old = self.mentions.get(&key);
+            #[cfg(test)]
+            MENTIONS_VISITED
+                .set(MENTIONS_VISITED.get() + old.map_or(0, |row| row.len()) + lines.len());
+            if lines.is_empty() {
+                self.mentions.remove(&key);
+            } else if old.map(AsRef::as_ref) != Some(lines.as_slice()) {
+                self.mentions.insert(key, lines.into());
+            }
         }
         outgoing
     }
@@ -1168,16 +1176,6 @@ impl ContentIndex {
         found.filter(|&target| self.items[target].has_mentions())
     }
 
-    pub(super) fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {
-        let mut found: imbl::HashMap<Uuid, Vec<Mention>> = Default::default();
-        for (at, from) in self.items.iter().enumerate() {
-            for (target, mentions) in self.sources_named(at, from) {
-                let id = self.items[target].entry.id;
-                found.entry(id).or_default().extend(mentions);
-            }
-        }
-        found
-    }
     fn compare_link_targets(&self, next: &mut Self) {
         let mut changed = HashSet::new();
         for (before, after) in [(self, &*next), (&*next, self)] {

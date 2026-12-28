@@ -11,6 +11,11 @@ use std::{
 
 const SENTENCE_WORDS: usize = 8;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CHECK_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn markdown_paths(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
     let read = text.contains(']').then(|| Read::of_body(text));
     read.into_iter().flat_map(|read| {
@@ -154,10 +159,11 @@ pub struct Checks {
     pub alone: Notes,
     pub shared_names: Shared,
     pub repeated: Shared,
-    wanted: OrdMap<(Reverse<usize>, String), Vec<usize>>,
+    wanted: OrdMap<Requested, Pages>,
     sources: OrdMap<usize, Arc<Words>>,
-    requests: OrdMap<String, OrdMap<usize, (String, usize)>>,
-    sentences: OrdMap<String, OrdSet<usize>>,
+    /// Find the displayed request by its lower-case name when one count changes.
+    requests: OrdMap<String, Requested>,
+    sentences: Shared,
     related: OrdSet<usize>,
     mentions_entry: OrdSet<usize>,
 }
@@ -176,10 +182,12 @@ struct Words {
 
 pub type Requested = (Reverse<usize>, String);
 pub type Notes = OrdSet<usize>;
-pub type Shared = OrdMap<String, Vec<usize>>;
+/// Source positions in order, shared with the previous index.
+pub type Pages = imbl::Vector<usize>;
+pub type Shared = OrdMap<String, Pages>;
 
 impl Checks {
-    pub fn requests(&self) -> &OrdMap<Requested, Vec<usize>> {
+    pub fn requests(&self) -> &OrdMap<Requested, Pages> {
         &self.wanted
     }
 
@@ -214,7 +222,7 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
         }
         let same = kept.filter(|(_, pages)| !pages.contains(&at));
         let same = same.and_then(|(before, _)| before.sources.get(&at).cloned());
-        checks.add_words(at, same.unwrap_or_else(|| Words::read(index, at)));
+        checks.replace_words(at, same.unwrap_or_else(|| Words::read(index, at)));
         if !editable(item, index) {
             continue;
         }
@@ -245,30 +253,29 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
     checks.shared_names = names
         .into_iter()
         .filter(|(_, pages)| pages.len() > 1)
-        .map(|(name, pages)| (name, pages.into_iter().collect::<Vec<_>>()))
+        .map(|(name, pages)| (name, pages.into_iter().collect::<Pages>()))
         .collect();
-    for requests in checks.requests.values() {
-        let (key, pages) = wanted_row(requests);
-        checks.wanted.insert(key, pages);
-    }
-    for (sentence, pages) in &checks.sentences {
-        if pages.len() > 1 {
-            checks
-                .repeated
-                .insert(sentence.clone(), pages.iter().copied().collect());
-        }
-    }
     checks
 }
 
-fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, String), Vec<usize>) {
-    let name = requests
-        .values()
-        .next()
-        .map(|(name, _)| name.clone())
-        .unwrap_or_default();
-    let count = requests.values().map(|(_, n)| n).sum();
-    ((Reverse(count), name), requests.keys().copied().collect())
+fn change_page(pages: &mut Pages, page: usize, add: bool) {
+    // A load visits the pages in order.
+    if add && pages.back().is_none_or(|&last| page > last) {
+        pages.push_back(page);
+        return;
+    }
+    let position = pages.binary_search_by(|at| {
+        #[cfg(test)]
+        CHECK_VISITS.set(CHECK_VISITS.get() + 1);
+        at.cmp(&page)
+    });
+    match (position, add) {
+        (Err(at), true) => pages.insert(at, page),
+        (Ok(at), false) => {
+            pages.remove(at);
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn under_questions(heading: Option<&str>) -> bool {
@@ -358,25 +365,73 @@ impl Words {
 }
 
 impl Checks {
-    fn add_words(&mut self, page: usize, words: Arc<Words>) {
+    fn replace_words(&mut self, page: usize, words: Arc<Words>) {
+        #[cfg(test)]
+        CHECK_VISITS.set(CHECK_VISITS.get() + 1);
+        if self.sources.get(&page) == Some(&words) {
+            return;
+        }
         self.questions.replace(page, &words.questions);
         self.resolved.replace(page, &words.resolved);
         self.loose_dates.replace(page, &words.loose_dates);
         self.no_summary.remove(&page);
         self.no_summary.extend(words.no_summary.then_some(page));
-        for (key, request) in &words.requests {
-            self.requests
-                .entry(key.clone())
-                .or_default()
-                .insert(page, request.clone());
+        let old = self.sources.insert(page, words.clone());
+        let old_keys = old.iter().flat_map(|source| source.requests.keys());
+        let keys: BTreeSet<_> = old_keys.chain(words.requests.keys()).collect();
+        for key in keys {
+            let before = old.as_ref().and_then(|source| source.requests.get(key));
+            let after = words.requests.get(key);
+            if before != after {
+                self.change_request(key, page, before.map(|r| r.1), after.map(|r| r.1));
+            }
         }
-        for sentence in &words.sentences {
-            self.sentences
-                .entry(sentence.clone())
-                .or_default()
-                .insert(page);
+        let empty = BTreeSet::new();
+        let previous = old.as_ref().map_or(&empty, |source| &source.sentences);
+        for sentence in previous.symmetric_difference(&words.sentences) {
+            let pages = self.sentences.entry(sentence.clone()).or_default();
+            change_page(pages, page, words.sentences.contains(sentence));
+            match pages.len() {
+                0 => {
+                    self.sentences.remove(sentence);
+                }
+                1 => {
+                    self.repeated.remove(sentence);
+                }
+                _ => {
+                    self.repeated.insert(sentence.clone(), pages.clone());
+                }
+            }
         }
-        self.sources.insert(page, words);
+    }
+
+    /// Count occurrences separately from the pages that need a repair.
+    fn change_request(
+        &mut self,
+        key: &str,
+        page: usize,
+        before: Option<usize>,
+        after: Option<usize>,
+    ) {
+        let (total, mut pages) = match self.requests.remove(key) {
+            Some(previous) => {
+                let (Reverse(total), _) = previous;
+                (total, self.wanted.remove(&previous).unwrap_or_default())
+            }
+            None => (0, Pages::new()),
+        };
+        if before.is_some() != after.is_some() {
+            change_page(&mut pages, page, after.is_some());
+        }
+        if let Some(first) = pages.front() {
+            #[cfg(test)]
+            CHECK_VISITS.set(CHECK_VISITS.get() + 1);
+            let count = total - before.unwrap_or(0) + after.unwrap_or(0);
+            let spelling = &self.sources[first].requests[key].0;
+            let wanted = (Reverse(count), spelling.clone());
+            self.requests.insert(key.to_owned(), wanted.clone());
+            self.wanted.insert(wanted, pages);
+        }
     }
 
     fn check_alone(&mut self, index: &ContentIndex, at: usize) {
@@ -385,7 +440,7 @@ impl Checks {
             && !self.related.contains(&at)
             && !index.relationships.connected(at)
             && !self.mentions_entry.contains(&at)
-            && index.lines_about(item.entry.id).is_empty()
+            && !index.is_mentioned(item.entry.id)
         {
             self.alone.insert(at);
         } else {
@@ -400,7 +455,7 @@ impl Checks {
         targets: &[usize],
         outgoing: &[usize],
     ) {
-        self.words_changed(index, at);
+        self.replace_words(at, Words::read(index, at));
         if outgoing
             .iter()
             .any(|&target| editable(&index.items[target], index))
@@ -412,44 +467,6 @@ impl Checks {
         self.check_alone(index, at);
         for &target in targets {
             self.check_alone(index, target);
-        }
-    }
-
-    fn words_changed(&mut self, index: &ContentIndex, at: usize) {
-        let old = self.sources.remove(&at).unwrap_or_default();
-        let new = Words::read(index, at);
-        let keys: BTreeSet<_> = old.requests.keys().chain(new.requests.keys()).collect();
-        for &key in &keys {
-            if let Some(requests) = self.requests.get_mut(key) {
-                self.wanted.remove(&wanted_row(requests).0);
-                requests.remove(&at);
-                if requests.is_empty() {
-                    self.requests.remove(key);
-                }
-            }
-        }
-        for sentence in &old.sentences {
-            if let Some(pages) = self.sentences.get_mut(sentence) {
-                pages.remove(&at);
-                if pages.is_empty() {
-                    self.sentences.remove(sentence);
-                }
-            }
-        }
-        self.add_words(at, Arc::clone(&new));
-        for key in keys {
-            if let Some(requests) = self.requests.get(key) {
-                let (key, pages) = wanted_row(requests);
-                self.wanted.insert(key, pages);
-            }
-        }
-        for sentence in old.sentences.union(&new.sentences) {
-            if let Some(pages) = self.sentences.get(sentence).filter(|pages| pages.len() > 1) {
-                self.repeated
-                    .insert(sentence.clone(), pages.iter().copied().collect());
-            } else {
-                self.repeated.remove(sentence);
-            }
         }
     }
 }
@@ -583,7 +600,7 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = run(&index, None);
         let name = |page: &usize| index.items[*page].entry.name.as_str();
-        let names = |pages: &[usize]| pages.iter().map(name).collect::<Vec<_>>();
+        let names = |pages: &Pages| pages.iter().map(name).collect::<Vec<_>>();
 
         let questions: Vec<_> = checks
             .questions
@@ -736,6 +753,42 @@ mod tests {
         assert_eq!(dates, ["Kabrigar"]);
         assert_eq!(checks.problems(), 11);
 
+        // The first requesting page supplies the spelling. Each occurrence counts, but a
+        // page has only one repair link. Keep the old list as the first page changes.
+        let (file, body) = &notes[0];
+        let here = index.at_path(file).unwrap();
+        let other = index.at_path("History/The Revolt.md").unwrap();
+        let changed = [(*file).to_owned()].into();
+        let write = |before: &ContentIndex, text: &str| {
+            std::fs::write(dir.path().join(file), text).unwrap();
+            let after = before.followed(&changed).unwrap();
+            let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            assert_eq!(after.world_checks, fresh.world_checks);
+            after
+        };
+        let twice = body
+            .replace("[[Kaun]].", "the hills.\n\nAsk [[KAUN]].\n\nTry [[kaun]].")
+            .replace(said, "The mines closed.");
+        let edited = write(&index, &twice);
+        let removed = write(&edited, &body.replace("[[Kaun]]", "the hills"));
+        let restored = write(&removed, body);
+        for (snapshot, count, spelling, sources, repeated) in [
+            (&index, 2, "Kaun", &[here, other][..], 1),
+            (&edited, 3, "KAUN", &[here, other], 0),
+            (&removed, 1, "Kaun", &[other], 1),
+            (&restored, 2, "Kaun", &[here, other], 1),
+        ] {
+            let checks = &snapshot.world_checks;
+            let pages = &checks.requests()[&(Reverse(count), spelling.to_owned())];
+            assert_eq!(pages.iter().copied().collect::<Vec<_>>(), sources);
+            assert_eq!(checks.repeated.len(), repeated);
+            let example = checks.example(here, spelling);
+            assert_eq!(example.is_some(), sources.contains(&here));
+            if let Some(line) = example {
+                assert!(snapshot.items[here].lines[line].words().contains(spelling));
+            }
+        }
+
         let file = "Sessions/Session 1.md";
         let path = dir.path().join(file);
         let session = format!(
@@ -774,9 +827,10 @@ mod tests {
         );
         std::fs::write(&path, &markdown).unwrap();
         let updated = index.followed(&[file.to_owned()].into()).unwrap();
+        let wanted = &updated.world_checks.requests["places/old ford"];
         assert_eq!(
-            updated.world_checks.requests["places/old ford"]
-                .keys()
+            updated.world_checks.requests()[wanted]
+                .iter()
                 .copied()
                 .collect::<Vec<_>>(),
             [page]
@@ -833,7 +887,6 @@ mod tests {
         assert!(
             updated
                 .lines_about(crate::world::note_id(target))
-                .iter()
                 .any(|mention| mention.source == page
                     && mention
                         .line

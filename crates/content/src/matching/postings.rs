@@ -1,4 +1,5 @@
 use crate::content::creature_filter::FactList;
+use roaring::{MultiOps, RoaringBitmap};
 use std::borrow::Cow;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -37,15 +38,17 @@ impl<'a> Postings<'a> {
         Self(Lists::Source(list))
     }
 
-    pub fn narrowest(filters: impl IntoIterator<Item = Option<Self>>) -> Option<Cow<'a, [u32]>> {
-        let filter = filters.into_iter().flatten().min_by_key(Self::bound);
-        filter.map(|p| p.read())
-    }
-
     pub fn bound(&self) -> usize {
         match &self.0 {
             Lists::Source(list) => list.len(),
             Lists::Facts(lists) => lists.iter().map(|list| list.ids().len()).sum(),
+        }
+    }
+
+    pub(crate) fn mask(&self) -> RoaringBitmap {
+        match &self.0 {
+            Lists::Source(_) => self.read().iter().copied().collect(),
+            Lists::Facts(lists) => lists.iter().map(|list| list.mask()).union(),
         }
     }
 
