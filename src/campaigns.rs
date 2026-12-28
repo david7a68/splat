@@ -1957,6 +1957,34 @@ mod tests {
         let original = CampaignDocument::new(&home).unwrap().text;
         let damaged = original.replacen(&home.id.to_string(), "broken", 1);
         fs::create_dir_all(admin.parent().unwrap()).unwrap();
+
+        // An ID can rule out a missing file on the first read without making it safe to open.
+        let typo = original.replace("splat_kind: campaign", "splat_kind: campain");
+        let other = typo.replacen(&home.id.to_string(), &Uuid::new_v4().to_string(), 1);
+        for (name, text, missing) in [
+            ("Quiet Harbor.md", &typo, false),
+            ("Campaign.md", &typo, false),
+            ("Weather.md", &other, true),
+        ] {
+            let file = root.join(name);
+            fs::write(&file, text).unwrap();
+            let advice = "Change splat_kind from “campain” to “campaign”.";
+            let generic = crate::content_workspace::repair_problem(name, text)
+                .0
+                .unwrap();
+            assert!(!generic.contains(advice), "no campaign selected");
+            let folder = home.read_folder().unwrap();
+            let error = CampaignDocument::read_in(&home, &folder).unwrap_err();
+            assert_eq!(error.can_choose_folder(), missing, "{name}: {error:?}");
+            assert!(!error.can_restore_at_free_path(), "{name}");
+            assert_eq!(error.repair(), None, "{name}");
+            let why = error.message();
+            assert_eq!(why, format!("{name}: {}", folder.errors[0].message));
+            assert_eq!(why.contains(advice), !missing, "{why}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), *text);
+            fs::remove_file(file).unwrap();
+        }
+
         fs::write(&admin, &damaged).unwrap();
         fs::write(root.join("Inn.md"), note_text("Inn", "creature", None)).unwrap();
         fs::write(

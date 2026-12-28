@@ -1,4 +1,5 @@
 //! The source editor of a note that Splat cannot read.
+use crate::content_workspace::repair_problem_in;
 use crate::{design::text_draft::TextDraft, persistence::Campaign};
 use uuid::Uuid;
 
@@ -23,7 +24,7 @@ pub fn refusal(
                 (Some(OWNERSHIP.into()), None)
             }
             Ok(_) => (None, None),
-            Err(_) => crate::content_workspace::repair_problem(path, draft.as_str()),
+            Err(_) => repair_problem_in(path, draft.as_str(), Some(campaign.id)),
         }
     })
 }

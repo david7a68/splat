@@ -277,7 +277,7 @@ struct Identity {
     key: Option<String>,
 }
 
-fn identity(fields: &Mapping) -> Result<Identity, String> {
+fn identity(fields: &Mapping, campaign: Option<Uuid>) -> Result<Identity, String> {
     let id = Uuid::parse_str(string(fields, "splat_id")?)
         .map_err(|_| "splat_id is damaged. Put the first id back.")?;
     let name = string(fields, "splat_name")?.to_owned();
@@ -286,9 +286,13 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
     }
     let kind = string(fields, "splat_kind")?.to_owned();
     if required_field(&kind).is_none() {
-        let lower = kind.to_ascii_lowercase();
-        if required_field(&lower).is_some() {
-            return Err(format!("Change splat_kind from “{kind}” to “{lower}”."));
+        let right = if Some(id) == campaign {
+            "campaign".to_owned()
+        } else {
+            kind.to_ascii_lowercase()
+        };
+        if required_field(&right).is_some() {
+            return Err(format!("Change splat_kind from “{kind}” to “{right}”."));
         }
         return Err(format!(
             "Splat knows no kind “{kind}”. Correct splat_kind, for example to creature or item."
@@ -414,19 +418,33 @@ impl Entry {
     }
 
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
-        Self::read(path, text).map_err(|failed| failed.message)
+        Self::parse_in_campaign(path, text, None)
+    }
+
+    /// An expected campaign ID can give better advice. It never makes an invalid entry valid.
+    pub fn parse_in_campaign(
+        path: &str,
+        text: &str,
+        campaign: Option<Uuid>,
+    ) -> Result<Self, String> {
+        Self::read_text(path, text, None, campaign).map_err(|failed| failed.message)
     }
 
     pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
-        Self::read_text(path, text, None)
+        Self::read_text(path, text, None, None)
     }
 
     fn parse_embedded(path: &str, text: &'static str) -> Result<Self, String> {
         let source = SharedText::embedded(text);
-        Self::read_text(path, text, Some(&source)).map_err(|failed| failed.message)
+        Self::read_text(path, text, Some(&source), None).map_err(|failed| failed.message)
     }
 
-    fn read_text(path: &str, text: &str, source: Option<&SharedText>) -> Result<Self, Failed> {
+    fn read_text(
+        path: &str,
+        text: &str,
+        source: Option<&SharedText>,
+        campaign: Option<Uuid>,
+    ) -> Result<Self, Failed> {
         #[cfg(any(test, feature = "test-support"))]
         work::entry_work(work::EntryWork::Parse);
         let Front {
@@ -441,7 +459,7 @@ impl Entry {
             name,
             kind,
             key,
-        } = identity(&fields).map_err(Failed::unknown)?;
+        } = identity(&fields, campaign).map_err(Failed::unknown)?;
         let body = rest.get(end + 5..).unwrap_or("");
         let tables = stat_blocks::owns(
             &kind,
@@ -1166,6 +1184,7 @@ pub fn read_directory(root: &Path) -> Result<(Vec<Entry>, Vec<Diagnostic>), Stri
 
 #[derive(Debug)]
 pub struct Folder {
+    pub expected_campaign: Option<Uuid>,
     pub other_campaigns: Arc<OtherCampaigns>,
     texts: Vec<(String, Text, bool)>,
     // If a save found different owners, reuse individual notes only.
@@ -1538,12 +1557,15 @@ impl Folder {
         errors.all(|error| self.by_path.contains_key(&error.path))
     }
 
-    /// A damaged campaign can have any name. Rule out a fault at the default
-    /// path, and exclude only known campaigns in separate folders.
+    /// A damaged file can name this campaign before we know its path well enough to offer Repair.
     pub fn no_campaign_found(&self) -> bool {
         let claims = &self.other_campaigns;
+        let named = |path: &str| self.text(path).and_then(|text| file_id(text).named());
         self.read_all()
-            && self.errors.iter().all(|error| error.path != "Campaign.md")
+            && self.errors.iter().all(|error| {
+                error.path != "Campaign.md"
+                    && named(&error.path).is_none_or(|id| Some(id) != self.expected_campaign)
+            })
             && claims
                 .manifests
                 .iter()
@@ -2034,7 +2056,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             return Some(Ok(old.entries[index].clone()));
         }
         let shared = SharedText::from(source.clone());
-        Some(Entry::read_text(path, source, Some(&shared)))
+        Some(Entry::read_text(path, source, Some(&shared), owner))
     };
     let parsed: Vec<_> = if texts.len() < 32 {
         texts.iter().enumerate().map(parse).collect()
@@ -2114,6 +2136,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let mut folder = Folder {
+        expected_campaign: owner,
         other_campaigns,
         texts,
         by_path,

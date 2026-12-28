@@ -39,6 +39,13 @@ Splat reads the notes, packages and rules of the open campaign again when you
 come back to its window. It also takes the name of each campaign from its
 **Campaign.md**. Choose **Settings → Campaigns and account → Reload from disk**
 if a sync changes files while Splat is in front. Your unsaved work stays.
+
+If you type an unknown `splat_kind` such as `campain`, keep the campaign’s `splat_id`.
+Splat can still name the file and tell you to use `campaign`, even after a rename.
+**Campaign → Packages** offers **Repair** for this typo only if Splat already recognized
+that file as this campaign in the open window. If there is no **Repair** button, correct
+the file in your editor and select **Try again**.
+
 Opening an existing campaign folder keeps its identity, settings and notes.
 If you copied a campaign folder, use **Add as a new campaign** to give it
 its own identity. The new campaign cannot resume fights saved with the original
