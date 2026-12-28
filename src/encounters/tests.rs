@@ -3690,6 +3690,12 @@ fn an_older_read_never_lands_after_a_newer_state() {
     assert!(held.desk.page.busy(), "a note can affect the list");
     held.settle();
     // A save.
+    let mut lookup = crate::lookup::Lookup::default();
+    let poll =
+        |lookup: &mut crate::lookup::Lookup, held: &Polled| lookup.poll(&held.ctx, &held.campaigns);
+    poll(&mut lookup, &held);
+    assert!(lookup.wait_for_load());
+    poll(&mut lookup, &held);
     held.desk.open(ARENA);
     held.desk.draft().name = "Pit".into();
     held.hold();
@@ -3698,6 +3704,36 @@ fn an_older_read_never_lands_after_a_newer_state() {
     assert_eq!(held.desk.page.saved_names(), ["Pit"]);
     held.settle();
     assert_eq!(held.desk.page.saved_names(), ["Pit"]);
+
+    // Lookup reads Pit, but the reply arrives after saving Gate.
+    lookup.refresh();
+    poll(&mut lookup, &held);
+    assert!(lookup.wait_for_load());
+    let roll = held.desk.draft().key.to_string();
+    held.desk.page.type_in(&roll, ROLL, Some("coins".into()));
+    held.desk.draft().name = "Gate".into();
+    held.desk.draft().notes.loaded("Ring the bell.");
+    held.desk.saves();
+    let written = held.desk.text(ARENA);
+    assert!(written.contains("Gate") && written.contains("Ring the bell."));
+    let crate::lookup::ReaderCheck::Catalogue(earlier) = poll(&mut lookup, &held) else {
+        panic!("Lookup must report the first rename");
+    };
+    assert!(!lookup.files_changed);
+    held.desk
+        .page
+        .refresh_content(&held.campaigns, Some(&earlier));
+    let saved = |desk: &mut Desk| {
+        assert_eq!(desk.draft().name, "Gate");
+        assert_eq!(desk.draft().notes.as_str(), "Ring the bell.");
+        assert_eq!(desk.page.typed(&roll, ROLL), Some("coins"));
+        assert!(!desk.page.encounter_dirty());
+        assert_eq!(desk.text(ARENA), written);
+    };
+    saved(&mut held.desk);
+    held.settle();
+    saved(&mut held.desk);
+
     // A read made at a click ends the one on its way.
     held.hold();
     creature(held.desk.dir.path(), "Mist Rider");
