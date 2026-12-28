@@ -553,7 +553,6 @@ impl ContentIndex {
                 self.swap_mentions(at, Vec::new());
             }
         }
-        self.inside.clear();
         self.members.clear();
         self.groups.clear();
         self.residents.clear();
@@ -561,12 +560,13 @@ impl ContentIndex {
         let mut world: Vec<usize> = self.tables.world.iter().copied().collect();
         self.sort_positions(&mut world);
         let mut parents = HashMap::new();
+        let mut inside = HashMap::<_, Vec<_>>::new();
         for &at in &world {
             let entry = &self.items[at].entry;
             let id = |at: usize| self.items[at].entry.id;
             if let Some(place) = self.world_target(entry, "in") {
                 parents.insert(at, place);
-                self.inside.entry(id(place)).or_default().push(at);
+                inside.entry(id(place)).or_default().push(at);
             }
             if let Some(home) = self.world_target(entry, "home") {
                 self.residents.entry(id(home)).or_default().push(at);
@@ -587,7 +587,7 @@ impl ContentIndex {
                 self.groups.insert(entry.id, groups);
             }
         }
-        self.parents = Arc::new(places::Parents::new(parents));
+        self.parents = Arc::new(places::Parents::new(parents, inside));
         self.relationships = world::related::Relationships::load(self);
         let checks = kept.map(|(before, pages)| (&*before.world_checks, pages));
         self.world_checks = Arc::new(world::checks::run(self, checks));

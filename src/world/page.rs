@@ -2304,6 +2304,15 @@ fn groups_of(
     };
     let mut groups = WorldGroups::new();
     match layout {
+        Layout::Storylines | Layout::Reminders if !search.is_empty() => {
+            let others = heading(OTHERS);
+            let groups = if layout == Layout::Storylines {
+                index.journal_search(&shown, others)
+            } else {
+                index.reminder_search(&shown, others)
+            };
+            return (groups, answer, shown);
+        }
         Layout::Storylines | Layout::Reminders => {
             let own_group = |at: usize| {
                 let item = &index.items[at];
@@ -2317,9 +2326,7 @@ fn groups_of(
                 (named && index.stories.at(at).next().is_some()).then(|| index.world_group_key(at))
             };
             let mut add = |at: usize| {
-                // The list says how to group the notes. A search finds each note.
-                let other = || (!search.is_empty()).then(|| heading(OTHERS));
-                if let Some(group) = own_group(at).or_else(other) {
+                if let Some(group) = own_group(at) {
                     groups.entry(group).or_default().push((at, 0));
                 }
             };
@@ -2331,7 +2338,6 @@ fn groups_of(
         }
         Layout::Within(scope) => {
             let inside = index.contents(scope.place, scope.nested);
-            let inside: RoaringBitmap = inside.into_iter().map(|at| at as u32).collect();
             shown = if plain { inside } else { inside & shown };
             let mut groups = WorldList::new();
             if !shown.is_empty() {
@@ -3279,6 +3285,390 @@ mod tests {
         assert!(step(&mut page, act).is_some(), "Redo needs the same draft");
         assert_eq!(text(), open);
         assert_eq!(page.matching(&to).unwrap().tick.answer, "Instead");
+    }
+
+    #[test]
+    fn searching_one_place_reuses_its_links_for_both_lists_and_the_in_filter() {
+        use splat::content::work::{EntryWork, entry_work_done};
+        let links = || entry_work_done()[EntryWork::Scope as usize];
+        let work = [40, 400].map(|wards| {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+            let write = |i: usize, name: &str, parent: &str| {
+                let id = Uuid::from_u128(i as u128 + 1);
+                let mut file = format!(
+                    "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: location\n"
+                );
+                if !parent.is_empty() {
+                    file += &format!("splat_in: '[[{parent}]]'\n");
+                }
+                file += &format!("---\n\n# {name}\n");
+                std::fs::write(dir.path().join(format!("{name}.md")), file).unwrap();
+            };
+            let place = Uuid::from_u128(1);
+            write(0, "Coast", "");
+            for i in 0..wards {
+                let prefix = if i % 2 == 0 { "Fir" } else { "Ferry" };
+                let name = format!("{prefix} Ward {i}");
+                write(i * 5 + 1, &name, "Coast");
+                for j in 0..4 {
+                    write(i * 5 + 2 + j, &format!("{prefix} Gate {i} {j}"), &name);
+                }
+            }
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let mut page = WorldPage::default();
+            page.follow_campaign(campaign.id);
+            page.show_only(place);
+            let read = |page: &mut WorldPage, words: &str, count| {
+                let before = links();
+                words.clone_into(&mut page.at.search);
+                let groups = page.groups(&index);
+                assert_eq!(groups.len(), 1);
+                let rows = &groups[&heading(PLACES)];
+                assert_eq!(rows.len(), count);
+                if !words.is_empty() {
+                    let best = page.best().unwrap();
+                    let first = rows.all_rows().position(|(at, _)| best.contains(at as u32));
+                    assert!(first.is_some());
+                    assert_eq!(rows.first_in(best), first);
+                }
+                for row in [0, count / 2, count - 1] {
+                    let (at, depth) = rows.get(row).unwrap();
+                    assert_eq!(depth, 0);
+                    assert_eq!(rows.row_of(&index, at), Some(row));
+                    assert!(index.items[at].entry.name.to_lowercase().starts_with(words));
+                }
+                assert!(Arc::ptr_eq(&groups, &page.groups(&index)));
+                links() - before
+            };
+            let visits = [false, true].map(|nested| {
+                page.show_list(Layout::Within(Scope { place, nested }));
+                let n = if nested { wards * 5 } else { wards };
+                assert_eq!(read(&mut page, "", n), n, "one cold read of the links");
+                [read(&mut page, "f", n), read(&mut page, "fi", n / 2)]
+            });
+            let before = links();
+            for (query, expected) in [("in:Coast f", wards * 5), ("in:Coast fi", wards * 5 / 2)] {
+                let (found, _) = index.world_found(query, &Filter::default());
+                assert_eq!(found.len(), expected as u64);
+            }
+            let clause = links() - before;
+            page.show_list(Layout::Within(Scope { place, nested: false }));
+            let direct = read(&mut page, "fi", wards / 2);
+            // Do not keep the descendants of every place in a large tree.
+            for i in 0..16 {
+                let ward = Uuid::from_u128(2 + i * 5);
+                assert_eq!(index.contents(ward, true).len(), 4);
+            }
+            let before = links();
+            assert_eq!(index.contents(place, true).len() as usize, wards * 5);
+            assert_eq!(links() - before, wards * 5, "an older place can be read again");
+            (visits, clause, direct)
+        });
+        assert_eq!(
+            work,
+            [([[0; 2]; 2], 0, 0); 2],
+            "another letter, the in filter and a return to the direct list use the same links"
+        );
+    }
+
+    #[test]
+    fn the_search_scope_follows_place_links_and_keeps_older_results() {
+        use splat::content::work::{EntryWork, entry_work_done};
+        let links = || entry_work_done()[EntryWork::Scope as usize];
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+        let write = |n, name: &str, parent: &str, text: &str| {
+            let id = Uuid::from_u128(n);
+            let mut file = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: location\n"
+            );
+            if !parent.is_empty() {
+                file += &format!("splat_in: '[[{parent}]]'\n");
+            }
+            file += &format!("---\n\n# {name}\n{text}\n");
+            let path = format!("{name}.md");
+            std::fs::write(dir.path().join(&path), file).unwrap();
+            path
+        };
+        let quay = || write(3, "Old Quay", "Old Town", "A bell.");
+        write(1, "Old Town", "Old Quay", "");
+        write(2, "Old Park", "", "");
+        quay();
+        write(4, "Old Gate", "Old Quay", "");
+        write(5, "Old Fort", "Old Fort", "");
+        let base = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let read = |index: &ContentIndex, n, nested, words| {
+            let place = Uuid::from_u128(n);
+            let (groups, _, _) = groups_of(
+                Layout::Within(Scope { place, nested }),
+                index,
+                words,
+                &Filter::default(),
+            );
+            groups
+                .values()
+                .flat_map(WorldRows::all_rows)
+                .map(|(at, _)| index.items[at].entry.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let town = |index: &ContentIndex| read(index, 1, true, "old");
+        assert_eq!(read(&base, 1, false, ""), ["Old Quay"]);
+        assert_eq!(town(&base), ["Old Gate", "Old Quay"]);
+        assert_eq!(read(&base, 3, true, ""), ["Old Gate", "Old Town"]);
+        assert!(read(&base, 5, true, "").is_empty());
+        assert!(read(&base, 6, false, "old").is_empty());
+        let follow = |index: &ContentIndex, path: String| index.followed(&[path].into()).unwrap();
+        let changed = follow(&base, write(4, "Old Gate", "Old Quay", "A lantern."));
+        let before = links();
+        assert_eq!(read(&changed, 1, true, "lantern"), ["Old Gate"]);
+        let unchanged = links() - before;
+        let moved = follow(&changed, write(3, "Old Quay", "Old Park", "A bell."));
+        assert!(town(&moved).is_empty());
+        let before = links();
+        assert_eq!(
+            read(&moved, 2, true, "old"),
+            ["Old Gate", "Old Quay", "Old Town"]
+        );
+        assert_eq!(links() - before, 3);
+        let restored = follow(&moved, quay());
+        assert_eq!(town(&restored), ["Old Gate", "Old Quay"]);
+        assert_eq!(read(&restored, 1, true, "lantern"), ["Old Gate"]);
+        assert!(read(&restored, 2, true, "old").is_empty());
+        assert!(read(&base, 1, true, "lantern").is_empty());
+        assert!(town(&moved).is_empty());
+        let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(town(&restored), town(&fresh));
+        assert_eq!(unchanged, 0, "a change to the text kept the same links");
+    }
+
+    #[test]
+    fn story_search_reads_only_the_requested_rows_in_both_views() {
+        use splat::content::work::{EntryWork, entry_work_done};
+        const KINDS: [&str; 10] = [
+            "Garden", "West", "Arch", "East", "Court", "Yard", "Hall", "Warden", "Seal", "Bard",
+        ];
+        let title = |i: usize| {
+            let site = if (i / 10).is_multiple_of(2) {
+                "Fir"
+            } else {
+                "Ferry"
+            };
+            format!("{site} {} {}", KINDS[i % 10], i / 10)
+        };
+        let (journal, reminders) = (Layout::Storylines, Layout::Reminders);
+        let work = [200, 2_000].map(|size| {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+            for i in 0..size {
+                let home = i / 10 * 10;
+                let name = title(i);
+                let id = Uuid::from_u128(i as u128 + 1);
+                let mut file = format!(
+                    "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\n"
+                );
+                let mut text = format!("# {name}\n");
+                match i % 10 {
+                    8 => {
+                        let stage = world::stories::STAGES[(i / 10) % 5];
+                        file += &format!("splat_type: storyline\nsplat_status: {stage}\n");
+                        if (i / 10).is_multiple_of(3) {
+                            file += "splat_when: 10 days ago\n";
+                        }
+                        text += "\n## Reminders\n\n";
+                        for offset in [0, 2, 5, 7] {
+                            text +=
+                                &format!("- [[{}]]: Ask about the seal.\n", title(home + offset));
+                        }
+                    }
+                    7 | 9 => file += "splat_type: npc\n",
+                    slot => {
+                        file += "splat_type: location\n";
+                        if let Some(parent) = match slot {
+                            1 | 3 => Some(0),
+                            2 => Some(1),
+                            5 => Some(4),
+                            _ => None,
+                        } {
+                            file += &format!("splat_in: '[[{}]]'\n", title(home + parent));
+                        }
+                    }
+                }
+                file += &format!("---\n\n{text}");
+                std::fs::write(dir.path().join(format!("{name}.md")), file).unwrap();
+            }
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            [journal, reminders].map(|layout| {
+                let mut page = WorldPage::default();
+                page.follow_campaign(campaign.id);
+                page.show_stories(layout, &index);
+                let own = if layout == journal {
+                    size / 10
+                } else {
+                    size / 10 * 4
+                };
+                assert_eq!(
+                    page.groups(&index)
+                        .values()
+                        .map(WorldRows::len)
+                        .sum::<usize>(),
+                    own
+                );
+                [("f", 1), ("fi", 2)].map(|(words, scale)| {
+                    let before = entry_work_done();
+                    words.clone_into(&mut page.at.search);
+                    let groups = page.groups(&index);
+                    let best = page.best().unwrap();
+                    let count = groups.values().map(WorldRows::len).sum::<usize>();
+                    assert_eq!(count, size / scale);
+                    let others = &groups[&heading(OTHERS)];
+                    assert_eq!(others.len(), count - own / scale);
+                    assert!(
+                        groups
+                            .values()
+                            .find_map(|group| group.first_in(best))
+                            .is_some()
+                    );
+                    for row in (0..36).chain([others.len() / 2, others.len() - 1]) {
+                        let (at, depth) = others.get(row).unwrap();
+                        assert_eq!(depth, 0);
+                        assert_eq!(others.row_of(&index, at), Some(row));
+                    }
+                    let used =
+                        |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+                    let reads = (used(EntryWork::Rank), used(EntryWork::SearchRow));
+                    assert!(Arc::ptr_eq(&groups, &page.groups(&index)));
+
+                    // Split the ordinary display order by hand. The parent and its
+                    // child can land in different groups. Keep both in that order.
+                    let (found, _) = index.world_found(words, &Filter::default());
+                    let competing = RoaringBitmap::from_iter(found.iter().step_by(7));
+                    let full = index.world_groups(found.iter().map(|at| at as usize));
+                    let mut expected = WorldGroups::new();
+                    for (at, _) in full.into_values().flatten() {
+                        let item = &index.items[at];
+                        let key = if layout == journal && world::stories::is_story(item) {
+                            world::stories::group(item)
+                        } else if layout == reminders && index.stories.at(at).next().is_some() {
+                            index.world_group_key(at)
+                        } else {
+                            heading(OTHERS)
+                        };
+                        expected.entry(key).or_default().push((at, 0));
+                    }
+                    assert!(expected.keys().eq(groups.keys()));
+                    for (key, want) in expected {
+                        let rows = &groups[&key];
+                        assert!(rows.all_rows().eq(want.iter().copied()));
+                        assert_eq!(rows.get(want.len()), None);
+                        assert_eq!(
+                            rows.first_in(&competing),
+                            want.iter()
+                                .position(|&(at, _)| competing.contains(at as u32))
+                        );
+                        let other = groups.iter().find(|(k, _)| **k != key).unwrap().1;
+                        let hidden = other.get(0).unwrap().0;
+                        assert_eq!(rows.row_of(&index, hidden), None);
+                        assert_eq!(
+                            rows.first_in(&RoaringBitmap::from_iter([hidden as u32])),
+                            None
+                        );
+                        for (row, &(at, depth)) in want.iter().enumerate() {
+                            assert_eq!(rows.get(row), Some((at, depth)));
+                            assert_eq!(rows.row_of(&index, at), Some(row));
+                            let only = RoaringBitmap::from_iter([at as u32]);
+                            assert_eq!(rows.first_in(&only), Some(row));
+                        }
+                    }
+                    reads
+                })
+            })
+        });
+        assert!(
+            work.iter()
+                .flatten()
+                .flatten()
+                .all(|&(rank, rows)| rank <= 128 && (38..=128).contains(&rows)),
+            "ranks and rows in Journal and Reminders at 200 and 2,000 notes {work:?}"
+        );
+    }
+
+    #[test]
+    fn an_edit_moves_only_its_story_and_its_reminder_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
+        let write = |n: u128, name: &str, fields: &str, text: &str| {
+            let id = Uuid::from_u128(n);
+            let file = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\n{fields}\n---\n\n# {name}\n\n{text}"
+            );
+            let path = format!("{name}.md");
+            std::fs::write(dir.path().join(&path), file).unwrap();
+            path
+        };
+        for (i, name) in [(1, "Old Gate"), (2, "Old Inn"), (3, "Old Court")] {
+            write(i, name, "splat_type: location", "");
+        }
+        let story = |n, name, status: &str, targets: &[&str]| {
+            let mut text = String::from("## Reminders\n\n");
+            for target in targets {
+                text += &format!("- [[{target}]]: Ask about the seal.\n");
+            }
+            write(
+                n,
+                name,
+                &format!("splat_type: storyline\nsplat_status: {status}"),
+                &text,
+            )
+        };
+        let first = || story(4, "Old Bell", "Pursuing", &["Old Gate", "Old Inn"]);
+        first();
+        story(5, "Old Charter", "Lead", &["Old Gate"]);
+        let read = |index: &ContentIndex, layout, words, filter: &Filter| {
+            let (groups, _, _) = groups_of(layout, index, words, filter);
+            groups
+                .into_iter()
+                .map(|((_, key), rows)| {
+                    let names = rows
+                        .all_rows()
+                        .map(|(at, _)| index.items[at].entry.name.clone());
+                    (key, names.collect::<Vec<_>>())
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let filter = Filter::default();
+        let journal = |index: &ContentIndex| read(index, Layout::Storylines, "old", &filter);
+        let reminders = |index: &ContentIndex| read(index, Layout::Reminders, "old", &filter);
+        let base = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let saved = [journal(&base), reminders(&base)];
+        assert_eq!(saved[0]["Pursuing"], ["Old Bell"]);
+        assert_eq!(saved[1]["Locations"], ["Old Gate", "Old Inn"]);
+        let follow = |index: &ContentIndex, path: String| index.followed(&[path].into()).unwrap();
+        let edited = follow(&base, story(4, "Old Bell", "Waiting", &["Old Court"]));
+        assert_eq!(journal(&edited)["Waiting"], ["Old Bell"]);
+        assert_eq!(reminders(&edited)["Locations"], ["Old Court", "Old Gate"]);
+        assert_eq!(
+            reminders(&edited)[OTHERS],
+            ["Old Inn", "Old Bell", "Old Charter"]
+        );
+        let mut only = Filter::default();
+        only.toggle(Facet::WorldStatus, "Waiting");
+        for words in ["", "old"] {
+            let chosen = read(&edited, Layout::Storylines, words, &only);
+            assert_eq!(chosen.len(), 1);
+            assert_eq!(chosen["Waiting"], ["Old Bell"]);
+        }
+        let changed = follow(&edited, write(5, "Old Charter", "splat_type: lore", ""));
+        assert_eq!(reminders(&changed)["Locations"], ["Old Court"]);
+        assert!(!journal(&changed).contains_key("Lead"));
+        let restored = follow(&changed, first());
+        assert_eq!(journal(&restored)["Pursuing"], ["Old Bell"]);
+        assert!(!journal(&restored).contains_key("Lead"));
+        assert_eq!(reminders(&restored)["Locations"], ["Old Gate", "Old Inn"]);
+        let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(journal(&restored), journal(&fresh));
+        assert_eq!(reminders(&restored), reminders(&fresh));
+        assert_eq!([journal(&base), reminders(&base)], saved);
     }
 
     #[test]

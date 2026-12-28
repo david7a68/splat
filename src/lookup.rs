@@ -400,7 +400,6 @@ pub struct ContentIndex {
     mention_matcher: Arc<MentionMatcher>,
     groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
     members: imbl::HashMap<Uuid, Vec<usize>>,
-    inside: imbl::HashMap<Uuid, Vec<usize>>,
     residents: imbl::HashMap<Uuid, Vec<usize>>,
     pub(crate) relationships: world::related::Relationships,
     /// The place that each note is in.
@@ -1985,7 +1984,7 @@ impl ContentIndex {
         if entry.kind != "world" {
             return Vec::new();
         }
-        self.inside.get(&entry.id).cloned().unwrap_or_default()
+        self.parents.inside(entry.id).to_vec()
     }
 
     pub fn mentions_of(&self, id: Uuid) -> Vec<usize> {
@@ -2084,21 +2083,12 @@ impl ContentIndex {
     }
 
     pub fn has_contents(&self, id: Uuid) -> bool {
-        self.inside.contains_key(&id)
+        !self.parents.inside(id).is_empty()
     }
 
-    pub fn contents(&self, place: Uuid, nested: bool) -> HashSet<usize> {
-        let mut found = HashSet::new();
-        let mut stack = vec![place];
-        while let Some(id) = stack.pop() {
-            for &at in self.inside.get(&id).into_iter().flatten() {
-                let child = self.items[at].entry.id;
-                if child != place && found.insert(at) && nested {
-                    stack.push(child);
-                }
-            }
-        }
-        found
+    pub fn contents(&self, place: Uuid, nested: bool) -> matching::shelf::RoaringBitmap {
+        self.parents
+            .contents(place, nested, |at| self.items[at].entry.id)
     }
 
     pub fn duplicate_copies(&self, item: &Item) -> Option<&[DuplicateCopy]> {

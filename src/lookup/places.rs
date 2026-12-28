@@ -4,20 +4,24 @@ use super::number;
 use crate::matching::order::{Order, Ordered};
 use crate::matching::shelf::RoaringBitmap;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use uuid::Uuid;
 
 /// The same links serve every search until the next change to link targets.
 /// Keep loops for warnings, but do not follow their edges in either tree.
 #[derive(Default)]
 pub(super) struct Parents {
     all: HashMap<usize, usize>,
+    /// Direct children in display order, including links in loops.
+    inside: HashMap<Uuid, Vec<usize>>,
+    scopes: Mutex<Vec<(Uuid, bool, RoaringBitmap)>>,
     loops: HashSet<usize>,
     holders: RoaringBitmap,
     links: Option<Links>,
 }
 
 impl Parents {
-    pub fn new(all: HashMap<usize, usize>) -> Self {
+    pub fn new(all: HashMap<usize, usize>, inside: HashMap<Uuid, Vec<usize>>) -> Self {
         // Each note has at most one parent. Walk each edge once. A repeated
         // note starts a loop only if it belongs to this walk.
         let mut seen = HashSet::new();
@@ -50,6 +54,8 @@ impl Parents {
         let mut links: Vec<_> = children.into_iter().collect();
         Self {
             all,
+            inside,
+            scopes: Mutex::default(),
             loops,
             holders,
             links: (!links.is_empty()).then(|| Links::new(&mut links)),
@@ -58,6 +64,45 @@ impl Parents {
 
     pub fn of(&self, at: usize) -> Option<usize> {
         self.all.get(&at).copied()
+    }
+
+    pub fn inside(&self, id: Uuid) -> &[usize] {
+        self.inside.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Within and the in: filter share the same members while the links
+    /// stay the same. Keep a few recent choices for switching lists and
+    /// combining filters. Keeping every subtree could cost quadratic space.
+    pub fn contents(
+        &self,
+        place: Uuid,
+        nested: bool,
+        id_of: impl Fn(usize) -> Uuid,
+    ) -> RoaringBitmap {
+        let mut scopes = self.scopes.lock().expect("the recent places");
+        if let Some(i) = scopes
+            .iter()
+            .position(|&(id, deep, _)| (id, deep) == (place, nested))
+        {
+            scopes[..=i].rotate_right(1);
+            return scopes[0].2.clone();
+        }
+
+        let mut found = RoaringBitmap::new();
+        let mut stack = vec![place];
+        while let Some(id) = stack.pop() {
+            for &at in self.inside(id) {
+                #[cfg(any(test, feature = "test-support"))]
+                crate::content::work::entry_work(crate::content::work::EntryWork::Scope);
+                let child = id_of(at);
+                if child != place && found.insert(number(at)) && nested {
+                    stack.push(child);
+                }
+            }
+        }
+        scopes.insert(0, (place, nested, found.clone()));
+        scopes.truncate(8);
+        found
     }
 
     pub fn in_loop(&self, at: usize) -> bool {
@@ -154,6 +199,9 @@ impl Links {
 pub(super) struct Tree {
     parents: Arc<Parents>,
     found: RoaringBitmap,
+    /// A reminder and its parent can be in different groups. Keep all
+    /// matching parents for the order, but count only this group's rows.
+    visible: Option<RoaringBitmap>,
     order: Order,
     roots: Siblings,
 }
@@ -164,14 +212,16 @@ pub(super) struct Tree {
 struct Siblings {
     names: Ordered,
     rows: usize,
+    shown: usize,
     parts: OnceLock<Vec<Self>>,
 }
 
 impl Siblings {
-    fn new(names: Ordered, rows: usize) -> Self {
+    fn new(names: Ordered, rows: usize, shown: usize) -> Self {
         Self {
             names,
             rows,
+            shown,
             parts: OnceLock::new(),
         }
     }
@@ -185,15 +235,25 @@ impl Siblings {
                 self.rows,
                 RoaringBitmap::len,
             );
-            vec![Self::new(left, n), Self::new(right, self.rows - n)]
+            let shown = if self.shown == self.rows {
+                n
+            } else {
+                tree.before(left.members(), right.members(), self.shown, |m| {
+                    m.intersection_len(tree.visible())
+                })
+            };
+            vec![
+                tree.group(left, n, shown),
+                tree.group(right, self.rows - n, self.shown - shown),
+            ]
         });
         (&parts[0], &parts[1])
     }
 
-    fn under(&self, tree: &Tree, children: &RoaringBitmap, rows: usize) -> &Self {
+    fn under(&self, tree: &Tree, children: &RoaringBitmap, rows: usize, shown: usize) -> &Self {
         &self.parts.get_or_init(|| {
             let names = tree.order.select(children & &tree.found);
-            vec![Self::new(names, rows)]
+            vec![tree.group(names, rows, shown)]
         })[0]
     }
 }
@@ -226,18 +286,50 @@ impl Tree {
         if children.is_disjoint(found) {
             return None;
         }
-        let roots = Siblings::new(order.select(found - children), found.len() as usize);
+        let count = found.len() as usize;
+        let roots = Siblings::new(order.select(found - children), count, count);
         Some(Self {
             parents: parents.clone(),
             found: found.clone(),
+            visible: None,
             order: order.clone(),
             roots,
         })
     }
 
+    /// The same order, restricted to one part of a split list.
+    pub fn only(&self, visible: RoaringBitmap) -> Self {
+        Self {
+            parents: self.parents.clone(),
+            found: self.found.clone(),
+            order: self.order.clone(),
+            roots: Siblings::new(
+                self.roots.names.clone(),
+                self.roots.rows,
+                visible.len() as usize,
+            ),
+            visible: (visible.len() != self.found.len()).then_some(visible),
+        }
+    }
+
+    fn visible(&self) -> &RoaringBitmap {
+        self.visible.as_ref().unwrap_or(&self.found)
+    }
+
+    fn group(&self, names: Ordered, rows: usize, shown: usize) -> Siblings {
+        // A range of leaves has no hidden parents left to follow.
+        if names.len() == rows && shown != rows {
+            let visible = self.order.select(names.members() & self.visible());
+            Siblings::new(visible, shown, shown)
+        } else {
+            Siblings::new(names, rows, shown)
+        }
+    }
+
     pub fn same_rows(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.parents, &other.parents)
             && self.found == other.found
+            && self.visible == other.visible
             && self.roots.names.same_rows(&other.roots.names)
     }
 
@@ -247,11 +339,15 @@ impl Tree {
             .select(self.found.clone())
             .all_positions()
             .collect();
-        self.parents.location_tree(&places)
+        let mut rows = self.parents.location_tree(&places);
+        if let Some(visible) = &self.visible {
+            rows.retain(|&(at, _)| visible.contains(number(at)));
+        }
+        rows
     }
 
     pub fn len(&self) -> usize {
-        self.roots.rows
+        self.roots.shown
     }
 
     fn children(&self, of: &RoaringBitmap) -> RoaringBitmap {
@@ -292,7 +388,7 @@ impl Tree {
     }
 
     pub fn row_of(&self, at: usize) -> Option<usize> {
-        if !self.found.contains(number(at)) {
+        if !self.visible().contains(number(at)) {
             return None;
         }
         let mut path = vec![number(at)];
@@ -308,7 +404,12 @@ impl Tree {
     }
 
     pub fn first_in(&self, of: &RoaringBitmap) -> Option<usize> {
-        let count = self.found.intersection_len(of) as usize;
+        let choices = self.visible.as_ref().map(|visible| visible & of);
+        let count = choices
+            .as_ref()
+            .map_or_else(|| self.found.intersection_len(of), RoaringBitmap::len)
+            as usize;
+        let of = choices.as_ref().unwrap_or(of);
         if count == 0 {
             return None;
         }
@@ -336,7 +437,7 @@ impl Tree {
             if names.len() > 1 {
                 let (left, right) = group.split(self);
                 let before = match &mut target {
-                    Find::Row(row) => *row < start + left.rows,
+                    Find::Row(row) => *row < start + left.shown,
                     Find::Path(path) => left.names.members().contains(*path.last()?),
                     Find::First(of, count) => {
                         let n =
@@ -352,7 +453,7 @@ impl Tree {
                 group = if before {
                     left
                 } else {
-                    start += left.rows;
+                    start += left.shown;
                     right
                 };
                 continue;
@@ -360,10 +461,12 @@ impl Tree {
             // Siblings under a single parent follow its row. A single
             // child needs no new bitmap, range or order of its own.
             let mut at = names.members().min()?;
-            let end = start + group.rows;
+            let end = start + group.shown;
+            let mut remaining = group.rows;
             loop {
+                let visible = self.visible.as_ref().is_none_or(|set| set.contains(at));
                 let here = match &mut target {
-                    Find::Row(row) => *row == start,
+                    Find::Row(row) => visible && *row == start,
                     Find::Path(path) => {
                         path.pop()?;
                         path.is_empty()
@@ -375,11 +478,12 @@ impl Tree {
                     crate::content::work::entry_work(crate::content::work::EntryWork::SearchRow);
                     return Some((start, at as usize, depth));
                 }
-                start += 1;
+                start += usize::from(visible);
                 depth += 1;
+                remaining -= 1;
                 let below = self.parents.under(at);
                 if below.len() > 1 {
-                    group = group.under(self, below, end - start);
+                    group = group.under(self, below, remaining, end - start);
                     break;
                 }
                 at = below.min()?;

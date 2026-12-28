@@ -920,10 +920,7 @@ impl ContentIndex {
                     let all = facts.chain(section).reduce(|a, b| a | b);
                     all.filter(|_| clause.complete())
                 }
-                Op::In => target.map(|at| {
-                    let notes = self.contents(id(at), true).into_iter();
-                    notes.map(number).collect()
-                }),
+                Op::In => target.map(|at| self.contents(id(at), true)),
                 Op::Mentions => target.map(|at| {
                     let notes = self.mentions_of(id(at)).into_iter();
                     notes.map(number).collect()

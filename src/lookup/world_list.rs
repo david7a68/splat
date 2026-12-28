@@ -55,12 +55,31 @@ impl ContentIndex {
     }
 }
 
-type Masks = imbl::OrdMap<GroupKey, Arc<RoaringBitmap>>;
+type Masks<K = GroupKey> = imbl::OrdMap<K, Arc<RoaringBitmap>>;
+
+fn move_note<K: Ord + Clone>(sets: &mut Masks<K>, at: u32, old: Option<K>, new: Option<K>) {
+    if old == new {
+        return;
+    }
+    if let Some(key) = old {
+        let set = Arc::make_mut(sets.get_mut(&key).expect("the previous group"));
+        set.remove(at);
+        if set.is_empty() {
+            sets.remove(&key);
+        }
+    }
+    if let Some(key) = new {
+        Arc::make_mut(sets.entry(key).or_default()).insert(at);
+    }
+}
 
 #[derive(Default, Clone)]
 pub(super) struct Groups {
     types: Masks,
     folders: Masks,
+    /// Even a story can have a date. Keep the type group within each stage
+    /// to read its History rows in date order and the other rows by name.
+    stages: Masks<(GroupKey, GroupKey)>,
     paths: matching::Labels,
     dates: std::sync::OnceLock<Order>,
 }
@@ -88,6 +107,16 @@ fn group(entry: &Entry) -> GroupKey {
 
 impl Groups {
     pub(super) fn replace(&mut self, at: usize, old: Option<&Item>, item: &Item) {
+        let stage = |item: &Item| {
+            world::stories::is_story(item)
+                .then(|| (world::stories::group(item), group(&item.entry)))
+        };
+        move_note(
+            &mut self.stages,
+            number(at),
+            old.and_then(stage),
+            stage(item),
+        );
         let old = old.filter(|item| item.in_world()).map(|item| &item.entry);
         let new = item.in_world().then_some(&item.entry);
         let before = old.map(|e| &e.path);
@@ -106,24 +135,8 @@ impl Groups {
         {
             self.dates.take();
         }
-        for (sets, old, new) in [
-            (&mut self.types, was, now),
-            (&mut self.folders, old.map(folder), new.map(folder)),
-        ] {
-            if old == new {
-                continue;
-            }
-            if let Some(key) = old {
-                let set = Arc::make_mut(sets.get_mut(&key).expect("the previous group"));
-                set.remove(at);
-                if set.is_empty() {
-                    sets.remove(&key);
-                }
-            }
-            if let Some(key) = new {
-                Arc::make_mut(sets.entry(key).or_default()).insert(at);
-            }
-        }
+        move_note(&mut self.types, at, was, now);
+        move_note(&mut self.folders, at, old.map(folder), new.map(folder));
     }
 }
 
@@ -136,6 +149,9 @@ pub struct WorldRows(WorldOrder);
 enum WorldOrder {
     Indexed(Ordered),
     Tree(Arc<places::Tree>),
+    /// The groups of a search shown as one flat list. Each part carries
+    /// its first row in the list.
+    Flat(Arc<Vec<(usize, WorldRows)>>),
     List(Arc<Vec<(usize, usize)>>),
     /// A plain addition can enter this group without changing the place tree.
     Unplaced(imbl::Vector<usize>),
@@ -148,6 +164,19 @@ impl From<Vec<(usize, usize)>> for WorldRows {
 }
 
 impl WorldRows {
+    fn flat(parts: impl IntoIterator<Item = Self>) -> Self {
+        let mut first = 0;
+        let parts = parts
+            .into_iter()
+            .map(|rows| {
+                let start = first;
+                first += rows.len();
+                (start, rows)
+            })
+            .collect();
+        Self(WorldOrder::Flat(Arc::new(parts)))
+    }
+
     pub fn unplaced(index: &ContentIndex, mut notes: Vec<usize>) -> Self {
         index.sort_positions(&mut notes);
         Self(WorldOrder::Unplaced(notes.into_iter().collect()))
@@ -181,6 +210,7 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.len(),
             WorldOrder::Tree(rows) => rows.len(),
+            WorldOrder::Flat(parts) => parts.last().map_or(0, |(first, rows)| first + rows.len()),
             WorldOrder::List(rows) => rows.len(),
             WorldOrder::Unplaced(rows) => rows.len(),
         }
@@ -196,6 +226,12 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => Box::new(rows.all_positions().map(|at| (at, 0))),
             WorldOrder::Tree(tree) => Box::new(tree.all().into_iter()),
+            WorldOrder::Flat(parts) => Box::new(
+                parts
+                    .iter()
+                    .flat_map(|(_, rows)| rows.all_rows())
+                    .map(|(at, _)| (at, 0)),
+            ),
             WorldOrder::List(rows) => Box::new(rows.iter().copied()),
             WorldOrder::Unplaced(rows) => Box::new(rows.iter().map(|&at| (at, 0))),
         }
@@ -205,6 +241,11 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => Some((rows.get(row)? as usize, 0)),
             WorldOrder::Tree(rows) => rows.get(row),
+            WorldOrder::Flat(parts) => {
+                let i = parts.partition_point(|(start, _)| *start <= row);
+                let (first, rows) = parts.get(i.checked_sub(1)?)?;
+                Some((rows.get(row - first)?.0, 0))
+            }
             WorldOrder::List(rows) => rows.get(row).copied(),
             WorldOrder::Unplaced(rows) => Some((*rows.get(row)?, 0)),
         }
@@ -214,6 +255,9 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.row_of(number(at)),
             WorldOrder::Tree(rows) => rows.row_of(at),
+            WorldOrder::Flat(parts) => parts
+                .iter()
+                .find_map(|(first, rows)| Some(first + rows.row_of(index, at)?)),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| note == at),
             WorldOrder::Unplaced(rows) => rows
                 .binary_search_by(|&note| index.compare_items(note, at))
@@ -225,6 +269,9 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.first_in(of),
             WorldOrder::Tree(rows) => rows.first_in(of),
+            WorldOrder::Flat(parts) => parts
+                .iter()
+                .find_map(|(first, rows)| Some(first + rows.first_in(of)?)),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| of.contains(number(note))),
             WorldOrder::Unplaced(rows) => rows.iter().position(|&note| of.contains(number(note))),
         }
@@ -259,10 +306,9 @@ impl ContentIndex {
             .into_iter()
             .map(|(key, rows)| {
                 let rows = match rows.0 {
-                    WorldOrder::Indexed(rows) => rows.all_positions().map(|at| (at, 0)).collect(),
                     WorldOrder::Tree(tree) => tree.all(),
                     WorldOrder::List(rows) => Arc::unwrap_or_clone(rows),
-                    WorldOrder::Unplaced(rows) => rows.into_iter().map(|at| (at, 0)).collect(),
+                    _ => rows.all_rows().collect(),
                 };
                 (key, rows)
             })
@@ -273,37 +319,103 @@ impl ContentIndex {
         WorldRows(WorldOrder::Indexed(self.tables.by_name.select(shown)))
     }
 
-    /// Groups for a search by type or folder. Locations whose parents
-    /// are present and dated events keep their own order.
-    pub fn world_list(&self, of: &RoaringBitmap, folders: bool) -> WorldList {
+    /// The ordinary display order before a search splits the rows between
+    /// the Journal or Reminders and the other notes.
+    fn matching_groups<'a>(
+        &'a self,
+        of: &'a RoaringBitmap,
+        folders: bool,
+    ) -> impl Iterator<Item = (&'a GroupKey, RoaringBitmap)> {
         let all = if folders {
             &self.world_order.folders
         } else {
             &self.world_order.types
         };
-        let mut groups = WorldList::new();
-        for (key, group) in all {
+        all.iter().filter_map(move |(key, group)| {
             let found = group.as_ref() & of;
-            if found.is_empty() {
-                continue;
+            (!found.is_empty()).then_some((key, found))
+        })
+    }
+
+    fn by_name_or_date(&self, key: &GroupKey, found: RoaringBitmap) -> WorldRows {
+        if key.0 != 2 || key.1 != HISTORY {
+            return self.in_name_order(found);
+        }
+        let dates = self.world_order.dates.get_or_init(|| {
+            let mut events: Vec<_> = self.world_order.types[key].iter().collect();
+            events.sort_unstable_by_key(|&at| self.event_order(at as usize));
+            Order::of(events)
+        });
+        WorldRows(WorldOrder::Indexed(dates.select(found)))
+    }
+
+    fn place_order(&self, key: &GroupKey, found: &RoaringBitmap) -> Option<places::Tree> {
+        if key.0 != 1 {
+            return None;
+        }
+        places::Tree::select(&self.parents, &self.tables.by_name, found)
+    }
+
+    /// Groups for a search by type or folder. Locations whose parents
+    /// are present and dated events keep their own order.
+    pub fn world_list(&self, of: &RoaringBitmap, folders: bool) -> WorldList {
+        self.matching_groups(of, folders)
+            .map(|(key, found)| {
+                let rows = match self.place_order(key, &found) {
+                    Some(tree) => WorldRows(WorldOrder::Tree(Arc::new(tree))),
+                    None => self.by_name_or_date(key, found),
+                };
+                (key.clone(), rows)
+            })
+            .collect()
+    }
+
+    pub fn journal_search(&self, of: &RoaringBitmap, others: GroupKey) -> WorldList {
+        let mut rest = of.clone();
+        let mut parts = BTreeMap::<_, Vec<_>>::new();
+        for ((stage, key), mask) in &self.world_order.stages {
+            let found = of & mask.as_ref();
+            if !found.is_empty() {
+                rest -= &found;
+                parts
+                    .entry(stage.clone())
+                    .or_default()
+                    .push(self.by_name_or_date(key, found));
             }
-            let history = key.0 == 2 && key.1 == HISTORY;
-            let rows = if key.0 == 1
-                && let Some(tree) =
-                    places::Tree::select(&self.parents, &self.tables.by_name, &found)
-            {
-                WorldRows(WorldOrder::Tree(Arc::new(tree)))
-            } else if history {
-                let dates = self.world_order.dates.get_or_init(|| {
-                    let mut events: Vec<_> = group.iter().collect();
-                    events.sort_unstable_by_key(|&at| self.event_order(at as usize));
-                    Order::of(events)
-                });
-                WorldRows(WorldOrder::Indexed(dates.select(found)))
-            } else {
-                self.in_name_order(found)
+        }
+        if !rest.is_empty() {
+            parts.insert(
+                others,
+                self.world_list(&rest, false).into_values().collect(),
+            );
+        }
+        parts
+            .into_iter()
+            .map(|(key, rows)| (key, WorldRows::flat(rows)))
+            .collect()
+    }
+
+    pub fn reminder_search(&self, of: &RoaringBitmap, others: GroupKey) -> WorldList {
+        let targets = self.stories.reminded() & &self.tables.private;
+        let mut groups = WorldList::new();
+        let mut rest = Vec::new();
+        for (key, found) in self.matching_groups(of, false) {
+            let tree = self.place_order(key, &found);
+            let rows = |part| match &tree {
+                Some(tree) => WorldRows(WorldOrder::Tree(Arc::new(tree.only(part)))),
+                None => self.by_name_or_date(key, part),
             };
-            groups.insert(key.clone(), rows);
+            let own = &found & &targets;
+            let other = found - &targets;
+            if !own.is_empty() {
+                groups.insert(key.clone(), WorldRows::flat([rows(own)]));
+            }
+            if !other.is_empty() {
+                rest.push(rows(other));
+            }
+        }
+        if !rest.is_empty() {
+            groups.insert(others, WorldRows::flat(rest));
         }
         groups
     }
