@@ -221,6 +221,11 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     );
     assert!(footer_words(&mut shell).contains("Nothing was recorded for Fight minute. The house rule note changed. Check it. If the field still shows your number, press Enter to try again."));
     shell.press("escape");
+    shell.settle();
+    shell.expect_words(
+        "Nothing was recorded for Fight minute. The house rule note changed. Check it.",
+    );
+    assert!(!shell.has_text(|words| words.contains("press Enter to try again")));
     // The DM switches the session in play.
     let (newer, _) = synced_session(&mut shell);
     let first = shell.selected_session().unwrap();
@@ -251,6 +256,14 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     );
     shell.capture("screen-quick-amount__01-refused__1920x1080");
     shell.press("escape");
+    shell.settle();
+    assert_eq!(typed(&mut shell), None);
+    assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
+    shell.expect_words(
+        "Nothing was recorded for Fight minute. The house rule note changed. Check it.",
+    );
+    shell.capture_step("screen-quick-amount__cancelled");
+    assert_eq!(fs::read(&ledger).ok(), before);
     changed(&mut shell, &words);
     // A sync can remove the action before Enter checks the note.
     let gone = words.replace(">     - label: Fight minute\n>       add: ask\n", "");
@@ -721,12 +734,21 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.capture_step("screen-trackers-tile__changed-effect");
     assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
     shell.press("escape");
+    shell.settle();
     assert_eq!(typed(&mut shell), None);
+    shell.expect_words(
+        "Nothing was recorded for Fight minute. The house rule note changed. Check it.",
+    );
+    assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
     assert_eq!(fs::read(&ledger).unwrap(), before);
     assert_eq!(clock(&mut shell), 25);
     click_in(&mut shell, "wide", "Fight minute…");
     assert_eq!(typed(&mut shell).as_deref(), Some(""));
     shell.type_text("2");
+    shell.settle();
+    assert_eq!(typed(&mut shell).as_deref(), Some("2"));
+    assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
+    shell.capture_step("screen-trackers-tile__fresh-amount");
     shell.press("enter");
     shell.settle();
     assert_eq!((clock(&mut shell), typed(&mut shell)), (23, None));

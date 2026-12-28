@@ -2338,6 +2338,9 @@ Show the rejected number and the current value with the reason. Update the curre
 or an Undo, even while the rejected number stays in the field. If the field goes away first,
 name the value, tracker and reason in the results. After a rule change, offer Enter in a field
 that stays open. If the field closes and the tracker remains, ask for the value again.
+A tile can keep an old amount when its action changes. Retire its Enter or Escape instruction
+when the DM edits or closes the amount. If another rule note takes over a tracker, close the
+field and point to the control now in Trackers. Wait only for a control that is missing.
 Never retry on close.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
@@ -2357,7 +2360,9 @@ the Due list has them. If a rule repair brings one back, restore its link.
 Offer `Add to Timeline`, then `Show event` and `Undo add` while the event is there. The event keeps
 the original result. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
 the DM saw it, and says so (`Nothing was recorded for <action>.`). After a rule change, suggest a retry
-only if the action is still available. A refused Undo keeps its button. A refused Redo
+only if the action is still available. A refused Undo keeps its button. When the button is hidden,
+name its place after a rule change. A press or a deletion from its result belongs to Trackers.
+A deletion from a history belongs to the original note in Lookup or World. A refused Redo
 ends that step, so point to the original action. To retry a deletion, use the entry’s
 menu in the history. A failed save records nothing and nothing
 waits: the DM presses again. When a later change needs the act, Undo is refused, and the result offers

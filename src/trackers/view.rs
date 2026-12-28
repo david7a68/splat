@@ -3,7 +3,7 @@ use super::{
     ActionRef, Amount, Change, ChangeLookup, Definition, Effect, Notice, Rules, Says, State, head,
     mark_of, notice_name, place_name, plain_reminder, reached, reminder, roll_range, short_name,
 };
-use crate::design::{parse_signed, signed, whole};
+use crate::design::{Acts, ResultOrder, parse_signed, signed, whole};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef, ValueChange};
 use splat_campaign::and_list;
 use splat_content::dice::Dice;
@@ -36,7 +36,9 @@ pub(super) enum Field {
     Current,
     /// The tile keeps the old amount in its field.
     NewEffect,
-    /// The panel closes the field and shows the new button.
+    /// Another house rule now provides the same control. Start a fresh edit.
+    Moved,
+    /// The field closes and Trackers shows the new button.
     Replaced {
         asks: bool,
     },
@@ -48,11 +50,25 @@ impl Field {
         matches!(self, Self::Current | Self::NewEffect)
     }
 
-    pub(super) fn next_step(self, asked: &Asked, valid: bool) -> &'static str {
+    pub(super) fn next_step(self, asking: &Asking, valid: bool) -> &'static str {
+        let asked = &asking.asked;
         match self {
             Self::Current | Self::NewEffect => "",
+            Self::Moved => match (asked, valid) {
+                (Asked::Value(_), true) => " Enter the value again.",
+                (Asked::Value(_), false) => " Type a whole number.",
+                (Asked::Amount(_), true) => {
+                    " Choose the action in Trackers and enter the amount again."
+                }
+                (Asked::Amount(_), false) => {
+                    " Choose the action in Trackers and type a whole number."
+                }
+            },
             Self::Replaced { asks: false } => {
                 " The action has a new effect. It no longer asks for an amount."
+            }
+            Self::Replaced { asks: true } if asking.from != AskedIn::Trackers => {
+                " The action has a new effect. Choose it in Trackers and type a whole number."
             }
             Self::Replaced { asks: true } if valid => {
                 " The action has a new effect. Choose it again to enter an amount."
@@ -75,6 +91,11 @@ pub(super) enum InputState {
     Releasing,
     Invalid,
     Refused(Refusal),
+    /// An amount reports in the footer. Only this field owns its live instructions.
+    Reported {
+        id: ResultOrder,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,19 +170,29 @@ impl Asking {
         matches!(self.state, InputState::Releasing)
     }
 
-    pub(super) fn field(&self, rules: &Rules) -> Field {
-        if self.asked.owner(rules) != Some(self.note) {
-            return Field::Gone;
+    pub(super) fn end_advice(&self, acts: &mut Acts<super::Trackers>) {
+        if let InputState::Reported { id, reason } = &self.state
+            && let Some(act) = acts.current_mut().find(|act| act.id == *id)
+        {
+            act.words.clone_from(reason);
         }
+    }
+
+    pub(super) fn field(&self, rules: &Rules) -> Field {
+        let field = match self.asked.owner(rules) {
+            Some(note) if note == self.note => Field::Current,
+            Some(_) => Field::Moved,
+            None => return Field::Gone,
+        };
         let Asked::Amount(action) = &self.asked else {
-            return Field::Current;
+            return field;
         };
         let quick = rules
             .def(&action.tracker)
             .and_then(|def| def.quick.iter().find(|quick| quick.label == action.label));
         match quick {
-            Some(quick) if quick.does == action.does => Field::Current,
-            Some(_) if self.from != AskedIn::Trackers => Field::NewEffect,
+            Some(quick) if quick.does == action.does => field,
+            Some(_) if field.open() && self.from != AskedIn::Trackers => Field::NewEffect,
             Some(quick) => Field::Replaced { asks: quick.asks() },
             None => Field::Gone,
         }
@@ -222,6 +253,18 @@ impl Refusal {
 
     pub(super) fn warning(&self) -> &str {
         self.while_open.as_deref().unwrap_or(&self.reason)
+    }
+
+    pub(super) fn report(self, acts: &mut Acts<super::Trackers>) -> InputState {
+        let Some(warning) = self.while_open else {
+            acts.refuse(self.reason);
+            return InputState::Editing;
+        };
+        acts.refuse(warning);
+        InputState::Reported {
+            id: acts.newest_first().next().expect("the amount refusal").id,
+            reason: self.reason,
+        }
     }
 
     pub(super) fn closed(&self, typed: &str, field: Field) -> String {

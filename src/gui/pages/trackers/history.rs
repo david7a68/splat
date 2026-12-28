@@ -4,7 +4,7 @@ use crate::design::{Tone, memo::Revision};
 use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::trackers::history::{Deletion, Place, Row, in_play, start_words};
+use crate::trackers::history::{Deletion, Place, Row, in_play, owner, start_words};
 use gpui::{AnyElement, Bounds, Context, IntoElement, ParentElement, Pixels, Styled, Window, div};
 use splat_content::content::Entry;
 use std::collections::HashSet;
@@ -285,12 +285,17 @@ pub(crate) fn dialog(
     )
 }
 
+pub(crate) fn undo_place(root: &SplatRoot, object: &str) -> Option<String> {
+    let index = root.app.lookup.index()?;
+    let note = &index.items[index.position(owner(object)?)?];
+    Some(format!("Lookup · {}", index.reader_title(note)))
+}
+
 pub(crate) fn results(root: &SplatRoot, note: Uuid, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let trackers = &root.app.trackers;
-    let note = note.to_string();
     kit::acts(
         "tracker-history-acts",
-        trackers.deleted.shown(|owner| owner.starts_with(&note)),
+        trackers.deleted.shown(|object| owner(object) == Some(note)),
         cx,
         |root| &mut root.app.trackers,
         |trackers| &mut trackers.deleted,
