@@ -132,6 +132,17 @@ impl ListPlaces {
         self.places.rebuilt_by(key, old_count, moved);
     }
 
+    /// Like rebuilt_by for groups whose first member can change. Give the old
+    /// key and, for a surviving group, its new key and position.
+    pub fn regrouped_by(
+        &mut self,
+        key: &PlaceKey,
+        old_count: usize,
+        moved: impl Fn(usize) -> (RowKey, Option<(RowKey, usize)>),
+    ) {
+        self.places.regrouped_by(key, old_count, moved);
+    }
+
     pub fn forget(&mut self, key: &PlaceKey) {
         self.places.forget(key);
     }

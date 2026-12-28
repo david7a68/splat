@@ -136,7 +136,9 @@ impl Places {
         if self.shown.remove(key.list) != Some(*key) {
             return None;
         }
-        self.kept.iter_mut().find(|place| place.key == *key)
+        self.kept
+            .iter_mut()
+            .find(|place| place.key == *key && !place.at_start())
     }
 
     pub fn rebuilt(&mut self, key: &PlaceKey, old: &[RowKey], new: &[RowKey]) {
@@ -157,22 +159,32 @@ impl Places {
         old_count: usize,
         moved: impl Fn(usize) -> (RowKey, Option<usize>),
     ) {
+        self.regrouped_by(key, old_count, |at| {
+            let (row, index) = moved(at);
+            (row, index.map(|i| (row, i)))
+        });
+    }
+
+    /// A group can keep its contents but change its key. Check the old key
+    /// before following the group and keep its new key for the next draw.
+    pub fn regrouped_by(
+        &mut self,
+        key: &PlaceKey,
+        old_count: usize,
+        moved: impl Fn(usize) -> (RowKey, Option<(RowKey, usize)>),
+    ) {
         let Some(top) = self.rebuilding(key).filter(|top| top.index < old_count) else {
             return;
         };
-        let (row, index) = moved(top.index);
-        if row != top.row {
+        let (old, to) = moved(top.index);
+        if old != top.row {
             return;
         }
-        if let Some(index) = index {
-            if !top.at_start() {
-                top.index = index;
-            }
+        if let Some((row, index)) = to {
+            top.row = row;
+            top.index = index;
         } else {
-            top.nearest(old_count, |at| {
-                let (row, index) = moved(at);
-                Some((row, index?))
-            });
+            top.nearest(old_count, |at| moved(at).1);
         }
     }
 
@@ -287,6 +299,25 @@ mod tests {
         let last = [7, 1, 6];
         list.places.rebuilt(&key, &order(&new), &order(&last));
         assert_eq!(list.draw(&key, &last), 10., "1 preceded 5 and 2");
+
+        // At the very start, show the new first row even when the old one went away.
+        let first = [8, 1, 6];
+        list.scroll(0., &key, &last);
+        list.places.rebuilt(&key, &order(&last), &order(&first));
+        assert_eq!(
+            list.draw(&key, &first),
+            0.,
+            "a measured list stays at the start"
+        );
+        list.scroll(0., &key, &first);
+        list.places.rebuilt_by(&key, first.len(), |i| {
+            (RowKey::of(&first[i]), (i > 0).then_some(i))
+        });
+        assert_eq!(
+            list.draw(&key, &last),
+            0.,
+            "an indexed list stays at the start"
+        );
     }
 
     #[test]
