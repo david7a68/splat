@@ -2232,6 +2232,7 @@ fn world_checks_read_only_the_questions_on_screen() {
             let keys = s.read(|root| {
                 root.pages.lists.measured_keys("world-checks")
                     + root.pages.lists.measured_keys("world-questions")
+                    + root.pages.lists.measured_keys("world-resolved")
             });
             eprintln!(
                 "World checks {count} {step}, {rows} rows, {keys} keys, {visits} visits, {ranked} ranked results"
@@ -2309,6 +2310,38 @@ fn world_checks_read_only_the_questions_on_screen() {
         shell.expect_unclipped("Resolve: Visit the coast 0005.");
         shell.click_starting("Resolved ");
         assert_eq!(tasks(&mut shell), scrolled, "the resolved filter's place");
+
+        // A sync moves one note's only task. Try both the whole list and a broad filter.
+        if count == 200 {
+            shell.replace_in("Filter tasks and questions", "");
+        }
+        let path = "Road 0052.md";
+        let checked = read_note(shell.campaign().path.join(path));
+        let open = checked.replace("- [x]", "- [ ]");
+        assert_ne!(open, checked);
+        let top = |s: &mut Shell, below| s.read(|root| super::checks::note_group(root, below));
+        for (here, other, changed, next) in [
+            ("Resolved ", "Open ", &open, "Road 0057"),
+            ("Open ", "Resolved ", &checked, "Road 0055"),
+        ] {
+            shell.click_starting(here);
+            shell.read(|root| super::checks::scroll_to_task(root, path));
+            shell.settle();
+            let (_, names, within) = top(&mut shell, 0);
+            assert_eq!(names, ["Road 0052"], "before leaving {here}");
+            assert!(within > px(0.), "partway into the note");
+            assert_eq!(top(&mut shell, 1).1, [next]);
+            shell.click_starting(other);
+            change_check_note(&mut shell, path, changed);
+            measure(&mut shell, here.trim(), &|s| s.click_starting(here));
+            let (_, names, within) = top(&mut shell, 0);
+            assert_eq!(names, [next], "the following note in {here}");
+            assert_eq!(within, px(0.), "start of the new row in {here}");
+            if count == 2_000 {
+                let name = here.trim().to_lowercase();
+                shell.capture_step(&format!("world-check-cost__{name}-return"));
+            }
+        }
     }
 }
 
