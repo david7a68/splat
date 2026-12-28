@@ -469,6 +469,29 @@ fn controls<V: Host>(
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.gallery_mut().sample_code = Some(words.to_owned())
     }));
+    let source = cx.entity();
+    let add = kit::picker::menu(
+        "g-add-fight",
+        kit::Button::quiet("g-add-fight-button", "Add fight"),
+        "Find a fight to copy",
+        kit::help("Choose a fight or type the name of one to copy."),
+        move |cx| {
+            kit::picker::Hosted::new(
+                "g-add-fight-list",
+                "Copies",
+                (Fights, source),
+                Some("Create".into()),
+                |root, pick, _, window, cx| {
+                    root.gallery_mut().picked = Some(pick);
+                    kit::menu::close_open_popup(window, cx);
+                    kit::Answer::Took
+                },
+                cx,
+            )
+            .create_as(|_, words| Ok(format!("{words} copy")))
+            .stacked()
+        },
+    );
     let values = row()
         .child(value.on_click(press(cx, "Change occupation")))
         .child(next)
@@ -477,7 +500,8 @@ fn controls<V: Host>(
                 .gap(S)
                 .child(kit::secondary_text("Sample code"))
                 .child(div().w(px(240.)).child(code)),
-        );
+        )
+        .child(add);
     let rematch = {
         let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
         match gallery.rematch {

@@ -1182,13 +1182,8 @@ impl Encounters {
     /// editor keeps its work.
     pub fn make_named(&mut self, name: &str) -> Result<String, String> {
         let campaign = self.read_now()?;
+        self.check_new_name(name)?;
         let snapshot = self.snapshot.as_mut().ok_or(STILL_READING)?;
-        let taken = |known: &NameIndex| known.taken(name, Uuid::nil());
-        if taken(&snapshot.encounter_names) || taken(&snapshot.group_names) {
-            return Err(format!(
-                "An encounter or a group is named {name}. Choose it, or type another name."
-            ));
-        }
         let mut made = Encounter::for_party(snapshot);
         name.clone_into(&mut made.name);
         if let Some(fault) = made.fault(snapshot) {

@@ -944,8 +944,8 @@ impl super::IconButton {
 }
 
 type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
-/// Gets the tallest that it can be.
-pub(super) type Fitting = Box<dyn FnOnce(Pixels) -> AnyElement>;
+/// Gets the width and height available inside the frame.
+pub(super) type Fitting = Box<dyn FnOnce(Pixels, Pixels) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub struct MenuButton {
@@ -1055,7 +1055,7 @@ impl MenuButton {
         button
     }
 
-    /// A layer that scrolls by itself, and so must know its room.
+    /// A layer that scrolls by itself. Give it the free width and height inside the frame.
     pub(super) fn fitting(id: impl Into<ElementId>, trigger: super::Button, make: Fitting) -> Self {
         let mut button = Self::new(id, trigger);
         button.fitting = Some(make);
@@ -1154,8 +1154,7 @@ impl RenderOnce for MenuButton {
             return menu;
         }
         if let Some(make) = self.fitting {
-            let fit = move |_, tallest| make(tallest);
-            return open_fitting(menu, &self.id, false, fit, window, cx);
+            return open_fitting(menu, &self.id, false, make, window, cx);
         }
         if let Some(make) = self.popover {
             return open_from(menu, &self.id, false, make(window, cx), window, cx);

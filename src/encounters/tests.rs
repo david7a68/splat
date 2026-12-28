@@ -2971,6 +2971,25 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
 }
 
 #[test]
+fn the_plan_reserves_fight_and_group_names_before_the_next_read() {
+    let mut desk = Desk::new();
+    desk.page.make_named("Toll House").unwrap();
+    let scout = desk.scout;
+    for expected in ["toll house 2", "toll house 3"] {
+        desk.page.new_group_from_plan("toll house", None);
+        assert_eq!(desk.page.draft_name().unwrap(), expected);
+        desk.page.add_creature(Roster::Group, scout, true);
+        desk.saves();
+    }
+    let mut desk = Desk::arena();
+    let rivals = desk.group().id;
+    desk.page.set_owner(rivals, None);
+    desk.saves();
+    desk.page.new_group_from_plan("Rivals", None);
+    assert_eq!(desk.page.draft_name().as_deref(), Some("Rivals 2"));
+}
+
+#[test]
 fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";

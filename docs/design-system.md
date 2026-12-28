@@ -376,6 +376,7 @@ Read the part's doc comment and its callers. See
 | Name the person or object behind a picker | [`Picker::search_heading`](../src/gui/kit/picker.rs) keeps a heading above the search even while the DM types | Give the heading when the picker can hide the name |
 | Keep names readable in a narrow picker | [`Picker::stacked_rows`](../src/gui/kit/picker.rs) keeps each name and its facts together. Like `wide_rows`, it fills the free height and shows a cut name in full on hover or with the arrow keys | Choose the row layout for the available width and supply the facts |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
+| Place a search and list in a menu | [`picker::menu`](../src/gui/kit/picker.rs) keeps the search in view, fills the free height and shows the full detail of a cut row on keyboard focus. `create_as` gives **Create** the name it will use or a reason why it cannot create | The header, list and naming rule |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field. Tab into the list to hear its active choice | Which values to suggest and how to insert them |
 | Give a row commands | [`Keys::commands`](../src/gui/kit/key_list.rs) opens the menu above or below the row and names its button from the row | Supply each object's commands. One press of Enter acts once, including from search. Use `RowCommand::rename` and `::copy` for file rows |
 | Put links inside a row | Use `link::in_row` for a link or `Markdown::in_row()` for links in text | A short preview can set the row’s width. The link gets the press with any modifiers. The wheel scrolls the list |
@@ -508,7 +509,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Search suggestions (`layer`) | `layer::suggestions(focused, width, window, cx)`, then `attach(field, &id, fill)` when available | Fits a raised list above or below its field. A press in the list leaves the keyboard with the search. Keep the field in place when the list hides |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).search_heading(words).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. `PickerSource::no_match_for_create` can name the missing kind when other notes match. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name with `S` before the next name. With `wide_rows` and `stacked_rows`, the active title has a keyboard hint when cut. Use `search_heading` when the layer can hide the name of the person or object the choice affects. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
-| Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
+| Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_as(propose)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(window, cx)` or `picker::menu(id, trigger, search, header, make)` | The list of a picker without its frame. Use `picker::menu` to put a Hosted list in a menu that fits its column. The name from `create_as` goes in the label and in the action |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `counts_help` puts the scope of the counts above the choices in either menu. `fits(Some(rating))` starts the challenge ratings with `Fits the party`. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
@@ -678,6 +679,10 @@ has keyboard focus, and its words are the control's accessible description.
 A picker chooses one object from a list that can grow with the campaign. `Picker` is a button with a
 layer. `Hosted` is the same list beside a field that the page owns.
 
+- Use `picker::menu` for a `Hosted` picker with a header above the search. It keeps the
+  search in view and gives the list the remaining height. Use `create_as` to preview the
+  exact name that Create will use. If the name is unavailable, keep the matches. If
+  there are none, give the reason.
 - For suggestions on the page, use `Hosted::suggestions` or its shared `layer::suggestions` when
   the page supplies the rows. Show them only while their owner has the keyboard and no menu or
   dialog is open. Include Cancel in the owner when it stands beside the field.
@@ -4806,10 +4811,13 @@ Page Up goes on over the rows.
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first and a field that finds or names one. The second line of a
 row says whether the plan has it, its difficulty and its creatures. An encounter with unsaved changes says **Draft**
 and gives the facts of the draft, as its row in the plan does. Two files with one name show the end of their folders
-first. In **Fight** a new name has **Create encounter**: it makes an encounter with only the party and adds its row,
+first. Use the available height and up to a list’s width. If the details do not fit on one
+line, show them in full for the active choice. In **Fight** offer **Create encounter** only
+when the name is free. It makes an encounter with only the party and adds its row,
 and the DM stays in the plan. Its first Undo takes out the row, and the next one the file. Redo puts them back in
 turn, and refuses with the name of the file when another one has the encounter's ID by then.
-In **Group** a new name has **Create group**. A group needs a creature, so it opens in
+In **Group**, show the exact name on **Create group**, including the number added to a
+taken name. A group needs a creature, so it opens in
 Encounters with that name and the keyboard in the search, and its first save adds it to the plan.
 **Scene** opens a field under the Add strip. Enter writes `- [ ] <words>` in the plan section.
 The note shows that line while the keyboard stays in the field for the next scene.
@@ -4818,7 +4826,9 @@ Unfinished words stay with their session. **Rest** asks when the rest is: **Late
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
 Timeline.
 
-**Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
+**Rows.** A row has an icon, its name, one main action and a menu. Keep that action
+and the menu beside the name with `kit::list::with_actions`, even in a wide pane.
+The rule below the row spans the pane. The second line gives the day, then the
 facts, then the state. One row is open at a time. When both parts have rows, a quiet label heads each:
 `On the Timeline` and `In the plan`.
 

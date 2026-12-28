@@ -473,13 +473,29 @@ impl NameIndex {
     pub fn new<'a>(names: impl Iterator<Item = (Uuid, &'a str)>) -> Self {
         let mut index = Self::default();
         for (id, name) in names {
-            index
-                .0
-                .entry(links::fold(name.trim()))
-                .or_default()
-                .push(id);
+            index.add(id, name);
         }
         index
+    }
+
+    fn add(&mut self, id: Uuid, name: &str) {
+        self.0.entry(links::fold(name.trim())).or_default().push(id);
+    }
+
+    /// The plan can ask for a free name before the next campaign read.
+    pub fn saved(&mut self, id: Uuid, old: Option<&str>, name: Option<&str>) {
+        if old == name {
+            return;
+        }
+        if let Some(old) = old
+            && let Some(ids) = self.0.get_mut(&links::fold(old.trim()))
+            && let Some(at) = ids.iter().position(|&holder| holder == id)
+        {
+            ids.swap_remove(at);
+        }
+        if let Some(name) = name {
+            self.add(id, name);
+        }
     }
 
     pub fn taken(&self, name: &str, but: Uuid) -> bool {

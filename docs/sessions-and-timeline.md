@@ -169,6 +169,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
   the encounter ID or a unique name. Each link plans one fight.
+  In **Fight** and **Group**, use the arrow keys to see the full details of a match.
+  Choose a free name for a new fight. If a name is taken, **Create group** shows
+  the number Splat will add to the name.
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
   If the plan uses the same encounter twice, the numbers follow the order in the note.
   Start either one first. The other stays in the plan. Ticking a task under a fight

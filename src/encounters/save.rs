@@ -158,6 +158,11 @@ impl Snapshot {
         kind.note_directory(campaign, &self.campaign_path, words)
     }
 
+    fn put_group_name(&mut self, group: &Doc<Team>, was: Option<&str>) {
+        let shared = group.for_any().then(|| group.title());
+        self.group_names.saved(group.id, was, shared);
+    }
+
     pub(super) fn check_destination(&self, path: impl AsRef<Path>) -> Result<(), String> {
         let folder = self
             .catalogue
@@ -175,6 +180,11 @@ impl Snapshot {
     ) -> Result<(), String> {
         let row = self.template(saved.entry()?, Some(&saved.source));
         words.put(&row.path, row.seen, self.notes_at(&row.path));
+        let was = self
+            .templates
+            .first_with_id(row.id)
+            .map(|old| old.name.as_str());
+        self.encounter_names.saved(row.id, was, Some(&row.name));
         self.templates.put(row);
         self.revision = Revised::new(()).revision();
         Ok(())
@@ -341,6 +351,8 @@ impl Encounters {
             if group.belongs_to(own) {
                 return true;
             }
+            // This group used to belong to the encounter. Its name may now be shared.
+            snapshot.put_group_name(group, None);
             open::keep_list(&mut self.rolls, group.lists());
             false
         });
@@ -369,7 +381,7 @@ impl Encounters {
 
     fn try_save_group(&mut self) -> Result<(), Option<String>> {
         let campaign = self.read_now()?;
-        let (Some(snapshot), Some(group)) = (&self.snapshot, &mut self.open.group) else {
+        let (Some(snapshot), Some(group)) = (&mut self.snapshot, &mut self.open.group) else {
             return Err(Some(STILL_READING.into()));
         };
         if group.fault(snapshot, None).is_some() {
@@ -386,6 +398,7 @@ impl Encounters {
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());
+        snapshot.put_group_name(group, was.as_deref());
         if std::mem::take(&mut self.open.plan_on_save)
             && group.for_any()
             && let Some(session) = self.open.from_session

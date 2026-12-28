@@ -57,6 +57,14 @@ fn gallery_layouts() {
         shell.expect_unclipped("Create “Over the ford” · Encounters/Over the ford.md");
         shell.capture_layout("gallery-picker-file");
         shell.press("escape escape");
+        shell.click("id:g-add-fight-button");
+        shell.expect_unclipped("Find a fight to copy");
+        shell.capture_layout("gallery-hosted-picker");
+        shell.type_text("Bridge Ambush");
+        let create = "Create “Bridge Ambush copy” · Encounters/Bridge Ambush copy.md";
+        shell.expect_unclipped(create);
+        shell.click(create);
+        shell.expect_no_target("Find a fight to copy", "the picker closes after a choice");
         shell.screen_reader();
         shell.click("Change next fight");
         shell.expect_accessible_focus("Find in Next fight");
