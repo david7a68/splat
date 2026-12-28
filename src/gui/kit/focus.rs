@@ -94,6 +94,7 @@ pub fn cut_past_ring<E: Styled>(element: E) -> E {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {
     Border,
+    Reading,
     OnAccent,
     Edge,
     None,
@@ -103,6 +104,8 @@ impl Ring {
     pub(super) fn stroke(self) -> Div {
         let c = colors();
         match self {
+            // A reader starts at its text edge. Keep the stroke in the gutter.
+            Self::Reading => stroke(c.focus).w_auto().left(-XS).right_0(),
             Self::OnAccent => stroke(c.on_accent),
             _ => stroke(c.focus),
         }
@@ -312,7 +315,7 @@ where
         element = element.child(ask_to_be_seen());
     }
     match ring {
-        Ring::Border | Ring::OnAccent => element.child(ring.stroke()),
+        Ring::Border | Ring::Reading | Ring::OnAccent => element.child(ring.stroke()),
         Ring::Edge => element.focus_visible(|s| s.border_color(colors().focus)),
         Ring::None => element,
     }

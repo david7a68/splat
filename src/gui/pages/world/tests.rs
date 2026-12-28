@@ -5979,7 +5979,7 @@ fn a_linked_note_is_made_only_by_create() {
             .iter()
             .any(|m| row.contains(&m.center()))
     );
-    shell.capture("world-link-drafts__away__1200x800");
+    shell.expect_reader_frame("world-link-drafts__away__1200x800", "Plain note");
     shell.click_starting(bridge);
     kept(&mut shell);
     shell.type_in("Search the world", "Quay");

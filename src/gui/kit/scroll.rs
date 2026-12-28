@@ -319,10 +319,12 @@ fn keys(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
+    use super::focus::Ring;
     use gpui::Axis;
-    let axis = match area {
-        Area::Table => Axis::Horizontal,
-        Area::Reading | Area::Results => Axis::Vertical,
+    let (axis, ring) = match area {
+        Area::Table => (Axis::Horizontal, Ring::Border),
+        Area::Reading => (Axis::Vertical, Ring::Reading),
+        Area::Results => (Axis::Vertical, Ring::Border),
     };
     let needed = overflows(window, cx);
     let frame = frame.child(super::on_paint(move |_, window, cx| {
@@ -342,7 +344,7 @@ fn keys(
         Area::Reading => (frame, focus, "Reading area"),
         Area::Results => (frame.tab_group(), focus.tab_index(1), "Pane results"),
     };
-    let frame = super::focus::tab_stop(frame, &focus, super::focus::Ring::Border, window, cx)
+    let frame = super::focus::tab_stop(frame, &focus, ring, window, cx)
         .role(gpui::Role::Group)
         .aria_label(name)
         .on_key_down(move |event, window, cx| {

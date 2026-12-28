@@ -5581,6 +5581,7 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
     }
     shell.press("end");
     assert!(tide(&mut shell, 40).is_some(), "the last words of the note");
+    shell.expect_reader_frame("world-canvas__reading-card__1200x800", "Tide 39 turned.");
 
     let before = read(&mut shell, BOARD);
     let size = |shell: &mut Shell| {
