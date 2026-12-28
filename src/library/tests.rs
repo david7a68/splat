@@ -87,6 +87,23 @@ impl Bench {
         self.frame();
     }
 
+    /// Hold the latest list until the DM has acted on the one on screen.
+    fn during_load(&mut self, before_reply: impl FnOnce(&mut Self)) {
+        let ready = self.ctx.hold_next_answer();
+        self.library.begin(&self.ctx, &mut self.campaigns, None);
+        assert!(self.library.loading());
+        before_reply(self);
+        assert!(ready());
+        self.frame();
+    }
+
+    fn visible_row(&self, path: &str) -> usize {
+        let at = self.at(path);
+        assert!(self.library.found().unwrap().row_of(at).is_some(), "{path}");
+        assert_eq!(self.library.page_locked(), None);
+        at
+    }
+
     fn file(&self, path: &str) -> PathBuf {
         self.module.path.join(path)
     }
@@ -533,11 +550,11 @@ fn a_draft_follows_its_file_to_one_place_only() {
         });
         assert_eq!(bench.library.open_file(), Some(bench.file("Grey.md")));
         assert_eq!(bench.library.draft_text(), wolf);
-        (bench, bear, wolf)
+        (bench, bear, wolf, drafts)
     };
     // Both drafts stay open in turn, so no fresh list replaces the one from the restart.
     for (from, to) in [("Grey.md", "Timber.md"), ("Timber.md", "Forest.md")] {
-        let (mut bench, bear, wolf) = renamed_at_restart();
+        let (mut bench, bear, wolf, _) = renamed_at_restart();
         if from != "Grey.md" {
             fs::rename(bench.file("Grey.md"), bench.file(from)).unwrap();
             bench.watch();
@@ -562,29 +579,70 @@ fn a_draft_follows_its_file_to_one_place_only() {
         assert_eq!(bench.library.draft_text(), bear);
     }
 
-    // Type after Save, before Library can replace the list from the restart.
+    // Type again before Library can replace the list from the restart.
     // Only a real second file at Grey can stop the draft following Timber.
-    for copy in [false, true] {
-        let (mut bench, bear, wolf) = renamed_at_restart();
+    #[derive(Debug)]
+    enum Case {
+        Save,
+        Discard,
+        Reload,
+        Copy,
+        CopyAtRestart,
+    }
+    for case in [
+        Case::Save,
+        Case::Discard,
+        Case::Reload,
+        Case::Copy,
+        Case::CopyAtRestart,
+    ] {
+        let (mut bench, bear, wolf, mut drafts) = renamed_at_restart();
         let grey = bench.file("Grey.md");
         let timber = bench.file("Timber.md");
         let forest = bench.file("Forest.md");
         fs::rename(&grey, &timber).unwrap();
+        let mut text = bench.read("Timber.md");
+        if matches!(case, Case::Reload) {
+            text.push_str("\nOutside.\n");
+            bench.write("Timber.md", &text);
+        }
         bench.watch();
-        bench.library.save();
-        assert_eq!(bench.read("Timber.md"), wolf);
+        match case {
+            Case::Discard => bench.library.discard(),
+            Case::Reload => {
+                assert_eq!(bench.disk(), "moved");
+                bench.library.lose_draft();
+            }
+            _ => {
+                bench.library.save();
+                text = wolf;
+            }
+        }
+        assert_eq!(bench.read("Timber.md"), text, "saved words after {case:?}");
+        assert_eq!(bench.library.draft_text(), text);
+        let copy = matches!(case, Case::Copy | Case::CopyAtRestart);
         if copy {
             fs::copy(&timber, &grey).unwrap();
         }
-        let ready = bench.ctx.hold_next_answer();
-        bench.library.begin(&bench.ctx, &mut bench.campaigns, None);
-        assert!(bench.library.loading());
-        let more = format!("{wolf}\nNear the river.\n");
-        bench.library.edit_draft(&more);
-        assert!(ready());
-        bench.frame();
+        let more = format!("{text}\nNear the river.\n");
+        let checkpoint = matches!(case, Case::CopyAtRestart);
+        bench.during_load(|b| {
+            b.library.edit_draft(&more);
+            if checkpoint {
+                b.library.recover(&mut drafts, &b.campaigns);
+            }
+        });
         assert_eq!(bench.library.draft_text(), more);
-        if copy {
+        if checkpoint {
+            // No typing after the scan. The next start sees Grey alone.
+            let mut expected = bench.files();
+            expected.remove(&timber);
+            restart(&mut bench, &mut drafts, |_| {
+                fs::remove_file(&timber).unwrap()
+            });
+            assert_eq!(bench.files(), expected, "restart writes nothing");
+            assert_eq!(bench.library.draft_text(), more);
+        } else if copy {
             fs::remove_file(&timber).unwrap();
         } else {
             fs::rename(&timber, &forest).unwrap();
@@ -596,7 +654,7 @@ fn a_draft_follows_its_file_to_one_place_only() {
             assert_eq!(bench.disk(), "missing", "Grey really was a copy");
             assert_eq!(bench.files(), expected, "Grey must keep its own words");
         } else {
-            assert_eq!(bench.disk(), "none", "Timber moved again after Save");
+            assert_eq!(bench.disk(), "none", "Timber moved again after {case:?}");
         }
         if bench.disk() == "missing" {
             bench.library.keep_draft();
@@ -604,12 +662,8 @@ fn a_draft_follows_its_file_to_one_place_only() {
         }
         let place = if copy { timber } else { forest };
         expected.insert(place.clone(), more.into_bytes());
-        assert_eq!(
-            bench.files(),
-            expected,
-            "one destination after Save, copy = {copy}"
-        );
-        assert_eq!(bench.library.open_file(), Some(place));
+        assert_eq!(bench.files(), expected, "one destination after {case:?}");
+        assert_eq!(bench.library.open_file(), Some(place), "{case:?}");
         assert!(!bench.library.dirty());
         bench.open("Bear.md");
         assert_eq!(bench.library.draft_text(), bear);
@@ -629,6 +683,74 @@ fn the_other_file_of_a_double_id_is_not_the_place_of_a_deleted_one() {
     bench.library.keep_draft();
     assert_eq!(bench.read("Wolf.md"), draft);
     assert_eq!(bench.read("Wolf copy.md"), text);
+
+    // A scan sees Wolf alone while the DM starts typing in a list with
+    // two files. The open draft still remembers the copy if it returns.
+    let mut bench = Bench::new(&["Wolf"]);
+    bench.library.choose_scope(Scope::Package(bench.module.id));
+    let wolf = bench.file("Wolf.md");
+    let copy = bench.file("Copy.md");
+    let original = bench.read("Wolf.md") + "\nLeave at dawn.\n";
+    bench.write("Wolf.md", &original);
+    fs::copy(&wolf, &copy).unwrap();
+    bench.watch();
+    bench.library.edit(bench.visible_row("Wolf.md"));
+    fs::remove_file(&copy).unwrap();
+    bench.library.refresh_destination(&bench.module.path);
+    let words = original.replace("dawn", "dusk");
+    bench.during_load(|b| b.library.edit_draft(&words));
+    fs::copy(&wolf, &copy).unwrap();
+    fs::remove_file(&wolf).unwrap();
+    let files = bench.files();
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.read("Copy.md"), original, "the known copy returned");
+    assert_eq!(bench.disk(), "missing");
+    assert_eq!(bench.library.draft_text(), words);
+    assert_eq!(bench.files(), files);
+
+    // A copy disappeared before Save. A current list has seen Wolf alone
+    // either at startup or in the refresh that the next edit overtook.
+    for at_start in [true, false] {
+        let mut bench = Bench::new(&["Wolf"]);
+        let wolf = bench.file("Wolf.md");
+        let copy = bench.file("Copy.md");
+        let forest = bench.file("Forest.md");
+        fs::copy(&wolf, &copy).unwrap();
+        bench.watch();
+        let draft = bench.draft("Wolf.md", "First words.");
+        if at_start {
+            let mut drafts = Drafts::new(Some(bench.campaign.id));
+            restart(&mut bench, &mut drafts, |_| fs::remove_file(&copy).unwrap());
+        } else {
+            fs::remove_file(&copy).unwrap();
+            bench.watch();
+        }
+        bench.library.save();
+        assert_eq!(bench.read("Wolf.md"), draft);
+        let more = format!("{draft}\nNear the river.\n");
+        if at_start {
+            bench.library.edit_draft(&more);
+        } else {
+            bench.during_load(|b| b.library.edit_draft(&more));
+        }
+        assert_eq!(bench.library.draft_text(), more);
+        fs::rename(&wolf, &forest).unwrap();
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.disk(), "none", "copy gone at startup = {at_start}");
+        if bench.disk() == "missing" {
+            bench.library.keep_draft();
+            bench.frame();
+        }
+        expected.insert(forest, more.into_bytes());
+        assert_eq!(
+            bench.files(),
+            expected,
+            "one file, copy gone at startup = {at_start}"
+        );
+    }
 
     // The copy can leave the catalogue for a while. Opening the original
     // must not give this draft permission to follow the copy when it returns.
@@ -1018,6 +1140,240 @@ fn a_discarded_draft_goes_back_to_its_own_entry() {
     bench.write("Birch.md", bench.read("Birch.md") + "Outside.\n");
     bench.watch();
     assert!(bench.undos().is_empty());
+
+    // A read saw Wolf and Copy, but the list on screen still has only Wolf.
+    // The DM can type directly, press a row or return from another draft.
+    #[derive(Debug)]
+    enum Case {
+        Direct,
+        Reselect,
+        SwitchBack,
+        DuringBear,
+        Unvisited,
+        Undo,
+    }
+    for case in [
+        Case::Direct,
+        Case::Reselect,
+        Case::SwitchBack,
+        Case::DuringBear,
+        Case::Unvisited,
+        Case::Undo,
+    ] {
+        let mut bench = Bench::new(&["Bear", "Wolf"]);
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        let wolf = bench.file("Wolf.md");
+        let copy = bench.file("Copy.md");
+        let original = if matches!(case, Case::Unvisited) {
+            let text = bench.read("Wolf.md") + "\nLeave at dawn.\n";
+            bench.write("Wolf.md", &text);
+            bench.watch();
+            assert_eq!(bench.library.open_file(), None);
+            text
+        } else {
+            let text = bench.draft("Wolf.md", "Leave at dawn.");
+            bench.library.save();
+            bench.frame();
+            text
+        };
+        let discarded = format!("{original}\nWait here.\n");
+        if matches!(case, Case::DuringBear) {
+            bench.library.edit_draft(&discarded);
+            bench.library.discard();
+            assert_eq!(bench.library.draft_text(), original);
+        }
+        fs::copy(&wolf, &copy).unwrap();
+        let mut expected = bench.files();
+        expected.remove(&wolf);
+        bench.library.refresh_destination(&bench.module.path);
+        let parked = matches!(case, Case::DuringBear | Case::Unvisited);
+        let bear = format!("{}\nIn the den.\n", bench.read("Bear.md"));
+        if parked {
+            bench.during_load(|b| {
+                b.library.edit(b.visible_row("Bear.md"));
+                b.library.edit_draft(&bear);
+            });
+            assert_eq!(bench.library.draft_text(), bear);
+            bench.library.edit(bench.visible_row("Wolf.md"));
+        } else {
+            bench.during_load(|b| b.library.edit_draft(&discarded));
+            assert_eq!(bench.library.draft_text(), discarded);
+            bench.library.discard();
+        }
+        assert_eq!(bench.library.draft_text(), original);
+        let words = if matches!(case, Case::Undo) {
+            fs::remove_file(&copy).unwrap();
+            bench.watch();
+            assert_eq!(bench.undo("Undo discard of Wolf"), None);
+            fs::copy(&wolf, &copy).unwrap();
+            fs::remove_file(&wolf).unwrap();
+            bench.watch();
+            discarded
+        } else {
+            let words = original.replace("dawn", "dusk");
+            bench.during_load(|b| {
+                let rows: &[&str] = match case {
+                    Case::Reselect => &["Wolf.md"],
+                    Case::SwitchBack => &["Bear.md", "Wolf.md"],
+                    _ => &[],
+                };
+                for path in rows {
+                    assert!(b.library.press(b.visible_row(path)));
+                    b.library.begin(&b.ctx, &mut b.campaigns, None);
+                    assert_eq!(b.library.open_file(), Some(b.file(path)));
+                }
+                if !rows.is_empty() {
+                    b.library.edit(b.visible_row("Wolf.md"));
+                }
+                assert!(b.library.source && b.library.editable());
+                b.library.edit_draft(&words);
+                fs::remove_file(&wolf).unwrap();
+                b.library.refresh_destination(&b.module.path);
+            });
+            words
+        };
+        assert_eq!(bench.library.draft_text(), words);
+        bench.library.save();
+        bench.frame();
+        assert_eq!(
+            bench.read("Copy.md"),
+            original,
+            "keep the only copy of Leave at dawn. {case:?}"
+        );
+        assert_eq!(bench.disk(), "missing", "remember the copy after {case:?}");
+        assert_eq!(bench.library.draft_text(), words);
+        assert_eq!(
+            bench.files(),
+            expected,
+            "Save writes nothing after {case:?}"
+        );
+        if parked {
+            bench.library.keep_draft();
+            bench.frame();
+            expected.insert(wolf, words.into_bytes());
+            assert_eq!(bench.files(), expected, "recreate Wolf after {case:?}");
+            bench.open("Bear.md");
+            assert_eq!(bench.library.draft_text(), bear);
+        }
+    }
+
+    // A copy in the campaign permits a rename inside the package. The list
+    // on screen still shows Wolf alone when the draft follows it to Grey.
+    #[derive(Debug)]
+    enum Rename {
+        Discard,
+        FromBear,
+        Save,
+        Reload,
+        KeepMoved,
+        ReloadMoved,
+        Reselect,
+        Restart,
+    }
+    for case in [
+        Rename::Discard,
+        Rename::FromBear,
+        Rename::Save,
+        Rename::Reload,
+        Rename::KeepMoved,
+        Rename::ReloadMoved,
+        Rename::Reselect,
+        Rename::Restart,
+    ] {
+        let mut bench = Bench::new(&["Bear", "Wolf"]);
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        let wolf = bench.file("Wolf.md");
+        let grey = bench.file("Grey.md");
+        let copy = bench.campaign.path.join("Pack.md");
+        let dawn = bench.draft("Wolf.md", "Leave at dawn.");
+        bench.library.save();
+        bench.frame();
+        let first = format!("{dawn}\nWait here.\n");
+        let dusk = first.replace("dawn", "dusk");
+        let outside = format!("{dawn}\nStay together.\n");
+        let expected = match case {
+            Rename::Discard | Rename::FromBear => &dawn,
+            Rename::Reload | Rename::ReloadMoved => &outside,
+            Rename::KeepMoved => &dusk,
+            Rename::Save | Rename::Reselect | Rename::Restart => &first,
+        };
+        // Make the bytes match the eventual baseline, so a wrong destination
+        // would pass the writer's check and silently replace Pack.
+        fs::write(&copy, expected).unwrap();
+        bench.library.refresh_destination(&bench.module.path);
+        if matches!(case, Rename::FromBear) {
+            bench.during_load(|b| {
+                b.library.edit(b.visible_row("Bear.md"));
+                b.library
+                    .edit_draft(&(b.read("Bear.md") + "\nIn the den.\n"));
+            });
+            bench.library.edit(bench.visible_row("Wolf.md"));
+        } else {
+            bench.during_load(|b| b.library.edit_draft(&first));
+            match case {
+                Rename::Discard => bench.library.discard(),
+                Rename::Reload => {
+                    bench.write("Wolf.md", &outside);
+                    bench.library.refresh_destination(&bench.module.path);
+                    assert_eq!(bench.disk(), "changed");
+                    bench.library.lose_draft();
+                }
+                // Save lets even the old product reach the second choice.
+                _ => bench.library.save(),
+            }
+        }
+        let mut words = bench.read("Wolf.md").replace("dawn", "dusk");
+        let changed = matches!(case, Rename::KeepMoved | Rename::ReloadMoved);
+        bench.during_load(|b| {
+            b.library.edit_draft(&words);
+            fs::rename(&wolf, &grey).unwrap();
+            if changed {
+                b.write("Grey.md", &outside);
+            }
+            b.library.refresh_destination(&b.module.path);
+        });
+        if changed {
+            assert_eq!(bench.disk(), "moved", "{case:?}");
+            if matches!(case, Rename::KeepMoved) {
+                bench.library.keep_draft();
+            } else {
+                bench.library.lose_draft();
+            }
+            words = format!("{expected}\nFollow the stream.\n");
+            bench.during_load(|b| {
+                b.library.edit_draft(&words);
+                b.library.refresh_destination(&b.campaign.path);
+            });
+        } else if matches!(case, Rename::Reselect) {
+            bench.library.edit_draft(expected);
+            bench.library.edit(bench.visible_row("Bear.md"));
+            bench.library.edit(bench.visible_row("Grey.md"));
+            bench.library.edit_draft(&words);
+        }
+        assert_eq!(bench.library.open_file().as_ref(), Some(&grey), "{case:?}");
+        assert_eq!(bench.read("Grey.md"), *expected, "{case:?}");
+        assert!(bench.library.dirty());
+        assert_eq!(bench.library.draft_text(), words);
+        if matches!(case, Rename::Restart) {
+            let mut drafts = Drafts::new(Some(bench.campaign.id));
+            restart(&mut bench, &mut drafts, |_| fs::remove_file(&grey).unwrap());
+        } else {
+            fs::remove_file(&grey).unwrap();
+        }
+        let files = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(
+            fs::read_to_string(&copy).unwrap(),
+            *expected,
+            "keep the campaign copy after rename and {case:?}"
+        );
+        assert_eq!(bench.disk(), "missing", "Grey is gone after {case:?}");
+        assert_eq!(bench.library.draft_text(), words);
+        assert_eq!(bench.files(), files, "Save after rename and {case:?}");
+    }
 
     // Undo can follow a move, but a known copy cannot become the missing file.
     for seen in [true, false] {

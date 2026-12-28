@@ -216,6 +216,9 @@ pub struct Library {
     forms_editor: Editor,
     draft_slot: recovery::Slot,
     draft_origin: entry::DraftOrigin,
+    /// Corrections to this list for the next edit. A row can change
+    /// in place, so the source, path and ID must all match.
+    next_edits: HashMap<(FileId, Uuid), entry::NextEdit>,
     /// The drafts that the DM left, by their files.
     left_drafts: std::collections::BTreeMap<FileId, recovery::Left>,
     /// Each Undo owns its discarded draft until the action ends.
@@ -642,6 +645,7 @@ impl Library {
 
     fn set_loaded(&mut self, loaded: Option<Loaded>) {
         let old = std::mem::replace(&mut self.loaded, loaded);
+        self.next_edits.clear();
         self.open = None;
         self.found = None;
         self.repairs = None;
