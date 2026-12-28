@@ -97,13 +97,15 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
     // Insert before the outermost list item. Otherwise a nested fight and its directions
     // would become children of the new fight.
     let parent = crate::sessions::plan_items(body).find(|span| span.contains(&first.link.start));
-    let (at, prefix) = parent.map_or((first.line.start, ""), |span| {
+    let (at, prefix) = parent.as_ref().map_or((first.line.start, ""), |span| {
         let at = body[..span.start].rfind('\n').map_or(0, |start| start + 1);
         (at, &body[at..span.start])
     });
     // Match the outer bullet's column so its whole list cannot nest under the new fight.
     let line = format!("{prefix}{line}");
-    words.insert_str(at, &format!("{line}\n"));
+    // A paragraph directly after a list marker can become part of its item.
+    let gap = if parent.is_some() { "\n" } else { "\n\n" };
+    words.insert_str(at, &format!("{line}{gap}"));
     inserted_in(&words, plan_section, at..at + line.len())?;
     Ok(words)
 }

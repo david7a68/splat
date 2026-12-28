@@ -201,7 +201,7 @@ impl SplatRoot {
 
     /// The Scene field of a session whose note is gone has no page to show it.
     pub(super) fn review_lost_scene(&mut self, session: Uuid, words: String) {
-        let label = "Scene draft".to_owned();
+        let label = format!("Scene draft · Session {session}");
         let reason = "Splat cannot find the session’s note. Restore the note to resume this draft.";
         let seen = words.clone();
         self.review_draft(
