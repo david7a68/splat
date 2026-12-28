@@ -119,6 +119,11 @@ impl Ordered {
         self.found.select(position as u32)
     }
 
+    /// Read a whole group in display order, without selecting each row from the start.
+    pub fn numbers(&self) -> impl Iterator<Item = u32> {
+        self.order.runs().flat_map(|run| self.found.range(run))
+    }
+
     pub fn positions(self) -> impl Iterator<Item = usize> {
         (0..self.len()).map(move |row| self.get(row).expect("a result") as usize)
     }

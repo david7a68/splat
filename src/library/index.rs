@@ -235,13 +235,27 @@ impl Found {
     ) -> Self {
         let is_new = |at: usize| Some(files.note(&index.files.key(at)?).is_none());
         let open = open.filter(|&(_, new)| is_new(new) == Some(true));
-        let now = |at: usize| match open {
+        // An insertion or deletion shifts a run of files together. Check the key at
+        // that offset before looking it up again in the map.
+        let mut shift = 0;
+        let mut now = |at: usize| match open {
             Some((old, new)) if old == at => Some(new),
-            _ => index.files.note(&files.key(at)?),
+            _ => {
+                let key = files.keys.get(at)?;
+                let guess = at.checked_add_signed(shift);
+                let same = guess.filter(|&n| index.files.keys.get(n) == Some(key));
+                let new = same.or_else(|| index.files.note(key))?;
+                shift = new as isize - at as isize;
+                Some(new)
+            }
         };
-        let kept = |row: usize| Some(number(now(self.note(row)?)?));
-        let typo_from = (0..self.typo_from).filter_map(kept).count();
-        let notes = (0..self.len()).filter_map(kept).collect();
+        let mut typo_from = 0;
+        let kept = |(row, at): (usize, u32)| {
+            let new = now(at as usize)?;
+            typo_from += usize::from(row < self.typo_from);
+            Some(number(new))
+        };
+        let notes = self.rows.entries().enumerate().filter_map(kept).collect();
         let excerpts = self.excerpts.lock().unwrap();
         let excerpts = excerpts
             .iter()
@@ -419,6 +433,16 @@ impl Rows {
             Self::List { notes, .. } => notes.len(),
             Self::Search { groups, .. } => groups.iter().map(Ordered::len).sum(),
         }
+    }
+
+    /// A sort or a reload reads every entry in order. Only a visible row needs the cache.
+    fn entries(&self) -> impl Iterator<Item = u32> {
+        let (list, groups): (&[u32], &[Ordered]) = match self {
+            Self::List { notes, .. } => (notes, &[]),
+            Self::Search { groups, .. } => (&[], groups),
+        };
+        let listed = list.iter().copied().filter(|&at| at != HEADING);
+        listed.chain(groups.iter().flat_map(Ordered::numbers))
     }
 
     fn get(&self, row: usize) -> Option<u32> {
@@ -676,12 +700,10 @@ impl LibraryIndex {
             None => Some((self.rows[at] as usize, String::new())),
             Some(fact) => fact.rank(loaded.notes[at].entry.as_ref()?, self.facets(at)?),
         };
-        let rows = (0..found.len())
-            .filter_map(|row| found.rows.get(row))
-            .map(|number| {
-                let at = number as usize;
-                (rank(at), self.rows[at], number)
-            });
+        let rows = found.rows.entries().map(|number| {
+            let at = number as usize;
+            (rank(at), self.rows[at], number)
+        });
         let mut rows: Vec<_> = rows.collect();
         rows.sort_unstable_by(|(a, a_row, _), (b, b_row, _)| {
             let order = match (a, b) {
@@ -1021,5 +1043,48 @@ mod tests {
         ] {
             check(&loaded, words);
         }
+
+        let close = crate::world::note_entry("Mimci.md", "Mimci", String::new());
+        loaded.push(Note::from_entry(close, "", Owner::Builtin));
+        let index = loaded.index();
+        let reads = || entry_work_done()[EntryWork::SearchRow as usize];
+        let creatures = || index.find((Scope::All, Section::Creatures), "", &Filter::default());
+        let mut descending = creatures().notes();
+        assert!(descending.len() > 32);
+        descending.reverse();
+        let before = reads();
+        let sorted = index.sorted(&loaded, creatures(), Sort::default().press(None));
+        let sorting = reads() - before;
+        assert_eq!(sorted.notes(), descending);
+
+        let prior = check(&loaded, "mimic");
+        let typed = prior.typo_from();
+        assert!(typed > 32 && typed < prior.len());
+        let gone = prior.note(0).unwrap();
+        let mut notes = loaded.notes.clone();
+        notes.remove(gone);
+        let next = Loaded::new(notes);
+        let next = next.index();
+        let found = index.find((Scope::All, Section::All), "mimic", &Filter::default());
+        let before = reads();
+        let kept = found.after_load(&index.files(), next, None);
+        let reloading = reads() - before;
+        let expected: Vec<_> = prior
+            .notes()
+            .into_iter()
+            .skip(1)
+            .map(|at| at - usize::from(at > gone))
+            .collect();
+        assert_eq!(kept.notes(), expected);
+        assert_eq!(kept.typo_from(), typed - 1);
+        // A second reload can finish before the next search does.
+        let again = kept.after_load(&next.files(), index, None);
+        assert_eq!(again.notes(), prior.notes()[1..]);
+        assert_eq!(again.typo_from(), typed - 1);
+        assert_eq!(
+            (sorting, reloading),
+            (sorted.len(), kept.len()),
+            "sorting and reloading should build the new rows without selecting each old row"
+        );
     }
 }

@@ -84,29 +84,6 @@ impl Columns {
             .map(move |(&(_, offset), _)| (offset, self.starting_at(offset, part)))
     }
 
-    /// Every word in a line has a space on each side. Start from the
-    /// first letter, which occurs less often than the leading space.
-    pub(super) fn word(
-        &self,
-        word: &str,
-        whole: bool,
-        of: Option<&RoaringBitmap>,
-    ) -> RoaringBitmap {
-        let first = word.as_bytes()[0];
-        let bounded = format!(" {word}{}", if whole { " " } else { "" });
-        let columns = self.0.range((first, 1)..=(first, usize::MAX));
-        let mut found = RoaringBitmap::new();
-        for (&(_, at), rows) in columns {
-            if of.is_none_or(|of| !rows.is_disjoint(of)) {
-                found |= self.starting_at(at - 1, &bounded);
-            }
-        }
-        if let Some(of) = of {
-            found &= of;
-        }
-        found
-    }
-
     pub fn holding(&self, part: &str) -> RoaringBitmap {
         self.occurrences(part).map(|(_, rows)| rows).union()
     }

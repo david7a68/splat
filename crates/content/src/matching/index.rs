@@ -8,12 +8,13 @@ pub use body::BodyIndex;
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::ops::Bound::{Included, Unbounded};
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static DOCUMENTS_TOKENISED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Searches answered by the columns of a line, including an empty result.
+    /// Literal and broad prefix searches on a line, including an empty result.
     pub static LINE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -183,12 +184,56 @@ impl<const RANKED: bool> Index<RANKED> {
     }
 }
 
+/// Most distinct words in numbered titles and paths belong to a single
+/// note. Allocate a bitmap only when a second note uses the word.
+#[derive(Clone)]
+enum WordRows {
+    One(u32),
+    Many(Arc<RoaringBitmap>),
+}
+
+impl WordRows {
+    fn insert(&mut self, at: u32) {
+        match self {
+            Self::One(first) if *first != at => {
+                *self = Self::Many(Arc::new(RoaringBitmap::from_iter([*first, at])));
+            }
+            Self::One(_) => {}
+            Self::Many(rows) => {
+                Arc::make_mut(rows).insert(at);
+            }
+        }
+    }
+
+    /// Return true when this was the last note with the word.
+    fn remove(&mut self, at: u32) -> bool {
+        let Self::Many(rows) = self else {
+            return true;
+        };
+        Arc::make_mut(rows).remove(at);
+        if rows.len() == 1 {
+            *self = Self::One(rows.min().expect("one note"));
+        }
+        false
+    }
+
+    fn include(&self, found: &mut RoaringBitmap) {
+        match self {
+            Self::One(at) => {
+                found.insert(*at);
+            }
+            Self::Many(rows) => *found |= rows.as_ref(),
+        }
+    }
+}
+
 /// Each title and alias keeps its own word boundaries. The line also
 /// includes the facts and paths that can match outside a name.
 #[derive(Clone)]
 pub(super) struct Lines {
     pub names: Labels,
-    pub line: Columns,
+    line: Columns,
+    words: OrdMap<Arc<str>, WordRows>,
 }
 
 fn plain(word: &str) -> bool {
@@ -196,6 +241,24 @@ fn plain(word: &str) -> bool {
 }
 
 impl Lines {
+    fn new(rows: &Vector<Arc<str>>) -> Self {
+        let mut by_word = FxHashMap::<&str, WordRows>::default();
+        for (at, row) in rows.iter().enumerate() {
+            let at = at as u32;
+            for word in words(row) {
+                by_word
+                    .entry(word)
+                    .and_modify(|hits| hits.insert(at))
+                    .or_insert(WordRows::One(at));
+            }
+        }
+        Self {
+            names: Labels::new(rows.iter().map(|row| Self::names(row))),
+            line: Columns::new(rows.iter().map(|row| Self::line(row))),
+            words: by_word.into_iter().collect(),
+        }
+    }
+
     fn names(text: &str) -> Vec<String> {
         let names = text.split('\n').next().unwrap_or_default();
         if names.is_empty() {
@@ -231,18 +294,43 @@ impl Lines {
     fn replace(&mut self, at: usize, old: &str, new: &str) {
         self.names.replace(at, &Self::names(old), &Self::names(new));
         self.line.replace(at, &Self::line(old), &Self::line(new));
+        let at = at as u32;
+        let before: FxHashSet<_> = words(old).collect();
+        let after: FxHashSet<_> = words(new).collect();
+        for &word in before.difference(&after) {
+            if self.words[word].remove(at) {
+                self.words.remove(word);
+            }
+        }
+        for &word in after.difference(&before) {
+            self.words
+                .entry(Arc::from(word))
+                .and_modify(|hits| hits.insert(at))
+                .or_insert(WordRows::One(at));
+        }
     }
 
-    fn holding(&self, form: &Form) -> Option<RoaringBitmap> {
-        let word = form.words();
-        Some(match form {
-            Form::Word(_) if plain(word) => self.line.word(word, true, None),
-            Form::Start(_) if plain(word) => self.line.word(word, false, None),
-            Form::Text(_) if !super::shelf::ends_in_number(word) && word.split(' ').all(plain) => {
-                self.line.holding(word)
+    pub(super) fn whole<'a>(&self, words: impl IntoIterator<Item = &'a str>) -> RoaringBitmap {
+        let mut found = RoaringBitmap::new();
+        for rows in words.into_iter().filter_map(|word| self.words.get(word)) {
+            rows.include(&mut found);
+        }
+        found
+    }
+
+    /// Look up the spellings of a prefix. If too many start this way,
+    /// use the columns of the line instead of walking the dictionary.
+    fn prefix(&self, word: &str) -> Option<RoaringBitmap> {
+        let from = self.words.range::<_, str>((Included(word), Unbounded));
+        let same = from.take_while(|(term, _)| term.starts_with(word));
+        let mut found = RoaringBitmap::new();
+        for (n, (_, rows)) in same.enumerate() {
+            if n == 64 {
+                return None;
             }
-            _ => return None,
-        })
+            rows.include(&mut found);
+        }
+        Some(found)
     }
 }
 
@@ -251,11 +339,30 @@ impl SearchIndex {
     /// For the text of whole notes, use [BodyIndex].
     pub fn for_lines(len: usize, texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
         let mut index = Self::new(len, texts);
-        index.fields = Some(Arc::new(Lines {
-            names: Labels::new(index.rows.iter().map(|row| Lines::names(row))),
-            line: Columns::new(index.rows.iter().map(|row| Lines::line(row))),
-        }));
+        index.fields = Some(Arc::new(Lines::new(&index.rows)));
         index
+    }
+
+    fn in_lines(&self, form: &Form) -> Option<RoaringBitmap> {
+        let lines = self.fields.as_ref()?;
+        let word = form.words();
+        let rows = match form {
+            Form::Word(_) if plain(word) => return Some(lines.whole([word])),
+            Form::Start(_) if plain(word) => {
+                if let Some(rows) = lines.prefix(word) {
+                    return Some(rows);
+                }
+                lines.line.holding(&format!(" {word}"))
+            }
+            Form::Text(_) if form.is_plain() && !word.is_empty() => self.possible(word),
+            Form::Text(_) if !super::shelf::ends_in_number(word) && word.split(' ').all(plain) => {
+                lines.line.holding(word)
+            }
+            _ => return None,
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        LINE_LOOKUPS.set(LINE_LOOKUPS.get() + 1);
+        Some(rows)
     }
 
     /// Whether any result has these literal words in a name or an alias.
@@ -311,11 +418,7 @@ impl Texts for SearchIndex {
     fn holding(&self, forms: &[Form], of: Option<&RoaringBitmap>) -> RoaringBitmap {
         let mut found = RoaringBitmap::new();
         for form in forms {
-            if let Some(lines) = &self.fields
-                && let Some(mut rows) = lines.holding(form)
-            {
-                #[cfg(any(test, feature = "test-support"))]
-                LINE_LOOKUPS.set(LINE_LOOKUPS.get() + 1);
+            if let Some(mut rows) = self.in_lines(form) {
                 if let Some(of) = of {
                     rows &= of;
                 }
@@ -361,5 +464,29 @@ mod tests {
         }
         assert_eq!(changed.holding_phrase("healing"), [0, 1]);
         assert!(changed.holding_phrase("spider").is_empty());
+    }
+
+    #[test]
+    fn a_prefix_keeps_all_its_spellings_across_an_edit() {
+        let old = SearchIndex::for_lines(300, |at, add| add(&format!("west-gate{at} gate{at}")));
+        let of = RoaringBitmap::from_iter([0, 1, 299]);
+        let gate = [Form::Start("gate".into())];
+        let ends = [Form::Word("gate0".into()), Form::Word("gate299".into())];
+        let wing = [Form::Word("wing".into())];
+        let find = |lines: &SearchIndex, forms: &[Form]| lines.holding(forms, Some(&of));
+        let both = RoaringBitmap::from_iter([0, 299]);
+
+        let mut changed = old.clone();
+        changed.replace(0, |add| add("west wing"));
+        changed.replace(299, |add| add("west-gate299 wing"));
+        assert_eq!(find(&changed, &wing), both);
+        changed.remove_last(299);
+
+        assert_eq!(find(&old, &gate), of);
+        assert_eq!(find(&old, &ends), both);
+        assert!(find(&old, &wing).is_empty());
+        assert_eq!(find(&changed, &gate), RoaringBitmap::from_iter([1]));
+        assert!(find(&changed, &ends).is_empty());
+        assert_eq!(find(&changed, &wing), RoaringBitmap::from_iter([0]));
     }
 }
