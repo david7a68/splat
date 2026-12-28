@@ -2506,8 +2506,8 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
     use crate::matching::POSTINGS_READ;
     let costs = [5_000, 20_000].map(|size| {
         let items = (0..size).map(|at| {
-            let name = format!("Mimic {at}");
-            let body = format!("## Moon {at}\n\n## Mooring\n");
+            let name = format!("Mimic meeting {at}");
+            let body = format!("## Meeting [Moon] {at}\n\n## Mooring\n\nThe {name} was here.\n");
             let entry = world::note_entry(&format!("{name}.md"), &name, body.clone());
             Arc::new(Item {
                 note: Some((Role::World, None)),
@@ -2529,7 +2529,7 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
         };
         lookup.set_written(written.collect());
         lookup.set_query("dragon");
-        ["m", "mi", "mimic"].map(|words| {
+        let typed = ["m", "mi", "mimic", "mimic m", "mimic me"].map(|words| {
             POSTINGS_READ.set(0);
             let before = entry_work_done();
             let started = std::time::Instant::now();
@@ -2557,9 +2557,9 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
                 assert_eq!(lookup.result_opens(row).unwrap().0, Showing::Entry(row));
             }
             assert_eq!(lookup.result_opens(size).unwrap().0, Showing::Written(0));
-            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic 0");
+            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic meeting 0");
             let selected = entry_work_done()[EntryWork::SearchRow as usize];
-            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic 0");
+            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic meeting 0");
             assert_eq!(lookup.result_opens(size).unwrap().0, Showing::Written(0));
             if headings > 0 {
                 assert_eq!(lookup.result_opens(notes + 1).unwrap().0, Showing::Entry(0));
@@ -2571,6 +2571,13 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
             );
             let index = lookup.index.as_ref().unwrap();
             assert_eq!(index.search_best(words, 4), [0, 1, 2, 3]);
+            let (found, answer) = index.world_found(words, &Default::default());
+            assert_eq!(found.len(), size as u64);
+            assert!(index.world_named(&found, words));
+            assert_eq!(
+                index.world_best(answer.as_ref(), found.clone()),
+                Some(found)
+            );
             let elapsed = started.elapsed();
             let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
             let cost = (
@@ -2610,7 +2617,39 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
                 "two canvas rows and nine pin suggestions in {size} files"
             );
             cost
-        })
+        });
+        // A corrected heading with a bracketed label fits the whole name.
+        // It precedes the longer titles of its note and the written sessions.
+        let corrected = ["meetign", "meetign m"].map(|words| {
+            POSTINGS_READ.set(0);
+            let before = entry_work_done();
+            let started = std::time::Instant::now();
+            lookup.set_query(words);
+            assert_eq!(lookup.match_count(), 2 * size + size / 10);
+            for row in (0..4).chain(size - 4..size) {
+                assert_eq!(lookup.hit(row).unwrap().1, Hit::Heading(row, 0));
+                assert_eq!(lookup.hit(row + size).unwrap().1, Hit::Entry(row));
+            }
+            assert_eq!(lookup.hit(2 * size).unwrap().1, Hit::Written(0));
+            let index = lookup.index.as_ref().unwrap();
+            let (found, answer) = index.world_found(words, &Default::default());
+            assert_eq!(found.len(), size as u64);
+            assert!(!index.world_named(&found, words));
+            assert_eq!(
+                index.world_best(answer.as_ref(), found.clone()),
+                Some(found)
+            );
+            let elapsed = started.elapsed();
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            eprintln!("Lookup {size} {words}: {cost:?} in {elapsed:?}");
+            cost
+        });
+        [typed.as_slice(), corrected.as_slice()].concat()
     });
     assert!(
         costs

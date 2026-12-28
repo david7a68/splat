@@ -1,7 +1,7 @@
 //! Titles and aliases, with enough information to rank literal matches
 //! before reading a row. Each alias has its own columns, so a short alias
 //! never lends its length to a better match in another name.
-use super::names::Columns;
+use super::{names::Columns, shelf::Form, words};
 use roaring::RoaringBitmap;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -22,6 +22,52 @@ struct Field {
     starts: Sets,
     ends: Sets,
     lengths: Sets,
+    /// Word counts of short names, before a label like `[Condition]`.
+    short: Sets,
+}
+
+/// A label in brackets need not be part of a spelling correction.
+pub(super) fn name_length(name: &str) -> usize {
+    words(name.split(" [").next().unwrap_or(name)).count()
+}
+
+/// Typed words, their other forms, and (for suggestions) close spellings.
+#[derive(Clone, Copy)]
+pub(super) struct Spellings<'a> {
+    pub words: &'a [String],
+    pub close: &'a [Form],
+}
+
+impl Spellings<'_> {
+    /// A typed or corrected word can stand at the start of a longer word.
+    /// Its other forms can only match whole words, at a lower rank.
+    fn choices(&self, exact: bool) -> impl Iterator<Item = (&str, bool)> {
+        let words = if exact { &self.words[..1] } else { self.words };
+        let typed = words
+            .iter()
+            .enumerate()
+            .map(move |(n, s)| (s.as_str(), exact || n > 0));
+        let near = self.close.iter().filter_map(move |form| match form {
+            Form::Start(word) => Some((word.as_str(), exact)),
+            Form::Word(word) if !exact => Some((word.as_str(), true)),
+            _ => None,
+        });
+        typed.chain(near)
+    }
+}
+
+/// str::match_indices skips later occurrences which overlap a previous one.
+fn skip_overlaps(
+    recent: &mut VecDeque<(usize, RoaringBitmap)>,
+    from: usize,
+    rows: &mut RoaringBitmap,
+) {
+    while recent.front().is_some_and(|(end, _)| *end <= from) {
+        recent.pop_front();
+    }
+    for (_, earlier) in recent.iter() {
+        *rows -= earlier;
+    }
 }
 
 impl Field {
@@ -37,6 +83,10 @@ impl Field {
                 }
             }
         };
+        let count = name_length(name);
+        if count <= 2 {
+            edit(&mut self.short, count);
+        }
         edit(&mut self.lengths, name.chars().count());
         edit(&mut self.ends, name.len());
         for (from, c) in name.char_indices() {
@@ -52,6 +102,66 @@ impl Field {
         length.map_or_else(RoaringBitmap::new, |of| prefix & &**of)
     }
 
+    /// Word starts and whole words at each position in this name.
+    fn words<'a>(
+        &'a self,
+        words: &'a str,
+    ) -> impl Iterator<Item = (usize, RoaringBitmap, RoaringBitmap)> + 'a {
+        let mut recent = VecDeque::new();
+        self.names
+            .occurrences(words)
+            .filter_map(move |(from, mut rows)| {
+                // A later occurrence inside one alphanumeric word cannot
+                // start a new word. An alternate phrase can overlap itself.
+                if words.contains(' ') {
+                    skip_overlaps(&mut recent, from, &mut rows);
+                    if !rows.is_empty() {
+                        recent.push_back((from + words.len(), rows.clone()));
+                    }
+                }
+                if from != 0 {
+                    rows &= &**self.starts.get(&from)?;
+                }
+                let ends = self.ends.get(&(from + words.len()));
+                let whole = ends.map_or_else(RoaringBitmap::new, |of| &rows & &**of);
+                (!rows.is_empty()).then_some((from, rows, whole))
+            })
+    }
+
+    fn with_words(
+        &self,
+        first: Spellings<'_>,
+        second: Option<Spellings<'_>>,
+        exact: bool,
+    ) -> RoaringBitmap {
+        let mut found = RoaringBitmap::new();
+        let mut positions = BTreeMap::<usize, [RoaringBitmap; 2]>::new();
+        for (side, part) in std::iter::once(first).chain(second).enumerate() {
+            for (word, complete) in part.choices(exact) {
+                for (at, start, whole) in self.words(word) {
+                    let rows = if complete { whole } else { start };
+                    if second.is_none() {
+                        found |= rows;
+                    } else if !rows.is_empty() {
+                        positions.entry(at).or_default()[side] |= rows;
+                    }
+                }
+            }
+            if positions.is_empty() {
+                return found;
+            }
+        }
+        // Both terms must have their own position in the name.
+        let (mut first, mut second) = (RoaringBitmap::new(), RoaringBitmap::new());
+        for [a, b] in positions.into_values() {
+            found |= &a & &second;
+            found |= &b & &first;
+            first |= a;
+            second |= b;
+        }
+        found
+    }
+
     fn tiers(&self, words: &str, kind: Match) -> [RoaringBitmap; 4] {
         let mut tiers = std::array::from_fn(|_| RoaringBitmap::new());
         let mut recent = VecDeque::<(usize, RoaringBitmap)>::new();
@@ -65,13 +175,7 @@ impl Field {
             rows -= &tiers[1];
             let end = from + words.len();
             if kind == Match::Link {
-                // Keep non-overlapping occurrences, just like name_fit.
-                while recent.front().is_some_and(|(end, _)| *end <= from) {
-                    recent.pop_front();
-                }
-                for (_, earlier) in &recent {
-                    rows -= earlier;
-                }
+                skip_overlaps(&mut recent, from, &mut rows);
             }
             if rows.is_empty() {
                 continue;
@@ -154,6 +258,47 @@ impl Labels {
             }
         }
         found
+    }
+
+    pub(super) fn in_title(&self, words: &str) -> RoaringBitmap {
+        self.0
+            .first()
+            .map_or_else(RoaringBitmap::new, |field| field.names.holding(words))
+    }
+
+    pub(super) fn word(&self, word: &str, whole: bool) -> RoaringBitmap {
+        let mut found = RoaringBitmap::new();
+        for field in &self.0 {
+            for (_, start, complete) in field.words(word) {
+                found |= if whole { complete } else { start };
+            }
+        }
+        found
+    }
+
+    /// Match one or two words in the same title or alias, in either order.
+    /// Keep the short matches separate. A different alias cannot supply
+    /// a shorter length or the second word.
+    pub(super) fn with_words(
+        &self,
+        first: Spellings<'_>,
+        second: Option<Spellings<'_>>,
+        exact: bool,
+    ) -> [RoaringBitmap; 2] {
+        let mut short = RoaringBitmap::new();
+        let mut all = RoaringBitmap::new();
+        let count = if second.is_some() { 2 } else { 1 };
+        let corrected = !first.close.is_empty() || second.is_some_and(|p| !p.close.is_empty());
+        for field in &self.0 {
+            let found = field.with_words(first, second, exact);
+            if corrected && !found.is_empty() {
+                for (_, rows) in field.short.range(..=count) {
+                    short |= &found & &**rows;
+                }
+            }
+            all |= found;
+        }
+        [short, all]
     }
 
     /// Keep each note at its best title or alias rank.
