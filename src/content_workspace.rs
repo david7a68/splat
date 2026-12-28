@@ -4913,6 +4913,9 @@ mod tests {
         let line = head.lines().count() + 3;
         for (title, task) in [
             ("X Marks the Spot", "- [x] X Marks the Spot ^bad"),
+            ("X Marks the Spot", "- [x] _X_ Marks the Spot"),
+            ("X Marks the Spot", "- [x] X Marks _the_ Spot"),
+            ("X Marks the Spot", "- **[x]** _X_ Marks the Spot"),
             ("_Q_", "- [x] **- [x] _Q_**"),
             ("Field Guide", "- [x] **x Field _Guide_**"),
             ("Field Guide Book", "- [x] Field _Guide_ Book"),
@@ -4929,6 +4932,9 @@ mod tests {
         let both = [modules[0].clone(), other];
         for tasks in [
             "- [x] **[x]** **P**".to_owned(),
+            "- [x] _**[x]** **P**_".to_owned(),
+            "- [x] ***[x]* *P***".to_owned(),
+            "- _**[x]** **P**_".to_owned(),
             "- [x] *[ ]* *P*".to_owned(),
             "- [x] **x** **P**".to_owned(),
             "- [x] **-** **P**".to_owned(),
@@ -5109,6 +5115,8 @@ mod tests {
             "- [x] [Homebrew] Monsters (2014)".to_owned(),
             "- [x] [Homebrew] [DM] Monsters".to_owned(),
             "- [x] **[x]** **[[Q|P]]**".to_owned(),
+            "- [x] _**[x]** **[[Q|P]]**_".to_owned(),
+            "- [x] [[Q|P]]*".to_owned(),
             "- [x] **x** **[[Q|P]]**".to_owned(),
             "- [x] ***- [[Q|P]]***".to_owned(),
             "- [x] **x [[Q|P]]**".to_owned(),
