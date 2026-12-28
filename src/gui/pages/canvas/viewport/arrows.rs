@@ -211,6 +211,12 @@ impl Line {
             self.curve_target()
         }
     }
+
+    /// The Small line has XS padding on each side. The press target reserves S.
+    fn words(&self) -> Rect {
+        let width = (self.route.width - (S - XS) * 2.).min(self.label.size.width);
+        Rect::centered_at(self.label.center(), size(width, Type::Small.line_px()))
+    }
 }
 
 fn title_box(layout: &geometry::Layout, card: &Card) -> Rect {
@@ -365,7 +371,7 @@ pub(super) fn visible(
         .and_then(|edge| lines.binary_search_by_key(&edge, |l| l.route.edge).ok());
     let mut revealed = None;
     if view.contains(&mouse)
-        && let Some(i) = hover(&lines, mouse, last)
+        && let Some(i) = under_pointer(&lines, mouse, last)
     {
         let line = &mut lines[i];
         if last == Some(i)
@@ -620,7 +626,7 @@ pub(super) fn paint(
                 window,
             );
         }
-        let hover = move |mouse| hover(&lines, mouse - bounds.origin, revealed);
+        let hover = move |mouse| under_pointer(&lines, mouse - bounds.origin, revealed);
         let was = hover(window.mouse_position());
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
             if phase.capture() && (drawing || hover(event.position) != was) {
@@ -774,24 +780,28 @@ impl Seen {
     }
 }
 
-/// A revealed label stays in front of the cards. Only hover crosses the gap to it.
-/// A real target in the gap takes priority, and presses still use `hit`.
-fn hover(lines: &[Line], at: P, revealed: Option<usize>) -> Option<usize> {
-    revealed
-        .filter(|&i| lines[i].label.contains(&at))
-        .or_else(|| hit(lines, at))
-        .or_else(|| {
-            revealed.filter(|&i| {
-                // The way to the end of the words can cross the edge of a card.
-                let line = &lines[i];
-                let middle = Rect::new(line.route.points[8], Default::default());
-                line.label.union(&middle).contains(&at)
-            })
-        })
+/// A later target's transparent margin can cover words that are still visible.
+/// Check the painted labels from front to back before using a margin.
+fn label_at(lines: &[Line], at: P, revealed: Option<usize>) -> Option<usize> {
+    let mut margin = None;
+    for (i, line) in lines.iter().enumerate().rev() {
+        if (line.show || revealed == Some(i)) && line.label.contains(&at) {
+            if line.words().contains(&at) {
+                return Some(i);
+            }
+            margin.get_or_insert(i);
+        }
+    }
+    margin
 }
 
 pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
-    if let Some(i) = lines.iter().rposition(|l| l.show && l.label.contains(&at)) {
+    under_pointer(lines, at, None)
+}
+
+/// Only hover carries a revealed label across the gap. A real target there wins.
+fn under_pointer(lines: &[Line], at: P, revealed: Option<usize>) -> Option<usize> {
+    if let Some(i) = label_at(lines, at, revealed) {
         return Some(i);
     }
     lines
@@ -803,15 +813,24 @@ pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
+        .or_else(|| {
+            revealed.filter(|&i| {
+                let line = &lines[i];
+                let middle = Rect::new(line.route.points[8], Default::default());
+                line.label.union(&middle).contains(&at)
+            })
+        })
 }
 
 pub(super) fn target(
     root: &mut SplatRoot,
-    line: &Line,
+    lines: &Rc<Vec<Line>>,
+    index: usize,
     view: Rect,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<AnyElement>) {
+    let line = &lines[index];
     let board = page::board(root).unwrap();
     let revision = board.revision();
     let edge = line.edge(board);
@@ -829,7 +848,7 @@ pub(super) fn target(
     let rect = line.target();
     let focus = kit::focus::own_stop(&key, window, cx);
     let selected = root.pages.canvas.tab().unwrap().arrow() == Some(id);
-    let words = edge.label.clone();
+    let words = line.show.then(|| edge.label.clone());
     let id = id.clone();
     let menu = menu(&id, revision);
     let state = root.pages.canvas.viewport();
@@ -862,9 +881,6 @@ pub(super) fn target(
         }
         list.at(at)
     });
-    let click = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-        arrow.act(root, Action::press(event), cx);
-    });
     let press = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
         let action = match card_key(event, cx) {
             Some(CardKey::Menu) => Action::Menu(None),
@@ -879,34 +895,39 @@ pub(super) fn target(
         };
         arrow.act(root, action, cx);
     });
-    let right = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-        arrow.act(root, Action::Menu(Some(event.position)), cx);
-    });
     // Keep the Tab stop at the source. Draw the label after all the cards so
     // a short gap at Fit cannot hide half the words under the next card.
     let at = || kit::placed(kit::h_flex(), rect).rounded(theme::RADIUS_CONTROL);
     let target = at().id(key).on_key_down(press).children(open);
-    let mut label = at()
+    let target = kit::named_target(target, gpui::Role::Button, name);
+    let stop = kit::focus::tab_stop(target, &focus, kit::focus::Ring::Border, window, cx);
+    let Some(words) = words else {
+        return (stop.into_any_element(), None);
+    };
+    let lines = lines.clone();
+    let click = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+        let action = match event.button {
+            MouseButton::Left => Action::press(event),
+            MouseButton::Right => Action::Menu(Some(event.position)),
+            _ => return,
+        };
+        let at = root.pages.canvas.viewport().point(event.position);
+        let chosen = label_at(&lines, at, None).unwrap_or(index);
+        lines[chosen].seen(revision).act(root, action, cx);
+    });
+    let label = at()
         .id(named("edge-label", &id))
         .occlude()
         .justify_center()
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Right, right)
-        .on_mouse_down(MouseButton::Left, click);
-    if line.show {
-        label = label.child(
+        .on_any_mouse_down(click)
+        .child(
             kit::text::one_line(Type::Small, line.tint, words)
                 .bg(colors().well)
                 .px(XS)
                 .rounded(theme::RADIUS_CONTROL),
         );
-    }
-    let target = kit::named_target(target, gpui::Role::Button, name);
-    let stop = kit::focus::tab_stop(target, &focus, kit::focus::Ring::Border, window, cx);
-    (
-        stop.into_any_element(),
-        line.show.then(|| label.into_any_element()),
-    )
+    (stop.into_any_element(), Some(label.into_any_element()))
 }
 
 pub(super) enum Bar {

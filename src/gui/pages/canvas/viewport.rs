@@ -2103,9 +2103,9 @@ pub(super) fn render(
     let mut labels = Vec::new();
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
-        for line in lines.iter() {
+        for (index, line) in lines.iter().enumerate() {
             let from = line.edge(super::board(root).unwrap()).from.clone();
-            let (stop, label) = arrows::target(root, line, view, window, cx);
+            let (stop, label) = arrows::target(root, &lines, index, view, window, cx);
             targets.entry(from).or_default().push(stop);
             labels.extend(label);
         }
