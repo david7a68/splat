@@ -48,18 +48,12 @@ pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
 }
 
 pub fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
-    folder_and_setting(document).map(|(path, _)| path)
-}
-
-/// Read the path and the words in the folder field from the same campaign file.
-pub fn folder_and_setting(document: &CampaignDocument) -> Result<(PathBuf, String), FolderFault> {
-    let (choice, name) = FolderChoice::of(document)?;
-    Ok((choice.current(&document.campaign)?, name))
+    FolderChoice::of(document)?.0.current(&document.campaign)
 }
 
 /// Keep the choice when a drive is offline. A later scan only needs to check that path.
 #[derive(Clone, Default)]
-pub(crate) enum FolderChoice {
+pub enum FolderChoice {
     #[default]
     Default,
     Selected(PathBuf),
@@ -67,7 +61,8 @@ pub(crate) enum FolderChoice {
 }
 
 impl FolderChoice {
-    fn of(document: &CampaignDocument) -> Result<(Self, String), String> {
+    /// The saved words still belong in the field while the selected folder is offline.
+    pub fn of(document: &CampaignDocument) -> Result<(Self, String), String> {
         let entry = Entry::parse(&document.path, &document.text)?;
         let name = directory(&entry)?;
         let choice = if entry.fields.contains_key(FOLDER_FIELD) {
@@ -94,7 +89,7 @@ impl FolderChoice {
         }
     }
 
-    pub(crate) fn current(&self, campaign: &Campaign) -> Result<PathBuf, FolderFault> {
+    pub fn current(&self, campaign: &Campaign) -> Result<PathBuf, FolderFault> {
         match self {
             Self::Default => resolve(campaign, DEFAULT_FOLDER).map_err(Into::into),
             Self::Selected(path) if path.is_dir() => Ok(path.clone()),

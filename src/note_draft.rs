@@ -447,10 +447,15 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
-        let folder_back = || {
-            self.path
+        // A fresh check replaces a read error. The owner can accept a path even
+        // while a nested folder is gone. Only another write can clear a write error.
+        let rechecked = |failure: &Failure| match failure {
+            Failure::Read(_) => true,
+            Failure::FolderGone(_) => self
+                .path
                 .parent()
-                .is_some_and(|dir| fs::read_dir(dir).is_ok())
+                .is_some_and(|dir| fs::read_dir(dir).is_ok()),
+            Failure::Write(_) => false,
         };
         if let Some(campaign) = &self.campaign
             && let Err(error) = campaign.note_access(&self.path)
@@ -465,30 +470,24 @@ impl<F: NoteFile> FileDraft<F> {
                 _ => return Err(Refused::NotSaved(error.words())),
             };
             if matches!(check.try_exists(), Ok(false)) {
-                // The folder can return under another owner before its file returns.
-                if let NoteAccessError::Refused(why) = &error
-                    && let DraftState::Missing {
-                        problem: Some(problem @ Failure::FolderGone(_)),
-                        ..
-                    } = &mut self.state
-                    && folder_back()
+                let why = error.words();
+                if let DraftState::Missing {
+                    problem: Some(problem),
+                    ..
+                } = &mut self.state
+                    && rechecked(problem)
                 {
                     *problem = Failure::Read(why.clone());
                 }
-                return Err(Refused::Missing(error.words()));
+                return Err(Refused::Missing(why));
             }
             return Err(match error {
                 NoteAccessError::Read(why) => Refused::FolderRead(why),
                 NoteAccessError::Refused(why) => Refused::NotSaved(why),
             });
         }
-        // An owner can accept a path even when a nested folder is gone.
         if let DraftState::Missing { problem, .. } = &mut self.state {
-            problem.take_if(|failure| match failure {
-                Failure::Read(_) => true,
-                Failure::FolderGone(_) => folder_back(),
-                Failure::Write(_) => false,
-            });
+            problem.take_if(|failure| rechecked(failure));
         }
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
