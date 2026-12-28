@@ -999,6 +999,9 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
         }
         add(&item.entry.body.to_lowercase());
         crate::link_rename::escaped_paths(&item.entry.body, add);
+    }
+    // A new campaign note can complete a group or other link in a package.
+    if item.is_private() || item.in_world() {
         for (key, value) in item.entry.fields.iter() {
             values(key, add);
             values(value, add);
@@ -1232,10 +1235,12 @@ impl ContentIndex {
         })
     }
 
+    /// Only campaign files can take part in a rename or Undo.
     pub(crate) fn linking_candidates(&self, needle: &str) -> Vec<usize> {
         self.link_words()
             .holding_phrase(needle)
             .into_iter()
+            .filter(|&at| self.items[at].is_private())
             .filter(|&at| {
                 let mut found = false;
                 link_texts(&self.items[at], &mut |words| {

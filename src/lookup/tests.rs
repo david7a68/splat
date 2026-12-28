@@ -469,6 +469,13 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let key = "fen_book:creatures/bog-beast";
     let beast = creature("Bog Beast", &format!("splat_key: {key}\n"));
     put(shelf.path(), "Creatures/Bog Beast.md", &beast);
+    let scout = new_world("Esker", "  type: npc\n  part_of: ['[[Oren Vale]]']", "");
+    let scout_path = "NPCs/Esker.md";
+    put(
+        shelf.path(),
+        scout_path,
+        &scout.replace("Oren Vale", "Old Watch"),
+    );
     let mill =
         |body: &str| world_file(mill, "Old Mill", "  type: location\n  status: Ruined", body);
     let rook = |name: &str, fields: &str| {
@@ -557,6 +564,11 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let twin = |at: u128| world_file(Uuid::from_u128(7), &format!("Twin {at}"), "", "One id.\n");
     let wrong = "---\nsplat_schema: 2\nsplat_id: [\n---\n".into();
     let steps = [
+        (
+            "a package group appears",
+            "Notes/Oren Vale.md",
+            "# Oren Vale\n".into(),
+        ),
         ("words", play, told("Crossing", "- [ ] Find [[Lost Pier]].")),
         ("a title", play, told("Departure", "[[Rook]] left.")),
         (
@@ -679,6 +691,15 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna|ash|nobody|zurra|mentions:\"Nobody Here\"";
     let words: Vec<_> = words.split('|').collect();
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    // Changing a package field cannot select that note for this campaign.
+    index.link_words();
+    assert_eq!(leads(&index, "Esker", None), "no Esker");
+    put(shelf.path(), scout_path, &scout);
+    let owner = crate::library::OwnerKey::Package(modules[0].id);
+    index = index
+        .follow_files(&[(owner, scout_path.to_owned())].into())
+        .unwrap();
+    assert_eq!(leads(&index, "Esker", None), "no Esker");
     for files in steps.chunk_by(|a, b| a.0 == b.0) {
         let what = files[0].0;
         for (_, path, text) in files {
@@ -706,6 +727,20 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             let wanted = (std::cmp::Reverse(1), "Nobody Here".to_owned());
             assert!(index.world_checks.requests().contains_key(&wanted));
             assert!(!next.world_checks.requests().contains_key(&wanted));
+        }
+        if what == "a package group appears" {
+            let id = world::note_id("Notes/Oren Vale.md");
+            assert_eq!(names(&fresh, fresh.members(id).to_vec()), ["Esker"]);
+            assert_eq!(names(&next, next.members(id).to_vec()), ["Esker"]);
+            let at = next
+                .at_location(Folder::Package(modules[0].id), scout_path)
+                .unwrap();
+            assert_eq!(
+                next.groups_of(&next.items[at].entry),
+                [("Oren Vale".into(), next.position(id))]
+            );
+            // A campaign rename must not edit the package note.
+            assert!(index.linking_candidates("oren vale").is_empty());
         }
         let order = |index: &ContentIndex| {
             let mut rows = vec![None; index.items.len()];

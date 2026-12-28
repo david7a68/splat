@@ -825,7 +825,7 @@ impl ContentIndex {
             }
             if !kept {
                 moved.push(at);
-                if !item.is_note() {
+                if item.is_private() && !item.is_note() {
                     next.usable.as_mut()?.insert(item.entry.id);
                 }
             }
@@ -1105,9 +1105,7 @@ impl ContentIndex {
             old.spelling(&mut self.spelling, false);
         }
         item.spelling(&mut self.spelling, true);
-        if item.is_private()
-            && let Some(words) = self.link_words.get_mut()
-        {
+        if let Some(words) = self.link_words.get_mut() {
             words.replace(at, |add| link_texts(&item, add));
         }
         if item.is_note() {
