@@ -1163,6 +1163,7 @@ fn a_bad_selected_rule_keeps_the_party_editable() {
     shell.settle();
     shell.expect_contains("Rules/Encounter Initiative.md");
     shell.expect_contains("another campaign");
+    shell.expect_contains("Rules/Game.md");
     assert!(!shell.has_text(|s| s.contains("Save replaces")));
     shell.replace_in("Level", "4");
     shell.press("ctrl-s");
@@ -1301,6 +1302,7 @@ fn rules_and_runs_discard_and_undo() {
     std::fs::write(&game, &other).unwrap();
     shell.press("ctrl-s");
     shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("Rules/Game.md");
     assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
     assert_eq!(rules(&mut shell), saved_rules);
     assert_eq!(std::fs::read(&rule).unwrap(), before);

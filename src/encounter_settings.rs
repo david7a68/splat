@@ -1410,6 +1410,7 @@ mod tests {
         fs::write(&game, &other).unwrap();
         let why = options.save(&campaign, &document.text).unwrap_err();
         assert!(why.contains(rule), "{why}");
+        assert!(why.contains("Rules/Game.md"), "{why}");
         assert!(!dir.path().join(rule).exists());
         assert_eq!(fs::read_to_string(&campaign_md).unwrap(), document.text);
         assert_eq!(fs::read_to_string(&game).unwrap(), other);

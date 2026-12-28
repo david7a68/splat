@@ -1318,33 +1318,48 @@ impl OtherCampaigns {
     /// Check the actual destination, including a default path when no note was found.
     pub fn check_destination(&self, relative: impl AsRef<Path>) -> Result<(), String> {
         let path = relative.as_ref();
-        if let Some(file) = path.ancestors().find_map(|p| self.folders.get(p))
-            && self.unidentified(file)
-        {
-            return Err(format!(
-                "Check the campaign ID in {} before changing {}.",
-                file.display(),
-                path.display()
-            ));
-        }
-        let path = match &self.wrong_root {
-            Some(file) => Path::new(file),
-            None if self.contains(path) => path,
-            None => return Ok(()),
+        let distinct = |file: &Path| !path.as_os_str().is_empty() && file != path;
+        let file = match (self.wrong_root.as_deref(), self.owner_file(path)) {
+            (_, Some(file)) if self.unidentified(file) => {
+                return Err(if distinct(file) {
+                    format!(
+                        "Check the campaign ID in {} before changing {}.",
+                        file.display(),
+                        path.display()
+                    )
+                } else {
+                    format!("Check the campaign ID in {}.", file.display())
+                });
+            }
+            (Some(root), _) => Path::new(root),
+            (None, Some(file)) if distinct(file) => {
+                return Err(format!(
+                    "The path {} belongs to another campaign. Check {}.",
+                    path.display(),
+                    file.display()
+                ));
+            }
+            (None, Some(file)) => file,
+            (None, None) => return Ok(()),
         };
         Err(format!(
             "{} belongs to another campaign. Check the campaign folder.",
-            path.display()
+            file.display()
         ))
     }
 
     pub fn contains(&self, path: impl AsRef<Path>) -> bool {
+        self.owner_file(path.as_ref()).is_some()
+    }
+
+    fn owner_file(&self, path: &Path) -> Option<&Path> {
         if self.files.is_empty() {
-            return false;
+            return None;
         }
-        let path = path.as_ref();
-        path.ancestors().any(|p| self.folders.contains_key(p))
-            || path.to_str().is_some_and(|file| self.files.contains(file))
+        path.ancestors()
+            .find_map(|p| self.folders.get(p))
+            .map(PathBuf::as_path)
+            .or_else(|| self.files.get(path.to_str()?).map(Path::new))
     }
 }
 

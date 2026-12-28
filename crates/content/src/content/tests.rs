@@ -413,6 +413,17 @@ fn check_campaign_saves(compare: bool) {
     fs::write(&nested, &other).unwrap();
     assert!(check().unwrap_err().contains(path));
     check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+    assert_eq!(
+        check_campaign_note(root, owner, "Archive/Game.md").unwrap_err(),
+        "Archive/Game.md belongs to another campaign. Check the campaign folder."
+    );
+    // A campaign inside the archive owns its own folder.
+    let closer = "Archive/Sessions/Winter.md";
+    fs::write(root.join(closer), campaign(Uuid::from_u128(3))).unwrap();
+    let why = check().unwrap_err();
+    assert!(why.contains(path) && why.contains(closer), "{why}");
+    assert!(!why.contains("Archive/Game.md"), "{why}");
+    fs::remove_file(root.join(closer)).unwrap();
     fs::write(&nested, &own).unwrap();
     check().expect("An in-place edit restored the same owner");
     fs::write(&nested, &other).unwrap();
@@ -586,6 +597,14 @@ fn check_campaign_saves(compare: bool) {
     assert!(read().note(extra).is_none());
     let reason = check().unwrap_err();
     assert!(reason.contains("Archive/Game.md"), "{reason}");
+    assert!(
+        reason.contains("campaign ID") && reason.contains(path),
+        "{reason}"
+    );
+    assert_eq!(
+        check_campaign_note(root, owner, "Archive/Game.md").unwrap_err(),
+        "Check the campaign ID in Archive/Game.md."
+    );
     fs::write(&nested, "").unwrap();
     assert!(check().unwrap_err().contains("Archive/Game.md"));
     assert!(batch().unwrap_err().contains("Archive/Game.md"));
@@ -614,6 +633,10 @@ fn check_campaign_saves(compare: bool) {
     assert!(batch().is_err());
     fs::write(&manifest, &other).unwrap();
     assert!(check_campaign_note(root, owner, "Sessions/Two.md").is_err());
+    assert_eq!(
+        check().unwrap_err(),
+        "Campaign.md belongs to another campaign. Check the campaign folder."
+    );
     fs::remove_file(&copy).unwrap();
     fs::write(&manifest, &own).unwrap();
 
