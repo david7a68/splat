@@ -4982,6 +4982,97 @@ fn the_encounters_loot_list() {
     );
 }
 
+#[test]
+fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
+    const FIELD: &str = "Add loot to the encounter";
+    const DIR: &str = "Items/Northern coast/Salvage found during the third watch/Guardhouse";
+    let widths = crate::gui::harness::layouts("loot-files", Seed::Loot, |shell| {
+        let root = shell.campaign().path;
+        std::fs::create_dir_all(root.join(DIR)).unwrap();
+        let files = ["Glimmer at night", "Glimmer"];
+        for name in files {
+            let path = format!("{DIR}/{name}.md");
+            let fields = format!(
+                "splat_id: {}\nsplat_kind: item\nsplat_name: Glimmer\nsplat_item: {{category: wondrous_item, rarity: rare}}\n",
+                splat::character::stable_id(&path)
+            );
+            let text = splat::content::formats::fixture(&path, &fields, name).unwrap();
+            crate::test_support::write_note_fixture(&root, &path, None, &text).unwrap();
+        }
+        shell.reload_index(None);
+        ready(shell);
+        reads_done(shell);
+        open_encounter(shell, crate::fixtures::RUN);
+        shell.scroll_into_view("All items for the encounter");
+        shell.click("All items for the encounter");
+        shell.type_in(FIELD, "Glimmer");
+        let panel = shell.expect_unclipped("Loot items");
+        let title = |name: &str| format!("Glimmer · Campaign · {name}.md");
+        let link = |name: &str| format!("[[{DIR}/{name}|Glimmer]]");
+        let buttons = |shell: &mut Shell, name: &str| {
+            let label = title(name);
+            let button = shell.expect_unclipped(&format!("Add {label} to loot"));
+            let open = shell.expect_unclipped(&format!("Open {label} in Lookup"));
+            let (_, detail) = shell
+                .unique_text(|words, at| {
+                    words.ends_with(&format!(" · {name}.md"))
+                        && at.top() >= open.top()
+                        && at.top() <= open.bottom() + px(4.)
+                })
+                .expect("the file beside the choice");
+            assert!(detail.right() < button.left() && open.right() < button.left());
+            button
+        };
+        shell.capture_layout("loot-files");
+        let first = buttons(shell, files[0]);
+        let second = buttons(shell, files[1]);
+        assert!(first.bottom() <= second.top() && panel.contains(&second.center()));
+        if shell.size().width == px(1200.) {
+            let before = loot(shell);
+            shell.screen_reader();
+            for name in files {
+                shell.accessible("Button", &format!("Add {} to loot", title(name)));
+                shell.accessible("Link", &format!("Open {} in Lookup", title(name)));
+            }
+            shell.tab_to_active_row(FIELD);
+            shell.expect_accessible_focus(&title(files[0]));
+            shell.press("down");
+            shell.expect_accessible_focus(&title(files[1]));
+            shell.press("up");
+            shell.press("enter");
+            assert_eq!(loot(shell).last(), Some(&link(files[0])));
+            shell.expect_contains(&format!("Added “{}” to encounter loot.", title(files[0])));
+            shell.press("ctrl-z");
+            assert_eq!(loot(shell), before);
+            shell.click(FIELD);
+            shell.replace_in(FIELD, "Glimmer");
+            shell.press("down enter");
+            assert_eq!(loot(shell).last(), Some(&link(files[1])));
+            shell.click("Back to participants");
+            let added = title(files[1]);
+            shell.expect_unclipped(&format!("Open {added} in Lookup"));
+            let line = before.len() + 1;
+            shell.click(&format!("More actions for the encounter loot line {line}"));
+            shell.click("Remove");
+            shell.expect_contains(&format!("Removed {added} from encounter loot."));
+            assert_eq!(loot(shell), before);
+            shell.type_in(FIELD, "Glimmer");
+            shell.scroll_into_view(&format!("Add {added} to loot"));
+            buttons(shell, files[0]);
+            buttons(shell, files[1]);
+            shell.capture_step("loot-files__quick");
+            shell.click(&format!("Add {added} to loot"));
+            assert_eq!(loot(shell).last(), Some(&link(files[1])));
+        }
+        panel.size
+    });
+    assert!(widths.compact.width > widths.minimum.width);
+    assert!(
+        widths.desktop.height > widths.compact.height
+            && widths.full_4k.height > widths.desktop.height
+    );
+}
+
 /// The item browser: its quantity, its filter and its link are those of the saved line.
 #[test]
 fn browse_loot_sources() {

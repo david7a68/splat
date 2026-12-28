@@ -251,7 +251,8 @@ impl List {
         let (words, undo) = match (at, rewards.as_slice()) {
             (Some(_), _) => (format!("Updated the roll for {owner}."), "Undo change loot"),
             (None, [line]) => {
-                let line = loot_editor::plain(line);
+                let catalogue = loot_editor::catalogue(&root.ctx);
+                let line = named_loot(catalogue.as_deref(), line);
                 (format!("Added “{line}” to {owner}."), "Undo add loot")
             }
             (None, rewards) => {
@@ -403,6 +404,18 @@ fn with_count(line: &str, count: u32) -> String {
     }
 }
 
+fn qualified(words: String, place: Option<&str>) -> String {
+    match place {
+        Some(place) => format!("{words} · {place}"),
+        None => words,
+    }
+}
+
+fn named_loot(catalogue: Option<&Catalogue>, line: &str) -> String {
+    let place = catalogue.and_then(|source| source.place(source.item(line)?));
+    qualified(loot_editor::plain(line), place.as_deref())
+}
+
 fn row(
     root: &mut SplatRoot,
     list: &List,
@@ -443,7 +456,7 @@ fn row(
         .gap(S)
         .min_h(Density::Read.control())
         .child(stepper);
-    let removed = loot_editor::plain(line);
+    let removed = named_loot(catalogue, line);
     let remove = list.press(cx, move |root, list| {
         list.remove(root, at, &removed);
     });
@@ -627,11 +640,11 @@ struct Suggestion {
 }
 
 impl Suggestion {
-    fn item(list: &List, item: &loot_editor::Item) -> Self {
+    fn item(list: &List, item: &loot_editor::Item, catalogue: &Catalogue) -> Self {
         Self {
             id: format!("item:{}:{}", list.key, item.link),
             line: item.link.clone(),
-            title: item.name.clone(),
+            title: qualified(item.name.clone(), catalogue.place(item).as_deref()),
             detail: item.detail.clone(),
         }
     }
@@ -650,8 +663,16 @@ impl Suggestion {
             let id = name_id(format!("loot-read:{}", self.id));
             linked(id, &self.line, catalogue, Label::Item, cx)
         };
-        let words =
-            kit::list::two_lines(title, kit::secondary_text(self.detail.clone()).truncate());
+        let file = catalogue.and_then(|source| source.file(source.item(&self.line)?));
+        let detail = match file {
+            Some(file) => kit::text::path_line(
+                Type::Small,
+                colors().muted,
+                format!("{} · {file}", self.detail),
+            ),
+            None => kit::secondary_text(self.detail.clone()).truncate(),
+        };
+        let words = kit::list::two_lines(title, detail);
         let line = self.line.clone();
         let label = if list.in_cell {
             format!("Add {} to {}", self.title, list.name)
@@ -702,7 +723,7 @@ fn suggestions(
             .items
             .iter(catalogue)
             .take(QUICK_ITEMS)
-            .map(|item| Suggestion::item(list, item)),
+            .map(|item| Suggestion::item(list, item, catalogue)),
     );
     rows
 }
@@ -976,7 +997,7 @@ fn all_items(
         let state = target.state(root);
         let listens = state.listens || state.items.focused(window);
         let item = rows.get(&source, at)?;
-        let suggestion = Suggestion::item(&target, item);
+        let suggestion = Suggestion::item(&target, item, &source);
         let row = suggestion
             .row(
                 &target,
@@ -1359,8 +1380,10 @@ fn linked(
             text
         });
     };
-    let link = kit::Link::object(id, label.clone(), Some(to.clone()))
-        .name(format!("Open {label} in Lookup"))
+    let place = item.and_then(|item| catalogue?.place(item));
+    let name = qualified(label.clone(), place.as_deref());
+    let link = kit::Link::object(id, label, Some(to.clone()))
+        .name(format!("Open {name} in Lookup"))
         .on_click(app_act(cx, move |app| app.lookup.open_destination(&to)));
     let link = if matches!(style, Label::Item) {
         link.cut()
@@ -1369,7 +1392,12 @@ fn linked(
     };
     let own = splat_content_ui::library::BUILTIN_NAME;
     // An item suggestion already gives the source in its detail line.
-    let source = item.filter(|item| !matches!(style, Label::Item) && item.source != own);
-    let source = source.map(|item| kit::secondary_text(item.source.clone()).truncate());
+    let source =
+        item.filter(|_| !matches!(style, Label::Item))
+            .and_then(|item| match place {
+                Some(place) => Some(kit::text::path_line(Type::Small, colors().muted, place)),
+                None => (item.source != own)
+                    .then(|| kit::secondary_text(item.source.clone()).truncate()),
+            });
     row.child(div().min_w_0().child(link)).children(source)
 }

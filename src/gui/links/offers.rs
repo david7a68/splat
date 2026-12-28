@@ -3,7 +3,7 @@ use super::{NoteKey, event_row, note_key, note_row};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{PickerRow, picker::Detail};
 use crate::lookup::card::first_words;
-use crate::lookup::{ContentIndex, Item, NoteFile, own_end, panel_view::Shown};
+use crate::lookup::{ContentIndex, Item, NoteFile, PathEnds, panel_view::Shown};
 use crate::timeline::EventNames;
 use crate::world::{Role, lines::linked_notes};
 use std::cmp::Reverse;
@@ -201,9 +201,10 @@ impl Offers {
             }
             let (item, all) = (item(row)?, all.filter_map(item).collect::<Vec<_>>());
             let paths: Vec<_> = all.iter().map(|item| item.entry.path.as_str()).collect();
+            let ends = PathEnds::new(&paths);
             let file = |item: &Item| {
                 let path = item.entry.path.as_str();
-                own_end(path, &paths).unwrap_or(path).to_owned()
+                ends.own(path).unwrap_or(path).to_owned()
             };
             let words = (item.entry.kind == "rule").then(|| own_words(item, &all, first_words));
             words.flatten().or_else(|| own_words(item, &all, file))

@@ -130,16 +130,22 @@ pub use splat_campaign::{LISTED_NAMES, name_list};
 
 /// For each file, the shortest end of its folder that no other file here has: `East/`, or
 /// `…/East/Old/`. Two files of one folder have their file names.
-fn path_ends<'a>(paths: &[&'a str]) -> Vec<String> {
+pub fn path_ends<'a>(paths: &[&'a str]) -> Vec<String> {
     let folder = |path: &&'a str| path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let folders: Vec<_> = paths.iter().map(folder).collect();
+    let mut counts = HashMap::new();
+    for &folder in &folders {
+        *counts.entry(folder).or_insert(0) += 1;
+    }
+    let files = crate::lookup::PathEnds::new(paths);
+    let dirs = crate::lookup::PathEnds::new(&folders);
     let end = |(path, own): (&&str, &&str)| {
-        let beside = folders.iter().filter(|folder| *folder == own).count() > 1;
+        let beside = counts[own] > 1;
         let (whole, all) = match beside {
-            true => (*path, paths),
-            false => (*own, &*folders),
+            true => (*path, &files),
+            false => (*own, &dirs),
         };
-        let end = crate::lookup::own_end(whole, all).unwrap_or(whole);
+        let end = all.own(whole).unwrap_or(whole);
         let cut = if end != whole && end.contains('/') {
             "…/"
         } else {

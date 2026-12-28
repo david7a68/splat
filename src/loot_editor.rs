@@ -56,6 +56,8 @@ struct Items {
     /// index and every result group, even when two titles are identical.
     by_name: Arc<HashMap<String, Option<usize>>>,
     by_link: Arc<HashMap<String, usize>>,
+    /// A file or folder distinguishes equal names from the same source.
+    files: Arc<HashMap<usize, String>>,
     shelf: Shelf,
     order: Arc<Vec<usize>>,
 }
@@ -125,6 +127,22 @@ impl Items {
                 .or_insert(Some(slot));
             by_link.insert(item.link.clone(), slot);
         }
+        let mut shared = HashMap::<_, Vec<usize>>::new();
+        for (slot, &at) in order.iter().enumerate() {
+            let item = items[at];
+            let name = folded(&item.name);
+            if by_name[&name].is_none() {
+                shared.entry((name, &item.source)).or_default().push(slot);
+            }
+        }
+        let mut files = HashMap::new();
+        for slots in shared.into_values().filter(|group| group.len() > 1) {
+            let paths: Vec<_> = slots
+                .iter()
+                .map(|&slot| items[order[slot]].path.as_str())
+                .collect();
+            files.extend(slots.into_iter().zip(crate::library::path_ends(&paths)));
+        }
         for (title, hit) in aliases {
             by_name.entry(title).or_insert(hit);
         }
@@ -132,6 +150,7 @@ impl Items {
             generation,
             by_name: Arc::new(by_name),
             by_link: Arc::new(by_link),
+            files: Arc::new(files),
             shelf: Shelf {
                 lines: SearchIndex::for_lines(order.len(), |slot, add| {
                     Self::words(items[order[slot]], add);
@@ -194,6 +213,22 @@ impl Catalogue {
 
     pub fn choices(&self) -> &Choices {
         &self.items.choices
+    }
+
+    /// A filter can hide the other item. Keep the same name even then, and after Add.
+    pub fn file(&self, item: &Item) -> Option<&str> {
+        let slot = self.items.by_link.get(&item.link)?;
+        self.items.files.get(slot).map(String::as_str)
+    }
+
+    pub fn place(&self, item: &Item) -> Option<String> {
+        if self.items.by_name.get(&folded(&item.name))?.is_some() {
+            return None;
+        }
+        Some(match self.file(item) {
+            Some(file) => format!("{} · {file}", item.source),
+            None => item.source.clone(),
+        })
     }
 
     pub fn item(&self, line: &str) -> Option<&Item> {
@@ -523,6 +558,7 @@ mod tests {
             items: Arc::new(
                 [Item {
                     name: "Potion of Healing".into(),
+                    path: "Potion of Healing.md".into(),
                     lower: "potion of healing".into(),
                     link: "[[Potion of Healing]]".into(),
                     detail: "Potion".into(),
@@ -545,6 +581,7 @@ mod tests {
         let mut source = sources();
         let mut other = source.items[0].clone();
         other.link = "[[elsewhere|Potion of Healing]]".into();
+        other.path = "elsewhere.md".into();
         other.facts = Default::default();
         source.items = Arc::new(source.items.iter().cloned().chain([other]).collect());
         let catalog = Catalogue::new(Arc::new(source), 1, None);
@@ -575,6 +612,7 @@ mod tests {
                 item.name = name.into();
                 item.lower = name.to_lowercase();
                 item.link = format!("[[Book {i}|{name}]]");
+                item.path = format!("Book {i}.md");
                 item
             });
         sample.items = Arc::new(sample.items.iter().cloned().chain(extra).collect());
@@ -810,6 +848,7 @@ mod tests {
                 item.name = format!("Potion {:05}", place / 2);
                 item.lower = item.name.to_lowercase();
                 item.link = format!("[[Book {place}|{}]]", item.name);
+                item.path = format!("Book {place}.md");
                 if place % 2 == 0 {
                     item.facts = Default::default();
                 }
@@ -841,6 +880,10 @@ mod tests {
                     let expected = &catalog.sources.items[size - place - 1];
                     let item = rows.get(&catalog, row).unwrap();
                     assert_eq!(item.link, expected.link);
+                    assert_eq!(
+                        catalog.file(item),
+                        Some(format!("Book {place}.md").as_str())
+                    );
                     assert_eq!(catalog.item(&item.link), Some(expected));
                     assert_eq!(rows.row_of(&catalog, &expected.link), Some(row));
                 }
