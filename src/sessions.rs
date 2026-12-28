@@ -16,6 +16,8 @@ pub use clip::*;
 pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
+#[path = "sessions/search.rs"]
+mod search;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteView {
@@ -2520,6 +2522,29 @@ mod tests {
         let file = fs::File::options().write(true).open(path(1)).unwrap();
         file.set_modified(stamp).unwrap();
         folder.scan(dir.path(), now);
+        assert_eq!(found(&folder, "dawn1"), [ids[1]]);
+        // Each copy can supply a match. Two copies cannot share the words of one match.
+        let copy = dir.path().join("Session 1 (copy).md");
+        fs::write(&copy, file_of(ids[1], "Midnight")).unwrap();
+        folder.scan(dir.path(), later());
+        assert_eq!(found(&folder, "midnight"), [ids[1]]);
+        assert!(found(&folder, "midnight dawn1").is_empty());
+        fs::write(
+            &copy,
+            file_of(ids[1], "Midnight").replace("Words.", "Distant stars."),
+        )
+        .unwrap();
+        let revision = folder.words_revision();
+        assert!(
+            !folder.read_checked(&copy, later()),
+            "the list is unchanged"
+        );
+        assert_ne!(folder.words_revision(), revision, "the words changed");
+        assert_eq!(found(&folder, "stars midnight"), [ids[1]]);
+        assert!(found(&folder, "stars dawn1").is_empty());
+        fs::remove_file(copy).unwrap();
+        folder.scan(dir.path(), later());
+        assert!(found(&folder, "stars").is_empty());
         assert_eq!(found(&folder, "dawn1"), [ids[1]]);
     }
 

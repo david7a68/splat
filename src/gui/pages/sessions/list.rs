@@ -19,6 +19,18 @@ fn row_height() -> Pixels {
     Density::Glance.control() + S
 }
 
+impl kit::RowIds for ListModel {
+    fn id(&self, row: usize) -> Option<gpui::SharedString> {
+        kit::key_list::visit(1);
+        Some(self.rows.id(row)?.to_string().into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        kit::key_list::visit(1);
+        self.rows.row_of_id(id.parse().ok()?)
+    }
+}
+
 fn keys(
     root: &mut SplatRoot,
     model: &std::rc::Rc<ListModel>,
@@ -29,11 +41,7 @@ fn keys(
         .gv_list_selected(model)
         .and_then(|row| sessions.gv_list_id(model, row))
         .map(|id| id.to_string());
-    let sessions = &root.app.sessions;
-    let index = root.pages.sessions.list_index.of(model, |model| {
-        let ids = (0..model.rows.len()).map(|row| sessions.gv_list_id(model, row));
-        ids.map(|id| Some(id?.to_string().into())).collect()
-    });
+    let index = std::rc::Rc::clone(model);
     let acted = std::rc::Rc::clone(model);
     kit::Keys::new(
         model.rows.len(),
@@ -125,7 +133,7 @@ fn search(
         SEARCH,
         words,
         "Search the sessions",
-        "Find a session…",
+        "Find…",
         cx,
         |root, words| {
             words.clone_into(&mut root.app.sessions.list_search);
@@ -158,7 +166,7 @@ fn row(
     let c = colors();
     let sessions = &root.app.sessions;
     let locked = super::locked(root);
-    let note = &sessions.gv_notes()[model.rows[at]];
+    let note = &sessions.gv_notes()[model.rows.get(at).expect("a visible row")];
     let id = note.id;
     let stage = sessions.row_stage(id, &root.app.timeline);
     let selected = sessions.gv_selected() == Some(id);

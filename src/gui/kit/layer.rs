@@ -32,6 +32,8 @@ pub(super) struct Layers {
     pub(super) popup: super::menu::OpenPopup,
     pub(super) rolls: super::roll_link::RollMenu,
     pub(super) dialog: Option<super::OnAct>,
+    /// Only while laying out a layer over the page and its result.
+    pub(super) placing_layer: bool,
     raised: bool,
     anchors: HashMap<ElementId, Anchor>,
 }
@@ -316,6 +318,7 @@ fn placed_layer(
                 .max_w(width)
                 .child(layer(width, below.max(above)))
                 .into_any_element();
+            let parent = std::mem::replace(&mut of(window, cx).placing_layer, true);
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
             let right = room.right() - size.width;
             let x = trigger.left().min(right).max(room.left());
@@ -330,6 +333,7 @@ fn placed_layer(
                 push_room(room.left()..room.right());
             }
             child.prepaint_at(position, window, cx);
+            of(window, cx).placing_layer = parent;
             if at_line {
                 ROOMS.with_borrow_mut(Vec::pop);
             }

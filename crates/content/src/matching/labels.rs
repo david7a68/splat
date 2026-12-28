@@ -303,10 +303,19 @@ impl Labels {
 
     /// Keep each note at its best title or alias rank.
     pub fn ranks(&self, words: &str) -> [RoaringBitmap; 4] {
+        self.ranked(words, Match::Value)
+    }
+
+    /// Like name_fit, but keep ties in list order regardless of the name's length.
+    pub fn link_ranks(&self, words: &str) -> [RoaringBitmap; 4] {
+        self.ranked(words, Match::Link)
+    }
+
+    fn ranked(&self, words: &str, kind: Match) -> [RoaringBitmap; 4] {
         let mut ranks = std::array::from_fn(|_| RoaringBitmap::new());
         if !words.is_empty() {
             for field in &self.0 {
-                let tiers = field.tiers(words, Match::Value);
+                let tiers = field.tiers(words, kind);
                 for (rank, rows) in ranks.iter_mut().zip(tiers) {
                     *rank |= rows;
                 }

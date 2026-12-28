@@ -70,7 +70,7 @@ impl kit::PickerSource<SplatRoot> for Choices {
         }
         let sessions = &root.app.sessions;
         let found = sessions.list_of(words, self.twins.clone());
-        match self.skip.and_then(|id| sessions.place_of(id)) {
+        match self.skip.and_then(|id| found.rows.place_of(id)) {
             Some(skip) => found.without(skip),
             None => found,
         }
@@ -89,7 +89,7 @@ impl kit::PickerSource<SplatRoot> for Choices {
         let sessions = &root.app.sessions;
         range
             .filter_map(|row| {
-                let note = sessions.gv_notes().get(*found.rows.get(row)?)?;
+                let note = sessions.gv_notes().get(found.rows.get(row)?)?;
                 let (path, excerpt) = sessions.list_facts(found, row);
                 use kit::picker::Detail;
                 let detail = match (excerpt, path) {
@@ -110,7 +110,7 @@ impl kit::PickerSource<SplatRoot> for Choices {
 
     fn sides(&self, root: &SplatRoot, found: &ListModel, row: usize) -> kit::picker::Sides {
         let sessions = &root.app.sessions;
-        let note = |row: usize| sessions.gv_notes().get(*found.rows.get(row)?);
+        let note = |row: usize| sessions.gv_notes().get(found.rows.get(row)?);
         let Some(own) = note(row) else {
             return kit::picker::Sides::default();
         };
@@ -135,9 +135,8 @@ impl kit::PickerSource<SplatRoot> for Choices {
         }
     }
 
-    fn position(&self, root: &SplatRoot, found: &ListModel, key: &Uuid) -> Option<usize> {
-        let place = root.app.sessions.place_of(*key)?;
-        found.row_of(place)
+    fn position(&self, _: &SplatRoot, found: &ListModel, key: &Uuid) -> Option<usize> {
+        found.rows.row_of_id(*key)
     }
 }
 

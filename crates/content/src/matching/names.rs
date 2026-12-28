@@ -18,7 +18,7 @@ fn tested(count: usize) {
 /// Each byte has a column for its offset. Intersect consecutive columns
 /// to find even a long phrase without visiting the names.
 #[derive(Clone, Default)]
-pub(super) struct Columns(OrdMap<(u8, usize), Arc<RoaringBitmap>>);
+pub struct Columns(OrdMap<(u8, usize), Arc<RoaringBitmap>>);
 
 impl Columns {
     pub fn new(rows: impl Iterator<Item = impl AsRef<str>>) -> Self {
@@ -84,8 +84,24 @@ impl Columns {
             .map(move |(&(_, offset), _)| (offset, self.starting_at(offset, part)))
     }
 
+    /// Indexed text containing this part. A blank part matches no text.
     pub fn holding(&self, part: &str) -> RoaringBitmap {
+        if part.is_empty() {
+            return RoaringBitmap::new();
+        }
         self.occurrences(part).map(|(_, rows)| rows).union()
+    }
+
+    /// Positions containing every part, or None when no part was supplied.
+    pub fn holding_each<'a>(
+        &self,
+        parts: impl IntoIterator<Item = &'a str>,
+    ) -> Option<RoaringBitmap> {
+        parts
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(|part| self.holding(part))
+            .reduce(|a, b| a & b)
     }
 }
 
@@ -146,11 +162,7 @@ impl NameList {
 
     /// The places whose words hold each of these parts, in any order.
     pub fn holding_each<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Shown {
-        let kept = parts
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .map(|part| self.columns.holding(part))
-            .reduce(|a, b| a & b);
+        let kept = self.columns.holding_each(parts);
         Shown(kept.map_or_else(|| self.all.clone(), Arc::new))
     }
 }

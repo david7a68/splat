@@ -1099,6 +1099,17 @@ fn notebook_layout() {
                     assert!(story.right() < split.left() && pin.right() < split.left());
                 }
             }
+            let hint = shell.target_starting("Hint for Search the sessions: ");
+            let (_, hint) = hint.split_once(": ").unwrap();
+            let room = shell
+                .expect_unclipped("Search the sessions words")
+                .size
+                .width;
+            let needs = shell.read_window(|window, _| measure::width(window, Type::Body, hint));
+            assert!(
+                needs <= room,
+                "the hint {hint:?} needs {needs:?} but has {room:?}"
+            );
             let stage = "Planned";
             let needs = shell.read_window(|window, _| measure::width(window, Type::Small, stage));
             let row = format!("id:session-row-{}", shell.selected_session().unwrap());
@@ -3417,32 +3428,125 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
     assert!(views.minimum > 8 && views.minimum < views.compact);
     assert!(views.compact < views.desktop && views.desktop < views.tall);
     // With 1,500 sessions only the rows in view are drawn, wherever the open session stands.
-    let mut shell = Shell::new("session-picker-many", Seed::Campaign);
-    weekly_sessions(&mut shell, 1_500);
-    shell.click("Session");
-    shell.open_session(Some(uuid::Uuid::from_u128(700)));
-    shell.press("ctrl-shift-o");
-    let drawn = rows(&mut shell);
-    assert!(
-        drawn
-            .iter()
-            .any(|(_, name)| name.starts_with("Session 700:"))
-    );
-    assert!(drawn.len() <= views.compact + 3, "{} rows", drawn.len());
-    shell.capture("session-picker-many__1200x800");
-    // Each frame asks for the row of the open session, also in a search that finds them all.
-    let (list, night) = shell.read_app(|app| {
-        let sessions = &app.sessions;
-        let night = |number| sessions.place_of(uuid::Uuid::from_u128(number)).unwrap();
-        (sessions.list_of("night", Default::default()), night(700))
-    });
-    let known = |list: &crate::sessions::page::ListModel| {
-        let mut rows = list.rows.iter().enumerate();
-        rows.all(|(row, place)| list.row_of(*place) == Some(row))
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::gui::kit::key_list::take_visits;
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+    let visits = || {
+        NAMES_TESTED.get() + POSTINGS_READ.get() + entry_work_done()[EntryWork::SearchRow as usize]
     };
-    assert!(list.rows.len() == 1_500 && known(&list));
-    let list = list.without(night);
-    assert!(list.rows.len() == 1_499 && known(&list) && list.row_of(night).is_none());
+    let costs = [(375, 175), (1_500, 700)].map(|(count, open)| {
+        let mut shell = Shell::new("session-picker-many", Seed::Campaign);
+        weekly_sessions(&mut shell, count);
+        let count = count as usize;
+        let id = |n: usize| uuid::Uuid::from_u128(n as u128);
+        shell.click("Session");
+        shell.open_session(Some(id(open)));
+        shell.press("ctrl-shift-o");
+        let drawn = rows(&mut shell);
+        assert!(
+            drawn
+                .iter()
+                .any(|(_, name)| name.starts_with(&format!("Session {open}:")))
+        );
+        assert!(drawn.len() <= views.compact + 3, "{} rows", drawn.len());
+        if count == 1_500 {
+            shell.capture("session-picker-many__1200x800");
+        }
+        // Read the head, middle and tail without walking the rows in between.
+        let direct = ["n", "ni", "night", "lantern", "night lantern"].map(|words| {
+            shell.read_app(|app| {
+                let sessions = &app.sessions;
+                let skip = sessions.place_of(id(open)).unwrap();
+                let before = visits();
+                let list = sessions.list_of(words, Default::default());
+                assert_eq!(list.rows.len(), count);
+                assert_eq!(list.row_of(skip), Some(count - open));
+                assert_eq!(sessions.gv_list_id(&list, count - 1), Some(id(1)));
+                let list = list.without(skip);
+                assert_eq!(list.rows.len(), count - 1);
+                assert_eq!(list.row_of(skip), None);
+                for number in [count, open + 1, open - 1, 1] {
+                    let row = count - number - usize::from(number < open);
+                    assert_eq!(sessions.gv_list_id(&list, row), Some(id(number)));
+                    let (_, line) = sessions.list_facts(&list, row);
+                    let body = words.contains("lantern");
+                    assert_eq!(line.as_deref(), body.then_some("Lantern."));
+                }
+                visits() - before
+            })
+        });
+        // Each frame asks for the row of the open session, also in a search that finds them all.
+        let (list, night) = shell.read_app(|app| {
+            let sessions = &app.sessions;
+            (
+                sessions.list_of("night", Default::default()),
+                sessions.place_of(id(open)).unwrap(),
+            )
+        });
+        let mut known = |list: &crate::sessions::page::ListModel| {
+            shell.read_app(|app| {
+                let sessions = &app.sessions;
+                (0..list.rows.len()).all(|row| {
+                    let id = sessions.gv_list_id(list, row).unwrap();
+                    list.row_of(sessions.place_of(id).unwrap()) == Some(row)
+                })
+            })
+        };
+        assert!(list.rows.len() == count && known(&list));
+        let list = list.without(night);
+        assert!(list.rows.len() == count - 1 && known(&list) && list.row_of(night).is_none());
+        shell.type_text("night");
+        let newest = format!("Session {count}:");
+        assert!(rows(&mut shell)[0].1.starts_with(&newest));
+        shell.press("pagedown pagedown");
+        let scrolled = rows(&mut shell);
+        assert!(!scrolled.is_empty() && !scrolled[0].1.starts_with(&newest));
+        shell.press("pageup pageup enter");
+        assert_eq!(shell.selected_session(), Some(id(count)));
+        shell.press("ctrl-shift-p");
+        shell.type_text("lantern");
+        shell.press("enter");
+        let next = count - 1;
+        shell.expect_words(&format!("Session {next}: Night {next}"));
+        assert_eq!(shell.selected_session(), Some(id(count)));
+        shell.press("escape ctrl-\\");
+        shell.expect_unclipped("Search the sessions");
+        take_visits();
+        shell.type_text("n");
+        shell.settle();
+        let keys = take_visits();
+        shell.press("enter");
+        assert_eq!(shell.selected_session(), Some(id(count)));
+        (direct, keys)
+    });
+    eprintln!("Session search and keyboard visits: {costs:?}");
+    assert!(
+        costs
+            .iter()
+            .all(|(direct, keys)| direct.iter().all(|n| (9..=40).contains(n))
+                && (1..200).contains(keys)),
+        "session search and keyboard visits at 375 and 1,500 sessions: {costs:?}"
+    );
+
+    // A result at the foot of the page is behind the picker.
+    let mut shell = Shell::new("session-picker-over-result", Seed::Campaign);
+    weekly_sessions(&mut shell, 44);
+    shell.click("Session");
+    shell.open_session(Some(uuid::Uuid::from_u128(40)));
+    plan_travel_on_new_day(&mut shell);
+    let bar = shell.expect_unclipped("Window results");
+    shell.capture_step("session-picker__before-result");
+    shell.press("ctrl-shift-o");
+    let list = shell.expect_unclipped("Session picker choices");
+    assert!(list.intersects(&bar), "{list:?} must cross {bar:?}");
+    shell.turn_wheel(list.center(), -5000.);
+    let last = rows(&mut shell).pop().unwrap();
+    shell.capture_step("session-picker__over-result");
+    assert!(last.1.starts_with("Session 1: Night 1"));
+    assert!(
+        last.0.bottom() >= list.bottom() - crate::gui::theme::S,
+        "{last:?} in {list:?}"
+    );
 }
 
 /// Whether the second line of a list row shows a match: brighter words, and no box behind them.
@@ -3546,6 +3650,95 @@ fn the_list_finds_and_opens_sessions() {
             app.sessions.gv_notes()[open.unwrap()].number
         });
         assert_eq!(open, number, "{words}");
+    }
+    // All ranks in order, including ties, a word part and a date. The session
+    // number wins over its occurrence in another label or in the date.
+    let matches = |shell: &mut Shell, words| {
+        shell.read_app(|app| {
+            let sessions = &app.sessions;
+            let found = sessions.list_of(words, Default::default());
+            (0..found.rows.len())
+                .map(|row| sessions.gv_list_id(&found, row).unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+    let ids = |numbers: &[u128]| {
+        numbers
+            .iter()
+            .copied()
+            .map(uuid::Uuid::from_u128)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(matches(&mut shell, "LAM"), ids(&[73, 74]));
+    assert_eq!(matches(&mut shell, "70 Mill"), ids(&[71, 70]));
+    assert_eq!(matches(&mut shell, "2026 mill").len(), 63);
+    let all = matches(&mut shell, " -- ");
+    assert_eq!(all.len(), 66);
+    assert_eq!(matches(&mut shell, "mill 2026"), all[2..all.len() - 1]);
+    assert_eq!(
+        matches(&mut shell, "lantern"),
+        (2..62).rev().map(uuid::Uuid::from_u128).collect::<Vec<_>>()
+    );
+    // Compare the whole order with a direct reading of this small folder.
+    let notes = shell.read_app(|app| app.sessions.gv_notes().to_vec());
+    let bodies: Vec<_> = notes
+        .iter()
+        .map(|note| {
+            let text = std::fs::read_to_string(&note.path).unwrap();
+            crate::sessions::body_of(&text).to_lowercase()
+        })
+        .collect();
+    for query in [
+        " -- ",
+        "3",
+        "#7",
+        "session 4",
+        "lamp",
+        "lam",
+        "road",
+        "lantern",
+        "70 mill",
+        "mill 2026",
+        "mill 61",
+        "01",
+        "2026-02-01",
+        "ferry mill",
+        "gulls road",
+    ] {
+        let query = query.trim();
+        let parts: Vec<_> = splat_content::matching::words(query).collect();
+        let mut expected = Vec::new();
+        for (note, body) in notes.iter().zip(&bodies) {
+            let title = note.title.trim().to_lowercase();
+            let label = note.label().to_lowercase();
+            let number = query
+                .strip_prefix("session")
+                .unwrap_or(query)
+                .trim_start_matches([' ', '#']);
+            let fits = [title.as_str(), label.as_str()]
+                .into_iter()
+                .filter_map(|name| splat_content::matching::name_fit(name, query));
+            let holds = |line: &str| parts.iter().all(|part| line.contains(part));
+            let dated = format!("{label} {}", note.date);
+            if !holds(&format!("{dated} {body}")) {
+                continue;
+            }
+            let rank = if parts.is_empty() || number.parse() == Ok(note.number) {
+                0
+            } else if let Some((fit, _)) = fits.min() {
+                1 + fit
+            } else if holds(&label) {
+                5
+            } else if holds(&dated) {
+                6
+            } else {
+                7
+            };
+            expected.push((rank, note.id));
+        }
+        expected.sort_by_key(|pair| pair.0);
+        let ids: Vec<_> = expected.into_iter().map(|pair| pair.1).collect();
+        assert_eq!(matches(&mut shell, query), ids, "{query}");
     }
     shell.replace_in(field, "session 70");
     let twin = |file: &str| format!("Session 70: Mill · 2026-02-01 · {file}");

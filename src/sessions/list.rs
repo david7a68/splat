@@ -1,7 +1,7 @@
 //! The list of sessions: its search, its order and the state of each row.
 use super::*;
-use splat_content::matching::name_fit;
-use std::{cell::OnceCell, collections::HashMap, collections::HashSet, rc::Rc};
+use crate::sessions::search::Matches;
+use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 
 type Twins = Arc<HashSet<Uuid>>;
 pub(super) type Key = (design::memo::Revision, u64, String);
@@ -10,53 +10,20 @@ pub(super) type Key = (design::memo::Revision, u64, String);
 /// the order of the notes.
 #[derive(Default)]
 pub struct ListModel {
-    pub rows: Vec<usize>,
-    /// The row of each session that the words find. A frame asks for the row of the open session.
-    row_at: HashMap<usize, usize>,
+    pub rows: Matches,
     words: String,
-    excerpts: Vec<OnceCell<Option<String>>>,
+    excerpts: RefCell<HashMap<usize, Option<String>>>,
     twins: Twins,
 }
 
 impl ListModel {
     pub fn row_of(&self, place: usize) -> Option<usize> {
-        match self.words.is_empty() {
-            true => self.rows.binary_search(&place).ok(),
-            false => self.row_at.get(&place).copied(),
-        }
+        self.rows.row_of(place)
     }
 
     pub fn without(mut self, place: usize) -> Self {
-        if let Some(row) = self.row_of(place) {
-            self.rows.remove(row);
-            self.excerpts.truncate(self.rows.len());
-            self.number_rows();
-        }
+        self.rows.remove(place);
         self
-    }
-
-    fn number_rows(&mut self) {
-        if !self.words.is_empty() {
-            self.row_at = self.rows.iter().copied().zip(0..).collect();
-        }
-    }
-}
-
-/// How well a session fits the words, the best first: its number, its title, its date, its text.
-/// The start of a word comes before a part of one: `lan` opens `The Lantern`, and not `Island`.
-fn rank(note: &Note, words: &str) -> u8 {
-    let number = words.strip_prefix("session").unwrap_or(words);
-    if number.trim_start_matches([' ', '#']).parse() == Ok(note.number) {
-        return 0;
-    }
-    let names = [&note.title, &note.label()].map(|name| name.trim().to_lowercase());
-    let fits = names.iter().filter_map(|name| name_fit(name, words));
-    let all_in = |text: &str| splat_content::matching::words(words).all(|word| text.contains(word));
-    match fits.min() {
-        Some((fit, _)) => 1 + fit,
-        None if all_in(&names[1]) => 5,
-        None if all_in(&format!("{} {}", names[1], note.date)) => 6,
-        None => 7,
     }
 }
 
@@ -77,37 +44,29 @@ impl Sessions {
     }
 
     pub fn list_of(&self, words: &str, twins: Twins) -> ListModel {
-        let words = &*words.trim().to_lowercase();
-        let found = self.folder_read.search(words).map(|ids| {
-            let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.place_of(id)).collect();
-            // The notes stand with the newest first.
-            rows.sort_by_cached_key(|&at| (rank(&self.notes[at], words), at));
-            rows
-        });
-        let mut list = ListModel {
-            excerpts: vec![OnceCell::new(); found.as_ref().map_or(0, Vec::len)],
-            rows: found.unwrap_or_else(|| (0..self.notes.len()).collect()),
-            row_at: HashMap::new(),
-            words: words.to_owned(),
+        let words = words.trim().to_lowercase();
+        ListModel {
+            rows: self.folder_read.matches(&words),
+            words,
             twins,
-        };
-        list.number_rows();
-        list
+            excerpts: RefCell::default(),
+        }
     }
 
     pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {
         let list = self.gv_list();
-        let place = self.place_of(id)?;
+        let place = list.rows.place_of(id)?;
+        let places = || (0..list.rows.len()).filter_map(|row| list.rows.get(row));
         let next = match list.row_of(place) {
-            Some(row) => row.checked_add(1).and_then(|row| list.rows.get(row)),
-            None => list.rows.iter().find(|&&at| at > place),
-        };
-        let before = || match list.row_of(place) {
-            Some(row) => list.rows.get(row.checked_sub(1)?),
-            None => list.rows.iter().rfind(|&&at| at < place),
-        };
-        let next = next.or_else(before)?;
-        Some(self.notes[*next].id)
+            Some(row) => list
+                .rows
+                .get(row + 1)
+                .or_else(|| list.rows.get(row.checked_sub(1)?)),
+            None => places()
+                .find(|&at| at > place)
+                .or_else(|| places().rfind(|&at| at < place)),
+        }?;
+        Some(self.notes[next].id)
     }
 
     /// The sessions that have the title and the date of another one.
@@ -151,24 +110,30 @@ impl Sessions {
     }
 
     pub fn gv_list_id(&self, model: &ListModel, row: usize) -> Option<Uuid> {
-        Some(self.notes.get(*model.rows.get(row)?)?.id)
+        model.rows.id(row)
     }
 
     pub fn gv_list_selected(&self, model: &ListModel) -> Option<usize> {
-        model.row_of(self.place_of(self.selected?)?)
+        model.rows.row_of_id(self.selected?)
     }
 
     /// The file of a session with a twin, and the line that the search found.
     pub fn list_facts(&self, model: &ListModel, row: usize) -> (Option<String>, Option<String>) {
-        let note = &self.notes[model.rows[row]];
+        let place = model.rows.get(row).expect("a visible row");
+        let note = &self.notes[place];
         let file = model
             .twins
             .contains(&note.id)
             .then(|| self.relative_file(&note.path));
-        let excerpt = model.excerpts.get(row).and_then(|slot| {
-            slot.get_or_init(|| self.folder_read.excerpt(note, &model.words))
-                .clone()
-        });
+        if model.words.is_empty() {
+            return (file, None);
+        }
+        let excerpt = model
+            .excerpts
+            .borrow_mut()
+            .entry(place)
+            .or_insert_with(|| self.folder_read.excerpt(note, &model.words))
+            .clone();
         (file, excerpt)
     }
 

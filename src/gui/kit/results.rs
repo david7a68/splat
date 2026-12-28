@@ -165,7 +165,9 @@ pub(super) fn pressed_over_page(window: &Window, cx: &App) -> bool {
 
 /// How much of the end of `column` the bar stands over, once the frame is laid out.
 pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
-    let place = layer::get(window, cx).and_then(|layers| layers.results.place.as_ref());
+    let place = layer::get(window, cx)
+        .filter(|layers| !layers.placing_layer)
+        .and_then(|layers| layers.results.place.as_ref());
     let place = place.filter(|place| !place.in_header && place.bar.intersects(&column));
     place.map_or(px(0.), |place| column.bottom() - place.bar.top())
 }
@@ -881,6 +883,52 @@ mod tests {
             "the Undo by key"
         );
         shell.expect_unclipped("Window results");
+    }
+
+    #[test]
+    fn a_picker_needs_no_scroll_room_for_a_result_behind_it() {
+        use crate::fixtures::Seed;
+        use crate::gui::{harness, kit};
+        use splat_content::matching::choices::ChoiceList;
+        use std::sync::LazyLock;
+
+        static CHOICES: LazyLock<ChoiceList<String>> = LazyLock::new(|| {
+            ChoiceList::new((0..100).map(|n| (format!("key-{n}"), format!("Ford {n:02}"), None)))
+        });
+        let views = harness::layouts("picker-over-result", Seed::Empty, |shell| {
+            let order = ResultOrder::issue();
+            shell.show_preview(Rc::new(move |_, window, cx| {
+                addition(window, cx, order, || {
+                    Message::new(crate::design::Tone::Info, "Added a journey.")
+                });
+                let source = kit::picker::Indexed::new(|_: &SplatRoot| Some(((), &*CHOICES)));
+                let picker = kit::Picker::new("ford", "Ford", source, cx)
+                    .placeholder("Choose a ford")
+                    .stacked_rows(crate::gui::theme::FORM_WIDTH);
+                div().size_full().child(picker).into_any_element()
+            }));
+            shell.settle();
+            let bar = shell.expect_unclipped("Window results");
+            shell.click("id:ford");
+            shell.expect_focus("Find in Ford");
+            let list = shell.expect_unclipped("Ford choices");
+            assert!(list.intersects(&bar), "{list:?} must cross {bar:?}");
+            shell.capture_layout("picker-over-result");
+            shell.fixture_text("Ford 99");
+            shell.settle();
+            shell.capture_layout("picker-one-match");
+            shell.expect_unclipped("Ford 99");
+            shell.press("escape");
+            shell.turn_wheel(list.center(), -5000.);
+            shell.settle();
+            let last = shell.expect_unclipped("Ford 99");
+            assert!(last.bottom() >= list.bottom() - S, "{last:?} in {list:?}");
+            shell.press("escape");
+            shell.expect_unclipped("Window results");
+            list.size.height
+        });
+        assert!(views.minimum < views.compact && views.compact < views.desktop);
+        assert!(views.desktop < views.tall && views.tall == views.full_4k);
     }
 
     /// The DM presses a row or a button, and the list shows the row that the act asks for.

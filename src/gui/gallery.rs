@@ -631,7 +631,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::help("Short results fit in a free header line. They stay for eight seconds. Recent actions opens them again."))
+        .child(kit::help("Short results fit in a free header line. Pickers open over results. After eight seconds, use Recent actions."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(
