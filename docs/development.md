@@ -457,6 +457,8 @@ window to clear the samples. You can leave Splat running.
   Shift+F10. A screen reader names the session, then **Copy link**, then the same session after Escape.
   Press End, then Home. Session 96 and then Session 1 come fully into view.
   Scroll down, search for a session, then clear the search. The list returns to its saved position.
+  Type `96` and press Tab to reach **Clear search**. Ctrl+Z removes the search words and puts
+  the keyboard back in **Find a session**. Ctrl+Shift+Z restores the words.
 
 The gallery uses the plain text editor. For the note editor with campaign links, run
 `devenv shell -- gui-test an_empty_event_note_shows_only_the_scroll_it_needs`.

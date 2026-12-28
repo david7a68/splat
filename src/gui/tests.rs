@@ -4208,6 +4208,52 @@ fn the_last_letters_say_what_ctrl_z_takes() {
     assert!(back.get());
     assert_eq!(read(2), before);
 
+    // The search can still have a Clear button after its last edit is taken back.
+    words.borrow_mut()[3] = "Gate".into();
+    search.set(true);
+    shell.update_and_notify(|_| {});
+    shell.press("f15");
+    let older = act(&mut shell);
+    shell.click(FIELDS[3]);
+    shell.press("end");
+    shell.type_text("s");
+    shell.press("tab");
+    shell.expect_focus("Clear search");
+    let later = act(&mut shell);
+    shell.press("ctrl-z");
+    assert!(
+        later.get() && read(3) == "Gates",
+        "the later act goes first"
+    );
+    shell.expect_focus("Clear search");
+    shell.press("ctrl-z");
+    assert_eq!(read(3), "Gate");
+    shell.expect_focus(FIELDS[3]);
+    shell.press("tab ctrl-z");
+    assert!(!older.get() && read(3) == "Gate", "the field keeps the key");
+    shell.expect_focus("Clear search");
+    shell.press("ctrl-shift-z");
+    assert!(later.get() && read(3) == "Gates", "Redo the letters first");
+    shell.expect_focus(FIELDS[3]);
+    shell.press("tab ctrl-shift-z");
+    assert!(!later.get() && read(3) == "Gates", "then Redo the act");
+    shell.expect_focus("Clear search");
+    shell.press("escape");
+    assert_eq!(read(3), "", "Escape still clears the search");
+    shell.expect_focus(FIELDS[3]);
+
+    shell.type_text("N");
+    shell.update(|_, window, cx| kit::field::compose_in_focused_field("庭", window, cx));
+    shell.press("tab");
+    shell.expect_focus("Clear search");
+    assert!(shell.read_window(|window, _| kit::field::composing(window)));
+    let newest = act(&mut shell);
+    shell.press("ctrl-z");
+    assert!(!newest.get(), "the input method keeps the key");
+    shell.update(|_, window, cx| window.blur(cx));
+    shell.press("ctrl-z");
+    assert!(newest.get(), "no field has the keyboard");
+
     // No field has an Escape action here. The form still must not get that press.
     for (at, name) in FIELDS.into_iter().take(3).enumerate() {
         shell.click(name);

@@ -3309,6 +3309,12 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
     );
     shell.press("tab");
     shell.expect_focus("Similar places");
+    shell.press("ctrl-z");
+    assert_eq!(place(&mut shell), "", "Undo on Similar places");
+    shell.expect_focus("Where");
+    shell.press("ctrl-shift-z tab");
+    shell.expect_focus("Similar places");
+    assert_eq!(place(&mut shell), "North");
     shell.press("enter");
     shell.expect_unclipped(Query::menu("North ford bridge"));
     shell.press("escape");
@@ -3317,6 +3323,22 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
     shell.capture("timeline-where__completed__1200x800");
     shell.press("ctrl-z");
     assert_eq!(place(&mut shell), "North", "the choice is a field edit");
+    shell.press("tab");
+    shell.expect_focus("Similar places");
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        place(&mut shell),
+        "North ford bridge",
+        "Redo on Similar places"
+    );
+    shell.expect_focus("Where");
+    shell.press("tab");
+    shell.expect_focus("Read North ford bridge");
+    shell.capture_step("timeline-where__read");
+    shell.press("ctrl-z");
+    assert_eq!(place(&mut shell), "North", "Undo on Read");
+    shell.expect_focus("Where");
+    shell.capture_step("timeline-where__undo");
     shell.press("ctrl-shift-z enter");
     assert!(list_focused(&mut shell), "Enter leaves Where for the event");
     shell.click("id:timeline-place-t-f3-road");
@@ -3679,6 +3701,17 @@ fn the_timeline_at_each_window_size() {
             "removing a letter keeps Where and Notes steady"
         );
         shell.type_text("y");
+        shell.press("tab");
+        shell.expect_focus("Read Low Quay");
+        shell.press("ctrl-z");
+        assert_eq!(
+            self::event(shell, &rest).place,
+            "Low Qua",
+            "Undo on the link"
+        );
+        shell.expect_focus("Where");
+        shell.press("ctrl-shift-z");
+        assert_eq!(self::event(shell, &rest).place, "Low Quay");
         shell.press("tab enter");
         shell.expect_unclipped("Close Lookup");
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Low Quay"));

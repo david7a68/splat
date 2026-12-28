@@ -142,6 +142,10 @@ impl<M: InputModeKind> FieldState<M> {
                     }
                     InputEvent::Change if now != this.last => {
                         this.last = now.clone();
+                        // Replaying an edit can remove the control that had the keyboard.
+                        if this.one_line && this.replay.is_some() {
+                            input.read(cx).focus_handle(cx).focus(window, cx);
+                        }
                         let replay = this.on_replay.as_ref().filter(|_| this.replay.is_some());
                         if let Some(change) = replay.or(this.on_change.as_ref()) {
                             change(&now, window, cx);
@@ -757,6 +761,8 @@ impl RenderOnce for TextField {
             let next = [false, true].map(|redo| edits.next(redo));
             if next == [None, None] {
                 context.add(UNEDITED);
+            } else if clear.is_some() || set.trailing.is_some() {
+                frame = undo_from_control(frame, input.clone());
             }
             for (name, order) in EDITED.into_iter().zip(next) {
                 if let Some(order) = order {
@@ -1552,6 +1558,23 @@ pub(crate) fn next_edit(redo: bool, window: &Window) -> Option<ResultOrder> {
 
 pub(super) fn edited(window: &Window) -> bool {
     EDITED.iter().any(|name| in_context(name, window))
+}
+
+/// The control has no Input binding. Dispatch to the input without moving focus, so the window
+/// can take a newer act first, exactly as it does when the DM types.
+fn undo_from_control(frame: Div, field: Entity<InputState>) -> Div {
+    frame.on_key_down(move |event, window, cx| {
+        let input = field.read(cx);
+        let keyboard = input.focus_handle(cx);
+        if !keyboard.is_focused(window)
+            && input.is_editable()
+            && !input.is_composing()
+            && let Some(redo) = super::undo_key::direction(event, cx)
+        {
+            keyboard.dispatch_action(if redo { &Redo } else { &Undo }, window, cx);
+            cx.stop_propagation();
+        }
+    })
 }
 
 /// The field knows which changes are an Undo or a Redo of its own. They come after the press, in the

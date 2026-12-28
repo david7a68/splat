@@ -122,6 +122,11 @@ fn gallery_layouts() {
         shell.expect_accessible_focus("Find a session");
         shell.press("tab");
         shell.expect_accessible_focus("Clear search");
+        shell.press("ctrl-z");
+        shell.expect_no_target("Clear search", "Undo removed the query");
+        shell.expect_accessible_focus("Find a session");
+        shell.press("ctrl-shift-z tab");
+        shell.expect_accessible_focus("Clear search");
         shell.press("enter");
         shell.expect_accessible_focus("Find a session");
         shell.update_and_notify(|root| assert_eq!(samples(root).selected, 0));
