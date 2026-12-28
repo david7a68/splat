@@ -737,6 +737,13 @@ impl Sessions {
             .or_else(|| place.map(|place| place.label.clone()))
     }
 
+    /// Identify the file as well when two sessions have the same name.
+    pub fn distinct_name(&self, id: Uuid) -> Option<String> {
+        self.place_of(id)
+            .map(|at| self.distinct_label(&self.notes[at]))
+            .or_else(|| self.gv_name_of(id))
+    }
+
     /// The campaign has no session, and none that is gone is open: each place offers the first one.
     pub fn gv_none_yet(&self) -> bool {
         self.notes.is_empty() && self.selected.is_none()

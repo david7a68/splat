@@ -621,10 +621,14 @@ impl Encounters {
         if let Some(open) = self.open_place() {
             labels.insert(0, open);
         }
-        // Search the draft's name only. Its folder, number and saved state tell matches apart.
+        // Search the numbered draft label, without a folder or saved state.
         let drafts = ChoiceList::new(labels.iter().map(|&(id, _)| {
-            let name = self.encounter_name(id).expect("an encounter draft");
-            (id, shown_name(name).to_owned(), None)
+            let open = self.editor(id).expect("an encounter draft");
+            let name = open
+                .filed_name()
+                .map(str::to_owned)
+                .unwrap_or_else(|| self.editor_label(open).expect("an encounter draft"));
+            (id, name, None)
         }));
         OwnerIndex {
             files,

@@ -240,7 +240,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     }
     assert!(!explanation.contains(&root.display().to_string()));
     shell.capture("encounter-drafts__duplicate-save__1200x800");
-    // Enter can do nothing on that fight. Its row still has the keyboard, and Delete is for it.
+    // Both Enter and Delete wait for a single save. Neither key acts on the next row.
     let encounters = shell.read_app(|app| app.encounters.saved_names());
     shell.press("home down");
     let active = |shell: &mut Shell| active_row(shell).unwrap().1;
@@ -249,7 +249,13 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     shell.press("enter");
     assert_eq!(active(&mut shell), fight, "the pressed row");
     shell.press("delete");
-    shell.click("Delete the fight");
+    shell.expect_no_target("Delete the fight", "two files hold this fight");
+    shell.expect_words("Keep one file for this fight.");
+    shell.screen_reader();
+    shell.press("shift-f10");
+    expect_duplicate_menu(&mut shell);
+    shell.press("escape");
+    assert_eq!(files(), before);
     let left = shell.read_app(|app| app.encounters.saved_names());
     assert_eq!(left, encounters, "Delete takes no other row");
 
@@ -740,6 +746,8 @@ fn encounter_list() {
     shell.press("escape");
     shell.type_in(search, "cinder wolf");
     assert!(lists(&mut shell, "Bridge Ambush") && !lists(&mut shell, "Shrine of Cinders"));
+    shell.expect_words("No ready encounters match “cinder wolf”.");
+    shell.capture("encounter-build__only-in-progress__1200x800");
     shell.press("escape");
     shell.type_in(search, "signal");
     assert!(!lists(&mut shell, "Bridge Ambush"));
@@ -1656,6 +1664,14 @@ fn ledger_menu_fits(shell: &mut Shell) {
     }
 }
 
+fn expect_duplicate_menu(shell: &mut Shell) {
+    shell.expect_unclipped(Query::menu("Delete the saved fight"));
+    shell.accessible(
+        "MenuItem",
+        "Delete the saved fight. Keep one file for this fight.",
+    );
+}
+
 /// History lists ended runs by session; one opens in place, and a file that does not read is
 /// named there.
 #[test]
@@ -1713,7 +1729,19 @@ fn history_opens_a_run_in_place() {
     let words =
         "Splat cannot read Broken run.json in the run folder. It can hold an unfinished fight.";
     assert!(shown(&mut shell, words));
-    shell.capture("encounter-history__03-unreadable-run__1200x800");
+    let message = shell.text_bounds(|line| line == words).unwrap();
+    let marker = gpui::Bounds::from_corners(
+        gpui::point(
+            message.left() - crate::gui::theme::MIN_TARGET * 2.,
+            message.top(),
+        ),
+        gpui::point(message.left(), message.bottom()),
+    );
+    let image = shell.capture_pixels("encounter-history__03-unreadable-run__1200x800");
+    assert!(
+        shell.paints(&image, marker, crate::gui::theme::colors().result.error),
+        "the unreadable save needs the file error marker"
+    );
     shell.resize(960., 640.);
     shell.capture("encounter-history__03-unreadable-run__960x640");
     shell.resize(1200., 800.);
@@ -1804,6 +1832,19 @@ fn history_opens_a_run_in_place() {
     narrow.click_starting("History ");
     narrow.expect_flush("Edit selected encounter", "Edit encounter");
     narrow.capture("encounter-history__06-two-saves__960x640");
+    narrow.screen_reader();
+    assert_eq!(
+        narrow.accessible("Button", "Continue fight")["description"],
+        "Keep one file for this fight."
+    );
+    narrow.expect_unclipped("Show log and rewards");
+    narrow.click(Query::under(
+        "encounter-details",
+        "More actions for Goblin Crossing",
+    ));
+    expect_duplicate_menu(&mut narrow);
+    narrow.capture("encounter-history__07-two-saves-menu__960x640");
+    narrow.press("escape");
     for file in copies {
         let short = file
             .strip_prefix(&narrow.campaign().path)

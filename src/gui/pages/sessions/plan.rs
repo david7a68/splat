@@ -701,7 +701,12 @@ impl Draw<'_> {
         let delete = saved.id.map(|_| {
             let run = saved.target();
             kit::MenuItem::new(crate::encounters::DELETE_FIGHT)
-                .blocked(self.plan.blocked.map(str::to_owned))
+                .blocked(
+                    self.plan
+                        .blocked
+                        .or_else(|| run.duplicate_reason(self.plan.saved_runs))
+                        .map(str::to_owned),
+                )
                 .removal()
                 .on_click(on(cx, move |sessions, book, plan| {
                     sessions.delete_run(&run, book, plan)

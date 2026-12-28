@@ -64,7 +64,7 @@ impl Keyboard {
 
 #[derive(Default)]
 pub struct RunPage {
-    /// The destination when the DM opened a plan, kept until combat begins.
+    /// The session chosen for this setup, kept until combat begins.
     pub setup_session: Option<uuid::Uuid>,
     pub keyboard_row: Option<String>,
     pub focus: Option<FocusTarget>,

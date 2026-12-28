@@ -2058,6 +2058,30 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     assert!(result.words.contains(&name), "{}", result.words);
     desk.page.back();
     assert_eq!(desk.ledger().note(id).unwrap().name, name);
+
+    let first = desk
+        .owners("New encounter", true)
+        .into_iter()
+        .find(|(_, label)| label.ends_with("Draft 1"))
+        .unwrap();
+    assert!(desk.page.resume_draft(first.0));
+    desk.page.discard();
+    assert_eq!(desk.undo(&format!("Undo discard of {}", first.1)), None);
+    assert_eq!(
+        desk.page.open_place().unwrap(),
+        first,
+        "Undo changed the number"
+    );
+    // The second draft returns from the waiting list before the open first draft.
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.restart(&mut drafts);
+    assert_eq!(
+        desk.page.open_place().unwrap(),
+        first,
+        "restart changed the number"
+    );
+    desk.page.back();
+    assert_eq!(desk.ledger().note(id).unwrap().name, name);
 }
 
 /// Enter in the question adds to the first encounter of the plan, also the second time. The result
@@ -2112,8 +2136,15 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let twins = desk.ledger();
     let [a, b] = [0, 1].map(|at| &twins.rows[at]);
     assert_ne!(a.name, b.name, "two new drafts need different names");
+    let found = desk.page.find_rows(&twins, "Draft 2");
+    let hits: Vec<_> = found
+        .into_iter()
+        .map(|(at, by)| (twins.rows[at].name.as_str(), by))
+        .collect();
+    assert_eq!(hits, [("New encounter · Draft 2", FoundBy::Phrase)]);
     let choices = desk.owners("New encounter", true);
     assert_eq!(choices.len(), 2);
+    assert_eq!(desk.owners("Draft 2", true), [choices[1].clone()]);
     for row in [a, b] {
         let RowKind::Draft { id, .. } = row.kind else {
             panic!("a new draft")
@@ -2160,6 +2191,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         assert_eq!(labels(true), [filed, &waiting].concat());
     };
     check_owners(&desk, &["Arena", "Bridge"]);
+    assert!(desk.owners("Not saved", true).is_empty());
     desk.page.new_from_plan(Some(session));
     desk.draft().name = "Ford".into();
     check_owners(&desk, &["Arena", "Bridge", "Ford"]);
@@ -2205,6 +2237,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         assert!(result.words.contains(name), "{}", result.words);
     }
     assert_eq!(choices, desk.owners("Watch Post", true));
+    assert!(desk.owners("North", true).is_empty());
     for (id, name) in &choices {
         assert_eq!(desk.ledger().note(*id).unwrap().name, *name);
         assert!(matches!(
@@ -4911,4 +4944,35 @@ fn the_search_of_the_list_takes_in_only_the_changed_note() {
     indexed();
     assert!(finds(&mut desk, "guard dawn").is_empty());
     assert_eq!(indexed(), 0, "search reuses both drafts");
+
+    desk.page.new_group();
+    desk.alone().name = "Lookouts".into();
+    let second = desk.alone().id;
+    desk.page.add_creature(Roster::Group, desk.guard, true);
+    desk.page.back();
+    assert_eq!(finds(&mut desk, "Draft 2 guard"), ["Lookouts · Draft 2"]);
+    indexed();
+    assert_eq!(finds(&mut desk, "Draft 1 dawn"), ["Lookouts · Draft 1"]);
+    assert_eq!(indexed(), 0, "search reuses the numbered titles");
+
+    // A new group has claimed the slot. Undo keeps that group's number.
+    assert!(desk.page.resume_draft(second));
+    desk.page.discard();
+    desk.page.new_group();
+    desk.alone().name = "Lookouts".into();
+    let replacement = desk.alone().id;
+    desk.page.add_creature(Roster::Group, desk.scout, true);
+    desk.page.back();
+    assert_eq!(
+        desk.ledger().note(replacement).unwrap().name,
+        "Lookouts · Draft 2"
+    );
+    assert_eq!(desk.undo("Undo discard of Lookouts · Draft 2"), None);
+    assert_eq!(desk.alone().id, second);
+    desk.page.back();
+    assert_eq!(
+        desk.ledger().note(replacement).unwrap().name,
+        "Lookouts · Draft 2"
+    );
+    assert_eq!(finds(&mut desk, "Draft 3 guard"), ["Lookouts · Draft 3"]);
 }

@@ -9,8 +9,8 @@ use crate::gui::theme::{
 };
 use splat_content::content::loot::{Loot, parts};
 use splat_encounters_ui::encounters::{
-    Encounters, FightLine, ItemKey, ListAction, ListRow, Participant, Preview, ReadRun, RowKind,
-    Wave,
+    Encounters, FightDetails, FightLine, ItemKey, ListAction, ListRow, Participant, Preview,
+    RowKind, Wave,
 };
 
 #[derive(Default)]
@@ -19,7 +19,7 @@ pub(super) struct State {
     shown: Option<String>,
     /// The played fight whose log and rewards are open, by row.
     log_of: Option<String>,
-    read: Option<(Fight, Result<ReadRun, String>)>,
+    read: Option<(Fight, FightDetails)>,
     copied: Option<kit::Copied<Uuid>>,
 }
 
@@ -358,8 +358,8 @@ fn past_fight(
         page.read_fight(target, true, &active)
     }) {
         Ok(read) => read,
-        Err(error) => {
-            return body.child(kit::Message::new(kit::Tone::Warning, error.clone()).small());
+        Err((tone, error)) => {
+            return body.child(kit::Message::new(*tone, error.clone()).small());
         }
     };
     let status = kit::Status::new(icons::READ_ONLY, "Read-only", colors().document.read_only);
@@ -401,10 +401,10 @@ fn past_fight(
 /// The file of a fight is read again only when another row or another save is shown.
 fn kept_read<'a>(
     page: &Encounters,
-    kept: &'a mut Option<(Fight, Result<ReadRun, String>)>,
+    kept: &'a mut Option<(Fight, FightDetails)>,
     row: &ListRow,
-    read: impl FnOnce() -> Result<ReadRun, String>,
-) -> &'a Result<ReadRun, String> {
+    read: impl FnOnce() -> FightDetails,
+) -> &'a FightDetails {
     let key = (row.id.clone(), page.saved_runs_revision());
     let now = kept.take().filter(|(old, _)| *old == key);
     &kept.insert(now.unwrap_or_else(|| (key, read()))).1
@@ -426,7 +426,7 @@ fn fight_now(
     Some(
         match kept_read(page, kept, row, || page.read_fight(target, false, &active)) {
             Ok(read) => fight_rows("Now", &read.rows, window).into_any_element(),
-            Err(error) => kit::Message::new(kit::Tone::Warning, error.clone())
+            Err((tone, error)) => kit::Message::new(*tone, error.clone())
                 .small()
                 .into_any_element(),
         },

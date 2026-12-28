@@ -3264,7 +3264,9 @@ Call a saved fight a fight in controls, messages and help. Keep the names of fil
 shows when the file changed or went missing. Show the draft’s roster and difficulty in the row and the
 details. Search the draft’s creatures and notes and show the line that matched. A saved fight keeps its own
 participants. When names match, add the folder or file. Number drafts that have no file yet, as in
-`New encounter · Draft 2`. Resume opens the draft with its unfinished fields. The keyboard
+`New encounter · Draft 2`. Search in the list and the Add to encounter picker finds that number.
+Keep it through Undo and recovery while the name stays the same and the number is free.
+Resume opens the draft with its unfinished fields. The keyboard
 goes to the name of a new draft that has only a name, else to the search. A narrow editor shows the part with
 the search. The row in the rail, `Open draft` in the Library, a restart and an Undo of a discard that opens the
 editor again do the same. A menu or a dialog that is open keeps the keyboard. Back or Escape
@@ -3288,7 +3290,8 @@ reference to its unedited encounter. If the file is missing, keep the draft unti
 
 Fights in progress follow the drafts. They show on Ready to run, and the other two tabs show a button with
 the count, even for one fight. Below them stand the rows of the tab: Ready to run, Groups or History, each
-tab with its number of matches. Each tab keeps its chosen row and its place. A saved fight that Splat cannot
+tab with its number of matches. Name the empty section when only fights in progress match a search.
+Each tab keeps its chosen row and its place. A saved fight that Splat cannot
 read stays under In progress with its file, and History names it once. When two encounters have the same
 name, each shows its folder or file everywhere it is named.
 
@@ -3337,8 +3340,9 @@ paused fight and a row of a ready encounter have the same three places: Resume o
 Each is a quiet icon, and the framed Resume is in the pane. A place stays empty when its act is not there.
 When two saves share a fight ID, each
 row says `Two files have this fight` and names its file relative to the campaign folder. For more copies,
-say `Several files have this fight`. A creature opens in Lookup. A group names each
-member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
+say `Several files have this fight`. Keep the log readable. Resume, Continue and Delete wait for one file,
+including Delete in the session plan. Check the files again when the DM acts. A creature opens in Lookup.
+A group names each member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
 groups of an encounter, each with the XP and the rating of the fight with it. Count every member who
 can join. Only members hostile to the party add XP. Use each member’s side and let the encounter’s
 rules for that side take precedence over the group’s. A fight in progress shows
@@ -3689,7 +3693,9 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
 - Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
-  Hover for the full name. Preview HP for that session. A different session on another page
+  Hover and speech give the full name and, when names match, the path from the session folder.
+  A session chosen on the DM screen or from a plan stays with setup through a restart.
+  Preview HP for that session. A different session on another page
   cannot change the hidden setup’s preview.
   Opening setup from Encounters or a plan that matches the default leaves play alone. **Start round 1**
   checks the destination again, even after a restart. Starting HP uses the rests of the chosen session.
