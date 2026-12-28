@@ -4,7 +4,7 @@ use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::checks::{
-    Checks, Found, FoundRows, Pages, ProblemRows, Requested, Shared, SharedKeys,
+    Checks, Found, FoundRows, Pages, ProblemRows, Requested, Shared, SharedKeys, reopening,
 };
 use crate::world::page::{
     AnswerDraft, PROBLEMS_INTRO, PROBLEMS_TITLE, TASKS_TITLE, Tick, View, WorldPage,
@@ -765,16 +765,15 @@ pub(super) fn question_row(
 ) -> AnyElement {
     let tick = page.question(index, line);
     let answer = page.answer_for(index, line);
-    let resolved = tick.as_ref().is_some_and(Tick::reopening);
+    let resolved = line
+        .open_box
+        .as_deref()
+        .is_some_and(|(_, task)| reopening(&task.words));
     let row = kit::flex_row();
     let action = if resolved { "Reopen" } else { "Resolve" };
     let tick_box = kit::Checkbox::new(("world-tick", at), "", resolved)
         .of_line(line.words.clone())
         .name(format!("{action}: {}", line.words));
-    // The box stays beside an answer that is open, and waits for it.
-    let waits = answer
-        .is_some()
-        .then_some("Save or discard the answer first.");
     let tick_box = match tick.clone() {
         Some(tick) => Some(tick_box.on_click(cx.listener(move |root, _, window, cx| {
             if root.app.world_page.decide(tick.clone()) {
@@ -782,7 +781,12 @@ pub(super) fn question_row(
             }
             cx.notify();
         }))),
-        None => waits.map(|waits| tick_box.blocked(Some(waits))),
+        None if answer.is_some() => {
+            Some(tick_box.blocked(Some("Save or discard the answer first.")))
+        }
+        None => line
+            .task_fault(index)
+            .map(|why| tick_box.blocked(Some(why))),
     };
     let start = tick
         .filter(|_| !resolved && line.asks)

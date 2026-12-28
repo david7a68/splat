@@ -455,6 +455,7 @@ impl ContentIndex {
             items: items.into_iter().map(Arc::new).collect(),
             usable,
             duplicate_world: Arc::new(duplicate_world),
+            duplicate_world_ids: Arc::new(claimed.into_keys().collect()),
             errors: errors.into(),
             generation,
             last_full_read: generation,

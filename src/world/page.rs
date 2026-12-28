@@ -901,16 +901,14 @@ impl WorldPage {
         // While the refusal is on screen, a new action can look like the
         // one it names. Undo can also leave a different step in the way.
         for changes in self.ticks.values() {
-            let mut reason = None;
-            for id in changes.iter().skip(1).filter_map(|change| change.waiting) {
-                let why = reason.get_or_insert_with(|| {
-                    let required = &changes[0];
-                    match required.tick.write_source(index) {
-                        Ok(_) => self.undo_first(required),
-                        Err(why) => why,
-                    }
-                });
-                self.acts.refuse_again(id, why.as_str());
+            for change in changes.iter().skip(1) {
+                let Some(id) = change.waiting else { continue };
+                let required = &changes[0];
+                let why = match required.tick.write_source(index) {
+                    Ok(_) => self.undo_first(required, &change.object),
+                    Err(why) => why,
+                };
+                self.acts.refuse_again(id, why);
             }
         }
         // The same message on a new read can have a different cause.
@@ -1694,7 +1692,12 @@ impl WorldPage {
             let tick = &draft.tick;
             let at = match tick.source(index) {
                 Ok(at) => at,
-                Err(help) => return Some((draft, Vec::new(), help)),
+                Err(mut help) => {
+                    if index.missing_world_note(tick.note) {
+                        help.push_str(" If you moved or renamed a plain note, restore its name and folder or copy your draft to the new file.");
+                    }
+                    return Some((draft, Vec::new(), help));
+                }
             };
             let open: Vec<_> = self.move_targets(index, at, tick)?.collect();
             let help = tick.missing_question(!open.is_empty());
@@ -1764,17 +1767,26 @@ impl WorldPage {
         in_note || changes.any(|old| same(&old.tick)) || discards.any(|old| same(&old.tick))
     }
 
-    /// “Latest” can point to a different action. In that case use the
-    /// exact button name, including the note and any repeat number.
-    fn undo_first(&self, required: &TaskUndo) -> String {
+    /// “Latest” can only mean a newer tick or reopening. “Later answer”
+    /// also fits an answer between the refused step and the required one.
+    fn undo_first(&self, required: &TaskUndo, refused: &str) -> String {
         let mut later = HashSet::new();
-        for act in self.acts.newest_first() {
-            let Some(label) = &act.undo else { continue };
-            if act.object != required.object {
-                later.insert(&act.object);
+        let mut actions = self
+            .acts
+            .newest_first()
+            .filter_map(|act| Some((&act.object, act.undo.as_ref()?)));
+        while let Some((object, label)) = actions.next() {
+            if object != &required.object {
+                later.insert(object);
                 continue;
             }
             let tick = &required.tick;
+            if !tick.answer.is_empty() {
+                let between = actions
+                    .map(|(object, _)| object)
+                    .take_while(|id| *id != refused);
+                later.extend(between);
+            }
             let subject = tick.undo_subject();
             let position = tick.position(Some(&required.saved));
             let section = self.name_section(tick);
@@ -1953,7 +1965,7 @@ impl WorldPage {
                         .newest_first()
                         .find(|act| act.object == object)
                         .map(|act| act.id);
-                    return Err(self.undo_first(&self.ticks[&group][0]));
+                    return Err(self.undo_first(&self.ticks[&group][0], object));
                 }
                 saved
             }
@@ -2709,22 +2721,36 @@ mod tests {
             assert!(page.save_answer(id));
             page.acts.next(false).unwrap().id
         };
-        answer(&mut page);
+        let between = answer(&mut page);
         let required = answer(&mut page);
+        let label = "Undo answer “Who?” with “The ferryman” in Docks (2nd time)";
+        let exact = format!("{label} first. Nothing was written.");
         let short = "Undo the later answer “The ferryman” first. Nothing was written.";
         let press =
             |page: &mut WorldPage| design::acts::undo(page, |p| &mut p.acts, first).unwrap();
+        assert_eq!(press(&mut page), exact);
+        // The dash is between the first tick of the star and its answer.
+        // Undo of the dash leaves just one later answer to name.
+        step(&mut page, between);
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, first).refused.as_deref(), Some(short));
         assert_eq!(press(&mut page), short);
+        assert_eq!(
+            read(),
+            note("- [ ] Who?\n* [x] Who? The ferryman\n- [ ] Why?\n")
+        );
+        assert_eq!(page.acts.next(true).unwrap().id, between);
+        step(&mut page, between);
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, first).refused.as_ref(), Some(&exact));
         let other = answer(&mut page);
         let all = "- [x] Who? The ferryman\n* [x] Who? The ferryman\n- [x] Why? The ferryman\n";
-        let label = "Undo answer “Who?” with “The ferryman” in Docks (2nd time)";
-        let exact = format!("{label} first. Nothing was written.");
-        // A later save, Undo and Redo change what the held instruction must say.
+        // Undo of the third answer still leaves two matches.
         refresh_questions(&mut page, &campaign);
         assert_eq!(action(&page, first).refused.as_ref(), Some(&exact));
         step(&mut page, other);
         refresh_questions(&mut page, &campaign);
-        assert_eq!(action(&page, first).refused.as_deref(), Some(short));
+        assert_eq!(action(&page, first).refused.as_ref(), Some(&exact));
         assert_eq!(page.acts.next(true).unwrap().id, other);
         step(&mut page, other);
         refresh_questions(&mut page, &campaign);
@@ -2766,6 +2792,22 @@ mod tests {
             "The required Undo is no longer available. Nothing was written."
         );
         assert_eq!(read(), edited);
+
+        // If the dash was answered before the star reopened, only one
+        // answer came after the reopening. The two refusals differ.
+        std::fs::write(&path, note(open)).unwrap();
+        let mut page = WorldPage::default();
+        let tick = mark(&mut page, &campaign, false, 1);
+        answer(&mut page);
+        let reopen = mark(&mut page, &campaign, true, 1);
+        answer(&mut page);
+        for (id, expected) in [(tick, exact.as_str()), (reopen, short)] {
+            let why = design::acts::undo(&mut page, |p| &mut p.acts, id);
+            assert_eq!(why.as_deref(), Some(expected));
+        }
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, tick).refused.as_ref(), Some(&exact));
+        assert_eq!(action(&page, reopen).refused.as_deref(), Some(short));
     }
 
     #[test]
