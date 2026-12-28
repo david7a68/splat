@@ -1,7 +1,7 @@
 //! The list of the Library: what it shows, its search, and the links that open an entry.
 use super::facts::Fact;
 use super::*;
-use crate::lookup::card::Destination;
+use crate::lookup::{NoteFile, card::Destination};
 use crate::matching::CLOSE_NAMES;
 use splat::content::creature_filter::{Choices, Facet, Filter};
 
@@ -147,6 +147,9 @@ pub struct SeenAround {
 #[derive(Clone)]
 pub struct LinkChoices {
     source: Reading,
+    generation: u64,
+    words: String,
+    files: Vec<NoteFile>,
     heading: Option<String>,
     pub rows: Vec<(String, Reading)>,
 }
@@ -684,24 +687,33 @@ impl Library {
     }
 
     /// Offer each file that a link can mean.
-    pub fn offer_links(&mut self, target: &str, index: &ContentIndex) {
-        use content::links::{Leads, leads_to};
+    pub fn offer_links(
+        &mut self,
+        files: Vec<NoteFile>,
+        words: String,
+        heading: Option<String>,
+        generation: u64,
+    ) {
         let (Some(source), Some(loaded)) = (self.reading(), &self.loaded) else {
             return;
         };
-        let (Leads::Many(found), link) = leads_to(index, target) else {
-            return;
-        };
-        let mut files = Vec::new();
-        for position in found {
-            let entry = &index.items[position].entry;
-            for &at in loaded.entries_with_id(entry.id) {
-                if loaded.notes[at].path == entry.path && !files.contains(&at) {
-                    files.push(at);
+        // A copy can share an ID or even a path. Visit each ID once and
+        // keep Lookup's order, with all the Library owners of each file.
+        let mut wanted = HashMap::<Uuid, HashMap<&str, usize>>::new();
+        for (row, file) in files.iter().enumerate() {
+            let paths = wanted.entry(file.id()).or_default();
+            paths.entry(file.path()).or_insert(row);
+        }
+        let mut found = vec![Vec::new(); files.len()];
+        for (id, paths) in wanted {
+            for &at in loaded.entries_with_id(id) {
+                let note = &loaded.notes[at];
+                if let Some(&row) = paths.get(note.path.as_str()) {
+                    found[row].push(note);
                 }
             }
         }
-        let notes: Vec<_> = files.iter().map(|&at| &loaded.notes[at]).collect();
+        let notes: Vec<_> = found.into_iter().flatten().collect();
         let id = |note: &&Note| note.entry.as_ref().map(|entry| entry.id);
         if notes.windows(2).all(|pair| id(&pair[0]) == id(&pair[1])) {
             return;
@@ -719,17 +731,47 @@ impl Library {
             let (id, file) = (id(note)?, note.file());
             Some((label, Reading { id, file }))
         });
-        let heading = link.heading.map(|h| h.rsplit('#').next().unwrap_or(h));
         self.link_choices = Some(LinkChoices {
-            heading: heading.map(str::to_owned),
+            generation,
+            words,
+            files,
+            heading,
             rows: rows.collect(),
             source,
         });
     }
 
+    /// Lookup can finish after Library and confirm the same catalogue while
+    /// adding a match to a link the DM has already pressed.
+    pub(super) fn check_link_choices(&mut self, ctx: &StateContext) {
+        let Some(mut choices) = self.link_choices.take() else {
+            return;
+        };
+        let Some(index) = ctx.get(splat_content_ui::requests::LINK_INDEX) else {
+            return;
+        };
+        if self.reading().as_ref() != Some(&choices.source) {
+            return;
+        }
+        if choices.generation != index.generation() {
+            let Destination::Several { files, heading, .. } =
+                self.note_destination(&choices.words, &index)
+            else {
+                return;
+            };
+            if files != choices.files || heading != choices.heading {
+                return;
+            }
+            choices.generation = index.generation();
+        }
+        self.link_choices = Some(choices);
+    }
+
     /// Open one of the offered files. The answer is the entry and the heading to go to.
     pub fn choose_link(&mut self, target: &Reading) -> Option<(Uuid, Option<String>)> {
-        let choices = self.link_choices.take()?;
+        let choices = self
+            .link_choices
+            .take_if(|c| c.rows.iter().any(|(_, file)| file == target))?;
         let at = self.file_at(target.file.0, &target.file.1)?;
         let note = self.note(at)?;
         let same = note
@@ -742,7 +784,7 @@ impl Library {
 
     pub fn note_destination(&self, target: &str, index: &ContentIndex) -> Destination {
         let entry = self.open_note().and_then(|note| note.entry.as_ref());
-        let from = entry.map(crate::lookup::NoteFile::of);
+        let from = entry.map(NoteFile::of);
         let to = index.note_link(target, from.as_ref());
         if let Destination::Object { id, path, heading } = &to
             && !self.in_open_file(&to)
@@ -752,7 +794,7 @@ impl Library {
         {
             return Destination::Several {
                 heading: heading.clone(),
-                files: vec![crate::lookup::NoteFile::new(*id, path); files],
+                files: vec![NoteFile::new(*id, path); files],
                 words: target.to_owned(),
             };
         }

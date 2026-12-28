@@ -900,7 +900,13 @@ pub(super) fn follow_note(
                     land_link(root, id, heading);
                 }
             }
-            Destination::Several { .. } => library.offer_links(note, index),
+            Destination::Several {
+                files,
+                words,
+                heading,
+            } => {
+                library.offer_links(files, words, heading, index.generation());
+            }
             Destination::Timeline(ref id) if root.app.timeline.position(id).is_some() => {
                 root.app.lookup.open_destination(&to);
             }
