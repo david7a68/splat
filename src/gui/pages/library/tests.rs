@@ -5620,6 +5620,10 @@ fn library_navigation() {
     };
     std::fs::write(&art, "No pictures yet.").unwrap();
     edit(&mut shell, "\nBy cart.\n");
+    // Encounters normally gets its first notice from Lookup. Let it read
+    // the change now so the folder count below measures only repeat reads.
+    shell.update_app(|app| app.encounters.refresh_content(&app.campaigns, None));
+    assert!(shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()));
     shell.expect_words("By cart.");
     assert!(art_error(&mut shell));
     ask(&mut shell);
