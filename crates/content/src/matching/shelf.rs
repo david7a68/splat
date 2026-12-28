@@ -448,8 +448,7 @@ impl Shelf {
                     if whole.is_empty() {
                         break;
                     }
-                    let complete = |word: &String| lines.line.word(word, true, Some(&whole));
-                    whole = part.words.iter().map(complete).union();
+                    whole &= lines.whole(part.words.iter().map(String::as_str));
                 }
                 take_group(&mut ranks, &mut left, Rank::typed(10), whole);
                 take_group(
@@ -890,11 +889,19 @@ mod tests {
             for query in as_typed.into_iter().chain(suggested) {
                 let typed = Asked::read(query);
                 let expected = read.search(typed.clone(), &text);
+                let before = crate::matching::LINE_LOOKUPS.get();
                 let actual = indexed.search(typed, &text);
+                if query == "magic" {
+                    assert_eq!(
+                        crate::matching::LINE_LOOKUPS.get() - before,
+                        1,
+                        "only the literal needs the line columns, even with close spellings"
+                    );
+                }
                 if as_typed.contains(&query) {
                     assert!(expected.typed.len() > 32, "{query}");
                 }
-                if suggested.contains(&query) || query == "magic m" {
+                if suggested.contains(&query) || matches!(query, "magic" | "magic m") {
                     assert!(expected.close.len() > 32, "{query}");
                 }
                 assert_eq!(actual.typed, expected.typed, "{query}");
