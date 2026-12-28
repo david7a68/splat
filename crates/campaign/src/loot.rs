@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub name: String,
+    pub path: String,
     pub lower: String,
     pub link: String,
     pub detail: String,
@@ -243,7 +244,11 @@ impl Sources {
     /// A new link, name or owner needs the full list of choices again.
     pub fn replace_item(&mut self, next: Item) -> Option<bool> {
         let old = self.items.by_link.get(&next.link)?.as_ref();
-        if old.name != next.name || old.lower != next.lower || old.source != next.source {
+        if old.name != next.name
+            || old.lower != next.lower
+            || old.source != next.source
+            || old.path != next.path
+        {
             return None;
         }
         if old == &next {

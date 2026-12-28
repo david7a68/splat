@@ -3582,7 +3582,9 @@ words. The next one leaves the editor. A letter or Down opens the suggestions ag
 Its hint explains where to edit a creature’s loot. The suggestions end with `Roll on a table…` for the
 campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
 the place of the finder and of the stat block beside it (`EdgeColumn::spans`), so the roster does not move.
-In item suggestions, show the source once in the detail line. Keep Add beside the name and detail.
+In item suggestions, show the source once in the detail line. For items with the same name from one
+source, show the shortest folder or file that tells them apart. Keep that detail in the names read
+aloud, the added line and the results of adding and removing it. Keep Add beside the name and detail.
 `Participants` brings both back.
 
 The list of tables starts with the keyboard in its search. A row says the last heading above the table, or

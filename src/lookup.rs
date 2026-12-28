@@ -669,17 +669,29 @@ pub fn file_keys(path: &str) -> [String; 2] {
     [stem, path]
 }
 
-/// The shortest end of a path that only it has among `all`.
-pub fn own_end<'a>(path: &'a str, all: &[&str]) -> Option<&'a str> {
-    let only = |end: &&str| {
-        let ends = |other: &&&str| {
-            let rest = other.strip_suffix(end);
-            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-        };
-        !end.is_empty() && all.iter().filter(ends).count() == 1
-    };
+fn suffixes(path: &str) -> impl Iterator<Item = &str> {
     let starts = path.rmatch_indices('/').map(|(slash, _)| slash + 1);
-    starts.chain([0]).map(|start| &path[start..]).find(only)
+    starts
+        .chain([0])
+        .map(|start| &path[start..])
+        .filter(|end| !end.is_empty())
+}
+
+/// Count each suffix once per path, even when many files have one title.
+pub struct PathEnds<'a>(HashMap<&'a str, usize>);
+
+impl<'a> PathEnds<'a> {
+    pub fn new(all: &[&'a str]) -> Self {
+        let mut counts = HashMap::new();
+        for end in all.iter().flat_map(|path| suffixes(path)) {
+            *counts.entry(end).or_default() += 1;
+        }
+        Self(counts)
+    }
+
+    pub fn own<'p>(&self, path: &'p str) -> Option<&'p str> {
+        suffixes(path).find(|end| self.0.get(end) == Some(&1))
+    }
 }
 
 /// Content that Lookup has and that a copy can take: no owner’s manifest and no source archive.
@@ -1407,6 +1419,7 @@ impl ContentIndex {
         }
         Some(splat_campaign::loot::Item {
             name: item.entry.name.clone(),
+            path: item.entry.path.clone(),
             lower: item.lower.clone(),
             link,
             detail: item.result_detail(None),
@@ -1546,7 +1559,7 @@ impl ContentIndex {
         if !own(&at) || folders.len() < 2 {
             return None;
         }
-        Some(own_end(folder(at), &folders).unwrap_or(path(at)))
+        Some(PathEnds::new(&folders).own(folder(at)).unwrap_or(path(at)))
     }
     pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
         let item = &self.items[self.position(world::note_id(path))?];
