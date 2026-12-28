@@ -477,6 +477,37 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
 }
 
 #[test]
+fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
+    use std::fs;
+    const NAME: &str = "new-campaign-file";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    let campaign = shell.campaign();
+    let file = campaign.path.join("Campaign.md");
+    let folder = campaign.path.join("Sessions");
+    fs::rename(&folder, campaign.path.join("Old sessions")).unwrap();
+    fs::remove_file(&file).unwrap();
+    let mut shell = shell.reopen(NAME);
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.click("Write a new Campaign.md");
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+    assert!(folder.is_dir(), "Sessions can now open the default");
+    assert!(shell.read_app(|app| app.sessions.note_folder() == Some(folder.as_path())));
+    assert!(
+        !fs::read_to_string(&file)
+            .unwrap()
+            .contains("splat_session_folder")
+    );
+    shell.expect_unclipped("Undo write Campaign.md");
+    shell.capture_step("new-campaign-file__01-undo");
+    shell.click("Undo write Campaign.md");
+    shell.expect_campaign_content();
+    assert!(!file.exists(), "Undo still recognizes the file Splat wrote");
+    assert!(campaign.path.join("Old sessions").is_dir());
+}
+
+#[test]
 fn a_linked_session_folder_needs_a_choice() {
     let mut shell = Shell::sized("session-folder-link", Seed::Campaign, 960., 640.);
     let campaign = shell.campaign();

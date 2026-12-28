@@ -6048,7 +6048,9 @@ once and are kept on this computer.
 Under **Files**, `Reload from disk` reads the list of
 campaigns, the open campaign and the packages again. It is never blocked and drafts stay. If the first
 read could not find the session folder, retry when the DM returns to the window, reloads or presses
-`Try again` in Packages. Keep any folder the DM typed in the field. The line under `Reload from disk`
+`Try again` in Packages. If the repaired file has no session folder setting, prepare `Sessions`
+without changing the file. A folder that the DM chose may be offline. Wait for it or a corrected
+setting. Keep any folder the DM typed in the field. The line under `Reload from disk`
 says one fact: `Splat read the files again.`, or why the notes could not be read. A bad file is named at its
 own place: the row of its campaign, the Campaign page or the Library. While something holds the open
 campaign, Splat reads the name of each campaign but not the list. The line then says so, gives the reason

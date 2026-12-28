@@ -1981,6 +1981,33 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_unclipped("Discard");
     assert!(!note.path.exists());
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), theirs);
+    // The DM moves the other campaign aside. Both the draft and the list must
+    // stop naming that owner, even before another save.
+    let aside = outside.with_file_name("Other campaign");
+    let move_aside = |shell: &mut Shell| {
+        std::fs::rename(&outside, &aside).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        expect_folder_warning(shell, &outside);
+        assert!(
+            shell.read_app(|app| app.sessions.unlisted_folders().is_empty()),
+            "only the last scan said the folder belonged to another campaign"
+        );
+        assert!(
+            !shell.has_text(|words| words.contains("belongs to another campaign")),
+            "the other folder has been moved aside"
+        );
+        shell.expect_unclipped("Save my draft as a new file");
+        shell.expect_unclipped("Discard");
+        shell.expect_note(&mine, "a missing folder keeps the words");
+        assert!(!outside.exists());
+    };
+    move_aside(&mut shell);
+    shell.expect_contains(&format!("{file}: Splat cannot find North Coast."));
+    shell.capture("session-external-owner__moved-aside__960x640");
+    std::fs::rename(&aside, &outside).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.expect_contains("North Coast: Campaign.md belongs to another campaign.");
+    shell.expect_contains(&format!("{file}: Campaign.md belongs to another campaign."));
     repair(&mut shell);
     assert!(!shell.has_text(|words| words.contains(gone)));
     shell.expect_note(&mine, "the campaign folder was repaired");
@@ -1993,6 +2020,10 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_contains("Disk is full.");
     claim(&mut shell);
     shell.expect_contains("Disk is full.");
+    move_aside(&mut shell);
+    shell.expect_contains("Disk is full.");
+    shell.capture("session-external-owner__write-failed__960x640");
+    std::fs::rename(&aside, &outside).unwrap();
     repair(&mut shell);
     shell.expect_contains("Disk is full.");
     assert!(!note.path.exists());

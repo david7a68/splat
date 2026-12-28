@@ -32,7 +32,6 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{
-    Entry,
     links::{self, Inside},
     uses::link_spans,
     written::bullet,
@@ -58,13 +57,25 @@ pub(crate) fn open_folder_typed(
     campaign: &Campaign,
 ) -> Result<(PathBuf, CampaignDocument), page::FolderFault> {
     let document = CampaignDocument::load(campaign)?;
-    let entry = Entry::parse(&document.path, &document.text)?;
-    let folder = if !entry.fields.contains_key(FOLDER_FIELD) {
-        save_folder(campaign, &folder_setting(campaign)?).map_err(page::FolderFault::NotSaved)?
-    } else {
-        folder_of(&document)?
-    };
+    let (choice, name) = FolderChoice::of(&document)?;
+    let folder = prepared_folder(campaign, &choice)?;
+    if matches!(choice, FolderChoice::Default) {
+        write_folder(&document, &name).map_err(page::FolderFault::NotSaved)?;
+    }
     Ok((folder, document))
+}
+
+/// Only an implicit first folder can be created without a choice. A retry
+/// leaves the repaired file as it is, including the bytes that Undo checks.
+fn prepared_folder(
+    campaign: &Campaign,
+    choice: &FolderChoice,
+) -> Result<PathBuf, page::FolderFault> {
+    let path = choice.current(campaign)?;
+    if matches!(choice, FolderChoice::Default) {
+        create_folder(campaign, &path)?;
+    }
+    Ok(path)
 }
 
 /// The selected external folder itself may be new. There are no claims
@@ -76,11 +87,19 @@ fn destination(campaign: &Campaign, folder: &Path) -> Option<CampaignFiles> {
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
-    if let Some(files) = destination(campaign, &path) {
+    create_folder(campaign, &path)?;
+    write_folder(&CampaignDocument::load(campaign)?, name)?;
+    Ok(path)
+}
+
+fn create_folder(campaign: &Campaign, path: &Path) -> Result<(), String> {
+    if let Some(files) = destination(campaign, path) {
         files.check_note(&path.join(splat_campaign::timeline::FILE))?;
     }
-    fs::create_dir_all(&path).map_err(not_created)?;
-    let document = CampaignDocument::load(campaign)?;
+    fs::create_dir_all(path).map_err(splat_content::file_fault::on_make_folder(path))
+}
+
+fn write_folder(document: &CampaignDocument, name: &str) -> Result<(), String> {
     let text = splat::content::formats::patch_model(
         &document.text,
         &[(FOLDER_FIELD, Some(name.trim().into()))],
@@ -91,12 +110,12 @@ pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
         reason = "set the session folder in the campaign manifest"
     )]
     splat_content_ui::file_act::save_entry(
-        &campaign.path,
+        &document.campaign.path,
         &document.path,
         document.baseline.as_deref(),
         &text,
     )?;
-    Ok(path)
+    Ok(())
 }
 
 use splat_campaign::file_batch;

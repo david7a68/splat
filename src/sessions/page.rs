@@ -438,12 +438,12 @@ impl Sessions {
     /// Follow the repaired file without submitting the field or changing the campaign.
     fn retry_folder(&mut self, campaign: &Campaign) -> Result<(), FolderFault> {
         let manifest = super::CampaignDocument::load(campaign)?;
-        let (folder, name) = super::folder_and_setting(&manifest)?;
+        let (choice, name) = super::FolderChoice::of(&manifest)?;
         if !self.folder_unsaved() {
             self.folder_text.clone_from(&name);
         }
         self.saved_folder_text = name;
-        self.folder = Some(folder);
+        self.folder = Some(super::prepared_folder(campaign, &choice)?);
         self.manifest = Some(manifest);
         Ok(())
     }
@@ -730,7 +730,12 @@ impl Sessions {
     }
 
     pub fn unlisted_folders(&self) -> &[String] {
-        self.folder_read.unlisted()
+        // An unavailable Session folder leaves the last scan in place.
+        let unlisted = self.folder_read.unlisted();
+        if !unlisted.is_empty() && self.folder_missing() {
+            return &[];
+        }
+        unlisted
     }
 
     pub fn planned(&self) -> &design::memo::Revised<splat_session_records::encounters::PlannedIn> {
@@ -4064,6 +4069,86 @@ mod tests {
         assert_eq!(fs::read(recording).unwrap(), audio);
         assert_eq!(fs::read(file).unwrap(), valid);
         assert!(!campaign.path.join("Other evenings").exists());
+    }
+
+    #[test]
+    fn a_repaired_campaign_can_start_with_no_session_folder_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(1), "North", dir.path());
+        let file = dir.path().join("Campaign.md");
+        let default = dir.path().join("Sessions");
+        let evenings = dir.path().join("Evenings");
+        fs::create_dir(&evenings).unwrap();
+        let note = note_in(&evenings, 1, "Harbour", "");
+        let document = super::super::CampaignDocument::new(&campaign).unwrap();
+        let valid = document.text + "\nA storm is coming.\n";
+        let selected = |name: &str| {
+            valid.replacen("---\n", &format!("---\nsplat_session_folder: {name}\n"), 1)
+        };
+        let damaged = "---\nsplat_id: [\n---\n";
+        let check = |sessions: &mut Sessions, book: &mut Book| {
+            sessions.check_files();
+            sessions.poll(&StateContext::new(), Some(&campaign), book);
+        };
+        // Even a folder named Sessions can be an explicit, offline choice.
+        fs::write(&file, damaged).unwrap();
+        let (mut sessions, mut book) = opened(&campaign);
+        fs::write(&file, selected("Away")).unwrap();
+        check(&mut sessions, &mut book);
+        assert!(sessions.folder_missing() && !dir.path().join("Away").exists());
+        assert_eq!(sessions.saved_folder(), "Away");
+        assert_eq!(sessions.typed_folder(), "Away");
+        assert!(!sessions.folder_unsaved());
+        sessions.set_folder_text("Unsent");
+        fs::write(&file, selected("Sessions")).unwrap();
+        check(&mut sessions, &mut book);
+        assert!(sessions.folder_missing() && !default.exists());
+        assert_eq!(sessions.saved_folder(), "Sessions");
+        assert_eq!(sessions.typed_folder(), "Unsent");
+        fs::write(&file, &valid).unwrap();
+        check(&mut sessions, &mut book);
+        assert!(default.is_dir(), "the implicit folder is ready for notes");
+        assert_eq!(sessions.note_folder(), Some(default.as_path()));
+        assert_eq!(sessions.folder_fault(), None);
+        assert_eq!(sessions.saved_folder(), "Sessions");
+        assert_eq!(sessions.typed_folder(), "Unsent");
+        assert!(sessions.folder_unsaved() && !dir.path().join("Unsent").exists());
+        assert_eq!(fs::read_to_string(&file).unwrap(), valid);
+
+        // A file at the default path stops setup. The next check can still follow
+        // a correction to the setting, or retry after the file moves away.
+        if default.is_dir() {
+            fs::rename(&default, dir.path().join("Earlier")).unwrap();
+        }
+        fs::write(&default, "Handwritten").unwrap();
+        for first in [damaged, &valid] {
+            fs::write(&file, first).unwrap();
+            let (mut sessions, mut book) = opened(&campaign);
+            fs::write(&file, &valid).unwrap();
+            check(&mut sessions, &mut book);
+            assert!(sessions.folder_missing() && sessions.note_folder().is_none());
+            assert!(
+                sessions
+                    .folder_fault()
+                    .is_some_and(|why| why.contains("Sessions"))
+            );
+            assert_eq!(fs::read_to_string(&default).unwrap(), "Handwritten");
+            assert_eq!(fs::read_to_string(&file).unwrap(), valid);
+            if first == damaged {
+                fs::write(&file, selected("Evenings")).unwrap();
+                check(&mut sessions, &mut book);
+                assert_eq!(sessions.note_folder(), Some(evenings.as_path()));
+                assert_eq!(sessions.gv_selected_note(), Some(&note));
+                assert_eq!(sessions.typed_folder(), "Evenings");
+                assert_eq!(fs::read_to_string(&default).unwrap(), "Handwritten");
+            } else {
+                fs::remove_file(&default).unwrap();
+                check(&mut sessions, &mut book);
+                assert_eq!(sessions.note_folder(), Some(default.as_path()));
+                assert_eq!(sessions.folder_fault(), None);
+                assert_eq!(fs::read_to_string(&file).unwrap(), valid);
+            }
+        }
     }
 
     #[test]
