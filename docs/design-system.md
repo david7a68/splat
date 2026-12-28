@@ -4884,6 +4884,9 @@ file that differ from the clock have a warning on each row and one message for t
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
 tables**. In the form, show the checks just below the clock. Bring them into view when the DM chooses a table.
+Use the same searchable picker for **Table for new rolls** here and in **Events**. Show the file and
+key for tables with the same heading. Keep the chosen key when a heading changes. If the DM chooses
+**No checks** while there are results, ask them to clear the results first.
 Size **Roll all** to its words. Explain that earlier rolls stay only once there is a roll.
 The form and the **Events** row show one line for each check. Before the first day, use
 `At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,

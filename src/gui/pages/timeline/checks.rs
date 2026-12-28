@@ -1,5 +1,5 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
-use crate::gui::theme::{Density, L, S, XS, colors};
+use crate::gui::theme::{Density, FORM_WIDTH, L, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::checks::{self as logic, Act, Planned, View};
 use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
@@ -208,30 +208,42 @@ fn table_field(
     block: &logic::Block<'_>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let id = &view.event.id;
+    let id = view.event.id.clone();
     let (word, dice) = logic::table_words(view);
-    let trigger = kit::Button::secondary(part(host, id, "table-button"), word)
-        .density(Density::Read)
-        .icon_after(icons::DOWN)
-        .fit();
-    let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
-    let labels = logic::table_labels(view.tables.iter());
-    let mut tables: Vec<_> = view.tables.iter().zip(labels).collect();
-    tables.sort_by(|(a, _), (b, _)| a.name().cmp(b.name()).then(a.key.cmp(&b.key)));
-    for (table, label) in tables {
-        let chosen = block.table.is_some_and(|chosen| chosen.key == table.key);
-        let item = kit::MenuItem::new(label).checked(chosen);
-        menu = menu.item(item.on_click(press(host, id, Act::Choose(Some(table.key.clone())), cx)));
-    }
-    let has_results = !view.event.checks.is_empty();
-    menu = menu.item(
-        kit::MenuItem::new("No checks")
-            .checked(!logic::shown(view.event))
-            .blocked(has_results.then_some("Clear the results first."))
-            .on_click(press(host, id, Act::Choose(None), cx)),
-    );
+    let choices =
+        kit::picker::Indexed::new(|root: &SplatRoot| root.app.lookup.roll_table_choices());
+    let picker = kit::Picker::new(
+        part(host, &id, "table-button"),
+        "Table for new rolls",
+        choices,
+        cx,
+    )
+    .search_name("Find a roll table")
+    .wide_rows(FORM_WIDTH)
+    .clear("No checks")
+    .on_pick(move |root, pick, _, _| {
+        let key = match pick {
+            kit::Pick::Row(key) => Some(key),
+            kit::Pick::Clear => None,
+            kit::Pick::Create(_) => unreachable!(),
+        };
+        act(root, host, &id, Act::Choose(key));
+        match state(root, host).problem.take() {
+            Some((_, why)) => kit::Answer::Refused(why.into()),
+            None => kit::Answer::Took,
+        }
+    });
+    let picker = match block.table {
+        Some(table) => picker.chosen(word, Some(table.key.clone())),
+        None if !logic::shown(view.event) => picker.chosen(word, None),
+        None => picker.placeholder(word),
+    };
     let dice = dice.map(|dice| kit::secondary_text(format!("· {dice}")));
-    let line = kit::button::toolbar(menu).flex_wrap().children(dice);
+    let line = kit::h_flex()
+        .gap(S)
+        .child(div().flex_1().min_w_0().child(picker))
+        .children(dice);
+    let has_results = !view.event.checks.is_empty();
     let help = has_results.then(|| "Changing tables keeps earlier rolls.".into());
     kit::field("Table for new rolls", help, None, line).pb(XS)
 }

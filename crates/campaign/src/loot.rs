@@ -1,7 +1,8 @@
 use crate::content::loot::Loot;
 use crate::roll_table::{Table, TableRoll, tables_in};
 use imbl::{OrdMap, Vector};
-use std::sync::Arc;
+use splat_content::matching::choices::ChoiceList;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -77,10 +78,27 @@ impl ItemList {
 
 /// One choice per key. Within a key, the first file by path wins even if its
 /// table is broken. Keep the other files in case the first one loses the key.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Tables {
     files: OrdMap<String, Vector<Arc<Table>>>,
     keys: Arc<Vector<String>>,
+    choices: Arc<OnceLock<ChoiceList<String>>>,
+}
+
+// Looking at the choices cannot change whether two snapshots agree.
+impl PartialEq for Tables {
+    fn eq(&self, other: &Self) -> bool {
+        self.files == other.files && self.keys == other.keys
+    }
+}
+
+impl std::fmt::Debug for Tables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tables")
+            .field("files", &self.files)
+            .field("keys", &self.keys)
+            .finish_non_exhaustive()
+    }
 }
 
 impl FromIterator<Table> for Tables {
@@ -108,11 +126,19 @@ impl Tables {
             .collect()
     }
 
-    fn put(&mut self, table: Table) {
+    /// Did the name or file shown for this key change?
+    fn put(&mut self, table: Table) -> bool {
         let files = self.files.entry(table.key.clone()).or_default();
         match files.binary_search_by(|other| other.path.cmp(&table.path)) {
-            Ok(at) => files[at] = Arc::new(table),
-            Err(at) => files.insert(at, Arc::new(table)),
+            Ok(at) => {
+                let renamed = at == 0 && files[at].name() != table.name();
+                files[at] = Arc::new(table);
+                renamed
+            }
+            Err(at) => {
+                files.insert(at, Arc::new(table));
+                at == 0
+            }
         }
     }
 
@@ -126,18 +152,20 @@ impl Tables {
         }
         let mut gone: std::collections::BTreeSet<_> =
             old.into_iter().map(|table| table.key).collect();
+        let mut names_changed = false;
         for table in new {
             gone.remove(&table.key);
             if !self.files.contains_key(&table.key) {
                 Arc::make_mut(&mut self.keys).insert_ord(table.key.clone());
             }
-            self.put(table);
+            names_changed |= self.put(table);
         }
         for key in gone {
             if let Some(files) = self.files.get_mut(&key)
                 && let Ok(at) = files.binary_search_by(|entry| entry.path.as_str().cmp(path))
             {
                 files.remove(at);
+                names_changed |= at == 0;
                 if files.is_empty() {
                     self.files.remove(&key);
                     if let Ok(at) = self.keys.binary_search(&key) {
@@ -146,7 +174,27 @@ impl Tables {
                 }
             }
         }
+        if names_changed {
+            self.choices = Default::default();
+        }
         true
+    }
+
+    /// The journey picker is shared by Timeline and the session plan. A change
+    /// to dice or a result keeps both the order and the search index.
+    pub fn choices(&self) -> &ChoiceList<String> {
+        self.choices.get_or_init(|| {
+            let mut tables: Vec<_> = self.iter().collect();
+            // Keep key order within a name.
+            tables.sort_by_key(|table| table.name());
+            ChoiceList::new(tables.into_iter().map(|table| {
+                (
+                    table.key.clone(),
+                    table.name().to_owned(),
+                    Some(table.source()),
+                )
+            }))
+        })
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {
