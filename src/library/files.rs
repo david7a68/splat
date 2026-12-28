@@ -548,6 +548,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     let mut load_errors = Vec::new();
     let mut folders = Vec::with_capacity(modules.len() + 1);
     let (mut whole, mut chosen, mut uses) = Default::default();
+    let mut key = None;
     let named = modules.iter().map(|module| (&*module.name, &*module.path));
     for (module, name) in modules.iter().zip(crate::campaigns::folder_labels(named)) {
         let art = splat::content::art::ArtIndex::default().add_package(&module.path);
@@ -568,6 +569,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             let document = CampaignDocument::from_folder(campaign, &folder)?;
             folders.push(Ok(folder));
             let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;
+            key = Some(Arc::clone(catalogue.source_key()));
             let closure = catalogue.closure(&document.selections, campaign.id);
             whole = document.whole_packages(&catalogue);
             Ok(closure)
@@ -591,6 +593,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     notes.sort_by_cached_key(|note| natural_key(note.name()));
     let packages = modules.iter().cloned().map(Owner::Package);
     let mut all = Loaded {
+        catalogue: key,
         owners: packages
             .chain(campaign.cloned().map(Owner::Campaign))
             .collect(),

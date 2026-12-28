@@ -21,7 +21,7 @@ pub mod spells;
 pub mod view;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{CampaignDocument, Catalogue, DuplicateCopy},
+    content_workspace::{CampaignDocument, Catalogue, CatalogueKey, DuplicateCopy},
     design::{self, icons},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
@@ -510,6 +510,7 @@ pub struct Repair {
 /// The notes of all sources. A note keeps its position until the next load.
 #[derive(Default)]
 pub struct Loaded {
+    pub catalogue: Option<Arc<CatalogueKey>>,
     pub notes: Vec<Note>,
     pub owners: Vec<Owner>,
     pub uses: Option<HashSet<Uuid>>,
@@ -571,6 +572,7 @@ impl Loaded {
 
     /// Replace the note and say which readers still need a fresh load.
     pub fn set(&mut self, at: usize, note: Note) -> Recheck {
+        self.catalogue = None;
         let old = std::mem::replace(&mut self.notes[at], note);
         let mut twins = self.twins(&old);
         for key in keys_of(&old) {

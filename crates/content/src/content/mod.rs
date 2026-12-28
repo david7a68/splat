@@ -1453,6 +1453,38 @@ impl Folder {
         self.generation
     }
 
+    /// Compare the same files as a complete read. A caller may ignore a changed
+    /// entry, or a plain note’s body when its path and properties are unchanged.
+    pub fn same_except(
+        &self,
+        before: &Self,
+        mut ignore_plain: impl FnMut(&str, Option<&str>) -> bool,
+        mut ignore: impl FnMut(&Entry, &Entry) -> bool,
+    ) -> bool {
+        self.errors.is_empty()
+            && before.errors.is_empty()
+            && self.other_campaigns == before.other_campaigns
+            && self.texts.len() == before.texts.len()
+            && self.texts.iter().zip(&before.texts).all(|(new, old)| {
+                if new == old {
+                    return true;
+                }
+                let ((path, text, _), (was, prior, _)) = (new, old);
+                if path != was {
+                    return false;
+                }
+                if let (Text::Plain(.., front), Text::Plain(.., previous)) = (text, prior) {
+                    return front == previous
+                        && !self.other_campaigns.contains(path)
+                        && ignore_plain(path, front.as_deref());
+                }
+                before
+                    .note(path)
+                    .zip(self.note(path))
+                    .is_some_and(|(a, b)| ignore(a, b))
+            })
+    }
+
     /// Whether Splat could read each file and folder in it. A file with wrong words counts as read.
     pub fn read_all(&self) -> bool {
         let mut errors = self.errors.iter();

@@ -1639,7 +1639,14 @@ impl Splat {
         // Check open drafts as soon as a watch reports a change. Only a typed
         // World file also has a Library row to follow when Lookup finishes.
         let reload = std::mem::take(&mut self.lookup.files_changed);
-        if reload || check_drafts && self.library.needs_file_check() {
+        let catalogue = match &check {
+            lookup::ReaderCheck::Catalogue(key) if !reload => Some(key),
+            _ => None,
+        };
+        if reload
+            || check_drafts && self.library.needs_file_check()
+            || catalogue.is_some_and(|key| self.library.needs_catalogue(key))
+        {
             let modules = self.campaigns.modules().iter();
             for root in modules.map(|module| &*module.path).chain(root) {
                 self.library.refresh_destination(root);
@@ -1649,11 +1656,14 @@ impl Splat {
         {
             self.library.follow_watched(campaign, edit);
         }
-        if reload || check_drafts && self.campaign_content.needs_file_check() {
+        if reload
+            || check_drafts && self.campaign_content.needs_file_check()
+            || catalogue.is_some_and(|key| self.campaign_content.needs_catalogue(key))
+        {
             self.campaign_content.refresh_destination();
         }
-        if reload || check_drafts && self.encounters.needs_file_check() {
-            self.encounters.refresh_content(&self.campaigns);
+        if reload || check_drafts && self.encounters.needs_file_check() || catalogue.is_some() {
+            self.encounters.refresh_content(&self.campaigns, catalogue);
         } else if let lookup::ReaderCheck::Added(entry) = check
             && let Some(campaign) = &open
         {

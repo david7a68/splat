@@ -1,6 +1,6 @@
 //! Campaign encounters and groups: the list, the open drafts, and the fights they start.
 
-use crate::content_workspace::{Catalogue, EntryRef, note_id};
+use crate::content_workspace::{Catalogue, CatalogueKey, EntryRef, note_id};
 use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
 use crate::encounter_run::{Carry, FaultKind, RunGroup};
@@ -242,16 +242,35 @@ impl Encounters {
         }
     }
 
-    pub fn refresh_content(&mut self, campaigns: &Campaigns) {
-        let active = campaigns.active_campaign();
-        let same = |own: &Campaign| {
-            active
-                .as_ref()
-                .is_some_and(|active| own.id == active.id && own.path == active.path)
-        };
-        if self.active.as_ref().is_some_and(same) {
-            self.reading.want();
+    pub fn refresh_content(&mut self, campaigns: &Campaigns, key: Option<&Arc<CatalogueKey>>) {
+        if let (Some(own), Some(active)) = (&self.active, campaigns.active_campaign())
+            && own.place() == active.place()
+        {
+            if key.is_none_or(|key| self.needs_catalogue(key)) {
+                self.reading.want();
+            } else if !self.reading.busy() && self.read_is_current(&active, campaigns.modules()) {
+                // A file check can install a snapshot without updating the editor.
+                // Lookup can confirm it, but its reply can predate our last save.
+                self.refresh_editor();
+            }
         }
+    }
+
+    fn read_is_current(&self, active: &Campaign, modules: &[Module]) -> bool {
+        self.basis
+            .as_ref()
+            .is_some_and(|basis| basis.holds(active, modules))
+    }
+
+    // Never do this in read_now. Starting a fight must check the roster the DM saw.
+    fn refresh_editor(&mut self) {
+        self.keep_rolls(None);
+        if let Some(snapshot) = &self.snapshot
+            && let Err(error) = self.open.refresh(snapshot)
+        {
+            self.fail(error);
+        }
+        self.take_rolls();
     }
 
     /// Read the campaign again, as `Try again` beside a fault asks.
@@ -290,22 +309,14 @@ impl Encounters {
         let first = self.snapshot.is_none();
         let since = (!first).then(|| self.note_words.seen());
         let read = self.reading.poll(&active, &self.modules, since, ctx);
-        let holds = |basis: &Basis| basis.holds(&active, &self.modules);
-        if !self.reading.busy()
-            && read.is_none()
-            && self.basis.as_ref().is_some_and(|basis| !holds(basis))
-        {
+        if !self.reading.busy() && read.is_none() && !self.read_is_current(&active, &self.modules) {
             self.reading.want();
         }
         self.active = Some(active);
         match read {
             Some((Ok(snapshot), basis)) => {
-                self.keep_rolls(None);
-                if let Err(error) = self.open.refresh(&snapshot) {
-                    self.fail(error);
-                }
                 self.install(snapshot, basis);
-                self.take_rolls();
+                self.refresh_editor();
                 if let Some(active) = self.active.clone().filter(|_| !first) {
                     self.read_run_list(&active, false);
                 }

@@ -32,12 +32,12 @@ impl CampaignContent {
 
     pub fn stop_initial_load(&mut self) {
         self.snapshot = None;
-        self.pending = Some(mpsc::channel().1);
+        self.pending = Some(CatalogueRead::new(mpsc::channel().1));
     }
 
     pub fn wait_for_packages(&mut self) {
         if let Some(load) = &mut self.pending {
-            crate::state_context::wait_for_answer(load);
+            crate::state_context::wait_for_answer(&mut load.answer);
         }
     }
 
@@ -90,8 +90,8 @@ fn loaded_page(active: &Campaign, modules: &[Module]) -> CampaignContent {
 fn read_files(content: &mut CampaignContent, active: &Campaign, modules: &[Module]) {
     let (sender, receiver) = mpsc::channel();
     sender.send(load_snapshot(active, modules, &[])).unwrap();
-    content.pending = Some(receiver);
-    content.take_load(&Campaigns::default());
+    content.pending = Some(CatalogueRead::new(receiver));
+    content.take_load(&StateContext::new(), &Campaigns::default());
 }
 
 #[cfg(test)]

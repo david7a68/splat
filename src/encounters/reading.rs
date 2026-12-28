@@ -2,6 +2,7 @@
 
 use super::list::Prints;
 use super::*;
+use crate::content_workspace::CatalogueRead;
 use splat_campaign::changes::{Change, Concern, Side};
 use std::sync::mpsc;
 
@@ -71,7 +72,7 @@ impl Basis {
 
 struct Flight {
     basis: Basis,
-    rx: mpsc::Receiver<Result<Snapshot, String>>,
+    read: CatalogueRead<Snapshot>,
 }
 
 #[derive(Default)]
@@ -92,6 +93,12 @@ impl Encounters {
         {
             snapshot.copy_names.add_plain(entry);
         }
+    }
+
+    pub(super) fn needs_catalogue(&mut self, key: &Arc<CatalogueKey>) -> bool {
+        let current = self.snapshot.as_ref().map(|s| s.catalogue.source_key());
+        let pending = self.reading.flight.as_mut().map(|flight| &mut flight.read);
+        self.reading.failed.is_some() || CatalogueRead::needed(pending, current, key)
     }
 
     /// A new snapshot checks the files of both open and parked editors.
@@ -134,14 +141,23 @@ impl Reading {
             let (own, packages) = (campaign.clone(), modules.to_vec());
             self.flight = Some(Flight {
                 basis: Basis::begin(campaign, modules),
-                rx: ctx.background(move || Snapshot::load(&own, &packages, since)),
+                read: CatalogueRead::new(
+                    ctx.background(move || Snapshot::load(&own, &packages, since)),
+                ),
             });
         }
-        let result = match self.flight.as_ref()?.rx.try_recv() {
+        let read = &self.flight.as_ref()?.read;
+        let result = match read.answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return None,
             Err(_) => Err("Loading stopped. Reload to retry.".into()),
             Ok(result) => result,
         };
+        let key = result.as_ref().ok().map(|s| s.catalogue.source_key());
+        if read.stale(key) {
+            self.want();
+            ctx.request_repaint();
+            return None;
+        }
         self.failed = result.as_ref().err().cloned();
         Some((result, self.flight.take()?.basis))
     }
@@ -149,7 +165,7 @@ impl Reading {
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait(&mut self) {
         if let Some(flight) = &mut self.flight {
-            crate::state_context::wait_for_answer(&mut flight.rx);
+            crate::state_context::wait_for_answer(&mut flight.read.answer);
         }
     }
 }

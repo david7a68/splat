@@ -458,7 +458,7 @@ impl ContentIndex {
             errors: errors.into(),
             generation,
             last_full_read: generation,
-            catalogue: Some(catalogue.revision()),
+            catalogue: Some(Arc::clone(catalogue.source_key())),
             link_generation: generation,
             images: Arc::new(images),
             canvases: Arc::new(Canvases::new(canvases)),

@@ -2,8 +2,9 @@
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
-        PackageSelection, Selection, choice_changed, folder_faults,
+        CampaignDocument, Catalogue, CatalogueKey, CatalogueRead, ChoiceWrite, Closure,
+        Dependencies, EntryRef, ModuleIndex, PackageSelection, Selection, choice_changed,
+        folder_faults,
     },
     design::{self, HasUndo, ResultOrder, count, reader::human_label},
     library::presentation::Section,
@@ -569,7 +570,7 @@ pub struct CampaignContent {
     pub choices_written: bool,
     pasts: HashMap<String, Past>,
     active: Option<Campaign>,
-    pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
+    pending: Option<CatalogueRead<Snapshot>>,
     snapshot: Option<Snapshot>,
     /// The registered packages of the last reading. Every page can change them.
     modules: Vec<Module>,
@@ -598,7 +599,7 @@ impl CampaignContent {
         } else if self.refresh_pending || self.modules != campaigns.modules() {
             self.reload(ctx, campaigns);
         }
-        self.take_load(campaigns);
+        self.take_load(ctx, campaigns);
         if let Some(drafts) = drafts {
             self.recover(drafts);
         }
@@ -618,17 +619,21 @@ impl CampaignContent {
         self.modules.clone_from(&modules);
         let unregistered = campaigns.unregistered_modules().to_vec();
         let load = move || load_snapshot(&campaign, &modules, &unregistered);
-        self.pending = Some(ctx.background(load));
+        self.pending = Some(CatalogueRead::new(ctx.background(load)));
     }
 
-    fn take_load(&mut self, campaigns: &Campaigns) {
+    fn take_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         let Some(pending) = &self.pending else {
             return;
         };
-        let loaded = match pending.try_recv() {
+        let loaded = match pending.answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
             loaded => loaded.unwrap_or_else(|_| Err("Loading stopped. Try again.".into())),
         };
+        let key = loaded.as_ref().ok().map(|s| s.catalogue.source_key());
+        if pending.stale(key) {
+            return self.reload(ctx, campaigns);
+        }
         self.pending = None;
         match loaded {
             Err(error) => (self.error, self.snapshot) = (Some(error), None),
@@ -663,6 +668,11 @@ impl CampaignContent {
 
     pub fn refresh_destination(&mut self) {
         self.refresh_pending = self.active.is_some();
+    }
+
+    pub fn needs_catalogue(&mut self, key: &Arc<CatalogueKey>) -> bool {
+        let current = self.snapshot.as_ref().map(|s| s.catalogue.source_key());
+        CatalogueRead::needed(self.pending.as_mut(), current, key)
     }
 
     pub fn needs_file_check(&self) -> bool {

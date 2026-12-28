@@ -3,7 +3,7 @@
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Catalogue, DuplicateCopy, IndexedEntry},
+    content_workspace::{Catalogue, CatalogueKey, DuplicateCopy, IndexedEntry},
     design::{self, icons},
     library::{BUILTIN_SHORT, presentation, view},
     persistence::{Campaign, Module},
@@ -385,7 +385,7 @@ pub struct ContentIndex {
     /// Generation of the last successful read of all folders. Following a note keeps it.
     last_full_read: u64,
     /// The catalogue that supplied the last full reading, including its file errors.
-    catalogue: Option<design::memo::Revision>,
+    catalogue: Option<Arc<CatalogueKey>>,
     change: Option<(u64, WorldChange)>,
     tables: Arc<load::Tables>,
     /// Headings follow the text of a note, even when the title did not move.

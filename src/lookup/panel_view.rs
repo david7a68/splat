@@ -233,9 +233,10 @@ enum Disk {
     },
 }
 
-/// Work left for readers of the other catalogues after a narrow file check.
+/// Work left for readers of the other catalogues after a file check.
 pub enum ReaderCheck {
     None,
+    Catalogue(Arc<CatalogueKey>),
     Drafts,
     Added(Entry),
     Updated(WorldEdit),
@@ -346,14 +347,17 @@ pub struct Lookup {
     /// `Recent` of the last time, and of the other campaigns.
     kept: KeptRecent,
     // What the app does next.
+    /// An independent request to check every reader, even if a catalogue also arrived.
     pub files_changed: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    pub hold_reads: bool,
     pub library_waits: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Lookup {
     pub fn busy(&self) -> bool {
-        matches!(self.index_read(), IndexRead::Reading) || self.search_pending()
+        !self.hold_reads && matches!(self.index_read(), IndexRead::Reading) || self.search_pending()
     }
 
     fn read_in_flight(&self) -> bool {
@@ -469,6 +473,7 @@ impl Lookup {
     }
 
     fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> ReaderCheck {
+        let mut check = ReaderCheck::None;
         // Finish this save before applying any paths the check found. A later
         // save joins those paths or starts another read. A full refresh
         // supersedes this read, but still needs the check's outside changes.
@@ -481,7 +486,7 @@ impl Lookup {
             };
             *following = None;
             match result {
-                Ok(index) => self.take_index(index),
+                Ok(index) => check = self.take_index(index),
                 Err(why) => {
                     self.error = Some(why);
                     self.load.next = Changed::Everything;
@@ -492,7 +497,6 @@ impl Lookup {
             index.modules == campaigns.modules() && index.campaign == *campaign
         };
         let mut single = None;
-        let mut check = ReaderCheck::None;
         let mut watches = match &mut self.load.disk {
             Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => {
                 return ReaderCheck::None;
@@ -500,7 +504,8 @@ impl Lookup {
             Disk::Ready(watches) => std::mem::take(watches),
             Disk::Checking { answer, following } => match answer.try_recv() {
                 Ok((watches, changed, note)) => {
-                    if self.load.checked
+                    if matches!(check, ReaderCheck::None)
+                        && self.load.checked
                         && self.load.next == Changed::Nothing
                         && self.error.is_none()
                         && let Some(note) = note
@@ -528,7 +533,7 @@ impl Lookup {
                         self.load.next = Changed::Nothing;
                         *following = Some(ctx.background(move || index.follow_files(&files)));
                     }
-                    return ReaderCheck::None;
+                    return check;
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.files_changed = true;
@@ -540,6 +545,8 @@ impl Lookup {
                 self.files_changed |= single.is_some();
                 watch::Watches::default()
             }
+            #[cfg(any(test, feature = "test-support"))]
+            Disk::Loading { .. } if self.hold_reads => return ReaderCheck::None,
             Disk::Loading { answer, single } => {
                 let Some(result) = read_result(answer) else {
                     return ReaderCheck::None;
@@ -559,7 +566,9 @@ impl Lookup {
                 }
                 match result {
                     Ok((watches, index)) => {
-                        self.take_index(index);
+                        if let notice @ ReaderCheck::Catalogue(_) = self.take_index(index) {
+                            check = notice;
+                        }
                         watches
                     }
                     Err(why) => {
@@ -645,7 +654,7 @@ impl Lookup {
         }
     }
 
-    fn take_index(&mut self, index: ContentIndex) {
+    fn take_index(&mut self, index: ContentIndex) -> ReaderCheck {
         if let Showing::Entry(at) = self.here.open {
             let file = self.index.as_ref().and_then(|index| index.entry_file(at));
             let files = [&file, &self.here.moved].into_iter().flatten();
@@ -658,6 +667,7 @@ impl Lookup {
             world::CreateError::follow(&mut self.here.create_error, &index);
         }
         self.reader.many = None;
+        let mut check = ReaderCheck::None;
         // A Session scan can find an outside edit. World can add or rename
         // an entry without reading the whole catalogue.
         if let Some(old) = &self.index
@@ -665,8 +675,12 @@ impl Lookup {
                 == index.campaign.as_ref().map(Campaign::place)
         {
             let change = index.change_since(old.generation);
-            self.files_changed |=
-                old.catalogue != index.catalogue || matches!(change, Some(WorldChange::Catalogue));
+            self.files_changed |= matches!(change, Some(WorldChange::Catalogue));
+            if old.catalogue != index.catalogue
+                && let Some(key) = &index.catalogue
+            {
+                check = ReaderCheck::Catalogue(Arc::clone(key));
+            }
         }
         if index.last_full_read == index.generation {
             self.error = None;
@@ -680,6 +694,7 @@ impl Lookup {
         if self.load.next == Changed::Nothing && !wait {
             self.finish_waiting();
         }
+        check
     }
 
     pub fn files_written(&mut self, changed: Changed) {

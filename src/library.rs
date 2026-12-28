@@ -15,7 +15,7 @@ mod recovery;
 mod tests;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::Made,
+    content_workspace::{CatalogueKey, CatalogueRead, Made},
     design::{
         self, Acts,
         memo::{Kept, Revision, kept},
@@ -152,7 +152,7 @@ pub struct Library {
     /// What the acts left in their files.
     left: HashMap<String, Option<Vec<u8>>>,
     pub loaded: Option<Loaded>,
-    pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
+    pending: Option<CatalogueRead<Loaded>>,
     load_key: Option<LoadKey>,
     campaign: Option<Uuid>,
     /// Why nothing is loaded.
@@ -529,6 +529,16 @@ impl Library {
         self.pending.is_some()
     }
 
+    pub fn needs_catalogue(&mut self, key: &Arc<CatalogueKey>) -> bool {
+        let current = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.catalogue.as_ref());
+        self.dirty()
+            || self.load_error.is_some()
+            || CatalogueRead::needed(self.pending.as_mut(), current, key)
+    }
+
     /// A parked draft compares its saved words with the Library's copy when it opens.
     pub fn needs_file_check(&self) -> bool {
         self.dirty() || !self.left_drafts.is_empty() || self.loading() || self.load_error.is_some()
@@ -543,7 +553,7 @@ impl Library {
     pub fn wait_for_load(&mut self) {
         self.search.wait();
         if let Some(load) = &mut self.pending {
-            crate::state_context::wait_for_answer(load);
+            crate::state_context::wait_for_answer(&mut load.answer);
         }
     }
 
@@ -554,11 +564,11 @@ impl Library {
         let modules = campaigns.modules().to_vec();
         let campaign = campaigns.active_campaign();
         let index = ctx.get(splat_content_ui::requests::LINK_INDEX);
-        self.pending = Some(ctx.background(move || {
+        self.pending = Some(CatalogueRead::new(ctx.background(move || {
             let loaded = load_all(&modules, campaign.as_ref())?;
             loaded.issues(index.as_ref());
             Ok(loaded)
-        }));
+        })));
     }
 
     fn follow_campaign(&mut self, id: Option<Uuid>) {
@@ -584,21 +594,24 @@ impl Library {
         self.follow_campaign(key.0);
         // A draft of a package that is gone waits in the file of drafts until the package is back.
         self.left_drafts.retain(|_, left| left.stays(&key));
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
+        if let Some(read) = &self.pending {
+            match read.answer.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}
                 answer => {
+                    let answer = answer.unwrap_or_else(|_| Err("Library loading stopped.".into()));
+                    let key = answer
+                        .as_ref()
+                        .ok()
+                        .and_then(|loaded| loaded.catalogue.as_ref());
+                    self.stale |= read.stale(key);
                     self.pending = None;
                     match answer {
                         answer if self.looking().is_some() && !changed && !self.stale => {
-                            self.follow_file(&answer.ok().and_then(Result::ok).unwrap_or_default());
+                            self.follow_file(&answer.unwrap_or_default());
                         }
                         _ if changed || self.stale || self.dirty() => self.stale = true,
-                        Ok(Ok(loaded)) => self.accept(loaded, campaigns),
-                        Ok(Err(error)) => self.load_error = Some(error),
-                        Err(_) => {
-                            self.load_error = Some("Library loading stopped.".into());
-                        }
+                        Ok(loaded) => self.accept(loaded, campaigns),
+                        Err(error) => self.load_error = Some(error),
                     }
                 }
             }
