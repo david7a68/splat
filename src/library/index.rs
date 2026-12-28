@@ -389,7 +389,7 @@ impl Search {
             // A search whose words were dropped before its turn does no work.
             let wanted = Arc::downgrade(&question);
             let (index, turn) = (Arc::clone(index), Arc::clone(&self.one_at_a_time));
-            let answer = ctx.background(move || {
+            let answer = ctx.background_search(move || {
                 let _turn = turn.lock().unwrap();
                 let question = wanted.upgrade()?;
                 let (_, place, query, filter) = &*question;

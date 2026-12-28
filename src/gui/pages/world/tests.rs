@@ -467,10 +467,16 @@ fn tab_leaves_a_long_list() {
             POSTINGS_READ.set(0);
             take_visits();
             let before = entry_work_done();
+            let slots = gpui::UNMEASURED_LIST_ITEMS.get();
             let start = std::time::Instant::now();
             shell.insert_text(letter);
             shell.settle();
             let elapsed = start.elapsed();
+            let slots = gpui::UNMEASURED_LIST_ITEMS.get() - slots;
+            assert!(
+                (1..=128).contains(&slots),
+                "{slots} individual list items after {letter} in {size} notes"
+            );
             let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
             let cost = (
                 work(EntryWork::Rank),
@@ -487,7 +493,7 @@ fn tab_leaves_a_long_list() {
                     .sum::<usize>()
             });
             assert!(count >= size, "{size} Crates, got {count} after {letter}");
-            eprintln!("World {size} +{letter} {cost:?} in {elapsed:?}");
+            eprintln!("World {size} +{letter} {cost:?} and {slots} list items in {elapsed:?}");
             cost
         });
         assert!(row_shown(&mut shell, "Crate 0"));

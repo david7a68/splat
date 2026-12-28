@@ -1539,7 +1539,7 @@ impl Lookup {
             let inline = query.is_empty() || source.len() <= crate::body_search::INLINE_LIMIT;
             match self.load.background.as_ref().filter(|_| !inline) {
                 Some(ctx) => {
-                    let answer = ctx.background(move || source.find(words));
+                    let answer = ctx.background_search(move || source.find(words));
                     self.here.search = Search::Pending(answer);
                 }
                 None => self.keep_matches(source.find(words)),

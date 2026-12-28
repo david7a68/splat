@@ -79,6 +79,31 @@ fn choose_other_campaign(shell: &mut Shell) {
 }
 
 #[test]
+fn a_search_wakes_an_idle_window_once() {
+    use crate::lookup::{Written, WrittenIn};
+
+    let mut shell = Shell::new("lookup-wake", Seed::Campaign);
+    shell.press("ctrl-k");
+    shell.expect_index();
+    let notes = (0..5_000).map(|at| Written {
+        title: format!("Wheel {at}"),
+        detail: "Session".into(),
+        text: "".into(),
+        place: WrittenIn::Session(uuid::Uuid::from_u128(at + 1)),
+    });
+    shell.update_and_notify(|root| root.app.lookup.set_written(notes.collect()));
+    let first = shell.type_before_answer("Wheel");
+    let last = shell.type_before_answer(" 4017");
+    assert_eq!(first(&mut shell), (false, 0), "the old search was dropped");
+    assert!(shell.read_app(|app| app.lookup.search_pending()));
+    assert_eq!(last(&mut shell), (true, 1), "one draw with the answer");
+    shell.read_app(|app| {
+        assert!(!app.lookup.search_pending());
+        assert_eq!(app.lookup.result_row(0).unwrap().title, "Wheel 4017");
+    });
+}
+
+#[test]
 fn a_search_by_keys_and_the_way_back() {
     let mut shell = Shell::new("run-lookup", Seed::Campaign);
     let page = shell.page();

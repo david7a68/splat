@@ -8,6 +8,7 @@ publish = false
 test-support = []
 
 [dependencies]
+async-channel = "2.5"
 similar = "2.7"
 uuid = { version = "1", features = ["v4", "serde"] }
 

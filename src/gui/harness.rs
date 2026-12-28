@@ -1690,6 +1690,23 @@ impl Shell {
         self.after_dispatch(sent);
     }
 
+    /// Type into a search. The call it returns lets the worker finish and runs only the
+    /// tasks it woke, without a timer tick, more input or any draw forced by the test.
+    pub(crate) fn type_before_answer(
+        &mut self,
+        text: &str,
+    ) -> impl FnOnce(&mut Self) -> (bool, u64) + use<> {
+        let release = self.read(|root| root.ctx.hold_next_answer());
+        self.dispatch_key(Self::text_key(text.to_owned()));
+        self.cx.run_until_parked();
+        move |shell| {
+            let delivered = release();
+            let before = FRAMES.get();
+            shell.cx.run_until_parked();
+            (delivered, FRAMES.get() - before)
+        }
+    }
+
     /// Exercise typing at the default size only.
     pub(crate) fn fixture_text(&mut self, words: &str) {
         let (w, h) = super::WINDOW_SIZE;

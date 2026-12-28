@@ -16,8 +16,9 @@ Enter the shell before running Cargo, including `cargo metadata`. Nix checks the
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family,
 exposes the headless platform callbacks below and lets a test window attach a renderer
-before its first screenshot. A list made with `ListState::new_with_height_hint` reuses the
-initial height estimates on resize until a reset or splice changes its rows. The later presses of a
+before its first screenshot. A list shares the storage for rows with no measurement, height estimate
+or focus handle. Each measured row keeps its own height. A list made with `ListState::new_with_height_hint`
+reuses the initial height estimates on resize until a reset or splice changes its rows. The later presses of a
 double click act only on the element that took the first press. A file from another program counts as a
 move of the pointer, so a drop directly after a key reaches its target. When a menu or field takes
 focus while the window draws, the screen reader follows it. Only one node can report focus
@@ -282,17 +283,19 @@ focus handles. Logic stays in the state types. The view reads the state and call
 `src/state_context.rs`) for data only. It has typed slots (`Slot<T>`: requests that one page leaves for
 another, listed in `src/requests.rs`, and values a part keeps for one view), the frame clock
 (`tick_clock` moves it) and repaint requests. The root keeps it as `root.ctx` and pages pass
-`&root.ctx` to those methods. It is a cheap handle for the UI thread; a background thread takes its
-`Waker` (`ctx.waker()`) and asks for a frame with it, which wakes the GPUI window. A state method's colour
+`&root.ctx` to those methods. It is a cheap handle for the UI thread. A background thread can ask
+for a frame with its `Waker` (`ctx.waker()`). A state method's colour
 is a `design::Color` token: `theme::color` turns it into a GPUI colour, and `kit::Status::of` turns a
 `design::Status` into the kit's.
 
 **Each frame.** `SplatRoot::render` first runs `frame_logic`, which draws nothing, in this order: the
 shared background polls (`Splat::poll_background`), `sync_party`, each area's `poll`, the tracker acts,
 `Splat::route` and `follow_page_change`. Then it saves the drafts that are due, and `ui_state` when it
-changed. Between frames one timer task (every 50 ms) runs `frame_logic`. It asks for a frame only when
-background work asked for a repaint. So an event handler leaves a request or calls a state method, then
-calls `cx.notify()`. The next frame routes the request.
+changed. Every 50 ms a timer checks the `Waker`. When a repaint is due it runs `frame_logic` and asks
+for a frame. Library and Lookup use `ctx.background_search` so an answer for a visible search can
+wake the window without waiting for the timer. One frame can collect several answers. An event
+handler leaves a request or calls a state method, then calls `cx.notify()`. The next frame routes
+the request.
 
 **Pages and widths.** `root.show_page(Page::X, cx)` changes the page. `root.modal_open(window, cx)` says
 whether a modal layer is open (the close prompt, the copy dialog, a kit dialog or menu).

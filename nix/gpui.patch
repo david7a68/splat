@@ -5,7 +5,7 @@
  edition = "2024"
  name = "gpui"
 -version = "0.3.0"
-+version = "0.3.0+splat.7"
++version = "0.3.0+splat.8"
  build = "build.rs"
  publish = true
  autolib = false
@@ -119,7 +119,46 @@
              scroll_anchor: None,
              alignment,
              overdraw,
-@@ -383,6 +396,7 @@ impl ListState {
+@@ -324,14 +337,30 @@ impl ListState {
+         })))
+     }
+
+-    fn unmeasured_items(count: usize, size_hint: Option<Size<Pixels>>) -> SumTree<ListItem> {
+-        SumTree::from_iter(
+-            (0..count).map(|_| ListItem::Unmeasured {
+-                size_hint,
+-                focus_handle: None,
+-            }),
+-            (),
+-        )
++    fn unmeasured_items(mut count: usize, size_hint: Option<Size<Pixels>>) -> SumTree<ListItem> {
++        let item = ListItem::Unmeasured {
++            size_hint,
++            focus_handle: None,
++        };
++        // Keep a single leaf simple, and preserve the order of additions for height hints.
++        if count <= 2 * sum_tree::TREE_BASE || size_hint.is_some() {
++            return SumTree::from_iter(std::iter::repeat_n(item, count), ());
++        }
++
++        // Double a shared run of identical rows for each bit of the count.
++        // Measuring a row later replaces only its part of the tree.
++        let mut items = SumTree::new(());
++        let mut run = SumTree::from_item(item, ());
++        while count > 0 {
++            if count & 1 != 0 {
++                items.append(run.clone(), ());
++            }
++            count >>= 1;
++            if count > 0 {
++                run.append(run.clone(), ());
++            }
++        }
++        items
+     }
+
+     /// Set the list to measure all items in the list in the first layout phase.
+@@ -383,6 +412,7 @@ impl ListState {
          state.measuring_behavior.reset();
          state.set_scroll_anchor(None);
          state.scrollbar_drag_start_height = None;
@@ -127,30 +166,119 @@
          state.items = Self::unmeasured_items(count, size_hint);
      }
  
-@@ -497,6 +511,7 @@ impl ListState {
+@@ -483,7 +513,7 @@ impl ListState {
+     /// Inform the list state that the items in `old_range` have been replaced
+     /// by `count` new items that must be recalculated.
+     pub fn splice(&self, old_range: Range<usize>, count: usize) {
+-        self.splice_focusable(old_range, (0..count).map(|_| None))
++        self.splice_items(old_range, Self::unmeasured_items(count, None));
+     }
+
+     /// Register with the list state that the items in `old_range` have been replaced
+@@ -495,16 +525,19 @@ impl ListState {
+         old_range: Range<usize>,
+         focus_handles: impl IntoIterator<Item = Option<FocusHandle>>,
      ) {
-         let state = &mut *self.0.borrow_mut();
- 
+-        let state = &mut *self.0.borrow_mut();
+-
+-        let mut spliced_count = 0;
+-        let replacements = focus_handles.into_iter().map(|focus_handle| {
+-            spliced_count += 1;
+-            ListItem::Unmeasured {
++        let replacements = focus_handles
++            .into_iter()
++            .map(|focus_handle| ListItem::Unmeasured {
+                 size_hint: None,
+                 focus_handle,
+-            }
+-        });
++            });
++        self.splice_items(old_range, SumTree::from_iter(replacements, ()));
++    }
++
++    fn splice_items(&self, old_range: Range<usize>, replacements: SumTree<ListItem>) {
++        let state = &mut *self.0.borrow_mut();
 +        state.resize_hints = None;
-         let mut spliced_count = 0;
-         let replacements = focus_handles.into_iter().map(|focus_handle| {
-             spliced_count += 1;
-@@ -1551,13 +1566,13 @@ impl Element for List {
++        let spliced_count = replacements.summary().count;
+         state.items = replace_item_range(&state.items, old_range.clone(), replacements);
+
+         if let Some(anchor) = state.scroll_anchor.as_mut() {
+@@ -825,12 +858,12 @@ impl ListState {
+ fn replace_item_range(
+     items: &SumTree<ListItem>,
+     range: Range<usize>,
+-    replacements: impl IntoIterator<Item = ListItem>,
++    replacements: SumTree<ListItem>,
+ ) -> SumTree<ListItem> {
+     let mut cursor = items.cursor::<Count>(());
+     let mut result = cursor.slice(&Count(range.start), Bias::Right);
+     cursor.seek_forward(&Count(range.end), Bias::Right);
+-    result.extend(replacements, ());
++    result.append(replacements, ());
+     result.append(cursor.suffix(), ());
+     result
+ }
+@@ -1210,7 +1243,11 @@ impl StateInner {
+         }
+
+         let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
+-        self.items = replace_item_range(&old_items, measured_range, measured_items);
++        self.items = replace_item_range(
++            &old_items,
++            measured_range,
++            SumTree::from_iter(measured_items, ()),
++        );
+
+         // If follow_tail mode is on but the user scrolled away
+         // (is_following is false), check whether the current scroll
+@@ -1551,13 +1588,19 @@ impl Element for List {
          if last_item_width
              .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
          {
 -            let new_items = SumTree::from_iter(
-+            let new_items = state.resize_hints.clone().unwrap_or_else(|| SumTree::from_iter(
-                 state.items.iter().map(|item| ListItem::Unmeasured {
-                     size_hint: None,
-                     focus_handle: item.focus_handle(),
-                 }),
-                 (),
+-                state.items.iter().map(|item| ListItem::Unmeasured {
+-                    size_hint: None,
+-                    focus_handle: item.focus_handle(),
+-                }),
+-                (),
 -            );
-+            ));
- 
++            let new_items = if let Some(hints) = &state.resize_hints {
++                hints.clone()
++            } else if state.items.summary().has_focus_handles {
++                SumTree::from_iter(
++                    state.items.iter().map(|item| ListItem::Unmeasured {
++                        size_hint: None,
++                        focus_handle: item.focus_handle(),
++                    }),
++                    (),
++                )
++            } else {
++                ListState::unmeasured_items(state.items.summary().count, None)
++            };
+
              state.items = new_items;
              state.measuring_behavior.reset();
+@@ -1644,10 +1687,20 @@ impl Styled for List {
+     }
+ }
+
++#[cfg(feature = "test-support")]
++thread_local! {
++    /// Individual unmeasured list items summarized on this thread.
++    pub static UNMEASURED_LIST_ITEMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
++}
++
+ impl sum_tree::Item for ListItem {
+     type Summary = ListItemSummary;
+
+     fn summary(&self, _: ()) -> Self::Summary {
++        #[cfg(feature = "test-support")]
++        if matches!(self, ListItem::Unmeasured { .. }) {
++            UNMEASURED_LIST_ITEMS.set(UNMEASURED_LIST_ITEMS.get() + 1);
++        }
+         match self {
+             ListItem::Unmeasured {
+                 size_hint,
 --- a/src/elements/uniform_list.rs
 +++ b/src/elements/uniform_list.rs
 @@ -475,8 +475,9 @@

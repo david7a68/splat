@@ -2647,6 +2647,28 @@ fn the_library_reader_reaches_the_last_of_a_hundred_thousand_entries() {
     shell.expect_library_entry("Rule 100000");
     let visits = take_visits();
     assert!((1..200).contains(&visits), "made {visits} rows");
+
+    shell.click("id:library-search");
+    let early = shell.type_before_answer("Rule");
+    let latest = shell.type_before_answer(" 100000");
+    assert_eq!(early(&mut shell), (false, 0), "dropped query");
+    assert!(shell.read_app(|app| app.library.searching_bodies()));
+    assert_eq!(latest(&mut shell), (true, 1), "one draw with the answer");
+    shell.read_app(|app| {
+        assert!(!app.library.searching_bodies());
+        assert_eq!(app.library.found().unwrap().entries(), 1);
+    });
+
+    shell.press("ctrl-a");
+    let hidden = shell.type_before_answer("zzqq");
+    shell.update_unsettled(|root, _, cx| root.show_page(Page::Sessions, cx));
+    assert_eq!(hidden(&mut shell), (true, 0), "the list is off screen");
+    shell.show_page(Page::Library);
+    assert_eq!(shell.library_search(), "zzqq");
+    shell.read_app(|app| {
+        assert!(!app.library.searching_bodies());
+        assert_eq!(app.library.found().unwrap().entries(), 0);
+    });
 }
 
 /// A World note appears in a search, but saving its text leaves All in the same order.
