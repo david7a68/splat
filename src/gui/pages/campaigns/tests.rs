@@ -125,6 +125,118 @@ fn link_and_folder() {
 }
 
 #[test]
+fn a_folder_choice_while_the_campaign_file_is_missing() {
+    use std::fs;
+
+    const CHOOSE: &str = "Choose the new folder…";
+    let mut shell = campaign("folder-choice");
+    let active = shell.campaign();
+    let file = active.path.join("Campaign.md");
+    let moved = active.path.with_file_name("New home");
+    let original = fs::read(&file).unwrap();
+    fs::create_dir(&moved).unwrap();
+    fs::rename(&file, moved.join("Campaign.md")).unwrap();
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+    shell.expect_unclipped(CHOOSE);
+
+    // The name check has yet to answer when the native picker returns.
+    let hold = |shell: &mut Shell| {
+        let release = shell.read(|root| root.ctx.hold_next_answer());
+        shell.draw_before_delivery(|root, _| {
+            root.app.campaigns.check_names();
+            root.app.campaigns.poll_names(&root.ctx);
+        });
+        assert!(shell.read_app(|app| app.campaigns.checking_name(active.id)));
+        release
+    };
+    let choose_while_checking = |shell: &mut Shell, path: &std::path::Path| {
+        crate::hermetic::closed::next_folder(path.to_owned());
+        let release = hold(shell);
+        shell.hurry(|shell| {
+            shell.click(CHOOSE);
+            assert!(release());
+        });
+    };
+    let empty = moved.with_file_name("Empty");
+    fs::create_dir(&empty).unwrap();
+    choose_while_checking(&mut shell, &empty);
+    assert_eq!(shell.read_app(|app| app.campaign_tab()), CampaignTab::Link);
+    shell.expect_words("This folder has no campaign.");
+    shell.expect_contains(&empty.display().to_string());
+    shell.click("Link and folder");
+    let release = hold(&mut shell);
+    let retry = shell.has_target(CHOOSE);
+    let refused = shell.shows_text("This folder has no campaign.");
+    assert!(release());
+    shell.settle();
+    assert!(retry && refused, "the last check already found no campaign");
+    shell.capture_step("folder-choice__01-retry");
+    shell.click("Packages");
+    shell.click(CHOOSE); // Cancel leaves the current tab in place.
+    assert_eq!(
+        shell.read_app(|app| app.campaign_tab()),
+        CampaignTab::Packages
+    );
+
+    // A late failure at the old place cannot mark the new one missing.
+    shell.click("Packages");
+    choose_while_checking(&mut shell, &moved);
+    assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
+    shell.click("Link and folder");
+    shell.expect_words("Folder available");
+    shell.expect_no_target(CHOOSE, "a successful choice ends the refusal");
+    assert!(!shell.has_text(|words| words.contains(&empty.display().to_string())));
+
+    // A plain note can keep the old name. The wrong folder is still a refusal.
+    let moved_file = moved.join("Campaign.md");
+    assert_eq!(fs::read(&moved_file).unwrap(), original);
+    fs::rename(&moved_file, &file).unwrap();
+    let plain = "Words from another editor.\n";
+    fs::write(&moved_file, plain).unwrap();
+    shell.click("Packages");
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+    let other = shell.read_app(|app| app.campaigns.all()[1].clone());
+    crate::hermetic::closed::next_folder(other.path.clone());
+    shell.click(CHOOSE);
+    assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
+    assert_eq!(shell.read_app(|app| app.campaign_tab()), CampaignTab::Link);
+    shell.expect_contains(&other.path.display().to_string());
+    shell.expect_contains("This folder has another campaign");
+    shell.expect_unclipped(CHOOSE);
+    shell.capture_step("folder-choice__02-wrong-campaign");
+    shell.click("id:nav-settings");
+    shell.expect_contains("This folder has another campaign");
+    shell.expect_unclipped(CHOOSE);
+
+    // A repair from another editor ends that choice, even if the file moves again.
+    let note = moved.join("Weather.md");
+    fs::rename(&moved_file, &note).unwrap();
+    fs::rename(&file, &moved_file).unwrap();
+    shell.focus_window_again();
+    shell.expect_no_target(CHOOSE, "the file came back");
+    fs::rename(&moved_file, &file).unwrap();
+    fs::rename(&note, &moved_file).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped(CHOOSE);
+    let old = "This folder has another campaign";
+    assert!(
+        !shell.has_text(|words| words.contains(old)),
+        "an earlier choice"
+    );
+    shell.capture_step("folder-choice__03-moved-again");
+    shell.click_through(&["Campaign", "Packages"]);
+    crate::hermetic::closed::next_folder(active.path.clone());
+    shell.click(CHOOSE);
+    assert_eq!(shell.campaign(), active);
+    assert_eq!(fs::read_to_string(moved_file).unwrap(), plain);
+    assert_eq!(fs::read(file).unwrap(), original);
+    shell.expect_no_target(CHOOSE, "the campaign is available");
+    assert!(!shell.has_text(|text| text.contains("This folder has another campaign")));
+}
+
+#[test]
 fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     use std::fs;
 
@@ -198,6 +310,18 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
+    let moved = active.path.join("Grey Cove.md");
+    fs::rename(&renamed, &moved).unwrap();
+    shell.focus_window_again();
+    shell.expect_contains("Grey Cove.md");
+    assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
+    shell.expect_no_target("Choose the new folder…", "the same file needs repair");
+    shell.click("id:nav-settings");
+    shell.expect_contains("Grey Cove.md");
+    assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
+    shell.capture_step("campaign-admin__05b-still-damaged");
+    shell.click("Campaign");
+    fs::rename(moved, &renamed).unwrap();
     fs::write(&renamed, &valid).unwrap();
     shell.focus_window_again();
     shell.expect_words("Folder available");

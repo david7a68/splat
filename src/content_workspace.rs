@@ -697,6 +697,9 @@ impl ManifestWrite {
             let reload = crate::design::RELOAD;
             return Err(format!("The campaign already has a Campaign.md. {reload}."));
         }
+        if folder.is_plain_note(path) || folder.note(path).is_some() {
+            return Err(occupied_campaign_path(path));
+        }
         Self::save(&campaign.path, path, None, text)
     }
 
@@ -2470,6 +2473,10 @@ pub struct CampaignDocument {
     pub selections: Vec<PackageSelection>,
 }
 
+pub fn occupied_campaign_path(path: &str) -> String {
+    format!("Another note uses {path}. Move or rename that note, then try again.")
+}
+
 #[derive(Debug)]
 pub enum CampaignReadError {
     Absent,
@@ -2493,12 +2500,14 @@ impl From<CampaignReadError> for String {
 }
 
 impl CampaignReadError {
-    const MISSING: &str =
-        "Campaign.md is missing. Write Campaign.md again, or restore it from a backup.";
+    const MISSING: &str = "Campaign.md is missing. Use Packages to restore the campaign file, or restore it from a backup.";
 
     pub fn message(&self) -> &str {
         match self {
-            Self::Absent | Self::Occupied => Self::MISSING,
+            Self::Absent => Self::MISSING,
+            Self::Occupied => {
+                "Campaign.md is missing its campaign settings. Open Packages to check where to restore the campaign file."
+            }
             Self::Replaced(why) | Self::Unreadable(why) => why,
             Self::Repair(error) => &error.message,
         }
@@ -2718,10 +2727,14 @@ impl CampaignDocument {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<Self, CampaignReadError> {
-        let fault = |message| match folder.campaign_to_repair(campaign.id) {
+        let fault = |message: String| match folder.campaign_to_repair(campaign.id) {
             Some(path) => CampaignReadError::Repair(content::Diagnostic {
                 path: path.into(),
-                message,
+                message: if message.contains(path) {
+                    message
+                } else {
+                    format!("{path}: {message}")
+                },
             }),
             None => CampaignReadError::Unreadable(message),
         };
@@ -2750,14 +2763,14 @@ impl CampaignDocument {
         Self::read(&self.campaign, &self.path)
     }
 
-    fn read(campaign: &Campaign, path: &str) -> Result<Self, String> {
+    pub(crate) fn read(campaign: &Campaign, path: &str) -> Result<Self, String> {
         let text = fs::read_to_string(note_path(&campaign.path, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
         let entry = Entry::parse(path, &text).map_err(|error| {
             let why = repair_problem(path, &text).0;
             format!("{path}: {}", why.unwrap_or(error))
         })?;
-        if entry.id != campaign.id {
+        if entry.kind != "campaign" || entry.id != campaign.id {
             return Err(format!("{path} belongs to another campaign now."));
         }
         let metadata = campaign_metadata(&entry, &campaign.path)?;

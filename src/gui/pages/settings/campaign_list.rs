@@ -38,12 +38,12 @@ impl FolderState {
             };
         }
         if campaigns.manifest_missing(campaign) {
-            if campaigns.checking_name(campaign.id) {
+            if campaigns.checking_name(campaign.id) && !campaigns.confirmed_missing(campaign.id) {
                 Self::Checking
             } else {
                 Self::Missing("Campaign.md missing")
             }
-        } else if campaigns.file_to_check(campaign.id).is_some() {
+        } else if campaigns.needs_file_check(campaign.id) {
             Self::Repair
         } else {
             Self::Available
@@ -395,21 +395,26 @@ pub(crate) fn folder_button(root: &SplatRoot, owner: Uuid, cx: &Context<SplatRoo
     Button::quiet(id("campaign-find", owner), "Choose the new folder…")
         .density(Density::Read)
         .blocked(list_lock(root))
-        .on_click(kit::clicked(cx, move |root| find_folder(root, owner)))
+        .on_click(kit::clicked(cx, move |root| {
+            find_folder(root, owner);
+        }))
 }
 
-pub(crate) fn find_folder(root: &mut SplatRoot, owner: Uuid) {
-    if let Some(folder) = crate::hermetic::pick_folder(None) {
-        let left = root.leave_for_list().map_err(str::to_owned);
-        let follow = |()| root.app.campaigns.follow_folder(owner, &folder);
-        let why = left.and_then(follow).err();
-        root.pages.settings.refused_folder = why.map(|why| (owner, folder, why));
-    }
+/// True when this choice failed. Cancelling makes no new choice.
+pub(crate) fn find_folder(root: &mut SplatRoot, owner: Uuid) -> bool {
+    let Some(folder) = crate::hermetic::pick_folder(None) else {
+        return false;
+    };
+    let left = root.leave_for_list().map_err(str::to_owned);
+    let follow = |()| root.app.campaigns.follow_folder(owner, &folder);
+    let why = left.and_then(follow).err();
+    root.app.campaigns.refused_folder = why.map(|why| (owner, folder, why));
+    root.app.campaigns.refused_folder.is_some()
 }
 
 /// Why Splat did not take the folder that the DM chose, while the campaign has none.
 pub(crate) fn folder_refusal(root: &SplatRoot, campaign: &Campaign) -> Option<Message> {
-    let (owner, path, why) = root.pages.settings.refused_folder.as_ref()?;
+    let (owner, path, why) = root.app.campaigns.refused_folder.as_ref()?;
     let shows = *owner == campaign.id && FolderState::of(root, campaign).can_choose();
     shows.then(|| {
         Message::new(Tone::Warning, why.clone())

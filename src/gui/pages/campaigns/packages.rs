@@ -43,7 +43,7 @@ pub(crate) fn render(
     let app = &mut root.app;
     let drafts = app.recovery.drafts_mut();
     let packages = &mut app.campaign_content;
-    let Some(active) = packages.prepare(&root.ctx, &app.campaigns, drafts) else {
+    let Some(active) = packages.prepare(&root.ctx, &mut app.campaigns, drafts) else {
         return kit::body_text("Select a campaign first.").into_any_element();
     };
     // The refusal of what was open before ends.
@@ -54,26 +54,42 @@ pub(crate) fn render(
     if matches!(active.path.try_exists(), Ok(false)) {
         faults = faults.child(missing_folder(root, &active, cx));
     } else if let Some(error) = root.app.campaign_content.error() {
-        let words = error.message();
         let missing = error.missing();
+        let held = root.app.campaigns.held_path(active.id);
+        let path = held.as_deref().unwrap_or("Campaign.md");
+        let occupied = missing && root.app.campaigns.restore_path_occupied(active.id);
+        let words = if occupied {
+            crate::content_workspace::occupied_campaign_path(path)
+        } else if missing && held.is_some() {
+            format!(
+                "{path} is missing. Choose the campaign folder or write the copy that Splat last read."
+            )
+        } else if missing {
+            "Campaign.md is missing. Choose the campaign folder or write a new file with the default packages.".to_owned()
+        } else {
+            error.message().to_owned()
+        };
         let tone = if missing { Tone::Warning } else { Tone::Error };
-        let mut message = Message::new(tone, words.to_owned());
+        let mut message = Message::new(tone, words);
         if missing {
+            message = message.action(choose_folder(root, &active, cx));
+        }
+        if missing && !occupied {
             let owner = active.clone();
             let write = kit::clicked(cx, move |root| {
                 let app = &mut root.app;
                 let packages = &mut app.campaign_content;
                 packages.write_campaign_now(&mut app.campaigns, &owner);
             });
-            let button = match root.app.campaigns.holds_manifest(active.id) {
-                true => Button::secondary("content-write-campaign", "Write Campaign.md again")
-                    .hint("Writes the copy that Splat last read"),
-                false => Button::secondary("content-write-campaign", "Write a new Campaign.md")
+            let button = match held {
+                Some(path) => {
+                    Button::secondary("content-write-campaign", format!("Write {path} again"))
+                        .hint("Writes the copy that Splat last read")
+                }
+                None => Button::secondary("content-write-campaign", "Write a new Campaign.md")
                     .hint("Splat has no copy. The new file has the default packages."),
             };
-            message = message
-                .action(choose_folder(root, &active, cx))
-                .action(button.on_click(write));
+            message = message.action(button.on_click(write));
         } else {
             if let Some(fault) = error.repair() {
                 let (id, path) = (active.id, fault.path.clone());
@@ -151,10 +167,9 @@ fn choose_folder(
     active: &crate::persistence::Campaign,
     cx: &Context<SplatRoot>,
 ) -> Button {
-    let moved = active.clone();
+    let owner = active.id;
     let choose = kit::clicked(cx, move |root| {
-        campaign_list::find_folder(root, moved.id);
-        if campaign_list::folder_refusal(root, &moved).is_some() {
+        if campaign_list::find_folder(root, owner) {
             root.app.set_campaign_tab(crate::CampaignTab::Link);
         }
     });

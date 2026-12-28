@@ -2478,9 +2478,11 @@ keeps its folder even while the open campaign’s own `Campaign.md` is missing. 
 would go there, Splat names the path and the campaign file that owns the folder. It leaves the files
 alone. Any draft stays open.
 With more than one `Campaign.md` that fits, or one in the chosen
-folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
-writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
-packages. Both have Undo. When the campaign file is damaged, offer `Try again`. If Splat can identify
+folder that Splat cannot read, Splat names them and changes nothing. For a missing campaign file,
+`Write <file> again` writes the copy that Splat last read at its last path. With no copy,
+`Write a new Campaign.md` makes one with the default packages. Both have Undo. If a note uses
+the destination, ask the DM to move or rename the note and offer `Try again`. When the campaign
+file is damaged, offer `Try again`. If Splat can identify
 one file and read its text, offer `Repair <file> in Library` with its actual path, even after a rename.
 The known campaign ID takes priority. Without it, offer repair only for one visible file at the
 root of the campaign folder with `splat_kind: campaign`.
@@ -5964,11 +5966,15 @@ apply](#how-settings-apply) for saving.
 - **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
   outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
   and the next Enter takes its place.
-- **A moved folder.** When the old file name is gone, show `Checking folder…` while Splat looks for
-  the campaign. If a file needs repair, name it in the error. While the folder or its campaign file
-  is missing, the row, Link and folder and Packages offer `Choose the new folder…`. Splat takes
-  only a folder that holds this campaign. When it refuses a folder, show the chosen path, the
-  reason and how to find the right folder beside the picker.
+- **A moved folder.** When the old file name is gone, show `Checking folder…` until the first check
+  finishes. If a file needs repair, name its current path in the error, even when it changed
+  while Splat was open. A failed check keeps the last good name, link and file copy. While the folder or its
+  campaign file is missing, the row, Link and folder and Packages offer `Choose the new folder…`.
+  Keep that choice available during later checks and when a plain note has the old name. Splat
+  takes only a folder that holds this campaign. A refusal in Packages opens Link and folder.
+  Show the chosen path, the reason and how to find the right folder beside the picker. A successful
+  read of that campaign ends the refusal, even when another app restored the file. Cancelling
+  the picker leaves the DM on the same tab.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
 - An added copy, a removal and a discarded form each have their own Undo. `Remove from Splat` changes only the
