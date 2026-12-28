@@ -201,7 +201,7 @@ pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
 }
 
 /// For equal names, give the shortest end of each path that tells them apart.
-/// Its first folder distinguishes paths that share the rest.
+/// Its first folder and the file name can both be needed.
 pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Div {
     let nested = file.trim_end_matches('/').contains('/');
     let words = match (detail, nested) {
@@ -210,7 +210,7 @@ pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Di
         (_, false) => format!("{detail} · {file}"),
     };
     let line = if nested {
-        one_line(Type::Small, color, words)
+        hinted_line(Type::Small, color, words.into(), CutHint::File(file.len()))
     } else {
         path_line(Type::Small, color, words)
     };
@@ -222,4 +222,48 @@ pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Di
         (name.min_w_0(), line.flex_none().max_w_1_2())
     };
     super::h_flex().child(name).child(line.pl(S))
+}
+
+/// Omit the folders between the two clues before shortening either clue.
+pub(super) fn short_file(
+    path: &str,
+    drawn: &str,
+    room: Pixels,
+    window: &gpui::Window,
+) -> Option<String> {
+    let (first, rest) = path.strip_prefix("…/").unwrap_or(path).split_once('/')?;
+    let file = rest.rsplit('/').next()?;
+    if drawn.starts_with(path) || (file.is_empty() && drawn.contains(first)) {
+        return None;
+    }
+    let small = Type::Small;
+    let width = |words: &str| super::measure::width(window, small, words);
+    if !file.is_empty() {
+        let short = format!("{}…/{file}", path.strip_suffix(rest)?);
+        if width(&short) <= room {
+            return Some(short);
+        }
+    }
+    let mut line = window
+        .text_system()
+        .line_wrapper(small.font(), small.size_px());
+    let mut fit = |words: &str, room: Pixels| {
+        // A shared opening can leave just the last word to tell two folders apart.
+        // Keep that word whole if at least a third of the space remains for the start.
+        let tail = words.rsplit_once(' ').map(|(_, last)| format!("…{last}"));
+        let tail = tail.filter(|last| width(last) <= room * (2. / 3.));
+        let (ellipsis, from) = match tail.as_deref() {
+            Some(tail) => (tail, gpui::TruncateFrom::End),
+            None => ("…", gpui::TruncateFrom::Middle),
+        };
+        let mut shown = words.to_owned();
+        if let Some(range) = line.truncation_range(words, room, ellipsis, from) {
+            shown.replace_range(range, ellipsis);
+        }
+        shown
+    };
+    let room = room - width("/");
+    let file = fit(file, (room / 2.).max(room - width(first)));
+    let folder = fit(first, room - width(&file));
+    Some(format!("{folder}/{file}"))
 }

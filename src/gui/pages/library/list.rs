@@ -265,19 +265,23 @@ fn sections_list(
     keys.column("library-sections-keys", "Sections", root, rows, window, cx)
 }
 
-/// Keep the distinguishing end of the folder. Use the space before it for the source,
+/// Keep the distinguishing folder and file. Use the space before them for the source,
 /// and what remains for the facts.
 fn subtitle(line: &RowLine) -> Div {
     kit::list::detail(&line.marked(&line.facts), |rest, color| {
         let part = |words: String| kit::text::one_line(Type::Small, color, words);
+        let mut source = line.source.clone();
+        if line.folder.is_some() && (!rest.is_empty() || !source.is_empty()) {
+            source.push_str(" · ");
+        }
         let words = kit::flex_row()
             .min_w_0()
             .child(part(rest.to_owned()).min_w_0())
-            .child(part(line.source.clone()).flex_none().max_w_full());
+            .child(part(source).flex_none().max_w_full());
         let Some(folder) = &line.folder else {
             return words.flex_1();
         };
-        let end = kit::text::file_hint(color, &format!(" · {folder}"), "", None);
+        let end = kit::text::file_hint(color, folder, "", None);
         kit::flex_row()
             .flex_1()
             .min_w_0()
