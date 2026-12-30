@@ -4016,6 +4016,17 @@ mod tests {
             let totals: Vec<_> = run.rows().iter().map(|p| p.initiative).collect();
             assert_eq!(totals, expected.map(Some), "{grouping:?}");
             assert!(run.last_log().contains(grouping.label()));
+            if grouping == BySide {
+                // The first Guard leaves its shared roll with the Beast. Now
+                // both Guards score 12 and the Beast's 12 is a separate tie.
+                assert_eq!(run.row(1).shared_roll, run.row(3).shared_roll);
+                run.play(Command::InitiativeBy(1, start::InitiativeBy::Score));
+                assert_eq!(run.row(1).shared_roll, run.row(2).shared_roll);
+                assert_ne!(run.row(1).shared_roll, run.row(3).shared_roll);
+                assert!(run.ties().is_some());
+                run.undo();
+                assert_eq!(run.row(1).shared_roll, run.row(3).shared_roll);
+            }
             run.undo();
             assert_eq!(json(&run), before, "the order, the totals and the dice");
         }
@@ -4035,6 +4046,7 @@ mod tests {
         };
         let score = (Some(12), InitiativeBy::Score);
         run.play(Command::InitiativeBy(1, InitiativeBy::Score));
+        assert_eq!(run.undo_label(), "Undo: initiative by score for 2 × Guard");
         run.play(Command::RollNpcs(Grouping::Individual));
         assert_eq!(rows(&run)[1..], [score, score], "Roll NPCs keeps the score");
         assert_eq!(rows(&run)[0].0, Some(19), "and the player's total");
@@ -4042,6 +4054,7 @@ mod tests {
         let rolled = (Some(5), InitiativeBy::Roll);
         assert_eq!(rows(&run)[1..], [rolled, rolled], "one roll for the group");
         run.fixture_state().random = Random::controlled([1, 2, 3, 8, 8, 8]);
+        let before = json(&run);
         run.play(Command::HpBy(1, HpBy::Rolled));
         let hp = |run: &Run| {
             let rows = run.rows()[1..].iter();
@@ -4051,6 +4064,16 @@ mod tests {
         let by = |hp: i64, by| (Some(hp), Some(hp), by);
         assert_eq!(hp(&run), [by(13, HpBy::Rolled), by(31, HpBy::Rolled)]);
         assert!(run.last_log().contains("HP rolled from 3d8 + 7"));
+        assert_eq!(run.undo_label(), "Undo: rolled HP for 2 × Guard");
+        let after = json(&run);
+        run.undo();
+        assert_eq!(json(&run), before);
+        assert_eq!(
+            run.redo_label().as_deref(),
+            Some("Redo: rolled HP for 2 × Guard")
+        );
+        run.redo();
+        assert_eq!(json(&run), after);
         run.play(Command::Tag(1, "  red   base ".into()));
         assert!(
             run.apply(Command::Tag(1, "x".repeat(start::TAG_LIMIT + 1)))
@@ -4075,6 +4098,25 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), typo);
         run.play(Command::HpBy(2, HpBy::Average));
         assert_eq!(hp(&run), [by(20, HpBy::Average); 2]);
+        // The stat block can change between the first arrival and the next.
+        with_field(
+            &mut run,
+            2,
+            "splat_creature",
+            "hit_points_text",
+            "12 (1d8 + 8)".into(),
+        );
+        run.fixture_state().random = Random::controlled([1, 2, 3, 4, 5]);
+        run.play(Command::HpBy(1, HpBy::Rolled));
+        assert_eq!(hp(&run), [by(13, HpBy::Rolled), by(12, HpBy::Rolled)]);
+        run.play(Command::Remove(2));
+        run.play(Command::HpBy(1, HpBy::Average));
+        assert_eq!(run.undo_label(), "Undo: average HP for Guard 2 · red base");
+        run.play(Command::InitiativeBy(1, InitiativeBy::Roll));
+        assert_eq!(
+            run.undo_label(),
+            "Undo: initiative by roll for Guard 2 · red base"
+        );
     }
 
     fn arrived(run: &Run) -> (String, String, impl Fn(&mut Run) + use<>) {
@@ -4407,9 +4449,20 @@ mod tests {
         run.roll_npcs(Grouping::Individual);
         assert!(run.error.is_some() && json(&run) == before);
         assert_eq!(run.typed(&key, Field::Total), Some("-"));
-        run.fixture_row(2).initiative_bonus = Some(2);
+        let refusal = run.error.clone().unwrap();
+        assert!(
+            refusal.contains("Guard 3") && refusal.contains("Edit"),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("type a total"), "{refusal}");
+        run.edit_total(2, "15");
+        run.roll_npcs(Grouping::Individual);
+        assert_eq!(run.error.as_ref(), Some(&refusal));
+        assert_eq!(run.row(2).initiative, Some(15));
+        run.play(Command::Bonus(2, Some(2)));
         run.play(Command::RollNpcs(Grouping::Individual));
         assert_eq!(run.row(0).initiative, Some(6), "disadvantage");
+        assert_eq!(run.row(2).initiative, Some(14));
     }
 
     fn gems(key: &str, typed: Option<i64>, text: &str) -> crate::roll_table::TableRoll {
@@ -5838,6 +5891,26 @@ mod tests {
         run.add_group(mixed, Some(6)).unwrap();
         run.play(Command::InitiativeBy(4, start::InitiativeBy::Score));
         assert_eq!(totals(&run, 3), [5, 9, 9, 6, 9, 9]);
+        // A score belongs to the row even when a roll belongs to the arrival.
+        run.play(Command::Bonus(5, Some(5)));
+        let before = json(&run);
+        run.play(Command::InitiativeBy(5, start::InitiativeBy::Score));
+        assert_eq!(totals(&run, 3), [5, 9, 15, 6, 9, 9]);
+        assert_eq!(run.undo_label(), "Undo: initiative by score for 4 × Beast");
+        run.undo();
+        assert_eq!(json(&run), before);
+        run.redo();
+        run.play(Command::RollNpcs(Individual));
+        assert_eq!(
+            [4, 5, 7, 8].map(|i| run.row(i).initiative.unwrap()),
+            [9, 15, 9, 9]
+        );
+        run.fixture_state().random = Random::controlled([8, 11]);
+        run.play(Command::InitiativeBy(5, start::InitiativeBy::Roll));
+        assert_eq!(
+            [4, 5, 7, 8].map(|i| run.row(i).initiative.unwrap()),
+            [7, 7, 10, 10]
+        );
     }
 
     #[test]
@@ -5875,6 +5948,50 @@ mod tests {
         }
         run.add_group(given, Some(4)).unwrap();
         assert_eq!(run.row(3).hp(), Some(9));
+
+        // Only the leaders of rolls need bonuses. A side already in the fight joins its total.
+        let mut untrained = creature();
+        untrained.fields.clear();
+        let no_bonus = (untrained, 1, changed("{max_hp: {set: 9}}"));
+        let guard = (creature(), 1, Overrides::default());
+        let members = vec![guard.clone(), no_bonus.clone()];
+        let pair = group_of("Pair", "enemies", members);
+        let other_way = group_of("Pair", "enemies", vec![no_bonus.clone(), guard]);
+        let split = group_of(
+            "Split",
+            "rivals",
+            vec![(creature(), 1, changed("{side: enemies}")), no_bonus],
+        );
+        use Grouping::*;
+        for (group, grouping, hint) in [
+            (&pair, Individual, "Total"),
+            (&other_way, Individual, "Total"),
+            (&pair, Identical, "Roll"),
+            (&other_way, Identical, "Total"),
+            (&pair, Explicit, "Roll"),
+            (&other_way, BySide, "Side"),
+            (&split, BySide, "Total"),
+        ] {
+            let mut run = started();
+            run.initiative.grouping = grouping;
+            assert_eq!(
+                run.group_blank_initiative(group).placeholder(),
+                hint,
+                "{grouping:?}"
+            );
+            assert_eq!(run.group_waits(group).is_some(), hint == "Total");
+            if hint == "Total" {
+                run.type_in(&group.id.to_string(), Field::Total, "11");
+                assert_eq!(run.group_waits(group), None);
+            }
+            run.add_group(group.clone(), (hint == "Total").then_some(11))
+                .unwrap();
+            let totals = totals(&run, 3);
+            assert_eq!(totals[0], totals[1]);
+            if hint == "Side" {
+                assert_eq!(totals, [20, 20]);
+            }
+        }
     }
 
     #[test]

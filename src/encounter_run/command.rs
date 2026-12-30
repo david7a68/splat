@@ -261,17 +261,15 @@ impl Run {
                 ("NPC initiative roll".into(), line)
             }
             C::InitiativeBy(index, by) => {
-                let line = start::initiative_by(next, index, by)?;
+                let (who, line) = start::initiative_by(next, index, by)?;
                 next.sort_initiative(ties);
                 let by = start::initiative_word(by);
-                let who = format!(" for {}", name(index));
                 let label = StepWords::on(format!("initiative by {by}"), who);
-                said(label, &format!(". {line}"))
+                said(label, &format!(": {line}"))
             }
             C::HpBy(index, by) => {
-                let line = start::hp_by(next, index, by)?;
+                let (who, line) = start::hp_by(next, index, by)?;
                 let word = start::hp_word(by);
-                let who = format!(" for {}", name(index));
                 let label = StepWords::on(format!("{word} HP"), who);
                 said(label, &format!(": {line}"))
             }
@@ -700,7 +698,9 @@ fn roll_npcs(next: &mut State, grouping: Grouping) -> Result<String, String> {
 }
 
 fn give_total(state: &mut State, rows: &[usize], total: i64) {
-    let key = state.participants[rows[0]].key.clone();
+    // The old roll can still belong to rows outside this choice, even if
+    // the same participant leads both rolls and gets the same total.
+    let key = crate::hermetic::new_uuid().to_string();
     for &row in rows {
         let p = &mut state.participants[row];
         (p.initiative, p.shared_roll) = (Some(total), Some(key.clone()));
@@ -717,38 +717,58 @@ fn sum(roll: &str) -> String {
     parts.unwrap_or_else(|| "score".into())
 }
 
-/// Rows that share an initiative get one total, rolled or from their score.
-pub(super) fn roll_blocks(
-    state: &mut State,
+/// A shared roll uses the leader's bonus. A score always uses the row's own bonus,
+/// even when the whole arrival normally rolls together.
+pub(super) fn initiative_blocks(
+    state: &State,
     rows: impl IntoIterator<Item = usize>,
     grouping: Grouping,
-) -> Result<String, String> {
-    let score = |p: &Participant| p.initiative_by == start::InitiativeBy::Score;
-    let mut blocks: Vec<((bool, String), Vec<usize>)> = Vec::new();
+    by: impl Fn(&Participant) -> start::InitiativeBy,
+) -> Vec<Vec<usize>> {
+    #[derive(PartialEq)]
+    enum Key {
+        Roll(String),
+        Score(String, Option<i64>),
+    }
+    let mut blocks: Vec<(Key, Vec<usize>)> = Vec::new();
     for row in rows {
         let p = &state.participants[row];
-        let by = if score(p) {
-            Grouping::Identical
-        } else {
-            grouping
+        let key = match by(p) {
+            start::InitiativeBy::Roll => Key::Roll(roll_key(p, grouping)),
+            start::InitiativeBy::Score => {
+                Key::Score(roll_key(p, Grouping::Identical), p.initiative_bonus)
+            }
         };
-        let key = (score(p), roll_key(p, by));
         match blocks.iter_mut().find(|(other, _)| *other == key) {
             Some((_, block)) => block.push(row),
             None => blocks.push((key, vec![row])),
         }
     }
+    blocks.into_iter().map(|(_, rows)| rows).collect()
+}
+
+pub(super) fn roll_blocks(
+    state: &mut State,
+    rows: impl IntoIterator<Item = usize>,
+    grouping: Grouping,
+) -> Result<String, String> {
+    let blocks = initiative_blocks(state, rows, grouping, |p| p.initiative_by);
     let mut lines = Vec::new();
-    for (_, block) in blocks {
+    for block in blocks {
         let names = block.iter().map(|row| &state.participants[*row]);
         let names: Vec<_> = names.map(Participant::shown_name).collect();
         let leader = &state.participants[block[0]];
         let bonus = leader.initiative_bonus;
         let bonus = bonus.ok_or_else(|| {
             let name = leader.shown_name();
-            format!("{name} has no initiative bonus. Set one, or type a total.")
+            let help = if state.has(block[0]) {
+                "Set one in Edit before rolling NPCs."
+            } else {
+                "Type a total in Add to fight."
+            };
+            format!("{name} has no initiative bonus. {help}")
         })?;
-        let (total, words) = if score(leader) {
+        let (total, words) = if leader.initiative_by == start::InitiativeBy::Score {
             let total = start::score(bonus);
             (total, format!("score {total}"))
         } else {
@@ -763,9 +783,23 @@ pub(super) fn roll_blocks(
     Ok(lines.join("; "))
 }
 
-pub(super) fn roll_key(p: &Participant, grouping: Grouping) -> String {
+/// Before an arrival has row keys, the form can use its member positions.
+pub(super) fn arrival_key<'a>(
+    grouping: Grouping,
+    side: &'a str,
+    instance: &'a str,
+    member: &'a str,
+) -> &'a str {
+    match grouping {
+        Grouping::Identical | Grouping::Explicit => instance,
+        Grouping::Individual => member,
+        Grouping::BySide => side,
+    }
+}
+
+fn roll_key(p: &Participant, grouping: Grouping) -> String {
     match (grouping, &p.added_from) {
-        (Grouping::Identical, Some(added)) => added.instance.clone(),
+        (_, Some(added)) => arrival_key(grouping, &p.side, &added.instance, &p.key).to_owned(),
         (Grouping::Identical, None) => format!(
             "{}:{}:{}:{}",
             p.definition.id,
@@ -863,6 +897,20 @@ fn group_member(
     Ok(p)
 }
 
+pub(super) fn side_holder<'a>(
+    state: &'a State,
+    grouping: Grouping,
+    side: &str,
+) -> Option<&'a Participant> {
+    if grouping != Grouping::BySide {
+        return None;
+    }
+    state
+        .here()
+        .map(|(_, p)| p)
+        .find(|p| p.npc && p.side == side && p.initiative.is_some())
+}
+
 fn group_initiative(
     state: &mut State,
     first: usize,
@@ -878,10 +926,7 @@ fn group_initiative(
     let mut to_roll = Vec::new();
     for row in rows {
         let p = &state.participants[row];
-        let held = state.here().map(|(_, other)| other).find(|other| {
-            grouping == Grouping::BySide
-                && (other.npc && other.side == p.side && other.initiative.is_some())
-        });
+        let held = side_holder(state, grouping, &p.side);
         let Some((total, shared)) = held.map(|p| (p.initiative, p.shared_roll.clone())) else {
             to_roll.push(row);
             continue;

@@ -3800,6 +3800,9 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - The row menu has `Edit`, `Heal`, `Short note`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
   `For every Cinder Wolf` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
   `Rolled HP (4d8 + 4)`, as one step for all rows of that stat block.
+  Show a value or a check only when it applies to every target. Each row uses its own bonus for a score
+  and its own dice for HP. A shared roll uses the first row’s bonus. Undo and Redo name the row for one
+  target or give the count and stat block for several (`2 × Guard`).
 - `Heal` opens Edit with the keyboard in the field. It is for a heal before combat, up to the maximum, as one
   step (`Run::heal_in_setup`).
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
@@ -4225,7 +4228,9 @@ first, and a refused write keeps the roster and the typed words.
   When some enemies have no known XP, keep a positive subtotal visible as `Adds at least 150 XP`.
 
 The total's hint says what a blank field does: `Side` joins the side's initiative, `Roll` rolls it and `Total`
-requires a number. Add, a drop and Enter use one step (`add_group_from_panel`).
+requires a number. Check the first member of each roll. A side that already has a total needs no bonus.
+Show `Total` if any required bonus is missing and `Side` only if every member can use an existing total.
+Add, a drop and Enter use one step (`add_group_from_panel`).
 
 A member that is missing, unread or invalid stays out. Its fault stands under `Cannot join` with `Edit group`,
 and with `Campaign → Packages` when a package is missing. Add then says how many join (`Add 1`). When nobody can

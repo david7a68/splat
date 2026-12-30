@@ -1,5 +1,5 @@
 //! How a creature starts: rolled or fixed initiative, rolled or average HP, and its tag.
-use super::command::roll_blocks;
+use super::command::{initiative_blocks, roll_blocks};
 use super::{Grouping, Participant, State};
 use splat::content::overrides::Base;
 use splat::dice::Dice;
@@ -15,12 +15,20 @@ pub fn creature_rows(state: &State, index: usize) -> Vec<usize> {
     same.map(|(at, _)| at).collect()
 }
 
-fn setup_rows(state: &State, index: usize) -> Result<Vec<usize>, String> {
+/// The same rows supply the change, its Log line and its Undo subject.
+fn setup_rows(state: &State, index: usize) -> Result<(Vec<usize>, String), String> {
     let rows = creature_rows(state, index);
-    if state.phase != Phase::Setup || rows.is_empty() {
+    if state.phase != Phase::Setup || !rows.contains(&index) {
         return Err("Choose how an NPC starts before combat.".into());
     }
-    Ok(rows)
+    let p = &state.participants[index];
+    let who = if rows.len() == 1 {
+        p.shown_name()
+    } else {
+        let times = crate::encounters::times(rows.len() as u64);
+        format!("{times}{}", p.definition.name)
+    };
+    Ok((rows, format!(" for {who}")))
 }
 
 pub fn score(bonus: i64) -> i64 {
@@ -39,28 +47,33 @@ pub fn average_hp(p: &Participant) -> Option<i64> {
     Base::of(&p.definition, &p.side).max_hp
 }
 
-pub fn initiative_by(state: &mut State, index: usize, by: InitiativeBy) -> Result<String, String> {
-    let rows = setup_rows(state, index)?;
+pub(super) fn initiative_by(
+    state: &mut State,
+    index: usize,
+    by: InitiativeBy,
+) -> Result<(String, String), String> {
+    let (rows, who) = setup_rows(state, index)?;
     for i in &rows {
         state.participants[*i].initiative_by = by;
     }
     let line = roll_blocks(state, rows, Grouping::Identical)?;
-    Ok(format!("Initiative by {}. {line}.", initiative_word(by)))
+    Ok((who, line))
 }
 
-pub fn hp_by(state: &mut State, index: usize, by: HpBy) -> Result<String, String> {
-    let rows = setup_rows(state, index)?;
-    if let Some(why) = creature_hp_refusal(state, index, by) {
+pub(super) fn hp_by(state: &mut State, index: usize, by: HpBy) -> Result<(String, String), String> {
+    let (rows, who) = setup_rows(state, index)?;
+    if let Some(why) = hp_refusal(state, &rows, by) {
         return Err(why);
     }
-    let dice = hp_dice(&state.participants[index]).unwrap_or_default();
+    let dice = common(state, &rows, hp_dice);
     let mut parts = Vec::new();
     for i in rows {
         let p = &mut state.participants[i];
         let total = match by {
             HpBy::Average => average_hp(p).unwrap_or_default(),
             HpBy::Rolled => {
-                let rolled = Dice::parse(&dice)?.roll(&mut state.random, false)?;
+                let own = hp_dice(p).unwrap_or_default();
+                let rolled = Dice::parse(&own)?.roll(&mut state.random, false)?;
                 rolled.total.max(1)
             }
         };
@@ -69,15 +82,32 @@ pub fn hp_by(state: &mut State, index: usize, by: HpBy) -> Result<String, String
         parts.push(format!("{} {total}", p.name));
     }
     let parts = parts.join(", ");
-    Ok(match by {
-        HpBy::Rolled => format!("HP rolled from {dice}: {parts}."),
-        HpBy::Average => format!("Average HP: {parts}."),
-    })
+    let line = match (by, dice) {
+        (HpBy::Rolled, Some(dice)) => format!("HP rolled from {dice}: {parts}."),
+        _ => parts,
+    };
+    Ok((who, line))
+}
+
+/// A menu can show one value only when it applies to every target.
+pub fn common<T: PartialEq>(
+    state: &State,
+    rows: &[usize],
+    value: impl Fn(&Participant) -> Option<T>,
+) -> Option<T> {
+    let (first, rest) = rows.split_first()?;
+    let first = value(&state.participants[*first])?;
+    rest.iter()
+        .all(|&i| value(&state.participants[i]).as_ref() == Some(&first))
+        .then_some(first)
 }
 
 pub fn creature_hp_refusal(state: &State, index: usize, by: HpBy) -> Option<String> {
-    let mut rows = creature_rows(state, index).into_iter();
-    rows.find_map(|i| {
+    hp_refusal(state, &creature_rows(state, index), by)
+}
+
+fn hp_refusal(state: &State, rows: &[usize], by: HpBy) -> Option<String> {
+    rows.iter().find_map(|&i| {
         let p = &state.participants[i];
         let set = p.changes.as_ref().and_then(|c| c.overrides.max_hp.as_ref());
         let what = match by {
@@ -92,10 +122,14 @@ pub fn creature_hp_refusal(state: &State, index: usize, by: HpBy) -> Option<Stri
     })
 }
 
-pub fn creature_initiative_refusal(state: &State, index: usize) -> Option<String> {
-    let rows = creature_rows(state, index).into_iter();
-    let mut rows = rows.map(|i| &state.participants[i]);
-    let without = rows.find(|p| p.initiative_bonus.is_none())?;
+pub fn creature_initiative_refusal(
+    state: &State,
+    rows: &[usize],
+    by: InitiativeBy,
+) -> Option<String> {
+    let blocks = initiative_blocks(state, rows.iter().copied(), Grouping::Identical, |_| by);
+    let mut leaders = blocks.iter().map(|block| &state.participants[block[0]]);
+    let without = leaders.find(|p| p.initiative_bonus.is_none())?;
     let name = &without.name;
     Some(format!("Set an initiative bonus for {name} first."))
 }

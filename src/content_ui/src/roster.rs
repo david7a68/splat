@@ -3,7 +3,7 @@ pub use crate::design::grouped_number;
 use crate::design::{self, Tone};
 use splat::content::{
     Entry,
-    overrides::{Base, Overrides, Resolved, Row},
+    overrides::{Base, Overrides, Row},
     sides::{Role, Sides},
 };
 use std::sync::Arc;
@@ -121,12 +121,6 @@ impl RunGroup {
         let members = self.warnings.iter().map(|fault| fault.text.lines().count());
         let problem = self.problem.as_deref().unwrap_or_default();
         problem.lines().skip(members.sum()).collect()
-    }
-
-    pub fn leader(&self) -> Option<Resolved> {
-        let member = self.members.first()?;
-        let base = Base::of(&member.entry, &self.side);
-        member.overrides.resolve(&base).ok()
     }
 
     pub fn facts(&self) -> String {
