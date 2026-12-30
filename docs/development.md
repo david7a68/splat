@@ -44,6 +44,8 @@ Use the [dependency trace in AGENTS.md](../AGENTS.md#choose-code-checks) to
 select checks for the proposed merge source. For prose with no effect on code
 or its inputs, review the text, links and commands as applicable.
 
+For a stack or trial merge, [schedule full checks](../AGENTS.md#schedule-full-checks) in dependency order.
+
 | Affected domain | Checks |
 | --- | --- |
 | Rust code in the app or workspace crates | Run formatting, Clippy and the tests for the affected packages. Include the callers that the trace reaches. |
