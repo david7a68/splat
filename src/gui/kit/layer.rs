@@ -4,7 +4,7 @@ use gpui::{
     Pixels, Styled, Window, canvas, deferred, point, px,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 thread_local! {
@@ -18,6 +18,7 @@ pub(super) struct Layers {
     pub(super) cards: super::link_card::Cards,
     /// The last key was Tab or Shift+Tab.
     pub(super) tabbed: bool,
+    pub(super) pressed: HashSet<String>,
     pub(super) tabs: Vec<super::tabs::Row>,
     pub(super) panes: super::pane_step::Drawn,
     pub(super) typed: super::field::Typed,

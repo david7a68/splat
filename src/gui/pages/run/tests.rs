@@ -798,7 +798,11 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     // The turn goes on from a creature that leaves: absent, or out of the fight.
     let current = turn(&mut shell);
     let follows = next(&mut shell);
-    shell.press("escape alt-a");
+    shell.press("escape");
+    shell.key_down("alt-a");
+    shell.repeat_key("alt-a");
+    shell.key_down("alt-a");
+    shell.key_up("alt-a");
     assert_eq!(turn(&mut shell), Some(follows.clone()));
     shell.expect_unclipped(&format!("Turn heading: {follows}’s turn"));
     shell.press("ctrl-z");

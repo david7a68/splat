@@ -1136,6 +1136,7 @@ impl RenderOnce for TextEditor {
                             .update(cx, |input, cx| input.marked_text_range(window, cx))
                             .is_none()
                     {
+                        super::key_table::submitted(window, cx);
                         enter(window, cx);
                         cx.stop_propagation();
                     }

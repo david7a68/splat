@@ -1278,9 +1278,12 @@ fn a_save_hits_each_target_by_its_own_result() {
         &mut shell,
         "Brannoch Vale, Iselle Marrowind, Oren Thistlewick",
     );
-    shell.press("ctrl-up f");
-    // A key that is held answers for one player.
+    shell.press("ctrl-up");
+    // X11 may send a second down without the repeat flag. Both answer for one player.
+    shell.key_down("f");
     shell.repeat_key("f");
+    shell.key_down("f");
+    shell.key_up("f");
     shell.repeat_key("h");
     shell.expect_contains("Brannoch Vale: F failed, H saved.");
     shell.press("h");

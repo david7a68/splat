@@ -5021,7 +5021,10 @@ fn world_escape_closes_a_picker() {
     assert!(shell.read_app(|app| app.world_page.reader.picker.is_some()));
     shell.type_text("gate house");
     let original = std::fs::read(&path).unwrap();
-    shell.press("enter");
+    shell.key_down("enter");
+    shell.repeat_key("enter");
+    shell.key_down("enter");
+    shell.key_up("enter");
     shell.settle();
     shell.expect_unclipped("Find a location");
     assert_eq!(

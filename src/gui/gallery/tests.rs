@@ -101,6 +101,11 @@ fn gallery_layouts() {
         shell.expect_accessible_focus("Session 2");
         shell.press("pagedown pageup");
         shell.expect_accessible_focus("Session 2");
+        shell.key_down("down");
+        shell.repeat_key("down");
+        shell.key_down("down");
+        shell.key_up("down");
+        shell.expect_accessible_focus("Session 5");
         shell.press("end");
         shell.expect_accessible_focus("Session 96");
         shell.expect_unclipped("id:g-session-95");
@@ -159,8 +164,12 @@ fn gallery_layouts() {
         shell.settle();
         shell.expect_words("2 of 2");
         shell.capture_layout("gallery-find");
-        shell.press("enter");
+        shell.key_down("enter");
+        shell.repeat_key("enter");
+        shell.key_up("enter");
         shell.expect_words("1 of 2");
+        shell.press("enter");
+        shell.expect_words("2 of 2");
         // The first Escape ends composition in a read-only reader, too.
         shell.update(|_, window, cx| {
             crate::gui::kit::field::compose_in_focused_field("s", window, cx)
