@@ -5071,13 +5071,20 @@ fn repairing_a_template_in_session_updates_world() {
     assert!(blocked(&mut shell));
     shell.click("id:template-delete");
     assert!(!other.exists());
+    let trashed = shell.home().join(".data/Trash/files/npc.md");
+    assert_eq!(std::fs::read_to_string(&trashed).unwrap(), "## Rivals\n");
     assert!(
         !blocked(&mut shell),
         "deleting the duplicate lets World create"
     );
     shell.click("Undo delete npc");
+    assert!(!trashed.exists());
     assert!(blocked(&mut shell), "Undo restores the clash");
+    splat_campaign::file_batch::trash::set_test_trash(Default::default());
     shell.click("id:template-delete");
+    assert!(other.exists());
+    shell.click("Delete for good");
+    assert!(!other.exists());
     shell.click_through(&["World", "New ▾", "NPC…"]);
     shell.type_text("Arlo");
     shell.click("Create NPC");
@@ -5165,7 +5172,7 @@ fn templates_keep_their_words() {
     shell.update_and_notify(|root| {
         std::fs::write(&path, synced).unwrap();
         let seen = root.app.sessions.template_print("Downtime");
-        root.app.sessions.gv_delete_template("Downtime", seen);
+        super::templates::delete(root, "Downtime", seen);
     });
     assert_eq!(read(&path), synced);
     shell.expect_contains("Downtime.md changed on disk.");

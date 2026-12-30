@@ -107,7 +107,24 @@ fn places(_folder: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
 #[cfg(unix)]
 fn same_disk(one: &Path, other: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    Ok(fs::metadata(one)?.dev() == fs::metadata(other)?.dev())
+    if fs::metadata(one)?.dev() != fs::metadata(other)?.dev() {
+        return Ok(false);
+    }
+    // Linux also refuses a rename across two bind mounts of the same disk.
+    // Older kernels report only the device. The move itself still checks.
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+        let mount = |path: &Path| {
+            let id = StatxFlags::MNT_ID;
+            let info = statx(CWD, path, AtFlags::empty(), id).ok()?;
+            (info.stx_mask & id.bits() != 0).then_some(info.stx_mnt_id)
+        };
+        if let (Some(a), Some(b)) = (mount(one), mount(other)) {
+            return Ok(a == b);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(not(unix))]

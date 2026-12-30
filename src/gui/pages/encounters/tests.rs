@@ -1213,6 +1213,43 @@ fn a_file_with_another_fight_keeps_its_own_state() {
     }
 }
 
+#[test]
+fn deleting_an_encounter_without_trash_waits_for_a_choice() {
+    use splat_campaign::file_batch::trash::set_test_trash;
+
+    let views = crate::gui::harness::layouts("note-delete", Seed::Plain, |shell| {
+        let note = "Encounters/Mill Raid.md";
+        empty_encounter(shell, note);
+        ready(shell);
+        set_test_trash(Default::default());
+        shell.click("Select Mill Raid");
+        let path = shell.note(note);
+        let original = std::fs::read(&path).unwrap();
+        shell.press("delete");
+        assert!(path.exists(), "Delete needs a choice on this disk");
+        shell.expect_unclipped("Keep the file");
+        let button = shell.expect_unclipped("Delete for good");
+        shell.capture_layout("note-delete");
+        shell.press("enter");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        shell.click("Select Mill Raid");
+        shell.press("delete escape");
+        assert!(path.exists());
+        shell.click("Select Mill Raid");
+        shell.press("delete");
+        shell.click("Delete for good");
+        assert!(!path.exists());
+        undo_recent(shell, "Undo delete encounter Mill Raid");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        button.origin.x
+    });
+    // Both choices fit at the minimum. The dialog stays centred as the window grows.
+    assert!(views.minimum < views.compact && views.compact < views.desktop);
+    assert!(views.desktop < views.full_4k);
+    assert_eq!(views.minimum, views.narrow);
+    assert_eq!(views.desktop, views.tall);
+}
+
 /// The acts of a row: what takes the place of a deleted one, its name and its plan.
 #[test]
 fn a_row_is_deleted_renamed_and_planned() {

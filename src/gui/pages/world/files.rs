@@ -39,9 +39,11 @@ impl Command {
         }
         if self.action == kit::RowAction::Rename {
             ask_name(root, note);
-        } else {
-            protect(root);
-            root.app.world_page.files.delete(&note, false);
+        } else if let Some(plan) = root.app.world_page.files.deletion(&note) {
+            root.delete_note(plan, move |root, plan| {
+                protect(root);
+                root.app.world_page.files.delete_with(&note, plan, false);
+            });
         }
     }
 }

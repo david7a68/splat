@@ -651,12 +651,12 @@ fn create_template_in(
     })
 }
 
-fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
+fn restore_template(act: &file_batch::DeletedNote) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(std::io::Error::from_raw_os_error(code)));
     }
-    for folder in act.files().iter().filter_map(|file| file.path.parent()) {
+    if let Some(folder) = act.path().parent() {
         fs::metadata(folder).map_err(not_created)?;
     }
     act.undo()

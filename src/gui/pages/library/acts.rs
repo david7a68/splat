@@ -238,15 +238,8 @@ pub(super) fn target(note: &Note) -> Target {
     Target(note.file(), note.entry.as_ref().map(|entry| entry.id))
 }
 
-/// Do the act, if the file still has the entry and the entry has the act. Each way to an act ends here.
-pub(super) fn run(
-    root: &mut SplatRoot,
-    target: &Target,
-    act: Act,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    cx.notify();
+/// A catalogue reload can move the row or replace the entry while a menu or question is open.
+fn available(root: &mut SplatRoot, target: &Target, act: Act) -> Option<usize> {
     let Target(file, id) = target;
     let loaded = root.app.library.loaded.as_ref();
     let at = loaded.and_then(|loaded| {
@@ -260,11 +253,31 @@ pub(super) fn run(
     });
     let Some((at, offer)) = offer else {
         let why = "This entry changed. Open its menu again.";
-        return root.app.library.acts.refuse(why);
+        root.app.library.acts.refuse(why);
+        return None;
     };
     if let Some(why) = offer.blocked {
-        return root.app.library.acts.refuse(why);
+        root.app.library.acts.refuse(why);
+        return None;
     }
+    if act == Act::Delete {
+        world::protect(root);
+    }
+    Some(at)
+}
+
+/// Do the act, if the file still has the entry and the entry has the act. Each way to an act ends here.
+pub(super) fn run(
+    root: &mut SplatRoot,
+    target: &Target,
+    act: Act,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    cx.notify();
+    let Some(at) = available(root, target, act) else {
+        return;
+    };
     let library = &mut root.app.library;
     library.acts.take_refusal();
     let entry = library
@@ -272,7 +285,7 @@ pub(super) fn run(
         .as_ref()
         .and_then(|all| all.notes[at].entry.clone());
     // The files change only without an open draft: the entry of the act takes its place.
-    let writes = matches!(act, Act::NpcNote | Act::Choose | Act::Delete);
+    let writes = matches!(act, Act::NpcNote | Act::Choose);
     if writes && library.dirty() && !library.press(at) {
         return;
     }
@@ -347,10 +360,26 @@ pub(super) fn run(
                 }
             }
         }
-        Act::Delete => match library.delete(at) {
-            Ok(()) => root.pages.library.to_list = true,
-            Err(why) => library.acts.refuse(why),
-        },
+        Act::Delete => {
+            let plan = match library.plan_delete(at) {
+                Ok(plan) => plan,
+                Err(why) => return library.acts.refuse(why),
+            };
+            let target = target.clone();
+            root.delete_note(plan, move |root, plan| {
+                let Some(at) = available(root, &target, Act::Delete) else {
+                    return;
+                };
+                let library = &mut root.app.library;
+                if library.dirty() && !library.press(at) {
+                    return;
+                }
+                match library.delete_entry(at, plan) {
+                    Ok(()) => root.pages.library.to_list = true,
+                    Err(why) => library.acts.refuse(why),
+                }
+            });
+        }
     }
 }
 

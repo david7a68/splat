@@ -2484,6 +2484,15 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
     bench.open("House/Oath.md");
+    let draft = DraftUse::in_file("House/Oath.md".into(), "Oath".into());
+    bench.library.texts.set_drafts(vec![draft]);
+    let refused = bench.library.delete(bench.at("House/Oath.md"));
+    assert!(
+        refused.is_err_and(|why| why.contains("“Oath”")),
+        "another page has a draft of this file"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
+    bench.library.texts.set_drafts(Vec::new());
     assert_eq!(bench.library.delete(bench.at("House/Oath.md")), Ok(()));
     assert!(!file.exists());
     fs::write(&file, "A new file.").unwrap();
@@ -2648,6 +2657,8 @@ fn a_package_entry_and_its_undo_stay_out_of_a_synced_campaign() {
 
 #[test]
 fn an_entry_of_a_package_is_deleted_and_comes_back() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+
     let mut bench = Bench::new(&["Ash", "Birch"]);
     bench.write("Birch.md", rule("Birch") + "See [[Ash]].\n");
     let needs = vec![note_id(&bench.read("Ash.md")).unwrap().to_string()].into();
@@ -2672,7 +2683,16 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     assert!(refused.is_err_and(|why| why.contains("Ash.md")));
     assert_eq!(content::work::folders_walked(), walks);
     fs::remove_file(game).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let trashed = data.path().join("Trash/files/Ash.md");
+    let ash = bench.read("Ash.md");
+    set_test_trash(TestTrash {
+        data: Some(data.path().to_owned()),
+        top: None,
+    });
     assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
+    set_test_trash(TestTrash::default());
+    assert_eq!(fs::read_to_string(&trashed).ok(), Some(ash));
     let words = "Deleted “Ash”. Bridge and Shrine now need a missing entry. \
         Links to it in Birch now lead nowhere. Marches chose it.";
     let newest = bench.library.acts.newest_first().next();
@@ -2688,6 +2708,7 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     bench.campaigns.register_module(module).unwrap();
     bench.frame();
     bench.undo_package_after_sync("Undo delete Ash", "Ash.md");
+    assert!(!trashed.exists());
     assert_eq!(bench.files(), before);
     assert_eq!(bench.library.open_name(), Some("Ash"));
 

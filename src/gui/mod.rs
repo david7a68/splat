@@ -174,6 +174,7 @@ pub struct SplatRoot {
     /// The address that the press shows scrolls into view once.
     reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
+    deleting_note: Option<file::PendingDelete>,
     image_warnings: Vec<links::ImageWarning>,
     #[cfg(test)]
     opened_files: Vec<String>,
@@ -211,6 +212,7 @@ impl SplatRoot {
             reported: None,
             reveal_report: Default::default(),
             file_warning: None,
+            deleting_note: None,
             image_warnings: Vec::new(),
             #[cfg(test)]
             opened_files: Vec::new(),
@@ -1218,6 +1220,7 @@ impl SplatRoot {
 
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let dialogs = [
+            self.delete_dialog(window, cx),
             pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),

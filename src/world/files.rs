@@ -846,10 +846,36 @@ impl Files {
         batch::apply(&changes)
     }
 
+    /// Keep the same file, words and Trash choice through both questions.
+    pub fn deletion(&mut self, note: &Note) -> Option<batch::NoteDeletion> {
+        let campaign = self.campaign.as_ref()?;
+        let read = file_fault::read_campaign_note(campaign, &note.path);
+        let text = match read {
+            Ok(text) if crate::lookup::text_hash(&text) == note.seen => text,
+            other => {
+                self.read_again(&note.path);
+                self.refuse(note, other.err().unwrap_or_else(|| note.changed()));
+                return None;
+            }
+        };
+        let file = campaign.path.join(&note.path);
+        Some(batch::NoteDeletion::new(
+            &file,
+            batch::Print::of(text.as_bytes()),
+        ))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delete(&mut self, note: &Note, as_text: bool) {
+        if let Some(plan) = self.deletion(note) {
+            self.delete_with(note, &plan.confirmed(), as_text);
+        }
+    }
+
     /// `as_text`: each link to the note becomes the text that it shows. Without it, a note that has
     /// links stays, and the DM chooses.
-    pub fn delete(&mut self, note: &Note, as_text: bool) {
-        let Err(InUse { why, links }) = self.try_delete(note, as_text) else {
+    pub fn delete_with(&mut self, note: &Note, plan: &batch::NoteDeletion, as_text: bool) {
+        let Err(InUse { why, links }) = self.try_delete(note, plan, as_text) else {
             return;
         };
         self.read_again(&note.path);
@@ -867,14 +893,23 @@ impl Files {
                 .offer(format!("Open {path}"), move |files| files.show = Some(id));
         }
         self.offer_list((links.len() > 1).then(|| links.join("\n")));
-        let note = note.clone();
-        self.acts
-            .offer_removal("Delete and keep the names as text", move |files| {
-                files.delete(&note, true);
-            });
+        let label = if plan.permanent() {
+            "Delete for good and keep the names as text"
+        } else {
+            "Delete and keep the names as text"
+        };
+        let (note, plan) = (note.clone(), plan.clone());
+        self.acts.offer_removal(label, move |files| {
+            files.delete_with(&note, &plan, true);
+        });
     }
 
-    fn try_delete(&mut self, note: &Note, as_text: bool) -> Result<(), InUse> {
+    fn try_delete(
+        &mut self,
+        note: &Note,
+        plan: &batch::NoteDeletion,
+        as_text: bool,
+    ) -> Result<(), InUse> {
         let (campaign, index) = self.fresh()?;
         let at = note.current(&index)?;
         let file = writable(&campaign.path, &note.path)?;
@@ -898,7 +933,7 @@ impl Files {
                 after: Some(after.clone().into_bytes()),
             })
         });
-        let mut changes = changes.collect::<Result<Vec<batch::Change>, String>>()?;
+        let changes = changes.collect::<Result<Vec<batch::Change>, String>>()?;
         if let Some(first) = users.first().filter(|_| !as_text) {
             let why = match users.len() {
                 1 => format!("{first} links to {}.", note.name),
@@ -907,13 +942,7 @@ impl Files {
             let links = users.into_iter().collect();
             return Err(InUse { why, links });
         }
-        let text = text.into_bytes();
-        changes.push(batch::Change {
-            path: file.clone(),
-            before: Some(text.clone()),
-            after: None,
-        });
-        batch::apply(&changes)?;
+        let deleted = plan.delete_with(&file, &batch::Print::of(text.as_bytes()), changes)?;
         let object = Self::object(&campaign, note.id);
         self.watch.keep(&object, [(file.clone(), None)]);
         self.wrote(&campaign, &note.path);
@@ -926,7 +955,7 @@ impl Files {
             words.push_str(&format!(" {files} the name as text."));
         }
         let undo = format!("Undo delete {name}");
-        // Another file at this path does not end the Undo: it holds the only copy of the words.
+        // Keep the Undo while the path is busy, even if the DM empties the Trash.
         self.acts.checked(object, words, undo, move |files| {
             let (campaign, index) = files.fresh()?;
             check_linked(&campaign, &[&path], links.iter().map(|(file, _)| file))?;
@@ -942,11 +971,7 @@ impl Files {
             if let Some(draft) = waits {
                 return Err(draft.refusal());
             }
-            let mut changes = vec![batch::Change {
-                path: file.clone(),
-                before: None,
-                after: Some(text.clone()),
-            }];
+            let mut changes = Vec::new();
             let mut report = LinkReport::default();
             for (file, after) in &links {
                 let back = file.back(after).and_then(|(now, before)| {
@@ -964,7 +989,7 @@ impl Files {
                     }),
                 }
             }
-            batch::apply(&changes)?;
+            deleted.undo_with(changes)?;
             files.wrote(&campaign, &path);
             files.links_wrote(&campaign, links.iter().map(|(file, _)| &*file.path));
             files.show = Some(id);

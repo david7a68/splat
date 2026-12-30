@@ -6,6 +6,7 @@ use crate::lookup::{ContentIndex, IndexRead, Lookup};
 use crate::sessions::TemplateUse;
 use crate::sessions::page::{NewTemplate, Sessions};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use splat_campaign::file_batch::Print;
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
 
@@ -72,6 +73,15 @@ pub(super) fn render(
     kit::ListDetail::new("template-columns", size, list)
         .detail(editor)
         .into_any_element()
+}
+
+pub(super) fn delete(root: &mut SplatRoot, name: &str, seen: Option<Print>) {
+    if let Some(plan) = root.app.sessions.template_deletion(name, seen) {
+        let name = name.to_owned();
+        root.delete_note(plan, move |root, plan| {
+            root.app.sessions.delete_template(&name, seen, plan)
+        });
+    }
 }
 
 fn delete_word(name: &str) -> &'static str {
@@ -151,7 +161,7 @@ fn list(
         let name = name.to_owned();
         let (word, seen) = (delete_word(&name), root.app.sessions.template_print(&name));
         let delete = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-            root.app.sessions.gv_delete_template(&name, seen);
+            delete(root, &name, seen);
             cx.notify();
         };
         let action = kit::RowAction::Delete;
@@ -332,7 +342,7 @@ fn template_editor(
         .blocked(root.app.sessions.template_action_blocked())
         .on_click(kit::clicked(cx, move |root| {
             let seen = root.app.sessions.template_print(&name);
-            root.app.sessions.gv_delete_template(&name, seen)
+            delete(root, &name, seen)
         }));
     let line = line.flex_wrap().child(status).child(fields);
     let line = line.child(source).child(delete);

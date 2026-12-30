@@ -3309,6 +3309,12 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
 
 #[test]
 fn a_removed_note_comes_back_and_never_over_another() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    set_test_trash(TestTrash {
+        data: Some(home.path().into()),
+        top: None,
+    });
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";
     let text = desk.text(path);
@@ -3358,6 +3364,8 @@ fn a_removed_note_comes_back_and_never_over_another() {
     let now = shown(&mut desk);
     desk.page.list_act(ListAction::Remove(now), &active);
     assert!(!desk.holds(path));
+    let trashed = home.path().join("Trash/files/Patrol.md");
+    assert_eq!(fs::read_to_string(&trashed).unwrap(), synced);
     // Another note at the path, or the same group somewhere else, stays.
     for other in [path, "Synced.md"] {
         let words = if other == path { "A new note" } else { &synced };
@@ -3372,6 +3380,7 @@ fn a_removed_note_comes_back_and_never_over_another() {
     desk.remove(other);
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
+    assert!(!trashed.exists());
 
     // Splat makes another note at the path and takes it back before the Undo.
     for (mut desk, noun, source, copy) in [

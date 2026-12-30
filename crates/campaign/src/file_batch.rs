@@ -485,15 +485,145 @@ impl<T: FileBytes> FileAct<T, T> {
     }
 }
 
-impl FileAct {
-    pub fn delete_seen(path: &Path, seen: &Print) -> Result<Self, String> {
-        let removed = remove_seen(path, seen);
-        let before = Some(removed.map_err(|why| why.words(path))?);
-        Ok(Self::completed(vec![Change {
+/// A delete command belongs to the file the DM saw. A failed move to Trash
+/// must never turn into permission to remove the file in place.
+#[derive(Clone, Debug)]
+pub struct NoteDeletion {
+    path: PathBuf,
+    seen: Print,
+    destination: Destination,
+}
+
+#[derive(Clone, Debug)]
+enum Destination {
+    Trash(trash::Bin),
+    Ask,
+    Permanent,
+}
+
+impl NoteDeletion {
+    pub fn new(path: &Path, seen: Print) -> Self {
+        let bin = trash::Bin::of(path.parent().unwrap_or(path));
+        let destination = if bin.is_trash() {
+            Destination::Trash(bin)
+        } else {
+            Destination::Ask
+        };
+        Self {
+            path: path.to_owned(),
+            seen,
+            destination,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn permanent(&self) -> bool {
+        !matches!(self.destination, Destination::Trash(_))
+    }
+
+    /// Only after answering the question about this path and version.
+    pub fn confirmed(mut self) -> Self {
+        if matches!(self.destination, Destination::Ask) {
+            self.destination = Destination::Permanent;
+        }
+        self
+    }
+
+    pub fn delete(&self, path: &Path, seen: &Print) -> Result<DeletedNote, String> {
+        self.delete_with(path, seen, Vec::new())
+    }
+
+    /// World rewrites links and removes their target last, in the same batch.
+    pub fn delete_with(
+        &self,
+        path: &Path,
+        seen: &Print,
+        mut edits: Vec<Change>,
+    ) -> Result<DeletedNote, String> {
+        if path != self.path || seen != &self.seen || edits.iter().any(|edit| edit.after.is_none())
+        {
+            return Err(Refusal::Changed.words(&self.path));
+        }
+        let before = Seen::Print(seen)
+            .check(path)
+            .map_err(|why| one_file(why).words(path))?;
+        edits.push(Change {
             path: path.into(),
-            before,
+            before: Some(before),
             after: None,
-        }]))
+        });
+        let slot = match &self.destination {
+            Destination::Trash(bin) => bin
+                .slot(&self.path)
+                .map_err(|error| Refusal::io(Act::Trash, error).words(&self.path))?,
+            Destination::Permanent => None,
+            Destination::Ask => {
+                return Err("This disk has no Trash. Confirm the deletion first.".into());
+            }
+        };
+        let into = slot.as_ref().map(|slot| slot.file.as_path());
+        if let Err(why) = apply_into(&edits, into) {
+            slot.iter().for_each(trash::Slot::forget);
+            return Err(why);
+        }
+        into.map(sync_parent);
+        let slot = slot.and_then(|slot| Some((Identity::of(&slot.file).ok()?, slot)));
+        let note = edits.pop().expect("the note is last");
+        Ok(DeletedNote {
+            act: FileAct::completed(vec![note]),
+            slot,
+        })
+    }
+}
+
+/// Undo keeps its own bytes, even if the desktop empties the Trash.
+#[derive(Debug)]
+pub struct DeletedNote {
+    act: FileAct,
+    slot: Option<(Identity, trash::Slot)>,
+}
+
+impl DeletedNote {
+    pub fn act(&self) -> &FileAct {
+        &self.act
+    }
+
+    pub fn undo(&self) -> Result<(), String> {
+        self.act.undo()?;
+        self.clear_trash();
+        Ok(())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.act.files()[0].path
+    }
+
+    pub fn undo_with(&self, mut edits: Vec<Change>) -> Result<(), String> {
+        let note = &self.act.files()[0];
+        edits.insert(
+            0,
+            Change {
+                path: note.path.clone(),
+                before: None,
+                after: note.before.clone(),
+            },
+        );
+        apply(&edits)?;
+        self.clear_trash();
+        Ok(())
+    }
+
+    fn clear_trash(&self) {
+        if let Some((identity, slot)) = &self.slot
+            && Identity::of(&slot.file).ok().as_ref() == Some(identity)
+            && let Some(bytes) = self.act.files()[0].before.as_deref()
+            && remove_read(&slot.file, bytes).is_ok()
+        {
+            slot.forget();
+        }
     }
 }
 
@@ -542,6 +672,15 @@ impl FileAct<Option<String>, String> {
 
 /// All of the files, or none of them.
 pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
+    apply_into(changes, None)
+}
+
+/// Only the final change may move a note to Trash. On failure the ordinary
+/// rollback therefore only needs to restore the preceding edits.
+fn apply_into<B: FileBytes, A: FileBytes>(
+    changes: &[Change<B, A>],
+    last_into: Option<&Path>,
+) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     let mut files = Vec::new();
     for change in changes {
@@ -556,7 +695,8 @@ pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(),
     }
     let staged = stage_all(&files)?;
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
-        let written = commit(&change.path, change.before.bytes().into(), temp, None);
+        let into = last_into.filter(|_| index + 1 == changes.len());
+        let written = commit(&change.path, change.before.bytes().into(), temp, into);
         let Err(refusal) = written else {
             continue;
         };
@@ -816,7 +956,10 @@ mod tests {
         // The words of a removed file come back after another file at its path came and went.
         let print = Print::of(b"Another one");
         fs::write(&second, "Another one").unwrap();
-        let gone = FileAct::delete_seen(&second, &print).unwrap();
+        let gone = NoteDeletion::new(&second, print)
+            .confirmed()
+            .delete(&second, &print)
+            .unwrap();
         let later = FileAct::write(vec![Change::text(second.clone(), None, Some("later"))]);
         assert!(gone.undo().unwrap_err().contains("two.md"));
         assert_eq!(fs::read_to_string(&second).unwrap(), "later");
@@ -828,6 +971,66 @@ mod tests {
         assert!(b.swap().unwrap_err().contains("one.md"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "Outside edit");
         assert!(!second.exists(), "the other file stays absent");
+    }
+
+    #[test]
+    fn a_note_and_its_links_stay_together_when_trash_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let note = folder.join("Aryn.md");
+        let link = folder.join("tavern.md");
+        fs::write(&note, "Aryn").unwrap();
+        fs::write(&link, "[[Aryn]]").unwrap();
+        let seen = Print::of(b"Aryn");
+        let plan = NoteDeletion::new(&note, seen);
+        assert!(plan.permanent());
+        assert!(plan.delete(&note, &seen).is_err());
+        assert!(plan.confirmed().delete(&link, &seen).is_err());
+        assert_eq!(fs::read_to_string(&note).unwrap(), "Aryn");
+
+        trash::set_test_trash(trash::TestTrash {
+            data: Some(folder.to_owned()),
+            top: None,
+        });
+        let plan = NoteDeletion::new(&note, seen);
+        trash::set_test_trash(Default::default());
+        assert!(!plan.permanent());
+        let target = note.clone();
+        let remove = || {
+            plan.delete_with(
+                &note,
+                &seen,
+                vec![Change::text(link.clone(), Some("[[Aryn]]"), Some("Aryn"))],
+            )
+        };
+        let refused = with_hook(
+            move |path| {
+                if path == target {
+                    sync_installs(path, "Synced");
+                }
+            },
+            remove,
+        );
+        assert!(refused.unwrap_err().contains("Aryn.md"));
+        assert_eq!(fs::read_to_string(&note).unwrap(), "Synced");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "[[Aryn]]");
+        assert!(names(&folder.join("Trash/info")).is_empty());
+        assert!(names(&folder.join("Trash/files")).is_empty());
+
+        fs::write(&note, "Aryn").unwrap();
+        let deleted = remove().unwrap();
+        let trashed = folder.join("Trash/files/Aryn.md");
+        assert_eq!(fs::read_to_string(&trashed).unwrap(), "Aryn");
+        fs::remove_file(&trashed).unwrap();
+        deleted
+            .undo_with(vec![Change::text(
+                link.clone(),
+                Some("Aryn"),
+                Some("[[Aryn]]"),
+            )])
+            .unwrap();
+        assert_eq!(fs::read_to_string(&note).unwrap(), "Aryn");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "[[Aryn]]");
     }
 
     #[test]

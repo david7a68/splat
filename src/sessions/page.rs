@@ -2415,7 +2415,8 @@ mod tests {
         let (mut sessions, mut book) = opened(&a);
         let delete = |sessions: &mut Sessions| {
             let seen = sessions.template_print("Mine");
-            sessions.gv_delete_template("Mine", seen);
+            let plan = sessions.template_deletion("Mine", seen).unwrap();
+            sessions.delete_template("Mine", seen, &plan.confirmed());
         };
         sessions.select_template("Mine");
         let path = sessions.template_draft.as_ref().unwrap().path.clone();

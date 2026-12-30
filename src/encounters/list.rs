@@ -5,7 +5,7 @@ use crate::encounter_run::{
     DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo, Standing, UnreadRunFile,
     WordsClock, grouped_number, saved_time,
 };
-use crate::file_batch::{FileAct, Print, Refusal};
+use crate::file_batch::{FileAct, NoteDeletion, Print, Refusal};
 use crate::timeline::{Book, SessionLink};
 pub use splat_session_records::encounters::NextSession;
 use splat_session_records::encounters::{PlanNames, PlannedIn};
@@ -20,6 +20,14 @@ pub struct Shown {
     group: bool,
     pub name: String,
     print: Option<Print>,
+}
+
+impl Shown {
+    pub fn deletion(&self, campaign: &Campaign) -> Result<NoteDeletion, String> {
+        let path = note_path(&campaign.path, &self.path)?;
+        let seen = self.print.ok_or_else(|| Refusal::Changed.words(&path))?;
+        Ok(NoteDeletion::new(&path, seen))
+    }
 }
 
 /// An encounter for the plan of a session. The page gives it to the sessions.
@@ -980,7 +988,9 @@ impl Encounters {
             }
             ListAction::Delete(target) => self.delete_run(&target, active),
             ListAction::KeepReady(id) => self.keep_ready(id, active),
-            ListAction::Remove(shown) => self.remove_note(shown),
+            ListAction::Remove(shown) => shown
+                .deletion(active)
+                .and_then(|plan| self.remove_note(shown, &plan)),
             ListAction::Duplicate(shown) => self.duplicate(&shown),
             ListAction::Rename(_) | ListAction::Plan(_) => Ok(()),
         };
@@ -1019,12 +1029,12 @@ impl Encounters {
         Ok((active, snapshot))
     }
 
-    fn remove_note(&mut self, shown: Shown) -> Result<(), String> {
+    pub fn remove_note(&mut self, shown: Shown, plan: &NoteDeletion) -> Result<(), String> {
         let (active, _) = self.read_shown(&shown)?;
         let path = note_path(&active.path, &shown.path)?;
         let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
-        let act = FileAct::delete_seen(&path, &print)?;
+        let act = plan.delete(&path, &print)?;
         let noun = if shown.group { "group" } else { "encounter" };
         let name = &shown.name;
         let words = format!("Deleted {noun} “{name}”.");
@@ -1033,7 +1043,7 @@ impl Encounters {
             .done(format!("note:{}", shown.id), words, undo, move |world| {
                 let back = |why: String| format!("The {noun} did not come back: {why}");
                 world
-                    .can_come_back(shown.id, &shown.path, &act)
+                    .can_come_back(shown.id, &shown.path, act.act())
                     .map_err(back)?;
                 act.undo().map_err(back)?;
                 world.read_after_write();
