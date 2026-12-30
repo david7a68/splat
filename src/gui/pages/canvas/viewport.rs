@@ -2347,7 +2347,7 @@ pub(super) fn render(
         .child(drop)
         .children(bar.map(|(bar, _)| bar))
         .children(floating(root, &layout, view, window, cx));
-    let area = kit::focus::tab_stop(area, &focus, kit::focus::Ring::Edge, window, cx);
+    let area = kit::focus::tab_stop(area, &focus, kit::focus::Ring::None, window, cx);
     let area = kit::target(area, "Canvas area");
     if let Some(bar) = below {
         kit::v_flex()

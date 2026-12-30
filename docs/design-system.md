@@ -2908,7 +2908,8 @@ space. Holding a card within 40 px of an edge scrolls the board. Shift+click add
 from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
 note and text cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
-Give the board its canvas name for a screen reader. Name each card as in **Find a card**,
+Give the board its canvas name for a screen reader. When the board has the keyboard, leave its edge
+plain. Keep the focus ring on individual cards and arrows. Name each card as in **Find a card**,
 including a folder or number for equal names. Links in a text card have their own Tab stops.
 While a link has the keyboard, the card leaves the keys to the link.
 Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
