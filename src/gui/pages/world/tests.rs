@@ -5433,21 +5433,21 @@ fn world_rows_go_to_another_place() {
 
 #[test]
 fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
-    for lookup in [false, true] {
-        let name = if lookup {
-            "lookup-log-copies"
-        } else {
-            "world-log-copies"
-        };
+    use super::reader::Host;
+    for (host, name) in [
+        (Host::World, "world-log-copies"),
+        (Host::Lookup, "lookup-log-copies"),
+    ] {
         let rooms = harness::layouts(name, Seed::Campaign, |shell| {
             let file = "Factions/Garrow Watch.md";
             let other = "Factions/Garrow Watch copy.md";
-            let id = shell.world_entry(file, "faction", "");
+            let prose = "A watchman takes the north bridge at dusk.\n\n".repeat(90);
+            let id = shell.flat_note(file, "splat_type: faction", &prose);
             let root = shell.campaign().path;
             let original = root.join(file);
             let copy = root.join(other);
             let before = read_note(&original);
-            if lookup {
+            if host == Host::Lookup {
                 shell.show_page(Page::Party);
                 shell.reload_index(Some(id));
                 look_up(shell, "Garrow Watch");
@@ -5465,18 +5465,25 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             shell.expect_contains(other);
             assert!(!shell.has_text(|s| s.contains("was deleted")));
             let check = "Check copies of Garrow Watch";
-            let room = shell.expect_unclipped(check).top();
+            shell.expect_unclipped(check);
             shell.expect_unclipped("Copy my draft");
             shell.expect_unclipped("Discard");
             shell.capture_layout(name);
             shell.click(check);
             shell.scroll_into_view("Make Garrow Watch copy.md a separate note");
+            // The message follows the content, even when no note is open. Measure the
+            // reader once Check copies has opened the long note above the message.
+            shell.capture_layout(&format!("{name}-repair"));
+            let room = shell.update(|root, _, _| {
+                let shown = host.reader(root).showing().expect("a copy is open");
+                host.jump(root).scroll(shown).bounds().size.height
+            });
             shell.click("Make Garrow Watch copy.md a separate note");
             shell.reload_index(Some(id));
             expect_disk(&original, &before, "repair does not submit the draft");
             let repaired = read_note(&copy);
             assert_ne!(before, repaired, "the copy has a new ID");
-            if lookup {
+            if host == Host::Lookup {
                 shell.update_and_notify(|root| root.app.lookup.open_id(id));
             } else {
                 shell.show_note(id);
@@ -5496,7 +5503,10 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             assert_eq!(shell.clipboard_text().as_deref(), Some("A second line."));
             room
         });
-        assert!(rooms.minimum < rooms.narrow && rooms.desktop < rooms.tall);
+        assert!(
+            rooms.minimum < rooms.narrow && rooms.desktop < rooms.tall,
+            "{name}: a taller reader shows more of the copy above the draft: {rooms:?}"
+        );
     }
 }
 
