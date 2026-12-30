@@ -4,7 +4,7 @@ use super::*;
 use crate::design::{HasUndo, ResultOrder};
 use crate::sessions::{NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, FileAct, Print, trash::Bin};
-use std::{borrow::Cow, cell::RefCell, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap};
 
 const FILES_CHANGED: &str =
     "Not deleted. The session files changed. Check the files and try again.";
@@ -805,7 +805,8 @@ impl Sessions {
             let next = self.next_in_list(id);
             self.draft = None;
             self.left().remove(&id.to_string());
-            let scene = RefCell::new(self.scene_drafts.delete(id, fault.is_none()));
+            // The draft waits for its session, even after the delete's Undo ends.
+            self.scene_drafts.park();
             self.selected = None;
             self.scenes = Default::default();
             self.refresh();
@@ -830,11 +831,6 @@ impl Sessions {
                         back.map_err(|refusal| refusal.words(trashed.path()))
                     });
                     sessions.refresh();
-                    if back.is_ok()
-                        && let Some(scene) = scene.take()
-                    {
-                        sessions.scene_drafts.undo(scene);
-                    }
                     if sessions.place_of(id).is_some() {
                         let waits = &mut sessions.play.deleted;
                         if let Some(waits) = waits.take_if(|place| place.session == id) {

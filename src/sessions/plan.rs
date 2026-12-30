@@ -1126,18 +1126,6 @@ impl SceneDrafts {
     pub(super) fn backup(&self) -> Option<SceneBackup<'_>> {
         (!self.words.is_empty()).then(|| (self.line(), &self.words))
     }
-
-    pub(super) fn delete(&mut self, id: Uuid, all_removed: bool) -> Option<(Uuid, String)> {
-        self.park();
-        // A copy that stayed still owns the words.
-        let words = all_removed.then(|| self.words.remove(&id)).flatten()?;
-        Some((id, words))
-    }
-
-    /// The words of a session that came back, unless it has newer ones.
-    pub(super) fn undo(&mut self, (id, words): (Uuid, String)) {
-        self.words.entry(id).or_insert(words);
-    }
 }
 
 /// The row that the next draw brings into view.
@@ -1534,11 +1522,15 @@ impl Sessions {
     }
 
     /// False when the session has newer words.
-    pub fn put_scene_back(&mut self, scene: (Uuid, String)) -> bool {
-        let words = scene.1.clone();
-        let session = scene.0;
-        self.scene_drafts.undo(scene);
-        self.scene_drafts.words.get(&session) == Some(&words)
+    pub fn put_scene_back(&mut self, (session, words): (Uuid, String)) -> bool {
+        use std::collections::btree_map::Entry;
+        match self.scene_drafts.words.entry(session) {
+            Entry::Occupied(kept) => kept.get() == &words,
+            Entry::Vacant(slot) => {
+                slot.insert(words);
+                true
+            }
+        }
     }
 
     pub fn open_scene_field(&mut self) {

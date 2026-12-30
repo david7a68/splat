@@ -407,11 +407,20 @@ pub(crate) fn continue_blocked(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
+    /// After End only the read-only draft review can show a note.
+    EndedNote(String),
     /// A number with no target.
     Amount,
     Creature,
     Outcome,
 }
+
+fn draft_row(owner: &str, p: &Participant) -> String {
+    format!("{owner}/{}/{}", p.definition.id, p.key)
+}
+
+/// The saved note and the words waiting for Add note.
+pub type NoteDraft = (String, String);
 
 impl Run {
     pub(crate) fn set_plan(&mut self, place: Option<PlanPlace>) {
@@ -533,7 +542,7 @@ impl Run {
 
     /// What waits for the DM. After the end no number can be applied; the Undo of the end brings
     /// it back.
-    fn drafts(&self) -> Vec<(String, Draft)> {
+    pub fn drafts(&self) -> Vec<(String, Draft)> {
         let mut drafts = Vec::new();
         for (index, p) in self.rows().iter().enumerate() {
             let typed = |field| self.typed(&p.key, field).is_some_and(|it| !it.is_empty());
@@ -551,7 +560,13 @@ impl Run {
             .filter(|(typed, ..)| *typed)
             {
                 let words = format!("{what} for {}", p.shown_name());
-                drafts.push((words, Draft::Row(p.key.clone(), panel, field)));
+                let draft = if self.ended() && field == note {
+                    let row = draft_row(&format!("run/{}", self.id), p);
+                    Draft::EndedNote(splat_content::recovery::key::run(&row, "note"))
+                } else {
+                    Draft::Row(p.key.clone(), panel, field)
+                };
+                drafts.push((words, draft));
             }
         }
         if !self.ended() && self.untargeted().is_some() {
@@ -573,13 +588,33 @@ impl Run {
         !self.drafts().is_empty()
     }
 
-    pub fn draft_locations(
-        &self,
-    ) -> impl Iterator<Item = (String, String, impl Fn(&mut Run) + use<>)> {
-        self.drafts().into_iter().map(|(words, draft)| {
-            let id = format!("{draft:?}");
-            (words, id, move |run: &mut Run| run.review(&draft))
-        })
+    pub fn note_draft(&self, key: &str) -> Option<NoteDraft> {
+        let p = self.note_owner(key)?;
+        let words = self.typed(&p.key, Field::Note).filter(|s| !s.is_empty())?;
+        Some((p.notes.clone(), words.to_owned()))
+    }
+
+    pub fn note_owner(&self, key: &str) -> Option<&Participant> {
+        let owner = format!("run/{}", self.id);
+        let row = key.strip_suffix("/note")?;
+        self.rows().iter().find(|p| draft_row(&owner, p) == row)
+    }
+
+    pub fn discard_note(
+        &mut self,
+        key: &str,
+        drafts: &mut splat_content::recovery::Drafts,
+    ) -> Option<()> {
+        if !self.ended() {
+            return None;
+        }
+        let row = self.note_owner(key)?.key.clone();
+        self.take_typed(&row, Field::Note)?;
+        // An explicit discard also ends the checkpoint while the end of the fight is saving.
+        if let Some(claim) = drafts.open(&self.draft_editor, key.to_owned()) {
+            claim.resolved(drafts);
+        }
+        Some(())
     }
 
     pub fn draft_fields(&self) -> String {
@@ -593,7 +628,7 @@ impl Run {
         }
     }
 
-    fn review(&mut self, draft: &Draft) {
+    pub fn review(&mut self, draft: &Draft) {
         if self.ended() {
             return;
         }
@@ -602,7 +637,7 @@ impl Run {
             Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
             Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
-            Draft::Outcome => {}
+            Draft::Outcome | Draft::EndedNote(_) => {}
             Draft::Row(key, panel, field) => {
                 if let Some(index) = self.row_of(key) {
                     self.select(index);
@@ -916,10 +951,9 @@ impl Run {
         }
         for index in 0..self.rows().len() {
             let p = &self.state.participants[index];
-            let row = format!("{owner}/{}/{}", p.definition.id, p.key);
+            let row = draft_row(&owner, p);
             let field = |field| key::run(&row, field);
-            let (claim, saved) =
-                drafts.claim::<(String, String)>(&self.draft_editor, field("note"));
+            let (claim, saved) = drafts.claim::<NoteDraft>(&self.draft_editor, field("note"));
             if let Some((mut before, words)) = saved {
                 command::append_note(&mut before, &words);
                 if p.notes != before {

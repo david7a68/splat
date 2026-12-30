@@ -572,7 +572,7 @@ fn entry(
         .library
         .show_file(campaign, &file, library.passage(&file).id);
     let head = head(root, width, window, cx);
-    let library = &root.app.library;
+    let library = &mut root.app.library;
     let (source, editable) = (library.source, library.editable());
     let comparing = library.disk.as_ref().map(|disk| disk.text().is_some());
     let (body, span) = if comparing.is_some() {
@@ -801,11 +801,11 @@ fn read_body(
 }
 
 /// The draft beside the file that changed under it, and the choice between them.
-fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn disk_body(library: &mut Library, file: &FileId, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let draft = library.draft_for_review();
     let (Some(disk), Some(words)) = (&library.disk, library.disk_words()) else {
         return div().into_any_element();
     };
-    let draft = library.draft.shared();
     let seen = disk.clone();
     let choose = cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
         let library = &mut root.app.library;

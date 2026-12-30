@@ -3928,15 +3928,22 @@ mod tests {
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
         sessions.gv_form_cancel();
+        let removed = sessions
+            .drop_lost_scene(second.id, "Cross the pass")
+            .unwrap();
+        assert!(sessions.put_scene_back(removed.clone()));
         fs::write(&second.path, outside).unwrap();
         sessions.refresh();
         sessions.select(Some(second.id));
         assert_eq!(line(&sessions), Some((second.id, "Cross the pass".into())));
-        // A delete takes the scene only with the last copy. Words typed later win over its Undo.
-        assert!(sessions.scene_drafts.delete(second.id, false).is_none());
-        let removed = sessions.scene_drafts.delete(second.id, true).unwrap();
+        // A stale review cannot discard the scene once the file returns. New words win over Undo.
+        assert!(
+            sessions
+                .drop_lost_scene(second.id, "Cross the pass")
+                .is_none()
+        );
         scene(&mut sessions, second.id, "Return by boat");
-        sessions.scene_drafts.undo(removed);
+        assert!(!sessions.put_scene_back(removed));
         assert_eq!(line(&sessions), Some((second.id, "Return by boat".into())));
         sessions.scene_drafts.set_words(String::new());
 

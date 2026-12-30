@@ -1321,10 +1321,18 @@ fn scene_words_stay_with_their_session() {
     page.it.add_typed_scene(a);
     assert!(page.file(0).contains("- [ ] At the bridge\n"));
     assert_eq!(page.it.scene_field(), Some((a, "")));
-    // The words of a deleted session come back with it.
-    let taken = page.it.scene_drafts.delete(b, true).unwrap();
-    assert!(page.it.scene_drafts.delete(b, true).is_none());
-    page.it.scene_drafts.undo(taken);
+    // Only a missing session's draft can be discarded from Review.
+    let discard = |page: &mut Page| page.it.drop_lost_scene(b, "At the mill");
+    assert!(discard(&mut page).is_none());
+    let original = page.file(1);
+    fs::remove_file(&page.notes[1].path).unwrap();
+    page.it.refresh();
+    assert!(page.it.drop_lost_scene(b, "Earlier words").is_none());
+    let taken = discard(&mut page).unwrap();
+    assert!(discard(&mut page).is_none());
+    assert!(page.it.put_scene_back(taken));
+    page.write(1, &original);
+    page.it.refresh();
     page.it.select(Some(b));
     assert_eq!(page.it.scene_field(), Some((b, "At the mill")));
 }

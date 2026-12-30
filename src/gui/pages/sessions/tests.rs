@@ -4217,6 +4217,12 @@ fn session_delete_and_undo() {
     let trash = shell.home().join(".data/Trash/files");
     let gone = trash.join(ford.path.file_name().unwrap());
     assert!(!ford.path.exists() && read(&gone) == ford_bytes);
+    assert_eq!(
+        shell
+            .read_app(|app| app.sessions.lost_scene(ford.id).map(str::to_owned))
+            .as_deref(),
+        Some("Meet the ferryman")
+    );
     assert_eq!(shell.selected_session(), Some(mill.id), "the next row");
     shell.capture("session-delete__02-deleted__1200x800");
     shell.click_at(item);
@@ -4420,6 +4426,61 @@ fn session_delete_and_undo() {
         let opened = shell.campaign().path.join(&index.items[at].entry.path);
         assert_eq!(opened, folder.join(arc).join("Ford.md"), "{link}");
     }
+}
+
+/// A deleted note can come back after the Undo history is gone.
+#[test]
+fn scene_drafts_outlast_both_kinds_of_session_delete() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+
+    const NAME: &str = "session-delete-scenes";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    new_session_on_page(&mut shell, "Ford");
+    shell.click("Events");
+    shell.type_in("Add a scene", "Meet the ferryman");
+    shell.press("escape");
+    new_session(&mut shell, "Mill");
+    shell.type_in("Add a scene", "Find the miller");
+    shell.press("escape");
+    shell.update_app(|app| app.sessions.flush());
+    let ford = shell.session_named("Ford").unwrap();
+    let mill = shell.session_named("Mill").unwrap();
+    let bytes = std::fs::read(&ford.path).unwrap();
+    shell.open_session(Some(ford.id));
+    shell.click_through(&["More actions for this session", "Delete session"]);
+    assert!(!ford.path.exists());
+    set_test_trash(TestTrash::default());
+    shell.open_session(Some(mill.id));
+    shell.click_through(&[
+        "More actions for this session",
+        "Delete session",
+        "Delete for good",
+    ]);
+    assert!(!mill.path.exists());
+
+    let mut shell = shell.reopen(NAME);
+    for (id, words) in [(ford.id, "Meet the ferryman"), (mill.id, "Find the miller")] {
+        let lost = shell.read_app(|app| app.sessions.lost_scene(id).map(str::to_owned));
+        assert_eq!(lost.as_deref(), Some(words));
+    }
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Review Find the miller · Session");
+    shell.click_through(&["Discard draft", "id:close-draft-review"]);
+    let mut shell = shell.reopen(NAME);
+    assert!(shell.read_app(|app| app.sessions.lost_scene(mill.id).is_none()));
+    std::fs::write(&ford.path, &bytes).unwrap();
+    shell.refresh_sessions();
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Meet the ferryman · Session");
+    assert_eq!(shell.selected_session(), Some(ford.id));
+    shell.click(SCENE_FIELD);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Meet the ferryman", "the other draft survived the discard");
+    assert_eq!(
+        std::fs::read(&ford.path).unwrap(),
+        bytes,
+        "recovery did not add the scene"
+    );
 }
 
 /// Notes from before Splat become sessions on one press, and one Undo gives the exact files back.

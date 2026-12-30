@@ -1,8 +1,10 @@
 //! The drafts that only this computer holds, with no editor on screen.
 use super::{Lock, Work, key};
+use crate::encounter_run::{Draft, Field, NoteDraft};
 use crate::gui::{SplatRoot, pages};
 use crate::library::{Library, WaitingSource};
 use crate::{Page, Splat, recovery::File};
+use splat_content::recovery::Editor;
 use uuid::Uuid;
 
 fn local(
@@ -26,6 +28,13 @@ pub(super) fn review_label(missing: bool, title: &str) -> String {
     }
 }
 
+fn fight_note(key: String, label: String) -> Work {
+    let name = review_label(true, &label);
+    local("run/", key.clone(), name, "Run", move |root| {
+        root.review_fight_note(key.clone(), label.clone());
+    })
+}
+
 impl SplatRoot {
     /// The close prompt names a local draft only while its file is at risk.
     pub(super) fn local_drafts(&mut self) -> Vec<Work> {
@@ -45,40 +54,7 @@ impl SplatRoot {
         };
         let file = app.recovery.campaign.as_ref();
         let unticked = file.is_some_and(|file| file.drafts.is_open(key::TRACKER_CHOICES));
-        if let Some(run) = app.encounters.run() {
-            let owner = run.id();
-            rows.extend(run.draft_locations().map(|(label, field, review)| {
-                let open = move |root: &mut SplatRoot| {
-                    let app = &mut root.app;
-                    if let Some(run) = app.encounters.run_mut().filter(|run| run.id() == owner) {
-                        review(run);
-                        app.page = Page::Run;
-                        app.close_panels();
-                    }
-                };
-                local("run/", field, label, "Run", open)
-            }));
-        }
-        // The words of a fight that is not open wait for it.
-        let runs: std::collections::BTreeSet<Uuid> = file.map_or_else(Default::default, |file| {
-            let keys = file.drafts.keys("run/").into_iter();
-            let keys = keys.filter(|key| file.drafts.is_pending(key));
-            let id = |key: String| key.split('/').nth(1)?.parse().ok();
-            keys.filter_map(id).collect()
-        });
-        let fights = app.encounters.saved_files();
-        let fights = runs
-            .into_iter()
-            .filter_map(|id| fights.unfinished_with_id(id));
-        rows.extend(fights.map(|fight| {
-            let name = format!("{} · Paused fight", fight.encounter);
-            let path = fight.path.clone();
-            let open = move |root: &mut SplatRoot| {
-                root.app.encounters.show_paused_run(&path);
-                root.app.page = Page::Encounters;
-            };
-            local("run/", fight.path.display(), name, "Encounters", open)
-        }));
+        app.fight_drafts(rows);
         if app.world_page.has_answers() {
             let open = |root: &mut SplatRoot| {
                 let app = &mut root.app;
@@ -199,6 +175,35 @@ impl SplatRoot {
         }));
     }
 
+    fn review_fight_note(&mut self, key: String, label: String) {
+        let Some(seen) = self.app.fight_note(&key) else {
+            return;
+        };
+        let why = "The note was not added. You can copy it without continuing the fight.";
+        self.review_draft(key.clone(), label, why, seen.1.clone(), move |root| {
+            let app = &mut root.app;
+            if app.fight_note(&key).as_ref() != Some(&seen) {
+                return None;
+            }
+            let drafts = app.recovery.drafts_mut()?;
+            if let Some(run) = app
+                .encounters
+                .run_mut()
+                .filter(|run| run.note_owner(&key).is_some())
+            {
+                run.discard_note(&key, drafts)?;
+            } else {
+                let editor = Editor::default();
+                let (claim, _) = drafts.claim::<NoteDraft>(&editor, key.clone());
+                claim.resolved(drafts);
+            }
+            let (key, seen) = (key.clone(), seen.clone());
+            Some(Box::new(move |root| {
+                root.app.restore_fight_note(&key, &seen)
+            }))
+        });
+    }
+
     /// The Scene field of a session whose note is gone has no page to show it.
     pub(super) fn review_lost_scene(&mut self, session: Uuid, words: String) {
         let label = format!("Scene draft · Session {session}");
@@ -250,6 +255,101 @@ impl SplatRoot {
 }
 
 impl Splat {
+    fn fight_drafts(&self, rows: &mut Vec<Work>) {
+        if let Some(run) = self.encounters.run() {
+            let owner = run.id();
+            rows.extend(run.drafts().into_iter().map(|(label, draft)| {
+                if let Draft::EndedNote(key) = draft {
+                    return fight_note(key, format!("{label} · {}", run.name));
+                }
+                let field = format!("{draft:?}");
+                let open = move |root: &mut SplatRoot| {
+                    let app = &mut root.app;
+                    if let Some(run) = app.encounters.run_mut().filter(|run| run.id() == owner) {
+                        run.review(&draft);
+                        app.page = Page::Run;
+                        app.close_panels();
+                    }
+                };
+                local("run/", field, label, "Run", open)
+            }));
+        }
+        // Resume a paused fight once for all its fields. Otherwise review each note on its own.
+        let fights = self.encounters.saved_files();
+        let mut paused = std::collections::BTreeSet::new();
+        let Some(file) = &self.recovery.campaign else {
+            return;
+        };
+        let drafts = &file.drafts;
+        for key in drafts
+            .keys("run/")
+            .into_iter()
+            .filter(|k| drafts.is_pending(k))
+        {
+            let Some(id) = key.split('/').nth(1).and_then(|id| id.parse().ok()) else {
+                continue;
+            };
+            if let Some(fight) = fights.unfinished_with_id(id) {
+                if !paused.insert(id) {
+                    continue;
+                }
+                let name = format!("{} · Paused fight", fight.encounter);
+                let path = fight.path.clone();
+                let open = move |root: &mut SplatRoot| {
+                    root.app.encounters.show_paused_run(&path);
+                    root.app.page = Page::Encounters;
+                };
+                rows.push(local(
+                    "run/",
+                    fight.path.display(),
+                    name,
+                    "Encounters",
+                    open,
+                ));
+            } else if key.ends_with("/note")
+                && let Some((_, words)) = drafts.pending::<(&str, &str)>(&key)
+            {
+                let title = crate::design::start_of(words, 40);
+                let owner = fights
+                    .with_id(id)
+                    .next()
+                    .map(|fight| fight.encounter.clone());
+                let owner = owner.unwrap_or_else(|| id.to_string());
+                rows.push(fight_note(key, format!("note “{title}” · {owner}")));
+            }
+        }
+    }
+
+    fn fight_note(&self, key: &str) -> Option<NoteDraft> {
+        self.encounters
+            .run()
+            .and_then(|run| run.note_draft(key))
+            .or_else(|| self.recovery.campaign.as_ref()?.drafts.pending(key))
+    }
+
+    fn restore_fight_note(&mut self, key: &str, seen: &NoteDraft) -> bool {
+        let Some(drafts) = self.recovery.drafts_mut() else {
+            return false;
+        };
+        if drafts.is_open(key) || drafts.is_pending(key) {
+            return false;
+        }
+        if let Some(run) = self.encounters.run_mut()
+            && let Some(p) = run.note_owner(key)
+        {
+            if run.note_draft(key).is_some() || p.notes != seen.0 {
+                return false;
+            }
+            let row = p.key.clone();
+            run.type_in(&row, Field::Note, &seen.1);
+        } else {
+            let editor = Editor::default();
+            let (claim, _) = drafts.claim::<NoteDraft>(&editor, key.to_owned());
+            claim.update(drafts, seen);
+        }
+        true
+    }
+
     /// Library work with no editor: a source that waits for its package, and a paused copy.
     fn library_drafts(&self) -> Vec<Work> {
         let Some(file) = self.recovery.active_or_global() else {
