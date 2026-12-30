@@ -459,6 +459,7 @@ pub(crate) fn link_choices(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let many = host.reader(root).many.as_ref()?;
+    let choice = many.id;
     let words = (!many.words.is_empty()).then(|| many.words.clone());
     let words = words.map(|words| kit::text(theme::Type::Strong, theme::colors().text, words));
     let choices = many.positions.iter().map(|&position| {
@@ -475,9 +476,12 @@ pub(crate) fn link_choices(
             .on_click(kit::clicked(cx, move |root| {
                 if let Some(index) = root.app.lookup.index()
                     && index.generation() == generation
-                    && let Some(nav) = host.reader(root).choose_many(&index, position)
+                    && let Some(nav) = host.reader(root).choose_many(&index, choice, position)
                 {
                     host.take_nav(root, nav, &index);
+                    if host == Host::Lookup {
+                        super::super::screen::chose_link(root, choice);
+                    }
                 }
             }))
     });

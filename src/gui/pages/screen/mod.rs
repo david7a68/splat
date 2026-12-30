@@ -98,12 +98,22 @@ enum Leads {
     Play(uuid::Uuid),
 }
 
-/// The entry in Lookup and its visit, and if Trackers opened it to show a history.
-type LookupVisit = ((uuid::Uuid, u64), bool);
+#[derive(Clone, Copy, PartialEq)]
+enum LookupVisit {
+    Choosing(u64),
+    /// The entry and passage, and whether Trackers opened it to show a history.
+    Reading((Uuid, u64), bool),
+}
 
 fn lookup_visit(root: &SplatRoot) -> Option<LookupVisit> {
     let lookup = &root.app.lookup;
-    Some((lookup.entry_visit()?, lookup.reading_tracker_history()))
+    if let Some(choice) = &lookup.reader.many {
+        return Some(LookupVisit::Choosing(choice.id));
+    }
+    Some(LookupVisit::Reading(
+        lookup.entry_visit()?,
+        lookup.reading_tracker_history(),
+    ))
 }
 
 #[derive(Default)]
@@ -634,8 +644,20 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
+        && matches!(at, LookupVisit::Reading(..))
         && lookup_visit(root) == Some(*at);
     here.then_some(key)
+}
+
+/// Only the choice that switched tabs can complete the trip. A later choice in
+/// Lookup, after Cancel or a search, belongs to its own history.
+pub(crate) fn chose_link(root: &mut SplatRoot, choice: u64) {
+    if let Some(visit @ LookupVisit::Reading(..)) = lookup_visit(root)
+        && let Some((_, _, at)) = &mut root.pages.screen.lookup_return
+        && *at == LookupVisit::Choosing(choice)
+    {
+        *at = visit;
+    }
 }
 
 pub(crate) fn can_return(root: &SplatRoot) -> bool {

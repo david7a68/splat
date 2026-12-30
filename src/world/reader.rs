@@ -359,6 +359,8 @@ pub struct AddToFight {
 }
 
 pub struct LinkChoice {
+    /// Two presses on the same link can have different return tabs.
+    pub id: u64,
     pub positions: Vec<usize>,
     pub words: String,
     pub heading: Option<String>,
@@ -2429,6 +2431,7 @@ impl Reader {
         let found = |file: &crate::lookup::NoteFile| index.at_file(file.id(), file.path());
         let positions: Vec<_> = files.iter().filter_map(found).collect();
         self.many = (!positions.is_empty()).then(|| LinkChoice {
+            id: crate::lookup::next_made(),
             positions,
             words: words.to_owned(),
             heading,
@@ -2439,10 +2442,10 @@ impl Reader {
         self.many.as_ref().map_or(&[], |choice| &choice.positions)
     }
 
-    pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
+    pub fn choose_many(&mut self, index: &ContentIndex, id: u64, position: usize) -> Option<Nav> {
         let choice = self
             .many
-            .take_if(|choice| choice.positions.contains(&position))?;
+            .take_if(|choice| choice.id == id && choice.positions.contains(&position))?;
         let target = choice.heading.map(Passage::Heading);
         self.show_passage(Some(index.items[position].entry.id), target);
         Some(Nav::Item(position))

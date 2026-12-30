@@ -592,6 +592,12 @@ enum FirstVisit {
     NoNote(u64),
 }
 
+#[derive(Clone, Copy)]
+enum Reveal {
+    Open(Uuid),
+    Restore(Uuid),
+}
+
 #[derive(Default)]
 pub struct WorldPage {
     pub reader: Reader,
@@ -628,7 +634,7 @@ pub struct WorldPage {
     first_visit: FirstVisit,
     #[cfg(any(test, feature = "test-support"))]
     pub first_looks: usize,
-    reveal: Option<Uuid>,
+    reveal: Option<Reveal>,
     /// The canvas of a pressed link, until its page opens it.
     pub canvas: Option<String>,
     /// The place in the open note that the next start opens.
@@ -754,7 +760,7 @@ impl WorldPage {
         self.answers.clear();
         self.discarded.clear();
         self.ticks.clear();
-        self.reveal = self.at.note;
+        self.reveal = self.at.note.map(Reveal::Restore);
         self.reader.clear();
     }
 
@@ -1001,7 +1007,7 @@ impl WorldPage {
             self.at.passage = self.visits.resume(self.campaign, id);
         }
         self.at.note = Some(id);
-        self.reveal = Some(id);
+        self.reveal = Some(Reveal::Open(id));
         self.open_view(View::Reader);
     }
 
@@ -1089,7 +1095,7 @@ impl WorldPage {
         self.follow_campaign(campaign.id);
         self.leave_pane();
         self.at = place.clone();
-        self.reveal = place.note;
+        self.reveal = place.note.map(Reveal::Restore);
         self.widened = None;
         if let Some(id) = place.note {
             self.visits
@@ -2222,12 +2228,13 @@ impl WorldPage {
             self.at.layout = Layout::Places;
         }
         self.at.search.clear();
-        self.reveal = self.at.note;
+        self.reveal = self.at.note.map(Reveal::Open);
     }
 
-    /// The note to scroll to. Its group and places open, and the filter widens to hold it.
+    /// A new jump can widen the filter. A return keeps the list the DM left.
     pub fn take_reveal(&mut self, index: &ContentIndex) -> Option<Uuid> {
-        let id = self.reveal?;
+        let reveal = self.reveal?;
+        let (Reveal::Open(id) | Reveal::Restore(id)) = reveal;
         let position = index.position(id)?;
         self.reveal = None;
         if self.at.note != Some(id) {
@@ -2236,6 +2243,9 @@ impl WorldPage {
         if let Some(facets) = index.world_facets_of(position)
             && !self.at.filter.matches(facets)
         {
+            if matches!(reveal, Reveal::Restore(_)) {
+                return None;
+            }
             self.at.filter = self.at.filter.widened_to(facets);
             self.widened = Some(index.items[position].entry.name.clone());
         }

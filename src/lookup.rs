@@ -566,11 +566,15 @@ impl Item {
         self.note.is_some()
     }
 
+    fn has_outline(&self) -> bool {
+        self.is_private() && (self.entry.kind == "world" || self.is_note())
+    }
+
     /// The headings of a campaign note, without its title.
     fn headings(&self) -> &[(String, bool)] {
         #[cfg(test)]
         OUTLINES_READ.set(OUTLINES_READ.get() + 1);
-        if !self.is_private() || (self.entry.kind != "world" && !self.is_note()) {
+        if !self.has_outline() {
             return &[];
         }
         self.outline.get_or_init(|| {

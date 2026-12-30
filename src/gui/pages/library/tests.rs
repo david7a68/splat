@@ -6398,6 +6398,48 @@ fn library_navigation() {
 }
 
 #[test]
+fn lookup_links_open_each_library_heading_at_its_own_place() {
+    let mut shell = Shell::new("library-lookup-heading", Seed::Campaign);
+    shell.show_page(Page::Timeline);
+    let path = package_folder(&mut shell).join("Spells/Ashfall.md");
+    let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
+    let spell = format!(
+        "{}\n\n{filler}## Embers\n\nThe embers glow.\n\n{filler}## Recovery\n\nThe ash settles.\n",
+        read(&path)
+    );
+    std::fs::write(path, spell).unwrap();
+    let source = shell.flat_note(
+        "NPCs/Ash Warden.md",
+        "splat_type: npc",
+        "[[Ashfall#Embers|Check embers]]\n\n[[Ashfall#Recovery|Check recovery]]",
+    );
+    shell.reload_index(Some(source));
+    assert!(shell.read_app(|app| app.library.loaded.is_none()));
+    let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
+    let [embers, recovery] =
+        [("Check embers", "Embers"), ("Check recovery", "Recovery")].map(|(link, heading)| {
+            crate::gui::pages::lookup::tests::read(&mut shell, "Ash Warden");
+            shell.click(Query::link(link));
+            shell.expect_entry("Ashfall", "the link opens the package spell");
+            shell.expect_words(heading);
+            shell.click("id:lookup-open");
+            loaded(&mut shell);
+            assert!(!shell.lookup_open());
+            shell.expect_library_entry("Ashfall");
+            shell.expect_words(heading);
+            position(&mut shell)
+        });
+    assert!(recovery < embers && embers < px(-200.));
+    shell.click("id:nav-back");
+    shell.click("Close Lookup");
+    shell.expect_words("Embers");
+    assert_eq!(position(&mut shell), embers);
+    shell.click("id:nav-forward");
+    shell.expect_words("Recovery");
+    assert_eq!(position(&mut shell), recovery);
+}
+
+#[test]
 fn back_from_a_keyboard_link_in_a_library_preview() {
     let mut shell = Shell::new("library-preview-link", Seed::Campaign);
     let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");

@@ -606,16 +606,46 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         { "id": "pin", "col": 7, "row": 0, "cols": 5, "rows": 4, "tabs": [
             { "id": "fixed", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
     let mut shell = world_at("screen-scene", SIZES[1]);
+    for path in ["NPCs/Twin.md", "Old/Twin.md"] {
+        shell.flat_note(path, "splat_type: npc", "Waits for the boat.");
+    }
+    shell.reload_index(None);
     new_session_on_page(&mut shell, "The voyage");
     let lines = "The river winds past the town.\n\n".repeat(48);
     let note = format!(
-        "## Pier\n\nVisit [[Verori]].\n\n{lines}## Bridge\n\nCross at dusk.\n\n## Clues\n\nA brass key.\n"
+        "## Pier\n\nVisit [[Verori]].\n\n{lines}Ask [[Twin]].\n\n## Bridge\n\nCross at dusk.\n\n## Clues\n\nA brass key.\n"
     );
     shell.update_app(|app| app.sessions.gv_note_set(&note));
     shell.click("Play session");
     write_screen(&mut shell, LAYOUT);
     shell.click("tab Current section");
     shell.expect_index();
+    let offset = |shell: &mut Shell| tab_state(shell, "book", |tab| tab.body.offset().y);
+    shell.press("alt-1 end");
+    let end = offset(&mut shell);
+    assert!(end < px(0.));
+    for (path, back) in [
+        ("Old/Twin.md", "id:lookup-tile-back"),
+        ("NPCs/Twin.md", "alt-left"),
+    ] {
+        let link = link_named(&mut shell, "book", "Twin");
+        shell.click_at(link);
+        shell.click(Query::link(&format!("Campaign · {path}")));
+        shell.expect_entry("Twin", "the chosen note opens in the sibling tab");
+        assert_eq!(
+            shell.read_app(|app| app.lookup.current_id()),
+            Some(splat::character::stable_id(path))
+        );
+        if back == "alt-left" {
+            shell.press(back);
+        } else {
+            shell.click(back);
+        }
+        shell.expect_bounds("Tab actions for Pier", "Back returns after a choice");
+        shell.expect_lookup(Place::Closed, "the sibling tab gave way");
+        assert_eq!(offset(&mut shell), end, "{back} keeps the reading place");
+    }
+    shell.press("alt-1 home");
     let link = link_named(&mut shell, "book", "Verori");
     shell.click_at(link);
     shell.expect_entry("Verori", "a link opens the sibling Lookup tab");
@@ -623,7 +653,6 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     shell.expect_bounds("Tab actions for Pier", "Back returns");
     shell.expect_lookup(Place::Closed, "and opens no panel");
 
-    let offset = |shell: &mut Shell| tab_state(shell, "book", |tab| tab.body.offset().y);
     shell.press("alt-1 pagedown");
     let page = offset(&mut shell);
     shell.press("home down");
