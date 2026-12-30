@@ -646,9 +646,10 @@ impl TimelinePage {
             return;
         };
         let event = &book.events()[at];
-        let line = excerpt.map(|shown| {
-            let start = shown.text[..shown.at].rfind('\n').map_or(0, |end| end + 1);
-            shown.text[start..].lines().next().unwrap_or_default()
+        let line = excerpt.and_then(|shown| {
+            let before = shown.text.get(..shown.at)?;
+            let start = before.rfind('\n').map_or(0, |end| end + 1);
+            shown.text[start..].lines().next()
         });
         let lower = line.unwrap_or(query).trim().to_lowercase();
         let mut words = splat_content::matching::words(&lower).filter(|_| line.is_none());
@@ -1170,6 +1171,18 @@ mod tests {
             page.open_written(&road, &mut book, "", Some(&shown));
             let target = target.map(|target| (road.clone(), target));
             assert!(page.reveal_detail.take() == target, "{words}");
+        }
+        for at in [1, 3] {
+            let shown = crate::lookup::panel_view::Excerpt {
+                text: "é".into(),
+                at,
+            };
+            page.open_written(&road, &mut book, "toll", Some(&shown));
+            let expected = Some((road.clone(), DetailReveal::Notes(11)));
+            assert!(
+                page.reveal_detail.take() == expected,
+                "invalid byte {at} uses the search"
+            );
         }
 
         book.edit_event(&road, |event| {

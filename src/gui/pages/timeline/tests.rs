@@ -1143,6 +1143,48 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
         assert_eq!(fields(&mut shell), initial, "{title}");
         shell.expect_unclipped(&row(&new));
     }
+
+    // A result's menu opens before its preview draws. The previous Find position
+    // points to a different line in the long event and past the end of the short one.
+    shell.resize(1920., 1080.);
+    shell.click("Clear timeline search");
+    let road = "A quiet mile.\n\n".repeat(60);
+    let target = "À pied.\n\nA tollkeeper.";
+    edit(&mut shell, &ids[1], |e| {
+        e.notes = road.clone() + "The tollkeeper left."
+    });
+    edit(&mut shell, &ids[2], |e| {
+        e.notes = format!("{target}\n\n{road}")
+    });
+    edit(&mut shell, &ids[3], |e| e.notes = target.into());
+    for id in &ids[2..=3] {
+        shell.press("ctrl-k ctrl-a backspace");
+        shell.type_text("tollkeeper");
+        let [preview, open] = shell.read_app(|app| {
+            [&ids[1], id].map(|event| {
+                (0..app.lookup.result_count())
+                    .find(|&row| app.lookup.result_row(row).unwrap().event.as_ref() == Some(event))
+                    .unwrap()
+            })
+        });
+        for _ in 0..preview {
+            shell.press("down");
+        }
+        shell.click("The tollkeeper left.");
+        let at = shell.read(|root| root.pages.lookup.jump.find.current_source());
+        assert_eq!(at, Some(road.len() + "The ".len()));
+        shell.right_click(&format!("id:lookup-result-{open}"));
+        shell.click(Query::menu("Open on the timeline"));
+        shell.settle();
+        assert_eq!(selected(&mut shell).as_ref(), Some(id));
+        let mark =
+            shell.read_root_window(|root, _, cx| root.pages.timeline.notes.editor().marked(cx));
+        assert_eq!(
+            mark,
+            Some(target.find("A tollkeeper").unwrap()..target.len())
+        );
+    }
+    shell.capture_step("timeline-hits__lookup-opens-short-event");
 }
 
 /// A short hint fits even when Outline and Lookup leave it two lines.
