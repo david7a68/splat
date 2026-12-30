@@ -346,7 +346,7 @@ impl Run {
                 let mut lines = loot::roll(next, rolls)?;
                 let last = lines.pop().ok_or("Choose a loot roll first.")?;
                 next.log.append(&mut lines);
-                (label.into(), last)
+                (label, last)
             }
             other => participant(next, other, ties)?,
         })

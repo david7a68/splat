@@ -4296,7 +4296,8 @@ The body shows `Final state` with the fight's own rows, then the loot. Beside it
 the Log or Prep.
 
 - `Copy loot` copies the whole list. `Roll` rolls one line, and `Roll all` every line that is ready. A line
-  whose table is missing says so. A roll names its table and its dice.
+  whose table is missing says so. A roll names its table and its dice. Undo and Redo of one line
+  name both the table and the holder, even when that line rolls more than once.
 - A creature still standing keeps its unrolled loot, in a closed fold. Only what was rolled goes into Copy loot
   and Add rewards.
 - `Copy rewards` and `Add rewards` give the loot and the XP. Add rewards writes them to the session that owns

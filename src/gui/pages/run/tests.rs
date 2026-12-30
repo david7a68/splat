@@ -2346,8 +2346,28 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.click("Session for rewards");
     shell.click(&first.label());
     shell.expect_unclipped("Add rewards");
+    shell.click("Roll 2 × gems for Sunken Vault");
+    let vault = loot(&mut shell);
+    assert_eq!(vault.len(), 1);
+    shell.expect_unclipped("Undo: 2 loot rolls on gems for Sunken Vault");
     shell.click_through(&["1 creature still carries loot", "Roll gems for Vault Guard"]);
     shell.expect_words("Included in rewards");
+    let both = loot(&mut shell);
+    assert_eq!(both.len(), 2);
+    let guard = "Undo: loot roll on gems for Vault Guard";
+    shell.expect_unclipped(guard);
+    shell.show_page(Page::Party);
+    shell.press("ctrl-z");
+    shell.expect_contains("Run · loot roll on gems for Vault Guard. Press again to undo.");
+    assert_eq!(loot(&mut shell), both);
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), vault);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Run · loot roll on gems for Vault Guard. Press again to redo.");
+    assert_eq!(loot(&mut shell), vault);
+    shell.press("ctrl-shift-z");
+    assert_eq!(loot(&mut shell), both);
+    shell.show_page(Page::Run);
     shell.capture("run-loot__08-standing__960x1080");
     shell.click("Copy loot");
     assert!(shell.has_target("Copied"));
@@ -2452,7 +2472,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     let undo = shell.bounds("id:run-undo").unwrap();
     assert!(
         shell
-            .unique_text(|words, at| words == "Undo: loot roll on gems" && !at.intersects(&undo))
+            .unique_text(|words, at| words == guard && !at.intersects(&undo))
             .is_some_and(|(_, hint)| hint.bottom() <= undo.top())
     );
     shell.capture_step("run-loot__12-redo-after-rest");
@@ -2468,11 +2488,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     for (width, height) in [(960., 640.), (1920., 1080.)] {
         shell.resize(width, height);
         for (id, words, capture) in [
-            (
-                "id:run-undo",
-                "Undo: loot roll on gems",
-                "run-loot__14-undo-hover",
-            ),
+            ("id:run-undo", guard, "run-loot__14-undo-hover"),
             (
                 "id:run-redo",
                 "Redo: continue fight",
