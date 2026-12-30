@@ -209,7 +209,7 @@ struct CarriedRow {
 struct CarriedHp {
     /// The setup came back from its file.
     saved: bool,
-    from: String,
+    sources: BTreeMap<usize, [String; 2]>,
     rows: Vec<CarriedRow>,
     missing: Vec<String>,
 }
@@ -670,7 +670,7 @@ impl Run {
         };
         self.carried.rows = rows.into_iter().map(row).collect();
         let rows = self.carry_hp(carry);
-        let line = format!("Party HP from {}: {}.", carry.from(), hp_line(&rows));
+        let line = format!("{}: {}.", self.hp_source(&rows), hp_line(&rows));
         let carried = !rows.is_empty();
         for (row, p) in rows {
             self.state.participants[row] = p;
@@ -707,6 +707,14 @@ impl Run {
             let Some(given) = p.follow(carry, &mut row.mark) else {
                 continue;
             };
+            if let Some(from) = carry.sources(p.definition.id) {
+                let old = self.carried.sources.entry(row.index).or_default();
+                for (old, from) in old.iter_mut().zip(from) {
+                    if old != from {
+                        from.clone_into(old);
+                    }
+                }
+            }
             read |= row.mark != before;
             row.now = (given.party[0], given.party[1].unwrap_or(0));
             if given.shown != p.health() {
@@ -717,9 +725,6 @@ impl Run {
                 p.take_hp(&given);
                 rows.push((row.index, p));
             }
-        }
-        if self.carried.from != carry.from() {
-            self.carried.from = carry.from().to_owned();
         }
         if self.carried.missing != carry.missing() {
             self.carried.missing = carry.missing().to_vec();
@@ -748,7 +753,7 @@ impl Run {
                 prepared.temporary_hp = p.temporary_hp;
             }
         }
-        let line = format!("Party HP changed: {}.", hp_line(&rows));
+        let line = format!("{}: {}.", self.hp_source(&rows), hp_line(&rows));
         self.party_hp("change starting HP".into(), line, rows);
     }
 
@@ -780,6 +785,32 @@ impl Run {
         {
             self.error = Some(error);
         }
+    }
+
+    /// Compare the setup with the offered values, in either direction. Only the numbers
+    /// that differ need a source. A correction can replace just one of the two.
+    fn hp_source(&self, rows: &[(usize, Participant)]) -> String {
+        let sources = rows.iter().filter_map(|(index, other)| {
+            let here = &self.rows()[*index];
+            let [hp, temp] = self.carried.sources.get(index)?;
+            let hp_changed = here.hp() != other.hp();
+            let temp_changed = here.temporary_hp != other.temporary_hp;
+            let from = if temp_changed && !hp_changed {
+                format!("temporary HP from {temp}")
+            } else if temp_changed && hp != temp {
+                format!("HP from {hp}, temporary HP from {temp}")
+            } else {
+                format!("HP from {hp}")
+            };
+            Some((here, from))
+        }).collect::<Vec<_>>();
+        if let Some((_, first)) = sources.first()
+            && sources.iter().all(|(_, from)| from == first)
+        {
+            return format!("Party {first}");
+        }
+        let words = sources.into_iter().map(|(p, from)| format!("{}: {from}", p.shown_name()));
+        words.collect::<Vec<_>>().join(" · ")
     }
 
     fn back_to_sheets(&self) -> Vec<(usize, Participant)> {
@@ -4621,11 +4652,11 @@ mod tests {
         run.follow_party(&rested(2));
         // The third row is no hero.
         let full = [(Some(20), 0), (Some(20), 0), saved[2]];
-        let line = "Party HP changed: Guard 1 at 20/20 and Guard 2 at 20/20.";
+        let line = "Party HP from the long rest: Guard 1 at 20/20 and Guard 2 at 20/20.";
         assert_eq!((hp(&run), run.last_log().as_str()), (full, line));
         assert!(offered(&run));
         let kept = "Guard 1 at 3/20 with 2 temporary HP and Guard 2 at 5/20.";
-        assert_eq!(note(&run), Some(format!("{SINCE_SAVED} Saved: {kept}")));
+        assert_eq!(note(&run), Some(format!("{SINCE_SAVED} Party HP from the long rest. Saved: {kept}")));
         run.fix(Fix::UseSheets);
         assert_eq!((hp(&run), offered(&run)), (saved, false));
         assert!(run.last_log().ends_with(kept));
@@ -4664,7 +4695,7 @@ mod tests {
         setup.follow_party(&told(&[Told::rest(1, 4)], false).carry(party));
         assert_eq!(health(&setup, 0), (Some(12), 1));
         let saved = "Saved: Guard 1 at 17/20 with 3 temporary HP.";
-        assert_eq!(note(&setup), Some(format!("{SINCE_SAVED} {saved}")));
+        assert_eq!(note(&setup), Some(format!("{SINCE_SAVED} Party HP from the sheet. {saved}")));
     }
 
     fn hero(id: Uuid) -> Entry {
@@ -4687,6 +4718,31 @@ mod tests {
         };
         let party = std::iter::once((id, Sheet::default(), [None; 2]));
         told(&story, true).carry(party.filter(|_| rest_order == 0))
+    }
+
+    #[test]
+    fn setup_and_log_name_the_source_of_each_corrected_value() {
+        let id = Uuid::new_v4();
+        let fight = Told::fight(1, 1, "Bridge", &[(id, (9, 3))]);
+        let story = told(&[fight], true);
+        let page = |n| Some(story.own(id, Some(n)));
+        for (own, expected, from) in [
+            ([page(7), None], (Some(7), 3), "Party HP from the Party page, temporary HP from Bridge"),
+            ([None, page(4)], (Some(9), 4), "Party HP from Bridge, temporary HP from the Party page"),
+            ([page(7), page(4)], (Some(7), 4), "Party HP from the Party page"),
+        ] {
+            let carry = story.carry(std::iter::once((id, Sheet::default(), own)));
+            let mut run = next_fight(id);
+            run.starting_hp(vec![(0, CarryHp::Both)], &carry);
+            assert_eq!(health(&run, 0), expected);
+            assert!(run.last_log().starts_with(&format!("{from}: ")), "{}", run.last_log());
+            assert!(run.notes()[0].words.starts_with(&format!("{from}. ")));
+            run.fix(Fix::UseSheets);
+            assert_eq!(health(&run, 0), (Some(11), 0));
+            run.undo();
+            assert_eq!(health(&run, 0), expected);
+            assert!(run.notes()[0].words.starts_with(from));
+        }
     }
 
     #[test]

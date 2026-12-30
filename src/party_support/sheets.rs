@@ -1537,8 +1537,11 @@ mod tests {
         assert_eq!(from(&party, ash, None).words(), Some("Bridge"));
         // The shrine fight gives her a value, the same one by chance: it counts.
         tonight.push(Told::fight(20, 2, "Shrine", &after[..1]));
-        let carry = party.set_story(told(&tonight, true));
-        assert_eq!(carry.from(), "several fights");
+        party.set_story(told(&tonight, true));
+        let players = [mira, ash].into_iter().map(|id| (id, WHOLE, [None; 2]));
+        let carry = party.story().carry(players);
+        assert_eq!(carry.sources(mira), Some(["Shrine"; 2]));
+        assert_eq!(carry.sources(ash), Some(["Bridge"; 2]));
         assert_eq!(from(&party, mira, None).words(), Some("Shrine"));
         assert_eq!(from(&party, ash, None).words(), Some("Bridge"));
         assert_eq!(from(&party, Uuid::from_u128(3), Some(8)).words(), None);

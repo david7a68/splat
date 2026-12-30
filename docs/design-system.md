@@ -3826,7 +3826,8 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   cannot change the hidden setup’s preview.
   Opening setup from Encounters or a plan that matches the default leaves play alone. **Start round 1**
   checks the destination again, even after a restart. Starting HP uses the rests of the chosen session.
-- When party HP comes from an earlier fight or a long rest, a message gives the values and offers
+- When party HP carries over, the message and Log name the source of each changed value. Name the
+  source once when it is the same for all. The message gives the previous values and offers
   `Use the starting HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
 
 ### Header and selected participant

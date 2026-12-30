@@ -170,11 +170,11 @@ impl Run {
         if !back.is_empty() {
             let values = hp_words(&back);
             let values = splat_campaign::name_list(&values);
+            let from = self.hp_source(&back);
             let words = if carried.saved {
-                format!("{SINCE_SAVED} Saved: {values}.")
+                format!("{SINCE_SAVED} {from}. Saved: {values}.")
             } else {
-                let from = &carried.from;
-                format!("Party HP carries over from {from}. Starting values: {values}.")
+                format!("{from}. Starting values: {values}.")
             };
             let choice = format!("Use the {} HP", carried.back_word());
             notes.push(Note::new(Tone::Info, words).choice(choice, Fix::UseSheets));
