@@ -24,7 +24,7 @@ pub(super) struct Layers {
     pub(super) typed: super::field::Typed,
     pub(super) focus: super::focus::Seen,
     pub(super) find: super::find::Drawn,
-    pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
+    pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<super::scroll::GridColumn>)>,
     pub(super) primary: Option<ElementId>,
     pub(super) new_act: Option<super::new_key::NewAct>,
     pub(super) hint: Option<super::tooltip::Around>,

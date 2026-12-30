@@ -421,9 +421,20 @@ pub(crate) fn plane(
 #[derive(Clone, Default)]
 pub(crate) struct Gesture(std::rc::Rc<std::cell::RefCell<Option<ScrollHandle>>>);
 
-pub(super) fn grid_column(handle: &ScrollHandle, window: &Window, cx: &mut App) {
-    if let Some((_, columns)) = &mut super::layer::of(window, cx).grid_columns {
-        columns.push(handle.clone());
+/// A column on a plane. It takes the wheel only where nothing covers it.
+pub(super) struct GridColumn {
+    handle: ScrollHandle,
+    /// Placed after the content of the column, so only what is drawn over the column hides it.
+    hitbox: Rc<Cell<Option<gpui::HitboxId>>>,
+}
+
+impl GridColumn {
+    fn under(&self, at: gpui::Point<Pixels>, window: &Window) -> bool {
+        let clear = self
+            .hitbox
+            .get()
+            .is_some_and(|id| id.should_handle_scroll(window));
+        clear && self.handle.bounds().contains(&at)
     }
 }
 
@@ -471,8 +482,10 @@ fn pan_gesture(grid: ScrollHandle, gesture: Gesture) -> impl IntoElement {
                     (offset + by.along(axis)).clamp(-most, px(0.0)) != offset
                 };
                 let inner = || {
-                    let mut areas = columns.iter().rev();
-                    areas.find(|area| area.bounds().contains(&event.position) && moves(area))
+                    let areas = columns.iter().rev();
+                    let mut free = areas.filter(|area| area.under(event.position, window));
+                    free.find(|area| moves(&area.handle))
+                        .map(|area| &area.handle)
                 };
                 let target = if event.modifiers.alt {
                     &grid
@@ -527,12 +540,23 @@ fn takes_asks_with_margin(
 ) -> (impl IntoElement, impl IntoElement) {
     let aside = std::rc::Rc::new(std::cell::Cell::new(None));
     let (column, outer) = (handle.clone(), aside.clone());
+    let hitbox = Rc::new(Cell::new(None));
+    let place = hitbox.clone();
     let before = super::on_prepaint(move |_, window, cx| {
-        grid_column(&column, window, cx);
+        if let Some((_, columns)) = &mut super::layer::of(window, cx).grid_columns {
+            columns.push(GridColumn {
+                handle: column,
+                hitbox: place,
+            });
+        }
         outer.set(window.take_autoscroll());
     });
     let handle = handle.clone();
-    let after = super::on_prepaint(move |_, window, cx| {
+    let after = super::on_prepaint(move |bounds, window, cx| {
+        if super::layer::of(window, cx).grid_columns.is_some() {
+            let over = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+            hitbox.set(Some(over.id));
+        }
         use super::reveal::Align;
         use gpui::Along as _;
         let target = window.take_autoscroll();

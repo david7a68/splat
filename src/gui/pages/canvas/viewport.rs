@@ -16,7 +16,7 @@ use gpui::{
     Window, div, point, px,
 };
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 pub(super) const CARD_WIDTH: i32 = 276;
@@ -36,6 +36,10 @@ pub(super) struct State {
     host: Option<crate::Page>,
     scroll: ScrollHandle,
     gesture: kit::scroll::Gesture,
+    /// How far the DM read each card. A card on another note starts at its top.
+    reading: HashMap<(String, Option<uuid::Uuid>), ScrollHandle>,
+    /// The card under the pointer, which takes the wheel.
+    pointed: Option<String>,
     layout: Option<Rc<geometry::Layout>>,
     reveal: Option<Reveal>,
     keyboard: Option<Focus>,
@@ -347,6 +351,15 @@ impl State {
             .motion
             .take_if(|motion| matches!(motion.via, Via::Keys(..)));
         nudge.is_some()
+    }
+
+    pub(super) fn reading(&mut self, card: &str, note: Option<uuid::Uuid>) -> ScrollHandle {
+        let place = self.reading.entry((card.to_owned(), note));
+        place.or_default().clone()
+    }
+
+    pub(super) fn points_at(&self, card: &str) -> bool {
+        self.pointed.as_deref() == Some(card)
     }
 
     fn point(&self, at: Point<Pixels>) -> Point<Pixels> {
@@ -1524,8 +1537,7 @@ fn imported(
         }
         Content::Text(text) if !short => {
             // Markdown can give a link the keyboard when it can scroll the link into view.
-            let key = named(&root.pages.canvas.tab().unwrap().key(), id);
-            let scroll = window.use_keyed_state(key, cx, |_, _| ScrollHandle::new());
+            let scroll = root.pages.canvas.viewport().reading(id, None);
             let page = kit::Markdown::new(named("words", id), text.clone());
             let page = page.read_note().compact().full_width();
             let page = page.dragged_by_host().ends_flush();
@@ -1539,13 +1551,13 @@ fn imported(
             );
             let words = div().w_full().child(match choosing {
                 true => page.on_target(press),
-                false => page.jump_in(scroll.read(cx)),
+                false => page.jump_in(&scroll),
             });
             #[cfg(test)]
             let words = kit::target(words, format!("Canvas text {id}"));
             frame.p(S).child(
                 kit::scroll_column(named("text", id), words)
-                    .tracked(scroll.read(cx))
+                    .tracked(&scroll)
                     .reading(),
             )
         }
@@ -1694,7 +1706,10 @@ fn render_card(
             body.into_any_element()
         } else {
             let click = card_click(root, &drawn, Some(hits), cx);
-            let body = body.id(named("preview", id)).cursor_grab().on_click(click);
+            // The card under the pointer lays out all its words for the wheel.
+            let hover = cx.listener(|_, _: &bool, _, cx| cx.notify());
+            let body = body.id(named("preview", id)).cursor_grab();
+            let body = body.on_hover(hover).on_click(click);
             kit::target(body, format!("Edit {}", drawn.title)).into_any_element()
         }
     } else {
@@ -2122,6 +2137,10 @@ pub(super) fn render(
     let name = format!("Canvas {}", board.name());
     let empty = board.cards().is_empty() && matches!(root.pages.canvas.mode, Mode::Browse);
     let state = root.pages.canvas.viewport();
+    let at = state.point(window.mouse_position());
+    state.pointed = arrows::card_at(&layout, &cards, at)
+        .filter(|_| view.contains(&at))
+        .map(|card| card.id.clone());
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }

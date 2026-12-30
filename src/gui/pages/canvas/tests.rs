@@ -5552,7 +5552,7 @@ fn a_card_larger_than_the_pane_keeps_its_words_clear() {
 }
 
 #[test]
-fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
+fn a_card_takes_the_height_of_its_words_and_scrolls_without_a_click() {
     let mut shell = world("world-canvas-card-size", 1200., 800.);
     let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
     let long = long.collect::<String>();
@@ -5589,14 +5589,21 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
         let words = format!("Tide {n} turned.");
         shell.text_bounds(|text| text.starts_with(&words))
     };
+    let card_id = |shell: &mut Shell| board(shell).cards().last().map(|card| card.id.clone());
     let wheel = |shell: &mut Shell, by: f32| {
         let at = shell.expect_unclipped("Card Mara Venn").center() + point(px(0.), px(150.));
         let speed = shell.read_app(|app| app.touchpad_speed.factor());
         let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(by / speed)));
+        // The pointer is on the card before the wheel turns.
+        hover(shell, at);
         shell.scroll(at, delta, Default::default());
     };
     assert!(tide(&mut shell, 40).is_none(), "the card shows the start");
-    shell.click("Card Mara Venn");
+    assert_ne!(
+        selected(&mut shell),
+        card_id(&mut shell),
+        "no click on the card"
+    );
     let title = shell.expect_unclipped("Card Mara Venn");
     let start = tide(&mut shell, 6).unwrap();
     wheel(&mut shell, -60.);
@@ -5607,19 +5614,36 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
     );
     assert_eq!(tide(&mut shell, 6).unwrap().top(), start.top() - px(60.));
     shell.capture("world-canvas__scrolled-card__1200x800");
-    // With more cards selected the wheel moves the board.
-    let shift = gpui::Modifiers::shift();
-    let setting = shell.expect_unclipped("Card Setting").center();
-    shell.click_at_with(setting, shift);
-    shell.expect_unclipped("Remove 2 cards");
     let below_title = |shell: &mut Shell| {
         let title = shell.expect_unclipped("Card Mara Venn").top();
         tide(shell, 6).map(|words| words.top() - title)
     };
-    let before = below_title(&mut shell);
-    assert!(before.is_some());
+    let read_to = below_title(&mut shell);
+    assert!(read_to.is_some());
+    // The place stays after a click on the card, on another card and on the board.
+    for name in ["Card Mara Venn", "Card Setting"] {
+        shell.click(name);
+        assert_eq!(below_title(&mut shell), read_to, "after a click on {name}");
+    }
+    shell.press("escape");
+    let area = shell.expect_unclipped("Canvas area");
+    hover(&mut shell, area.bottom_right() - point(px(30.), px(30.)));
+    assert_eq!(below_title(&mut shell), read_to, "no selection");
+    // It stays while the card is not drawn.
+    shell.click("Library");
+    shell.expect_no_target("Card Mara Venn", "another page");
+    shell.click("World");
+    assert_eq!(below_title(&mut shell), read_to, "after a page change");
+    // More selected cards change nothing for the wheel.
+    shell.click("Card Mara Venn");
+    let shift = gpui::Modifiers::shift();
+    let setting = shell.expect_unclipped("Card Setting").center();
+    shell.click_at_with(setting, shift);
+    shell.expect_unclipped("Remove 2 cards");
     wheel(&mut shell, -20.);
-    assert_eq!(below_title(&mut shell), before, "the words stay");
+    let further = read_to.map(|at| at - px(20.));
+    assert_eq!(below_title(&mut shell), further, "the words move");
+    shell.expect_unclipped("Remove 2 cards");
     shell.click("Card Mara Venn");
     // The keyboard reads the same words.
     shell.press("tab");
@@ -5657,6 +5681,62 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), before, "Undo {edge}");
     }
+}
+
+#[test]
+fn the_wheel_over_a_card_leaves_the_card_that_it_covers() {
+    let mut shell = world("world-canvas-covered-card", 1200., 800.);
+    let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
+    let before = read(&mut shell, MARA);
+    let (fields, _) = before.rsplit_once("---").unwrap();
+    let long = long.collect::<String>();
+    write(&mut shell, MARA, &format!("{fields}---\n\n{long}"));
+    let node = |id: &str, file: &str, (x, y): (i32, i32), height: i32| {
+        json!({"id": id, "type": "file", "file": file, "splatNoteId": stable_id(file),
+               "x": x, "y": y, "width": 276, "height": height})
+    };
+    // The last card gives the board room to move.
+    let nodes = [
+        node("mara", MARA, (0, 0), 400),
+        node("front", REACH, (150, 200), 140),
+        json!({"id": "low", "type": "text", "text": "Low", "x": 0, "y": 2000, "width": 220, "height": 100}),
+    ];
+    let file = json!({"nodes": nodes, "edges": []}).to_string();
+    write(&mut shell, BOARD, &file);
+    shell.reload_index(Some(stable_id(MARA)));
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    let wheel = |shell: &mut Shell, at, by: f32| {
+        let speed = shell.read_app(|app| app.touchpad_speed.factor());
+        let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(by / speed)));
+        hover(shell, at);
+        shell.scroll(at, delta, Default::default());
+    };
+    // The front card moves only with the board. The words move with the board and in their card.
+    let places = |shell: &mut Shell| {
+        let words = shell.text_bounds(|text| text.starts_with("Tide 6 turned."));
+        let words = words.expect("a line of the note").top();
+        (
+            shell.expect_unclipped("Canvas card Fallow Reach").top(),
+            words,
+        )
+    };
+    let (front, words) = places(&mut shell);
+    let back = shell.expect_unclipped("Canvas card Mara Venn");
+    let clear = back.bottom_left() + point(px(60.), px(-40.));
+    wheel(&mut shell, clear, -40.);
+    let read_to = words - px(40.);
+    assert_eq!(places(&mut shell), (front, read_to), "the note scrolls");
+    shell.click("Card Fallow Reach");
+    let over = shell.expect_unclipped("Canvas card Fallow Reach");
+    let shared = over.bottom_left() + point(px(60.), px(-30.));
+    assert!(back.contains(&shared), "{back:?} is under {shared:?}");
+    wheel(&mut shell, shared, -20.);
+    assert_eq!(
+        places(&mut shell),
+        (front - px(20.), read_to - px(20.)),
+        "the board moves, and the covered note keeps its place"
+    );
+    shell.capture("world-canvas__covered-card__1200x800");
 }
 
 #[test]

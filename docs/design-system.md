@@ -2875,8 +2875,11 @@ Show the full name on hover when cut. After a drop on the title, wait for the po
 Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
-The wheel over the one selected card scrolls its words, then the board. With more cards selected it moves the board. Tab reaches them for the reading keys.
-A selected card has the first 4000 px of a note, and the editor has it all.
+The wheel over a card scrolls its words, then the board. The card needs no click, and any selection stays.
+A card that another card covers under the pointer does not scroll.
+Each card keeps its scroll place after a click elsewhere, a pan or a page change, until the canvas closes.
+Tab reaches the words of the one selected card for the reading keys.
+A card scrolls through the first 4000 px of a note, and the editor has it all.
 **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
