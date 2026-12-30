@@ -4690,6 +4690,13 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.press("escape");
     shell.expect_no_target("Canvas name", "Escape closes the form");
     assert!(!copy.exists());
+    write(&mut shell, "Canvases/Low water copy.canvas", "{}");
+    shell.right_click("Low water");
+    shell.click(Query::menu("Duplicate…"));
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy 2", "sync added the first copy");
+    shell.press("escape");
+    fs::remove_file(&copy).unwrap();
     let source = read(&mut shell, BOARD);
     assert!(source.contains("Ask the ferryman") && source.contains(r#"{ "slot" : 1.00 }"#));
     for (width, height) in [(960., 640.), (1200., 800.)] {
@@ -4713,7 +4720,10 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.press("enter");
     shell.expect_contains("Low water.canvas changed on disk");
     assert!(!copy.exists() && read(&mut shell, BOARD) == original);
+    // The board shows this change, so the copy has it, to the byte.
+    let source = format!("\r\n {source}\r\n");
     write(&mut shell, BOARD, &source);
+    shell.focus_window_again();
     shell.press("enter");
     shell.expect_unclipped("More actions for Low water copy");
     assert_eq!(fs::read_to_string(&copy).unwrap(), source);

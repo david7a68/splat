@@ -2822,6 +2822,7 @@ is open.
 **Duplicate canvas…** makes a second file with the exact contents of the saved canvas and opens it. The name starts
 as `Harbour copy`, or `Harbour copy 2` when that name is taken. The cards of the copy show the same World notes.
 Save an open text card first, as for a rename. A draft that cannot be saved stays with the first canvas.
+The copy has what the board shows. A change from another program that the board does not show yet stops it.
 Undo removes the copy only while its file is unchanged.
 
 **Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V on the board. When a new card at

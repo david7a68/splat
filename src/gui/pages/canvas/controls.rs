@@ -225,8 +225,12 @@ fn rename(root: &mut SplatRoot, name: &str) {
 
 fn duplicate_canvas(root: &mut SplatRoot, name: &str) {
     let state = &mut root.pages.canvas;
+    // Another program can have added a canvas since Splat read the folder.
+    let now = state.owner.as_ref();
+    let now = now.and_then(|(_, folder)| crate::canvas::list(folder).ok());
+    let names = now.unwrap_or_else(|| state.names.clone());
     let free = crate::encounters::matching_name(&format!("{name} copy"), |name| {
-        let mut names = state.names.iter();
+        let mut names = names.iter();
         names.any(|other| splat::content::links::same_name(other, name))
     });
     state.open_form(Field::Duplicate, free);
