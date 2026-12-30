@@ -470,10 +470,11 @@ fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) ->
         .child(file.flex_1().flex_grow(2.).min_w_0())
 }
 
-/// The folder has notes from before Splat. The DM sees what each file name gives before the press.
+/// The folder has notes from before Splat. The button uses the rows the DM saw.
 fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let old = root.app.sessions.old_notes();
-    let (rows, count) = (std::sync::Arc::clone(&old.rows), old.count());
+    let old = root.app.sessions.old_notes().clone();
+    let (rows, count) = (&old.rows, old.count());
+    let total = rows.len();
     let writing = root.app.sessions.using_old_notes();
     let folder = std::path::Path::new(root.app.sessions.saved_folder());
     let folder = crate::sessions::path_name(folder);
@@ -482,7 +483,7 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             .map(|row| Some(row.file.clone().into()))
             .collect()
     };
-    let index = root.pages.sessions.old_index.of(&rows, ids);
+    let index = root.pages.sessions.old_index.of(rows, ids);
     let height = theme::Density::Scan.row();
     let keys = kit::Keys::new(
         rows.len(),
@@ -491,8 +492,9 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         move |_| std::rc::Rc::clone(&index),
         |_, _, _, _| true,
     );
-    let draw = |root: &mut SplatRoot, at: usize, _: &mut Window, _: &mut Context<_>| {
-        let row = root.app.sessions.old_notes().rows.get(at)?;
+    let visible = std::sync::Arc::clone(rows);
+    let draw = move |_: &mut SplatRoot, at: usize, _: &mut Window, _: &mut Context<_>| {
+        let row = visible.get(at)?;
         let (c, file) = (theme::colors(), row.file.clone());
         let cell = |words: String| kit::text::one_line(theme::Type::Small, c.muted, words);
         let number = match row.number {
@@ -532,8 +534,11 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .opens_form()
         .hint(kit::new_key::hint("New session"))
         .on_click(kit::clicked(cx, new_item));
-    let use_them = kit::Button::primary("session-use-old", "Use them as sessions")
-        .on_click(kit::clicked(cx, |root| root.app.sessions.use_old_notes()));
+    let use_them =
+        kit::Button::primary("session-use-old", "Use them as sessions")
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.sessions.use_reviewed(old.clone())
+            }));
     let acts = match (writing, count) {
         (true, _) => kit::secondary_text(format!("Making {count} sessions…")),
         (_, 0) => kit::button::line([new]),
@@ -542,7 +547,7 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let notes = |n| crate::design::count(n, "note", "notes");
     let (title, then) = match count {
         0 => (
-            format!("{} in {folder}, and no session number", notes(rows.len())),
+            format!("{} in {folder}, and no session number", notes(total)),
             "Splat can use a note as a session when the name of the file starts with the number: \
              “Session 12 - The Mill” or “12 - The Mill”.",
         ),

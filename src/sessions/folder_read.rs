@@ -8,8 +8,7 @@ use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content::file_fault::FileFault;
 use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
-    CampaignFolders, NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note,
-    unreadable_note,
+    CampaignFolders, NOTE_PATHS, Note, SessionFields, each_note_path, known_notes, order_notes,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
@@ -65,7 +64,7 @@ struct Found {
     /// The DM wrote words under What happened.
     happened: bool,
     /// Splat did not make this note: it is no session and has no property of Splat.
-    plain: bool,
+    plain: Option<SessionFields>,
 }
 
 impl Found {
@@ -293,7 +292,7 @@ impl SessionFolder {
         }
         self.words_revision += 1;
         // The list of old notes holds the print, so a plain note with other words is a change.
-        let changed = before.as_ref() != Some(&found) || found.plain;
+        let changed = before.as_ref() != Some(&found) || found.plain.is_some();
         let kept = Kept {
             stamp,
             settled: stamp.settled(now) && opened,
@@ -368,11 +367,11 @@ impl SessionFolder {
         self.unreadable.sort();
         let unread = |file: &Kept| file.found.broken || !file.found.text;
         self.any_unread = !self.unlisted.is_empty() || self.files.values().any(unread);
-        let plain = self.files.iter().filter(|(_, file)| file.found.plain);
-        self.old_notes = OldNotes::new(
-            folder,
-            plain.filter_map(|(at, file)| Some((at.clone(), file.print?))),
-        );
+        let plain = self
+            .files
+            .iter()
+            .filter_map(|(at, file)| Some((at.clone(), file.print?, file.found.plain.as_ref()?)));
+        self.old_notes = OldNotes::new(folder, plain);
         let ids: HashSet<Uuid> = notes.iter().map(|note: &Note| note.id).collect();
         notes.extend(kept.into_iter().filter(|note| !ids.contains(&note.id)));
         let mut known = std::borrow::Cow::Borrowed(&self.known.paths);
@@ -576,8 +575,9 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
     };
     #[cfg(any(test, feature = "test-support"))]
     PARSED.with(|parsed| parsed.set(parsed.get() + 1));
-    let Some(note) = parse_note(path, &text) else {
-        let broken = unreadable_note(path, &text);
+    let fields = SessionFields::read(&text);
+    let Some(note) = fields.note(path) else {
+        let broken = fields.claims_session(&text);
         let found = match broken {
             true => Found {
                 broken,
@@ -588,8 +588,9 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
             },
             false => Found {
                 text: true,
-                plain: !splat_content_ui::session_notes::properties_yaml(&text)
-                    .is_some_and(crate::world::is_own_file),
+                plain: (!splat_content_ui::session_notes::properties_yaml(&text)
+                    .is_some_and(crate::world::is_own_file))
+                .then_some(fields),
                 ..Found::default()
             },
         };
@@ -614,7 +615,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
         listed: super::listed_blocks(blocks),
         plans: Some(plans.filter(PlanForm::may_plan).collect()),
         happened: super::page::written_prose(&headings).is_some(),
-        plain: false,
+        plain: None,
     };
     (found, Some(body))
 }

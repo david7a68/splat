@@ -4522,27 +4522,79 @@ mod tests {
 
     #[test]
     fn use_the_rest_with_no_note_left_gives_no_empty_warning() {
-        let (_dirs, [campaign, _]) = two_campaigns();
-        let (mut sessions, _book) = opened(&campaign);
-        let folder = sessions.folder.clone().unwrap();
-        // Splat cannot add its properties to a list, so this note is left over.
-        let left = folder.join("Session 2 - Mill.md");
-        fs::write(&left, "---\n- a list\n---\nThe wheel stopped.\n").unwrap();
-        fs::write(folder.join("Session 3 - Bell.md"), "The bell rang.\n").unwrap();
-        sessions.refresh();
-        sessions.use_old_notes();
         let offer = |sessions: &Sessions| {
             let mut offers = sessions.acts.newest_first().flat_map(|act| &act.offers);
             let found = offers.find(|(label, _)| label == "Use the rest as sessions");
             found.map(|(_, run)| run.clone())
         };
-        assert!(offer(&sessions).is_some(), "one note is left");
-        // The DM removes the file in another program.
-        fs::remove_file(&left).unwrap();
-        sessions.refresh();
-        offer(&sessions).unwrap()(&mut sessions);
-        let why = "No note is left to use as a session.";
-        assert_eq!(sessions.acts.refusal(), Some(why));
-        assert!(offer(&sessions).is_none());
+        for action in ["repair", "remove", "change"] {
+            let (_dirs, [campaign, _]) = two_campaigns();
+            let (mut sessions, mut book) = opened(&campaign);
+            let folder = sessions.folder.clone().unwrap();
+            // Splat cannot add its properties to a list, so this note is left over.
+            let left = folder.join("Session 2 - Mill.md");
+            let bell = folder.join("Session 3 - Bell.md");
+            fs::write(&left, "---\n- a list\n---\nThe wheel stopped.\n").unwrap();
+            fs::write(&bell, "The bell rang.\n").unwrap();
+            sessions.refresh();
+            sessions.use_old_notes();
+            assert!(offer(&sessions).is_some(), "one note is left");
+            let first = fs::read_to_string(&bell).unwrap();
+            assert!(first.contains("session_id: "));
+
+            // The DM removes the file in another program.
+            if action == "remove" {
+                fs::remove_file(&left).unwrap();
+                sessions.refresh();
+                offer(&sessions).unwrap()(&mut sessions);
+                let why = "No note is left to use as a session.";
+                assert_eq!(sessions.acts.refusal(), Some(why));
+                assert!(offer(&sessions).is_none());
+                continue;
+            }
+
+            if action == "change" {
+                offer(&sessions).unwrap()(&mut sessions);
+                assert!(offer(&sessions).is_some(), "retry before repair");
+            }
+            let rules = folder.join("12 - Rules.md");
+            let outside = "Never split the party.\n";
+            let repaired = if action == "repair" {
+                "The wheel stopped.\n"
+            } else {
+                "---\n'session_title': The flood\nsession_number: 17\nsession_date: soon\n---\nWater rose.\n"
+            };
+            fs::write(&left, repaired).unwrap();
+            fs::write(&rules, outside).unwrap();
+            sessions.refresh();
+            offer(&sessions).unwrap()(&mut sessions);
+            if action == "change" {
+                assert_eq!(fs::read_to_string(&left).unwrap(), repaired);
+                let why = sessions.acts.refusal().unwrap_or_default();
+                for words in ["Session 2 - Mill.md", "17", "soon", "The flood"] {
+                    assert!(why.contains(words), "{why}");
+                }
+                offer(&sessions).unwrap()(&mut sessions);
+            }
+            assert!(offer(&sessions).is_none());
+            assert_eq!(fs::read_to_string(&rules).unwrap(), outside);
+            let reopened = opened(&campaign).0;
+            let note = reopened
+                .gv_notes()
+                .iter()
+                .find(|note| note.path == left)
+                .unwrap();
+            let expected = if action == "repair" {
+                (2, "Mill", "")
+            } else {
+                (17, "The flood", "soon")
+            };
+            assert_eq!((note.number, &*note.title, &*note.date), expected);
+            let label = "Undo use as sessions";
+            assert_eq!(undo_identity(&mut sessions, &mut book, label), None);
+            assert_eq!(fs::read_to_string(&left).unwrap(), repaired);
+            assert_eq!(fs::read_to_string(&bell).unwrap(), first);
+            assert_eq!(fs::read_to_string(&rules).unwrap(), outside);
+        }
     }
 }
