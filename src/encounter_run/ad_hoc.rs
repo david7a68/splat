@@ -12,6 +12,7 @@ use splat::content::{
 };
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use uuid::Uuid;
 
 const DEFAULT_SIDE: &str = "enemies";
 const MAX_HP: i64 = 1_000_000;
@@ -21,6 +22,7 @@ const MAX_AC: i64 = 1000;
 pub struct RunCreature {
     pub entry: Arc<Entry>,
     pub npc_stat: Option<Entry>,
+    pub file: Option<String>,
     pub lower: String,
     pub detail: String,
 }
@@ -468,44 +470,88 @@ impl Run {
             .collect()
     }
 
-    pub fn member_joins(&mut self, id: uuid::Uuid, carry: &super::Carry) {
+    fn member_total(&self, member: &Entry) -> Result<Option<i64>, String> {
+        let typed = self
+            .typed(&member.id.to_string(), Field::Total)
+            .unwrap_or_default();
+        BlankInitiative::Roll
+            .total(typed)
+            .map_err(|reason| format!("Initiative for {}: {reason}", member.name))
+    }
+
+    /// Setup offers exactly the members without a row. Validate the whole offer
+    /// before staging a single file write, Log entry and Undo step.
+    pub fn add_missing_party(&mut self, ids: &[Uuid], carry: &super::Carry) {
+        let joins = self.members_to_join();
+        let missing = joins.iter().filter(|join| join.absent.is_none());
+        if self.state.phase != Phase::Setup
+            || !missing
+                .clone()
+                .map(|join| join.member.entry.id)
+                .eq(ids.iter().copied())
+        {
+            self.error = Some("The party changed. Check who is missing before adding them.".into());
+            return;
+        }
+        self.add_members(missing, carry);
+    }
+
+    fn add_members<'a>(
+        &mut self,
+        joins: impl Iterator<Item = &'a MemberToJoin>,
+        carry: &super::Carry,
+    ) {
+        let mut members = Vec::new();
+        for join in joins {
+            let entry = join.member.entry.clone();
+            let total = match self.member_total(&entry) {
+                Ok(total) => total,
+                Err(reason) => return self.error = Some(reason),
+            };
+            let name = entry.name.clone();
+            let member = (entry, 1, Overrides::default());
+            let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member);
+            members.push((group, total));
+        }
+        let carry = Box::new(carry.clone());
+        let command = match members.as_slice() {
+            [] => return,
+            [(group, total)] => Command::Join(group.clone(), *total, Joins::Member(carry)),
+            _ => Command::JoinParty(members, carry),
+        };
+        let first = self.rows().len();
+        if self.arrives(super::ON_RUN, command) {
+            for index in first..self.rows().len() {
+                let key = self.rows()[index].definition.id.to_string();
+                self.take_typed(&key, Field::Total);
+                self.member_took_hp(index);
+            }
+        }
+    }
+
+    pub fn member_joins(&mut self, id: Uuid, carry: &super::Carry) {
         let mut joins = self.members_to_join().into_iter();
         let Some(join) = joins.find(|join| join.member.entry.id == id) else {
             return;
         };
-        let key = id.to_string();
-        let typed = self.typed(&key, Field::Total).unwrap_or_default();
-        let total = match BlankInitiative::Roll.total(typed) {
-            Ok(total) => total,
-            Err(reason) => {
-                self.error = Some(reason.into());
-                return;
-            }
+        let Some(index) = join.absent else {
+            return self.add_members(std::iter::once(&join), carry);
         };
-        let command = match (join.absent, total) {
-            (Some(index), None) => Command::Presence(index, true),
-            (Some(index), total) => Command::Several(vec![
+        let command = match self.member_total(&join.member.entry) {
+            Err(reason) => return self.error = Some(reason),
+            Ok(None) => Command::Presence(index, true),
+            Ok(total) => Command::Several(vec![
                 Command::Initiative(index, total),
                 Command::Presence(index, true),
             ]),
-            (None, total) => {
-                let entry = join.member.entry.clone();
-                let name = entry.name.clone();
-                let member = (entry, 1, Overrides::default());
-                let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member);
-                Command::Join(group, total, Joins::Member(Box::new(carry.clone())))
-            }
         };
-        let left = join.absent.filter(|row| !self.state.has(*row));
+        let left = !self.state.has(index);
         if self.arrives(super::ON_RUN, command) {
-            self.take_typed(&key, Field::Total);
-            if join.absent.is_none() {
-                self.member_took_hp();
-            }
-        } else if let Some(row) = left {
+            self.take_typed(&id.to_string(), Field::Total);
+        } else if left {
             // Edit needs a row for what is missing. The creature comes back absent.
             let why = self.error.take();
-            self.run_command(Command::Presence(row, false));
+            self.run_command(Command::Presence(index, false));
             self.error = self.error.take().or(why);
         }
     }

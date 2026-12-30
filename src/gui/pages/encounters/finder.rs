@@ -518,10 +518,13 @@ fn result(
             Some(Reading::Result(read.clone()))
         },
     );
-    let source = row.source.clone().map(|source| {
-        let words = kit::secondary_text(source.clone());
-        kit::target(words.min_w_0().truncate(), source)
-    });
+    let source = match &row.file {
+        Some(file) => Some(kit::text::file_hint(c.muted, file, "", None).min_w_0()),
+        None => row.source.clone().map(|source| {
+            let words = kit::secondary_text(source.clone());
+            kit::target(words.min_w_0().truncate(), source)
+        }),
+    };
     let facts = kit::focus::cut_past_ring(kit::flex_row())
         .flex_1()
         .min_w_0()
@@ -587,7 +590,7 @@ fn result(
     };
     let lines = if tall { 3.0 } else { 2.0 };
     let line = kit::h_flex().gap(S).child(facts).child(action.flex_none());
-    let name = row.name.clone();
+    let name = row.choice_name();
     let row = kit::v_flex()
         .id(name_id(format!("result:{id}")))
         .justify_center()
@@ -605,8 +608,8 @@ fn result(
 
 fn counted_name(row: &ResultRow, adds: u64) -> String {
     match adds {
-        1 => row.name.clone(),
-        adds => format!("{adds} {}", row.name),
+        1 => row.choice_name(),
+        adds => format!("{adds} {}", row.choice_name()),
     }
 }
 
@@ -772,7 +775,7 @@ pub(super) fn reader(
         let id = item.entry.id;
         let name = row.map_or(&item.entry.name, |row| &row.name);
         let title = kit::v_flex().flex_1().min_w_0();
-        let title = title.child(entry::name_line(name, None));
+        let title = title.child(entry::name_line(name, row.and_then(|row| row.file.clone())));
         let title = kit::flex_row()
             .items_start()
             .max_w(READER_MEASURE)

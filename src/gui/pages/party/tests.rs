@@ -4968,6 +4968,72 @@ fn a_new_character_and_the_prepared_fights() {
     assert_eq!(rows(&mut shell), [None], "the player says the initiative");
 }
 
+#[test]
+fn setup_add_checks_every_missing_member_and_undo_takes_them_back_together() {
+    use crate::encounter_run::{Field, Run};
+    let mut shell = party("party-add-together");
+    let names = ["Ana Hand", "Bex Hand"];
+    for name in names {
+        shell.new_member(name, "15", "22");
+        shell.press("ctrl-s");
+    }
+    shell.click_through(&["Encounters", "Start fight for Shrine of Cinders"]);
+    let add = "Add Ana Hand and Bex Hand to this fight";
+    shell.expect_unclipped(add);
+    let first = shell.read_run(Run::participant_count);
+    let steps = shell.read_run(Run::step_count);
+    let path = shell.read_run(|run| run.path().unwrap().to_owned());
+    let before = std::fs::read(&path).unwrap();
+    shell.press("ctrl-g escape");
+    let field = |name| format!("Initiative total for {name}");
+    for (bad, totals) in [(0, ["x", "12"]), (1, ["15", "x"])] {
+        for (name, total) in names.into_iter().zip(totals) {
+            shell.replace_in(&field(name), total);
+        }
+        shell.click(add);
+        assert_eq!(
+            shell.read_run(Run::participant_count),
+            first,
+            "no partial add"
+        );
+        assert_eq!(shell.read_run(Run::step_count), steps);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        shell.expect_contains(&format!(
+            "Initiative for {}: Enter a whole number",
+            names[bad]
+        ));
+        shell.read_run(|run| {
+            let missing = run.members_to_join();
+            assert_eq!(missing.len(), 2);
+            for (join, total) in missing.iter().zip(totals) {
+                let key = join.member.entry.id.to_string();
+                assert_eq!(run.typed(&key, Field::Total), Some(total));
+            }
+        });
+    }
+    shell.capture_step("party-add-together__01-refused");
+    shell.replace_in(&field(names[1]), "12");
+    shell.click(add);
+    assert_eq!(shell.read_run(Run::step_count), steps + 1);
+    let joined = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            assert_eq!(run.rows().len(), first + 2);
+            for (name, total) in names.into_iter().zip([15, 12]) {
+                let at = index_in(run, name);
+                assert_eq!(run.rows()[at].initiative, Some(total));
+                assert!(run.marks().any(|(row, _)| row == at));
+            }
+        });
+    };
+    joined(&mut shell);
+    assert_ne!(std::fs::read(&path).unwrap(), before);
+    shell.press("ctrl-z");
+    assert_eq!(shell.read_run(Run::participant_count), first);
+    shell.expect_unclipped(add);
+    shell.press("ctrl-shift-z");
+    joined(&mut shell);
+}
+
 /// One view answers a question about the whole party. A press on a member goes back to the sheet.
 #[test]
 fn compare_the_party() {

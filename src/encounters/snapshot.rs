@@ -24,6 +24,7 @@ pub struct Creature {
     pub(super) lower: String,
     pub detail: String,
     pub source: Option<String>,
+    pub file: Option<String>,
     pub party: bool,
     pub(super) origin: crate::lookup::Origin,
     /// A character with a sheet, or a copy from elsewhere: it joins once.
@@ -34,6 +35,10 @@ pub struct Creature {
 }
 
 impl Creature {
+    pub fn choice_name(&self) -> String {
+        crate::library::presentation::list_subtitle(&self.name, self.file.as_deref())
+    }
+
     pub fn stat_id(&self) -> Uuid {
         self.stat.unwrap_or(self.id)
     }
@@ -72,10 +77,11 @@ impl Creature {
         Arc::new(RunCreature {
             entry: Arc::new(entry(self.id)),
             npc_stat: self.stat.map(entry),
+            file: self.file.clone(),
             lower: self.lower.clone(),
             detail: crate::library::presentation::list_subtitle(
                 &self.detail,
-                self.source.as_deref(),
+                self.source.as_deref().filter(|_| self.file.is_none()),
             ),
         })
     }
@@ -309,6 +315,7 @@ impl Snapshot {
         let mut npc_names = NpcNames::default();
         let npcs = npcs(campaign, &catalogue, &creatures, &mut npc_names, used);
         creatures.extend(npcs);
+        distinguish_creatures(&mut creatures, &catalogue);
         creatures.sort_by(|a, b| {
             let order = |c: &Creature| (!c.party, c.origin, c.id);
             (!a.party, &a.lower)
@@ -745,6 +752,55 @@ impl Snapshot {
     }
 }
 
+/// A filter or a page break may hide a namesake. Give both choices their
+/// file clue once, from the complete set of creatures in the campaign.
+fn distinguish_creatures(rows: &mut [Creature], catalogue: &Catalogue) {
+    let mut shared = HashMap::<_, Vec<usize>>::new();
+    for (at, row) in rows.iter().enumerate() {
+        shared.entry(row.lower.as_str()).or_default().push(at);
+    }
+    let mut files = Vec::new();
+    for places in shared.into_values().filter(|places| places.len() > 1) {
+        let mut sources = HashMap::<_, Vec<usize>>::new();
+        for at in places {
+            let entry = &catalogue.entries[&rows[at].id];
+            sources.entry(entry.owner).or_default().push(at);
+        }
+        let several = sources.len() > 1;
+        for (owner, places) in sources {
+            let paths: Vec<_> = places
+                .iter()
+                .map(|&at| catalogue.entries[&rows[at].id].entry.path.as_str())
+                .collect();
+            let source = || {
+                if catalogue.entries[&rows[places[0]].id].private {
+                    "Campaign".to_owned()
+                } else {
+                    catalogue.package_label(owner)
+                }
+            };
+            if paths.len() == 1 {
+                files.push((places[0], source()));
+            } else {
+                let ends = crate::library::path_ends(&paths);
+                let prefix = if several {
+                    format!("{} · ", source())
+                } else {
+                    String::new()
+                };
+                files.extend(
+                    places
+                        .into_iter()
+                        .zip(ends.into_iter().map(|file| format!("{prefix}{file}"))),
+                );
+            }
+        }
+    }
+    for (at, file) in files {
+        rows[at].file = Some(file);
+    }
+}
+
 fn creatures(
     campaign: &Campaign,
     catalogue: &Catalogue,
@@ -764,6 +820,7 @@ fn creatures(
             let party = member.is_some();
             Creature {
                 stat: None,
+                file: None,
                 unavailable: None,
                 id: *id,
                 name: entry.name.clone(),
@@ -822,6 +879,7 @@ fn npcs(
             });
             Some(Creature {
                 stat: stat.map(|stat| stat.id),
+                file: None,
                 id: npc.id,
                 name: npc.name.clone(),
                 lower: npc.name.to_lowercase(),

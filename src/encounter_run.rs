@@ -585,8 +585,12 @@ impl Run {
         }
         if self.ad_hoc.has_input() {
             let form = &self.ad_hoc;
-            let picked = form.picked.as_ref().map(|it| it.entry.name.as_str());
-            let name = picked.unwrap_or(&form.query);
+            let name = form.picked.as_ref().map_or_else(
+                || form.query.clone(),
+                |it| {
+                    crate::library::presentation::list_subtitle(&it.entry.name, it.file.as_deref())
+                },
+            );
             drafts.push((format!("new creature “{name}”"), Draft::Creature));
         }
         if !self.ended() && !self.outcome.is_empty() {
@@ -796,11 +800,11 @@ impl Run {
         marks.map(|(_, mark)| mark.order()).max().unwrap_or(0)
     }
 
-    /// The last row is a member of the party, with the HP that Party shows.
-    fn member_took_hp(&mut self) {
+    /// Each new party row starts with the HP that Party shows.
+    fn member_took_hp(&mut self, index: usize) {
         let row = CarriedRow {
             back: None,
-            ..self.carried_row(self.rows().len() - 1, CarryHp::Both)
+            ..self.carried_row(index, CarryHp::Both)
         };
         self.carried.rows.retain(|old| old.index != row.index);
         self.carried.rows.push(row);
@@ -918,8 +922,7 @@ impl Run {
         let tie = self.arrival_tie(start).map(|(first, before)| {
             let (rows, state) = (self.rows(), &self.state);
             let (arrival, other) = (&rows[first], rows[before].shown_name());
-            let tied = rows[start..].iter();
-            let tied = tied.filter(|row| row.initiative == arrival.initiative);
+            let tied = (first..rows.len()).filter(command::tied_arrivals(rows, first));
             let group = arrival.added_from.as_ref().map_or("", |from| &from.group);
             let who = match (tied.count(), group) {
                 (count, group) if count == rows.len() - start && !group.is_empty() => group.into(),
@@ -958,7 +961,9 @@ impl Run {
         }
         if let Some((first, before, _, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
-                run.arrives(from, Command::MoveArrivalBefore(first, before));
+                if run.next_step(false).map(|step| step.id) == Some(id) {
+                    run.arrives(from, Command::MoveArrivalBefore(first, before));
+                }
             });
         }
     }
@@ -2240,6 +2245,31 @@ mod tests {
         run.play(Command::Concentration(0, true));
         run.play(Command::Health(0, Some(5), Some(20)));
         assert_eq!(run.conc_save_dc(0), None);
+    }
+
+    #[test]
+    fn a_named_turn_matches_one_row_even_when_only_the_case_differs() {
+        let mut rows = guards();
+        rows[0].name = "Red wolf".into();
+        rows[1].name = "Red Wolf".into();
+        let mut run = Run::new(Uuid::new_v4(), "Ambush".into(), rows, String::new()).unwrap();
+        assert_eq!(names(&run, 0..2), ["Red wolf 1", "Red Wolf 2"]);
+        begin(&mut run);
+        run.play(Command::Condition(
+            2,
+            "Slowed 1 round, end of RED WOLF 2’s turn".into(),
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut run = close_and_reopen(&mut run, campaign);
+        run.play(Command::Next);
+        assert_eq!(run.row(2).conditions.last().unwrap(), "Slowed · last round");
+        run.play(Command::Next);
+        assert_eq!(run.row(2).conditions.last().unwrap(), "Slowed · time is up");
+        let mut extra = guards();
+        extra[0].name = "red wolf".into();
+        command::number_added(run.rows(), &mut extra[..1]);
+        assert_eq!(extra[0].name, "red wolf 3");
     }
 
     /// An effect's clock says whose turn moves it; a count at an initiative reminds when the
@@ -5640,6 +5670,7 @@ mod tests {
             lower: entry.name.to_lowercase(),
             entry: Arc::new(entry),
             npc_stat: None,
+            file: None,
             detail: String::new(),
         })
     }
@@ -5920,6 +5951,31 @@ mod tests {
         let (said, words, _) = arrived(&run);
         assert_eq!(words, "Move Guard 9 before Guard 1");
         assert!(said.ends_with("If you move Guard 9, the turn comes next round."));
+        // One Add can bring in players with separate rolls. Only those at 15 move.
+        let mut setup = self::run();
+        setup.play(Command::Initiative(0, Some(15)));
+        let ids = std::array::from_fn::<_, 3, _>(|_| Uuid::new_v4());
+        let members = ids
+            .into_iter()
+            .zip(["Ana", "Bex", "Cal"])
+            .map(|(id, name)| {
+                let mut entry = hero(id);
+                entry.name = name.into();
+                known(entry)
+            });
+        setup.party = Some(Arc::new(members.collect()));
+        for (id, total) in ids.into_iter().zip(["15", "13", "15"]) {
+            setup.type_in(&id.to_string(), Field::Total, total);
+        }
+        setup.add_missing_party(&ids, &Carry::default());
+        let (_, words, press) = arrived(&setup);
+        assert_eq!(words, "Move them before Guard 1");
+        assert_eq!(setup.state().order, [0, 3, 5, 4, 1, 2]);
+        press(&mut setup);
+        assert_eq!(setup.state().order, [3, 5, 0, 4, 1, 2]);
+        assert_eq!(setup.undo_label(), "Undo: move Ana and Cal before Guard 1");
+        setup.undo();
+        assert_eq!(setup.state().order, [0, 3, 5, 4, 1, 2]);
         // Where ties go by the roster, round 1 sorts them so, and Setup has no move.
         let mut setup = self::run();
         setup.initiative.roster_ties = true;

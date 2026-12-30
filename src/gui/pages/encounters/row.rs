@@ -1010,15 +1010,18 @@ fn replacement(
     for (at, row) in rows.into_iter().enumerate() {
         let (creature, choose) = (row.id, choose.clone());
         let on = active == Some(at);
-        let source = row.source.clone().map(kit::secondary_text);
-        let name = kit::flex_row()
-            .items_baseline()
-            .gap(XS)
-            .child(kit::body_text(row.name.clone()))
-            .children(source);
+        let title = kit::body_text(row.name.clone());
+        let name = match &row.file {
+            Some(file) => kit::text::file_hint(colors().muted, file, "", Some(title)),
+            None => kit::flex_row()
+                .items_baseline()
+                .gap(XS)
+                .child(title)
+                .children(row.source.clone().map(kit::secondary_text)),
+        };
         let button =
             kit::Button::quiet(name_id(format!("replacement-use:{key}:{creature}")), "Use")
-                .name(format!("Use {}", row.name))
+                .name(format!("Use {}", row.choice_name()))
                 .selected(on)
                 .density(Density::Read)
                 .blocked(row.unavailable.clone())

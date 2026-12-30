@@ -3565,7 +3565,8 @@ the same place.
 **A creature that cannot join** stays in the results with its reason: no maximum HP, an unreadable file, two
 files with one ID. The last one offers to make either file a separate creature, with Undo. A creature of a
 package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
-joins with the stat block of its creature.
+joins with the stat block of its creature. When names match, show the source or the shortest file
+or folder label that tells them apart. Include it in the spoken names of Add and Use.
 
 A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
 replaces one row or, by default, all rows with that creature, and keeps their names and starting values.
@@ -4086,7 +4087,8 @@ too.
 
 An effect is words that the DM pins to one row, with or without a time. The dock's field and Other effect in
 Conditions share one draft for each row and one reader (`Condition::read_for`). A refused effect keeps its words
-and its reason.
+and its reason. Number names alike when they differ only in English letter case or spacing.
+Use that same comparison for a named turn. If several rows of a saved fight match, refuse the effect.
 
 | At the end of the words | Meaning |
 | --- | --- |
@@ -4252,7 +4254,9 @@ first, and a refused write keeps the roster and the typed words.
 
 - **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
   and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every
-  creature of the campaign, then the other groups. `Make up “words”` adds a creature that has no file, and
+  creature of the campaign, then the other groups. When creature names match, keep the
+  same file label as the encounter finder in the list, the chosen form and the spoken Add action.
+  `Make up “words”` adds a creature that has no file, and
   `Make a group with this name` opens the editor.
 - **A creature.** Its Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The
   keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
@@ -4260,7 +4264,8 @@ first, and a refused write keeps the roster and the typed words.
 - **The party.** `Party not in the fight` offers Add for a member who has no row and `Mark present` for one who
   is absent. A member joins with the HP that the session carries. In the fight, a blank total rolls for a new
   member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
-  members who have no row, with `Add`, and the encounter list says `5 of 6 party`.
+  members who have no row, with `Add`, and the encounter list says `5 of 6 party`. This Add checks every
+  total before anyone joins. A refusal names the member and keeps all totals. One Undo takes back the group.
 - **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
   Give the number shown and the total this encounter can find. Point to search for the rest.
   If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
