@@ -425,7 +425,15 @@ fn controls<V: Host>(
             })
             .into_any_element()
     } else {
-        name.into_any_element()
+        kit::Picker::new("g-name-picker", "Name", Fights, cx)
+            .in_field(name, input.words.clone())
+            .on_pick(move |_, pick, window, cx| {
+                if let kit::Pick::Row(key) = pick {
+                    input.replace(fight(key.0).0, window, cx);
+                }
+                kit::Answer::Took
+            })
+            .into_any_element()
     };
     let kind = kit::Dropdown::keyed(
         "g-kind",

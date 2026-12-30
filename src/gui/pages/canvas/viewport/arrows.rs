@@ -861,11 +861,7 @@ pub(super) fn target(
     let mut name = format!(
         "{} {} {}",
         page::title(root, &edge.from),
-        if edge.heads() == [true; 2] {
-            "↔"
-        } else {
-            "→"
-        },
+        edge.sign(),
         page::title(root, &edge.to)
     );
     if !edge.label.is_empty() {

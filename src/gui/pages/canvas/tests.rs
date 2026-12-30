@@ -493,7 +493,7 @@ fn arrows_on_the_board() {
             shell.press("escape");
             shell.click("Fit");
             shell.capture_step("world-canvas-arrows__overview");
-            let blank = shell.expect_unclipped("Fallow Reach → The missing cargo");
+            let blank = shell.expect_unclipped("Fallow Reach – The missing cargo");
             assert!(blank.size.width >= px(24.) && blank.size.height >= px(24.));
             if shell.size().width == px(1200.) {
                 // These two vertical lines end at the same height. Only the first has wings.
@@ -1116,6 +1116,17 @@ fn obsidian_canvas_layout() {
                 );
                 shell.press("escape");
                 shell.release(end);
+                let edge = shell.expect_bounds("Resize the height of Setting", "the edge");
+                let edge = edge.origin + point(px(30.), px(12.));
+                shell.hold_and_move(edge, edge + point(px(0.), px(20.)));
+                let names = crate::gui::kit::probe::names();
+                let drawn = names.iter().filter(|name| *name == "Selection preview");
+                assert!(
+                    (1..=before).contains(&drawn.count()),
+                    "a resize of all the cards draws those in view"
+                );
+                shell.press("escape");
+                shell.release(edge);
                 shell.press("escape");
             }
             shell.click_starting("Actual size");
@@ -3502,6 +3513,11 @@ fn selected_cards_move_and_leave_together() {
     shell.click("Card Fallow Reach");
     let mara = shell.expect_unclipped("Edit Mara Venn").center();
     shell.click_at_with(mara, shift);
+    // A copy that Splat refuses leaves the board where it is.
+    shell.press("ctrl-d");
+    shell.expect_contains("Duplicate only text cards.");
+    assert_eq!(shell.expect_unclipped("Edit Mara Venn").center(), mara);
+    assert_eq!(read(&mut shell, BOARD), before);
     shell.click("Group");
     let area = shell.expect_unclipped("Canvas area");
     let frame = shell.bounds("Canvas item ").unwrap();
@@ -5878,6 +5894,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
             .any(|&y| picture.get_pixel(pixel(x), pixel(y)) != ground)
     });
     assert_eq!(heads, [true, false], "the heads at the start and the end");
+    shell.expect_target("Low tide ← High tide, Six hours", "its name says the same");
     for undo in [true, false] {
         shell.button_at(arrow.center(), gpui::MouseButton::Right, Default::default());
         if undo {
@@ -5954,7 +5971,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     shell.click_at_with(to.center(), gpui::Modifiers::shift());
     shell.button_at(to.center(), gpui::MouseButton::Right, Default::default());
     shell.capture("world-canvas__several-menu__1200x800");
-    shell.expect_target("Remove 2 cards", "the menu is open");
+    shell.expect_unclipped(Query::menu("Remove 2 cards"));
     for one in [
         "Edit text",
         "Make a World note…",

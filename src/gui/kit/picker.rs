@@ -485,6 +485,11 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
     }
 }
 
+enum PickerValue {
+    Shown(AnyElement),
+    Field(Box<TextField>),
+}
+
 #[derive(IntoElement)]
 pub struct Picker<V: 'static, S: PickerSource<V>> {
     frame: ChoiceFrame,
@@ -494,7 +499,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     initial_search: SharedString,
     open_search: bool,
     choices_width: Option<Pixels>,
-    value: Option<(AnyElement, super::Button)>,
+    value: Option<(PickerValue, super::Button)>,
 }
 
 impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
@@ -519,7 +524,24 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     /// The value stands as text, and `change` opens the choices under it.
     pub fn on_value(mut self, value: impl IntoElement, change: super::Button) -> Self {
-        self.value = Some((value.into_any_element(), change));
+        self.value = Some((PickerValue::Shown(value.into_any_element()), change));
+        self
+    }
+
+    /// The editable field supplies the filter. The arrow opens just the list.
+    pub fn in_field(mut self, field: TextField, filter: impl Into<SharedString>) -> Self {
+        let mut change = super::IconButton::new(
+            (self.frame.id.clone(), "open"),
+            icons::DOWN,
+            format!("Suggestions for {}", self.frame.name),
+        );
+        if field.has_warning() {
+            change = change.warning_below();
+        }
+        self.value = Some((PickerValue::Field(Box::new(field)), change));
+        self.initial_search = filter.into();
+        // The layer already takes the field's width, even near the right edge.
+        self.choices_width.get_or_insert(px(0.));
         self
     }
 
@@ -877,6 +899,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         if self.frame.words.is_some() && choices.clear.is_some() {
             choices.start.get_or_insert(Active::Clear);
         }
+        let in_field = matches!(self.value, Some((PickerValue::Field(_), _)));
         let column = match self.value {
             None => self.frame.column(window, cx),
             Some((value, change)) => {
@@ -884,10 +907,13 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 let toggle = move |_: &_, window: &mut Window, cx: &mut App| {
                     super::menu::toggle(&id, window, cx);
                 };
-                super::h_flex()
-                    .min_w_0()
-                    .child(value)
-                    .child(change.expanded(open).on_click(toggle))
+                let change = change.expanded(open).on_click(toggle);
+                match value {
+                    PickerValue::Shown(value) => {
+                        super::h_flex().min_w_0().child(value).child(change)
+                    }
+                    PickerValue::Field(field) => v_flex().w_full().child(field.trailing(change)),
+                }
             }
         };
         let state = window.use_keyed_state(child(&id, "picker"), cx, |_, _| {
@@ -908,11 +934,19 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let choices = Rc::new(choices);
         let hosted = Hosted { choices, state };
         let first = hosted.state.read(cx).found.is_none();
-        if first {
+        if first || in_field {
             hosted.set_words(&self.initial_search, cx);
         }
-        let field = hosted.field(&self.search_name, first, cx);
+        let search = (!in_field).then(|| {
+            let field = hosted.field(&self.search_name, first, cx);
+            div().flex_none().py(XS).child(field)
+        });
         let list = hosted.list(window, cx);
+        if in_field && first && list.is_some() {
+            hosted
+                .state
+                .update(cx, |state, cx| state.list.focus(window, cx));
+        }
         let state = hosted.state.read(cx);
         // The fixed choice is a match too.
         let shown = state.layout.matches + state.layout.lead;
@@ -952,10 +986,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 .px(S)
                 .pt(XS)
         });
-        let content = v_flex()
-            .children(heading)
-            .child(div().flex_none().py(XS).child(field))
-            .children(line);
+        let content = v_flex().children(heading).children(search).children(line);
         // The list gives way inside the frame, so that the search and the ends of the rows stay in view.
         let fit = move |widest: Pixels, tallest| {
             let width = width.min(widest);

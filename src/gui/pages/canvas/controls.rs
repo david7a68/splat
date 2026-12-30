@@ -314,7 +314,11 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
-            let heading = format!("{} → {}", title(root, &ends.from), title(root, &ends.to));
+            let saved = edge.as_ref().zip(board(root));
+            let saved = saved.and_then(|(id, board)| ends.edge(board, id));
+            let sign = saved.map_or("→", crate::canvas::Edge::sign);
+            let [from, to] = [&ends.from, &ends.to].map(|id| title(root, id));
+            let heading = format!("{from} {sign} {to}");
             (
                 heading,
                 if edge.is_some() {
@@ -550,6 +554,10 @@ pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
     let ids = tab.with_selected(id);
+    // Refuse before the view moves to the place of the copy.
+    if let Some(why) = tab.board.duplicate_blocked(&ids) {
+        return super::error(root, why.into());
+    }
     let cards = ids.iter().filter_map(|id| tab.board.card(id));
     let Some(around) = Frame::around(cards.map(Card::frame)) else {
         return;

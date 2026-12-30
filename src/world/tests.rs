@@ -3782,6 +3782,36 @@ fn unread_values_are_named_with_their_line() {
 
 #[test]
 fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
+    for field in [InlineField::Tags, InlineField::Aliases] {
+        let words = field.with_suggestion("The Fox; ", "", "Red; gold".into());
+        assert_eq!(words, r"The Fox; Red\; gold");
+        assert_eq!(field.with_suggestion(&words, "", "The Fox".into()), words);
+        let partial = r"The Fox; Red\; go";
+        let filter = field.suggestion_filter(partial);
+        assert_eq!(filter, "Red; go");
+        assert_eq!(
+            field.with_suggestion(partial, &filter, "Red; gold".into()),
+            words
+        );
+        assert_eq!(field.suggestion_filter("The Fox; "), "");
+        assert_eq!(
+            field.with_suggestion("The Fox; Fo", "Fo", "The Fox".into()),
+            "The Fox"
+        );
+        assert_eq!(
+            field.value(&words).unwrap(),
+            Value::Sequence(vec!["The Fox".into(), "Red; gold".into()])
+        );
+    }
+    let roles = InlineField::Relationships;
+    assert_eq!(roles.suggestion_filter("Mentor of [[Pell]]"), "");
+    assert_eq!(roles.suggestion_filter("[[Pell]]"), "");
+    let words = roles.with_suggestion("[[Pell]]; ", "", "Knows".into());
+    assert_eq!(words, "[[Pell]]; Knows");
+    assert!(
+        roles.value(&words).is_err(),
+        "the first link still needs a role"
+    );
     let before = typed(1, "Zarel", "splat_type: npc", "Keep this.\n");
     for (key, flat, first, second) in [
         ("part_of", "splat_part_of", "[[Arena Guild]]", "[[Verori]]"),
