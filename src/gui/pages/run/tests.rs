@@ -1039,6 +1039,48 @@ fn change_run_file(shell: &mut Shell, path: &std::path::Path) -> String {
 }
 
 #[test]
+fn a_refused_fight_write_keeps_the_named_retry_for_each_direction() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut shell = Shell::new("run-history-retry", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let path = run_path(&mut shell);
+    let folder = path.parent().unwrap();
+    let access = fs::metadata(folder).unwrap().permissions();
+    let full = hp(&mut shell, CASTER);
+    enter(&mut shell, CASTER, "4");
+    wait_for_fight_save(&mut shell);
+    for (key, act, refused, after) in [
+        ("ctrl-z", "Undo", "was not undone", full),
+        ("ctrl-shift-z", "Redo", "was not redone", full - 4),
+    ] {
+        let before = state(&mut shell);
+        let saved = fs::read(&path).unwrap();
+        shell.update(|root, window, cx| window.focus(&root.focus, cx));
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+        shell.press(key);
+        fs::set_permissions(folder, access.clone()).unwrap();
+        shell.expect_contains(refused);
+        shell.press(key);
+        let label = format!("{act}: 4 damage to {CASTER}");
+        shell.expect_words(&format!("Use “{label}” to try again."));
+        shell.expect_contains(refused);
+        shell.capture_step(&format!("run-history-retry__{}", act.to_lowercase()));
+        assert_eq!(state(&mut shell), before);
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        shell.click(&label);
+        assert_eq!(hp(&mut shell, CASTER), after);
+        assert!(!shell.has_text(|text| text.contains(refused)));
+        let written = fs::read(&path).unwrap();
+        assert_ne!(written, saved);
+        assert_eq!(
+            state(&mut shell),
+            serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
+        );
+    }
+}
+
+#[test]
 fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
     let roster = crate::gui::harness::layouts("run-save-retry", Seed::Campaign, save_retry);
     expect_roster_growth(roster);

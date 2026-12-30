@@ -589,6 +589,9 @@ impl SplatRoot {
             next = self.newest_of(false, || Command::Refused(None));
         }
         let Some((step, site, visit)) = next else {
+            if fight && let Some(label) = self.app.encounters.run()?.retry_label(redo) {
+                return Some(format!("Use “{label}” to try again."));
+            }
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, in_view) = site.location(self, &step, cx);

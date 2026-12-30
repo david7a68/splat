@@ -3876,7 +3876,8 @@ words do not fit. The steps last until the run closes, at most 100.
   entries from before it. A creature that leaves ends only the entries that name it,
   and each entry of targets made after it became a target.
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
-  changes and the footer says why, with the file's choices.
+  changes and the footer says why, with the file's choices. If the fight has the keyboard, pressing
+  Undo or Redo again after a refused write names the button that can retry the step.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
 - No creature leaves the fight with unsent words. While its note or its effect field holds some, Remove, Undo of its

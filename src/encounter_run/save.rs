@@ -418,6 +418,16 @@ impl Run {
             .map(|s| s.choice(""))
     }
 
+    /// A refused write leaves the step on its button, outside the key order.
+    pub fn retry_label(&self, redo: bool) -> Option<String> {
+        self.next_step(redo)?.refused.as_ref()?;
+        if redo {
+            self.redo_label()
+        } else {
+            Some(self.undo_label())
+        }
+    }
+
     pub fn redo_id(&self) -> Option<ResultOrder> {
         self.next_step(true).map(|step| step.id)
     }
