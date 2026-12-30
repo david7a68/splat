@@ -1640,9 +1640,21 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));
+    shell.expect_unclipped("Undo: initiative by score for 2 × Ember Cultist");
+    let second = "Ember Cultist 2";
+    let at = index(&mut shell, second);
+    play(&mut shell, Command::Bonus(at, Some(5)));
+    shell.right_click(second);
+    shell.expect_no_target("Initiative score (15)", "the two scores differ");
+    shell.click(Query::menu("Initiative score"));
+    assert_eq!(row(&mut shell, second).initiative, Some(15));
+    assert_eq!(row(&mut shell, &npc).initiative, Some(score));
+    shell.press("ctrl-z ctrl-z");
     shell.right_click(&npc);
     shell.click(&format!("Rolled HP ({dice})"));
     shell.expect_words("Rolled HP");
+    shell.click("Undo: rolled HP for 2 × Ember Cultist");
+    shell.click("Redo: rolled HP for 2 × Ember Cultist");
     shell.click_through(&["Roll NPC initiative another way", "Individually"]);
     assert!(begin_focused(&mut shell));
 

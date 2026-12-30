@@ -1,15 +1,15 @@
 //! The groups that can join the fight, and what each does to its difficulty.
 use super::ad_hoc::ArrivalFocus;
+use super::command::{arrival_key, side_holder};
 use super::{
-    Command, Field, FocusTarget, Grouping, GroupingWords, PlannedGroups, Run, RunGroup,
-    grouped_number,
+    Command, Field, FocusTarget, GroupingWords, PlannedGroups, Run, RunGroup, grouped_number,
 };
 use crate::design::{self, memo::Revision};
 use crate::difficulty::{Unknown, creature_xp};
 use splat::content::overrides::Base;
 use splat::content::sides::Role;
 use splat_content::matching::choices::{ChoiceGroup, ChoiceList, Found};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -283,12 +283,7 @@ impl Run {
     }
 
     pub(super) fn blank_initiative(&self, side: &str, bonus: Option<i64>) -> BlankInitiative {
-        let joins = self.initiative.grouping == Grouping::BySide
-            && self
-                .state
-                .here()
-                .any(|(_, p)| p.npc && p.side == side && p.initiative.is_some());
-        if joins {
+        if side_holder(&self.state, self.initiative.grouping, side).is_some() {
             BlankInitiative::Side
         } else if bonus.is_some() {
             BlankInitiative::Roll
@@ -298,9 +293,26 @@ impl Run {
     }
 
     pub fn group_blank_initiative(&self, group: &RunGroup) -> BlankInitiative {
-        group.leader().map_or(BlankInitiative::Roll, |leader| {
-            self.blank_initiative(&leader.side, leader.initiative_bonus)
-        })
+        // A row's copies all have the same bonus. Check the leader of every
+        // roll, including the first member of each side with no total yet.
+        let mut seen = HashSet::new();
+        let mut blank = BlankInitiative::Side;
+        for (at, member) in group.members.iter().enumerate() {
+            let Ok(p) = member.overrides.resolve_for(&member.entry, &group.side) else {
+                continue;
+            };
+            let key =
+                arrival_key(self.initiative.grouping, &p.side, "", &at.to_string()).to_owned();
+            if !seen.insert(key) {
+                continue;
+            }
+            match self.blank_initiative(&p.side, p.initiative_bonus) {
+                BlankInitiative::Required => return BlankInitiative::Required,
+                BlankInitiative::Roll => blank = BlankInitiative::Roll,
+                BlankInitiative::Side => {}
+            }
+        }
+        blank
     }
 
     fn group_total(&self, group: &RunGroup) -> Result<Option<i64>, String> {

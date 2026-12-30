@@ -407,7 +407,7 @@ fn row(
             place_name,
         ))
         .child(slot(HERE).child(here))
-        .child(menu(run, index, cx));
+        .child(menu(run, index, window, cx));
     let mut context = gpui::KeyContext::default();
     context.set(ROW_KEY, p.key.clone());
     let opener = row_menu_id(&p.key);
@@ -426,10 +426,14 @@ fn row(
         .into_any_element()
 }
 
-fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
+fn menu(run: &Run, index: usize, window: &Window, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
     let p = &run.rows()[index];
     let more = named(format!("run-setup-more-{}", p.key));
     let more = kit::IconButton::more(more, &p.name).row_shortcut();
+    let menu = kit::MenuButton::new(row_menu_id(&p.key), more);
+    if !menu.is_open(window, cx) {
+        return menu;
+    }
     let correct = |field: Option<RowFocus>, cx: &Context<SplatRoot>| {
         on_run(cx, move |run| {
             run.page.correct(index);
@@ -438,7 +442,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
             }
         })
     };
-    let mut menu = kit::MenuButton::new(row_menu_id(&p.key), more)
+    let mut menu = menu
         .item(kit::MenuItem::new("Edit").on_click(correct(None, cx)))
         .item(kit::MenuItem::new("Heal").on_click(correct(Some(RowFocus::Heal), cx)))
         .item(kit::MenuItem::new("Short note").on_click(correct(Some(RowFocus::Tag), cx)));
@@ -448,29 +452,31 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
             Some(value) => format!("{words} ({value})"),
             None => words.to_owned(),
         };
-        let score = p
-            .initiative_bonus
+        let state = run.state();
+        let rows = start::creature_rows(state, index);
+        let score = start::common(state, &rows, |p| p.initiative_bonus)
             .map(|bonus| start::score(bonus).to_string());
-        let refusal = start::creature_initiative_refusal(run.state(), index);
+        let initiative = start::common(state, &rows, |p| Some(p.initiative_by));
         let item = |words: String, by: InitiativeBy| {
             kit::MenuItem::new(words)
-                .checked(p.initiative_by == by)
-                .blocked(refusal.clone())
+                .checked(initiative == Some(by))
+                .blocked(start::creature_initiative_refusal(state, &rows, by))
                 .on_click(on_command(cx, Command::InitiativeBy(index, by)))
         };
         let roll = item("Roll initiative".to_owned(), InitiativeBy::Roll);
         menu = menu
             .item(roll.heading_before(format!("For every {}", p.definition.name)))
             .item(item(with("Initiative score", score), InitiativeBy::Score));
-        let average = start::average_hp(p).map(|hp| hp.to_string());
-        let dice = start::hp_dice(p).map(|dice| dice.to_string());
+        let average = start::common(state, &rows, start::average_hp).map(|hp| hp.to_string());
+        let dice = start::common(state, &rows, start::hp_dice);
+        let hp = start::common(state, &rows, |p| Some(p.hp_by));
         for (by, words) in [
             (HpBy::Average, with("Average HP", average)),
             (HpBy::Rolled, with("Rolled HP", dice)),
         ] {
             menu = menu.item(
                 kit::MenuItem::new(words)
-                    .checked(p.hp_by == by)
+                    .checked(hp == Some(by))
                     .blocked(start::creature_hp_refusal(run.state(), index, by))
                     .on_click(on_command(cx, Command::HpBy(index, by))),
             );
