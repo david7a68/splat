@@ -97,11 +97,15 @@ impl InlineField {
         self.words(world_field(entry, self.key()))
     }
 
+    fn is_list(self) -> bool {
+        matches!(self, Self::Tags | Self::Aliases | Self::Relationships)
+    }
+
     pub(super) fn words(self, value: Option<&Value>) -> String {
         let Some(value) = value else {
             return String::new();
         };
-        if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
+        if self.is_list() {
             return splat::content::formats::one_or_many(value)
                 .into_iter()
                 .map(escape_item)
@@ -111,9 +115,44 @@ impl InlineField {
         value.as_str().unwrap_or_default().to_owned()
     }
 
+    /// A list is filtered by its last item, including an empty one after a separator.
+    pub fn suggestion_filter(self, words: &str) -> String {
+        if !self.is_list() {
+            return words.trim().to_owned();
+        }
+        let last = split_list(words).pop().unwrap_or_default();
+        if self == Self::Relationships && last.contains("[[") {
+            return String::new();
+        }
+        last
+    }
+
+    /// Complete the typed item or append a new one to an unchanged list.
+    pub fn with_suggestion(self, words: &str, filter: &str, value: String) -> String {
+        if !self.is_list() {
+            return value;
+        }
+        let mut items = list_items(words);
+        if !filter.is_empty() {
+            items.pop();
+        }
+        if self != Self::Relationships && items.contains(&value) {
+            if filter.is_empty() {
+                return words.to_owned();
+            }
+        } else {
+            items.push(value);
+        }
+        items
+            .iter()
+            .map(|item| escape_item(item))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     pub fn value(self, words: &str) -> Result<Value, String> {
         let words = words.trim();
-        if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
+        if self.is_list() {
             let items = list_items(words);
             if self == Self::Relationships
                 && items.iter().any(|item| named_relationship(item).is_none())
@@ -150,6 +189,12 @@ pub fn add_relationship(words: &str, link: &str) -> Option<String> {
 }
 
 pub(super) fn list_items(words: &str) -> Vec<String> {
+    let mut items = split_list(words);
+    items.retain(|word| !word.is_empty());
+    items
+}
+
+fn split_list(words: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut current = String::new();
     let mut chars = words.chars().peekable();
@@ -168,7 +213,6 @@ pub(super) fn list_items(words: &str) -> Vec<String> {
         }
     }
     items.push(current.trim().to_owned());
-    items.retain(|word| !word.is_empty());
     items
 }
 

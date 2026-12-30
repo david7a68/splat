@@ -514,9 +514,11 @@ impl ContentIndex {
         };
         self.headings = Default::default();
         self.world_order = Default::default();
+        self.field_uses = Default::default();
         for (at, item) in items.iter().enumerate() {
             self.headings.replace(at, None, item);
             self.world_order.replace(at, None, item);
+            self.field_uses.replace(None, item);
         }
         self.texts = matching::BodyIndex::new(items.len(), |at, add| {
             text_words(&items[at], add);
@@ -1313,6 +1315,7 @@ impl ContentIndex {
         self.texts.replace(at, |add| text_words(&item, add));
         let old = self.items.get(at).map(Arc::as_ref);
         self.world_order.replace(at, old, &item);
+        self.field_uses.replace(old, &item);
         self.headings.replace(at, old, &item);
         if at == self.facets.len() {
             self.facets.push_back(None);

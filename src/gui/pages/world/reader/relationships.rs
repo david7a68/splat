@@ -216,16 +216,17 @@ pub(super) fn form(
     root: &mut SplatRoot,
     host: Host,
     id: Uuid,
+    index: &ContentIndex,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let reader = host.reader(root);
     let relating = reader.relating.as_mut().filter(|form| form.note == id)?;
     let focus = std::mem::take(&mut relating.focus);
-    let word = relating.word.clone();
-    let word = kit::TextField::new(host.id("world-relate-word"), word)
+    let filter = relating.word.clone();
+    let word = kit::TextField::new(host.id("world-relate-word"), filter.clone())
         .name("Relationship")
         .placeholder("E.g. Mentor of")
-        .width(theme::XXL * 5.0)
         .focus(focus)
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             let form = host.reader(root).relating.as_mut();
@@ -236,6 +237,15 @@ pub(super) fn form(
         .on_enter(move |window: &mut Window, cx: &mut gpui::App| {
             kit::picker::open(host.id("world-relate-note"), window, cx);
         });
+    let word = super::suggestions::Target::RelationshipName.render(
+        (host, id),
+        index,
+        ("Relationship", filter),
+        word,
+        window,
+        cx,
+    );
+    let word = gpui::div().w(theme::XXL * 5.0).child(word);
     let notes = ValueChoices::new("relationships", [id]);
     let notes = kit::Picker::new(host.id("world-relate-note"), "Choose a note", notes, cx)
         .placeholder("Choose a note")

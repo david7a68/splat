@@ -5,6 +5,7 @@ pub(super) mod images;
 mod note;
 mod relationships;
 mod sections;
+mod suggestions;
 pub(super) mod values;
 pub(in crate::gui::pages) mod visits;
 
