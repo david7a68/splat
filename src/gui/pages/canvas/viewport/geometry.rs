@@ -172,11 +172,20 @@ impl Layout {
         let under = self.world(anchor - scroll.offset());
         let scale = match act {
             Zoom::Fit => fit,
+            Zoom::Part(frame) => {
+                let part = in_file(frame).size;
+                (room.width / part.width)
+                    .min(room.height / part.height)
+                    .min(1.)
+            }
             Zoom::Actual => 1.,
             Zoom::By(factor) => (self.scale * factor).clamp(0.25_f32.min(fit).min(self.scale), 1.),
         };
         let origin = match act {
             Zoom::Fit => point(S, S) - spread.origin * scale,
+            Zoom::Part(frame) => {
+                Rect::new(Point::default(), self.room).center() - in_file(frame).center() * scale
+            }
             _ => anchor - under * scale,
         };
         self.place(origin, scale, scroll);

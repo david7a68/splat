@@ -126,6 +126,19 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.wait(SECOND);
 }
 
+fn middle_drag(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, by: gpui::Point<gpui::Pixels>) {
+    for (input, at) in [
+        (MouseInput::Down, from),
+        (MouseInput::Move, from + by * 0.5),
+        (MouseInput::Move, from + by),
+        (MouseInput::Up, from + by),
+    ] {
+        let event = input.event(at, Default::default(), gpui::MouseButton::Middle);
+        shell.pointer_batch(vec![event]);
+        shell.settle();
+    }
+}
+
 fn pan(shell: &mut Shell, x: f32, y: f32) {
     let at = shell.expect_unclipped("Canvas area").center();
     let alt = gpui::Modifiers::alt();
@@ -3371,6 +3384,23 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     // The link opens its note.
     shell.click(Query::link("Mara Venn"));
     assert!(shell.read_app(|app| app.lookup.drawn()));
+
+    // The middle button pans from a link too. Only a click of it opens the note in Lookup.
+    let mut shell = world("canvas-middle-link", 1200., 800.);
+    write(&mut shell, BOARD, &file.to_string());
+    shell.focus_window_again();
+    let link = shell.expect_unclipped(Query::link("Mara Venn")).center();
+    let shown = |shell: &mut Shell| {
+        use crate::lookup::panel_view::Showing;
+        shell.read_app(|app| matches!(app.lookup.showing(), Showing::Entry(_)))
+    };
+    let by = point(px(60.), px(40.));
+    middle_drag(&mut shell, link, by);
+    let moved = shell.expect_unclipped(Query::link("Mara Venn")).center();
+    assert_eq!(moved, link + by);
+    assert!(!shown(&mut shell), "a drag only pans");
+    middle_drag(&mut shell, moved, point(px(0.), px(0.)));
+    assert!(shown(&mut shell), "a click opens the note");
 }
 
 #[test]
@@ -4426,6 +4456,26 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     let fit = quay(&mut shell);
     shell.press("ctrl-0 !");
     assert_eq!(quay(&mut shell), fit, "Linux sends ! for Shift+1");
+    // Shift+2 puts the selected card in the middle at 100%. The scroll bars take some room.
+    shell.press("shift-2");
+    let area = shell.expect_unclipped("Canvas area");
+    let part = quay(&mut shell);
+    assert_eq!(part.size, original_card.size);
+    assert!(
+        (part.center() - area.center()).magnitude() <= 8.,
+        "{part:?} in {area:?}"
+    );
+    // The middle button pans over a card.
+    let by = point(px(60.), px(40.));
+    middle_drag(&mut shell, part.center(), by);
+    assert_eq!(quay(&mut shell).origin, part.origin + by);
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "the card stays in its place"
+    );
+    shell.press("shift-1");
+    assert_eq!(quay(&mut shell), fit);
     shell.expect_unclipped("Canvas card Nell");
     shell.expect_unclipped("Canvas card Bridge toll");
     shell.capture("world-canvas__zoom__1200x800");
