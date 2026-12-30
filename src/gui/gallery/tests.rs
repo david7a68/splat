@@ -11,6 +11,12 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
+        let label = shell.expect_unclipped("label:Enter room");
+        shell.click("id:g-effect");
+        shell.expect_focus("Enter room");
+        shell.expect_text(crate::gui::harness::Query::under("g-effect", "10"));
+        assert_eq!(shell.expect_unclipped("label:Enter room"), label);
+        shell.capture_layout("gallery-key-slot");
         let connect = shell.expect_unclipped("id:g-blocked");
         let why = "Paste your sign-in cookie first.";
         shell.hint_at(connect.center(), why);

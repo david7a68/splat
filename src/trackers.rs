@@ -117,7 +117,6 @@ pub struct Made {
     notice: Option<NoticePress>,
     object: String,
     entries: Vec<Entry>,
-    label: String,
     /// The file before the act and after it.
     swap: ledger::Swap,
     pub session: Option<Uuid>,
@@ -595,7 +594,6 @@ impl Trackers {
             id: ResultOrder::step(HasUndo::Now),
             object,
             entries,
-            label,
             swap,
             session,
             title,
@@ -608,7 +606,8 @@ impl Trackers {
         self.presses.retain(|_, press| press.strong_count() > 0);
         self.presses.insert(made.id, Rc::downgrade(&step));
         let mut removed = None;
-        let undo = format!("Undo: {}", made.label);
+        let label = step.quick.as_ref().map_or(label, ActionRef::words);
+        let undo = format!("Undo: {label}");
         self.acts
             .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
                 let press = &step.made;

@@ -28,6 +28,13 @@ enum Start {
     AfterLink,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Shown,
+    CenterLabel,
+    KeepSlot,
+}
+
 #[derive(IntoElement)]
 pub struct Button {
     pub(super) press: Press,
@@ -42,7 +49,7 @@ pub struct Button {
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
     suffix: Option<SharedString>,
-    key: Option<(SharedString, bool)>,
+    key: Option<(SharedString, Key)>,
     selected: Option<bool>,
     expanded: Option<bool>,
     compact: bool,
@@ -193,7 +200,16 @@ impl Button {
     }
 
     pub fn key_when(mut self, key: impl Into<SharedString>, shown: bool) -> Self {
-        self.key = Some((key.into(), shown));
+        self.key = Some((
+            key.into(),
+            if shown { Key::Shown } else { Key::CenterLabel },
+        ));
+        self
+    }
+
+    /// Keep the label and suffix in place as a shortcut appears and disappears.
+    pub fn key_slot(mut self, key: impl Into<SharedString>, shown: bool) -> Self {
+        self.key = Some((key.into(), if shown { Key::Shown } else { Key::KeepSlot }));
         self
     }
 
@@ -303,10 +319,6 @@ impl Button {
         let sides = self.padding() * if one_side { 1. } else { 2. };
         let whole = words.fold(px(0.), Pixels::max) + sides;
         around.fold(whole, |sum, part| sum + part).max(self.height)
-    }
-
-    fn key_rests(&self) -> bool {
-        self.key.as_ref().is_some_and(|(_, visible)| !visible)
     }
 
     fn outside_border(&self) -> bool {
@@ -527,7 +539,7 @@ impl RenderOnce for Button {
             });
         if self.full_width {
             button = button.w_full().ml(px(0.0));
-        } else if self.reserve_label.is_some() || self.key_rests() {
+        } else if self.reserve_label.is_some() || matches!(self.key, Some((_, Key::CenterLabel))) {
             // At a text edge the words stay at the edge, and the room is after them.
             let middle = self.start != Start::Flush;
             button = button
@@ -559,17 +571,23 @@ impl RenderOnce for Button {
             button.child(words.child(label))
         };
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
-        let suffix = self.suffix.take().map(|words| (words, XS));
-        // A key that does not act now keeps its room, and the words stand in the middle of it.
-        let key = self.key.take().filter(|(_, visible)| *visible);
-        let key = key.map(|(key, _)| (key, S));
-        for (key, gap) in suffix.into_iter().chain(key) {
+        let suffix = self.suffix.take().map(|words| (words, XS, true));
+        let key = self
+            .key
+            .take()
+            .filter(|(_, mode)| *mode != Key::CenterLabel);
+        let key = key.map(|(key, mode)| (key, S, mode == Key::Shown));
+        for (key, gap, visible) in suffix.into_iter().chain(key) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
                 c.faint
             };
             let shown = div().pl(gap).ty(Type::Small).text_color(ink);
+            if !visible {
+                button = button.child(shown.invisible().child(key));
+                continue;
+            }
             #[cfg(test)]
             let shown = super::shown_text(shown, &key);
             // The hint is no part of a text that the DM selects.

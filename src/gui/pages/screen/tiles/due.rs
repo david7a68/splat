@@ -162,16 +162,20 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
     let label = if review { "Review" } else { &due.finish };
     let id = due.notice.id.clone();
     let open: RowAct = Rc::new(move |root, _, _| trackers::show(root, Some(id.clone())));
-    let link_room = match below {
-        // One gap is before the button, and one before the menu.
-        true => free - button_width(window, label) - aside - XS * 2.,
-        false => free,
+    // Review already opens this notice. Do not register a second Tab stop for it.
+    let mut link = if review {
+        None
+    } else {
+        let link_room = match below {
+            // One gap is before the button, and one before the menu.
+            true => free - done - aside - XS * 2.,
+            false => free,
+        };
+        // The ring of a link that can be cut takes XS after its words.
+        let long = "Open in Trackers";
+        let fits = kit::measure::width(window, Type::Body, long) + XS <= link_room;
+        controls.link(if fits { long } else { "Open" }, open.clone(), room)
     };
-    // The ring of a link that can be cut takes `XS` after its words.
-    let long = kit::measure::width(window, Type::Body, "Open in Trackers");
-    let long = long + XS <= link_room;
-    let words = if long { "Open in Trackers" } else { "Open" };
-    let mut link = controls.link(words, open.clone(), room);
     let under = link.take_if(|_| below);
     let changes = summary.then(|| if fits(&full) { full.clone() } else { all });
     let words = kit::text::lines(Type::Body, c.text, due.words.clone(), lines);

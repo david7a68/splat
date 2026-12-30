@@ -1052,10 +1052,10 @@ impl View<'_> {
         let mut history = Some(kit::h_flex().flex_none().child(history).child(menu));
         let mut block = kit::v_flex().pb(S);
         let grouped = !def.per.is_empty();
-        let aside = if grouped {
-            XS
+        let (room, aside, gap) = if grouped {
+            (self.room - XS, None, XS)
         } else {
-            S + history_width + kit::IconButton::SIZE
+            (self.room, Some(history_width + kit::IconButton::SIZE), S)
         };
         let row = || kit::h_flex().gap(S).min_h(Density::Read.control());
         if grouped {
@@ -1064,22 +1064,17 @@ impl View<'_> {
         }
         for line in lines {
             let (value, width, problem) = self.value(key, def, *line, window, cx);
-            let (buttons, widest, focused) = self.actions(key, *line, window, cx);
-            let actions = (!buttons.is_empty()).then(|| {
-                kit::wrapping_row()
-                    .gap_x(if grouped { XS } else { S })
-                    .gap_y(XS)
-                    .children(buttons)
-            });
+            let (buttons, widths, focused) = self.actions(key, *line, window, cx);
+            let actions = (!buttons.is_empty())
+                .then(|| kit::wrapping_row().gap_x(gap).gap_y(XS).children(buttons));
             let keep_clear = |row: gpui::Div| {
                 row.when(focused, |row| {
                     row.relative().child(kit::results::keep_clear())
                 })
             };
-            let name = title(line.unwrap_or(&def.name)).min_w_0();
-            // When even one action would lose its name beside the value, let the actions
-            // wrap across the full line. Keep the value and history with the heading.
-            if actions.is_none() || widest + XS + width + aside > self.room {
+            let words = line.unwrap_or(&def.name);
+            let name = title(words).min_w_0();
+            if measure::value_in_heading(window, words, &widths, gap, room, aside, width) {
                 let head = row()
                     .gap(XS)
                     .child(name.flex_1())
@@ -1218,8 +1213,7 @@ impl View<'_> {
         line: Option<&str>,
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
-    ) -> (Vec<AnyElement>, Pixels, bool) {
-        let mut widest = px(0.);
+    ) -> (Vec<AnyElement>, Vec<Pixels>, bool) {
         let mut focused = false;
         let one = |action: &crate::trackers::view::QuickAction| {
             let reference = action.reference.clone();
@@ -1237,9 +1231,9 @@ impl View<'_> {
             {
                 let field = number_field(id, ask, cx).focus(self.focus_field);
                 let width = width.unwrap_or_default();
-                widest = widest.max(width);
                 let words = &reference.label;
-                return amount_in_place(window, words, field, width, ask, self.focus_field);
+                let amount = amount_in_place(window, words, field, width, ask, self.focus_field);
+                return (amount, width);
             }
             let focus = self.state.stop(&id, window, cx);
             focused |= focus.is_focused(window);
@@ -1247,9 +1241,10 @@ impl View<'_> {
             let button = if line.is_empty() {
                 kit::Button::secondary(id, label).density(Density::Read)
             } else {
-                kit::Button::quiet(id, label).small().compact()
+                kit::Button::quiet(id, label).small()
             };
             let button = button
+                .compact()
                 .suffix(action.suffix.clone())
                 .hint(hint)
                 .track(&focus)
@@ -1258,11 +1253,11 @@ impl View<'_> {
                     root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)
                 }));
-            widest = widest.max(width.unwrap_or_else(|| button.width(window)));
-            quick_button(button, width)
+            let measured = width.unwrap_or_else(|| button.width(window));
+            (quick_button(button, width), measured)
         };
-        let buttons = self.trackers.actions_of(key, line).map(one).collect();
-        (buttons, widest, focused)
+        let (buttons, widths) = self.trackers.actions_of(key, line).map(one).unzip();
+        (buttons, widths, focused)
     }
 }
 
