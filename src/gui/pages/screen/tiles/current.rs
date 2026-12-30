@@ -106,10 +106,10 @@ pub(super) fn view(room: &mut Room) -> View {
     } else {
         let session = scene.session;
         let mut prose = section_prose(room.id(&format!("scene-{session}")), words);
-        if let Some(note) = room.root.app.sessions.gv_note_of(session)
+        if let Some((note, label)) = room.root.app.sessions.gv_labeled_note(session)
             && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
         {
-            prose = prose.note(note.label(), file);
+            prose = prose.note(label, file);
         }
         let prose = section::on_task(room, prose, read_only, move |root, act, cx| {
             section::tick_scene(root, session, revision, act, cx)

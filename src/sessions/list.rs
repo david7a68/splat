@@ -69,43 +69,23 @@ impl Sessions {
         Some(self.notes[next].id)
     }
 
-    /// The sessions that have the title and the date of another one.
-    pub fn twins(&mut self) -> Twins {
-        let notes = &self.notes;
-        let twins = self.list_twins.get_or(notes.revision(), || {
-            let mut first = HashMap::with_capacity(notes.len());
-            let mut twins = HashSet::new();
-            for note in notes.iter() {
-                if let Some(other) = first.insert((note.label(), &note.date), note.id) {
-                    twins.extend([other, note.id]);
-                }
-            }
-            Arc::new(twins)
-        });
-        twins.clone()
+    pub fn twins(&self) -> Twins {
+        self.same_label.clone()
     }
 
     pub fn gv_search_revision(&self) -> u64 {
         self.folder_read.words_revision()
     }
 
-    pub(super) fn note_places(&mut self) -> &Arc<HashMap<Uuid, usize>> {
-        let notes = &self.notes;
-        self.ids.get_or(notes.revision(), || {
-            let places = notes.iter().enumerate().rev();
-            Arc::new(places.map(|(at, note)| (note.id, at)).collect())
-        })
+    pub(super) fn note_places(&self) -> &HashMap<Uuid, usize> {
+        self.folder_read.rows()
     }
 
     pub fn place_of(&self, id: Uuid) -> Option<usize> {
-        match self.ids.get(self.notes.revision()) {
-            Some(places) => places.get(&id).copied(),
-            None => self.notes.iter().position(|note| note.id == id),
-        }
+        self.note_places().get(&id).copied()
     }
 
     pub fn gv_list_playing(&mut self) -> Option<Uuid> {
-        self.note_places();
         self.current()
     }
 

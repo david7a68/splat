@@ -1,5 +1,4 @@
 //! The list of events: one row each, drawn only while it is on screen.
-use super::pickers::session_words;
 use crate::design::memo::{Memo, Revision};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::list_place::Scroller as _;
@@ -7,7 +6,7 @@ use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{Passage, row_words, short_session};
+use crate::timeline::page::{Passage, row_words};
 use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
@@ -719,7 +718,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
 
 /// The first session of an event, and the last one of a fight that went on in another.
 fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
-    let name = |id| Some(short_session(&session_words(root, id)?).to_owned());
+    let name = |id| root.app.sessions.added_to_name(Some(id));
     let first = event
         .session
         .map(|id| name(id).unwrap_or_else(|| "Missing session".into()));

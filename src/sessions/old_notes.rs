@@ -527,7 +527,7 @@ impl Sessions {
                 if !note.also.is_empty() {
                     return Err(format!(
                         "{} has another copy. Check the files first.",
-                        note.label()
+                        self.distinct_label(note)
                     ));
                 }
                 ids.insert(note.id);

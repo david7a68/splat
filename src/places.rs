@@ -467,6 +467,9 @@ impl Place {
                 at.title(&index)
             }
             Item::Session(id) => {
+                if app.sessions.shares_label(*id) {
+                    return app.sessions.distinct_name(*id);
+                }
                 let note = app.sessions.gv_note_of(*id)?;
                 Some(format!("{} · {}", note.number, note.title))
             }

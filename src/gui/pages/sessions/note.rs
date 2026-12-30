@@ -365,7 +365,10 @@ pub(super) fn render(
     let session = root.app.sessions.gv_selected();
     let Some(mut now) = root.app.sessions.gv_note_snapshot() else {
         let note = root.app.sessions.gv_selected_note();
-        let name = note.map_or_else(|| "the session".to_owned(), crate::sessions::Note::label);
+        let name = note.map_or_else(
+            || "the session".to_owned(),
+            |note| root.app.sessions.distinct_label(note),
+        );
         let ways = note.map(|note| kit::OpenFile::links("session-note-fault", &note.path));
         let fault = kit::Message::new(
             kit::Tone::Error,

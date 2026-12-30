@@ -865,6 +865,29 @@ fn a_heading_that_is_not_there_can_be_added() {
 }
 
 #[test]
+fn missing_sections_name_both_session_files() {
+    let mut shell = plain_session_screen("screen-section-files", SIZES[1]);
+    let (_, first) = session_paths(&mut shell);
+    let south = crate::gui::pages::sessions::tests::south_session(&mut shell);
+    let path = crate::world::indexed_path(&shell.campaign().path, &south.path);
+    shell.reload_index(None);
+    let tiles = [
+        ("first", 0, 0, 6, 5, of_note(&first, "Watch order")),
+        ("south", 6, 0, 6, 5, of_note(&path, "Watch order")),
+    ];
+    write_screen(&mut shell, &sections_file(&tiles));
+    let file = crate::sessions::path_name(&south.path);
+    for (id, relative) in [("first", file.clone()), ("south", format!("South/{file}"))] {
+        let words = format!(
+            "No “Watch order” heading in “{} ({relative})”.",
+            south.label()
+        );
+        shell.expect_tile_text(id, &words, "the missing heading names its own file");
+    }
+    shell.capture_step("screen-section-files__missing");
+}
+
+#[test]
 fn a_session_note_that_does_not_open_is_named() {
     let mut shell = plain_session_screen("screen-section-sync", SIZES[1]);
     let (path, relative) = session_paths(&mut shell);

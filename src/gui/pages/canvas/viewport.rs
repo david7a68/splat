@@ -1279,7 +1279,10 @@ fn note_actions(
         let click = || super::actions::insert_link(root, id, cx);
         let name = format!("Insert link to {title}");
         let button = kit::IconButton::new(named("insert", id), icons::LINK, name)
-            .hint(format!("Insert {title} in {}", session.label()))
+            .hint(format!(
+                "Insert {title} in {}",
+                root.app.sessions.distinct_label(session)
+            ))
             .on_click(click());
         let insert = kit::MenuItem::new("Insert link")
             .icon(icons::LINK)

@@ -221,7 +221,7 @@ fn session(root: &mut SplatRoot) -> AnyElement {
         .added_to_name(to)
         .unwrap_or_else(|| absent.to_owned());
     let mut name = to
-        .and_then(|id| sessions.distinct_name(id))
+        .and_then(|id| sessions.gv_name_of(id))
         .unwrap_or_else(|| which.clone());
     if let Some(id) = to
         && let Some(day) = root.app.setup_day(id)

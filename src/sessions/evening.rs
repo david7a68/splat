@@ -302,7 +302,7 @@ impl Sessions {
         self.gv_go_to_note(evening.session)?;
         let left = self.left_of(evening, book, index).ok_or(play::NOT_OPEN)?;
         let words = count(left.events.len(), left.notes.len()).ok_or("Nothing is left to add.")?;
-        let label = self.label_of(evening.session).unwrap_or_default();
+        let label = self.distinct_name(evening.session).unwrap_or_default();
         let said = format!("Added {words} to “{label}”.");
         let mut end = 0;
         self.insert_line(format!("Undo add {words}"), |body| {
