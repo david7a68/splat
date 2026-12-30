@@ -431,12 +431,10 @@ impl Snapshot {
                 facts.push(fact(&format!("as {}", entry.name)));
             }
         }
-        let reference = row.creature.as_ref();
-        let note = reference.and_then(|reference| catalogue.unreadable_ref(reference));
-        let gone = entry.is_none().then(|| {
+        let gone = row.missing_creature(catalogue).map(|reference| {
+            let note = catalogue.unreadable_ref(reference);
             let world = note.is_some_and(|note| crate::world::repair_in_world(&note.path));
-            let deleted = note.is_none()
-                && reference.is_some_and(|r| self.known_names.contains_key(&r.label()));
+            let deleted = note.is_none() && self.known_names.contains_key(&reference.label());
             Gone {
                 words: match note {
                     Some(note) if !note.duplicate => note.word.clone(),
@@ -477,6 +475,11 @@ impl Snapshot {
             .filter(|creature| !creature.party)
             .zip(indexed)
             .map(|(_, indexed)| indexed.private);
+        let fault = fault.or_else(|| {
+            row.party_slot.as_ref().map(|slot| {
+                format!("Party slot “{slot}”. Edit this row in Library → Made for this campaign.")
+            })
+        });
         RowLine {
             key: row.key.clone(),
             base: row.base_name(self),

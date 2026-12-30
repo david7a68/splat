@@ -6225,6 +6225,79 @@ fn encounter_comparison_layout() {
     );
 }
 
+#[test]
+fn replacement_names_the_rows_and_keeps_party_slots() {
+    let mut shell = Shell::sized("encounter-replacement", Seed::Plain, 1920., 1080.);
+    let path = "Encounters/Sentries.md";
+    let text = r#"---
+splat_schema: 2
+splat_id: 00000000-0000-0000-0000-000000000001
+splat_kind: encounter
+splat_name: Sentries
+---
+
+# Sentries
+
+## Roster
+
+| Side | Count | Creature | Name | Changes | Note |
+| --- | --- | --- | --- | --- | --- |
+| party | 1 |  | East |  |  %% splat slot=actor_one %% |
+| party | 1 |  | West |  |  %% splat slot=actor_two %% |
+| enemies | 1 | [[Lost scout]] | North |  | %% splat slot=actor_north %% |
+| enemies | 1 | [[Lost scout]] | South |  | %% splat slot=actor_south %% |
+
+<!-- splat:yaml path=splat_list_data -->
+
+```yaml
+splat_encounter: {slots: {actor_one: {party_slot: lead}, actor_two: {party_slot: scout}}}
+```
+"#;
+    let folder = shell.campaign().path;
+    crate::test_support::write_note_fixture(&folder, path, None, text).unwrap();
+    ready(&mut shell);
+    open_encounter(&mut shell, "Sentries");
+    let rows =
+        |shell: &mut Shell| shell.read_app(|app| app.encounters.rows(Table::Roster).to_vec());
+    let before = rows(&mut shell);
+    assert_eq!(before.len(), 4);
+    assert_eq!(before[0].party_slot.as_deref(), Some("lead"));
+    assert_eq!(before[1].party_slot.as_deref(), Some("scout"));
+    shell.expect_no_target("Replace East", "a party slot has no creature to replace");
+    shell.expect_no_target("Replace West", "two blank creature cells are not a match");
+    let file = std::fs::read_to_string(folder.join(path)).unwrap();
+    for all in [true, false] {
+        shell.click("Replace North");
+        shell.type_in("Replacement creature", "Guard");
+        shell.expect_unclipped("Replace the North row and the South row");
+        if all {
+            shell.capture_step("encounter-replacement__both");
+            shell.press("enter");
+        } else {
+            shell.click("id:replacement-all:actor_north");
+            shell.click("Use Guard");
+        }
+        let after = rows(&mut shell);
+        assert_eq!(after[..2], before[..2]);
+        assert_eq!(shell.roster_lines()[2].base, "Guard");
+        let result = if all {
+            assert_eq!(after[2].creature, after[3].creature);
+            "Replaced the North row and the South row with Guard."
+        } else {
+            assert_eq!(after[3], before[3]);
+            "Replaced “North” with Guard."
+        };
+        assert!(
+            shell.said().iter().any(|(_, words)| words == result),
+            "{result}"
+        );
+        shell.click("Save encounter");
+        assert_eq!(std::fs::read_to_string(folder.join(path)).unwrap(), file);
+        shell.click_starting("Undo replace ");
+        assert_eq!(rows(&mut shell), before);
+    }
+}
+
 /// A roster creature's file is deleted outside Splat after the last read. Start and Save read
 /// again, refuse, and offer another creature.
 #[test]

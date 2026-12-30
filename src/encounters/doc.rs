@@ -118,6 +118,13 @@ impl Row {
         Some(&catalogue.entries.get(&id)?.entry)
     }
 
+    /// A party binding is never a missing creature, even with a stray creature cell.
+    pub(super) fn missing_creature(&self, catalogue: &Catalogue) -> Option<&EntryRef> {
+        let reference = self.creature.as_ref()?;
+        (self.party_slot.is_none() && catalogue.resolve_ref(reference).is_err())
+            .then_some(reference)
+    }
+
     pub(super) fn base_name(&self, snapshot: &Snapshot) -> String {
         if let Some(entry) = self.entry(&snapshot.catalogue) {
             return entry.name.clone();

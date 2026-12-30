@@ -16,6 +16,32 @@ pub enum Table {
     Group(Uuid),
 }
 
+/// The rows offered together in one opening of the replacement picker.
+#[derive(PartialEq)]
+pub struct Replacement {
+    table: Table,
+    owner: Uuid,
+    source: usize,
+    missing: EntryRef,
+    rows: Vec<ReplacementRow>,
+}
+
+#[derive(PartialEq)]
+struct ReplacementRow {
+    at: usize,
+    key: String,
+    name: String,
+}
+
+impl Replacement {
+    pub fn all_rows(&self) -> Option<String> {
+        (self.rows.len() > 1).then(|| {
+            let names: Vec<_> = self.rows.iter().map(|row| row.name.clone()).collect();
+            check::counted_rows(&names)
+        })
+    }
+}
+
 /// Rows belong to one opening. The list of groups belongs to the encounter across reloads.
 #[derive(Clone, Copy)]
 pub(super) enum Owner {
@@ -574,36 +600,83 @@ impl Encounters {
         });
     }
 
-    /// Give the row another creature, and with `all` each row that lost the same one.
-    pub fn replace_creature(&mut self, key: &str, creature: Uuid, all: bool) {
-        let (Some(snapshot), Some(table)) = (&self.snapshot, self.table_of(key)) else {
-            return;
-        };
-        let Some(gone) = self.row(key).map(|row| row.creature.clone()) else {
-            return;
-        };
-        let to = EntryRef::id(snapshot.stat_id(creature));
-        let chosen = snapshot
-            .creature(creature)
-            .map_or_else(String::new, |creature| creature.name.clone());
-        let name = self.row_title(key);
-        let changes = |row: &Row| row.key == key || all && row.creature == gone;
-        let mut new = self.rows(table).to_vec();
-        for row in new.iter_mut().filter(|row| changes(row)) {
-            if table == Table::Roster {
-                let old = row.name(snapshot);
-                row.overrides.insert("name".into(), old.into());
-            }
-            row.creature = Some(to.clone());
-            row.party_slot = None;
+    pub fn replacement_for(&self, table: Table, key: &str) -> Option<Replacement> {
+        let snapshot = self.snapshot.as_ref()?;
+        let catalogue = &snapshot.catalogue;
+        let rows = self.rows(table);
+        let missing = rows[index(rows, key)?].missing_creature(catalogue)?;
+        if catalogue.unreadable_ref(missing).is_some() {
+            return None;
         }
-        let words = match self.rows(table).iter().filter(|row| changes(row)).count() {
-            1 => format!("Replaced “{name}” with {chosen}."),
-            count => format!("Replaced {count} “{name}” rows with {chosen}."),
+        let rows: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.missing_creature(catalogue) == Some(missing))
+            .map(|(at, row)| ReplacementRow {
+                at,
+                key: row.key.clone(),
+                name: row.name(snapshot),
+            })
+            .collect();
+        Some(Replacement {
+            table,
+            owner: self.result_owner(Owner::Rows(table))?,
+            source: rows.iter().position(|row| row.key == key)?,
+            missing: missing.clone(),
+            rows,
+        })
+    }
+
+    /// Replace only the rows the DM saw, while they still need the same repair.
+    pub fn replace_creature(&mut self, offer: &Replacement, creature: Uuid, all: bool) -> bool {
+        let table = offer.table;
+        let source = &offer.rows[offer.source];
+        let chosen = self.snapshot.as_ref().and_then(|s| s.creature(creature));
+        let Some(chosen) = chosen.filter(|c| !c.linked && c.unavailable.is_none()) else {
+            self.acts
+                .refuse("That creature is no longer available. Choose another.");
+            return false;
+        };
+        if self.replacement_for(table, &source.key).as_ref() != Some(offer) {
+            self.acts
+                .refuse("The rows changed. Check them before choosing a replacement.");
+            return false;
+        }
+        let to = EntryRef::id(chosen.stat_id());
+        let name = &source.name;
+        let targets = if all {
+            &offer.rows[..]
+        } else {
+            std::slice::from_ref(source)
+        };
+        let target = offer
+            .all_rows()
+            .filter(|_| all)
+            .unwrap_or_else(|| format!("“{name}”"));
+        let words = format!("Replaced {target} with {}.", chosen.name);
+        let undo = if targets.iter().any(|row| row.name != *name) {
+            format!("Undo replace {target}")
+        } else {
+            format!("Undo replace {name}")
         };
         self.open.expanded = None;
-        let said = (words, format!("Undo replace {name}"));
-        self.row_act(table, key, said, &Sides::default(), |rows| *rows = new);
+        self.row_act(
+            table,
+            &source.key,
+            (words, undo),
+            &Sides::default(),
+            |rows| {
+                for target in targets {
+                    let row = &mut rows[target.at];
+                    if table == Table::Roster {
+                        row.overrides
+                            .insert("name".into(), target.name.clone().into());
+                    }
+                    row.creature = Some(to.clone());
+                }
+            },
+        );
+        true
     }
 
     // Adding.

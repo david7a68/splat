@@ -3538,8 +3538,9 @@ package that the campaign does not use offers `Choose for this campaign`. Add st
 joins with the stat block of its creature.
 
 A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
-replaces one row or, by default, all rows with that creature, and keeps their names and starting values. A
-creature file that Splat cannot read offers its repair in place of Edit. A row that Splat cannot read stays
+replaces one row or, by default, all rows with that creature, and keeps their names and starting values.
+The checkbox and result name the rows that share the missing creature. A party slot shows its key and
+points to Library. It never offers Replace. A creature file that Splat cannot read offers its repair in place of Edit. A row that Splat cannot read stays
 above the table with its line and its file. The fight waits until the DM repairs or removes that row, and names
 the rows: `Choose replacements for the 2 Cinder Wolf rows before you save or start a fight.`
 
