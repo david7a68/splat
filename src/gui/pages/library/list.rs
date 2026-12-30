@@ -1,6 +1,6 @@
 //! The list of the Library: the scope, the sections, the search with its filter, and the rows.
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
+use crate::gui::theme::{Density, FOCUS_WIDTH, M, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::facts::{self, Fact, Sort};
 use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
@@ -636,7 +636,9 @@ pub(super) fn entries_column(
         Some(Reveal::Start | Reveal::Top) => root.pages.lists.forget(&key),
         _ => {}
     }
-    let height = columns.row_height(compact);
+    // A side panel can fold the sections column without moving the rows.
+    let full = root.work_width(window, cx) - M * 2.;
+    let height = columns.row_height(full < px(super::SECTIONS_WIDTH));
     let scroller = kit::list_place::Rows(&handle, height);
     root.pages.lists.keep(&key, &scroller, count, |row| {
         let found = library.found()?;
