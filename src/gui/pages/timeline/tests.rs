@@ -689,7 +689,7 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
     fs::write(&path, "Night 1.\n").unwrap();
     shell.refresh_sessions();
     shell.show_page(crate::Page::Sessions);
-    shell.click("Use them as sessions");
+    shell.click("Use 1 numbered note as a session");
     let ford = shell.selected_session().unwrap();
     shell.click_through(&["id:plan-add-more-button", "Major event"]);
     let id = events(&mut shell)[0].id.clone();
@@ -703,7 +703,7 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
     shell.update_app(|app| app.timeline.save());
     undo_result(&mut shell, "Undo use as sessions");
     assert_eq!(fs::read_to_string(&path).unwrap(), "Night 1.\n");
-    shell.click("Use them as sessions");
+    shell.click("Use 1 numbered note as a session");
     let other = shell.selected_session().unwrap();
     assert_ne!(ford, other);
     shell.click_through(&["Timeline", ADD_TO, "No session", "Start Day 1"]);
@@ -1327,7 +1327,7 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
     shell.capture_step("timeline-hits__lookup-opens-short-event");
 }
 
-/// A short hint fits even when Outline and Lookup leave it two lines.
+/// A short hint fits even when it wraps between Outline and Lookup.
 #[test]
 fn an_empty_event_note_shows_only_the_scroll_it_needs() {
     let views = crate::gui::harness::layouts("empty-event", Seed::Campaign, |shell| {
@@ -1369,7 +1369,9 @@ fn an_empty_event_note_shows_only_the_scroll_it_needs() {
         (field.size.width, hint.size.height, page.size.height)
     });
     assert!(views.narrow.0 < views.desktop.0, "{views:?}");
-    assert!(views.compact.1 > views.desktop.1, "{views:?}");
+    assert!(views.narrow.1 > views.compact.1, "{views:?}");
+    assert_eq!(views.compact.1, px(crate::gui::theme::Type::Small.line()));
+    assert_eq!(views.compact.1, views.desktop.1, "{views:?}");
     assert!(
         views.minimum.2 < views.narrow.2 && views.desktop.2 < views.tall.2,
         "{views:?}"
@@ -1890,6 +1892,12 @@ fn a_journeys_checks() {
             Some("road")
         );
         assert!(!shell.shows_text("Changing tables keeps earlier rolls."));
+        edit(&mut shell, &journey, |e| e.duration = "2 days".into());
+        shell.click("Roll all 2");
+        assert_eq!(checks(&mut shell), [Some(0), Some(24)]);
+        shell.press("ctrl-z");
+        assert!(checks(&mut shell).is_empty(), "one Undo for both rolls");
+        edit(&mut shell, &journey, |e| e.duration = "3 days".into());
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
         shell.click("Roll empty rows (1)");
@@ -2328,18 +2336,22 @@ fn journey_checks_fit_between_the_panels() {
             };
             // As the plan grows past the width for compact controls the keys must stay distinct.
             if host == "plan" && shell.size().width == px(1200.) {
-                for width in [1096., 1097., 1683., 1684.] {
+                // Check both sides of 296 and 560 px in the plan, as well as the wider layouts.
+                for width in [1041., 1042., 1096., 1097., 1649., 1650., 1683., 1684.] {
                     shell.resize(width, 800.);
                     shell.capture_step("journey-plan__river-keys");
                     check_menu(shell);
+                    let title = format!("{heading} at high water");
                     if width == 1097. {
+                        assert!(shell.drawn_words().iter().any(|(text, _)| text == &title));
+                    }
+                    if width == 1042. {
                         // Only the heading is cut. The hint must still identify its table.
+                        assert!(!shell.drawn_words().iter().any(|(text, _)| text == &title));
                         shell.press("down down down");
                         shell.tab_into("Table for new rolls choices", 2);
                         shell.settle();
-                        let label = format!(
-                            "{heading} at high water · South Road.md · south-river-crossing"
-                        );
+                        let label = format!("{title} · South Road.md · south-river-crossing");
                         assert!(shell.drawn_words().iter().any(|(text, _)| text == &label));
                         shell.replace_in("Find a roll table", "crossing");
                     }
@@ -2401,12 +2413,23 @@ fn journey_checks_fit_between_the_panels() {
             assert!(typed.right().max(apply.right()) < lookup.left());
 
             let rest = "Roll empty rows (19)";
-            shell.click("Enter a roll for Day 10, 12:00");
+            shell.click(&field);
+            shell.press("escape");
             shell.tab_into(rest, 1);
             shell.expect_focus(rest);
             shell.capture_layout(&format!("journey-{host}-empty"));
-            assert!(shell.expect_unclipped(rest).right() < lookup.left());
+            let batch = shell.expect_unclipped(rest);
+            assert!(batch.right() < lookup.left());
+            assert!(shell.expect_unclipped(&field).bottom() <= batch.top());
+            assert!(batch.bottom() <= shell.expect_bounds(input, "the first roll").top());
             assert!(shell.drawn_words().iter().any(|(text, _)| text == rest));
+            // Scroll past the middle of the last field, as for the first row.
+            let last = "Enter a roll for Day 10, 12:00";
+            let at = shell.scroll_into_view(last);
+            shell.turn_wheel(at, -f32::from(typed.size.height));
+            shell.expect_unclipped(last);
+            shell.click(last);
+            shell.expect_focus(last);
             shell.click(input);
             shell.press("enter");
             dismiss(shell);
@@ -2422,6 +2445,8 @@ fn journey_checks_fit_between_the_panels() {
             shell.scroll_into_view(&field);
             shell.capture_layout(&format!("journey-{host}-earlier"));
             shell.expect_words(&north);
+            let batch = shell.expect_unclipped("Roll all 19");
+            assert!(shell.expect_unclipped(&field).bottom() <= batch.top());
             let changed = on_disk(&path, &id);
             assert_eq!(changed.checks_table.as_deref(), Some("north-ford"));
             assert_eq!(changed.checks, saved.checks);

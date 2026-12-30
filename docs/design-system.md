@@ -543,7 +543,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px).spans(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
 | Pane steps (`pane_step`) | `pane_step::list_home(list, window, cx)`, `home(handle, window, cx)`, `home_action(act, window, cx)`, `request(id, window, cx)`, `neighbor(at, count)`, `stop(name, element)`, `leave(page, window, cx)`, `form(context, leave)`, `page_form(context, leave)`, `saved_page_form()`, `held_form(id, kind, name, show)`, `held_row(what, name, link)` | A held form is one link in the page header with its kind and name. After a search field or picker takes its own Escape, the next Escape leaves the inline form. F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. When a form, a dialog or a panel closes, the keyboard goes back to the control that had it before, if that control is still drawn. If a link keeps the keyboard until the DM moves into the panel, closing the panel returns to the link. A dialog that the run page draws (setup, fight and results) gives it to the page, whose keys play the fight. When only one control goes away, the latest before it in the same part of the window gets the keyboard, but never a text that the DM left. Another page ends the return. Call `list_home` for the list of the page each draw, and `home` for a document: Escape goes back only to a list. Use `home_action` when the page must choose which editor gets the keyboard. Otherwise `Segmented` offers its selected tab. Only a button or field with the requested ID takes the keyboard on this draw |
-| Page header (`title`) | `Header::new(name).tabs(Segmented).count(Option<words>).status(Option<StatusLink or MenuButton>).quiet(act).main(act).more(item)`, then `.draw(room, window, cx)` with the page's width; `.scope(Option<Dropdown>, least, window)` for the one menu that chooses what the whole page shows (the sources of the Library). It stands after the name, and `least` is the width that it keeps. `.picker(Option<control>, width)` takes that place for a control that keeps its width (`Find member`); `.switch(Option<Switch>)` for a setting of the whole page; `.held(Option<StatusLink>)` for `pane_step::held_form`; `.news(Status)` for what work in the background says | One line, one height and one rule on every page. The main act gets the frame and Ctrl+N. `title::header_line(heading, actions, held, tight)` serves Session: one line, and the heading is cut first; its link to an unsaved form stands after the acts, which follow the title there. See [Page headers](#page-headers) |
+| Page header (`title`) | `Header::new(name).tabs(Segmented).count(Option<words>).status(Option<StatusLink or MenuButton>).quiet(act).main(act).more(item)`, then `.draw(room, window, cx)` with the page's width; `.scope(Option<Dropdown>, least, window)` for the one menu that chooses what the whole page shows (the sources of the Library). It stands after the name, and `least` is the width that it keeps. `.picker(Option<control>, width)` takes that place for a control that keeps its width (`Find member`); `.switch(Option<Switch>)` for a setting of the whole page; `.held(Option<StatusLink>)` for `pane_step::held_form`; `.news(Status)` for what work in the background says | One line, one height and one rule on every page. The main act gets the frame and Ctrl+N. Session uses `title::header` to wrap actions beside Lookup, while recording or editing details. On one line `title::header_line(heading, actions, held, tight)` cuts the heading first; its link to an unsaved form stands after the acts, which follow the title there. See [Page headers](#page-headers) |
 | New key (`new_key`) | `Button::new_key(window, cx)`, `MenuButton::new_key(window, cx)`, `new_key::claim(words, press, window, cx)` | The one act of Ctrl+N. The first claim in a frame has the key, and its words stand in F1. `Header::main` claims it for you. Claim it yourself only for an act outside a header. Call it while the page is built |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.on_page()`, `.reading()`, `.ruled(bool)`, `.foot(px)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The reader’s focus frame starts `XS` before its text edge, so the words and the scroll bar keep their places. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs more than 2 px past the column. Give empty space under the content with `.foot(px)`, not with padding. The room that a result takes over the last rows counts as empty space too. No bar shows for that space alone. When the DM scrolls into the space, the bar comes, because rows are then hidden above. The bar stays while the DM drags its handle. The keyboard stops on a reader when words are out of sight: below it, above it, or under a result. A result behind a dialog hides none. A `.fit()` column in a menu or a dialog gets no room for a result. Give one that stands on a page `.on_page()`: its last row then goes clear of the result, and its height does not change |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
@@ -1180,6 +1180,8 @@ A link to an object, and a row of a search result, shows a card with the object'
   form around it, then the panel. Ctrl+S saves the text there, or saves and closes the form. Both keys ask
   `keyboard` in `src/gui/pages/world/reader.rs` where the keyboard is.
   The Encounters editors give Lookup a smaller default when it shares the page with creature search.
+  Beside a session draft, size Lookup from the space left after the rail. Keep that width when the left
+  panel opens or closes. A saved width takes precedence.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
   reaches a column splitter.
 
@@ -4400,8 +4402,8 @@ that lost its access, a failed read or a conflict affects only its own row.
 A session folder can have notes that Splat did not make, for example in an Obsidian vault. While the campaign has
 no session, the Session page lists them all in a box that scrolls: number, date, title and the file with its
 folder. The list uses the width of the page. A long path keeps its end, so the file name
-stays in view. `Use them as sessions` stands under
-it, before `New session…`. Splat writes only on the press.
+stays in view. Below the list, before `New session…`, the button counts only the numbered notes,
+even after they scroll out of view (`Use 2 numbered notes as sessions`). Splat writes only on the press.
 
 - The file name determines which notes can become sessions (`sessions/old_notes.rs`). The list uses the
   number, title and date from the note. The file name supplies only missing values.
@@ -4442,7 +4444,8 @@ use the same name. After it stand the word for where the session is (**Play**, b
 button (**Edit date**). The actions are **Record**, **End play** in play, and one bordered act, **Play session**
 or **Return to play**. The menu at the end holds the rare acts: **New session…** (Ctrl+N), **Templates**, **Show
 party** when it is hidden, then **Rename…**, **Switch play to this session** and the delete. The picker and the
-actions stay in place above the panes when the view changes. While the open note needs a choice or could not be
+actions stay in place above the panes when the view changes. Beside Lookup, wrap the actions below
+the title before cutting the title. While the open note needs a choice or could not be
 saved, other sessions wait, and the header says why.
 
 The header picker gives each session one line with the number and title, its word when that is not **Played**, and the date
@@ -4632,7 +4635,7 @@ folder for now and press F5 before using the Undo.
 Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
 a processing job, a scene draft, a tracker change or a Timeline event still needs it. A fight started from
 the plan needs that session’s ID until the fight ends, even if the DM pauses during setup. Apply the same
-check to Undo of a separation and Undo of **Use them as sessions**.
+check to Undo of a separation and Undo of the numbered note import.
 
 **Last time.** One line above the draft, beside **Events** where there is room, links the previous session and
 shows its recap: the words under **What happened**, else the recap of its newest processed recording, else the
@@ -4994,6 +4997,9 @@ the page is too short for that, it gets empty room until the keyboard leaves the
 opens comes into view. Ctrl+Home goes to the first line of the note, with what stands above it when both fit, and
 Page Up goes on over the rows.
 
+When a row starts at the draft, align its first words or mark with the note text. This includes the
+**Events** caret, **Carry over** on its own line, **Add** (or **Fight** without icons) and the save mark.
+
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first and a field that finds or names one. The second line of a
 row says whether the plan has it, its difficulty and its creatures. An encounter with unsaved changes says **Draft**
 and gives the facts of the draft, as its row in the plan does. Two files with one name show the end of their folders
@@ -5197,7 +5203,8 @@ in the middle. Put the file and key below the heading until there is room for th
 Keep the chosen key when a heading changes. If the DM chooses **No checks** while there are results,
 ask them to clear the results first. Let the dice and interval wrap below the chosen table.
 Keep the dot before the dice only when they fit beside the table.
-Size **Roll all** to its words. Explain that earlier rolls stay only once there is a roll.
+Put **Roll all** or **Roll empty rows** after the table and dice, before the individual checks.
+Tab from the table reaches it first. Size it to its words. Explain that earlier rolls stay only once there is a roll.
 The form and the **Events** row show each check on one line when it fits. Wrap the controls below
 the day when space is short. Keep the input in place when **Roll** becomes **Use roll**.
 Before the first day, use
