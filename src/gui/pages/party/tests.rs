@@ -1844,6 +1844,42 @@ fn party_read_feedback() {
     shell.capture_step("party-read__failed");
 }
 
+#[test]
+fn the_first_read_failure_stays_with_refresh() {
+    let views = crate::gui::harness::layout(
+        "party-first-read-failed",
+        Seed::Campaign,
+        |shell| {
+            shell.open_linked_party();
+            shell.settle();
+            let finish = shell.update_app(|app| {
+                let reader = &mut app.party.reader;
+                reader.members.clear();
+                reader.sheets.clear();
+                reader.loaded = false;
+                reader.hold_roster()
+            });
+            finish(Err("No roster reply.".into()));
+            shell.settle();
+        },
+        |shell| {
+            let reason = shell.expect_text("No roster reply.".into());
+            let wait = shell
+                .text_bounds(|text| text.starts_with("Retry in "))
+                .expect("visible retry time");
+            let refresh = shell.expect_unclipped("Refresh party");
+            let new = shell.expect_unclipped("New character…");
+            assert!(reason.bottom() <= wait.top() && wait.bottom() <= refresh.top());
+            assert!(refresh.top() - reason.bottom() < px(64.));
+            assert!(refresh.right() <= new.left());
+            shell.expect_unclipped("Party inventory").right() - refresh.left()
+        },
+    );
+    // The whole recovery line fits even at minimum size.
+    assert_eq!(views.minimum, views.desktop);
+    assert_eq!(views.compact, views.full_4k);
+}
+
 const STATE: &str = "id:party-sheet-sync";
 
 /// The state of a sheet's sync, its rests, and the values that wait for a read.

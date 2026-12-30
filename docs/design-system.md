@@ -5828,7 +5828,8 @@ preview do not count.
 - The [header](#page-headers) has `Find member`, the `Combat sync` switch, the state, `Rest`, one button for the next
   step to the sheets and `New character`. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
-  last waits with the retry time after a failure. Before the first successful read, the member’s name from
+  last waits with the retry time after a failure. If the first roster read fails, put the reason and retry
+  time above **Refresh party** and keep **New character** secondary. Before the first successful read, the member’s name from
   the roster heads the sheet. A screen reader announces the heading. The sheet has the same button beside
   `Not read yet.`, because the header of a narrow page can have it in `⋯`. The button stays during a read. The
   state gives the connection, `Last read …` and the HP source. While Splat is connected, the icon alone gives the
