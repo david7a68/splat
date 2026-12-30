@@ -2154,9 +2154,18 @@ pub fn make_npc_note(
     index: Option<&ContentIndex>,
     entry: &Entry,
 ) -> Result<MadeNote, String> {
-    let (name, kind) = (&entry.name, &WorldType::NPC);
+    make_named_npc_note(campaign, index, entry.id, &entry.name)
+}
+
+pub fn make_named_npc_note(
+    campaign: &Campaign,
+    index: Option<&ContentIndex>,
+    creature: Uuid,
+    name: &str,
+) -> Result<MadeNote, String> {
+    let kind = &WorldType::NPC;
     let relative = planned_entry(campaign, index, name, kind)?;
-    let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
+    let link = serde_yaml_ng::to_value(EntryRef::id(creature)).map_err(|e| e.to_string())?;
     let id = crate::hermetic::new_uuid();
     let text = new_text(
         campaign,

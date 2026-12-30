@@ -73,7 +73,7 @@ pub(super) fn pane(
     let mut joins: &[Wave] = &[];
     match &row.kind {
         RowKind::Unread(_) => {}
-        RowKind::Draft { summary, .. } => {
+        RowKind::Draft { id, summary, .. } => {
             let buttons = row.items.iter().enumerate().map(|(at, item)| {
                 let id = name_id(format!("{}:{at}", row.id));
                 let button = if at == 0 {
@@ -95,6 +95,9 @@ pub(super) fn pane(
                         .iter()
                         .filter_map(|item| item.blocked.clone().map(kit::secondary_text)),
                 );
+            if let Some((file, words)) = root.app.encounters.draft_notes(*id) {
+                body = with_notes(body, file, words, &scroll);
+            }
         }
         RowKind::Ready {
             context,
@@ -610,16 +613,7 @@ fn preparation(
                 .child(kit::secondary_text(detail))
         }));
     }
-    if !preview.notes.is_empty() {
-        let notes = kit::Markdown::new("ledger-notes", preview.notes.clone())
-            .read_note()
-            .document(preview.file.clone())
-            .compact()
-            .jump_in(scroll);
-        body = body
-            .child(kit::group_heading("Read-aloud and notes", 0, false))
-            .child(notes);
-    }
+    body = with_notes(body, preview.file.clone(), preview.notes.clone(), scroll);
     if !preview.loot.is_empty() {
         body = body.child(kit::group_heading(
             "Encounter loot",
@@ -631,6 +625,24 @@ fn preparation(
         }
     }
     body
+}
+
+fn with_notes(
+    body: Div,
+    file: crate::lookup::NoteFile,
+    words: std::sync::Arc<str>,
+    scroll: &gpui::ScrollHandle,
+) -> Div {
+    if words.is_empty() {
+        return body;
+    }
+    let text = kit::Markdown::new("ledger-notes", words)
+        .read_note()
+        .document(file)
+        .compact()
+        .jump_in(scroll);
+    body.child(kit::group_heading("Read-aloud and notes", 0, false))
+        .child(text)
 }
 
 fn numbers(member: &Participant, carry: &Carry) -> [String; 3] {

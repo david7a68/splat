@@ -341,6 +341,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     open_encounter(&mut shell, "Shrine of Cinders");
     shell.replace_in("Read-aloud and notes", "The bell rings.");
     shell.click("Back to encounters");
+    shell.expect_words("The bell rings.");
     shell.press("ctrl-enter");
     assert!(!shell.encounter_editor_open());
     shell.click("Save and start");
@@ -373,7 +374,8 @@ fn encounter_drafts_layout() {
         shell.press("enter");
         shell.type_text("2 Cinder Wolf");
         shell.press("enter");
-        shell.replace_in("Read-aloud and notes", "The lantern signals the ambush.");
+        let cue = "The lantern signals the ambush.";
+        shell.replace_in("Read-aloud and notes", cue);
         shell.click("Back to encounters");
         shell.update_app(|app| {
             app.encounters.simulate_scale(120, 0);
@@ -382,9 +384,14 @@ fn encounter_drafts_layout() {
         shell.capture_layout("encounter-drafts");
         shell.expect_unclipped("Unsaved encounter: The bridge");
         shell.expect_unclipped("Show The bridge");
-        shell.expect_unclipped("Save and start");
+        let start = shell.expect_unclipped("Save and start");
         let row = shell.expect_unclipped("Select The bridge");
         let pane = shell.expect_unclipped("Selected encounter pane");
+        let words = shell.expect_text(cue.into());
+        assert!(
+            pane.contains(&words.center()) && words.top() >= start.bottom(),
+            "the selected draft shows its cue below the actions before any search"
+        );
         for region in [row, pane] {
             for fact in ["2 × Cinder Wolf", "XP 400", "2,400 to Moderate"] {
                 assert!(
@@ -407,11 +414,17 @@ fn encounter_drafts_layout() {
         );
         shell.settle();
         let row = shell.expect_unclipped("Select The bridge");
-        let excerpt = shell.expect_text("The lantern signals the ambush.".into());
-        assert!(
-            row.contains(&excerpt.center()),
-            "the draft shows the matching line"
-        );
+        for region in [row, pane] {
+            assert_eq!(
+                shell
+                    .texts()
+                    .iter()
+                    .filter(|(text, at)| text == cue && region.contains(&at.center()))
+                    .count(),
+                1,
+                "the draft shows the matching line in {region:?}"
+            );
+        }
         shell.capture_layout("encounter-draft-match");
         shell.press("escape");
         for creature in ["Cinder Wolf", "Ember Cultist"] {
@@ -3346,8 +3359,17 @@ fn a_members_changes_and_its_replacement() {
     shell.expect_words("XP 600");
     shell.click("All members of Watch are hostile to the party");
     shell.expect_words("XP 400");
+    let expect_side = |shell: &mut Shell, side: &str| {
+        let field = shell.expect_unclipped("Changed side value");
+        shell
+            .unique_text(|text, at| text == side && field.contains(&at.center()))
+            .expect("the member’s current side");
+    };
+    expect_side(&mut shell, "Watch");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
-    shell.click("Same as group");
+    shell.click("Use group side");
+    expect_side(&mut shell, "Rivals");
+    shell.expect_no_target("Use group side", "the member now follows the group");
     assert_eq!(
         shell.read_app(|app| app.encounters.changing(&key).unwrap().values.unwrap().side),
         None
@@ -3395,6 +3417,7 @@ fn a_members_changes_and_its_replacement() {
         &format!("id:roster-side:{}", captain.key),
         "an override owns the side",
     );
+    shell.expect_unclipped("Use row side");
     shell.click(&format!("id:changes-side:{}", captain.key));
     shell.click(Query::menu("Watch"));
     shell.click("Save encounter");
@@ -4039,6 +4062,7 @@ fn group_side_rule_layout() {
         shell.click(&format!("id:roster-edit:{member}"));
         shell.scroll_into_view("Maximum HP: how it changes");
         let alone = measure(shell, "group-member-side-rule");
+        shell.expect_unclipped("Use group side");
         shell.expect_words(SCOUTS);
         shell.expect_unclipped(MEMBER);
         assert_eq!(
@@ -5316,6 +5340,47 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
 /// The item browser: its quantity, its filter and its link are those of the saved line.
 #[test]
 fn browse_loot_sources() {
+    fn restore_item(shell: &mut Shell, field: &str, name: &str, owner: &str, capture: &str) {
+        shell.click("Filter loot by rarity");
+        shell.click_starting("Uncommon (");
+        shell.click("Increase loot quantity");
+        let add = format!("Add {name} Lantern to {owner}");
+        if owner == "loot" {
+            shell.type_in(field, name);
+        } else {
+            let all = format!("All items for {owner}");
+            shell.click(&all);
+            shell.replace_in(field, &format!("{name} Lantern"));
+            assert!(
+                shell.has_target(&add),
+                "quick suggestions include all rarities"
+            );
+            shell.click(&all);
+        }
+        shell.expect_no_target(&add, "the package gives the lantern no rarity");
+        assert!(
+            shell.has_target("Clear rarity"),
+            "clear a filtered miss without opening a menu"
+        );
+        shell.scroll_into_view("Clear rarity");
+        shell.expect_unclipped("label:Uncommon");
+        shell.expect_unclipped("Clear rarity");
+        shell.capture_step(capture);
+        shell.click("Clear rarity");
+        shell.expect_no_target("Clear rarity", "the filter is off");
+        // The creature picker draws its rows inside the scrolling roster.
+        // Bring the list back into view before looking for its first row.
+        shell.scroll_into_view("Loot items");
+        shell.expect_target(&add, "clearing rarity restores the matching item");
+        shell.scroll_into_view(&add);
+        shell.expect_unclipped(&add);
+        assert_eq!(
+            shell.whole_rows("loot-suggest-item:"),
+            1,
+            "the search still limits the results"
+        );
+    }
+
     let visible = crate::gui::harness::layout(
         "encounter-item-browser",
         Seed::Loot,
@@ -5428,6 +5493,7 @@ fn browse_loot_sources() {
                 shell.click("Add loot to the encounter");
                 shell.press("enter");
                 assert_eq!(loot(shell).last(), Some(&item.link));
+                shell.choose_menu("Filter loot by rarity", "Clear rarity");
             }
             shell.click("Back to participants");
             let actor = shell.roster_lines().pop().unwrap();
@@ -5486,6 +5552,24 @@ fn browse_loot_sources() {
                 );
             }
             shell.capture_layout("creature-table-browser");
+            shell.click(&items);
+            let name = if shell.size().width == px(1200.) {
+                "Amber"
+            } else {
+                "Veilglass"
+            };
+            let held = shell.read_app(|app| app.encounters.loot(&key));
+            restore_item(shell, &field, name, &owner, "creature-item-miss");
+            shell.click(&format!("Add {name} Lantern to {owner}"));
+            let now = shell.read_app(|app| app.encounters.loot(&key));
+            assert_eq!(now.len(), held.len() + 1);
+            let expected = format!("2× {name} Lantern");
+            assert_eq!(
+                splat_encounters_ui::loot_editor::shown(now.last().unwrap()),
+                Some(expected.as_str())
+            );
+            shell.click("Undo add loot");
+            assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), held);
             (rows, width)
         },
     );
@@ -5507,21 +5591,14 @@ fn browse_loot_sources() {
         shell.click_through(&["Choose gems", "Roll now"]);
         shell.scroll_into_view("Add to loot");
         shell.capture_step("loot-sources__00-preview");
-        shell.click_through(&[
-            "Clear roll",
-            "All items for the encounter",
-            "Filter loot by rarity",
-        ]);
-        shell.click_starting("Uncommon (");
-        shell.type_in("Add loot to the encounter", "Veilglass");
-        shell.expect_no_target(
-            "Add Veilglass Lantern to loot",
-            "the package gives the lantern no rarity",
+        shell.click_through(&["Clear roll", "All items for the encounter"]);
+        restore_item(
+            shell,
+            "Add loot to the encounter",
+            "Veilglass",
+            "loot",
+            "loot-sources__01-miss",
         );
-        shell.click("Filter loot by rarity");
-        shell.click("Clear rarity");
-        shell.click("Increase loot quantity");
-        shell.scroll_into_view("Add Veilglass Lantern to loot");
         shell.capture_step("loot-sources__02-lantern");
         one_lantern_source(shell);
         shell.click("Add Veilglass Lantern to loot");
