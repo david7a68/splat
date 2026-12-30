@@ -3051,7 +3051,8 @@ fn links_of_the_session_note() {
 
 fn fight_copy(words: &str, name: &str) -> String {
     let id = words.lines().find(|line| line.starts_with("splat_id:"));
-    let copy = words.replace(id.unwrap(), &format!("splat_id: {}", Uuid::new_v4()));
+    let new = crate::hermetic::new_uuid();
+    let copy = words.replace(id.unwrap(), &format!("splat_id: {new}"));
     copy.replace("Bridge Ambush", name)
 }
 

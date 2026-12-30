@@ -744,7 +744,7 @@ fn add_the_first_campaign() {
         shell.read_app(|app| app.campaigns.form_reason_words()),
         Some("Type a name to start a campaign, or open an existing folder.")
     );
-    let folder = tempfile::tempdir().expect("a folder");
+    let folder = shell.external_folder("Table");
     let future = folder.path().join("not-created");
     shell.update_app(|app| app.campaigns.set_form_path(future.to_str().unwrap()));
     shell.update_app(|app| app.campaigns.set_form_path(""));
@@ -914,13 +914,13 @@ fn the_first_campaign_from_its_page() {
     assert_eq!(shell.page(), Page::Party);
 
     // An Obsidian vault has no campaign yet. Its folder gives the name, and one Enter makes it.
-    let vaults = tempfile::tempdir().unwrap();
+    let mut shell = Shell::new("first-vault", Seed::Empty);
+    let vaults = shell.external_folder("Vaults");
     let [first, second] = ["Barovia", "Salt Road"].map(|name| vaults.path().join(name));
     for vault in [&first, &second] {
         std::fs::create_dir(vault).unwrap();
         std::fs::write(vault.join("Inn.md"), "An inn.\n").unwrap();
     }
-    let mut shell = Shell::new("first-vault", Seed::Empty);
     for vault in [&first, &second] {
         crate::hermetic::closed::next_folder(vault.clone());
         shell.click("Open an existing folder");
@@ -958,7 +958,7 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     shell.show_page(Page::World);
     assert!(shell.read_app(|app| !app.campaigns.import_open()));
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("", "")));
-    let folder = tempfile::tempdir().unwrap();
+    let folder = shell.external_folder("Local");
     shell.type_in("Campaign name", "This table");
     shell.replace_in("Folder", &folder.path().to_string_lossy());
     shell.click("Create campaign");
