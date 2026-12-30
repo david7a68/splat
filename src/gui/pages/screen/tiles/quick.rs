@@ -113,7 +113,9 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             continue;
         };
         let (button, width) = press(room, action, words, Some((n + 1, holds && !paused)));
-        buttons.push(trackers::quick_button(button, width));
+        let mark =
+            super::super::tracker_target(root, crate::trackers::Target::Quick(chosen.clone()));
+        buttons.push(trackers::quick_button(button.mark(mark), width));
     }
     let more = more_line(chosen.len() - shown.len()).map(|words| {
         let row = kit::wrapping_row().gap(S).child(kit::secondary_text(words));

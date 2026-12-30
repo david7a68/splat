@@ -133,6 +133,28 @@ impl Made {
     }
 }
 
+struct Press {
+    made: Rc<Made>,
+    quick: Option<ActionRef>,
+}
+
+impl Press {
+    /// The controls that identify the press, including after its result has gone.
+    fn shown_by(&self, target: &Target) -> bool {
+        match target {
+            Target::Line(line) => self.made.object == *line,
+            Target::Quick(action) => self.quick.as_ref() == Some(action),
+            Target::Due => self.made.notice.is_some(),
+        }
+    }
+}
+
+pub enum Target {
+    Line(String),
+    Quick(ActionRef),
+    Due,
+}
+
 fn due_ids(rows: &[DueRow]) -> HashSet<&NoticeRef> {
     rows.iter().map(|row| &row.notice.id).collect()
 }
@@ -167,6 +189,8 @@ pub struct Trackers {
     /// The results of deletions from a history, by house rule note and entry.
     pub deleted: Acts<Trackers>,
     made: HashMap<String, Rc<Made>>,
+    /// Each Undo and Redo keeps its own press, even after another on the same line.
+    presses: HashMap<ResultOrder, std::rc::Weak<Press>>,
     /// Each add points at the Timeline's own ticket.
     added: HashMap<ResultOrder, (std::rc::Weak<Made>, String, bool)>,
     pub asking: Option<Asking>,
@@ -541,6 +565,10 @@ impl Trackers {
         now: Option<Clock<'_>>,
         act: Act<'_>,
     ) -> Result<(), String> {
+        let quick = match &act {
+            Act::Press { action, .. } => Some((*action).clone()),
+            _ => None,
+        };
         let seen = self.today.clone();
         if let Some(now) = now {
             self.follow_clock(now);
@@ -573,24 +601,29 @@ impl Trackers {
             title,
             outcome,
         });
-        let press = made.clone();
+        let step = Rc::new(Press {
+            made: made.clone(),
+            quick,
+        });
+        self.presses.retain(|_, press| press.strong_count() > 0);
+        self.presses.insert(made.id, Rc::downgrade(&step));
         let mut removed = None;
         let undo = format!("Undo: {}", made.label);
         self.acts
             .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
-                if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(&press))
-                {
+                let press = &step.made;
+                if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(press)) {
                     if removed.is_none() {
-                        trackers.refused_undo(&press, &why);
+                        trackers.refused_undo(press, &why);
                         if why == LEDGER_CHANGED {
-                            return Err(trackers.changed_press(&press));
+                            return Err(trackers.changed_press(press));
                         }
                     }
                     return Err(why);
                 }
                 if removed.is_none() {
-                    trackers.show(&press);
-                } else if let Some(event) = trackers.event_of(&press) {
+                    trackers.show(press);
+                } else if let Some(event) = trackers.event_of(press) {
                     let words = format!("“{}” stays on the Timeline.", press.title);
                     trackers.acts.say(event.to_owned(), words);
                 }
@@ -598,6 +631,13 @@ impl Trackers {
             });
         self.show(&made);
         Ok(())
+    }
+
+    pub fn shows_press(&self, id: ResultOrder, targets: &[Target]) -> bool {
+        self.presses
+            .get(&id)
+            .and_then(std::rc::Weak::upgrade)
+            .is_some_and(|press| targets.iter().any(|target| press.shown_by(target)))
     }
 
     fn event_of(&self, made: &Rc<Made>) -> Option<&str> {

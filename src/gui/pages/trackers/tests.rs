@@ -1236,11 +1236,45 @@ fn quick_actions_amounts_and_values() {
                 assert_eq!(value(&mut shell, "favor", None), 7);
             }
             shell.click("id:nav-Timeline");
+            let seven = fs::read(&ledger).unwrap();
             shell.press("ctrl-z");
             shell.expect_contains("Trackers · Crowd Favor changed to 7. Press again to undo.");
+            assert_eq!(fs::read(&ledger).unwrap(), seven);
             assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
             shell.press("ctrl-z");
             assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");
+            if leave == "ctrl-k" {
+                // On the starter grid Lookup is visible, but Crowd Favor is not.
+                let one = fs::read(&ledger).unwrap();
+                shell.click("DM screen");
+                shell.press("alt-1");
+                assert!(!shell.trackers_open());
+                shell.press("ctrl-shift-z");
+                assert_eq!(
+                    fs::read(&ledger).unwrap(),
+                    one,
+                    "name the hidden Redo first"
+                );
+                shell.expect_contains("Trackers · Crowd Favor changed to 7. Press again to redo.");
+                shell.press("ctrl-shift-z");
+                assert_eq!(fs::read(&ledger).unwrap(), seven);
+                shell.press("ctrl-t ctrl-t alt-1");
+                assert!(!shell.trackers_open());
+                if shell.has_target("Undo: Crowd Favor change") {
+                    shell.click(Query::under("current-result", "Dismiss this message"));
+                }
+                shell.expect_no_target("Undo: Crowd Favor change", "its result is hidden");
+                shell.press("ctrl-z");
+                assert_eq!(
+                    fs::read(&ledger).unwrap(),
+                    seven,
+                    "name the hidden Undo first"
+                );
+                shell.expect_contains("Trackers · Crowd Favor changed to 7. Press again to undo.");
+                shell.press("ctrl-z");
+                assert_eq!(fs::read(&ledger).unwrap(), one);
+                shell.click("id:nav-Timeline");
+            }
             shell.press("ctrl-t");
         }
         assert_eq!(value(&mut shell, "favor", None), 1, "{leave}");

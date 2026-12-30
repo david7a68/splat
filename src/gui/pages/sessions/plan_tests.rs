@@ -930,6 +930,27 @@ fn plan_rows_change_their_order() {
     shell.expect_contains("Timeline · ");
     shell.expect_contains("Press again to undo.");
     assert_eq!(shell.event_count(), events + 1);
+    // A second Add ends typing into the first step, but its Undo still takes the words.
+    let timeline = shell.update_app(|app| {
+        app.timeline.save();
+        app.timeline.path().unwrap().to_owned()
+    });
+    let camp = fs::read_to_string(&timeline).unwrap();
+    assert!(camp.contains("We camp."));
+    shell.click_through(&["Rest", "Add short rest to Timeline"]);
+    assert_eq!(shell.event_count(), events + 2);
+    shell.press("ctrl-z");
+    assert_eq!(shell.event_count(), events + 1);
+    assert!(shell.read_app(|app| app.sessions.open_plan_row().is_none()));
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.event_count(),
+        events + 1,
+        "the older rest still owns its words"
+    );
+    shell.expect_contains("Timeline · Added “Long rest”");
+    shell.expect_contains("Press again to undo.");
+    assert_eq!(fs::read_to_string(&timeline).unwrap(), camp);
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     assert_eq!(read(), without);
     shell.click_through(&["Recent actions", "Undo remove Goblin Wave"]);
