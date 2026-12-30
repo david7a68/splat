@@ -2270,7 +2270,8 @@ closes the panel, and the way back opens it again (`places::Places::left_lookup`
 first screen opens the note at its top. A passage further down comes to the top of the text, under the name.
 Its mark stays until the text changes or another passage opens. On a window wider than the page and the widest
 panel, a line ends the panel. While a Library draft whose file changed blocks it, say why above the entry. A
-session note or an event lists up to three lines under `Found here`, and a press goes to that line. World
+session note or an event lists up to three lines under `Found here`, and a press goes to that line.
+Opening another row from its menu goes to the match in that row. Find keeps its place only for the same text. World
 notes that cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a

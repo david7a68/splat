@@ -1450,15 +1450,20 @@ impl Lookup {
         })
     }
 
-    /// What a session or an event wrote, to open on its page. `source` is the byte of the match
-    /// that the reader shows.
-    pub fn written_to_open(&self, source: Option<usize>) -> Option<(WrittenIn, Option<Excerpt>)> {
+    /// Ask for the match in the session or event that will open on its page.
+    pub fn written_to_open(
+        &self,
+        source: impl FnOnce(&Written) -> Option<usize>,
+    ) -> Option<(WrittenIn, Option<Excerpt>)> {
         let Showing::Written(at) = self.showing() else {
             return None;
         };
         let note = self.written_at(at)?;
         let text = note.text.clone();
-        Some((note.place.clone(), source.map(|at| Excerpt { text, at })))
+        Some((
+            note.place.clone(),
+            source(note).map(|at| Excerpt { text, at }),
+        ))
     }
 
     pub fn entry_to_open(&self) -> Option<OpenEntry> {

@@ -50,6 +50,24 @@ pub(crate) struct WrittenView {
 }
 
 impl WrittenView {
+    /// A row menu can open the result before its preview has drawn. In that case use
+    /// the same first line the preview would show, never a position in the last note.
+    fn source(state: &mut State, lookup: &Lookup, note: &Written) -> Option<usize> {
+        if let Some(view) = &state.written
+            && view.key.0 == note.place
+            && view.key.2 == lookup.written_revision()
+            && let Some(at) = state.jump.find.current_source()
+            && note.text.is_char_boundary(at)
+        {
+            return Some(at);
+        }
+        let query = lookup.query().trim().to_lowercase();
+        Self::of(state, lookup, note, &query)
+            .first
+            .as_ref()
+            .map(|hit| hit.start)
+    }
+
     fn of<'a>(state: &'a mut State, lookup: &Lookup, note: &Written, query: &str) -> &'a mut Self {
         use crate::matching::{MATCH_LINE_WIDTH, cut_around, find_ignoring_case};
         let visit = (note.place.clone(), lookup.here.seen.passage);

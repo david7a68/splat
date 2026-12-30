@@ -447,12 +447,11 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         crate::gui::pages::party::open_member(root, id, cx);
         return;
     }
-    let state = &root.pages.lookup;
-    let written = state.written.as_ref();
-    let written = written.filter(|view| view.key.1 == root.app.lookup.here.seen.passage);
-    let excerpt = state.jump.find.current_source();
-    let excerpt = excerpt.or_else(|| Some(written?.first.as_ref()?.start));
-    if let Some((place, excerpt)) = root.app.lookup.written_to_open(excerpt) {
+    let state = &mut root.pages.lookup;
+    let lookup = &root.app.lookup;
+    if let Some((place, excerpt)) =
+        lookup.written_to_open(|note| super::WrittenView::source(state, lookup, note))
+    {
         return root.app.open_written(place, excerpt.as_ref());
     }
     let Some(mut open) = root.app.lookup.entry_to_open() else {
@@ -874,7 +873,11 @@ fn result_commands(
     let opens = root.app.lookup.result_opens(at);
     if let Some((label, blocked)) = opens.and_then(|(to, id)| page_of(&root.app, to, id)) {
         let open = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
+            let changed = root.app.lookup.here.highlight != Some(at);
             if root.app.lookup.preview_result(shown, at) {
+                if changed {
+                    root.pages.lookup.jump.find.leave();
+                }
                 open_shown(root, window, cx);
             }
         };
