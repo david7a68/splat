@@ -504,26 +504,48 @@ struct Grip {
     revision: Revision,
     index: usize,
     start: Point<Pixels>,
-    /// An edge changes the width or the height. The corner changes both.
-    axes: (bool, bool),
+    axes: Axes,
 }
 
-fn resized(card: &Card, dx: i32, dy: i32) -> Frame {
-    let change = |old: i32, by, min| old.saturating_add(by).max(old.min(min));
+/// The edges that move: -1 is the left or the top one, 1 the right or the bottom one. A corner
+/// moves two.
+type Axes = (i32, i32);
+
+/// The other edges stay where they are.
+fn resized(card: &Card, axes: Axes, dx: i32, dy: i32) -> Frame {
+    let change = |at: i32, old: i32, axis: i32, by: i32, min: i32| {
+        let new = old
+            .saturating_add(by.saturating_mul(axis))
+            .max(old.min(min));
+        let at = if axis < 0 {
+            at.saturating_add(old - new)
+        } else {
+            at
+        };
+        (at, new)
+    };
+    let (x, width) = change(card.x, card.width, axes.0, dx, 120);
+    let (y, height) = change(card.y, card.height, axes.1, dy, 60);
     Frame {
-        width: change(card.width, dx, 120),
-        height: change(card.height, dy, 60),
-        ..card.frame()
+        x,
+        y,
+        width,
+        height,
     }
 }
 
 /// The selected cards that this card is one of, or the card alone, each changed by as much.
-fn all_resized(tab: &super::Tab, id: &str, dx: i32, dy: i32) -> Vec<(String, Frame)> {
+fn all_resized(
+    tab: &super::Tab,
+    id: &str,
+    axes: Axes,
+    (dx, dy): (i32, i32),
+) -> Vec<(String, Frame)> {
     let ids = tab.with_selected(id);
     let cards = tab.board.cards().iter();
     cards
         .filter(|card| ids.contains(&card.id))
-        .map(|card| (card.id.clone(), resized(card, dx, dy)))
+        .map(|card| (card.id.clone(), resized(card, axes, dx, dy)))
         .collect()
 }
 
@@ -533,12 +555,50 @@ impl Grip {
             return None;
         }
         let card = tab.board.cards().get(self.index)?;
-        let delta = (mouse - self.start).map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
-        let (dx, dy) = (
-            if self.axes.0 { delta.x } else { 0 },
-            if self.axes.1 { delta.y } else { 0 },
-        );
-        Some(all_resized(tab, &card.id, dx, dy))
+        let by = (mouse - self.start).map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
+        Some(all_resized(tab, &card.id, self.axes, (by.x, by.y)))
+    }
+
+    /// The part of an edge or a corner that takes the drag.
+    fn handle(
+        self,
+        at: Bounds<Pixels>,
+        title: &str,
+        arrows: &Rc<arrows::Visible>,
+        cx: &Context<SplatRoot>,
+    ) -> Div {
+        use gpui::CursorStyle::*;
+        let (cursor, name) = match self.axes {
+            (-1, 0) => (ResizeLeftRight, "Resize the left of"),
+            (_, 0) => (ResizeLeftRight, "Resize the width of"),
+            (0, -1) => (ResizeUpDown, "Resize the top of"),
+            (0, _) => (ResizeUpDown, "Resize the height of"),
+            (-1, -1) => (ResizeUpLeftDownRight, "Resize the top left of"),
+            (1, -1) => (ResizeUpRightDownLeft, "Resize the top right of"),
+            (-1, _) => (ResizeUpRightDownLeft, "Resize the bottom left of"),
+            _ => (ResizeUpLeftDownRight, "Resize"),
+        };
+        let edge = self.axes.0 == 0 || self.axes.1 == 0;
+        let arrows = arrows.clone();
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+            let state = root.pages.canvas.viewport();
+            // An arrow that leaves the card keeps its own target.
+            if edge && let Some(arrow) = arrows.pressed(state.point(event.position), self.revision)
+            {
+                return arrow.act(root, arrows::Action::press(event), cx);
+            }
+            let start = event.position;
+            state.hand.set(Some(Hand::Resize(Grip { start, ..self })));
+            cx.stop_propagation();
+            cx.notify();
+        });
+        let handle = kit::placed(kit::h_flex(), at)
+            .items_center()
+            .justify_center()
+            // Another button and the wheel reach what is under the handle.
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, press);
+        kit::target(handle, format!("{name} {title}"))
     }
 }
 
@@ -556,71 +616,105 @@ fn grips(
         return None;
     }
     let rect = layout.rect(card);
-    let index = board.card_index(id)?;
-    let revision = layout.revision;
+    let grip = |axes| Grip {
+        revision: layout.revision,
+        index: board.card_index(id).unwrap(),
+        start: Point::default(),
+        axes,
+    };
     let target = theme::MIN_TARGET;
     let corner = rect.bottom_right() - point(theme::L, theme::L);
     // Inside the card an edge stays clear of the scroll bar of the words.
     let edge = rect.bottom_right() - point(S, S);
-    use gpui::{CursorStyle, size};
-    let parts = [
-        (
-            (true, false),
-            Bounds::new(
-                point(edge.x, rect.top()),
-                size(target, corner.y - rect.top()),
-            ),
-            CursorStyle::ResizeLeftRight,
-            "Resize the width of",
-        ),
-        (
-            (false, true),
-            Bounds::new(
-                point(rect.left(), edge.y),
-                size(corner.x - rect.left(), target),
-            ),
-            CursorStyle::ResizeUpDown,
-            "Resize the height of",
-        ),
-        (
-            (true, true),
-            Bounds::new(corner, size(target, target)),
-            CursorStyle::ResizeUpLeftDownRight,
-            "Resize",
-        ),
-    ];
     let title = super::title(root, id);
-    Some(parts.map(|(axes, at, cursor, name)| {
-        let arrows = arrows.clone();
-        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-            let state = root.pages.canvas.viewport();
-            // An arrow that leaves the card keeps its own target.
-            if axes != (true, true)
-                && let Some(arrow) = arrows.pressed(state.point(event.position), revision)
-            {
-                return arrow.act(root, arrows::Action::press(event), cx);
-            }
-            state.hand.set(Some(Hand::Resize(Grip {
-                revision,
-                index,
-                start: event.position,
-                axes,
-            })));
-            cx.stop_propagation();
-            cx.notify();
-        });
-        let mut handle = kit::placed(kit::h_flex(), at)
-            .items_center()
-            .justify_center()
-            // Another button and the wheel reach what is under the handle.
-            .cursor(cursor)
-            .on_mouse_down(MouseButton::Left, press);
-        if axes == (true, true) {
-            let icon = kit::icon(icons::DRAG, Type::Small, colors().accent);
-            handle = handle.child(icon.bg(colors().raised));
+    let handle = |axes, at| grip(axes).handle(at, &title, arrows, cx);
+    let right = Bounds::from_corners(point(edge.x, rect.top()), point(edge.x + target, corner.y));
+    let bottom = Bounds::from_corners(point(rect.left(), edge.y), point(corner.x, edge.y + target));
+    let icon = kit::icon(icons::DRAG, Type::Small, colors().accent);
+    Some([
+        handle((1, 0), right),
+        handle((0, 1), bottom),
+        handle((1, 1), Bounds::new(corner, gpui::size(target, target)))
+            .child(icon.bg(colors().raised)),
+    ])
+}
+
+/// All edges and corners of the group that has the keyboard. They lie outside the frame, clear of
+/// its name, and under the cards.
+fn group_grips(
+    root: &SplatRoot,
+    layout: &geometry::Layout,
+    cards: &[Card],
+    arrows: &Rc<arrows::Visible>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<Div> {
+    if !root.pages.canvas.free() {
+        return Vec::new();
+    }
+    let Some(card) = cards.iter().filter(|card| card.is_group()).find(|card| {
+        let focus = kit::focus::own_stop(&handle_id(card), window, cx);
+        focus.is_focused(window)
+    }) else {
+        return Vec::new();
+    };
+    let Some(index) = super::board(root).and_then(|board| board.card_index(&card.id)) else {
+        return Vec::new();
+    };
+    let rect = layout.rect(card);
+    let target = theme::MIN_TARGET;
+    let span = |axis: i32, from: Pixels, to: Pixels| match axis {
+        -1 => (from + XS - target, from + XS),
+        0 => (from + XS, to - XS),
+        _ => (to - XS, to - XS + target),
+    };
+    let title = card.caption();
+    let axes = [
+        (0, -1),
+        (0, 1),
+        (-1, 0),
+        (1, 0),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+    ];
+    let handles = axes.map(|axes| {
+        let (left, right) = span(axes.0, rect.left(), rect.right());
+        let (top, bottom) = span(axes.1, rect.top(), rect.bottom());
+        let at = Bounds::from_corners(point(left, top), point(right, bottom));
+        let start = Point::default();
+        let grip = Grip {
+            revision: layout.revision,
+            index,
+            start,
+            axes,
+        };
+        let handle = grip.handle(at, title, arrows, cx);
+        if axes.0 == 0 || axes.1 == 0 {
+            return handle;
         }
-        kit::target(handle, format!("{name} {title}"))
-    }))
+        let corner = point(
+            if axes.0 < 0 {
+                rect.left()
+            } else {
+                rect.right()
+            },
+            if axes.1 < 0 {
+                rect.top()
+            } else {
+                rect.bottom()
+            },
+        );
+        let mark = Bounds::new(corner - at.origin - point(XS, XS), gpui::size(S, S));
+        handle.child(
+            kit::placed(div(), mark)
+                .bg(colors().raised)
+                .border(theme::FOCUS_WIDTH)
+                .border_color(colors().accent),
+        )
+    });
+    handles.into()
 }
 
 key_table::actions! {
@@ -667,7 +761,10 @@ const BOARD_KEYS: &[kit::KeyRow<()>] = &[
     ),
     also(&[Chord::Ctrl("a")], "Select all note cards and text cards"),
     also(&[Chord::Ctrl("v")], "Paste a text card"),
-    also(&[Chord::Shift("f10")], "Show Add text and Add note here"),
+    also(
+        &[Chord::Shift("f10")],
+        "Show Add text, Add note here and Add group here",
+    ),
     also(&[Chord::Ctrl("+")], "Zoom in"),
     also(&[Chord::Ctrl("-")], "Zoom out"),
     also(&[Chord::Ctrl("0")], "Go back to 100%"),
@@ -686,7 +783,7 @@ pub(crate) fn key_sections() -> [key_table::Section; 3] {
         key_table::Section::in_mode("On the canvas", board, BOARD_KEYS)
             .orders(&[Chord::Ctrl("+"), Chord::Ctrl("-"), Chord::Ctrl("0")])
             .note(
-                "Type to start a text card. Enter on a group edits its name, and the arrow keys move it with its cards. Drag empty space to pan. Ctrl+wheel or a pinch zooms.",
+                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space to pan. Ctrl+wheel or a pinch zooms.",
             ),
     ]
 }
@@ -771,8 +868,12 @@ fn card_key_down(
         return false;
     }
     let card = super::board(root).and_then(|board| board.card(id));
-    // A group is never selected. It moves when it has the keyboard.
-    let group = card.is_some_and(Card::is_group) && matches!(action, CardKey::Move | CardKey::Far);
+    // A group is never selected. These keys act on it when it has the keyboard.
+    let group = card.is_some_and(Card::is_group)
+        && matches!(
+            action,
+            CardKey::Move | CardKey::Far | CardKey::Resize | CardKey::Remove
+        );
     if !matches!(action, CardKey::Neighbour) && !group && !card.is_some_and(Card::editable) {
         return false;
     }
@@ -793,6 +894,12 @@ fn card_key_down(
         }
         CardKey::Duplicate => {
             super::controls::duplicate(root, id, drag.revision);
+            return true;
+        }
+        CardKey::Remove if group => {
+            if !event.is_held && super::at_revision(root, drag.revision) {
+                remove_group(root, id);
+            }
             return true;
         }
         CardKey::Remove => {
@@ -822,7 +929,7 @@ fn card_key_down(
             && let Some(tab) = root.pages.canvas.tab()
             && tab.board.revision() == drag.revision
         {
-            let sizes = all_resized(tab, id, dx, dy);
+            let sizes = all_resized(tab, id, (1, 1), (dx, dy));
             root.pages.canvas.change(|board| board.resize(&sizes));
         }
         return true;
@@ -1234,6 +1341,13 @@ fn card_hit(r: Bounds<Pixels>, group: bool, at: Point<Pixels>) -> bool {
             || !r.inset(S).contains(&at))
 }
 
+fn remove_group(root: &mut SplatRoot, id: &str) {
+    let state = &mut root.pages.canvas;
+    if state.change(|board| board.remove_group(id)).is_some() {
+        state.resume();
+    }
+}
+
 fn group_menu(
     menu: ElementId,
     palette: ElementId,
@@ -1250,12 +1364,10 @@ fn group_menu(
         kit::menu::open_popup(palette.clone(), window, cx);
     });
     let remove = kit::MenuItem::new("Remove group").detail("Keep its cards");
+    let remove = remove.key("Delete");
     let remove = remove.removal().rule_before();
     let remove = remove.on_click(seen(cx, revision, move |root| {
-        let state = &mut root.pages.canvas;
-        if state.change(|board| board.remove_group(&gone)).is_some() {
-            state.resume();
-        }
+        remove_group(root, &gone);
     }));
     let layer = kit::LayerMenu::new(menu);
     layer.item(rename).item(color).item(remove)
@@ -1813,6 +1925,17 @@ fn background(
             let site = site();
             super::search(root, Placement::Add { site, from: None });
         }));
+        let group =
+            kit::MenuItem::new("Add group here…").on_click(seen(cx, revision, move |root| {
+                // Room for the name and two cards side by side.
+                let frame = Frame {
+                    x: at.0,
+                    y: at.1,
+                    width: CARD_WIDTH * 2 + GAP * 3,
+                    height: CARD_HEIGHT + GAP * 3,
+                };
+                super::controls::add_group(root, |board| board.add_group(frame, frame));
+            }));
         let paste = kit::MenuItem::new("Paste")
             .key("Ctrl+V")
             .on_click(cx.listener(move |root, _, window, cx| {
@@ -1835,6 +1958,7 @@ fn background(
         kit::LayerMenu::new(ADD_MENU.into())
             .item(text)
             .item(note)
+            .item(group)
             .item(paste)
             .item(fit)
             .at(here)
@@ -1933,6 +2057,13 @@ fn background(
             cx.notify();
         } else if matches!(state.mode, Mode::Browse) && !keeps_selection(event, cx) {
             state.select(None);
+            // The name or the border of a group gives it the keyboard, and shows its handles.
+            let cards = state.tab().map_or(&[][..], |tab| tab.board.cards());
+            let hit = |card: &&Card| card.is_group() && card_hit(layout.rect(card), true, point);
+            let group = cards.iter().rfind(hit).filter(|_| current);
+            if let Some(group) = group.map(|card| card.id.clone()) {
+                state.viewport().resume(&group);
+            }
             cx.notify();
         }
     });
@@ -2215,8 +2346,10 @@ pub(super) fn render(
                 .p(theme::L)
                 .child(kit::body_text(start))
         }));
+    let mut frame = Some(group_grips(root, &layout, &cards, &visible, window, cx));
     for groups in [true, false] {
         if !groups {
+            plane = plane.children(frame.take().into_iter().flatten());
             plane = plane.children(arrows.take());
         }
         for card in cards.iter().filter(|c| c.is_group() == groups) {
