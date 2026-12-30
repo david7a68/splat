@@ -2992,6 +2992,63 @@ fn note(shell: &mut Shell, relative: &str, fields: &str) {
     });
 }
 
+pub(crate) const HOUND_ATTACKS: [&str; 2] = ["Frost Bite", "Ember Bite"];
+
+pub(crate) fn twin_hounds(shell: &mut Shell) -> [uuid::Uuid; 2] {
+    let ids = [1, 2].map(|n| splat::character::stable_id(&format!("visual:note:twin-hound-{n}")));
+    for (at, id) in ids.iter().enumerate() {
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: creature\nsplat_name: Twin Hound\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n"
+        );
+        let relative = format!("Notes/Twin Hound {at}.md");
+        let body = format!(
+            "## Actions\n\n**{}.** Hit: 3 piercing damage.\n",
+            HOUND_ATTACKS[at]
+        );
+        let text = splat::content::formats::fixture(&relative, &fields, &body).unwrap();
+        crate::test_support::write_note_fixture(&shell.campaign().path, &relative, None, &text)
+            .unwrap();
+    }
+    shell.update_app(read_fights);
+    ids
+}
+
+fn hound_choices(shell: &mut Shell) {
+    for at in 0..2 {
+        let file = format!("Twin Hound {at}.md");
+        shell.expect_words(&file);
+        let label = shell.target_starting(&format!("Twin Hound · {file} · "));
+        shell.expect_unclipped(&label);
+        shell.accessible("ListBoxOption", &label);
+    }
+}
+
+#[test]
+fn matching_creatures_keep_their_files_in_the_list_and_form() {
+    let views = crate::gui::harness::layouts("run-hound-files", Seed::Groups, |shell| {
+        open_saved(shell, RUN);
+        let ids = twin_hounds(shell);
+        shell.screen_reader();
+        shell.press("ctrl-g");
+        shell.type_text("twin hound");
+        hound_choices(shell);
+        shell.capture_layout("run-hound-files-list");
+        shell.press("enter");
+        let picked = shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id);
+        let at = ids.iter().position(|id| *id == picked).unwrap();
+        shell.expect_contains(&format!("Twin Hound {at}.md"));
+        shell.capture_layout("run-hound-files-form");
+        shell.read(|root| root.pages.run.roster_scroll.bounds().size)
+    });
+    assert!(views.minimum.height < views.narrow.height);
+    assert!(
+        views.compact.height < views.desktop.height && views.desktop.height < views.tall.height
+    );
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
+}
+
 #[test]
 fn a_creature_is_found_or_made_up_and_joins() {
     const FIELD: &str = "Find a creature or a group";
@@ -3029,17 +3086,13 @@ fn a_creature_is_found_or_made_up_and_joins() {
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     // Two creatures of one name are two choices, and the DM's fields stay when they choose.
-    let ids = [1, 2].map(|n| splat::character::stable_id(&format!("visual:note:twin-hound-{n}")));
-    for (at, id) in ids.iter().enumerate() {
-        let fields = format!(
-            "splat_id: {id}\nsplat_kind: creature\nsplat_name: Twin Hound\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n"
-        );
-        note(&mut shell, &format!("Notes/Twin Hound {at}.md"), &fields);
-    }
+    let ids = twin_hounds(&mut shell);
+    shell.screen_reader();
     // A click opens the search as Ctrl+G does.
     let mut found = [("Add to fight", "enter"), (FIELD, "down enter")].map(|(opens, keys)| {
         shell.click(opens);
         shell.type_text("twin hound");
+        hound_choices(&mut shell);
         shell.press(keys);
         shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id)
     });
@@ -3055,6 +3108,9 @@ fn a_creature_is_found_or_made_up_and_joins() {
     shell.press("enter");
     let picked = shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id);
     assert_eq!(picked, found[1]);
+    let at = ids.iter().position(|id| *id == picked).unwrap();
+    let file = format!("Twin Hound {at}.md");
+    shell.expect_contains(&file);
     found.sort();
     let mut ids = ids;
     ids.sort();
@@ -3063,8 +3119,17 @@ fn a_creature_is_found_or_made_up_and_joins() {
     shell.replace_in("New creature count", "2");
     shell.type_in("New creature initiative total", "9");
     let before = count(&mut shell);
-    shell.click("Add 2 × Twin Hound");
+    shell.expect_words("Add 2 × Twin Hound");
+    let add = format!("Add 2 × Twin Hound · {file}");
+    shell.accessible("Button", &add);
+    shell.click(&add);
     assert_eq!(count(&mut shell), before + 2);
+    shell.read_run(|run| {
+        for row in &run.rows()[before..] {
+            assert_eq!(row.definition.id, picked);
+            assert!(row.definition.body.contains(HOUND_ATTACKS[at]));
+        }
+    });
 
     // The search reads an index: a key does not read 100,000 names, a still frame none.
     use splat_content::matching::{DOCUMENTS_TOKENISED, NAMES_TESTED};
@@ -3081,6 +3146,30 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert!(work() == searched && searched - before < 1_000);
     shell.press("enter");
     assert!(shell.has_target("Add Quill 9") || shell.has_target("Add 2 × Quill 9"));
+}
+
+#[test]
+fn an_ambiguous_turn_keeps_the_effect_in_its_field() {
+    let mut shell = Shell::new("run-ambiguous-turn", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    // Saved fights can already have these names. Do not silently pick the first.
+    on_run(&mut shell, |run| {
+        for (old, name) in [(WOLF, "Red wolf"), (OTHER, "Red Wolf")] {
+            let at = index_in(run, old);
+            run.fixture_state().participants[at].name = name.into();
+        }
+    });
+    let words = "Slowed 1 round, end of Red Wolf’s turn";
+    shell.click(CASTER);
+    shell.press("e");
+    shell.type_text(words);
+    shell.press("enter");
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Effect).as_deref(),
+        Some(words)
+    );
+    shell.expect_contains("More than one participant is named Red Wolf.");
+    assert!(!states(&mut shell, CASTER).contains("Slowed"));
 }
 
 #[test]

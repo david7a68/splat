@@ -4,7 +4,7 @@ use crate::design::{grouped_number, memo::Revision};
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
 use crate::encounter_run::arrivals::{Arrival, FoundArrivals};
 use crate::encounter_run::{Field, FocusTarget, Phase, Run, RunGroup};
-use crate::gui::kit::WithTooltip;
+use crate::gui::kit::{WithTooltip, picker::Detail};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
@@ -78,22 +78,29 @@ impl kit::PickerSource<SplatRoot> for Arrivals {
                     Arrival::Creature(id) => {
                         let creature = run.creatures.get(id)?;
                         let name = &creature.entry.name;
-                        match found.again() {
-                            true => (format!("Another {name}"), creature.detail.clone()),
-                            false => (name.clone(), creature.detail.clone()),
-                        }
+                        let name = if found.again() {
+                            format!("Another {name}")
+                        } else {
+                            name.clone()
+                        };
+                        let facts = creature.detail.clone().into();
+                        let detail = match &creature.file {
+                            Some(file) => Detail::PathThen(file.clone().into(), facts),
+                            None => Detail::Words(facts),
+                        };
+                        (name, detail)
                     }
                     Arrival::Group(id) => {
                         let group = offer.get(&id)?;
                         let from = offer.source(id);
                         let detail = format!("{from} · {}", group.count_label());
-                        (offer.label(group), detail)
+                        (offer.label(group), Detail::Words(detail.into()))
                     }
                 };
                 Some(kit::PickerRow {
                     key,
                     words: words.into(),
-                    detail: Some(kit::picker::Detail::Words(detail.into())),
+                    detail: Some(detail),
                 })
             })
             .collect()
@@ -427,10 +434,12 @@ fn creature_form(
         None if !form.has_overrides() => return kit::v_flex().child(find),
         None => String::new(),
     };
-    let column = kit::v_flex()
-        .gap(theme::XS)
-        .child(find)
-        .child(kit::secondary_text(detail));
+    let file = form.picked.as_ref().and_then(|row| row.file.as_deref());
+    let detail = match file {
+        Some(file) => kit::text::file_hint(colors().muted, file, &detail, None),
+        None => kit::secondary_text(detail),
+    };
+    let column = kit::v_flex().gap(theme::XS).child(find).child(detail);
     let add = run.creature_add();
     let label_width = super::measure::width(window, Type::Small, "Initiative").ceil();
     let mut field = |id: &'static str,
@@ -497,6 +506,9 @@ fn creature_form(
     }));
     let blocked = add.blocked();
     let button = kit::Button::secondary("run-creature-add", add.label.clone())
+        .name(crate::library::presentation::list_subtitle(
+            &add.label, file,
+        ))
         .icon(icons::ADD)
         .fit()
         .density(Density::Read)

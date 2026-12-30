@@ -6352,6 +6352,64 @@ splat_encounter: {slots: {actor_one: {party_slot: lead}, actor_two: {party_slot:
     }
 }
 
+#[test]
+fn same_named_creatures_show_their_files_for_add_and_replacement() {
+    use crate::gui::pages::run::tests::{HOUND_ATTACKS, twin_hounds};
+
+    let views = crate::gui::harness::layouts("encounter-hound-files", Seed::Campaign, |shell| {
+        let cultist = crate::gui::pages::library::tests::package_folder(shell)
+            .join("Creatures/Ember Cultist.md");
+        std::fs::remove_file(cultist).unwrap();
+        let ids = twin_hounds(shell);
+        shell.focus_window_again();
+        shell.expect_index();
+        ready(shell);
+        open_encounter(shell, "Shrine of Cinders");
+        shell.screen_reader();
+        shell.type_in("Find a creature or party member", "Twin Hound");
+        let choices = |shell: &mut Shell, act: &str| {
+            for at in 0..2 {
+                let file = format!("Twin Hound {at}.md");
+                let button = format!("{act} Twin Hound · {file}");
+                shell.scroll_into_view(&button);
+                shell.expect_unclipped(&button);
+                shell.expect_words(&file);
+                shell.accessible("Button", &button);
+            }
+        };
+        choices(shell, "Add");
+        if shell.size().width >= px(1920.) {
+            let block = shell.expect_unclipped("Stat block for Twin Hound");
+            let title = shell.drawn_in(block);
+            assert!(
+                title.contains("Twin Hound 0.md") || title.contains("Twin Hound 1.md"),
+                "{title}"
+            );
+        }
+        shell.capture_layout("encounter-hound-files-add");
+        let roster = shell.expect_unclipped("id:encounter-roster-drop").size;
+        shell.click("id:roster-edit:actor_cultist_2");
+        shell.type_in("Replacement creature", "Twin Hound");
+        choices(shell, "Use");
+        shell.capture_layout("encounter-hound-files-replace");
+        shell.click("Use Twin Hound · Twin Hound 1.md");
+        shell.click("id:encounter-start");
+        shell.read_run(|run| {
+            for key in ["actor_cultist_1", "actor_cultist_2"] {
+                let creature = &fighter(run, key).definition;
+                assert_eq!(creature.id, ids[1]);
+                assert!(creature.body.contains(HOUND_ATTACKS[1]));
+            }
+        });
+        roster
+    });
+    assert!(views.minimum.height < views.narrow.height);
+    assert!(views.desktop.height < views.tall.height);
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
+}
+
 /// A roster creature's file is deleted outside Splat after the last read. Start and Save read
 /// again, refuse, and offer another creature.
 #[test]

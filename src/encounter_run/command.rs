@@ -39,6 +39,7 @@ pub enum Command {
     DeathSaves(usize, u8, u8),
     Note(usize, String),
     Join(Arc<RunGroup>, Option<i64>, Joins),
+    JoinParty(Vec<(Arc<RunGroup>, Option<i64>)>, Box<Carry>),
     Several(Vec<Command>),
     PartyHp(String, String, Vec<(usize, Participant)>),
     ConcSave(usize, bool),
@@ -152,6 +153,7 @@ impl Run {
         };
         let joins = match &command {
             C::Join(group, ..) => Some(group.name.clone()),
+            C::JoinParty(..) => Some("The party".to_owned()),
             _ => None,
         };
         let arrival = joins.is_some() || matches!(command, C::MoveArrivalBefore(..));
@@ -296,6 +298,25 @@ impl Run {
                 next.order.swap(from, to);
                 let way = if to < from { "up" } else { "down" };
                 said(format!("move {} {way}", name(a)), "")
+            }
+            C::JoinParty(members, carry) => {
+                let how = Joins::Member(carry);
+                let mut names = Vec::new();
+                let mut lines = Vec::new();
+                for (group, total) in members {
+                    let at = next.participants.len();
+                    join_group(next, &group, total, &self.initiative, &how)?;
+                    let row = &next.participants[at];
+                    let name = row.shown_name();
+                    let line = match row.initiative {
+                        Some(total) => format!("{name} joins at {total}."),
+                        None => format!("{name} joins without an initiative total."),
+                    };
+                    names.push(name);
+                    lines.push(line);
+                }
+                let who = splat_campaign::name_list(&names);
+                (format!("add {who}").into(), lines.join(" "))
             }
             C::Join(group, total, how) => {
                 let first = next.participants.len();
@@ -468,9 +489,11 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
 /// Reads the words of a condition. They can name a creature of this fight: `end of Mara's turn`.
 pub(super) fn read_condition(state: &State, typed: &str) -> Result<Condition, String> {
     Condition::read_for(typed, |name| {
-        let mut rows = state.here().map(|(_, p)| p);
-        let row = rows.find(|p| p.name.eq_ignore_ascii_case(name))?;
-        Some(row.key.clone())
+        let wanted = turn_name(name);
+        state
+            .here()
+            .filter(move |(_, p)| turn_name(&p.name) == wanted)
+            .map(|(_, p)| p.key.clone())
     })
 }
 
@@ -831,11 +854,10 @@ pub(super) fn roll_block_first(state: &State, index: usize) -> usize {
     order.find(|i| *i == index || same(i)).unwrap_or(index)
 }
 
-pub(super) fn arrival_name(p: &Participant) -> String {
-    match &p.added_from {
-        Some(from) if !from.group.is_empty() => format!("{} ({})", from.group, p.name),
-        _ => p.name.clone(),
-    }
+/// The last step appended these rows. Each player has a separate roll, but the
+/// offer moves all the arrivals with the first tied total.
+pub(super) fn tied_arrivals(rows: &[Participant], first: usize) -> impl Fn(&usize) -> bool + '_ {
+    move |&i| i >= first && rows[i].initiative == rows[first].initiative
 }
 
 fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, String> {
@@ -845,16 +867,21 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
     if !tied || !rows[before].present || next.moves_after_turn() == Some(before) {
         return Err("Choose a present participant with the same initiative.".into());
     }
-    let instance = rows[first].added_from.clone().map(|from| from.instance);
-    let instance = instance.ok_or("This arrival is no longer here.")?;
+    let arrival = &rows[first];
+    let from = arrival
+        .added_from
+        .as_ref()
+        .ok_or("This arrival is no longer here.")?;
     let before = roll_block_first(next, before);
     let current = (next.phase == Phase::Running).then(|| next.order[next.cursor]);
-    let moves = |i: &usize| {
-        let p = &next.participants[*i];
-        let from = p.added_from.as_ref();
-        Some(p.initiative) == total && from.is_some_and(|from| from.instance == instance)
+    let moves = tied_arrivals(rows, first);
+    let (members, mut order): (Vec<_>, Vec<_>) = next.order.iter().copied().partition(moves);
+    let who = if from.group.is_empty() {
+        let names: Vec<_> = members.iter().map(|&i| rows[i].name.as_str()).collect();
+        splat_campaign::name_list(&names)
+    } else {
+        format!("{} ({})", from.group, arrival.name)
     };
-    let (members, mut order): (Vec<_>, Vec<_>) = next.order.iter().partition(|i| moves(i));
     let at = order.iter().position(|i| *i == before);
     let at = at.ok_or("This participant is no longer here.")?;
     order.splice(at..at, members);
@@ -862,12 +889,7 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
     if let Some(at) = next.order.iter().position(|i| Some(*i) == current) {
         next.cursor = at;
     }
-    let rows = &next.participants;
-    let label = format!(
-        "move {} before {}",
-        arrival_name(&rows[first]),
-        rows[before].shown_name()
-    );
+    let label = format!("move {who} before {}", rows[before].shown_name());
     Ok(said(label, ""))
 }
 
@@ -1036,6 +1058,15 @@ pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> 
     made
 }
 
+/// Effect text folds spaces before it looks up a turn. Reserve the same names
+/// when numbering a new roster and when more creatures join it.
+fn turn_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
 pub(super) fn number_added(existing: &[Participant], added: &mut [Participant]) {
     let number = |name: &str, base: &str| -> Option<u64> {
         if name == base {
@@ -1044,21 +1075,22 @@ pub(super) fn number_added(existing: &[Participant], added: &mut [Participant]) 
         let number = name.strip_prefix(base)?.strip_prefix(' ')?;
         number.parse::<u32>().ok().map(u64::from)
     };
-    let mut used: HashSet<String> = existing.iter().map(|p| p.name.clone()).collect();
-    let bases: Vec<_> = added.iter().map(|p| p.name.clone()).collect();
+    let existing: HashSet<_> = existing.iter().map(|p| turn_name(&p.name)).collect();
+    let mut used = existing.clone();
+    let bases: Vec<_> = added.iter().map(|p| turn_name(&p.name)).collect();
     for (at, p) in added.iter_mut().enumerate() {
         let base = &bases[at];
         let taken = existing
             .iter()
-            .filter_map(|other| number(&other.name, base))
+            .filter_map(|other| number(other, base))
             .max();
         let given = bases[..=at].iter().filter(|name| *name == base).count() as u64;
         let alone = taken.is_none() && bases.iter().filter(|name| *name == base).count() == 1;
-        let mut names = alone
-            .then(|| base.clone())
-            .into_iter()
-            .chain((taken.unwrap_or(0) + given..).map(|n| format!("{base} {n}")));
-        if let Some(name) = names.find(|name| used.insert(name.clone())) {
+        if alone && used.insert(base.clone()) {
+            continue;
+        }
+        let mut names = (taken.unwrap_or(0) + given..).map(|n| format!("{} {n}", p.name));
+        if let Some(name) = names.find(|name| used.insert(turn_name(name))) {
             p.name = name;
         }
     }

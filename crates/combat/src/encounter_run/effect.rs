@@ -187,13 +187,21 @@ impl Condition {
             .unwrap_or_else(|_| Self::Label(text.split_whitespace().collect::<Vec<_>>().join(" ")))
     }
 
-    pub fn read_for(text: &str, find: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+    pub fn read_for<I: IntoIterator<Item = String>>(
+        text: &str,
+        find: impl Fn(&str) -> I,
+    ) -> Result<Self, String> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let (head, clock) = match split_clock(&text) {
             Some((head, at, owner)) => {
                 let by = owner
                     .map(|name| {
-                        find(name).ok_or_else(|| format!("No one in this fight is named {name}."))
+                        let mut keys = find(name).into_iter();
+                        match (keys.next(), keys.next()) {
+                            (None, _) => Err(format!("No one in this fight is named {name}.")),
+                            (Some(key), None) => Ok(key),
+                            _ => Err(format!("More than one participant is named {name}. Choose a different turn.")),
+                        }
                     })
                     .transpose()?;
                 (head, Some(Clock { by, at }))
