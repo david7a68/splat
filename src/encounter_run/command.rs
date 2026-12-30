@@ -417,13 +417,20 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     // Two hits on one row are not two participants.
     let rows: HashSet<_> = commands.iter().filter_map(Command::row).collect();
     let many = rows.len() > 1 && rows.len() == commands.len() && commands.windows(2).all(same);
-    let sets_hp = matches!(commands.first(), Some(Command::Health(..)));
+    // A single amount can describe the step only if every row got that amount.
+    let mut amounts = commands.iter().filter_map(|command| match command {
+        Command::Damage(_, n) | Command::Hit(_, n, _) => Some(("damage", *n)),
+        Command::Heal(_, n) => Some(("healing", *n)),
+        Command::TempHp(_, n) => Some(("temporary HP", *n)),
+        _ => None,
+    });
+    let summary = match amounts.next() {
+        Some((act, first)) if amounts.any(|(_, n)| n != first) => Some(act),
+        None if matches!(commands.first(), Some(Command::Health(..))) => Some("HP set"),
+        _ => None,
+    };
     let mut labels: Vec<StepWords> = Vec::new();
-    let mut most = (0, 0);
     for command in commands {
-        if let Command::Damage(_, amount) | Command::Hit(_, amount, _) = command {
-            most = most.max((amount, labels.len()));
-        }
         let counts = matches!(command, Command::Counter(..));
         let (label, line) = match command {
             Command::Counter(index, at, press) => counter(next, index, at, press)?,
@@ -437,13 +444,11 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     let last = next.log.pop().filter(|_| !labels.is_empty());
     let last = last.ok_or("Choose a target first.")?;
     let count = labels.len();
-    let [act, who] = &labels[most.1].short;
+    let [act, who] = &labels[0].short;
     let label = if count == 1 {
         labels.remove(0)
     } else if many && !who.is_empty() {
-        // `HP set to 5/9` has the number of one row.
-        let act = if sets_hp { "HP set" } else { act };
-        let mut label = StepWords::on(act, format!(" for {count} participants"));
+        let mut label = StepWords::on(summary.unwrap_or(act), format!(" for {count} participants"));
         if labels.iter().any(|label| label.whole.ends_with(FOCUS_ENDS)) {
             label.whole.push_str(FOCUS_ENDS);
         }

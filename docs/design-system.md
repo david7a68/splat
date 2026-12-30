@@ -3863,7 +3863,8 @@ number or letter that tells two creatures apart. Let the Undo icon stand for the
 make room for the number, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
 fit, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
-several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
+several rows counts them (`10 damage for 3 participants`). When damage, healing or temporary HP differs
+by row, omit the amount (`damage for 2 participants`). A step with different acts says `2 changes` when its
 words do not fit. The steps last until the run closes, at most 100.
 
 - While an action waits for its targets, Undo takes back what the DM did for it, newest first: each target that

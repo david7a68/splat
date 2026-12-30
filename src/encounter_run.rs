@@ -2024,7 +2024,7 @@ mod tests {
         }
         // A step for two creatures names neither of them as the one.
         for (hits, short) in [
-            ([(0, 1), (1, 2)], ["2 damage", " for 2 participants"]),
+            ([(0, 1), (1, 2)], ["damage", " for 2 participants"]),
             (
                 [(1, 1), (1, 2)],
                 ["2 changes", &*format!(" to {}", names[1])],
@@ -2033,6 +2033,21 @@ mod tests {
             let hits = hits.map(|(row, hit)| Command::Damage(row, hit));
             run.play(Command::Several(hits.into()));
             assert_eq!(run.undo_short(), short);
+        }
+        for (commands, act) in [
+            (
+                [Command::Hit(0, 4, "Spear".into()), Command::Damage(1, 4)],
+                "4 damage",
+            ),
+            ([Command::Heal(0, 1), Command::Heal(1, 2)], "healing"),
+            (
+                [Command::TempHp(0, 5), Command::TempHp(1, 6)],
+                "temporary HP",
+            ),
+        ] {
+            run.play(Command::Several(commands.into()));
+            assert_eq!(run.undo_short(), [act, " for 2 participants"]);
+            run.undo();
         }
         let both = [Command::Damage(0, 1), Command::Heal(1, 2)];
         run.play(Command::Several(both.into()));
@@ -2326,7 +2341,7 @@ mod tests {
                     run.fixture_row(1).temporary_hp = 0;
                     run.play(Command::Several(hits.into()));
                 },
-                "18 damage for 2 participants, concentration ends",
+                "damage for 2 participants, concentration ends",
             ),
             (
                 "two hits on one row",

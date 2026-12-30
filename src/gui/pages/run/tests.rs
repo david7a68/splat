@@ -254,10 +254,12 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("enter");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 11, wolf_hp - 9]);
+    shell.expect_unclipped("Undo: damage for 2 participants");
     // With no digit of its own, Amount gives Ctrl+Z to the fight.
     shell.press("ctrl-z");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 7, wolf_hp], "one step for both rows");
+    shell.expect_unclipped("Redo: damage for 2 participants");
     assert_eq!(aim(&mut shell), (targets, vec![cultist], "9".into()));
     shell.press("ctrl-shift-z");
     assert_eq!(
@@ -266,6 +268,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     );
     assert_eq!(amount(&mut shell), "");
     let damage = shell.read_run(Run::undo_label);
+    assert_eq!(damage, "Undo: damage for 2 participants");
     let current = turn(&mut shell);
     shell.click_through(&["Next turn", "Undo: next turn"]);
     shell.expect_unclipped(&damage);
