@@ -1183,8 +1183,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
-                let active = active == Some(row);
-                let keyboard = active && window.last_input_was_keyboard();
+                let active = (active == Some(row)).then(|| super::layer::Side::List {
+                    before: choices.row_height() * row as f32,
+                    after: choices.row_height() * (layout.count() - row - 1) as f32,
+                });
+                let keyboard = active.is_some() && window.last_input_was_keyboard();
                 let hint = if matches!(drawn.detail, Some(Detail::FileKey { .. })) {
                     // The list has already taken space for its focus ring and scroll bar.
                     let size = state.list.scroll().0.borrow().last_item_size;
@@ -1210,7 +1213,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         row: PickerRow<Active<S::Key>>,
         sides: Sides,
         icon: Option<&'static str>,
-        active: bool,
+        active: Option<super::layer::Side>,
         detail_hint: Option<DetailHint>,
         window: &Window,
     ) -> AnyElement {
@@ -1228,13 +1231,17 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         // On a new choice the number that makes the name free may be at its very end.
         let show_title = matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
             || (detail_hint.is_some() && row.detail.is_none());
-        let hint = if active && window.last_input_was_keyboard() && show_title && !keyed {
+        let hint = if let Some(side) = active
+            && window.last_input_was_keyboard()
+            && show_title
+            && !keyed
+        {
             let gap = if below {
                 Type::Small.line_px()
             } else {
                 Pixels::ZERO
             };
-            CutHint::Keyboard(child(&self.choices.id, "active-title"), gap)
+            CutHint::Keyboard(child(&self.choices.id, "active-title"), gap, side)
         } else {
             CutHint::Hover
         };
@@ -1341,9 +1348,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         if cut_key && matches!(detail_hint, Some(DetailHint::FileKey { focused: true, .. })) {
             extra = Some(name.clone().into());
         }
-        let extra = extra.map(|text| {
+        let extra = extra.zip(active).map(|(text, side)| {
             let key = child(&self.choices.id, "active-detail");
-            let hint = super::tooltip::anchored(key, text);
+            let hint = super::tooltip::anchored_at(key, text, "", side);
             if keyed {
                 div()
                     .absolute()
@@ -1382,7 +1389,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         };
         let press = self.clone();
         let item = Row::new(child(&self.choices.id, &id), name.clone())
-            .in_picker(active)
+            .in_picker(active.is_some())
             .height(self.choices.row_height())
             .on_click(move |_, window, cx| {
                 press.choose(choice.clone(), window, cx);

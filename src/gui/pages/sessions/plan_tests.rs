@@ -3487,6 +3487,51 @@ fn plan_fight_picker_search() {
 }
 
 #[test]
+fn keyboard_hints_leave_both_fight_folders_visible() {
+    let views = crate::gui::harness::layouts("plan-choice-hints", Seed::Campaign, |shell| {
+        plan_open(shell, TITLE);
+        add_toll_houses(shell);
+        shell.choose_menu("Left panel view", "Editor");
+        shell.screen_reader();
+        shell.type_in("id:plan-add-fight-button", "toll house");
+        shell.press("tab tab home");
+        let mut choices = ["North bank", "South bank"].map(|bank| {
+            let name = shell.target_starting(&format!("Toll House · Encounters/{ROADS}/{bank}"));
+            (shell.expect_unclipped(&name), name, bank)
+        });
+        choices.sort_by(|a, b| a.0.top().partial_cmp(&b.0.top()).unwrap());
+        for (at, (row, name, _)) in choices.iter().enumerate() {
+            if at > 0 {
+                shell.press("down");
+            }
+            shell.expect_accessible_focus(name);
+            shell.capture_layout(&format!("plan-choice-hints-{at}"));
+            for (area, _, bank) in &choices {
+                assert!(shell.drawn_in(*area).contains(*bank), "{bank} in its row");
+            }
+            let facts = name.strip_prefix("Toll House · ").unwrap();
+            let drawn = shell.drawn_words();
+            if let Some((_, tip)) = drawn.iter().find(|(words, _)| words == facts) {
+                assert!(
+                    tip.top() >= choices[1].0.bottom(),
+                    "hint below both folders"
+                );
+            } else {
+                assert!(
+                    shell.drawn_in(*row).contains(facts),
+                    "full detail in the row"
+                );
+            }
+        }
+        shell.drawn_in(choices[0].0).chars().count()
+    });
+    assert!(
+        views.narrow < views.desktop && views.tall <= views.full_4k,
+        "{views:?}"
+    );
+}
+
+#[test]
 fn an_active_fight_gives_the_same_detail_as_hover() {
     let mut shell = Shell::sized("plan-toll-detail", Seed::Campaign, SMALL.0, SMALL.1);
     plan_open(&mut shell, TITLE);
