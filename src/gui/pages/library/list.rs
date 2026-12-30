@@ -1,6 +1,6 @@
 //! The list of the Library: the scope, the sections, the search with its filter, and the rows.
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::facts::{self, Fact, Sort};
 use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
@@ -380,11 +380,12 @@ impl Columns {
         Self { sort, facts, table }
     }
 
-    fn row_height(&self) -> Pixels {
-        match self.table {
-            true => Density::Read.row(),
-            false => px(crate::design::ENTRY_ROW_HEIGHT),
+    fn row_height(&self, compact: bool) -> Pixels {
+        if self.table {
+            return Density::Read.row();
         }
+        let gap = if compact { XS } else { S };
+        Type::Body.line_px() + Type::Small.line_px() + gap
     }
 
     /// The names of the columns. A press sorts the list, and one more turns it around.
@@ -635,7 +636,7 @@ pub(super) fn entries_column(
         Some(Reveal::Start | Reveal::Top) => root.pages.lists.forget(&key),
         _ => {}
     }
-    let height = columns.row_height();
+    let height = columns.row_height(compact);
     let scroller = kit::list_place::Rows(&handle, height);
     root.pages.lists.keep(&key, &scroller, count, |row| {
         let found = library.found()?;

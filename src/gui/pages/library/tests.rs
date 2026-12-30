@@ -476,6 +476,10 @@ fn library_browse_layout() {
                 .choose_scope(crate::library::Scope::Campaign)
         });
         choose(shell, Section::Items, "campaign-items");
+        assert!(
+            shell.whole_rows("library-row-") >= 11,
+            "all eleven campaign items fit even at the minimum size"
+        );
         let mail = drawn(shell, "Chain Mail · ");
         assert!(
             price.contains("Alchemist’s Supplies (50 GP)")

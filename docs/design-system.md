@@ -2041,7 +2041,8 @@ A scope with no entry gives one primary `New entry…`. Enter in Search opens th
 Find in that entry.
 
 **Rows.** A row has what a DM chooses by. Creatures, spells and items show their facts in a second line: `CR 3
-· AC 15 · HP 52 · Monstrosity · Large`. A list that is wide enough for a column for each fact of that line has
+· AC 15 · HP 52 · Monstrosity · Large`. Leave `S` between these rows, or `XS` when the section menu replaces
+the sections column. A list that is wide enough for a column for each fact of that line has
 one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
 order. Keep room for short prices and bonuses in item names and for common pairs of creature sizes.
 The last heading can use the space above the row menu and scroll bar. The fact that sorts the list stays
