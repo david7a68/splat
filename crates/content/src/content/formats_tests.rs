@@ -1030,6 +1030,46 @@ fn a_hint_that_touches_the_stat_table_leaves_the_table_readable() {
 }
 
 #[test]
+fn added_spell_range_keeps_the_written_range_and_import_coverage() {
+    use super::character::{Import, rule_fingerprint};
+
+    let original = fixture("spell")
+        .replace("| Range |  |", "| Range | 60 feet (5-foot Cube) |")
+        .replace("| Casting Time |  |", "| Casting Time | 1 action |")
+        .replace(
+            "## Description",
+            "%% splat shape=range_text,casting_time %%\n\n%% Keep this comment. %%\n\n## Description",
+        );
+    let mut fields = (*parse(&original).fields).clone();
+    let mut spell = fields["splat_spell"].clone();
+    spell["range"] = map([("feet", 60.into()), ("origin", "Ranged".into())]);
+    fields.insert("splat_spell".into(), spell.clone());
+    let report = Import {
+        version: Import::VERSION,
+        gaps: vec![],
+        engine_gaps: vec![],
+        required_inputs: vec![],
+        rule_fingerprint: rule_fingerprint(&fields).unwrap(),
+    };
+    let result = formats::patch_model(
+        &original,
+        &[
+            ("splat_spell", Some(spell.clone())),
+            (
+                "splat_import",
+                Some(serde_yaml_ng::to_value(report).unwrap()),
+            ),
+        ],
+    );
+    let saved = result.expect("the range and its import coverage save together");
+    assert_eq!(parse(&saved).fields["splat_spell"], spell);
+    assert!(saved.contains("| Range | 60 feet |"));
+    assert!(saved.contains("| Range Text | 60 feet (5-foot Cube) |"));
+    assert!(saved.contains("%% splat shape=casting_time %%\n\n%% Keep this comment. %%"));
+    assert!(saved.contains("Keep this prose."));
+}
+
+#[test]
 fn a_row_that_the_dm_adds_to_an_item_stays_readable() {
     let rows = "| Strength | 15 |\n| Resistances | Fire |\n| Languages | Elvish |";
     let text = fixture("item").replace("| Attunement |  |", &format!("| Attunement |  |\n{rows}"));

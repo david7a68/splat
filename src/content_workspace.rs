@@ -1778,10 +1778,9 @@ impl Catalogue {
         };
         let builtin = builtin_manifest();
         let builtin_id = builtin.id;
-        let definitions = content::definitions::entries()?;
-        let entries = || content::builtin::entries().iter().chain(definitions);
-        let ids = entries().map(|e| e.id).collect();
-        for entry in entries() {
+        let entries = content::builtin::catalogue_entries()?;
+        let ids = entries.clone().map(|e| e.id).collect();
+        for entry in entries {
             result.insert(entry.clone(), builtin_id, false)?;
         }
         result.modules.push(ModuleIndex {

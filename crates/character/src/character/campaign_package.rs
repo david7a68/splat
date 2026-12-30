@@ -1229,7 +1229,9 @@ impl<'a> Notes<'a> {
                             return Err(format!("{path}: the key {k} names {paths}, so Splat cannot tell which one it needs."));
                         }
                         None if d.is_none() => continue,
-                        None => *builtin_keys().get(k.as_str()).ok_or_else(||format!("{path}: no note of the campaign or of its packages has the key {k}, so Splat cannot tell what it needs."))?,
+                        None => builtin_keys()?.get(k.as_str()).copied().ok_or_else(|| {
+                            format!("{path}: no note of the campaign or of its packages has the key {k}, so Splat cannot tell what it needs.")
+                        })?,
                     },
                 };
                 if broken {
@@ -1282,14 +1284,15 @@ impl<'a> Notes<'a> {
         }
     }
 }
-fn builtin_keys() -> &'static BTreeMap<&'static str, Uuid> {
-    static KEYS: OnceLock<BTreeMap<&'static str, Uuid>> = OnceLock::new();
+fn builtin_keys() -> Result<&'static BTreeMap<&'static str, Uuid>, String> {
+    static KEYS: OnceLock<Result<BTreeMap<&'static str, Uuid>, String>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        crate::content::builtin::entries()
-            .iter()
+        Ok(crate::content::builtin::catalogue_entries()?
             .filter_map(|entry| Some((entry.key.as_deref()?, entry.id)))
-            .collect()
+            .collect())
     })
+    .as_ref()
+    .map_err(Clone::clone)
 }
 
 const OUTSIDE: &str = "It is outside the campaign package.";
@@ -2183,6 +2186,25 @@ mod tests {
     }
     fn to_rod() -> Move {
         Move::ToPackage("Rod (Test)".into())
+    }
+    #[test]
+    fn package_review_resolves_builtin_creature_keys() {
+        let (campaign, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let destinations = enabled(&package_with(shared.path(), "", WORDS));
+        let records = [with_words()];
+        let root = campaign.path();
+        save_sheet(root, &destinations, &records[0]);
+        let npc = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_type: npc\nsplat_name: Advocate\nsplat_stat_block: dnd2024:creatures/noble\n---\n",
+            Uuid::from_u128(4)
+        );
+        fs::write(root.join("Advocate.md"), npc).unwrap();
+
+        let rows = check(root, &destinations, &records);
+        assert!(
+            matches!(&rows, Ok(rows) if rows.len() == 1 && rows[0].change == to_rod() && rows[0].blocked.is_none()),
+            "A built-in creature reference must allow the package review: {rows:?}"
+        );
     }
     #[test]
     fn matching_words_alone_only_suggest_a_move_and_applying_it_writes_the_id() {
