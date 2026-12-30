@@ -202,6 +202,34 @@ fn a_quick_action_is_the_trackers_own_act() {
         (before + 1, 22),
         "the second tile's key 1"
     );
+
+    // The same tracker has a different quick action on the next grid.
+    let grids = format!(
+        r#"{{ "version": 2, "grids": [
+            {{ "id": "table", "name": "Table", "tiles": [
+                {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3,
+                    "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": {RACE_ACTIONS} }}] }} ] }},
+            {{ "id": "notes", "name": "Notes", "tiles": [
+                {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3,
+                    "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": {seals} }}] }} ] }} ] }}"#
+    );
+    write_screen(&mut shell, &grids);
+    shell.click(ENTER);
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.press("ctrl-2 alt-1");
+    shell.expect_grid("Notes", "the grid without Enter room");
+    shell.expect_no_target("Undo: Enter room", "the result is hidden too");
+    shell.press("ctrl-z");
+    assert_eq!(clock(&mut shell), 32, "Fight minute is a different action");
+    shell.expect_contains("Trackers · Elapsed race time changed to 32. Press again to undo.");
+    shell.press("ctrl-1 alt-1 ctrl-z");
+    assert_eq!(
+        clock(&mut shell),
+        22,
+        "one press on the grid with Enter room"
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(clock(&mut shell), 32);
 }
 
 const NEW_EFFECT: &str = "Nothing was recorded for Fight minute. The house rule note changed. Check it. The action has a new effect. Escape cancels the old amount.";

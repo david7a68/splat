@@ -237,8 +237,7 @@ enum Rest {
 
 /// The words that the DM types in a new event belong to its add, so one Undo takes both.
 struct NewEvent {
-    add: ResultOrder,
-    state: Rc<RefCell<Presence>>,
+    state: Weak<RefCell<Presence>>,
     typed: bool,
 }
 
@@ -249,7 +248,8 @@ pub struct Book {
     /// Only deleted events have no live row for their session and play order.
     removed: HashMap<String, Arc<formats::Piece>>,
     held_rests: Vec<Weak<HeldRest>>,
-    newest_add: Option<NewEvent>,
+    /// Only the latest add can take more words. Each Undo keeps the words it already took.
+    adds: HashMap<ResultOrder, NewEvent>,
     /// The event that Rename opened, and its title before that.
     renaming: Option<(String, String)>,
     /// The Timelines that were open before, with their acts.
@@ -1717,13 +1717,15 @@ impl Book {
     /// Another act with an Undo ends this. So does an outside change: `was` is not as the add left it.
     fn typed_in_new(&mut self, at: usize, was: &formats::Piece, label: &str) {
         let now = &self.story.pieces[at];
-        let Some(new) = &mut self.newest_add else {
+        let add = ResultOrder::latest_with_undo();
+        let Some(new) = self.adds.get_mut(&add) else {
             return;
         };
-        if new.add != ResultOrder::latest_with_undo() || now == was {
+        if now == was {
             return;
         }
-        if let Presence::Here(left) = &mut *new.state.borrow_mut()
+        if let Some(state) = new.state.upgrade()
+            && let Presence::Here(left) = &mut *state.borrow_mut()
             && **left == *was
         {
             **left = now.clone();
@@ -1731,14 +1733,13 @@ impl Book {
         } else {
             return;
         }
-        let (add, renamed) = (new.add, self.label(at));
+        let renamed = self.label(at);
         self.acts.rename(add, label, &renamed);
     }
 
     /// The DM typed in the event after this add.
     pub fn typed_since(&self, add: ResultOrder) -> bool {
-        let new = self.newest_add.as_ref();
-        new.is_some_and(|new| new.add == add && new.typed)
+        self.adds.get(&add).is_some_and(|new| new.typed)
     }
 
     fn type_in(&mut self, at: usize, edit: impl FnOnce(&mut Event)) {
@@ -2128,13 +2129,14 @@ impl Book {
             .then(|| fights_that_keep_hp(&self.events, session, saved_runs));
         let words = added_message(&label, to, restores);
         let state = Rc::new(RefCell::new(Presence::Here(Box::new(after))));
-        self.swap_presence(words, format!("add {label}"), state.clone(), Some(source));
-        let add = self.acts.of(id)?.id;
-        self.newest_add = Some(NewEvent {
-            add,
-            state,
+        let new = NewEvent {
+            state: Rc::downgrade(&state),
             typed: false,
-        });
+        };
+        self.swap_presence(words, format!("add {label}"), state, Some(source));
+        let add = self.acts.of(id)?.id;
+        self.adds.retain(|_, new| new.state.strong_count() > 0);
+        self.adds.insert(add, new);
         Some(add)
     }
 

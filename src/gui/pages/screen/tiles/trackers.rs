@@ -163,6 +163,12 @@ fn draw(
         .gap(XS)
         .child(number)
         .children(goal);
+    let value = value.when(!room.arranging, |value| {
+        let target = crate::trackers::Target::Line(line.id.clone());
+        value
+            .relative()
+            .child(super::super::tracker_target(room.root, target))
+    });
     let described = [Some(line.value.as_str()), line.goal.as_deref()];
     let described = described
         .into_iter()

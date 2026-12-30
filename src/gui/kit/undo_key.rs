@@ -64,6 +64,8 @@ impl Site {
         let reader_add = || {
             pages::encounters::add_to::reader_owns(root, id) && super::results::shows_undo(cx, id)
         };
+        let tracker_result =
+            || app.lookup.on_trackers() || app.page == Screen && super::results::shows_undo(cx, id);
         match self {
             Rows => (
                 Encounters.name(),
@@ -72,18 +74,25 @@ impl Site {
             On(Timeline) => {
                 let plan = plan && app.timeline.shows_act(owner, session);
                 let on_page = app.page == Timeline;
-                // The words typed in the event go with it, so its form must show them.
-                let words = !app.timeline.typed_since(id)
-                    || plan && app.sessions.open_plan_row() == Some(owner);
-                let act = (app.lookup.on_trackers() || app.page == Screen)
-                    && app.trackers.shows_event(id)
+                // Undo takes the words with the event. Only its open form shows those words.
+                // Redo on Timeline restores the absent event and reveals it.
+                if app.timeline.typed_since(id) {
+                    let editor = match app.timeline_page.selected.as_deref() {
+                        Some(event) => event == owner,
+                        None => app.timeline.acts.applied(id) == Some(false),
+                    };
+                    let open = on_page && !app.timeline.conflict() && editor
+                        || plan && app.sessions.open_plan_row() == Some(owner);
+                    return (Timeline.name(), open);
+                }
+                let act = tracker_result() && app.trackers.shows_event(id)
                     || plan
                     || app.page == Sessions
                         && !app.sessions.agenda_open()
                         && app.sessions.event_act == Some(id)
                     || app.page == Party && app.shows_rest(&crate::rests::AskedIn::Party, id)
                     || app.page == Screen && pages::screen::shows_rest(root, id);
-                (Timeline.name(), on_page || act && words)
+                (Timeline.name(), on_page || act)
             }
             On(Sessions) => {
                 let here = root.shows_session_results() && app.sessions.shown_owners()(owner);
@@ -155,7 +164,10 @@ impl Site {
                         || lookup().is_some() && files.shows_act(owner, lookup(), false),
                 )
             }
-            Trackers => ("Trackers", app.lookup.on_trackers() || app.page == Screen),
+            Trackers => (
+                "Trackers",
+                tracker_result() || app.page == Screen && pages::screen::shows_tracker(root, id),
+            ),
             History => (
                 "Original house rule note",
                 crate::trackers::history::owner(owner)

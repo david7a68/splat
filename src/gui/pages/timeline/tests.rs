@@ -299,6 +299,52 @@ fn events_are_added_edited_moved_and_deleted() {
 }
 
 #[test]
+fn undo_names_a_hidden_event_before_taking_its_saved_words() {
+    let mut shell = Shell::new("timeline-hidden-undo", Seed::Campaign);
+    shell.click_through(&["Timeline", "Start Day 1"]);
+    let day = selected(&mut shell).unwrap();
+    shell.press("ctrl-n");
+    shell.click(Query::menu("Travel"));
+    let travel = selected(&mut shell).unwrap();
+    shell.type_text("Quarry");
+    shell.press("enter");
+    shell.type_in(NOTES, "Three lost dwarves");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(on_disk(&path, &travel).notes, "Three lost dwarves");
+    dismiss(&mut shell);
+    shell.click("Days");
+    shell.click(&row(&day));
+    assert!(list_focused(&mut shell));
+    assert_eq!(rows(&mut shell), [0]);
+    for keys in ["ctrl-z", "f6 ctrl-z"] {
+        shell.press(keys);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            saved,
+            "{keys} only names the change"
+        );
+        assert_eq!(selected(&mut shell).as_ref(), Some(&day));
+        shell.expect_contains("Timeline · Added “Quarry”. Press again to undo.");
+    }
+    shell.press("ctrl-z");
+    assert_eq!(ids(&mut shell), std::slice::from_ref(&day));
+    let removed = fs::read(&path).unwrap();
+    assert_ne!(removed, saved);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Timeline · Added “Quarry”. Press again to redo.");
+    assert_eq!(fs::read(&path).unwrap(), removed);
+    shell.press("ctrl-shift-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    shell.click(&row(&travel));
+    shell.press("ctrl-z");
+    assert_eq!(ids(&mut shell), [day], "one press from the open event");
+    shell.press("ctrl-shift-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
+}
+
+#[test]
 fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
     let mut shell = Shell::new("timeline-hints", Seed::Campaign);
     shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
