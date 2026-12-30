@@ -1558,7 +1558,13 @@ fn note_actions(shell: &mut Shell) {
                             .inset(SCROLL_BAR_WIDTH);
                         let corner = area.bottom_right();
                         let shift = corner - grips(shell);
-                        shell.drag(from, from + shift);
+                        // Ctrl keeps the edges off the lines of the other cards.
+                        let exact = gpui::Modifiers::control();
+                        shell.mouse(MouseInput::Down, from, Default::default());
+                        for part in [0.5, 1.] {
+                            shell.mouse(MouseInput::Move, from + shift * part, exact);
+                        }
+                        shell.mouse(MouseInput::Up, from + shift, exact);
                         shell.press("shift-f10 escape");
                         shell.expect_focus(title);
                         clear(shell, name);
@@ -4110,14 +4116,14 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.press("enter");
     let start = shell.expect_unclipped("Card Mara Venn").center();
     let before = board(&mut shell);
-    shell.drag(start, start + point(px(32.), px(0.)));
+    shell.drag(start, start + point(px(50.), px(0.)));
     let after = board(&mut shell);
     let position = |board: &Board| {
         let card = board.card("mara").unwrap();
         (card.x, card.y)
     };
     let (x, y) = position(&before);
-    assert_eq!(position(&after), (x + 32, y), "dragging the raised editor");
+    assert_eq!(position(&after), (x + 50, y), "dragging the raised editor");
     shell.click("Undo move card");
     shell.drag(point(from.x, area.bottom() - px(100.)), from);
     let original = read(&mut shell, BOARD);
@@ -4174,6 +4180,71 @@ fn the_pointer_moves_a_card_and_the_view() {
     let now = shell.text_bounds(|text| text == "Guard");
     assert!(now.is_none_or(|now| now.left() < guard.left()), "{now:?}");
     assert_eq!(shell.expect_unclipped("Card Old quay"), was);
+
+    // Near a line of another card, a card or its edge snaps to it. Ctrl turns that off, and Shift
+    // keeps the drag on one axis.
+    let mut shell = world("canvas-snap", 1200., 800.);
+    let original = read(&mut shell, BOARD);
+    let (none, ctrl) = (gpui::Modifiers::default(), gpui::Modifiers::control());
+    let quay = |shell: &mut Shell| {
+        let card = board(shell).card("quay").unwrap().clone();
+        (card.x, card.y, card.width)
+    };
+    for (by, held, to) in [
+        ((4., 60.), none, (312, 372, 276)),
+        ((4., 60.), ctrl, (316, 372, 276)),
+        ((50., 20.), gpui::Modifiers::shift(), (362, 312, 276)),
+    ] {
+        let from = shell.expect_unclipped("Card Old quay").center();
+        let end = from + point(px(by.0), px(by.1));
+        shell.mouse(MouseInput::Down, from, none);
+        shell.mouse(MouseInput::Move, from + (end - from) * 0.5, held);
+        shell.mouse(MouseInput::Move, end, held);
+        let shown = shell.has_target("Alignment line");
+        assert_eq!(shown, held == none, "a line shows where the cards meet");
+        if held == none {
+            shell.capture("world-canvas__snap__1200x800");
+        }
+        shell.mouse(MouseInput::Up, end, held);
+        assert_eq!(quay(&mut shell), to, "{held:?}");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
+    }
+    let side = shell.expect_bounds("Resize the width of Old quay", "the edge");
+    let side = side.origin + point(px(18.), px(60.));
+    shell.hold_and_move(side, side + point(px(32.), px(0.)));
+    shell.expect_target("Alignment line", "the edge meets another card");
+    shell.release(side + point(px(32.), px(0.)));
+    assert_eq!(quay(&mut shell), (312, 312, 312));
+    shell.press("ctrl-z");
+    // The menu of several cards lines them up. To space them takes three.
+    let align = |shell: &mut Shell, others: &[&str], act: &str| {
+        shell.click("Card Old quay");
+        for other in others {
+            let at = shell.expect_unclipped(*other).center();
+            shell.click_at_with(at, gpui::Modifiers::shift());
+        }
+        let at = shell.expect_unclipped("Card Old quay").center();
+        shell.button_at(at, gpui::MouseButton::Right, none);
+        shell.click("Align…");
+        if others.len() == 1 {
+            shell.capture("world-canvas__align__1200x800");
+            shell.expect_contains("Select three or more cards.");
+        }
+        shell.click(act);
+    };
+    align(&mut shell, &["Card Mara Venn"], "Right edges");
+    assert_eq!(quay(&mut shell), (312, 312, 276));
+    assert_eq!(board(&mut shell).card("mara").unwrap().x, 312);
+    shell.press("ctrl-z");
+    shell.press("escape");
+    shell.click("Card Old quay");
+    shell.press("shift-right");
+    let others = ["Card Mara Venn", "Card The council vote"];
+    align(&mut shell, &others, "Space evenly across");
+    assert_eq!(quay(&mut shell), (312, 312, 276));
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
 }
 
 #[test]
@@ -5475,7 +5546,7 @@ fn an_outside_change_of_the_canvas_shows() {
     let reach = shell.expect_unclipped("Card Fallow Reach").center();
     shell.click_at_with(reach, gpui::Modifiers::shift());
     shell.expect_unclipped("Remove 2 cards");
-    let end = reach + point(px(25.), px(34.));
+    let end = reach + point(px(25.), px(50.));
     shell.hold_and_move(reach, end);
     assert_eq!(shell.expect_unclipped("Card Fallow Reach").center(), end);
     write(&mut shell, BOARD, &changed);

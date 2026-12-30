@@ -93,6 +93,10 @@ impl Selection {
         !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
     }
 
+    fn pair(&self) -> bool {
+        matches!(&self.mode, Selected::Cards(ids) if ids.len() == 1)
+    }
+
     /// The card is selected, and no other one is.
     fn only(&self, id: &str) -> bool {
         self.id == id && self.single()
@@ -177,6 +181,12 @@ impl Tab {
             .filter(|selection| selection.contains(id))
             .map(Selection::members)
             .unwrap_or_else(|| HashSet::from([id.to_owned()]))
+    }
+
+    /// An act on the first card also changes the other one.
+    fn moves_with(&self, id: &str, other: &str) -> bool {
+        let chosen = Self::cards(self.selection.as_ref());
+        id == other || chosen.is_some_and(|chosen| chosen.contains(id) && chosen.contains(other))
     }
 
     fn selected(&self) -> Option<&str> {
