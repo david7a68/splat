@@ -601,6 +601,27 @@ fn roster_machine_comments_do_not_take_the_note() {
         assert_eq!(slot["overrides"]["note"], "Watch the door");
         assert_eq!(slot["key"], "actor_one");
     }
+
+    let id = "963efc70-78b0-4086-a5eb-da2898cc3b85";
+    let group = fixture("encounter_group");
+    let key = "splat_encounter_group";
+    for note in [
+        format!("Watch %% splat npc={id} %% the door"),
+        format!("%% splat npc={id} %% Watch the door"),
+        format!("Watch the door %% splat npc={id} %%"),
+    ] {
+        let text = group.replace("|  |  |  |", &format!("| Rook |  | {note} |"));
+        let entry = parse(&text);
+        let member = &entry.fields[key]["members"][0];
+        assert_eq!(member["overrides"]["note"], "Watch the door");
+        assert_eq!(member["npc_id"], id);
+        let changed = edit(&text, key, |value| {
+            value["members"][0]["overrides"]["name"] = "Raven".into();
+        });
+        assert_eq!(changed, text.replace("Rook", "Raven"));
+        let broken = parse(&text.replace(id, "mistyped"));
+        assert_eq!(broken.flags[0].cause(), Some("Invalid NPC id"));
+    }
 }
 
 #[test]
@@ -1103,7 +1124,11 @@ fn a_creature_without_a_stat_block_takes_an_edit() {
 #[test]
 fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
     let row = "| enemies | 1 | [goblin warrior](splat:dnd2024:creatures/goblin_warrior) |  | HP +5 |  %% splat slot=actor_one %% |";
-    for (kept, rows) in [("initial: {temp_hp: 9}", 2), ("party_slot: lead", 1)] {
+    for (kept, rows) in [
+        ("initial: {temp_hp: 9}", 2),
+        ("party_slot: lead", 1),
+        ("npc_id: 963efc70-78b0-4086-a5eb-da2898cc3b85", 2),
+    ] {
         let text = fixture("encounter").replace(row, &format!("{row}\n{row}"));
         let text = format!(
             "{text}\n<!-- splat:yaml path=splat_list_data -->\n\n```yaml\nsplat_encounter: {{slots: {{actor_one: {{{kept}}}}}}}\n```\n"
@@ -1118,6 +1143,12 @@ fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
                 entry.flags[0].cause(),
                 Some("This party member is already in the roster")
             );
+            continue;
+        }
+        if kept.starts_with("npc_id") {
+            assert_ne!(roster[0]["key"], roster[1]["key"]);
+            assert_eq!(roster[0]["npc_id"], kept.trim_start_matches("npc_id: "));
+            assert_eq!(roster[1]["npc_id"], roster[0]["npc_id"]);
             continue;
         }
         assert_eq!(roster[0]["initial"]["temp_hp"], 9);

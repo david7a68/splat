@@ -57,6 +57,10 @@ impl Row {
         }
     }
 
+    pub(super) fn npc_id(&self) -> Option<Uuid> {
+        content::encounter_group::npc_id(&self.extra)
+    }
+
     /// A row of a group has no side of its own: it takes the group's.
     pub(super) fn member(id: Uuid) -> Self {
         Self {
