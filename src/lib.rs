@@ -609,12 +609,37 @@ impl Splat {
         let with_page = session.map(|id| sessions.ordered_by(&waits_in, id, book));
         let over = sessions.sessions_over(&waits_in, book);
         let plays = (over, with_page.unwrap_or_default());
-        let saved = |run| {
-            let saved = self.encounters.saved_party(run)?;
-            Some((saved.played, &saved.hp))
-        };
+        let saved = |run| self.encounters.saved_party(run);
         let story = book.play_story(session, plays, stable_id, saved);
         self.encounters.carry.set(self.party.set_story(story));
+    }
+
+    fn setup_read(&self) -> bool {
+        self.timeline.unreadable().is_none()
+            && self.party.is_read(self.campaigns.active_id())
+            && self.encounters.is_read()
+    }
+
+    /// Only while asking where to start this setup. Neither choice orders a rest yet.
+    fn setup_difference(&self, choices: [Uuid; 2]) -> Option<[String; 2]> {
+        let run = self.encounters.run()?;
+        if self.page != Page::Run
+            || run.state().phase != encounter_run::Phase::Setup
+            || !self.setup_read()
+        {
+            return None;
+        }
+        let waiting = self.timeline.waiting_sessions().collect::<Vec<_>>();
+        let over = self.sessions.sessions_over(&waiting, &self.timeline);
+        let choices = choices.map(|id| {
+            let ordered = self.sessions.ordered_by(&waiting, id, &self.timeline);
+            let saved = |run| self.encounters.saved_party(run);
+            let story = self
+                .timeline
+                .story_for(Some(id), (&over, &ordered), stable_id, saved);
+            self.party.preview_carry(story)
+        });
+        run.setup_difference(&choices)
     }
 
     /// The setup in the window has the HP that Party shows. While a file is not read, Party can
@@ -622,9 +647,7 @@ impl Splat {
     fn update_setup(&mut self) {
         let session = self.carry_key.as_ref().and_then(|key| key.0.0);
         let known = session.is_some() || self.sessions.live_place().is_none();
-        let read =
-            self.timeline.unreadable().is_none() && self.party.is_read(self.campaigns.active_id());
-        if known && read {
+        if known && self.setup_read() {
             self.encounters.follow_party();
         }
     }

@@ -204,6 +204,17 @@ struct CarriedRow {
     mark: Mark,
 }
 
+impl CarriedRow {
+    fn participant<'a>(
+        &self,
+        state: &'a State,
+        syncs: &BTreeMap<usize, crate::combat_sync::CombatSync>,
+    ) -> Option<&'a Participant> {
+        let live = syncs.get(&self.index).is_some_and(|sync| sync.enabled);
+        (!live && state.has(self.index)).then(|| &state.participants[self.index])
+    }
+}
+
 /// The HP that the party brings from the session's last fight or rest.
 #[derive(Default)]
 struct CarriedHp {
@@ -693,16 +704,38 @@ impl Run {
         }
     }
 
+    /// Use copies of the setup marks. Cancel must leave every correction in place.
+    pub fn setup_difference(&self, choices: &[Carry; 2]) -> Option<[String; 2]> {
+        let mut lines = [Vec::new(), Vec::new()];
+        for row in &self.carried.rows {
+            let Some(p) = row
+                .participant(&self.state, &self.syncs)
+                .filter(|p| p.present)
+            else {
+                continue;
+            };
+            let numbers = choices.each_ref().map(|carry| {
+                let mut mark = row.mark;
+                p.follow(carry, &mut mark)
+                    .map_or_else(|| p.health(), |given| given.shown)
+            });
+            if numbers[0] != numbers[1] {
+                for (lines, [hp, temp]) in lines.iter_mut().zip(numbers) {
+                    lines.push(hp_words_for(p, hp, temp.unwrap_or(0)));
+                }
+            }
+        }
+        (!lines[0].is_empty()).then(|| lines.map(|lines| splat_campaign::and_list(&lines)))
+    }
+
     /// The players whose HP changes. A live sheet is newer than Party.
     fn carry_hp(&mut self, carry: &Carry) -> Vec<(usize, Participant)> {
         let mut rows = Vec::new();
         let (saved, mut read) = (self.carried.saved, false);
         for row in &mut self.carried.rows {
-            let live = self.syncs.get(&row.index).is_some_and(|sync| sync.enabled);
-            if live || !self.state.has(row.index) {
+            let Some(p) = row.participant(&self.state, &self.syncs) else {
                 continue;
-            }
-            let p = &self.state.participants[row.index];
+            };
             let before = row.mark;
             let Some(given) = p.follow(carry, &mut row.mark) else {
                 continue;
@@ -790,26 +823,31 @@ impl Run {
     /// Compare the setup with the offered values, in either direction. Only the numbers
     /// that differ need a source. A correction can replace just one of the two.
     fn hp_source(&self, rows: &[(usize, Participant)]) -> String {
-        let sources = rows.iter().filter_map(|(index, other)| {
-            let here = &self.rows()[*index];
-            let [hp, temp] = self.carried.sources.get(index)?;
-            let hp_changed = here.hp() != other.hp();
-            let temp_changed = here.temporary_hp != other.temporary_hp;
-            let from = if temp_changed && !hp_changed {
-                format!("temporary HP from {temp}")
-            } else if temp_changed && hp != temp {
-                format!("HP from {hp}, temporary HP from {temp}")
-            } else {
-                format!("HP from {hp}")
-            };
-            Some((here, from))
-        }).collect::<Vec<_>>();
+        let sources = rows
+            .iter()
+            .filter_map(|(index, other)| {
+                let here = &self.rows()[*index];
+                let [hp, temp] = self.carried.sources.get(index)?;
+                let hp_changed = here.hp() != other.hp();
+                let temp_changed = here.temporary_hp != other.temporary_hp;
+                let from = if temp_changed && !hp_changed {
+                    format!("temporary HP from {temp}")
+                } else if temp_changed && hp != temp {
+                    format!("HP from {hp}, temporary HP from {temp}")
+                } else {
+                    format!("HP from {hp}")
+                };
+                Some((here, from))
+            })
+            .collect::<Vec<_>>();
         if let Some((_, first)) = sources.first()
             && sources.iter().all(|(_, from)| from == first)
         {
             return format!("Party {first}");
         }
-        let words = sources.into_iter().map(|(p, from)| format!("{}: {from}", p.shown_name()));
+        let words = sources
+            .into_iter()
+            .map(|(p, from)| format!("{}: {from}", p.shown_name()));
         words.collect::<Vec<_>>().join(" · ")
     }
 
@@ -1184,16 +1222,19 @@ fn on_sheet(p: &Participant, (hp, temp): Hp) -> Participant {
     p
 }
 
-fn hp_words(rows: &[(usize, Participant)]) -> Vec<String> {
-    let words = |(_, p): &(usize, Participant)| {
-        let hp = crate::design::fraction(display(p.hp()), display(p.max_hp));
-        let temp = match p.temporary_hp {
-            0 => String::new(),
-            temp => format!(" with {temp} temporary HP"),
-        };
-        format!("{} at {hp}{temp}", p.shown_name())
+fn hp_words_for(p: &Participant, hp: Option<i64>, temp: i64) -> String {
+    let hp = crate::design::fraction(display(hp), display(p.max_hp));
+    let temp = match temp {
+        0 => String::new(),
+        temp => format!(" with {temp} temporary HP"),
     };
-    rows.iter().map(words).collect()
+    format!("{} at {hp}{temp}", p.shown_name())
+}
+
+fn hp_words(rows: &[(usize, Participant)]) -> Vec<String> {
+    rows.iter()
+        .map(|(_, p)| hp_words_for(p, p.hp(), p.temporary_hp))
+        .collect()
 }
 
 /// The Log keeps each player.
@@ -4656,7 +4697,12 @@ mod tests {
         assert_eq!((hp(&run), run.last_log().as_str()), (full, line));
         assert!(offered(&run));
         let kept = "Guard 1 at 3/20 with 2 temporary HP and Guard 2 at 5/20.";
-        assert_eq!(note(&run), Some(format!("{SINCE_SAVED} Party HP from the long rest. Saved: {kept}")));
+        assert_eq!(
+            note(&run),
+            Some(format!(
+                "{SINCE_SAVED} Party HP from the long rest. Saved: {kept}"
+            ))
+        );
         run.fix(Fix::UseSheets);
         assert_eq!((hp(&run), offered(&run)), (saved, false));
         assert!(run.last_log().ends_with(kept));
@@ -4695,7 +4741,10 @@ mod tests {
         setup.follow_party(&told(&[Told::rest(1, 4)], false).carry(party));
         assert_eq!(health(&setup, 0), (Some(12), 1));
         let saved = "Saved: Guard 1 at 17/20 with 3 temporary HP.";
-        assert_eq!(note(&setup), Some(format!("{SINCE_SAVED} Party HP from the sheet. {saved}")));
+        assert_eq!(
+            note(&setup),
+            Some(format!("{SINCE_SAVED} Party HP from the sheet. {saved}"))
+        );
     }
 
     fn hero(id: Uuid) -> Entry {
@@ -4727,15 +4776,31 @@ mod tests {
         let story = told(&[fight], true);
         let page = |n| Some(story.own(id, Some(n)));
         for (own, expected, from) in [
-            ([page(7), None], (Some(7), 3), "Party HP from the Party page, temporary HP from Bridge"),
-            ([None, page(4)], (Some(9), 4), "Party HP from Bridge, temporary HP from the Party page"),
-            ([page(7), page(4)], (Some(7), 4), "Party HP from the Party page"),
+            (
+                [page(7), None],
+                (Some(7), 3),
+                "Party HP from the Party page, temporary HP from Bridge",
+            ),
+            (
+                [None, page(4)],
+                (Some(9), 4),
+                "Party HP from Bridge, temporary HP from the Party page",
+            ),
+            (
+                [page(7), page(4)],
+                (Some(7), 4),
+                "Party HP from the Party page",
+            ),
         ] {
             let carry = story.carry(std::iter::once((id, Sheet::default(), own)));
             let mut run = next_fight(id);
             run.starting_hp(vec![(0, CarryHp::Both)], &carry);
             assert_eq!(health(&run, 0), expected);
-            assert!(run.last_log().starts_with(&format!("{from}: ")), "{}", run.last_log());
+            assert!(
+                run.last_log().starts_with(&format!("{from}: ")),
+                "{}",
+                run.last_log()
+            );
             assert!(run.notes()[0].words.starts_with(&format!("{from}. ")));
             run.fix(Fix::UseSheets);
             assert_eq!(health(&run, 0), (Some(11), 0));

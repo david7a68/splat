@@ -1394,8 +1394,24 @@ impl Book {
         rest_id: fn(&str) -> Uuid,
         saved: impl Fn(Uuid) -> Option<party_hp::Saved<'s>>,
     ) -> party_hp::Story {
+        self.story_for(
+            session,
+            (&self.over, &self.ordered_with(session)),
+            rest_id,
+            saved,
+        )
+    }
+
+    /// Preview a possible order of play without recording it as the choice on the page.
+    pub fn story_for<'s>(
+        &self,
+        session: Option<Uuid>,
+        (over, ordered): (&HashSet<Uuid>, &[Uuid]),
+        rest_id: fn(&str) -> Uuid,
+        saved: impl Fn(Uuid) -> Option<party_hp::Saved<'s>>,
+    ) -> party_hp::Story {
         let days = &self.made_shape().days;
-        let next = self.next_rests(&self.ordered_with(session));
+        let next = self.next_rests(ordered);
         let next: HashMap<_, _> = next
             .into_iter()
             .filter_map(|(rest, order)| match rest {
@@ -1403,7 +1419,7 @@ impl Book {
                 Rest::Held(_) => None,
             })
             .collect();
-        let over = |event: &Event| event.session.is_some_and(|id| self.over.contains(&id));
+        let over = |event: &Event| event.session.is_some_and(|id| over.contains(&id));
         let acts = self.events.iter().enumerate().filter_map(|(at, event)| {
             let order = match next.get(&at) {
                 Some(order) => *order,

@@ -67,7 +67,7 @@ fn question(app: &mut Splat, asked: Option<Uuid>) -> Option<Question> {
     let same = short(session) == short(other);
     let option = |id, role: &str| {
         let resume = waiting.is_some_and(|offer| offer.session == id);
-        let role = if resume { "Waiting to resume" } else { role };
+        let role = if resume { "Resume session" } else { role };
         let name = sessions
             .place_of(id)
             .filter(|_| same)
@@ -100,10 +100,15 @@ fn question(app: &mut Splat, asked: Option<Uuid>) -> Option<Question> {
     } else {
         "Default session"
     };
-    Some(Question::Between([
-        option(session, first),
-        option(other, second),
-    ]))
+    let mut choices = [option(session, first), option(other, second)];
+    if let Some(values) = app.setup_difference([session, other]) {
+        for (choice, hp) in choices.iter_mut().zip(values) {
+            choice
+                .description
+                .push_str(&format!("\nStarting HP: {hp}."));
+        }
+    }
+    Some(Question::Between(choices))
 }
 
 /// A fight of the plan or the DM screen names a session. Else the first actual play uses
@@ -319,8 +324,7 @@ pub(crate) fn dialog(
                 .on_click(kit::clicked(cx, move |root| choose(root, id)));
             dialog = dialog
                 .child(kit::body_text("Choose where to add new notes and events."))
-                .child(kit::body_text(first.description.clone()))
-                .child(kit::body_text(other.description.clone()))
+                .children([other, first].map(|choice| kit::body_text(choice.description.clone())))
                 .action(button);
             (first.id, first.action.clone())
         }

@@ -203,7 +203,12 @@ impl Party {
         if before != self.story.revision() && !self.own.is_empty() {
             self.reader.glances_changed();
         }
-        self.carry()
+        self.carry(self.story())
+    }
+
+    pub fn preview_carry(&self, mut story: Story) -> Carry {
+        story.rested(&self.rested);
+        self.carry(&story)
     }
 
     /// Tells the party who is in the open fight.
@@ -391,7 +396,10 @@ impl Party {
 
     pub fn glances(&self, run: &BTreeMap<Uuid, FightRow>) -> Vec<Glance> {
         let current = |glance: Glance, now: CurrentHp| Glance {
-            ac: glance.note.and_then(|id| run.get(&id)).map_or(glance.ac, |row| row.armor_class),
+            ac: glance
+                .note
+                .and_then(|id| run.get(&id))
+                .map_or(glance.ac, |row| row.armor_class),
             hp: now.hp,
             max_hp: now.max,
             temp: now.temp,

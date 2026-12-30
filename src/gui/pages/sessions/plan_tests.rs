@@ -4073,8 +4073,40 @@ fn a_fight_after_restart_offers_the_waiting_session() {
         shell.expect_unclipped("Use Session 2");
         shell.expect_unclipped("id:fight-session-other");
         shell.expect_contains("Session 1: Harbor");
+        for (name, hp) in [
+            ("Session 1: Harbor", "27/38"),
+            ("Session 2: Landing", "38/38"),
+        ] {
+            let expected = format!("Iselle Marrowind at {hp}");
+            assert!(
+                shell.has_text(|words| words.contains(name) && words.contains(&expected)),
+                "{name} must predict {expected}"
+            );
+        }
         if resume && !from_screen {
             shell.capture_step("plan-fight-resume__01-ask");
+            for (w, h) in [
+                (960., 640.),
+                (960., 1080.),
+                (1920., 1080.),
+                (1920., 2160.),
+                (3840., 2160.),
+                (1200., 800.),
+            ] {
+                shell.resize(w, h);
+                shell.capture_layout("plan-fight-starting-hp");
+                let resume = shell.expect_unclipped("Resume session");
+                let use_landing = shell.expect_unclipped("Use Session 2");
+                let harbor = shell
+                    .text_bounds(|s| s.contains("Iselle Marrowind at 27/38"))
+                    .unwrap();
+                let landing = shell
+                    .text_bounds(|s| s.contains("Iselle Marrowind at 38/38"))
+                    .unwrap();
+                // Both choices already fit at the minimum. Keep the same order as the buttons.
+                assert!(harbor.bottom() <= landing.top() && landing.bottom() <= resume.top());
+                assert!(resume.right() <= use_landing.left());
+            }
         }
         shell.press("escape");
         assert_eq!(waiting(&mut shell), Some(place));
@@ -4324,6 +4356,7 @@ fn choose_the_session_before_starting_a_planned_fight() {
             shell.expect_contains("Session 2: Landing");
         };
         ask(shell);
+        assert!(!shell.has_text(|words| words.contains("Starting HP:")));
         shell.capture_layout("plan-fight-choice");
         shell.press("escape");
         let note = shell.expect_bounds("Note text", "the plan is still open");

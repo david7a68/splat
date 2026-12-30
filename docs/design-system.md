@@ -4493,7 +4493,8 @@ When the open note waits for a choice, that note stays.
 Starting, resuming or continuing a fight uses the same checks. A start from the DM screen or an explicit
 choice puts the named session in play as soon as setup opens. When the plan and the destination differ,
 name both and ask which takes new notes and events. Show the paths from the session folder when both
-sessions have the same number. Ask before opening the fight. Cancel and Escape
+sessions have the same number. Pair each action with its session in button order. If the choice changes
+starting HP in Setup, show both values for the players who differ. Ask before opening the fight. Cancel and Escape
 leave play, both notes and the Timeline as they were. Setup adds no event.
 
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
