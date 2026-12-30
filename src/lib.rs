@@ -1433,20 +1433,8 @@ impl Splat {
     }
 
     fn repair(&mut self, repair: requests::LibraryRepair) {
-        let requests::LibraryRepair { path, link } = repair;
-        let active = self.campaigns.active_campaign();
-        let inside = active.filter(|_| world::repair_in_world(&path));
-        let note = inside.and_then(|campaign| {
-            let relative = path.strip_prefix(&campaign.path).ok()?;
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            Some(world::note_id(&relative))
-        });
-        if let Some(note) = note {
-            self.show_in_world(note);
-        } else {
-            self.library.repair_file_link(path, link);
-            self.page = Page::Library;
-        }
+        self.library.repair_file_link(repair);
+        self.page = Page::Library;
     }
 
     fn repair_in_world(&mut self, path: &str) {

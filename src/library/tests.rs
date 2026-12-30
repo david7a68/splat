@@ -1647,6 +1647,11 @@ fn each_draft_stays_with_its_entry() {
         }
         assert_eq!(bench.library.draft_text(), newer);
         assert!(bench.library.draft_stays());
+        let view = bench.library.view.clone();
+        bench.library.show_campaign_entries();
+        assert_eq!(bench.refusal(), Some(CHANGED_FILE_FIRST));
+        assert_eq!(bench.library.view, view);
+        assert_eq!(bench.library.draft_text(), newer);
         bench.library.press(bench.at("Cedar.md"));
         assert_eq!(bench.library.open_name(), Some("Birch"));
         assert_eq!(bench.read("Birch.md"), outside);

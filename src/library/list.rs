@@ -521,9 +521,19 @@ impl Library {
     }
 
     pub fn show_campaign_entries(&mut self) {
+        // An editor beside Lookup can occupy the whole page. Leave it as we do for a row press.
+        if self.disk.is_some() || !self.leave_draft() {
+            self.acts.refuse(CHANGED_FILE_FIRST);
+            return;
+        }
+        self.form = Form::Closed;
+        if self.open.is_some() {
+            self.close_entry();
+        }
         self.view.scope = Scope::Campaign;
         self.view.section = Section::All;
         self.view.search.clear();
+        self.view.all_filter = Filter::default();
         self.ask();
     }
 

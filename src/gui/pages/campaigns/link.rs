@@ -120,6 +120,10 @@ fn folder(
     } = &mut root.app;
     let (save, text, disabled, focus, messages) = if let Some(k) = kind {
         let Some(save) = encounters.folder_save(k, active) else {
+            if encounters.settings_read_error().is_some() {
+                // The footer names the failed file once for all three folders.
+                return div().into_any_element();
+            }
             let busy = kit::Status::new(icons::BUSY, "Loading…", colors().connection.busy);
             return block(title, None, first, kit::status(&busy)).into_any_element();
         };
@@ -240,7 +244,11 @@ fn session_messages(
             ))
     });
     let sessions = &root.app.sessions;
-    let problem = sessions.folder_problem();
+    // The session and combat folders can report the same failed campaign read.
+    let shared = root.app.encounters.settings_read_error();
+    let problem = sessions
+        .folder_problem()
+        .filter(|words| Some(words.as_str()) != shared);
     let problem = problem.map(|words| kit::Message::new(kit::Tone::Error, words));
     let standing = question.into_iter().chain(problem);
     let mut rows: Vec<_> = standing.map(IntoElement::into_any_element).collect();

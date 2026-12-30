@@ -108,12 +108,37 @@ pub struct SeenNotes {
 #[derive(Clone)]
 pub struct LibraryRepair {
     pub path: PathBuf,
-    pub link: Option<(crate::content::Reference, String)>,
+    pub link: Option<RepairLink>,
 }
 
 impl LibraryRepair {
     pub fn file(path: PathBuf) -> Self {
         Self { path, link: None }
+    }
+}
+
+#[derive(Clone)]
+pub struct RepairLink {
+    pub owner: Uuid,
+    pub target: crate::content::Reference,
+    pub words: String,
+}
+
+pub enum RepairPlace {
+    StatBlock,
+    Row(usize),
+}
+
+impl RepairLink {
+    /// Use the same reference for the button and the current draft. A correction ends its warning.
+    pub fn place(&self, entry: &crate::content::Entry) -> Option<RepairPlace> {
+        if entry.id != self.owner {
+            return None;
+        }
+        if entry.kind == "world" && crate::world::creature(entry).as_ref() == Some(&self.target) {
+            return Some(RepairPlace::StatBlock);
+        }
+        crate::content::list_formats::row_linking(entry, &self.target).map(RepairPlace::Row)
     }
 }
 

@@ -259,6 +259,19 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.capture("campaign-admin__01-packages__1200x800");
     let write = shell.has_target("id:content-write-campaign");
     shell.click("Link and folder");
+    shell.wait_until("the first settings read", |root| {
+        !root.app.encounters.busy()
+    });
+    shell.expect_unclipped("Check Packages");
+    assert!(!shell.shows_text("Loading…"));
+    assert_eq!(
+        shell
+            .visible_words()
+            .filter(|words| words.contains("Admin/Campaign.md"))
+            .count(),
+        1,
+        "the folder sections share one campaign file error"
+    );
     shell.capture("campaign-admin__02-link__1200x800");
     let missing = shell.shows_text("Campaign.md missing");
     shell.click("Rename");
@@ -272,7 +285,12 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     assert!(!missing, "Link and folder called the file missing");
     shell.expect_contains("Admin/Campaign.md");
     assert!(!shell.shows_text("Campaign.md missing"));
-    shell.click_through(&["Campaign", "Packages"]);
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    shell.expect_contains("Admin/Campaign.md");
+    assert!(!shell.shows_text("Loading…"));
+    shell.capture_step("campaign-admin__03a-rules");
+    shell.click("Check Packages");
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_campaign_content();
     shell.expect_contains("Admin/Campaign.md");
     shell.expect_unclipped("Try again");
@@ -288,6 +306,13 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     let retried = shell.read_app(|app| app.sessions.folder_fault());
     let retained = shell.read_app(|app| app.campaigns.manifest_error(active.id).map(str::to_owned));
     shell.capture_step("campaign-admin__03b-retried");
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    shell.expect_unclipped("Use a fallback party");
+    shell.click("Link and folder");
+    shell.expect_unclipped("Save run folder");
+    shell.expect_no_target("Check Packages", "the repaired settings are current");
+    shell.click("Packages");
 
     // A damaged file at the root stays visible for repair, even on a first read.
     let renamed = active.path.join("Quiet Harbor.md");
@@ -1014,6 +1039,51 @@ fn packages_save_each_choice_at_once() {
             );
         }
     }
+}
+
+#[test]
+fn failed_refresh_keeps_the_folder_draft_and_names_the_repair() {
+    let sizes =
+        crate::gui::harness::layouts("campaign-settings-refresh", Seed::Campaign, |shell| {
+            shell.click_through(&["Campaign", "Link and folder"]);
+            run_settings_read(shell);
+            let campaign = shell.campaign();
+            let field = format!("id:run_folder-{}", campaign.id);
+            shell.type_in(&field, " 2");
+            assert!(shell.read_app(|app| app.encounters.folder_unsaved(CombatFolder::Runs)));
+            let folder = |shell: &mut Shell| {
+                shell.read_app(|app| {
+                    app.encounters
+                        .folder(CombatFolder::Runs)
+                        .unwrap()
+                        .to_owned()
+                })
+            };
+            let draft = folder(shell);
+            let file = campaign.path.join("Campaign.md");
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, text.replacen(&campaign.id.to_string(), "broken", 1)).unwrap();
+            shell.press("f5");
+            shell.wait_until("the failed refresh", |root| !root.app.encounters.busy());
+            shell.expect_contains("last settings it could read");
+            shell.expect_unclipped("Check Packages");
+            assert_eq!(folder(shell), draft);
+            shell.capture_layout("campaign-settings-refresh-link");
+            shell.click("Rules and runs");
+            shell.expect_unclipped("Check Packages");
+            shell.capture_layout("campaign-settings-refresh-rules");
+            let rule = shell.expect_unclipped("Monsters at 0 HP leave the turn order");
+            let fallback = shell.expect_bounds("Use a fallback party", "previous party settings");
+            shell.click("Check Packages");
+            shell.expect_campaign_content();
+            std::fs::write(file, text).unwrap();
+            shell.click_through(&["Try again", "Link and folder"]);
+            shell.expect_no_target("Check Packages", "the repair resolved the failure");
+            assert_eq!(folder(shell), draft);
+            fallback.left() > rule.right()
+        });
+    assert!(!sizes.minimum && !sizes.narrow);
+    assert!(sizes.compact && sizes.desktop && sizes.tall && sizes.full_4k);
 }
 
 fn run_settings_read(shell: &mut Shell) {
@@ -1854,6 +1924,118 @@ fn rules_and_runs_discard_and_undo() {
 }
 
 #[test]
+fn recovering_a_package_checks_the_namespace_before_changing_registration() {
+    use std::fs;
+    let mut shell = Shell::new("campaign-namespace", Seed::Campaign);
+    let first = shell.home().join("original/guide");
+    let next = shell.home().join("replacement/guide");
+    let (old, other) = shell.update_app(|app| {
+        let campaigns = &mut app.campaigns;
+        let (old, why) = campaigns
+            .create_package(&first, "Guide", "guide", true)
+            .unwrap();
+        assert_eq!(why, None);
+        campaigns.unregister_module(&old).unwrap();
+        let (other, _) = campaigns
+            .create_package(&next, "Guide", "guide", false)
+            .unwrap();
+        (old, other)
+    });
+    let file = first.join("Package.md");
+    let second = next.join("Package.md");
+    let before = fs::read(&file).unwrap();
+    let kept = fs::read(&second).unwrap();
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    for action in ["Add it again", "Find the folder…"] {
+        if action == "Find the folder…" {
+            crate::hermetic::closed::next_folder(first.clone());
+        }
+        shell.click(action);
+        shell.expect_campaign_content();
+        shell.read_app(|app| {
+            assert_eq!(app.campaigns.unregistered_module(old.id), Some(&old));
+            assert_eq!(app.campaigns.registered_module(other.id), Some(&other));
+        });
+        shell.expect_contains("original/guide/Package.md");
+        shell.expect_contains("replacement/guide/Package.md");
+        shell.expect_contains("Remove from Splat");
+        shell.expect_no_target(
+            "Undo recover Guide in original/guide/",
+            "the recovery was refused",
+        );
+    }
+    shell.capture_step("campaign-namespace__01-refused");
+    shell.click("Add package…");
+    shell.click("Remove Guide from Splat");
+    shell.click("Campaign");
+    shell.click("Add it again");
+    shell.expect_campaign_content();
+    shell.expect_unclipped("Undo recover Guide in original/guide/");
+    assert!(!shell.has_text(|line| line.contains("The namespace guide belongs to")));
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert_eq!(fs::read(&second).unwrap(), kept);
+    // A move can replace the original registration while both folders are still on disk.
+    let moved = first.with_file_name("moved");
+    fs::create_dir(&moved).unwrap();
+    fs::copy(&file, moved.join("Package.md")).unwrap();
+    let new = crate::library::local_module(&moved).unwrap();
+    shell.update_app(|app| {
+        app.campaigns
+            .restore_module(new.clone(), Some(&old))
+            .unwrap();
+        assert_eq!(app.campaigns.registered_module(old.id), Some(&new));
+    });
+}
+
+#[test]
+fn an_outside_namespace_conflict_names_both_manifests_and_the_removal() {
+    use std::fs;
+    let mut shell = Shell::new("campaign-namespace-edit", Seed::Campaign);
+    let first = shell.home().join("original");
+    let other = shell.home().join("other");
+    shell.update_app(|app| {
+        let campaigns = &mut app.campaigns;
+        campaigns
+            .create_package(&first, "Guide", "guide", false)
+            .unwrap();
+        campaigns
+            .create_package(&other, "Tours", "tours", false)
+            .unwrap();
+    });
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    let file = other.join("Tours.md");
+    fs::rename(other.join("Package.md"), &file).unwrap();
+    let original = fs::read_to_string(&file).unwrap();
+    let text = crate::content_workspace::patch_fields(
+        &original,
+        &[("splat_namespace", Some("guide".into()))],
+    )
+    .unwrap();
+    assert_ne!(text, original);
+    fs::write(&file, &text).unwrap();
+    shell.press("f5");
+    shell.expect_campaign_content();
+    shell.click("1 content issue to repair");
+    shell.expect_contains("original/Package.md");
+    shell.expect_contains("other/Tours.md");
+    shell.expect_contains("Manage packages…");
+    shell.expect_contains("Remove from Splat");
+    shell.capture_step("campaign-namespace__02-outside-edit");
+    shell.click("Add package…");
+    shell.click("Remove Tours from Splat");
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.expect_no_target(
+        "1 content issue to repair",
+        "the first registration remains alone",
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    assert!(first.join("Package.md").is_file());
+}
+
+#[test]
 fn packages_repair_an_invalid_note() {
     const BROKEN: &str = "Notes/Broken.md";
     let mut shell = campaign("campaign-content-repair");
@@ -2360,6 +2542,36 @@ fn data_integrity() {
         .parent()
         .unwrap()
         .to_owned();
+    // Splat must list the old folder before it can offer to move or leave the fights.
+    use std::os::unix::fs::PermissionsExt;
+    let permissions = fs::metadata(&run_folder).unwrap().permissions();
+    fs::set_permissions(&run_folder, fs::Permissions::from_mode(0o300)).unwrap();
+    shell.click("id:nav-Encounters");
+    shell.press("f5");
+    let advice = "Restore permission to list this folder, then press F5.";
+    let path = run_folder.display().to_string();
+    shell.expect_contains(&path);
+    shell.expect_contains(advice);
+    shell.capture_step("data-integrity__10-runs-not-read");
+    shell.click("Edit run folder");
+    let next = campaign.path.join("Other fights");
+    fs::create_dir(&next).unwrap();
+    crate::hermetic::closed::next_folder(next);
+    shell.click("Browse for run folder");
+    shell.expect_contains(&path);
+    shell.expect_contains(advice);
+    shell.expect_no_target("Save without moving", "the old folder is unreadable");
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.encounters.folder_unsaved(CombatFolder::Runs)));
+    shell.capture_step("data-integrity__11-runs-blocked");
+    fs::set_permissions(&run_folder, permissions).unwrap();
+    shell.press("f5");
+    shell.expect_unclipped("Save without moving");
+    assert!(!shell.has_text(|text| text.contains(advice)));
+    assert!(
+        shell.read_app(|app| app.encounters.folder(CombatFolder::Runs) == Some("Other fights"))
+    );
+    shell.click("id:run-folder-discard");
     let moved = campaign.path.join("Moved runs");
     fs::rename(&run_folder, &moved).unwrap();
     shell.click("id:nav-Encounters");
@@ -2432,6 +2644,59 @@ fn data_integrity() {
         before
     );
 }
+#[test]
+fn repair_an_npc_at_its_missing_stat_block_in_library() {
+    use std::fs;
+    let mut shell = Shell::new("campaign-npc-repair", Seed::Campaign);
+    let campaign = shell.campaign();
+    let source = "Notes/Captain Varra.md";
+    let path = campaign.path.join(source);
+    let creature =
+        splat::content::Entry::parse(source, &fs::read_to_string(&path).unwrap()).unwrap();
+    let npc = crate::world::make_npc_note(&campaign, None, &creature).unwrap();
+    let note = campaign.path.join(&npc.relative);
+    let text = fs::read_to_string(&note).unwrap();
+    let line = text
+        .lines()
+        .position(|s| s.starts_with("splat_stat_block:"))
+        .unwrap()
+        + 1;
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    fs::rename(&path, shell.home().join("Moved creature.md")).unwrap();
+    shell.focus_window_again();
+    shell.expect_index();
+    shell.expect_campaign_content();
+    shell.click("1 content issue to repair");
+    shell.click_starting("Repair Captain Varra in Library");
+    shell.settle();
+    assert_eq!(shell.page(), Page::Library);
+    assert_eq!(shell.read_app(|app| app.library.open_id()), Some(npc.id));
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(note.clone())
+    );
+    assert_eq!(shell.library_draft(), text);
+    shell.expect_unclipped("Markdown editor");
+    let go = format!("Go to line {line}");
+    shell.expect_unclipped(&go);
+    shell.expect_contains("Replace the stat block link");
+    shell.capture_step("campaign-npc-repair__stat-block");
+    // The caret is at the broken property. Keep the original link as a comment.
+    shell.type_text("# ");
+    let fixed = text.replacen("splat_stat_block:", "# splat_stat_block:", 1);
+    assert_eq!(shell.library_draft(), fixed);
+    shell.expect_no_target(&go, "the draft no longer refers to the missing creature");
+    shell.click("id:library-save");
+    assert_eq!(fs::read_to_string(note).unwrap(), fixed);
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.expect_no_target(
+        "1 content issue to repair",
+        "the NPC no longer needs a creature",
+    );
+}
+
 #[test]
 fn list_formats_campaign() {
     use std::fs;

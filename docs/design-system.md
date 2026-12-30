@@ -2527,10 +2527,16 @@ load.
 When a package prevents the catalogue from loading, name the package and the problem on Packages.
 If the campaign file is sound, keep its normal status and let the DM rename the campaign.
 
+On Link and folder and Rules and runs, show a failed settings read once with `Check Packages`.
+It opens the campaign checks for repair or retry. On a failed refresh, keep drafts and identify
+the settings as the last ones Splat could read.
+
 **Content issues.** Show one fold with the count (`3 content issues to repair · 1 affected encounter`). A
 missing entry counts once, whatever number of notes need it. Open the fold when a file cannot be read or
 `Campaign.md` has a fault, and keep the DM's choice after that. Each issue offers its repair, and each repair
 opens the file in Library, at the line that holds the link (`Repair Bridge Ambush in Library · line 14`).
+For a missing NPC stat block, name the field and open the NPC’s Markdown at `splat_stat_block`.
+An encounter row that needs one of two copies of a World note opens that copy in World by its path.
 Campaign has no second editor. The inspiration rule offers `Choose in Rules and runs`. List the affected
 encounters below; each opens in Lookup.
 
@@ -2607,6 +2613,10 @@ A name opens Lookup, and the row's menu opens the notes that need it.
 `Add package…` is the main act of the Packages header. It opens Manage packages in Library. A Library draft
 blocks it.
 
+`Open campaign entries` shows the campaign’s unfiltered Library list, also beside Lookup.
+Keep the open editor’s draft with its entry. If its file changed, explain why the DM must
+resolve that change in Library first.
+
 **The review of imported entries.** List the changes that can apply first, each with a tick, then those on hold
 with their reasons. Give each box the row’s action and identifying path. Enter and Space both tick or untick
 an available change. A change on hold opens its file in Library when the check knows it. `Select all` and
@@ -2644,6 +2654,9 @@ known package folders. One match gets `Use this folder` first, and a package tha
 again`. `Find the folder…` starts beside the old folder and checks the ID: `The folder <folder>/ holds a
 different package. Choose the folder that holds Ashen Marches.` `Remove from this campaign` comes last and
 waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
+Check the namespace before adding or recovering a package. Moving the same package keeps its namespace.
+If two packages use the same namespace, name both manifests. Explain how to remove one registration
+in Library’s Manage packages without deleting its files.
 
 `Remove from Splat` keeps the files: `Removed “<package>” from Splat. Its files stay in <folder>.` It names
 the campaigns that lose its entries, and the encounters and groups of the open campaign that have one of its
@@ -2721,7 +2734,9 @@ and the Timeline can still use links. Tell the DM to move links by hand. A link 
 `Save without moving` available. For several links, give the number and the first path to check.
 An unreadable session file stops either change. Give paths from the session folder in both refusals.
 
-The run folder counts saved runs, unreadable files and other campaigns' runs separately. Both folders
+The run folder counts saved runs, unreadable files and other campaigns' runs separately. If Splat
+cannot list the old folder, tell the DM to restore access and press F5. Keep the new path for retry.
+If the old folder is missing, the DM can choose its new location. Both folders
 disable Save until the DM chooses. Below Save, offer `Move files and save` or `Move fights and save`
 alongside `Save without moving`. A second press on Save must never move files. A move of runs copies only
 verified runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals.

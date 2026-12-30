@@ -114,7 +114,7 @@ impl RunFolderFault {
     pub fn message(&self) -> String {
         self.with_advice(
             "It may have been moved or renamed. Choose its new place, or put it back.",
-            "Fix it outside Splat, or choose another folder.",
+            "Restore permission to list this folder, then press F5.",
         )
     }
 

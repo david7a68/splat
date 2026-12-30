@@ -342,12 +342,18 @@ pub fn side_fact(side: &str) -> Fact {
     (format!("{icon} {side}"), colors().muted, false)
 }
 
+#[derive(Clone)]
+pub enum RowRepair {
+    World(Uuid),
+    Library(PathBuf),
+}
+
 /// Why a row has no creature.
 pub struct Gone {
     pub words: String,
     pub error: bool,
     /// The file to repair, and the page that opens it.
-    pub repair: Option<(&'static str, PathBuf)>,
+    pub repair: Option<RowRepair>,
     pub check_packages: bool,
 }
 
@@ -435,24 +441,23 @@ impl Snapshot {
         }
         let gone = row.missing_creature(catalogue).map(|reference| {
             let note = catalogue.unreadable_ref(reference);
-            let world = note.is_some_and(|note| crate::world::repair_in_world(&note.path));
+            let world = note.and_then(|note| catalogue.world_copy(note));
             let deleted = note.is_none() && self.known_names.contains_key(&reference.label());
             Gone {
                 words: match note {
                     Some(note) if !note.duplicate => note.word.clone(),
-                    Some(_) if world => "Same note in two files".into(),
+                    Some(_) if world.is_some() => "Same note in two files".into(),
                     Some(_) => crate::library::SAME_ENTRY.into(),
                     None if deleted => check::NOT_FOUND.into(),
                     None => "Not in this campaign’s packages.".into(),
                 },
                 error: check::unreadable(note),
                 repair: note.map(|note| {
-                    let page = if world {
-                        "Open in World"
+                    if let Some(id) = world {
+                        RowRepair::World(id)
                     } else {
-                        "Open in Library"
-                    };
-                    (page, note.path.clone())
+                        RowRepair::Library(note.path.clone())
+                    }
                 }),
                 check_packages: note.is_none() && !deleted,
             }
