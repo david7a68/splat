@@ -3280,6 +3280,8 @@ DM can choose an open question for those words. Keep any newer draft in place.
 `One name on two notes` and `Said twice`. Under Notes to write, **New note…** starts the note, and
 `Repair in <path>` opens the link in its source, Session notes included. A link shows its first six notes, and
 **Show N more** for the rest. A note with no words yet raises no suggestion.
+When a group title scrolls out of view, its title and advice replace the introduction above
+the list. Follow the top row through a return or an edit. Keep the list at the same height.
 
 ### New notes and NPCs
 

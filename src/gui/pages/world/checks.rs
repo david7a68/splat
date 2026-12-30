@@ -1,6 +1,6 @@
 //! The questions of the campaign's notes, and the things to check in them, each in one list.
 use super::{SplatRoot, act};
-use crate::gui::{icons, kit, theme};
+use crate::gui::{icons, kit, theme, theme::TypeFace};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::checks::{
@@ -131,12 +131,22 @@ impl Rows {
         );
     }
 
+    fn section(&self, at: usize) -> Option<&Section> {
+        self.sections
+            .iter()
+            .find(|s| at < s.start + s.content.len())
+    }
+
+    fn reason(&self, top: gpui::ListOffset) -> Option<(&'static str, &'static str)> {
+        let section = self.section(top.item_ix)?;
+        // The heading row also holds the advice. Its title can already be out of view.
+        let past_title = top.offset_in_item >= theme::XL + theme::Type::Section.line_px();
+        (top.item_ix >= section.start || past_title).then_some((section.title, section.help))
+    }
+
     fn row(&self, at: usize) -> Option<(&'static str, Row<'_>)> {
         kit::key_list::visit(1);
-        let section = self
-            .sections
-            .iter()
-            .find(|s| at < s.start + s.content.len())?;
+        let section = self.section(at)?;
         let row = match at.checked_sub(section.start) {
             None => Row::Head(section.title, section.help),
             Some(offset) => section.content.row(offset)?,
@@ -298,11 +308,26 @@ pub(super) fn render(
         true => theme::READER_MEASURE * 2. + theme::L,
         false => theme::READER_MEASURE,
     };
+    let problems = (!questions).then(|| rows.clone());
+    let reason = problems
+        .as_ref()
+        .and_then(|rows| rows.reason(state.logical_scroll_top()));
     let head = match questions {
         true => questions_head(root, index, checks, rows.len == 0, cx),
         false => kit::v_flex()
             .child(title(PROBLEMS_TITLE))
-            .child(kit::secondary_text(PROBLEMS_INTRO)),
+            .child(match reason {
+                None => kit::secondary_text(PROBLEMS_INTRO),
+                // Keep the list at the same height as the shorter advice replaces the introduction.
+                Some((title, help)) => div()
+                    .relative()
+                    .child(kit::secondary_text(PROBLEMS_INTRO).invisible())
+                    .child(
+                        kit::secondary_text(format!("{title} · {help}"))
+                            .absolute()
+                            .inset_0(),
+                    ),
+            }),
     };
     let column = kit::measured_column(
         "world-check-rows",
@@ -374,7 +399,15 @@ pub(super) fn render(
                         .gap(theme::XS)
                         .max_w(theme::READER_MEASURE),
                 )
-                .child(div().flex_1().min_h_0().child(column)),
+                .child(div().flex_1().min_h_0().child(column))
+                .children(problems.map(|rows| {
+                    kit::on_prepaint(move |_, window, _| {
+                        // Measuring a new last page can bring earlier rows into view.
+                        if rows.reason(state.logical_scroll_top()) != reason {
+                            kit::refresh_next_frame(window);
+                        }
+                    })
+                })),
         )
         .into_any_element()
 }

@@ -2040,12 +2040,26 @@ fn world_long_lists_layout() {
         let new = shell.expect_unclipped("id:world-new-0").right();
         assert!((end - px(1.)..=end).contains(&new), "{new} at {end}");
         shell.capture_layout("world-suggestions");
-        shell.expect_unclipped("Repair Missing 01 in Trail.md");
+        let start = shell.expect_unclipped("Repair Missing 01 in Trail.md");
+        let scroll = |shell: &mut Shell, by| {
+            let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by)));
+            shell.scroll(start.center(), delta, Default::default());
+        };
+        scroll(shell, -320.);
+        shell.expect_contains("Notes to write · These links have no note.");
+        shell.capture_layout("world-suggestions-reason");
+        let deep = rows(shell, "Missing ");
+        scroll(shell, 320.);
+        assert_eq!(
+            shell.expect_unclipped("Repair Missing 01 in Trail.md"),
+            start
+        );
+        shell.expect_words(crate::world::page::PROBLEMS_INTRO);
         shell.expect_contains("Find Missing 01.");
         shell.click("New note for Missing 01");
         assert!(shell.read_app(|app| new_name(app) == "Missing 01"));
         shell.expect_contains("Notes/Missing 01.md");
-        ([questions, missing, inside, remaining], summaries)
+        ([questions, missing, inside, remaining, deep], summaries)
     });
     let sizes = sizes.map(|(rows, summaries)| {
         assert_eq!(
@@ -2060,6 +2074,7 @@ fn world_long_lists_layout() {
         "Things to check",
         "The notes of a place",
         "Questions below an unfinished answer",
+        "Things to check below the fixed reason",
     ];
     for (i, name) in names.into_iter().enumerate() {
         let views = sizes.map(|rows| rows[i]);
@@ -2376,6 +2391,8 @@ fn things_to_check_keep_the_place_in_the_second_list() {
                 && notes[0].as_str() < "Loner 096"
         });
         assert!(middle, "scroll partway into {section}");
+        let reason = format!("{section} · ");
+        shell.expect_contains(&reason);
         let old = top(shell);
         let kept = |s: &mut Shell| {
             let (title, notes, within) = top(s);
@@ -2491,6 +2508,7 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         assert!(before.2 > px(0.) && before.1.len() == 6);
         batch(shell, true);
         let half = top(shell);
+        shell.expect_contains(&reason);
         assert_eq!(half.1.get(..3), Some(&before.1[3..]));
         assert_eq!(half.2, before.2);
         batch(shell, false);
@@ -2525,6 +2543,7 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         assert_eq!(back.0, section);
         assert_eq!(back.1.get(..5), Some(&left.1[1..]));
         assert_eq!(back.2, left.2);
+        shell.expect_contains(&reason);
         shell.capture_step(&format!("world-check-return__{label}"));
         change_check_note(shell, path, text);
         assert_eq!(top(shell), left, "back at the group the DM scrolled to");
