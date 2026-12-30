@@ -3141,6 +3141,16 @@ fn cards_and_arrows_by_key_and_menu() {
         shell.press(keys);
         let removed = board(&mut shell);
         assert!(removed.card("mara").is_none() && removed.edges().is_empty());
+        shell.expect_focus("Canvas area");
+        if keys == "delete" {
+            let area = shell.expect_unclipped("Canvas area");
+            let edge = point(area.left() - FOCUS_WIDTH / 2., area.center().y);
+            let picture = shell.capture_pixels("world-canvas__removed__1200x800");
+            assert!(
+                shell.has_ink(&picture, edge, crate::gui::theme::colors().well),
+                "the board takes the keyboard without a ring around the viewport"
+            );
+        }
         shell.press("delete");
         assert!(
             selected(&mut shell).is_none()
@@ -3149,9 +3159,6 @@ fn cards_and_arrows_by_key_and_menu() {
             "a second Delete leaves the board unselected and the next card safe"
         );
         assert_eq!(read(&mut shell, MARA), note);
-        if keys == "delete" {
-            shell.capture("world-canvas__removed__1200x800");
-        }
         assert!(
             shell.has_text(|text| text.contains("Removed “Mara Venn” and 2 arrows.")),
             "the result names the card and counts the arrows"
