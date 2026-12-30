@@ -933,7 +933,7 @@ pub(crate) fn key_sections() -> [key_table::Section; 3] {
         key_table::Section::in_mode("On the canvas", board, BOARD_KEYS)
             .orders(&[Chord::Ctrl("+"), Chord::Ctrl("-"), Chord::Ctrl("0")])
             .note(
-                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space, or drag anywhere with the middle button, to pan. Ctrl+wheel or a pinch zooms.",
+                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space, or drag anywhere with the middle button, to pan. Ctrl+wheel or a pinch zooms. While you drag a card, hold Ctrl to stop it snapping to the others, or Shift to keep it on one axis.",
             ),
     ]
 }
