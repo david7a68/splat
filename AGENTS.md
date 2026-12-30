@@ -170,6 +170,22 @@ enum for its states and one function for its moves, in place of flags that can d
 4. Run the checks for every domain the trace reaches on the proposed merge source. In the PR, record
    what you traced, why you stopped at each boundary and which checks ran.
 
+## Schedule full checks
+
+For a stack or trial merge, the lead assigns one owner per full suite. Each suite depends on
+every unmerged change in its proposed base, even one added only to predict merge order.
+
+- Keep unrelated changes out of each other’s bases so their suites can run in parallel.
+- List the unmerged changes in each base. Run focused checks while any of them is under test,
+  review or repair. Start the full suite as soon as the base contains each change as merged
+  or at the current revision that passed its required checks and review. Finish the suite
+  before requesting review of the change under test.
+- If a change needs repair, drop obsolete queued runs that include it. Update each dependent
+  base once the repairs to changes in that base pass checks and review. In a stack A → B → C,
+  if A and B need repair, update B after A passes, then C after B passes.
+- When the base moves, repeat the [dependency trace](#choose-code-checks) and all affected checks.
+  A squash preserves a pass when the tested tree and check inputs still match.
+
 ## Before you ask for review
 
 Apply the rules below to the code and checks your trace reaches.

@@ -312,7 +312,11 @@ impl Run {
                 BlankInitiative::Side => {}
             }
         }
-        blank
+        if seen.is_empty() {
+            BlankInitiative::Roll
+        } else {
+            blank
+        }
     }
 
     fn group_total(&self, group: &RunGroup) -> Result<Option<i64>, String> {
