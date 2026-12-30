@@ -28,7 +28,7 @@ pub(super) fn card_words<'a>(item: &'a Item, held: Option<&'a TextView>) -> &'a 
     )
 }
 
-/// A selected card draws and scrolls about 200 lines. The editor has the rest of a longer note.
+/// A card draws and scrolls about 200 lines. The editor has the rest of a longer note.
 const READ: Pixels = px(4000.);
 
 pub(super) enum State {
@@ -173,15 +173,21 @@ pub(super) fn render(
     // The preview has the lines of the editor, which keeps the room of its scroll bar.
     let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
     if !super::editing(root, card) {
-        // With more cards selected the wheel stays with the board.
-        if !super::selection(root).is_some_and(|selection| selection.only(card)) {
+        let note = world::world(root).map(|(_, index)| NoteFile::of(&index.items[at].entry).id());
+        let only = super::selection(root).is_some_and(|selection| selection.only(card));
+        let state = root.pages.canvas.viewport();
+        let place = state.reading(card, note);
+        // The other cards lay out only the words that they show.
+        if !only && !state.points_at(card) && place.offset().y == Pixels::ZERO {
             let words = preview(root, at, (width, height), Some(hits), window);
             return body.overflow_hidden().child(words);
         }
         let words = preview(root, at, (width, height.max(READ)), Some(hits), window);
         let id = ElementId::Name(format!("canvas-read-{card}").into());
         // The column clips its own words and draws its ring outside their left edge.
-        return body.child(kit::scroll_column(id, words).reading());
+        let column = kit::scroll_column(id, words).tracked(&place);
+        // The keyboard stops only in the selected card, so the pointer does not change the Tab order.
+        return body.child(column.when(only, |column| column.reading()));
     }
     let body = body.overflow_hidden();
     let Some((campaign, index)) = world::world(root) else {

@@ -5552,7 +5552,7 @@ fn a_card_larger_than_the_pane_keeps_its_words_clear() {
 }
 
 #[test]
-fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
+fn a_card_takes_the_height_of_its_words_and_scrolls_without_a_click() {
     let mut shell = world("world-canvas-card-size", 1200., 800.);
     let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
     let long = long.collect::<String>();
@@ -5589,14 +5589,21 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
         let words = format!("Tide {n} turned.");
         shell.text_bounds(|text| text.starts_with(&words))
     };
+    let card_id = |shell: &mut Shell| board(shell).cards().last().map(|card| card.id.clone());
     let wheel = |shell: &mut Shell, by: f32| {
         let at = shell.expect_unclipped("Card Mara Venn").center() + point(px(0.), px(150.));
         let speed = shell.read_app(|app| app.touchpad_speed.factor());
         let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(by / speed)));
+        // The pointer is on the card before the wheel turns.
+        hover(shell, at);
         shell.scroll(at, delta, Default::default());
     };
     assert!(tide(&mut shell, 40).is_none(), "the card shows the start");
-    shell.click("Card Mara Venn");
+    assert_ne!(
+        selected(&mut shell),
+        card_id(&mut shell),
+        "no click on the card"
+    );
     let title = shell.expect_unclipped("Card Mara Venn");
     let start = tide(&mut shell, 6).unwrap();
     wheel(&mut shell, -60.);
@@ -5607,19 +5614,36 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
     );
     assert_eq!(tide(&mut shell, 6).unwrap().top(), start.top() - px(60.));
     shell.capture("world-canvas__scrolled-card__1200x800");
-    // With more cards selected the wheel moves the board.
-    let shift = gpui::Modifiers::shift();
-    let setting = shell.expect_unclipped("Card Setting").center();
-    shell.click_at_with(setting, shift);
-    shell.expect_unclipped("Remove 2 cards");
     let below_title = |shell: &mut Shell| {
         let title = shell.expect_unclipped("Card Mara Venn").top();
         tide(shell, 6).map(|words| words.top() - title)
     };
-    let before = below_title(&mut shell);
-    assert!(before.is_some());
+    let read_to = below_title(&mut shell);
+    assert!(read_to.is_some());
+    // The place stays after a click on the card, on another card and on the board.
+    for name in ["Card Mara Venn", "Card Setting"] {
+        shell.click(name);
+        assert_eq!(below_title(&mut shell), read_to, "after a click on {name}");
+    }
+    shell.press("escape");
+    let area = shell.expect_unclipped("Canvas area");
+    hover(&mut shell, area.bottom_right() - point(px(30.), px(30.)));
+    assert_eq!(below_title(&mut shell), read_to, "no selection");
+    // It stays while the card is not drawn.
+    shell.click("Library");
+    shell.expect_no_target("Card Mara Venn", "another page");
+    shell.click("World");
+    assert_eq!(below_title(&mut shell), read_to, "after a page change");
+    // More selected cards change nothing for the wheel.
+    shell.click("Card Mara Venn");
+    let shift = gpui::Modifiers::shift();
+    let setting = shell.expect_unclipped("Card Setting").center();
+    shell.click_at_with(setting, shift);
+    shell.expect_unclipped("Remove 2 cards");
     wheel(&mut shell, -20.);
-    assert_eq!(below_title(&mut shell), before, "the words stay");
+    let further = read_to.map(|at| at - px(20.));
+    assert_eq!(below_title(&mut shell), further, "the words move");
+    shell.expect_unclipped("Remove 2 cards");
     shell.click("Card Mara Venn");
     // The keyboard reads the same words.
     shell.press("tab");
