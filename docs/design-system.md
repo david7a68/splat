@@ -3966,6 +3966,8 @@ only the reviewed shares. The number in Amount stays.
   names.
 - A number whose target still needs a save waits for the ruling, also after `Stop action`. The row says
   `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
+  The refusal offers `Review Brannoch Vale’s save` to open that menu. The footer lists ready amounts
+  separately so the DM can still apply each one on its row.
 - It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
   and the Log keeps it.
 

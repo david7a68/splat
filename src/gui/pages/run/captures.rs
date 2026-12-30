@@ -2589,6 +2589,32 @@ fn fight_layouts() {
             actions.map(|name| shell.expect_unclipped(name).dilate(theme::HAIRLINE_WIDTH));
         assert_eq!([apply.top(), put.top()], [drop.top(); 2]);
         assert_eq!(drop.left() - put.right(), theme::L);
+        let health = |shell: &mut Shell| [WOLF, OTHER, HERO].map(|name| hp(shell, name));
+        let [first, second, hero] = health(shell);
+        shell.click("Apply");
+        assert_eq!(health(shell), [first, second, hero]);
+        assert_eq!(shell.read_run(Run::unapplied_note), before);
+        shell.expect_contains("Apply waits for all saves.");
+        shell.expect_contains(&format!(
+            "Ready on their rows: 7 damage for {WOLF} and 3 damage for {OTHER}."
+        ));
+        let save = format!("Review {HERO}’s save");
+        whole(shell, &[&save, review]);
+        shell.capture_step("fight-phases__04e-apply-waits");
+        shell.click(&save);
+        shell.expect_unclipped(Query::menu("Full: apply 6 damage"));
+        shell.expect_words(&format!("For {HERO}"));
+        shell.press("escape");
+        assert_eq!(health(shell), [first, second, hero]);
+        shell.click(&format!("Apply 7 damage to {WOLF}"));
+        shell.click(&format!("Apply 3 damage to {OTHER}"));
+        assert_eq!(health(shell), [first - 7, second - 3, hero]);
+        shell.expect_contains(&format!(
+            "9 damage with no target and 6 damage for {HERO} (save needed)"
+        ));
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(health(shell), [first, second, hero]);
+        assert_eq!(shell.read_run(Run::unapplied_note), before);
         shell.click(review);
         shell.expect_focus("Cancel");
         shell.expect_unclipped("Drop 4 amounts");

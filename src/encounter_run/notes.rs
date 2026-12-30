@@ -11,6 +11,12 @@ pub struct Note {
     pub tone: Tone,
     pub words: String,
     pub choices: Vec<(String, Fix)>,
+    pub link: Option<Link>,
+}
+
+/// Open a place without changing the fight or the targets in Amount.
+pub enum Link {
+    ReviewSave { key: String, name: String },
 }
 
 /// The file named by the warning and by its confirmation menu.
@@ -42,6 +48,7 @@ impl Note {
             tone,
             words: words.into(),
             choices: Vec::new(),
+            link: None,
         }
     }
 
@@ -85,6 +92,14 @@ impl Run {
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
             let mut note = Note::new(Tone::Error, error);
+            if error == super::dock::SAVE_FIRST
+                && let Some(p) = self.blocking_save()
+            {
+                note.link = Some(Link::ReviewSave {
+                    key: p.key.clone(),
+                    name: p.shown_name(),
+                });
+            }
             // `Save or clear the note for Guard 2 first.` has the way to that note, while it waits.
             let named = |(words, _): &(String, Draft)| error.ends_with(&format!("{words} first."));
             if let Some((words, draft)) = self.drafts().into_iter().find(named) {

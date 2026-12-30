@@ -1,6 +1,6 @@
 //! The messages under each body, and the dialogs that close, end or stop the sync of a fight.
 use super::{in_run, named, on_run, on_run_plain, on_value};
-use crate::encounter_run::notes::{Fix, Note};
+use crate::encounter_run::notes::{Fix, Link, Note};
 use crate::encounter_run::{Command, FocusTarget, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
@@ -86,6 +86,21 @@ pub(super) fn notes(
         .map(|(at, note)| {
             let reason = gpui::SharedString::from(note.words);
             let mut message = kit::Message::new(note.tone, reason.clone());
+            if let Some(Link::ReviewSave { key, name }) = note.link {
+                let label = format!("Review {name}’s save");
+                let review =
+                    kit::Button::secondary("run-review-save", label).density(Density::Read);
+                message =
+                    message.action(review.on_click(cx.listener(move |root, _, window, cx| {
+                        let Some(run) = root.app.encounters.run_mut() else {
+                            return;
+                        };
+                        run.page.keyboard_row = Some(key.clone());
+                        run.page.scroll = true;
+                        kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
+                        cx.notify();
+                    })));
+            }
             for (n, (words, fix)) in note.choices.into_iter().enumerate() {
                 let id = named(format!("{id}-{at}-{n}"));
                 if fix == Fix::Dismiss {
