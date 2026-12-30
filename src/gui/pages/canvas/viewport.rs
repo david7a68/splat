@@ -16,7 +16,7 @@ use gpui::{
     Window, div, point, px,
 };
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 pub(super) const CARD_WIDTH: i32 = 276;
@@ -636,7 +636,10 @@ const ARROW_KEYS: &[kit::KeyRow<()>] = &[
 ];
 const BOARD_KEYS: &[kit::KeyRow<()>] = &[
     also(
-        &[Chord::Click(kit::Held::Shift)],
+        &[
+            Chord::Click(kit::Held::Shift),
+            Chord::Click(kit::Held::Ctrl),
+        ],
         "Select several cards. Shift+drag does the same",
     ),
     also(&[Chord::Ctrl("a")], "Select all note cards and text cards"),
@@ -899,7 +902,7 @@ fn card_click(
             if matches!(key.button, gpui::KeyboardButton::Enter));
         if super::connect_mode(root) {
             press_card(root, &click, window, cx);
-        } else if event.modifiers().shift {
+        } else if keeps_selection(event, cx) {
             toggle(root, &click);
         } else if !enter && event.click_count() < 2 {
             root.pages.canvas.select(Some(click.clone()));
@@ -1094,6 +1097,12 @@ fn note_actions(
         actions.push((insert, button.into_any_element()));
     }
     actions
+}
+
+/// A click with Shift or Ctrl changes the selection card by card.
+fn keeps_selection(event: &gpui::ClickEvent, cx: &gpui::App) -> bool {
+    let held = event.modifiers();
+    held.shift || held.secondary(cx)
 }
 
 fn toggle(root: &mut SplatRoot, id: &str) {
@@ -1878,7 +1887,7 @@ fn background(
                 state.add_text(site, String::new(), window);
             }
             cx.notify();
-        } else if matches!(state.mode, Mode::Browse) {
+        } else if matches!(state.mode, Mode::Browse) && !keeps_selection(event, cx) {
             state.select(None);
             cx.notify();
         }
@@ -1923,8 +1932,14 @@ fn background(
             .cards()
             .iter()
             .filter(|card| layout.rect(card).intersects(&region));
-        let ids = cards.map(|card| card.id.clone()).collect();
-        root.pages.canvas.mark(ids, None);
+        let mut ids: HashSet<_> = cards.map(|card| card.id.clone()).collect();
+        ids.extend(
+            super::selection(root)
+                .into_iter()
+                .flat_map(super::Selection::members),
+        );
+        let selected = super::selected(root).map(str::to_owned);
+        root.pages.canvas.mark(ids, selected.as_deref());
         cx.notify();
     });
     div()

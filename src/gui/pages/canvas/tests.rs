@@ -3385,6 +3385,11 @@ fn selected_cards_move_and_leave_together() {
     shell.click_at_with(kind.center(), shift);
     shell.expect_unclipped("Remove 2 cards");
     shell.click_at(body);
+    let ctrl = shell.update(|_, _, cx| gpui::Modifiers::secondary_key(cx));
+    shell.click_at_with(reach, ctrl);
+    shell.expect_unclipped("Remove 2 cards");
+    shell.click_at_with(reach, ctrl);
+    shell.expect_no_target("Remove 2 cards", "Ctrl+click takes a card out");
     shell.click_at_with(reach, shift);
     shell.expect_unclipped("Remove 2 cards");
     let before = shell.expect_unclipped("Canvas area");
@@ -3618,6 +3623,19 @@ fn selected_cards_move_and_leave_together() {
     shell.mouse(MouseInput::Move, end, shift);
     shell.mouse(MouseInput::Up, end, shift);
     shell.expect_unclipped("Remove 2 cards");
+    // Another box adds its cards. A box, a Shift+click or a Ctrl+click on empty space removes none.
+    let over = shell.expect_unclipped("Canvas item over");
+    let empty = point(over.right() + px(60.) * scale, over.center().y);
+    for end in [over.center(), empty + point(px(20.), px(0.))] {
+        shell.mouse(MouseInput::Down, empty, shift);
+        shell.mouse(MouseInput::Move, end, shift);
+        shell.mouse(MouseInput::Up, end, shift);
+        shell.expect_unclipped("Remove 3 cards");
+    }
+    for held in [shift, ctrl] {
+        shell.click_at_with(empty, held);
+        shell.expect_unclipped("Remove 3 cards");
+    }
     let line = shell.expect_unclipped("Canvas item one").center().x;
     shell.click_at(point(line, name.center().y));
     shell.expect_target("Remove arrow", "the arrow takes the click on the name");
