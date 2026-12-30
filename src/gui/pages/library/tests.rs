@@ -1801,11 +1801,16 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     assert_eq!(shell.library_draft(), draft);
     let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
     assert_eq!(compared.as_deref(), Some(new_version.as_str()));
-    shell.capture("library-other-campaign__moved__960x640");
     shell.click("Show file");
     let shown = shell.read(|root| root.opened_files.last().cloned());
     assert!(shown.is_some_and(|url| url.ends_with("Elsewhere/Oath.md")));
-    shell.click_through(&["Save my draft to Elsewhere/Oath.md", "Replace file"]);
+    let save = "Save my draft to Elsewhere/Oath.md";
+    shell.tab_into(save, 40);
+    shell.expect_focus(save);
+    shell.capture("library-other-campaign__moved__960x640");
+    shell.press("enter");
+    shell.expect_focus(Query::menu("Cancel"));
+    shell.click("Replace file");
     assert_eq!(read(&moved), draft);
     assert_eq!(read(&file), changed);
 

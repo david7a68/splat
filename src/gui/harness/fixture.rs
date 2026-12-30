@@ -88,6 +88,13 @@ fn restore_folder_access(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+impl super::Shell {
+    /// A folder outside the campaign whose path can appear in a capture.
+    pub(crate) fn external_folder(&self, name: &str) -> TempDir {
+        home_at(&self.home().join(name))
+    }
+}
+
 fn home_at(path: &Path) -> TempDir {
     tempfile::Builder::new()
         .prefix(path.file_name().expect("a folder name"))

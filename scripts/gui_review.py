@@ -368,6 +368,7 @@ def review(after, out, before=None, filters=(), layout_only=False, columns=6, vi
     if pairs:
         print(f"{len(pairs)} distinct before/after pairs in {counts['changed']} changed captures")
     print(report)
+    return rows
 
 
 def parse_box(text):

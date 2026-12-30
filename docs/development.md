@@ -390,6 +390,31 @@ in one process, give all their filters together. For example,
 `devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
 either filter. Each test runs once even if both filters match.
 
+### Check that captures repeat
+
+After changes to the capture harness, and periodically on `main`, run
+
+```sh
+devenv shell -- python3 scripts/gui_repeat.py
+```
+
+This runs `gui-test` twice in the same checkout. Keep the source unchanged and let
+the command finish before starting another GUI run there. To check a few tests,
+append their name substrings, for example `plan_fight_picker_search add_the_first_campaign`.
+Both runs must produce captures. A missing, added, resized or changed image fails
+the check. It compares all decoded pixels, including alpha. The second run stays
+in `artifacts/screenshots/gpui/`. The command prints the names of any differences and the report
+path on the test machine. Comparisons across edits still use the review tool below.
+
+For a folder outside a campaign whose path the DM can see, use
+`shell.external_folder("Vaults")`. For a new note ID use `crate::hermetic::new_uuid()`
+after opening the shell. Both values then repeat across test runs. If focus matters
+to the picture, use the keyboard to reach the control and assert its focus.
+
+Test the command with `devenv shell -- python3 scripts/test_gui_repeat.py`.
+
+### Fast runs and profiles
+
 Use `devenv shell -- gui-test --fast gui::pages::run` while editing. Omit the filter
 to check all GUI tests. This mode still saves pending edits, settles the window, checks
 capture names, records clipping and renders every image a test reads. It skips images

@@ -166,7 +166,7 @@ pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
 
 /// Exercise the same workflows with a folder outside the campaign.
 pub(crate) fn external_sessions(shell: &mut Shell) -> tempfile::TempDir {
-    let outside = tempfile::tempdir().unwrap();
+    let outside = shell.external_folder("Journals");
     shell.update_app(|app| {
         app.sessions
             .set_folder_text(outside.path().to_str().unwrap());
@@ -7902,7 +7902,7 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
             .unwrap()
             .clone()
     });
-    let outside = tempfile::tempdir().unwrap();
+    let outside = shell.external_folder("Other");
     let evenings = outside.path().join("Evenings");
     let folder = crate::sessions::save_folder(&other, evenings.to_str().unwrap()).unwrap();
 
