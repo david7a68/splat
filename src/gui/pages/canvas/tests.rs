@@ -231,6 +231,7 @@ fn canvas_layout() {
             shell.type_text("T");
             shell.expect_unclipped("Text card editor");
             shell.insert_text("he ferry leaves at midnight.\nWho knows the signal?");
+            shell.expect_primary("Done");
             shell.expect_unclipped("Done");
             let editor = shell.expect_unclipped("Text card editor");
             let around = whole_targets_where("Card ", area, |title| !editor.intersects(&title));
@@ -2367,6 +2368,7 @@ fn text_visits_finish_before_the_next_action() {
         shell.expect_no_target("id:rail-saved-drafts-trigger", "the card saves itself");
         shell.capture_step("session-canvas-text__write");
         shell.accessible("Status", "Text card · Edited");
+        shell.expect_primary("Done");
         let done = shell.expect_unclipped("Done");
         let mark = shell.expect_unclipped("Text card · Edited");
         assert!(

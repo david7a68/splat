@@ -2380,7 +2380,7 @@ fn floating(
         let mut room = view;
         room.size.height -= Density::Read.control() + XS;
         let (rect, _) = layout.overlay(room, Some(at), v.size);
-        let done = kit::Button::secondary("canvas-text-done", "Done")
+        let done = kit::Button::primary("canvas-text-done", "Done")
             .density(Density::Read)
             .on_click(kit::clicked(cx, super::cancel));
         // Keep Done still when a card near the right edge starts or finishes a save.
@@ -2410,9 +2410,13 @@ fn floating(
             .border(theme::FOCUS_WIDTH)
             .border_color(colors().accent)
             .child(editor);
+        // Keep card text covered even when a dialog takes the primary fill.
+        let done = kit::button::flush_line([done])
+            .bg(colors().raised)
+            .rounded(theme::RADIUS_CONTROL);
         let actions = kit::h_flex()
             .gap(S)
-            .child(kit::button::flush_line([done]))
+            .child(done)
             .children(status)
             .absolute()
             .occlude()
