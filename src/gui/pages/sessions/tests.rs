@@ -1443,6 +1443,101 @@ fn has_words(shell: &mut Shell, words: &str) -> bool {
     shell.has_text(|text| text.contains(words))
 }
 
+/// A short difference that fits in the first row even in the smallest window.
+fn tide_conflict(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf, String) {
+    load_note(shell, "Low tide.\n");
+    let file = session_file(shell);
+    let outside = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("Low tide.", "High tide.");
+    shell.update_and_notify(|root| {
+        root.app.sessions.gv_note_set("Rising tide.\n");
+        std::fs::write(&file, &outside).unwrap();
+        root.app.sessions.flush();
+    });
+    assert!(conflict(shell));
+    (shell.selected_session().unwrap(), file, outside)
+}
+
+fn compare_tides(shell: &mut Shell, id: uuid::Uuid) -> gpui::Size<gpui::Pixels> {
+    shell.click("Compare changes");
+    shell.settle();
+    let view = shell.expect_unclipped("Session note comparison");
+    shell.expect_unclipped("Hide comparison");
+    assert_eq!(shell.selected_session(), Some(id));
+    assert!(note_has_keyboard(shell, false));
+    let lines = shell.texts();
+    for words in ["Rising tide.", "High tide."] {
+        assert!(
+            lines
+                .iter()
+                .any(|(text, at)| text == words && view.contains(&at.center())),
+            "{words} in the comparison"
+        );
+    }
+    shell.expect_unclipped("Use disk version");
+    shell.expect_unclipped("Overwrite with my draft");
+    shell.expect_unclipped("Note text").size
+}
+
+#[test]
+fn compare_while_resume_waits() {
+    let name = "session-compare-resume";
+    let mut shell = Shell::sized(name, Seed::Campaign, SMALL.0, SMALL.1);
+    new_session_on_page(&mut shell, "Harbor");
+    shell.click_through(&["Play session", "Prep"]);
+    let (id, file, outside) = tide_conflict(&mut shell);
+    shell.advance_clock(std::time::Duration::from_secs(2));
+    assert!(!shell.idle_until_closed(crate::gui::POLL_EVERY));
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    shell.click("id:nav-Session");
+    assert!(conflict(&mut shell));
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Resume session");
+    shell.expect_no_target("Note text", "Notes is waiting for Resume");
+    compare_tides(&mut shell, id);
+    shell.expect_unclipped("Resume session");
+    assert_eq!(shell.explicit_play(), None);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+    shell.capture_step(name);
+    shell.click("Timeline");
+    shell.expect_no_target("Hide comparison", "the comparison is on Session");
+    shell.expect_unclipped("Compare changes");
+}
+
+#[test]
+fn compare_from_another_page_opens_the_affected_note() {
+    let views = crate::gui::harness::layouts("session-compare-away", Seed::Campaign, |shell| {
+        shell.click("Session");
+        fixture_session(shell, "Harbor");
+        let played = shell.selected_session().unwrap();
+        shell.click_through(&["Play session", "Prep"]);
+        fixture_session(shell, "Quay");
+        shell.choose_menu("Left panel view", "Outline");
+        let (id, file, outside) = tide_conflict(shell);
+        assert_ne!(played, id);
+        shell.click("Timeline");
+        assert!(!shell.notes_open());
+        let compare = shell.expect_unclipped("Compare changes");
+        let copy = shell.expect_unclipped("Copy my draft");
+        assert!(compare.bottom() <= copy.top() || compare.right() <= copy.left());
+        shell.capture_layout("session-compare-away");
+        let size = compare_tides(shell, id);
+        assert_eq!(
+            shell.read_app(|app| app.sessions.gv_left_panel()),
+            (crate::sessions::page::Panel::Outline, true)
+        );
+        assert_eq!(shell.explicit_play(), Some(played));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+        shell.capture_layout("session-compare-affected");
+        size
+    });
+    assert!(views.narrow.width < views.desktop.width);
+    assert!(views.desktop.height < views.tall.height);
+}
+
 /// Both versions stay until the DM chooses, on the page and in the Notes panel.
 #[test]
 fn a_conflict_keeps_both_versions() {
@@ -1544,6 +1639,22 @@ fn a_conflict_keeps_both_versions() {
         shell.capture(&format!(
             "session-conflict__overwrite-refused__{width}x{height}"
         ));
+        if panel {
+            shell.press("ctrl-j");
+            shell.expect_no_target("Hide comparison", "Notes is closed");
+            shell.click("Compare changes");
+            shell.expect_unclipped("Session note comparison");
+            assert_eq!(shell.page(), Page::Timeline);
+            assert!(note_has_keyboard(&mut shell, true));
+            shell.press("ctrl-k");
+            shell.click("Compare changes");
+            shell.expect_unclipped("Close Lookup");
+            shell.expect_unclipped("Session note comparison");
+            shell.expect_contains("The file changed again. Nothing was written.");
+            assert_eq!(shell.page(), Page::Sessions);
+            assert!(note_has_keyboard(&mut shell, false));
+            shell.capture("session-conflict__lookup-open__960x640");
+        }
     }
 }
 
@@ -1574,6 +1685,10 @@ fn a_template_conflict_is_its_own() {
     shell.resize(960., 640.);
     shell.click("All templates");
     shell.expect_no_target("Template text", "the list is alone");
+    shell.click("Compare changes");
+    shell.expect_unclipped("Template comparison");
+    shell.click("All templates");
+    shell.expect_no_target("Hide comparison", "the editor is behind the list");
     shell.click("Compare changes");
     shell.expect_unclipped("Template comparison");
     shell.update_app(|app| app.lookup.close());

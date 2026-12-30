@@ -4515,7 +4515,10 @@ newest. When it is not the open note, a line says where events go, with a button
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
 **Markdown** stand below the editor. The note, **Templates** and the form of a new session share
 the window's result line. For a file conflict, missing file or failed save, show a banner below the page
-([Keeping a draft](#keeping-a-draft)). **Compare changes** puts the disk version above the local draft.
+([Keeping a draft](#keeping-a-draft)). **Compare changes** comes first even when Notes is closed.
+Show the draft beside the file above the editor. Use Notes when it can show that draft, otherwise
+open its Session page. Leave **Resume session** undecided and keep the chosen left panel and Lookup.
+Show **Hide comparison** only while the two versions are on screen.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
 choices. Keep the open note, its caret and the second editor if it was open. When the folder
 disappears with the note, name the folder to restore. Keep the destination locked and offer

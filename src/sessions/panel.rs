@@ -136,7 +136,11 @@ impl Sessions {
 
     /// The note is open to write in, on its page or in the panel.
     pub fn note_visible(&self) -> bool {
-        self.notes_open || self.notebook_visible() && !self.gv_form_open()
+        if self.on_page {
+            self.notebook_visible() && !self.gv_form_open() && self.gv_has_draft()
+        } else {
+            self.notes_open && self.gv_panel_takes_words()
+        }
     }
 
     pub fn panel_available(&self) -> bool {

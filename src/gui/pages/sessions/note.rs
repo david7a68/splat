@@ -76,6 +76,8 @@ pub(crate) struct State {
     previews: Memo<Revision, PreviewRows>,
     /// The conflicts that show a comparison: the note's and the template's.
     pub(super) compared: [Comparison; 2],
+    /// The editor reports the file version it drew to this frame's banner.
+    pub(super) comparison_drawn: Option<u64>,
     page_text: Option<PageText>,
     #[cfg(test)]
     pub(crate) platform_text: Option<kit::NoteHandle>,
@@ -718,6 +720,7 @@ pub(super) fn with_comparison(
     if !compared.shows(seen_at) {
         return editor;
     }
+    root.pages.sessions.note.comparison_drawn = Some(seen_at);
     let lines = draft.lines().count().max(disk.lines().count()) + 4;
     let id = format!("session-conflict-{template}-{seen_at}");
     let view = kit::DraftComparison::new(ElementId::Name(id.into()), draft, disk);

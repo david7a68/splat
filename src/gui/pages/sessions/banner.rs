@@ -53,6 +53,7 @@ pub(crate) fn render(
         let warning = draft_warning(root, draft, template, rows.len(), cx);
         rows.extend(warning.into_iter().map(IntoElement::into_any_element));
     }
+    root.pages.sessions.note.comparison_drawn = None;
     if rows.is_empty() {
         return None;
     }
@@ -174,7 +175,7 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
 /// Shows or hides both versions over the editor.
 fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoot>) -> kit::Button {
     let at = usize::from(template);
-    let shown = root.pages.sessions.note.compared[at].shows(seen_at);
+    let shown = root.pages.sessions.note.comparison_drawn == Some(seen_at);
     let words = match shown {
         true => "Hide comparison",
         false => "Compare changes",
@@ -182,26 +183,39 @@ fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoo
     kit::Button::quiet("session-draft-compare", words)
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            root.pages.sessions.note.compared[at] = if shown {
-                Comparison::Hidden
-            } else {
-                Comparison::open(seen_at, None)
-            };
-            if template {
-                // The comparison is over the editor, which a narrow page can hide.
-                root.app.sessions.templates_list_only = false;
+            let current = root.app.sessions.gv_conflict_texts(template);
+            if !matches!(current, Some((seen, ..)) if seen == seen_at) {
+                return;
             }
+            let compared = &mut root.pages.sessions.note.compared[at];
+            if shown {
+                *compared = Comparison::Hidden;
+                return;
+            }
+            if !compared.shows(seen_at) {
+                *compared = Comparison::open(seen_at, None);
+            }
+            show_editor(root, template);
         }))
 }
 
-/// The banner stays available after the panel closes. A panel for a different
-/// session cannot show this comparison, so open the note on its own page.
-fn show_note(root: &mut SplatRoot) {
-    if root.app.page != crate::Page::Sessions && root.app.sessions.gv_panel_takes_words() {
+/// A pending Resume, a different session or an open Lookup leaves the
+/// comparison to the draft's own page. Do not change the session in play.
+fn show_editor(root: &mut SplatRoot, template: bool) {
+    if template {
+        root.app.sessions.templates_list_only = false;
+        root.pages.sessions.focus_template = true;
+    } else if root.app.page != crate::Page::Sessions
+        && !root.lookup_beside()
+        && root.app.sessions.gv_panel_takes_words()
+    {
         if !root.app.sessions.notes_open {
             root.app.toggle_notes();
         }
-    } else if !root.app.sessions.notebook_visible() {
+        root.app.sessions.return_focus_to_note();
+    } else if root.app.sessions.notebook_visible() {
+        super::note::go_on_writing(root);
+    } else {
         crate::unsaved::open_session(root, crate::sessions::page::CloseWork::Note);
     }
 }
@@ -228,13 +242,9 @@ fn draft_warning(
             if let Some((seen, ..)) = root.app.sessions.gv_conflict_texts(template) {
                 root.pages.sessions.note.compared[usize::from(template)] =
                     Comparison::open(seen, previous);
-                if !template {
-                    show_note(root);
-                }
-            }
-            if template {
-                root.app.sessions.templates_list_only = false;
-                root.pages.sessions.focus_template = true;
+                show_editor(root, template);
+            } else if template {
+                show_editor(root, true);
             } else {
                 super::note::go_on_writing(root);
             }
@@ -264,11 +274,8 @@ fn draft_warning(
             } else {
                 format!("{subject} changed on disk. Your draft is safe until you choose. {undo}")
             };
-            let visible = template || root.app.sessions.note_visible();
-            let compare = visible.then(|| compare(root, template, *seen_at, cx));
-            compare
-                .into_iter()
-                .fold(warning(words), kit::Message::action)
+            warning(words)
+                .action(compare(root, template, *seen_at, cx))
                 .copy_draft(id(at, "Copy my draft"), draft.body.shared())
                 .action(act(RELOAD_DRAFT.to_owned(), DraftAct::Reload))
                 .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))
