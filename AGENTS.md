@@ -172,18 +172,19 @@ enum for its states and one function for its moves, in place of flags that can d
 
 ## Schedule full checks
 
-For a stack or trial merge, the lead assigns one owner per full suite and lists the unmerged
-changes in each proposed base. Include changes added only to predict merge order.
+For a stack or trial merge, the lead assigns one owner per full suite. Each suite depends on
+every unmerged change in its proposed base, even one added only to predict merge order.
 
-- Run independent changes in parallel, even when they target the same branch. Continue focused
-  checks on dependent changes while earlier changes are under test, review or repair.
-- Start the dependent suite as soon as you verify that the base contains each earlier change
-  as merged or at its current revision with all required checks and review passed. Finish the
-  suite before requesting review of the dependent change.
-- If an earlier change needs repair, drop obsolete queued runs for dependent changes. When all
-  repairs pass checks and review, update each dependent base once. Repeat the
-  [dependency trace](#choose-code-checks) and all affected checks. A squash preserves a pass
-  when the tested tree and check inputs still match.
+- Keep unrelated changes out of each other’s bases so their suites can run in parallel.
+- List the unmerged changes in each base. Run focused checks while any of them is under test,
+  review or repair. Start the full suite as soon as the base contains each change as merged
+  or at the current revision that passed its required checks and review. Finish the suite
+  before requesting review of the change under test.
+- If a change needs repair, drop obsolete queued runs that include it. Update each dependent
+  base once the repairs to changes in that base pass checks and review. In a stack A → B → C,
+  if A and B need repair, update B after A passes, then C after B passes.
+- When the base moves, repeat the [dependency trace](#choose-code-checks) and all affected checks.
+  A squash preserves a pass when the tested tree and check inputs still match.
 
 ## Before you ask for review
 
