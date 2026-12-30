@@ -841,6 +841,8 @@ fn controls<V: Host>(
             .name("Add Lina to the roster")
             .on_click(press(cx, "Add Lina to the roster")),
     );
+    let hp = kit::hp::readout(Some(11), Some(41)).temp(5, true);
+    let hp = div().w(hp.width(window)).child(hp);
     let controls = v_flex()
         .gap(S)
         .child(kit::field(
@@ -864,7 +866,8 @@ fn controls<V: Host>(
                 .file_first(),
             ),
         )
-        .child(kit::field("Spell level", None, warning, levels));
+        .child(kit::field("Spell level", None, warning, levels))
+        .child(kit::h_flex().gap(S).child(kit::body_text("HP")).child(hp));
     let page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)

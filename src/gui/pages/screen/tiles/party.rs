@@ -71,6 +71,8 @@ struct Layout {
     /// One line is the table. Two have the name over the HP. Three have the scores under them.
     lines: usize,
     parts: Parts,
+    /// Every player has space for a condition below the name or the scores.
+    second: bool,
     name: f32,
     hp: f32,
     state: f32,
@@ -81,6 +83,14 @@ struct Layout {
     rests: Option<f32>,
     /// How many quarters of the longest name show. Four is each name whole.
     names: u8,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ConditionPlace {
+    AfterScores,
+    BesideHp,
+    UnderName,
+    UnderScores,
 }
 
 /// How one player's state shows. Conditions that find no room take that of the player's own last
@@ -95,10 +105,9 @@ struct Live {
     small_hp: bool,
     state_by_name: bool,
     conditions: Option<(String, f32)>,
-    /// On the line of the HP. Else they follow the scores.
-    beside_hp: bool,
+    place: ConditionPlace,
     /// The conditions have no room for a word: a mark says that there are some. It stands beside
-    /// the name, or beside the HP when `beside_hp`.
+    /// the name, or beside the HP on its own line.
     mark: bool,
 }
 
@@ -169,7 +178,12 @@ impl Layout {
             whole(form) >= least.min(players) && names && (one(form) || !large)
         };
         let at = sizes.iter().position(full).unwrap_or(sizes.len() - 1);
-        sizes.swap_remove(at)
+        let mut layout = sizes.swap_remove(at);
+        // Use spare height without moving other players when a condition comes or goes.
+        if layout.lines == 1 && layout.parts.stats >= 2 {
+            layout.second = layout.second_height() * players as f32 <= height;
+        }
+        layout
     }
 
     /// The layout, and whether the party's rests have their line under the players. The title has the
@@ -215,6 +229,7 @@ impl Layout {
             Self {
                 scale: *scale,
                 lines: 1,
+                second: false,
                 parts,
                 name: most(rows.iter().filter_map(|row| row.first)),
                 hp: most(rows.iter().map(|row| row.hp)),
@@ -287,6 +302,7 @@ impl Layout {
         Self {
             scale: *scale,
             lines,
+            second: false,
             parts: parts(shown, false, StateRoom::Words),
             name: 0.0,
             hp: most(rows.iter().map(|row| row.hp)),
@@ -298,11 +314,18 @@ impl Layout {
         }
     }
 
+    fn second_height(&self) -> Pixels {
+        let line = |size: f32| (Type::Small.line() * size / Type::Small.size()).ceil();
+        let first = line(self.scale.name.max(self.scale.stat));
+        px(first + line(self.scale.condition)) + theme::FOCUS_WIDTH * 2.
+    }
+
     fn height(&self, players: usize) -> Pixels {
         let line = |ty: Type, size: f32| ty.line() * size / ty.size();
         let name = line(Type::Small, self.scale.name);
         let hp = line(Type::Strong, self.scale.hp) + 5.0;
         let row = match self.lines {
+            1 if self.second => self.scale.row.max(f32::from(self.second_height())),
             1 => self.scale.row,
             2 => name + XS_F + hp + S_F + XS_F,
             _ => name + hp + line(Type::Small, self.scale.stat) + XS_F * 2.0 + S_F + XS_F,
@@ -360,15 +383,15 @@ impl Layout {
             small_hp,
             state_by_name: !table && state_width(health, false) > state,
             conditions: None,
-            beside_hp: false,
+            place: ConditionPlace::AfterScores,
             mark: false,
         };
         type Form = (String, f32);
-        let live = |stats, words, conditions: &Form, beside_hp| Live {
+        let live = |stats, words, conditions: &Form, place| Live {
             stats,
             words,
             conditions: Some(conditions.clone()),
-            beside_hp,
+            place,
             ..plain
         };
         let Some((full, names)) = row.conditions.split_first() else {
@@ -387,18 +410,27 @@ impl Layout {
             !table && hp + state_width(health, words) + S_F + width <= self.line
         };
         if by_hp(full, words) {
-            return live(shown, words, full, true);
+            return live(shown, words, full, ConditionPlace::BesideHp);
         }
         if by_scores(full, shown, 1.0) {
-            return live(shown, words, full, false);
+            return live(shown, words, full, ConditionPlace::AfterScores);
         }
         for form in names {
             if let Some(words) = [words, false].into_iter().find(|words| by_hp(form, *words)) {
-                return live(shown, words, form, true);
+                return live(shown, words, form, ConditionPlace::BesideHp);
+            }
+            // Before losing AC, use the space below the name or the scores.
+            if self.second && shown >= 2 && !by_scores(form, 2, 1.) {
+                if form.1 <= self.name_slot(&plain) {
+                    return live(shown, words, form, ConditionPlace::UnderName);
+                }
+                if form.1 <= self.line - self.row_width(0, state) - S_F {
+                    return live(shown, words, form, ConditionPlace::UnderScores);
+                }
             }
             let mut fewer = (shown.min(1)..=shown).rev();
             if let Some(stats) = fewer.find(|stats| by_scores(form, *stats, 1.0)) {
-                return live(stats, words, form, false);
+                return live(stats, words, form, ConditionPlace::AfterScores);
             }
         }
         // The name of a condition comes before passive Perception, the last score to go.
@@ -408,7 +440,7 @@ impl Layout {
             .into_iter()
             .find(|stats| by_scores(short, *stats, 0.7))
         {
-            Some(least) => live(least, words, short, false),
+            Some(least) => live(least, words, short, ConditionPlace::AfterScores),
             None => {
                 let name = row.first.unwrap_or_default() + XS_F + self.scale.condition;
                 let scores = if self.lines == 2 {
@@ -418,9 +450,14 @@ impl Layout {
                 };
                 Live {
                     mark: true,
-                    beside_hp: !table
+                    place: if !table
                         && name + scores > self.line
-                        && state_width(health, words) + S_F + self.scale.condition <= state,
+                        && state_width(health, words) + S_F + self.scale.condition <= state
+                    {
+                        ConditionPlace::BesideHp
+                    } else {
+                        ConditionPlace::AfterScores
+                    },
                     ..plain
                 }
             }
@@ -766,7 +803,7 @@ fn item(
         let all = format!("conditions {}", glance.condition_words());
         kit::target(div().flex_none().child(mark), all)
     });
-    let (by_hp, by_name) = match live.beside_hp {
+    let (by_hp, by_name) = match live.place == ConditionPlace::BesideHp {
         true => (mark, None),
         false => (None, mark),
     };
@@ -782,12 +819,17 @@ fn item(
         let drawn = kit::text::one_line(Type::Small, color, words);
         let drawn = drawn.ty_at(Type::Small, layout.scale.condition);
         let all = format!("conditions {}", glance.condition_words());
-        div()
-            .ml(S)
-            .flex_1()
-            .min_w_0()
-            .child(kit::target(drawn, all))
-            .into_any_element()
+        let drawn = kit::target(drawn, all);
+        match live.place {
+            ConditionPlace::UnderName => drawn.into_any_element(),
+            ConditionPlace::UnderScores => drawn.ml(S).into_any_element(),
+            _ => div()
+                .ml(S)
+                .flex_1()
+                .min_w_0()
+                .child(drawn)
+                .into_any_element(),
+        }
     });
     let conditions = conditions.or(by_hp);
     let target = format!("{} row {at}", key.tile.tile);
@@ -798,7 +840,7 @@ fn item(
             live.hp,
             lines == 3,
             &target,
-            (conditions, live.beside_hp),
+            (conditions, live.place == ConditionPlace::BesideHp),
         ),
     };
     let one = Who::One(glance.id.clone());
@@ -843,7 +885,7 @@ fn table_row(
     layout: &Layout,
     live: &Live,
     target: &str,
-    conditions: Option<AnyElement>,
+    mut conditions: Option<AnyElement>,
 ) -> AnyElement {
     let state = kit::h_flex().children(state(&mut parts));
     let portrait = parts
@@ -856,14 +898,24 @@ fn table_row(
             .ml(S)
             .child(kit::target(stat, format!("{target} stat {at}")))
     });
+    let mut name = cell(layout.name_slot(live)).children(parts.name);
+    if live.place == ConditionPlace::UnderName {
+        name = name.flex().flex_col().children(conditions.take());
+    }
+    let stats = kit::h_flex().children(stats);
+    let stats = if live.place == ConditionPlace::UnderScores {
+        kit::v_flex().child(stats).children(conditions.take())
+    } else {
+        stats
+    };
     kit::h_flex()
         .w_full()
         .overflow_hidden()
         .children(portrait)
-        .child(cell(layout.name_slot(live)).children(parts.name))
+        .child(name)
         .child(cell(live.hp).ml(XS).child(parts.hp))
         .child(cell(live.state).child(state))
-        .children(stats)
+        .child(stats)
         .children(conditions)
         .into_any_element()
 }

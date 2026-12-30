@@ -13,7 +13,7 @@ pub(super) fn width_at(window: &Window, ty: Type, size: Pixels, words: &str) -> 
     shaped(window, ty.font(), size, words)
 }
 
-pub(super) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
+pub(crate) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
     fit_name_at(window, ty, ty.size_px(), name, room)
 }
 

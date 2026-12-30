@@ -33,6 +33,29 @@ fn play_shows_the_party_and_the_fight() {
     let last = row_press(&mut shell, "table", "party", 4);
     shell.expect_unclipped(&last);
     shell.capture("screen-play__01-conditions__1920x1080");
+    let temp = |shell: &mut Shell, name: &str, amount| {
+        let row = shell.expect_unclipped(&format!("turn of {name}"));
+        let drawn = shell.drawn_in(row);
+        assert!(
+            drawn.contains(&format!("+{amount} temp")),
+            "{name}: {drawn}"
+        );
+    };
+    temp(&mut shell, "Sable Harrowgate", 3);
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.run_command(Command::TempHp(run.current().unwrap(), 7));
+    });
+    temp(&mut shell, "Cinder Wolf 2", 7);
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.run_command(Command::Damage(run.current().unwrap(), 4));
+    });
+    temp(&mut shell, "Cinder Wolf 2", 3);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
+    temp(&mut shell, "Cinder Wolf 2", 7);
+    temp(&mut shell, "Sable Harrowgate", 3);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
     shell.press("shift-f10");
     let rest = shell.expect_unclipped(Query::menu("Rest party"));
     let open = shell.expect_unclipped(Query::menu("Open in Party"));
@@ -155,6 +178,87 @@ fn play_shows_the_party_and_the_fight() {
     assert_eq!(shell.page(), Page::Party);
 }
 
+#[test]
+fn fight_tile_keeps_the_copy_number_and_the_condition() {
+    let narrow = NO_LOOKUP.replace(r#""cols": 3, "rows": 2"#, r#""cols": 2, "rows": 3"#);
+    let views = crate::gui::harness::layouts("screen-fight", Seed::Campaign, |shell| {
+        playing(shell);
+        write_screen(shell, &narrow);
+        shell.capture_layout("screen-fight");
+        let words = shell.drawn_words();
+        for number in ["1", "2"] {
+            let name = format!("Cinder Wolf {number}");
+            let row = shell.expect_unclipped(&format!("turn of {name}"));
+            let drawn = words
+                .iter()
+                .find(|(word, at)| row.contains(&at.center()) && word.starts_with('C'));
+            let (shown, _) = drawn.unwrap_or_else(|| panic!("{name} has no name in {row:?}"));
+            assert!(
+                shown.ends_with(&format!(" {number}")),
+                "{name} reads {shown:?}"
+            );
+        }
+        let row = shell.expect_unclipped("turn of Kestrel Dunmoor");
+        let drawn = shell.drawn_in(row);
+        assert!(
+            drawn.contains("Kestrel") && drawn.contains("Poisoned") && drawn.contains("11/41"),
+            "{drawn}"
+        );
+        shell.expect_unclipped("Bloodied mark of Kestrel Dunmoor");
+        let sable = shell.expect_unclipped("turn of Sable Harrowgate");
+        assert!(shell.drawn_in(sable).contains("+3"));
+        let short = NO_LOOKUP.replace(r#""cols": 3"#, r#""cols": 2"#);
+        write_screen(shell, &short);
+        shell.capture_layout("screen-fight-short");
+        (drawn.contains("Kestrel Dunmoor"), turns(shell).len())
+    });
+    assert!(
+        !views.narrow.0 && views.desktop.0,
+        "a wider row gives Kestrel her surname"
+    );
+    assert!(views.minimum.1 < views.desktop.1);
+    assert!(views.desktop.1 < views.tall.1);
+    assert_eq!((views.tall.1, views.full_4k.1), (8, 8), "the entire fight");
+}
+
+#[test]
+fn the_next_turn_stays_in_the_tile_as_it_grows() {
+    let one = NO_LOOKUP.replace(r#""rows": 2"#, r#""rows": 1"#);
+    let mut shell = playing_screen("screen-next-turn", SIZES[1], &one);
+    for (step, extra) in [("open", 0), ("reminder", 32), ("advanced", 0)] {
+        if step == "reminder" {
+            shell.update_app(|app| {
+                let run = app.encounters.run_mut().unwrap();
+                let now = run.current().unwrap();
+                run.run_command(Command::Condition(now, "Bless 10 rounds".into()));
+            });
+            shell.expect_unclipped("id:screen-table-5:fight-view-reminders");
+        } else if step == "advanced" {
+            shell.update_app(|app| {
+                let run = app.encounters.run_mut().unwrap();
+                run.undo();
+                run.next_turn();
+            });
+        }
+        let next = shell.read_run(|run| run.rows()[run.next_up().unwrap()].shown_name());
+        for (height, rows) in [(112, 0), (116, 1), (140, 2)] {
+            shell.update_app(|app| app.screen_kept.row_height = Some(height + extra));
+            shell.settle();
+            let tile = tile_box(&mut shell, "fight");
+            let drawn = shell.drawn_in(tile);
+            assert!(
+                drawn.contains(&next),
+                "{step} {height}: missing {next} in {drawn}"
+            );
+            assert_eq!(turns(&mut shell).len(), rows);
+            if rows == 1 {
+                assert!(drawn.contains("6 more"), "{drawn}");
+            }
+            shell.capture_step(&format!("screen-next-turn__{step}-{height}"));
+        }
+    }
+}
+
 /// A hit and three conditions on one player change only that player's row. The conditions have
 /// names, and take the place of that player's last scores where the row is short.
 #[test]
@@ -207,6 +311,26 @@ fn one_players_state_changes_one_row() {
         let size = format!("{}x{}", size.0, size.1);
         shell.capture(&format!("screen-one-row__{cols}-columns__{size}"));
     }
+
+    // Two conditions in the same table. A long name still has its own column.
+    let mut shell = playing_screen("screen-party-conditions", (1200., 800.), NO_LOOKUP);
+    shell.update_app(|app| {
+        app.screen_kept.row_height = Some(104);
+        let run = app.encounters.run_mut().unwrap();
+        let at = crate::gui::pages::run::tests::index_in(run, "Kestrel Dunmoor");
+        run.run_command(Command::Condition(at, "Prone".into()));
+        let reader = &mut app.party.reader;
+        reader.members[2].name = "Kestrelia Dunmoor of the Western Reach".into();
+        reader.glances_changed();
+    });
+    shell.settle();
+    let row = row_press(&mut shell, "table", "party", 2);
+    let row = shell.expect_unclipped(&row);
+    let words = shell.drawn_in(row);
+    for part in ["Kestrelia", "11/41", "PP 11", "AC 15", "Poisoned", "Prone"] {
+        assert!(words.contains(part), "missing {part} in {words}");
+    }
+    shell.capture_step("screen-party-conditions__two");
 
     // Five players in two short rows of the grid: the name and the HP take the whole line, and a
     // condition still shows. A sixth player takes the place of none of them.
@@ -891,6 +1015,19 @@ fn starter_grid_layout() {
         });
         let players = shell.whole_rows("screen-row-press-table-5:party-view-");
         assert_eq!(players, 5, "each player");
+        let kestrel = row_press(shell, "table", "party", 2);
+        let kestrel = shell.expect_unclipped(&kestrel);
+        let words = shell.drawn_in(kestrel);
+        for part in ["Kestrel", "11/41", "Poisoned", "PP 11", "AC 15"] {
+            assert!(words.contains(part), "missing {part} in {words}");
+        }
+        for part in [
+            "Kestrel Dunmoor AC",
+            "Kestrel Dunmoor PP",
+            "conditions Poisoned",
+        ] {
+            assert!(kestrel.contains(&shell.expect_unclipped(part).center()));
+        }
         let line = |shell: &mut Shell, words: &str| {
             let at = shell.text_bounds(|text| text.starts_with(words));
             at.unwrap_or_else(|| panic!("{words:?} is drawn"))

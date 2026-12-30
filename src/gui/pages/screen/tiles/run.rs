@@ -1,12 +1,15 @@
 //! The open fight: the round, whose turn it is, and the order of the turns with the HP.
 use super::super::tile::{Body, Room, View};
 use crate::encounter_run::Run;
+use crate::gui::kit::{WithTooltip as _, measure};
 use crate::gui::pages::run;
-use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{
+    Density, ICON_SLOT, MIN_TARGET, PARTY_SMALL, S, Type, TypeFace, XS, colors,
+};
 use crate::gui::{icons, kit};
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
-    Styled, div,
+    Styled, div, px,
 };
 
 pub(super) fn view(room: &mut Room) -> View {
@@ -16,9 +19,20 @@ pub(super) fn view(room: &mut Room) -> View {
     };
     let line = |ty, words| kit::text::one_line(ty, colors().text, words);
     let running = run::is_running(run);
+    let width = room.content_width();
     let round = run.state_words(false);
     let head = match run.current_name().filter(|_| running) {
-        Some(turn) => format!("{round} · {turn}’s turn"),
+        Some(turn) => {
+            let whole = format!("{round} · {turn}’s turn");
+            if measure::width(room.window, Type::Strong, &whole) <= width {
+                whole
+            } else {
+                let lead = format!("{round} · ");
+                let left = width - measure::width(room.window, Type::Strong, &lead);
+                let short = run::fit_name(room.window, Type::Strong, &turn, left);
+                format!("{lead}{short}")
+            }
+        }
         None if running => round,
         None => format!("{round} · {}", run.name),
     };
@@ -30,7 +44,6 @@ pub(super) fn view(room: &mut Room) -> View {
         if room.arranging {
             return line(Type::Strong, reminders.whole).into_any_element();
         }
-        let width = room.content_width();
         let words = run::turn_reminder(room.id("reminders"), reminders, width, room.window);
         div()
             .id("fight-reminder")
@@ -38,14 +51,16 @@ pub(super) fn view(room: &mut Room) -> View {
             .child(kit::layer::in_window(words))
             .into_any_element()
     });
-    let lines = if reminders.is_some() { 2.0 } else { 1.0 };
-    let left = room.body_height - (MIN_TARGET + XS) * lines;
+    let mut left = room.body_height - MIN_TARGET - XS;
+    if reminders.is_some() {
+        left -= Density::Read.control() + XS;
+    }
     let column = kit::v_flex()
         .gap(XS)
         .w_full()
         .child(head)
         .children(reminders)
-        .children(order(run, running, left));
+        .children(order(room, run, left));
     if room.arranging {
         return View::body(Body::Content(column.into_any_element()));
     }
@@ -64,74 +79,173 @@ pub(super) fn view(room: &mut Room) -> View {
 
 /// The order of the turns. A tile without the room for all of them starts at the current one, and
 /// the smallest says who is next.
-fn order(run: &Run, running: bool, height: Pixels) -> Option<AnyElement> {
+fn order(room: &Room, run: &Run, height: Pixels) -> Option<AnyElement> {
     let mut listed = run.state().listed();
-    let fit = (height / MIN_TARGET).max(0.0) as usize;
-    if listed.is_empty() || fit == 0 {
+    if listed.is_empty() || height < MIN_TARGET {
         return None;
     }
-    let muted = |words| kit::text::one_line(Type::Small, colors().muted, words);
+    // Start with the current turn. If every row fits, restore initiative order.
+    let running = run::is_running(run);
     let current = run.current().filter(|_| running);
-    let more = listed.len().saturating_sub(fit);
-    if more > 0 {
-        if fit == 1 {
-            return Some(muted(run.next_words()?).into_any_element());
+    let turns = listed.partition_point(|at| !run.state().sits_out(*at));
+    let from = current.and_then(|at| listed[..turns].iter().position(|&row| row == at));
+    let start = from.unwrap_or(0);
+    listed[..turns].rotate_left(start);
+    let next = run.next_up();
+    let mut rows = Vec::new();
+    let mut left = height;
+    for &at in &listed {
+        let row = turn(room, run, at, next);
+        if row.height > left {
+            break;
         }
-        let takes = |row: &usize| !run.state().sits_out(*row);
-        let turns = listed.iter().filter(|row| takes(row)).count();
-        let from = current.and_then(|current| listed.iter().position(|row| *row == current));
-        listed[..turns].rotate_left(from.filter(|from| *from < turns).unwrap_or(0));
-        listed.truncate(fit - 1);
+        left -= row.height;
+        rows.push(row);
     }
-    let rows = listed.iter().map(|row| turn(run, *row, current));
-    let more = (more > 0).then(|| {
-        let words = format!("{} more", more + 1);
-        kit::h_flex()
-            .h(MIN_TARGET)
-            .pl(ICON_SLOT)
-            .child(muted(words))
-    });
-    let rows = kit::v_flex().w_full().children(rows).children(more);
-    Some(rows.into_any_element())
+    let column = kit::v_flex().w_full();
+    if rows.len() == listed.len() {
+        rows[..turns].rotate_right(start);
+        return Some(
+            column
+                .children(rows.into_iter().map(|row| row.content))
+                .into_any_element(),
+        );
+    }
+
+    // Keep a line for the count. When the next row does not fit, name it here.
+    if left < MIN_TARGET {
+        rows.pop();
+    }
+    let hidden = listed.len() - rows.len();
+    let name_next = next.is_some_and(|at| !listed[..rows.len()].contains(&at));
+    let column = column.children(rows.into_iter().map(|row| row.content));
+    let width = room.content_width();
+    let muted = |words| kit::text::one_line(Type::Small, colors().muted, words);
+    let footer = kit::h_flex().h(MIN_TARGET).w_full();
+    let footer = if name_next || (hidden == listed.len() && running) {
+        let words = run.next_words()?;
+        let more = format!(" · {} more", hidden - 1);
+        let need = measure::width(room.window, Type::Small, &more);
+        let words = if name_next
+            && hidden > 1
+            && width >= need + measure::width(room.window, Type::Small, &words)
+        {
+            format!("{words}{more}")
+        } else {
+            run::fit_name(room.window, Type::Small, &words, width)
+        };
+        footer.child(muted(words))
+    } else {
+        footer.pl(ICON_SLOT).child(muted(format!("{hidden} more")))
+    };
+    Some(column.child(footer).into_any_element())
 }
 
-fn turn(run: &Run, row: usize, current: Option<usize>) -> gpui::Div {
+struct Turn {
+    height: Pixels,
+    content: gpui::Div,
+}
+
+fn turn(room: &Room, run: &Run, row: usize, next: Option<usize>) -> Turn {
     let c = colors();
     let one = &run.rows()[row];
-    let now = current == Some(row);
+    let now = run::is_running(run) && run.current() == Some(row);
     let color = match run.state().sits_out(row) {
         _ if now => c.turn.current,
         true => c.muted,
         false => c.text,
     };
-    let named =
-        |icon, mark: &str| kit::target(icon, format!("{mark} mark of {}", one.shown_name()));
-    let mark = run::turn_mark(run, row);
+    let name = one.shown_name();
     let ty = if now { Type::Strong } else { Type::Body };
-    let name = kit::text::one_line(ty, color, one.shown_name());
+    let window = &*room.window;
+    let width = room.content_width();
+    let first = name.split_whitespace().next().unwrap_or_default();
+    let keep = measure::width(window, ty, first).min(ICON_SLOT * 3.);
+    let mark = run::turn_mark(run, row, next);
+    let state = kit::hp::word(one.hp(), one.max_hp);
+    let state_width = state.map_or(px(0.), |(icon, _, _)| {
+        measure::icon_width(window, Type::Small, icon) + XS
+    });
+    let state = run::hp_mark(one);
+    let hp = |whole| {
+        kit::hp::readout_in_slot(one.hp(), one.max_hp, px(0.), &PARTY_SMALL)
+            .temp(one.temporary_hp, whole)
+    };
+    let room_for_name = width - ICON_SLOT - XS;
+    let fits = |whole| room_for_name - XS - state_width - hp(whole).width(window);
+    let full = fits(true);
+    let short = if full < keep && one.temporary_hp > 0 {
+        fits(false)
+    } else {
+        full
+    };
+    let below = short < keep;
+    let whole = full >= keep || (below && state_width + hp(true).width(window) <= width);
+    let free = if below {
+        room_for_name
+    } else if whole {
+        full
+    } else {
+        short
+    };
     let conditions = one.conditions.iter().map(|condition| condition.name());
     let conditions = conditions.collect::<Vec<_>>().join(" · ");
-    let conditions = (!conditions.is_empty()).then(|| {
-        let words = kit::text::one_line(Type::Small, c.participant.condition, conditions);
-        div().min_w_0().flex_1().child(words)
-    });
-    let state = kit::hp::word(one.hp(), one.max_hp);
-    let state = state.map(|(icon, word, color)| named(kit::icon(icon, Type::Small, color), word));
-    let name = div().min_w_0().child(name);
-    let row = kit::h_flex()
-        .h(MIN_TARGET)
+    let need = measure::width(window, Type::Small, &conditions) + S;
+    let separate = !conditions.is_empty() && free < keep + need;
+    let conditions = (!conditions.is_empty())
+        .then(|| kit::text::one_line(Type::Small, c.participant.condition, conditions).min_w_0());
+    let (inline, under) = if separate {
+        (None, conditions)
+    } else {
+        (conditions, None)
+    };
+    let slot = if inline.is_some() { free - need } else { free };
+    let shown = run::fit_name(window, ty, &name, slot);
+    let mut label =
+        kit::text::one_line(ty, color, shown.clone()).id(room.id(&format!("name-{row}")));
+    if shown != name {
+        label = label.with_tooltip(name.clone());
+    }
+    let label = kit::named_target(label, gpui::Role::Label, format!("Participant: {name}"));
+    let named = kit::h_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(S)
+        .child(label)
+        .children(inline);
+    let health = kit::h_flex()
+        .flex_none()
+        .gap(XS)
+        .children(state)
+        .child(hp(whole));
+    let (beside, lower) = if below {
+        (None, Some(health))
+    } else {
+        (Some(health), None)
+    };
+    let first = kit::h_flex()
         .w_full()
+        .h(MIN_TARGET)
         .gap(XS)
         .child(div().w(ICON_SLOT).flex_none().children(mark))
-        .child(
-            kit::h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(S)
-                .child(name)
-                .children(conditions),
-        )
-        .children(state)
-        .child(kit::hp::readout(one.hp(), one.max_hp));
-    kit::target(row, format!("turn of {}", one.shown_name()))
+        .child(named)
+        .children(beside);
+    let mut height = MIN_TARGET;
+    if below {
+        height += Type::Body.line_px();
+    }
+    if separate {
+        height += Type::Small.line_px();
+    }
+    let content = kit::v_flex()
+        .w_full()
+        .h(height)
+        .flex_none()
+        .child(first)
+        .children(lower.map(|hp| kit::h_flex().w_full().justify_end().child(hp)))
+        .children(under);
+    Turn {
+        height,
+        content: kit::target(content, format!("turn of {name}")),
+    }
 }

@@ -356,7 +356,7 @@ Read the part's doc comment and its callers. See
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
 | Show supporting facts | [`fact::secondary_line`](../src/gui/kit/fact.rs) wraps a muted fact like a regular fact | Supply a label and values. Use `secondary_summary` for a compact row of labelled facts |
 | Put controls in one line of facts | [`fact::dotted_line`](../src/gui/kit/fact.rs) wraps the facts and draws `·` only between two facts of one line. `fact::dotted_facts` also gives each fact its room and shrinks with its row. Use `fact::dotted_after` for a control that grows to fill the line and a fact that can wrap below it | Supply the facts. In `dotted_line` each one ends with `XS` of room |
-| Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight, and the current, the maximum and the temporary HP on one baseline. `hp::beside` puts another word on it. `hp::current_type` is the type to measure with | Current and maximum HP |
+| Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight, and the current, the maximum and the temporary HP on one baseline. Use `Readout::width` to fit the words beside them. `hp::beside` puts another word on it. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, headings and tables. A section can start with a heading at its top edge. A task shows its hint on focus and hover | Supply the note, its actions and the reason when a task must wait |
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Zoom waits for the picture to load. A read error names the file and tells the DM how to try again. In a fixed frame, hover for these details. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
@@ -526,7 +526,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
 | Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. Actions on the same line start `L` after the message. Each new line starts with a frame or quiet words at the text edge. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `reading(words)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; `reading` stands for the content of a page or a tile until its read ends; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
-| HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
+| HP (`hp`) | `hp::readout(hp, max).temp(value, whole)`, `Readout::width(window)`, `hp::readout_in_slot(hp, max, slot, scale)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)`, `fact::dotted_line(facts)`, `fact::dotted_facts(facts)`, `fact::dotted_after(control, fact)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc. It keeps a small copy in memory, so a list can show many |
 | Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action. A roll’s row says `Roll`, so it has no mark at rest. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. The answer stands at the foot of the pane |
@@ -3746,7 +3746,9 @@ is armed the column says `HIT` and gives the chance to hit.
 - Show current and maximum HP above a thin bar, with temporary HP as `+5 temp` and its own part
   of the bar. In a narrow row the word `temp` goes first, then the last change. In the panel the name comes before the change. HP is bold on the current row and
   when it is damaged. Every number and word beside it stands on its baseline (`hp::beside`), because
-  GPUI lines up the boxes of two sizes and not their letters. The card uses the same display (`roster::life`).
+  GPUI lines up the boxes of two sizes and not their letters. Put the Bloodied mark beside the maximum HP
+  of every present creature at half HP or less and above zero. Keep the word in the accessible name.
+  The card uses the same display (`roster::life`).
 - Every row keeps its side mark and portrait. The right end of a row has its menu button, as in a list
   (`IconButton::on_row_hover`): on the selected row, and on another row under the pointer. The actor of an armed
   action shows the action's icon there, and each of several targets shows `½`, filled when the target takes half.
@@ -3755,7 +3757,7 @@ is armed the column says `HIT` and gives the chance to hit.
   keep the top row and the visible selection in view where space permits. Closing Lookup restores the
   same place unless the DM scrolled, chose a row or advanced the turn.
 
-**States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
+**States** (`roster::States`). First come the other HP words and what waits for the DM: a missing initiative, a conflict,
 a due save and a number. The two answers of an open save have their question: `Save? Failed · Saved`. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
 note comes after the conditions and their count, with its icon and as many of its words as have room, else
@@ -5683,6 +5685,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
   or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
   With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
+  Before giving up AC, put the conditions under the name or scores if all the players still fit. Reserve
+  this height for every row so a new condition moves no other player.
   Passive Perception goes after them, before the last name of a condition. Where no name has room, a mark in
   the conditions' colour stands beside the player's name. Hover names them all.
 - Enter or a press opens the sheet in Lookup and leaves the keyboard on the row. A player that Lookup cannot
@@ -5762,9 +5766,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Run tile
 
 - **Fight** gives the round and whose turn it is, the turn reminders, then the order of the turns: the name, the
-  conditions, the HP state and the HP. As on Run, a star marks the current turn and a chevron marks the next.
-  When one creature has both turns, keep the star. When the tile has no room for all of
-  them, the list starts at the current one and ends with `N more`, and with one line it says `Next: …`. Enter or a
+  conditions, the HP state, HP and temporary HP. Keep the copy number on a short name. Shorten `+5 temp`
+  to `+5` before moving HP under the name. Give conditions a line when they would crowd the name.
+  As on Run, a star marks the current turn and a chevron marks the next. When one creature has both turns,
+  keep the star. Show as many whole rows as fit. A short list starts at the current turn and ends with
+  `N more`. When the next row has no room, name it on that last line before counting the others. Enter or a
   press opens the Run page. Without a fight, offer `Open Encounters`.
 
 ### Quick-action, Trackers and Due tiles
