@@ -342,11 +342,7 @@ impl Sessions {
     }
 
     pub fn gv_save_note(&mut self) {
-        if !self.modal
-            && let Some(draft) = &mut self.draft
-        {
-            draft.save();
-        }
+        self.save_editor(false);
     }
 
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {

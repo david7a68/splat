@@ -943,9 +943,59 @@ fn a_second_timeline_file_has_links_that_refuse_when_it_is_gone() {
     shell.expect_no_target(show, "the copy is gone");
 }
 
+fn recovery_layout(
+    shell: &mut Shell,
+    name: &str,
+    measure: impl Fn(&mut Shell) -> gpui::Size<gpui::Pixels>,
+) {
+    let [minimum, narrow, compact, desktop, tall, full] = [
+        (960., 640.),
+        (960., 1080.),
+        (1200., 800.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        shell.capture_layout(name);
+        shell.expect_unclipped("Try again");
+        shell.expect_unclipped("Copy my draft");
+        measure(shell)
+    });
+    assert!(
+        minimum.height < narrow.height && desktop.height < tall.height,
+        "{name} shows more lines"
+    );
+    assert!(
+        compact.width < desktop.width && desktop.width < full.width,
+        "{name} fits longer lines"
+    );
+    assert!(
+        compact.height < desktop.height && desktop.height < full.height,
+        "{name} needs less scrolling"
+    );
+    shell.resize(1200., 800.);
+}
+
+fn keep_draft_after_repair(shell: &mut Shell, path: &Path, repaired: &[u8], draft: &str) {
+    shell.click("Try again");
+    shell.expect_unclipped("Use disk version");
+    assert_eq!(
+        fs::read(path).unwrap(),
+        repaired,
+        "repair waits for a choice"
+    );
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert_eq!(fs::read(path).unwrap(), draft.as_bytes());
+    assert!(!shell.read_app(|app| app.timeline.not_saved()));
+    shell.expect_no_target("1 draft", "the file now has the draft");
+}
+
 #[test]
 fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
-    let mut shell = Shell::new("timeline-conflict", Seed::Campaign);
+    const NAME: &str = "timeline-conflict";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
     shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
     shell.type_text("Rest at the mill");
     shell.press("ctrl-s");
@@ -1003,6 +1053,44 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     assert_eq!(events(&mut shell)[1].title, "Rest by the river");
     shell.click("Undo reload Timeline.md");
     assert_eq!(events(&mut shell)[1].title, "Rest at the old mill");
+
+    shell.click("Use disk version");
+    let rest = ids(&mut shell)[1].clone();
+    open(&mut shell, &rest);
+    shell.click(NOTES);
+    let notes = format!("{}Last watch.", "Meet  at the river.\n".repeat(100));
+    shell.insert_text(&notes);
+    let broken = river.replace("timeline_version: 3", "timeline_version: 2");
+    fs::write(&path, &broken).unwrap();
+    shell.press("ctrl-s");
+    shell.expect_unclipped("Use disk version");
+    shell.click("Copy my draft");
+    let draft = shell.clipboard_text().unwrap();
+    assert_eq!(crate::timeline::parse(&draft).unwrap()[1].notes, notes);
+
+    let mut shell = shell.reopen(NAME);
+    shell.click("Library");
+    shell.expect_target("1 draft", "the unreadable Timeline still has a local draft");
+    shell.open_draft("Timeline");
+    shell.expect_contains("Unsupported timeline version");
+    shell.expect_no_target("Overwrite with my draft", "the file must be repaired first");
+    let review = "Your timeline draft";
+    recovery_layout(&mut shell, "timeline-waiting-draft", |shell| {
+        shell.expect_unclipped(review).size
+    });
+    shell.clip("before".to_owned());
+    shell.click(review);
+    shell.press("ctrl-a delete ctrl-a ctrl-c");
+    shell.expect_clipboard(&draft, "the complete draft is read only");
+    shell.clip("other".to_owned());
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&draft, "Copy includes the whole Timeline after restart");
+    shell.press("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
+
+    fs::write(&path, &river).unwrap();
+    keep_draft_after_repair(&mut shell, &path, river.as_bytes(), &draft);
+    assert_eq!(event(&mut shell, &rest).notes, notes);
 }
 
 #[test]
@@ -4051,8 +4139,34 @@ fn a_conflict_whose_file_goes_offers_to_save_it_again() {
     shell.advance_clock(Duration::from_secs(5));
     shell.update_and_notify(|_| ());
     shell.settle();
-    shell.expect_target(
-        "Save this timeline there again",
-        "the DM can save the events where the file is gone",
-    );
+    let save = "Save this timeline there again";
+    shell.expect_target(save, "the DM can save the events where the file is gone");
+    shell.click(save);
+    let kept = fs::read(&path).unwrap();
+    let folder = path.parent().unwrap();
+    assert_eq!(folder, shell.campaign().path.join("Sessions"));
+    let moved = folder.with_file_name("Away");
+    let notes = format!("{}Last light.", "The  mill wheel turns.\n".repeat(100));
+    shell.click(NOTES);
+    shell.insert_text(&notes);
+    fs::rename(folder, &moved).unwrap();
+    shell.press("ctrl-s");
+    shell.click(save);
+    shell.expect_contains("The timeline was not saved.");
+    shell.expect_contains(&format!(
+        "Restore the missing session folder at {}",
+        folder.display()
+    ));
+    recovery_layout(&mut shell, "timeline-missing-folder", |shell| {
+        shell.expect_unclipped(save);
+        shell.read(|root| root.pages.timeline.form.bounds().size)
+    });
+    shell.click("Copy my draft");
+    let draft = shell.clipboard_text().unwrap();
+    assert_eq!(crate::timeline::parse(&draft).unwrap()[1].notes, notes);
+    assert!(!folder.exists());
+
+    fs::rename(moved, folder).unwrap();
+    keep_draft_after_repair(&mut shell, &path, &kept, &draft);
+    shell.expect_no_target(save, "the repaired folder took the save");
 }

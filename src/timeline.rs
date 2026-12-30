@@ -610,7 +610,7 @@ impl Book {
             return;
         }
         self.save();
-        if self.unsaved() {
+        if self.unsaved() || self.draft.is_some() {
             let words = "Choose what to do with the unsaved timeline before changing folders.";
             self.error.get_or_insert_with(|| words.to_owned());
             return;
@@ -940,7 +940,7 @@ impl Book {
         let folder = path.parent().unwrap_or(&path);
         if !folder.is_dir() {
             return Err(format!(
-                "Session folder is gone: {}. Edit the session folder in Session.",
+                "Restore the missing session folder at {} and try again.",
                 folder.display()
             ));
         }
@@ -1029,13 +1029,23 @@ impl Book {
         self.write(None, self.text());
     }
 
+    /// A recovered draft waits outside the live events until the file can be read.
+    pub fn waiting_draft(&self) -> Option<&str> {
+        self.draft.as_ref().map(|draft| draft.text.as_str())
+    }
+
+    pub fn draft_text(&self) -> String {
+        self.waiting_draft()
+            .map_or_else(|| self.text(), str::to_owned)
+    }
+
     pub fn compared(&self) -> Result<(Arc<str>, Arc<str>), String> {
         let path = self.path.as_ref().ok_or("No campaign is open.")?;
         if let Some(campaign) = &self.campaign {
             campaign.check_note(path)?;
         }
         let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
-        Ok((self.text().into(), disk.into()))
+        Ok((self.draft_text().into(), disk.into()))
     }
 
     /// Write the draft over the file that the DM compared it with, after the DM confirmed it.
@@ -1105,7 +1115,7 @@ impl Book {
 
     pub fn not_saved(&self) -> bool {
         match self.edits {
-            Edits::Saved => false,
+            Edits::Saved => self.draft.is_some(),
             Edits::Waiting(_) => self.error.is_some() || self.unreadable().is_some(),
             Edits::Conflict => true,
         }

@@ -1443,6 +1443,101 @@ fn has_words(shell: &mut Shell, words: &str) -> bool {
     shell.has_text(|text| text.contains(words))
 }
 
+/// A short difference that fits in the first row even in the smallest window.
+fn tide_conflict(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf, String) {
+    load_note(shell, "Low tide.\n");
+    let file = session_file(shell);
+    let outside = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("Low tide.", "High tide.");
+    shell.update_and_notify(|root| {
+        root.app.sessions.gv_note_set("Rising tide.\n");
+        std::fs::write(&file, &outside).unwrap();
+        root.app.sessions.flush();
+    });
+    assert!(conflict(shell));
+    (shell.selected_session().unwrap(), file, outside)
+}
+
+fn compare_tides(shell: &mut Shell, id: uuid::Uuid) -> gpui::Size<gpui::Pixels> {
+    shell.click("Compare changes");
+    shell.settle();
+    let view = shell.expect_unclipped("Session note comparison");
+    shell.expect_unclipped("Hide comparison");
+    assert_eq!(shell.selected_session(), Some(id));
+    assert!(note_has_keyboard(shell, false));
+    let lines = shell.texts();
+    for words in ["Rising tide.", "High tide."] {
+        assert!(
+            lines
+                .iter()
+                .any(|(text, at)| text == words && view.contains(&at.center())),
+            "{words} in the comparison"
+        );
+    }
+    shell.expect_unclipped("Use disk version");
+    shell.expect_unclipped("Overwrite with my draft");
+    shell.expect_unclipped("Note text").size
+}
+
+#[test]
+fn compare_while_resume_waits() {
+    let name = "session-compare-resume";
+    let mut shell = Shell::sized(name, Seed::Campaign, SMALL.0, SMALL.1);
+    new_session_on_page(&mut shell, "Harbor");
+    shell.click_through(&["Play session", "Prep"]);
+    let (id, file, outside) = tide_conflict(&mut shell);
+    shell.advance_clock(std::time::Duration::from_secs(2));
+    assert!(!shell.idle_until_closed(crate::gui::POLL_EVERY));
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    shell.click("id:nav-Session");
+    assert!(conflict(&mut shell));
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Resume session");
+    shell.expect_no_target("Note text", "Notes is waiting for Resume");
+    compare_tides(&mut shell, id);
+    shell.expect_unclipped("Resume session");
+    assert_eq!(shell.explicit_play(), None);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+    shell.capture_step(name);
+    shell.click("Timeline");
+    shell.expect_no_target("Hide comparison", "the comparison is on Session");
+    shell.expect_unclipped("Compare changes");
+}
+
+#[test]
+fn compare_from_another_page_opens_the_affected_note() {
+    let views = crate::gui::harness::layouts("session-compare-away", Seed::Campaign, |shell| {
+        shell.click("Session");
+        fixture_session(shell, "Harbor");
+        let played = shell.selected_session().unwrap();
+        shell.click_through(&["Play session", "Prep"]);
+        fixture_session(shell, "Quay");
+        shell.choose_menu("Left panel view", "Outline");
+        let (id, file, outside) = tide_conflict(shell);
+        assert_ne!(played, id);
+        shell.click("Timeline");
+        assert!(!shell.notes_open());
+        let compare = shell.expect_unclipped("Compare changes");
+        let copy = shell.expect_unclipped("Copy my draft");
+        assert!(compare.bottom() <= copy.top() || compare.right() <= copy.left());
+        shell.capture_layout("session-compare-away");
+        let size = compare_tides(shell, id);
+        assert_eq!(
+            shell.read_app(|app| app.sessions.gv_left_panel()),
+            (crate::sessions::page::Panel::Outline, true)
+        );
+        assert_eq!(shell.explicit_play(), Some(played));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+        shell.capture_layout("session-compare-affected");
+        size
+    });
+    assert!(views.narrow.width < views.desktop.width);
+    assert!(views.desktop.height < views.tall.height);
+}
+
 /// Both versions stay until the DM chooses, on the page and in the Notes panel.
 #[test]
 fn a_conflict_keeps_both_versions() {
@@ -1544,6 +1639,22 @@ fn a_conflict_keeps_both_versions() {
         shell.capture(&format!(
             "session-conflict__overwrite-refused__{width}x{height}"
         ));
+        if panel {
+            shell.press("ctrl-j");
+            shell.expect_no_target("Hide comparison", "Notes is closed");
+            shell.click("Compare changes");
+            shell.expect_unclipped("Session note comparison");
+            assert_eq!(shell.page(), Page::Timeline);
+            assert!(note_has_keyboard(&mut shell, true));
+            shell.press("ctrl-k");
+            shell.click("Compare changes");
+            shell.expect_unclipped("Close Lookup");
+            shell.expect_unclipped("Session note comparison");
+            shell.expect_contains("The file changed again. Nothing was written.");
+            assert_eq!(shell.page(), Page::Sessions);
+            assert!(note_has_keyboard(&mut shell, false));
+            shell.capture("session-conflict__lookup-open__960x640");
+        }
     }
 }
 
@@ -1574,6 +1685,10 @@ fn a_template_conflict_is_its_own() {
     shell.resize(960., 640.);
     shell.click("All templates");
     shell.expect_no_target("Template text", "the list is alone");
+    shell.click("Compare changes");
+    shell.expect_unclipped("Template comparison");
+    shell.click("All templates");
+    shell.expect_no_target("Hide comparison", "the editor is behind the list");
     shell.click("Compare changes");
     shell.expect_unclipped("Template comparison");
     shell.update_app(|app| app.lookup.close());
@@ -2037,6 +2152,86 @@ fn a_synced_campaign_claims_the_sessions_parent() {
 }
 
 #[test]
+fn a_session_folder_can_move_while_typing() {
+    use std::fs;
+    let views = crate::gui::harness::layouts("session-offline", Seed::Campaign, |shell| {
+        let folder = shell.campaign().path.with_file_name("North Coast");
+        let away = folder.with_file_name("Away");
+        choose_session_folder(shell, folder.to_str().unwrap());
+        shell.click("Session");
+        fixture_session(shell, TITLE);
+        let file = session_file(shell);
+        let id = shell.selected_session().unwrap();
+        let moved = away.join(file.file_name().unwrap());
+        let before = fs::read_to_string(&file).unwrap();
+        let mut mine = note_words(shell);
+        shell.end_of_note();
+        fs::rename(&folder, &away).unwrap();
+        for letter in "Meet on the pier.".chars() {
+            shell.type_text(&letter.to_string());
+            mine.push(letter);
+            shell.expect_note(&mine, "each letter reaches the same draft");
+            assert!(note_has_keyboard(shell, false), "after {letter}");
+        }
+        shell.press("ctrl-s");
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.settle();
+        expect_folder_warning(shell, &folder);
+        assert!(shell.read_app(|app| app.campaign_lock(false).is_some()));
+        shell.expect_no_target("Edit session folder", "the destination is locked");
+        shell.expect_no_target("Save my draft as a new file", "the whole folder moved");
+        shell.expect_unclipped("Try to save again");
+        shell.expect_unclipped("Copy my draft");
+        assert!(!folder.exists());
+        assert_eq!(fs::read_to_string(&moved).unwrap(), before);
+        shell.capture_layout("session-offline");
+        let editor = shell.expect_unclipped("Note text");
+        shell.click("Copy my draft");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(mine.as_str()));
+        shell.click("Try to save again");
+        assert!(!folder.exists());
+        shell.type_text(" At noon.");
+        mine.push_str(" At noon.");
+        shell.expect_note(&mine, "a failed retry returns the caret");
+        fs::rename(&away, &folder).unwrap();
+        shell.click("Try to save again");
+        shell.settle();
+        shell.expect_no_target("Try to save again", "the note is saved");
+        assert_eq!(shell.selected_session(), Some(id));
+        assert!(fs::read_to_string(&file).unwrap().ends_with(&mine));
+
+        // The other editor keeps its own caret. This time the file comes back changed.
+        shell.choose_menu("Left panel view", "Editor");
+        shell.click("Left note text");
+        shell.press("ctrl-end");
+        fs::rename(&folder, &away).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.type_text(" Bring a lantern.");
+        mine.push_str(" Bring a lantern.");
+        shell.press("ctrl-s");
+        shell.expect_note(&mine, "a poll before the first key keeps the left editor");
+        shell.capture_layout("session-offline-pair");
+        let left = shell.expect_unclipped("Left note text");
+        let right = shell.expect_unclipped("Note text");
+        assert!(!left.intersects(&right));
+        let outside = format!("{before}The boat left early.");
+        fs::write(&moved, &outside).unwrap();
+        fs::rename(&away, &folder).unwrap();
+        shell.press("ctrl-s");
+        shell.settle();
+        assert!(conflict(shell));
+        assert_eq!(fs::read_to_string(&file).unwrap(), outside);
+        shell.expect_note(&mine, "a changed file keeps both versions");
+        (editor.size, right.size)
+    });
+    for sizes in [views.map(|v| v.0), views.map(|v| v.1)] {
+        assert!(sizes.minimum.height < sizes.narrow.height);
+        assert!(sizes.narrow.width < sizes.desktop.width);
+        assert!(sizes.desktop.height < sizes.tall.height);
+    }
+}
+
+#[test]
 fn session_folder_warning_layout() {
     let views = crate::gui::harness::layouts("session-folder-warning", Seed::Campaign, |shell| {
         // One folder name wider than a line, with no spaces to break at.
@@ -2056,6 +2251,7 @@ fn session_folder_warning_layout() {
         let (warning, text) = expect_folder_warning(shell, &outside);
         let edit = shell.expect_unclipped("Edit session folder");
         let save = shell.expect_unclipped("Save my draft as a new file");
+        shell.expect_unclipped("Copy my draft");
         shell.expect_unclipped("Discard");
         assert!(text.bottom() <= edit.top() && edit.bottom() < save.top());
         shell.click("Edit session folder");

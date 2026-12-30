@@ -4515,9 +4515,15 @@ newest. When it is not the open note, a line says where events go, with a button
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
 **Markdown** stand below the editor. The note, **Templates** and the form of a new session share
 the window's result line. For a file conflict, missing file or failed save, show a banner below the page
-([Keeping a draft](#keeping-a-draft)). **Compare changes** puts the disk version above the local draft.
+([Keeping a draft](#keeping-a-draft)). **Compare changes** comes first even when Notes is closed.
+Show the draft beside the file above the editor. Use Notes when it can show that draft, otherwise
+open its Session page. Leave **Resume session** undecided and keep the chosen left panel and Lookup.
+Show **Hide comparison** only while the two versions are on screen.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
-choices. Keep the folder warning and the choices for an unsaved draft. Only the same campaign
+choices. Keep the open note, its caret and the second editor if it was open. When the folder
+disappears with the note, name the folder to restore. Keep the destination locked and offer
+**Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
+writing. If it changed, show the two versions for a choice. Only the same campaign
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
 no sessions from the previous campaign. Open the usual session when the folder becomes readable.
 Show the file warnings that still apply after the next successful scan.
@@ -5153,6 +5159,11 @@ last line counts, and an earlier one is text of the DM. After a clear the last l
 earlier value does not come back. A file that changed on disk under unsaved events is a conflict, also when
 another event changed: Splat merges nothing, and the DM chooses the disk version or their own. **Overwrite with
 my draft** asks first. A file that does not parse names its line and blocks the acts that would write it.
+If the file still cannot be read after a restart, the rail opens the saved draft for reading and
+**Copy my draft** copies the whole Timeline. After a repair, **Try again** returns to the choice of
+versions if they still differ. If the file is gone, offer **Save this timeline there again** and
+let the DM copy unsaved events. If that save fails, show the reason in the same warning. Name the
+session folder to restore when it is missing.
 
 ### Notes panel
 
