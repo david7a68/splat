@@ -6179,13 +6179,11 @@ mod tests {
         no_hp.fields.clear();
         let given = vec![(no_hp.clone(), 1, changed("{max_hp: {set: 9}}"))];
         let given = group_of("Given", "enemies", given);
+        let empty = group_of("Empty", "enemies", Vec::new());
+        assert_eq!(run.group_blank_initiative(&empty).placeholder(), "Roll");
         let refused = [
             (Arc::new(stray), Some(4), "unavailable"),
-            (
-                group_of("Empty", "enemies", Vec::new()),
-                Some(4),
-                "no members",
-            ),
+            (empty, Some(4), "no members"),
             (
                 group_of("NoHp", "enemies", vec![(no_hp, 1, Overrides::default())]),
                 Some(4),
