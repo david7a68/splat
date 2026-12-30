@@ -4095,6 +4095,8 @@ fn a_fight_after_restart_offers_the_waiting_session() {
             ] {
                 shell.resize(w, h);
                 shell.capture_layout("plan-fight-starting-hp");
+                // The carried HP summary still leaves room for the last Setup row.
+                shell.expect_unclipped("Detail of Ember Cultist 2");
                 let resume = shell.expect_unclipped("Resume session");
                 let use_landing = shell.expect_unclipped("Use Session 2");
                 let harbor = shell
