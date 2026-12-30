@@ -63,6 +63,80 @@ fn section(shell: &mut Shell) -> Option<String> {
     shell.update(|root, _, _| planner::section_name(root))
 }
 
+#[test]
+fn the_market_scene_keeps_the_last_task_whole() {
+    const SCENE: &str = "# The Last Ferry
+
+## Market at low tide
+
+The last ferry leaves before dusk. A coil of blue rope hangs from a brass hook. The bell rings twice.
+
+- [ ] Ask the ferryman about the sealed crate
+- [ ] Find the owner of the brass key
+- [x] Get the ledger from the clerk
+
+### What the clerk knows
+
+The silver went missing two days before the storm. The pilot kept the only dry copy of the manifest.
+
+## Plan for tonight
+
+- [ ] Visit the old market
+- [ ] Question the harbour guard
+- [[Shrine of Cinders]]
+
+## What happened
+
+Iselle paid the toll. Brannoch kept the key.
+
+## Open threads
+
+- [ ] Who cut the line?
+";
+    let views = crate::gui::harness::layouts("screen-market", Seed::World, |shell| {
+        new_session_on_page(shell, "The Last Ferry");
+        set_note(shell, SCENE);
+        shell.press("ctrl-s");
+        shell.click("DM screen");
+        let last = "Open task: Who cut the line?";
+        let scene = tile_box(shell, "current-scene");
+        let first = shell.expect_unclipped("Open task: Ask the ferryman about the sealed crate");
+        let whole = crate::gui::kit::probe::whole_targets("Open task: ", scene);
+        if shell.size().width >= px(crate::gui::WINDOW_SIZE.0) {
+            shell.expect_unclipped(last);
+        }
+        shell.capture_layout("screen-market");
+        let heading = Query::from("Market at low tide");
+        let start = heading.text().top() - scene.top();
+        shell.click("Arrange");
+        shell.capture_layout("screen-market-arrange");
+        let preview = tile_box(shell, "current-scene");
+        assert_eq!(heading.text().top() - preview.top(), start);
+        shell.click("Done");
+
+        shell.click("Play session");
+        tab_within(shell, 20, "alt-2", last);
+        shell.expect_focus(last);
+        let target = shell.expect_unclipped(last);
+        assert!(target.size.width >= MIN_TARGET && target.size.height >= MIN_TARGET);
+        shell.capture_layout("screen-market-last-task");
+        shell.press("enter");
+        shell.expect_in_note("[x] Who cut the line?", "the focused task changes");
+        (whole, first.top() - scene.top())
+    });
+    assert!(
+        views.minimum.0 < views.narrow.0,
+        "more tasks fit: {views:?}"
+    );
+    assert!(
+        views.desktop.1 < views.narrow.1,
+        "the introduction wraps less: {views:?}"
+    );
+    for (whole, _) in [views.compact, views.desktop, views.tall, views.full_4k] {
+        assert_eq!(whole, 5, "all open tasks fit without scrolling");
+    }
+}
+
 /// Both tiles have the name `at` in the title, and no other section.
 #[track_caller]
 fn expect_section(shell: &mut Shell, at: &str, why: &str) {

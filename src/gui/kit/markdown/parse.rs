@@ -538,7 +538,10 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     }
     reader.flush();
     let (out, lines) = (reader.out, &reader.lines);
-    let Blocks { blocks, sources } = match inputs.source {
+    let Blocks {
+        mut blocks,
+        sources,
+    } = match inputs.source {
         Source::Literal => literal::blocks(out, note, lines, (inputs.managed, inputs.size)),
         Source::Visual => {
             let filled = fill_source_lines(out, note, lines, inputs);
@@ -549,6 +552,16 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         Source::Tracked | Source::Note => out,
     };
     let rows = rows::rows(&blocks, &sources);
+    // A section tile hides the parent heading. Its first visible heading has no
+    // paragraph above it to separate, just like a heading at the top of a note.
+    if inputs.mode == Mode::Tile
+        && inputs.source == Source::Note
+        && inputs.start > 0
+        && let Some(first) = rows.get(rows::first_from(&rows, inputs.start))
+        && let Block::Gap(space) = &mut blocks[first.blocks.start]
+    {
+        *space = Pixels::ZERO;
+    }
     PreparedBlocks {
         blocks,
         source: sources,

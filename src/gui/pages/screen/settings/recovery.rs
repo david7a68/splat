@@ -85,11 +85,20 @@ impl State {
     ) -> impl Iterator<Item = (Field, String, Option<&'static str>)> {
         let loaded = self.loaded.as_ref();
         let loaded = loaded.filter(|loaded| loaded.campaign == Some(campaign));
-        let fields = loaded.into_iter().flat_map(|loaded| loaded.edits.keys());
-        fields.filter(|field| durable(field)).map(|field| {
-            let (label, why) = locate(field, screen);
-            (field.clone(), label, why)
-        })
+        let fields = loaded.into_iter().flat_map(|loaded| &loaded.edits);
+        fields
+            .filter(|(field, _)| durable(field))
+            .map(|(field, (saved, _))| {
+                let (label, why) = locate(field, screen);
+                // The heading in the file may have changed or disappeared since editing began.
+                let label = match saved {
+                    Value::Section(section) if !section.heading.is_empty() => {
+                        format!("{} · {label}", section.heading)
+                    }
+                    _ => label,
+                };
+                (field.clone(), label, why)
+            })
     }
 
     pub(crate) fn recover(&mut self, drafts: &mut recovery::Drafts) {

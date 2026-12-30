@@ -797,12 +797,14 @@ fn controls<V: Host>(
     let (bar, reason) = kit::SaveBar::new("g-draft", "Save encounter", &save)
         .on_discard(press(cx, "Discard"))
         .reason_line(Some(review));
-    let words = "- [ ] Check the ferry toll.";
+    let title = "# The crossing\n\n";
+    let words = format!("{title}## At the pier\n\n- [ ] Check the ferry toll.");
+    let section = title.len()..words.len();
     let hint = "Play this session to change tasks.";
     let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
-        .section(0..words.len(), &Default::default(), |_, _, _| {});
+        .section(section, &Default::default(), |_, _, _| {});
     let warning = gallery
         .level
         .is_empty()

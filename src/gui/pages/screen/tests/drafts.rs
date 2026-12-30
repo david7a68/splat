@@ -63,12 +63,20 @@ fn a_draft_names_its_tab_and_outlives_it() {
     let menu = "id:rail-saved-drafts-trigger";
     shell.click(menu);
     // Tiles are counted as they stand on the screen, not in the file.
-    let log = "1 · Table · Tile 2 · Tab 2 · Section settings · DM screen";
-    for row in ["New section tile", "Tile 2 · Tab 1 · Section settings"] {
-        shell.expect_unclipped(&format!("1 · Table · {row} · DM screen"));
-    }
+    let log = "Log · 1 · Table · Tile 2 · Tab 2 · Section settings · DM screen";
+    shell.expect_unclipped("1 · Table · New section tile · DM screen");
+    shell.expect_unclipped("Recap · 1 · Table · Tile 2 · Tab 1 · Section settings · DM screen");
     shell.expect_unclipped(log);
     shell.capture("screen-draft-menu__settings__960x640");
+    shell.press("escape");
+
+    let mut reordered: serde_json::Value = serde_json::from_str(FILE).unwrap();
+    let tabs = &mut reordered["grids"][0]["tiles"][0]["tabs"];
+    tabs.as_array_mut().unwrap().reverse();
+    write_screen(&mut shell, &reordered.to_string());
+    shell.click(menu);
+    shell.expect_unclipped("Log · 1 · Table · Tile 2 · Tab 1 · Section settings · DM screen");
+    shell.expect_unclipped("Recap · 1 · Table · Tile 2 · Tab 2 · Section settings · DM screen");
     shell.press("escape");
 
     // A sync changes the kind of one tab and removes the other.
@@ -81,7 +89,10 @@ fn a_draft_names_its_tab_and_outlives_it() {
     );
     shell.click(menu);
     assert!(shell.shows_text("Restore the original tab in DM screen.json to open the draft."));
-    shell.click("Review 1 · Table · Tile 1 · Section settings · DM screen");
+    shell.expect_unclipped(
+        "Review Log · 1 · Table · Tile 1 · Tab second · Section settings · DM screen",
+    );
+    shell.click("Review Recap · 1 · Table · Tile 1 · Section settings · DM screen");
     shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Recap draft"));
     shell.click_through(&["Discard draft", "id:close-draft-review"]);
