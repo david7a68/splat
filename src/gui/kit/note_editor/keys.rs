@@ -663,7 +663,15 @@ fn on_key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: &mut App
     let editor = state.read(cx);
     let owns = editor.owns_keys(window, cx)
         || (key == Key::Menu && editor.probe.context_link(None, window).is_some());
-    if owns && (links::key(state, key, window, cx) || event(state, window, cx, |ed| ed.key(key))) {
+    if !owns {
+        return;
+    }
+    let picker = links::key(state, key, window, cx);
+    if picker || event(state, window, cx, |ed| ed.key(key)) {
+        // Only the picker and Follow link use Enter as a command. Newlines can repeat.
+        if key == Key::FollowLink || (picker && key == Key::Markdown(MarkdownKey::Enter)) {
+            key_table::submitted(window, cx);
+        }
         cx.stop_propagation();
     }
 }
