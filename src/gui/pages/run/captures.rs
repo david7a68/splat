@@ -1013,6 +1013,24 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.expect_no_target("Roll with advantage", "that menu was for the last turn");
     assert_eq!(armed(&mut shell), None);
 
+    // The sheet still says Yes until it confirms the spend. The fight remembers across a restart.
+    shell.resize(1200., 1600.);
+    shell.click_through(&[HERO, "id:run-sheet-pages-Stat block"]);
+    shell.expect_words("Spent in this fight");
+    let mut shell = shell.reopen("run-rolls");
+    shell.click(HERO);
+    shell.expect_words("Spent in this fight");
+    for (inspired, word) in [(false, "No"), (true, "Yes")] {
+        shell.update_app(|app| {
+            let mut record = app.party.sheet("9100001").unwrap().clone();
+            record.initial.inspiration = inspired;
+            app.party.take_read(record);
+        });
+        shell.settle();
+        shell.expect_words(word);
+        assert!(!shell.shows_text("Spent in this fight"));
+    }
+
     // A sheet update may arrive while the DM is choosing a roll.
     let mut shell = Shell::new("run-rolls-sync", Seed::Campaign);
     connected(&mut shell);

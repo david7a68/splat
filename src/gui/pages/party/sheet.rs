@@ -2,7 +2,7 @@
 //! own actions (`page_body`).
 mod stat_block;
 mod stats;
-use super::values::Values;
+use super::{FightRow, values::Values};
 use crate::design::memo::{self, Revision};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
@@ -20,7 +20,7 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
-    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
+    BACKGROUND_PAGE, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
     casts_from_slots, definition_words, has_spells, hit_dice, overview_death_saves, plain_words,
     sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
@@ -262,6 +262,7 @@ pub(super) fn view(
             let stats = stats::Stats {
                 record,
                 host: &Host::Party,
+                fight: state.fight.get(&id),
                 roller: None,
                 death_saves: root.app.party.death_saves(&state.fight, record),
                 conditions: super::conditions(root, id, Some(record)),
@@ -281,7 +282,7 @@ pub(super) fn view(
                 .child(kit::text::one_line(Type::Name, c.text, name))
                 .child(comparisons(
                     (now.hp, now.max, now.temp),
-                    numbers(record),
+                    numbers(record, state.fight.get(&record.definition.splat_id)),
                     values.as_ref(),
                 ))
                 .child(summary);
@@ -387,9 +388,10 @@ pub(super) fn view(
 /// AC, passive Perception, passive Insight and the spell save DC.
 type Numbers = [Option<i64>; 4];
 
-fn numbers(record: &EntitySnapshot) -> Numbers {
+fn numbers(record: &EntitySnapshot, fight: Option<&FightRow>) -> Numbers {
     let stat = |key| record.stat(key);
-    let (ac, dc) = (stat("armor_class"), spell_dc(record));
+    let ac = fight.map_or_else(|| stat("armor_class"), |row| row.armor_class);
+    let dc = spell_dc(record);
     [ac, stat("passive_perception"), stat("passive_insight"), dc]
 }
 
@@ -462,7 +464,8 @@ fn identity(
 /// The run's row that shows a sheet's page: its numbers roll there.
 pub(crate) struct RunRow<'a> {
     pub index: usize,
-    pub live: &'a LiveValues,
+    pub live: &'a FightRow,
+    pub shows_death_saves: bool,
     pub actions: Option<(usize, AnyElement)>,
 }
 
@@ -473,15 +476,14 @@ pub(crate) fn page_body(
     run: Option<RunRow>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    if let (0, Some(RunRow { index, live, .. })) = (page, &run) {
+    if let (0, Some(RunRow { index, live, shows_death_saves, .. })) = (page, &run) {
         let room = root.pages.party.run_room.clone();
         let stats = stats::Stats {
             record,
             host: &Host::Run,
+            fight: Some(live),
             roller: Some(*index),
-            death_saves: live
-                .death_saves
-                .and_then(|saves| overview_death_saves(live.hp, saves)),
+            death_saves: (!*shows_death_saves).then(|| overview_death_saves(live.hp, live.death_saves)).flatten(),
             conditions: super::condition_lines(
                 Some(&live.conditions),
                 "Sheet",
@@ -500,7 +502,7 @@ pub(crate) fn page_body(
             }
         });
         let page = kit::v_flex().relative().gap(S).child(measure);
-        let page = page.child(passives(numbers(record))).child(stats.panel());
+        let page = page.child(passives(numbers(record, Some(live)))).child(stats.panel());
         return page.into_any_element();
     }
     let host = run.as_ref().map_or(Host::Party, |_| Host::Run);
@@ -551,6 +553,7 @@ pub(super) fn below(
     let stats = stats::Stats {
         record,
         host,
+        fight: root.pages.party.fight.get(&record.definition.splat_id),
         roller: None,
         death_saves: party.death_saves(&root.pages.party.fight, record),
         conditions: Vec::new(),

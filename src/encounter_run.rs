@@ -1078,10 +1078,18 @@ impl Run {
         self.syncs.values().any(|sync| sync.session_lost())
     }
 
+    pub fn summary(&self) -> FightSummary {
+        self.state.summary(self.id, &self.spent_inspiration)
+    }
+
+    pub fn fight_row(&self, p: &Participant) -> FightRow {
+        FightRow::of(p, &self.spent_inspiration)
+    }
+
     pub fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
         let players = self.state.here().map(|(_, p)| p).filter(|p| is_player(p));
         players
-            .map(|p| (p.definition.id, FightRow::from(p)))
+            .map(|p| (p.definition.id, self.fight_row(p)))
             .collect()
     }
 

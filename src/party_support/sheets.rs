@@ -255,14 +255,15 @@ impl Party {
     }
 
     /// The member's numbers in one line, with the HP that `next_fight` adds up.
-    pub fn sheet_line(&self, record: &EntitySnapshot) -> String {
+    pub fn sheet_line(&self, record: &EntitySnapshot, changed_ac: bool) -> String {
         let now = self.sheet_hp(&BTreeMap::new(), record);
         let hp = now.hp.unwrap_or(record.initial.hp);
         let max = now.max.unwrap_or(hp);
         let mut parts = vec![format!("HP {}", fraction(hp, max))];
         parts.extend(design::hp_word(Some(hp), Some(max)).map(|(_, word, _)| word.to_owned()));
         parts.extend((now.temp > 0).then(|| format!("Temp {}", now.temp)));
-        parts.extend(record.stat("armor_class").map(|ac| format!("AC {ac}")));
+        let label = if changed_ac { "Sheet AC" } else { "AC" };
+        parts.extend(record.stat("armor_class").map(|ac| format!("{label} {ac}")));
         parts.extend(sheet_conditions(record));
         let slots = sheet_slots(record).into_iter();
         let slots: Vec<_> = slots
@@ -389,7 +390,8 @@ impl Party {
     }
 
     pub fn glances(&self, run: &BTreeMap<Uuid, FightRow>) -> Vec<Glance> {
-        let hp = |glance: Glance, now: CurrentHp| Glance {
+        let current = |glance: Glance, now: CurrentHp| Glance {
+            ac: glance.note.and_then(|id| run.get(&id)).map_or(glance.ac, |row| row.armor_class),
             hp: now.hp,
             max_hp: now.max,
             temp: now.temp,
@@ -422,7 +424,7 @@ impl Party {
                 ..Glance::default()
             };
             match record {
-                Some(record) => hp(glance, self.sheet_hp(run, record)),
+                Some(record) => current(glance, self.sheet_hp(run, record)),
                 None => glance,
             }
         });
@@ -444,7 +446,7 @@ impl Party {
                 }),
                 ..Glance::default()
             };
-            hp(glance, self.by_hand_hp(run, member))
+            current(glance, self.by_hand_hp(run, member))
         });
         let mut party = linked.chain(by_hand).collect::<Vec<_>>();
         Glance::shorten_names(&mut party);
@@ -589,15 +591,6 @@ impl Party {
         self.write_current(id);
         true
     }
-}
-
-pub struct LiveValues {
-    pub hp: Option<i64>,
-    pub max_hp: Option<i64>,
-    pub temporary_hp: i64,
-    pub conditions: Vec<Condition>,
-    /// None while the run has its own row for them.
-    pub death_saves: Option<(u64, u64)>,
 }
 
 /// The Hit Dice that are left, of the character's level.
@@ -1428,12 +1421,12 @@ mod sheet_now_tests {
         let record = wizard(10);
         let mut party = super::Party::default();
         assert_eq!(
-            party.sheet_line(&record),
+            party.sheet_line(&record, false),
             "HP 17/25 · Temp 4 · AC 19 · Poisoned · Slots L1 1/2"
         );
         let mut hurt = wizard(10);
         hurt.initial.hp = 9;
-        let line = party.sheet_line(&hurt);
+        let line = party.sheet_line(&hurt, false);
         assert!(line.starts_with("HP 9/25 · Bloodied"));
         let older = wizard(5);
         let sheets = [&record, &older];
@@ -1454,7 +1447,7 @@ mod sheet_now_tests {
             } else {
                 "HP 17/25 · Temp 4"
             };
-            assert!(party.sheet_line(&record).starts_with(row));
+            assert!(party.sheet_line(&record, false).starts_with(row));
         }
         assert_eq!(party.next_fight(&[]), None);
     }

@@ -5816,7 +5816,9 @@ preview do not count.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px. A page below 720 px has it and `Combat sync`
   in the line above the list or the sheet, and not in the header, so the words of the switch and of the state show.
-- Use the open fight’s HP first. Otherwise follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
+- Use the open fight’s AC, initiative bonus and HP. On a sheet show `Spent in this fight` until
+  the sheet confirms that Inspiration is gone. A character made by hand keeps the saved fields in
+  the form and shows any different fight values above them. Outside a fight follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
   for each player, including newer corrections on Party. The header names the source of most members once,
   when it is not the sheets. A card names a source only when
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so

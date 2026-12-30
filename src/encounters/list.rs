@@ -912,7 +912,7 @@ impl Encounters {
     pub fn read_fight(&self, target: &RunTarget, ended: bool, active: &Campaign) -> FightDetails {
         let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)
             .map_err(|why| (Tone::Error, why))?;
-        let summary = saved.state.summary(saved.id);
+        let summary = saved.state.summary(saved.id, &saved.spent_inspiration);
         if summary.ended != ended || Some(summary.id) != target.id {
             return Err((
                 Tone::Warning,
@@ -925,7 +925,7 @@ impl Encounters {
     /// The creatures of the open fight as they are now.
     pub fn open_fight(&self, target: &RunTarget) -> Option<Vec<FightLine>> {
         let run = self.run.as_ref().filter(|_| self.is_open(target))?;
-        Some(fight_lines(&run.state().summary(run.id())))
+        Some(fight_lines(&run.summary()))
     }
 
     pub(super) fn is_open(&self, target: &RunTarget) -> bool {

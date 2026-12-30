@@ -4451,6 +4451,8 @@ fn the_party_shows_the_fights_values_until_it_ends() {
             ["Brannoch Vale", "Iselle Marrowind", "Brenna"].map(|name| index_in(run, name));
         run.run_command(Command::TempHp(brannoch, 0));
         run.run_command(Command::Condition(iselle, "Prone".into()));
+        run.fixture_state().participants[brenna].armor_class = Some(16);
+        run.fixture_state().participants[iselle].armor_class = Some(21);
         run.run_command(Command::Condition(brenna, "Dazed".into()));
         run.run_command(Command::Health(brenna, Some(17), Some(24)));
         let mut sheet = app.party.sheet("9100002").unwrap().clone();
@@ -4464,6 +4466,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         "{card}"
     );
     assert!(card.contains("HP 19/38"), "Iselle has fight HP: {card}");
+    assert!(card.contains("AC 21"), "{card}");
     let brannoch = shell.target_starting("Brannoch Vale · ");
     assert!(
         !brannoch.contains("Temp HP"),
@@ -4521,6 +4524,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         shell.unique_text(inside).is_some()
     };
     assert!(shows(&mut shell, "19"), "the fight's HP");
+    assert!(shows(&mut shell, "AC 21"), "the fight's AC");
     shell.expect_words("HP from the open fight · Sheet last read 3 h ago");
     shell.expect_words("Fight: Prone");
     shell.expect_words("Sheet: Frightened");
@@ -4603,6 +4607,8 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         brenna.contains("HP 17/24") && brenna.contains("the open fight"),
         "{brenna}"
     );
+    assert!(brenna.contains("AC 16"), "{brenna}");
+    shell.expect_contains("In this fight: AC 16");
     shell.capture("party-guest__fight__1200x800");
     shell.update_app(|app| {
         app.encounters
@@ -4610,7 +4616,9 @@ fn the_party_shows_the_fights_values_until_it_ends() {
             .unwrap()
             .run_command(crate::encounter_run::Command::End("Victory".into()));
     });
+    assert!(shell.target_starting("Brenna · Guest · ").contains("AC 14"));
     let card = shell.target_starting("Iselle Marrowind · ");
+    assert!(!card.contains("AC 21"));
     assert!(
         !card.contains("Fight:") && card.contains("Sheet: Frightened"),
         "{card}"
