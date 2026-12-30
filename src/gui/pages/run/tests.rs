@@ -3729,6 +3729,16 @@ fn keys_go_to_the_pane_that_has_them() {
         assert!(in_note, "{close} left the keyboard outside the note");
         assert_eq!(sessions::note_words(&mut shell), words, "{close}");
     }
+    // In the link Ctrl+Enter opens Lookup. X11 can send another down before release.
+    shell.press("ctrl-end left left left");
+    shell.key_down("ctrl-enter");
+    assert!(shell.lookup_open());
+    shell.expect_entry("Cinder Wolf", "the link under the caret");
+    moves(&mut shell, false, "Ctrl+Enter follows the link");
+    shell.key_down("ctrl-enter");
+    shell.key_up("ctrl-enter");
+    moves(&mut shell, false, "held Ctrl+Enter must not move the turn");
+    shell.press("ctrl-j ctrl-end");
     // A deliberate move to the fight while Lookup is open must survive its close.
     shell.press("ctrl-k");
     shell.click("Amount");

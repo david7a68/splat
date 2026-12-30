@@ -6596,8 +6596,17 @@ fn the_note_makes_and_links_world_entries() {
     set_note(&mut shell, "Met");
     shell.end_of_note();
     shell.type_text(" [[cinder wolf");
-    shell.press("enter");
+    shell.key_down("enter");
     assert_eq!(note_words(&mut shell), "Met [[Cinder Wolf]]");
+    shell.repeat_key("enter");
+    shell.key_down("enter");
+    shell.key_up("enter");
+    shell.expect_note("Met [[Cinder Wolf]]", "holding Enter only picks the link");
+    shell.key_down("enter");
+    shell.repeat_key("enter");
+    shell.key_up("enter");
+    shell.expect_note("Met [[Cinder Wolf]]\n\n", "a fresh Enter repeats");
+    shell.press("backspace backspace");
     // Two notes with one name: the link names the one that the DM chose.
     shell.type_text(" [[bran");
     shell.click_starting("Bran · Places");
