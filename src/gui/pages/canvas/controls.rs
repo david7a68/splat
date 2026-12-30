@@ -302,15 +302,11 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     // Words that the DM typed stay when the keyboard comes back.
     let select = focus && !form.unfinished();
     let replacement = match (&field, &form.was) {
-        (Field::Group(_), SavedWords::Changed(now)) => Some((
-            "Replace name",
-            format!("The name changed to “{now}”. Save again to use your words."),
-        )),
-        (Field::Arrow { .. }, SavedWords::Changed(now)) => {
-            Some(("Replace label", format!("The label changed to “{now}”.")))
-        }
+        (Field::Group(_), SavedWords::Changed(now)) => Some(("Replace name", "name", now)),
+        (Field::Arrow { .. }, SavedWords::Changed(now)) => Some(("Replace label", "label", now)),
         _ => None,
-    };
+    }
+    .map(|(replace, what, now)| (replace, format!("The {what} changed to “{now}”.")));
     let (heading, commit) = match &field {
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
