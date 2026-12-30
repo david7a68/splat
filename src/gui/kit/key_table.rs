@@ -1,6 +1,55 @@
 use crate::gui::theme::{M, S, Type, colors};
-use gpui::{Action, App, KeyBinding, Modifiers, ParentElement, SharedString, Styled, px};
+use gpui::{
+    Action, App, KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, SharedString,
+    Styled, Window, px,
+};
 use std::rc::Rc;
+
+/// A command takes one press. X11 can send another down without marking it as a repeat.
+/// Remember the key alone, since the DM can release a modifier before releasing the key.
+pub(crate) fn once(event: &KeyDownEvent, window: &Window, cx: &mut App) -> bool {
+    if event.is_held
+        || !super::layer::of(window, cx)
+            .pressed
+            .insert(event.keystroke.key.clone())
+    {
+        cx.stop_propagation();
+        return false;
+    }
+    true
+}
+
+/// Stop a repeat before GPUI can send it to a new control, even a text field.
+pub(crate) fn waiting(key: &Keystroke, window: &Window, cx: &App) -> bool {
+    super::layer::get(window, cx).is_some_and(|layer| layer.pressed.contains(&key.key))
+}
+
+/// A GPUI binding that submits on Enter runs instead of the raw key handler.
+pub(super) fn submitted(window: &Window, cx: &mut App) {
+    super::layer::of(window, cx)
+        .pressed
+        .insert("enter".to_owned());
+}
+
+pub(crate) fn release(event: &gpui::KeyUpEvent, window: &mut Window, cx: &mut App) {
+    super::layer::of(window, cx)
+        .pressed
+        .remove(&event.keystroke.key);
+}
+
+pub(crate) fn deactivate(window: &Window, cx: &mut App) {
+    super::layer::of(window, cx).pressed.clear();
+}
+
+/// Editing bindings (including newlines in a document) run before raw key handlers.
+pub(crate) fn capture(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    match event.keystroke.key.as_str() {
+        "enter" => (),
+        "delete" | "space" if !super::field::typing(window) => (),
+        _ => return,
+    }
+    once(event, window, cx);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {

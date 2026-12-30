@@ -1701,10 +1701,18 @@ impl Shell {
         self.after_dispatch(sent);
     }
 
+    // A letter can be a command before a text field takes focus. A typed key
+    // comes up again, even if its press moved the keyboard to another pane.
+    fn type_key(&mut self, key: Keystroke) -> u64 {
+        let sent = self.dispatch_key(key.clone());
+        self.release_key(key);
+        sent
+    }
+
     pub(crate) fn type_text(&mut self, words: &str) {
         let mut sent = FRAMES.get();
         for character in words.chars() {
-            sent = self.dispatch_key(Self::text_key(character.to_string()));
+            sent = self.type_key(Self::text_key(character.to_string()));
             self.cx.run_until_parked();
         }
         self.after_dispatch(sent);
@@ -1713,23 +1721,19 @@ impl Shell {
     /// Each letter and key follows at once, with no task between: a field that gives its words to
     /// their owner in a task loses the last ones.
     pub(crate) fn type_then_press_unsettled(&mut self, words: &str, keystrokes: &str) {
-        let send = |shell: &mut Self, key: Keystroke| {
-            shell.dispatch_key(key.clone());
-            shell.release_key(key);
-        };
         for character in words.chars() {
-            send(self, Self::text_key(character.to_string()));
+            self.type_key(Self::text_key(character.to_string()));
         }
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
-            send(self, key);
+            self.type_key(key);
         }
         self.after_action();
     }
 
     /// One input, as a paste or an input method gives it.
     pub(crate) fn insert_text(&mut self, words: &str) {
-        let sent = self.dispatch_key(Self::text_key(words.to_owned()));
+        let sent = self.type_key(Self::text_key(words.to_owned()));
         self.after_dispatch(sent);
     }
 
@@ -1740,7 +1744,7 @@ impl Shell {
         text: &str,
     ) -> impl FnOnce(&mut Self) -> (bool, u64) + use<> {
         let release = self.read(|root| root.ctx.hold_next_answer());
-        self.dispatch_key(Self::text_key(text.to_owned()));
+        self.type_key(Self::text_key(text.to_owned()));
         self.cx.run_until_parked();
         move |shell| {
             let delivered = release();

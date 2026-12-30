@@ -102,7 +102,11 @@ fn a_quick_action_is_the_trackers_own_act() {
     assert_eq!(typed(&mut shell).as_deref(), Some("7"));
     shell.choose_menu("More actions for Watch", "Delete tracker");
     assert_eq!(typed(&mut shell), None);
-    shell.press("alt-1 1");
+    shell.press("alt-1");
+    shell.key_down("1");
+    shell.repeat_key("1");
+    shell.key_down("1");
+    shell.key_up("1");
     assert_eq!(
         clock(&mut shell),
         20,
@@ -120,9 +124,17 @@ fn a_quick_action_is_the_trackers_own_act() {
 
     // The amount: its digits are the field's, and the field belongs to this tile.
     let fourth = shell.expect_unclipped(SEAL);
-    shell.press("3");
+    shell.key_down("3");
+    shell.repeat_key("3");
+    shell.key_down("3");
+    // The key comes up in another window. A fresh 3 can type into the field.
     shell.focus_window_again();
     assert_eq!(typed(&mut shell).as_deref(), Some(""));
+    shell.key_down("3");
+    shell.key_down("3");
+    shell.key_up("3");
+    assert_eq!(typed(&mut shell).as_deref(), Some("33"));
+    shell.press("backspace backspace");
     shell.type_text("2");
     shell.update_app(|app| app.trackers.end_asking(&AskedIn::Trackers, false));
     assert_eq!(typed(&mut shell).as_deref(), Some("2"));

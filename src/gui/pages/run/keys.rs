@@ -219,15 +219,33 @@ fn take_key(
         return;
     }
     let free = matches!(place, Place::Roster | Place::Amount);
-    let once = match action {
-        RunKey::Next | RunKey::Repeat => true,
-        RunKey::Enter => free,
-        // In a field and in a panel beside the fight a held letter is a letter.
-        RunKey::Half | RunKey::Failed => !matches!(place, Place::Other { .. }),
+    // In “3 wolves” the space is part of the words too.
+    if action == RunKey::Target
+        && place == Place::Amount
+        && run.amount_is_words()
+        && !run.amount().is_empty()
+        && run.page.notes == NotesBeside::TakesWords
+    {
+        return;
+    }
+    // The window already takes Enter, Delete and Space outside text. Amount is a
+    // field too, but owns commands as well as digits.
+    let command = match action {
+        RunKey::Target => place == Place::Amount,
+        RunKey::Half
+        | RunKey::Failed
+        | RunKey::Hit
+        | RunKey::Miss
+        | RunKey::Absent
+        | RunKey::Concentration
+        | RunKey::Cast
+        | RunKey::TempHp
+        | RunKey::Arm => !matches!(place, Place::Other { .. }),
+        RunKey::RollNpcs => run.state().phase == Phase::Setup,
         _ => false,
     };
-    if event.is_held && once {
-        return cx.stop_propagation();
+    if command && !kit::key_table::once(event, window, cx) {
+        return;
     }
     if action == RunKey::AddToFight && run.takes_arrivals() {
         super::arrivals::open(root, window, cx);
@@ -244,9 +262,6 @@ fn take_key(
     }
     let in_list = place == Place::Roster && run.state().phase == Phase::Running;
     if on_row && action == RunKey::Remove && (in_list || setup_row.is_some()) {
-        if event.is_held {
-            return cx.stop_propagation();
-        }
         run.remove_row(run.key_row());
         // The keyboard is on the next row, so the key again takes that one out.
         run.page.focus = Some(FocusTarget::Roster);
@@ -369,15 +384,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Enter if free => run.enter(),
         RunKey::Heal if free => run.use_amount(Some(Act::Heal)),
-        // `3 wolves`: the space is a part of the words too.
-        RunKey::Target
-            if place == Place::Amount
-                && run.amount_is_words()
-                && !run.amount().is_empty()
-                && run.page.notes == NotesBeside::TakesWords =>
-        {
-            return false;
-        }
         RunKey::Target if free => run.toggle_key_row_target(),
         RunKey::Half => {
             if !run.record_next_save(true) {

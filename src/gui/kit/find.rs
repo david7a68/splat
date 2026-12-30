@@ -1289,6 +1289,9 @@ impl RenderOnce for FindBar {
                 if super::field::composing(window) {
                     return;
                 }
+                if !matches!(action, Press::Bar(BarKey::Close)) {
+                    super::key_table::submitted(window, cx);
+                }
                 match action {
                     Press::Bar(BarKey::Next) => pressed.go(true, window),
                     Press::Bar(BarKey::Previous) => pressed.go(false, window),

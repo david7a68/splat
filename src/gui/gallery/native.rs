@@ -37,6 +37,9 @@ impl Browser {
             kit::menu::take_lost_focus(&root.focus, window, cx);
         });
         let escape = cx.intercept_keystrokes(|event, window, cx| {
+            if kit::key_table::waiting(&event.keystroke, window, cx) {
+                return cx.stop_propagation();
+            }
             if event.keystroke.key == "escape"
                 && !event.keystroke.modifiers.modified()
                 && !kit::field::keeps_escape(window)
@@ -46,10 +49,15 @@ impl Browser {
                 cx.stop_propagation();
             }
         });
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                kit::key_table::deactivate(window, cx);
+            }
+        });
         Self {
             samples: Gallery::default(),
             focus,
-            _keys: vec![lost, escape, kit::menu::watch_keys(cx)],
+            _keys: vec![lost, escape, activation, kit::menu::watch_keys(cx)],
         }
     }
 }

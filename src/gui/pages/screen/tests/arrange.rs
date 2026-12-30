@@ -461,7 +461,11 @@ fn a_tile_splits_and_loses_one_tab() {
     file.expect_bytes(TABS.as_bytes(), "a small tile is not split");
     shell.press("escape alt-1");
     tab_to(&mut shell, "alt-1", "tab Party");
-    shell.press("right delete");
+    shell.press("right");
+    shell.key_down("delete");
+    shell.repeat_key("delete");
+    shell.key_down("delete");
+    shell.key_up("delete");
     let tabs = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.screen.screen().unwrap().grids[0]

@@ -1234,8 +1234,16 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.click("Select Mill Raid");
     let mill = std::fs::read(shell.note(&note("Mill Raid"))).unwrap();
     let post = std::fs::read(shell.note(&note("Watch Post"))).unwrap();
-    shell.press("delete");
+    shell.key_down("delete");
     assert_eq!(active(&mut shell).as_deref(), Some("Watch Post"));
+    shell.repeat_key("delete");
+    shell.key_down("delete");
+    shell.key_up("delete");
+    assert_eq!(active(&mut shell).as_deref(), Some("Watch Post"));
+    assert_eq!(
+        std::fs::read(shell.note(&note("Watch Post"))).unwrap(),
+        post
+    );
     shell.press("delete");
     assert_eq!(active(&mut shell).as_deref(), Some("Shrine of Cinders"));
     // The section is empty now. A paused fight is no neighbour, so the key has nothing to delete.

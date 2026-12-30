@@ -900,7 +900,7 @@ pub(super) fn target(
             _ if !event.keystroke.modifiers.modified() && event.keystroke.key == "space" => {
                 Action::Select
             }
-            Some(CardKey::Remove) if selected && !event.is_held => Action::Remove,
+            Some(CardKey::Remove) if selected => Action::Remove,
             _ => return,
         };
         arrow.act(root, action, cx);

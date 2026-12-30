@@ -729,7 +729,7 @@ fn card_key_down(
     if key == "escape" && root.pages.canvas.viewport().cancel_nudge() {
         return true;
     }
-    if key == "enter" && !event.keystroke.modifiers.modified() && !event.is_held {
+    if key == "enter" && !event.keystroke.modifiers.modified() {
         let state = &mut root.pages.canvas;
         let group = (state.tab().and_then(|tab| tab.board.card(id))).is_some_and(Card::is_group);
         if group && matches!(state.mode, Mode::Browse) {
@@ -760,7 +760,7 @@ fn card_key_down(
         CardKey::Arrow if !root.pages.canvas.free() || kit::field::typing(window) => {
             return true;
         }
-        CardKey::Arrow | CardKey::Remove | CardKey::Duplicate if event.is_held => return true,
+        CardKey::Arrow | CardKey::Duplicate if !key_table::once(event, window, cx) => return true,
         CardKey::Arrow => {
             super::controls::draw_arrow(root, id, true, window, cx);
             return true;
@@ -2325,7 +2325,6 @@ pub(super) fn render(
                     && board_focus.is_focused(window)
                     && event.keystroke.key == "enter"
                     && !event.keystroke.modifiers.modified()
-                    && !event.is_held
                 {
                     super::add_note(root);
                     cx.stop_propagation();

@@ -280,6 +280,9 @@ impl SplatRoot {
                 return;
             }
             let key = &event.keystroke;
+            if kit::key_table::waiting(key, window, cx) {
+                return cx.stop_propagation();
+            }
             kit::pane_step::before_key(key, window, cx);
             kit::results::input(kit::results::Input::Key, window, cx);
             let _ = root.update(cx, |root, cx| {
@@ -329,6 +332,7 @@ impl SplatRoot {
                 cx.notify();
             } else {
                 root.undo = Default::default();
+                kit::key_table::deactivate(window, cx);
                 kit::markdown::select::cancel(window, cx);
             }
         });
@@ -1246,6 +1250,8 @@ fn window_surface() -> gpui::Div {
     div()
         // GPUI calls the first listener even if an interceptor already took the press.
         .capture_key_down(kit::field::stop_composing_escape)
+        .capture_key_down(kit::key_table::capture)
+        .capture_key_up(kit::key_table::release)
         .capture_any_mouse_down(kit::pane_step::before_press)
         .capture_any_mouse_up(kit::pane_step::before_release)
         .child(kit::pane_step::end_frame())

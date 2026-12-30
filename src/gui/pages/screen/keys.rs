@@ -140,6 +140,13 @@ pub(crate) fn key_down(
     };
     let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
     let typing = kit::field::typing(window);
+    if !arranging
+        && !typing
+        && Chord::OneToNine.is(key, m, false)
+        && !kit::key_table::once(event, window, cx)
+    {
+        return;
+    }
     let find = |table| kit::key_table::find(table, key, m, m.control && !m.platform);
     let act = find(KEYS).or_else(|| find(ARRANGE_KEYS).filter(|_| arranging));
     let number = key.parse::<usize>().map_or(0, |n| n.saturating_sub(1));
