@@ -170,6 +170,13 @@ fn add_creature(group: &Doc<Team>) -> String {
     format!("Add a creature to {name} first.")
 }
 
+impl Row {
+    pub(super) fn npc_fault(&self, people: &mut Npcs, snapshot: &Snapshot) -> Option<String> {
+        let id = self.npc_id()?;
+        people.add(id, &self.name(snapshot), self.number()).err()
+    }
+}
+
 impl Encounter {
     pub(super) fn fault(&self, snapshot: &Snapshot) -> Option<Fault> {
         let own = self.own_fault(snapshot).err();
@@ -206,6 +213,7 @@ impl Encounter {
         }
         let mut keys = BTreeSet::new();
         let mut characters = BTreeSet::new();
+        let mut people = Npcs::default();
         for (index, row) in self.rows.iter().enumerate() {
             let at = |words: String| Fault {
                 at: At::Row(row.key.clone()),
@@ -234,6 +242,9 @@ impl Encounter {
                     ": this creature is unavailable in campaign content.".into()
                 ));
             };
+            if let Some(why) = row.npc_fault(&mut people, snapshot) {
+                return Err(at(format!(": {why}")));
+            }
             if creature.linked && (!characters.insert(id) || row.number() > 1) {
                 return Err(at(" uses the same character more than once. Remove the extra row or reduce its count.".into()));
             }
@@ -390,10 +401,17 @@ impl Doc<Team> {
                 at: At::BelongsTo,
             }),
         ];
-        let rows = self
-            .rows
-            .iter()
-            .filter_map(|row| self.row_fault(row, snapshot));
+        let mut people = Npcs::default();
+        let rows = self.rows.iter().filter_map(|row| {
+            if let Some(words) = row.npc_fault(&mut people, snapshot) {
+                return Some(Fault {
+                    words,
+                    at: At::Row(row.key.clone()),
+                    tone: Tone::Error,
+                });
+            }
+            self.row_fault(row, snapshot)
+        });
         worst(own.into_iter().flatten().chain(rows))
     }
 

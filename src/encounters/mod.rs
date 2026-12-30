@@ -3,7 +3,7 @@
 use crate::content_workspace::{Catalogue, CatalogueChange, EntryRef, note_id};
 use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
-use crate::encounter_run::{Carry, FaultKind, RunGroup};
+use crate::encounter_run::{Carry, FaultKind, RunGroup, ad_hoc::Npcs};
 use crate::library::note_path;
 use crate::persistence::{Campaign, Module};
 use crate::state_context::StateContext;
