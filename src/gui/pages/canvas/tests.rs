@@ -5684,6 +5684,62 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_without_a_click() {
 }
 
 #[test]
+fn the_wheel_over_a_card_leaves_the_card_that_it_covers() {
+    let mut shell = world("world-canvas-covered-card", 1200., 800.);
+    let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
+    let before = read(&mut shell, MARA);
+    let (fields, _) = before.rsplit_once("---").unwrap();
+    let long = long.collect::<String>();
+    write(&mut shell, MARA, &format!("{fields}---\n\n{long}"));
+    let node = |id: &str, file: &str, (x, y): (i32, i32), height: i32| {
+        json!({"id": id, "type": "file", "file": file, "splatNoteId": stable_id(file),
+               "x": x, "y": y, "width": 276, "height": height})
+    };
+    // The last card gives the board room to move.
+    let nodes = [
+        node("mara", MARA, (0, 0), 400),
+        node("front", REACH, (150, 200), 140),
+        json!({"id": "low", "type": "text", "text": "Low", "x": 0, "y": 2000, "width": 220, "height": 100}),
+    ];
+    let file = json!({"nodes": nodes, "edges": []}).to_string();
+    write(&mut shell, BOARD, &file);
+    shell.reload_index(Some(stable_id(MARA)));
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    let wheel = |shell: &mut Shell, at, by: f32| {
+        let speed = shell.read_app(|app| app.touchpad_speed.factor());
+        let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(by / speed)));
+        hover(shell, at);
+        shell.scroll(at, delta, Default::default());
+    };
+    // The front card moves only with the board. The words move with the board and in their card.
+    let places = |shell: &mut Shell| {
+        let words = shell.text_bounds(|text| text.starts_with("Tide 6 turned."));
+        let words = words.expect("a line of the note").top();
+        (
+            shell.expect_unclipped("Canvas card Fallow Reach").top(),
+            words,
+        )
+    };
+    let (front, words) = places(&mut shell);
+    let back = shell.expect_unclipped("Canvas card Mara Venn");
+    let clear = back.bottom_left() + point(px(60.), px(-40.));
+    wheel(&mut shell, clear, -40.);
+    let read_to = words - px(40.);
+    assert_eq!(places(&mut shell), (front, read_to), "the note scrolls");
+    shell.click("Card Fallow Reach");
+    let over = shell.expect_unclipped("Canvas card Fallow Reach");
+    let shared = over.bottom_left() + point(px(60.), px(-30.));
+    assert!(back.contains(&shared), "{back:?} is under {shared:?}");
+    wheel(&mut shell, shared, -20.);
+    assert_eq!(
+        places(&mut shell),
+        (front - px(20.), read_to - px(20.)),
+        "the board moves, and the covered note keeps its place"
+    );
+    shell.capture("world-canvas__covered-card__1200x800");
+}
+
+#[test]
 fn the_menus_of_an_arrow_and_a_text_card() {
     let mut shell = world("world-canvas-menus", 1200., 800.);
     let original = json!({"nodes": [

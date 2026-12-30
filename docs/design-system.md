@@ -2876,6 +2876,7 @@ Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
 The wheel over a card scrolls its words, then the board. The card needs no click, and any selection stays.
+A card that another card covers under the pointer does not scroll.
 Each card keeps its scroll place after a click elsewhere, a pan or a page change, until the canvas closes.
 Tab reaches the words of the one selected card for the reading keys.
 A card scrolls through the first 4000 px of a note, and the editor has it all.
