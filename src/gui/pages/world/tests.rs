@@ -3235,6 +3235,63 @@ fn world_fields_are_written_in_place() {
         shell.click(undo);
         assert!(!npc.exists(), "retry removes Nerava, lookup={lookup}");
         assert!(read_note(&guild).contains("[[Reed]]"));
+
+        // A spelling from another note is an edit, including Undo, until Enter saves it.
+        shell.flat_note(
+            "NPCs/Cora.md",
+            "splat_type: npc\nsplat_occupation: Pilot\nsplat_species: Halfling\ntags: [river, watch, ferry]",
+            "",
+        );
+        let fern = shell.flat_note("NPCs/Fern.md", "splat_type: npc\ntags: [coast]", "");
+        shell.reload_index(Some(fern));
+        open(shell, fern);
+        edit(shell);
+        let file = root.join("NPCs/Fern.md");
+        let before = read_note(&file);
+        shell.choose_menu("Add field", "Occupation");
+        shell.type_text("RRY");
+        shell.press("tab enter");
+        shell.expect_no_target("Find a value", "the field itself filters the list");
+        shell.expect_unclipped("Ferryman");
+        shell.expect_no_target("Pilot", "the typed letters narrow the occupations");
+        shell.expect_no_target("ferry", "a matching tag is not an occupation");
+        expect_disk(&file, &before, "opening suggestions keeps the draft");
+        shell.press("enter");
+        shell.expect_focus("Occupation");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("Ferryman", "the saved spelling fills the field");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("RRY", "Undo restores the letters used to filter");
+        shell.press("ctrl-shift-z enter");
+        assert!(read_note(&file).contains("splat_occupation: Ferryman"));
+        shell.reload_index(None);
+        shell.choose_menu("Add field", "Edit text fields");
+        shell.expect_no_target("Suggestions for Status", "NPC status has preset choices");
+        shell.replace_in("Species", "war");
+        shell.click("Suggestions for Species");
+        shell.expect_no_target("Find a value", "species uses the same field menu");
+        shell.expect_no_target("Halfling", "only species that contain the letters");
+        shell.expect_unclipped("Dwarf");
+        shell.capture(if lookup {
+            "lookup-field-suggestions__species__1200x800"
+        } else {
+            "world-field-suggestions__species__1200x800"
+        });
+        shell.click("Dwarf");
+        shell.press("enter");
+        assert!(read_note(&file).contains("splat_species: Dwarf"));
+        shell.reload_index(None);
+        edit(shell);
+        shell.click("Change Tags");
+        shell.press("end");
+        shell.type_text("; ive");
+        shell.click("Suggestions for Tags");
+        shell.expect_no_target("watch", "the last tag filters the choices");
+        shell.click("river");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("coast; river", "one tag joins the existing tags");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("coast; ive", "Undo restores the unfinished tag");
     }
 }
 
@@ -3642,6 +3699,11 @@ fn world_facts_layout() {
         shell.world_entry("Locations/Emberfall.md", "location", "");
         shell.world_entry("Organizations/Emberfall Watch.md", "organization", "");
         shell.world_entry("Regions/Long Marsh.md", "region", "");
+        shell.flat_note(
+            "NPCs/Fern.md",
+            "splat_type: npc\nsplat_occupation: ferryman",
+            "",
+        );
         let pell = shell.flat_note(
             "NPCs/Captain Pell.md",
             "splat_type: npc\nsplat_status: alive\nsplat_occupation: watch captain\n\
@@ -3693,8 +3755,28 @@ fn world_facts_layout() {
         );
         shell.click("Change Occupation");
         shell.capture_layout("world-facts-field");
-        shell.expect_unclipped("Occupation");
+        // The probe measures inside the field border. The menu includes its border.
+        let occupation = shell
+            .expect_unclipped("Occupation")
+            .dilate(crate::gui::theme::HAIRLINE_WIDTH);
         let moved = shell.expect_bounds("Text", "the text of the note").top() - text;
+        shell.expect_unclipped("Suggestions for Occupation");
+        shell.click("Suggestions for Occupation");
+        shell.capture_layout("world-facts-suggestions");
+        shell.expect_no_target("Find a value", "one input for typing and filtering");
+        let first_choice = shell.expect_unclipped("ferryman");
+        let suggestions = probe::layout::menu_bounds().expect("the occupation dropdown");
+        assert!(
+            first_choice.top() - suggestions.top() < crate::gui::theme::MIN_TARGET,
+            "the choices start at the top with no second field above them"
+        );
+        assert_eq!(
+            suggestions.left(),
+            occupation.left().round(),
+            "the dropdown starts at the left edge of the text field"
+        );
+        shell.press("escape");
+        shell.expect_unclipped("Occupation");
         shell.press("escape");
         let place = shell.expect_unclipped("Change Place");
         shell.click("Change Place");
@@ -9889,6 +9971,18 @@ fn a_relationship_and_a_portrait_are_chosen() {
     assert!(!read_note(&file).contains("Mentor"));
     shell.expect_words("Cleared Relationships for Varra. It was “Mentor of Pell”.");
     shell.click("Undo change to Relationships");
+    assert_eq!(read_note(&file), saved);
+
+    shell.reload_index(None);
+    shell.choose_menu("Change Relationships", "Add relationship…");
+    shell.type_text("ntor");
+    shell.click("Suggestions for Relationship");
+    shell.expect_no_target("Find a value", "the role itself filters the choices");
+    shell.press("enter");
+    shell.expect_focus("Relationship");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Mentor of", "a role leaves the note to the DM");
+    shell.press("escape");
     assert_eq!(read_note(&file), saved);
 
     // A file from outside goes beside the note. Undo gives the old value back and keeps the file.

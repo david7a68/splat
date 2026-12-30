@@ -111,7 +111,7 @@ pub(super) fn values(
         let plain = matches!(row.value, ValueShown::Words(_) | ValueShown::Link(..));
         let plain = plain && PLAIN.contains(&key);
         if let Some(field) = field
-            && let Some((words, waits)) = inline_field(root, host, item, field, window, cx)
+            && let Some((words, waits)) = inline_field(root, host, item, index, field, window, cx)
         {
             match form {
                 true => fields.push(fact(Some(value_label(label).w(LABEL_COLUMN)), words)),
@@ -264,7 +264,7 @@ pub(super) fn values(
     let under = under.into_iter().map(|part| div().pt(theme::S).child(part));
     column = column.children(under);
     column = column.children(creation);
-    column.children(relationships::form(root, host, id, cx))
+    column.children(relationships::form(root, host, id, index, window, cx))
 }
 
 /// The type of a note and the values that say who or what it is, for a reader that changes none.
@@ -714,6 +714,7 @@ fn inline_field(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
+    index: &ContentIndex,
     key: InlineField,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -723,9 +724,15 @@ fn inline_field(
     let reader = host.reader(root);
     let draft = reader.field(key)?;
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
+    let filter = draft.suggestion_filter();
     let select = reader.focus_field.take_if(|field| *field == key).is_some();
     let links = key == InlineField::Relationships;
-    if select || focused || links && kit::menu::is_open(&relation_id(host, id), window, cx) {
+    let suggestions = super::suggestions::Target::Field(key);
+    if select
+        || focused
+        || links && kit::menu::is_open(&relation_id(host, id), window, cx)
+        || kit::menu::is_open(&suggestions.id(host, id), window, cx)
+    {
         reader.types_in(key);
     }
     let label = key.label(item);
@@ -753,6 +760,11 @@ fn inline_field(
     .on_change(change(false))
     .on_replay(change(true))
     .on_enter(finish);
+    let field = if key.choices(&item.entry).is_empty() {
+        suggestions.render((host, id), index, (label, filter), field, window, cx)
+    } else {
+        field.into_any_element()
+    };
     let mut context = gpui::KeyContext::default();
     context.set(host.field_context(), key.key());
     let field = kit::wrapping_row()

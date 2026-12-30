@@ -39,6 +39,10 @@ pub mod repair;
 mod sections;
 #[path = "world/stories.rs"]
 pub mod stories;
+#[path = "world/suggestions.rs"]
+mod suggestions;
+pub(crate) use suggestions::FieldUses;
+pub use suggestions::{SavedValues, Suggestions};
 #[path = "world/texts.rs"]
 pub mod texts;
 

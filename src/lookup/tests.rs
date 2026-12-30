@@ -164,6 +164,10 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         format!("{:#?}", groups.collect::<Vec<_>>()),
     );
     all.insert("choices".into(), format!("{:?}", index.world_choices));
+    all.insert(
+        "field uses".into(),
+        format!("{:?}", index.field_uses.counts()),
+    );
     let lists = &index.world_lists;
     for (name, choices) in [
         ("members", &lists.members),
@@ -314,6 +318,15 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         assert_eq!(before.world_found("", &missing).0, original);
         for (index, changed) in [(&before, false), (&after, true)] {
             let n = usize::from(changed);
+            let tags = index.field_uses.get(world::InlineField::Tags).unwrap();
+            let all = tags.matching("");
+            assert_eq!(all.len(), count + 1);
+            assert_eq!(all.words(0), if changed { "bridge" } else { "coast" });
+            assert_eq!(tags.matching("uay").len(), count - n);
+            assert_eq!(tags.matching("quay").len(), count - n);
+            assert_eq!(all.position(&format!("quay{middle}")).is_none(), changed);
+            assert_eq!(all.position("bridge").is_some(), changed);
+            assert!(all.position("coast").is_some());
             check(index, Facet::WorldType, "NPC", count / 2, true);
             check(index, Facet::WorldType, "Location", count / 2, false);
             check(index, Facet::WorldStatus, "Missing", count - n, !changed);
