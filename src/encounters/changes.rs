@@ -511,6 +511,7 @@ impl Encounters {
         let live = live.filter(|_| draft.more.combat_sync);
         let copy_at = self.copy_target();
         let mut characters = BTreeSet::new();
+        let mut people = Npcs::default();
         let typed: Vec<_> = draft
             .typed_fields(draft.more.combat_sync.then_some(snapshot))
             .collect();
@@ -523,6 +524,7 @@ impl Encounters {
                 &typed,
                 ctx,
             );
+            line.fault = row.npc_fault(&mut people, snapshot).or(line.fault);
             let linked = |id| snapshot.creature(id).is_some_and(|c| c.linked);
             if let Some(id) = line.creature.filter(|id| linked(*id)) {
                 let name = &line.name;
@@ -550,6 +552,7 @@ impl Encounters {
             return Vec::new();
         };
         let typed: Vec<_> = group.typed_fields(None).collect();
+        let mut people = Npcs::default();
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
             let mut line = snapshot.row_line(
                 row,
@@ -566,7 +569,7 @@ impl Encounters {
             if let (Some(gone), Some(words)) = (&mut line.gone, gone) {
                 gone.words = words;
             }
-            line.fault = fault;
+            line.fault = row.npc_fault(&mut people, snapshot).or(fault);
             line
         });
         lines.collect()
