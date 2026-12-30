@@ -1930,7 +1930,7 @@ entry's picture stays `S` clear of the scroll bar.
   original text. An absent saving throw leaves an empty cell. Unknown rows stay readable.
 - CR gives a missing XP and proficiency bonus. A value that disagrees with them gets a warning, except for
   lair values. Splat never reads a number in a link, a comment or code as one of them.
-- A party member in a reader has the Party page's numbers in place of the identity and vitals of the note:
+- A party member in Library, Lookup or a pin has the Party page's numbers in place of the identity and vitals of the note:
   HP with its source, AC, passive scores, DC and conditions, then the sheet in the order of a narrow Party page:
   the checks and what is left, then actions, spells and traits (`party::shown_member`). A trait shows all its
   words, so that Find marks them where they stand. More than one spell can be open. The line under the numbers

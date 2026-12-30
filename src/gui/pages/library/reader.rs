@@ -7,7 +7,8 @@ use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
     encounters::add_to,
-    reader::entry::{EntryLink, EntryText, EntryView, LibraryWidth, Source, title_with_art},
+    party,
+    reader::entry::{EntryLink, EntryText, EntryView, LibraryWidth, Source, sheet_read, title_with_art},
     screen::placement,
 };
 use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS};
@@ -738,6 +739,19 @@ fn read_body(
         return (div().into_any_element(), LibraryWidth::Pair);
     };
     let entry = parsed.entry.as_ref().ok();
+    let member = entry.filter(|_| matches!(note.owner, library::Owner::Campaign(_))).and_then(|entry| {
+        let host = party::sheet::Host::Reader {
+            key: "library".into(),
+            find: root.pages.library.find.clone(),
+            open: std::rc::Rc::new(kit::on_edit(cx, |root: &mut SplatRoot, to: &Destination| {
+                root.app.notes_give_way();
+                root.app.lookup.open_destination(to);
+            })),
+        };
+        party::shown_member(root, entry.id, &host, room, cx)
+    });
+    let subtitle = entry.filter(|_| member.is_none()).and_then(sheet_read)
+        .unwrap_or_else(|| library.kind_line());
     let problem = problem(library, cx).map(|problem| div().pt(L).pb(L).child(problem));
     let head = kit::v_flex()
         .w_full()
@@ -745,7 +759,7 @@ fn read_body(
         .pt(XS)
         .child(title_with_art(
             &library.title(),
-            &library.kind_line(),
+            &subtitle,
             entry,
             cx,
         ))
@@ -774,6 +788,7 @@ fn read_body(
         Arc::new(NoLinks),
     )
     .library(&state.columns)
+    .member(member)
     .on_open(move |link, window, cx| open(link, window, cx))
     .on_own_note(follow_note(index, cx))
     .destinations(destinations(index, cx))

@@ -39,7 +39,7 @@ const NONE: &str = "None on this sheet.";
 pub(crate) enum Host {
     Party,
     Run,
-    /// Lookup or a pin. `open` follows a link there.
+    /// A reader. `open` follows a sheet link in its host.
     Reader {
         key: SharedString,
         find: kit::FindHandle,
