@@ -6361,6 +6361,8 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
             .join("Creatures/Ember Cultist.md");
         std::fs::remove_file(cultist).unwrap();
         let ids = twin_hounds(shell);
+        shell.focus_window_again();
+        shell.expect_index();
         ready(shell);
         open_encounter(shell, "Shrine of Cinders");
         shell.screen_reader();
@@ -6376,6 +6378,14 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
             }
         };
         choices(shell, "Add");
+        if shell.size().width >= px(1920.) {
+            let block = shell.expect_unclipped("Stat block for Twin Hound");
+            let title = shell.drawn_in(block);
+            assert!(
+                title.contains("Twin Hound 0.md") || title.contains("Twin Hound 1.md"),
+                "{title}"
+            );
+        }
         shell.capture_layout("encounter-hound-files-add");
         let roster = shell.expect_unclipped("id:encounter-roster-drop").size;
         shell.click("id:roster-edit:actor_cultist_2");
