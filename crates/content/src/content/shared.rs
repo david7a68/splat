@@ -2,10 +2,9 @@
 use super::*;
 
 pub fn validate_with_builtin(entries: &[Entry]) -> Result<Report, String> {
-    let definitions = definitions::entries()?;
-    let builtin = || super::builtin::entries().iter().chain(definitions);
-    let ids: BTreeMap<_, _> = builtin().map(|e| (e.id, e)).collect();
-    let keys: BTreeMap<_, _> = builtin()
+    let builtin = builtin::catalogue_entries()?;
+    let ids: BTreeMap<_, _> = builtin.clone().map(|e| (e.id, e)).collect();
+    let keys: BTreeMap<_, _> = builtin
         .filter_map(|e| e.key.as_ref().map(|k| (k, e)))
         .collect();
     let mut combined = entries.to_vec();

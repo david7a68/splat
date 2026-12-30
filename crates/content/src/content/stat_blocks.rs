@@ -423,6 +423,68 @@ fn metadata<'a>(
     })
 }
 
+/// Update the hints affected by this edit. Hints that the model did not change,
+/// and the DM's comments in the same section, stay where they were.
+fn patch_hints(
+    text: &str,
+    current: &Section<'_>,
+    before: (&str, &Section<'_>),
+    after: (&str, &Section<'_>),
+) -> Vec<(Range<usize>, String)> {
+    let original: Vec<_> = metadata(text, current)
+        .filter(|(_, _, value)| !value.contains('\n'))
+        .collect();
+    let mut edits = Vec::new();
+    for key in ["shape", "omit"] {
+        let known = |(_, name, _): &(Range<usize>, &str, &str)| *name == key;
+        let old = metadata(before.0, before.1)
+            .find(known)
+            .map_or("", |(_, _, value)| value);
+        let new = metadata(after.0, after.1)
+            .find(known)
+            .map_or("", |(_, _, value)| value);
+        if old == new {
+            continue;
+        }
+        let has = |line: &str, word: &str| line.split(',').any(|part| part == word);
+        let current_marks = original.iter().filter(|mark| known(mark));
+        let mut added: Vec<_> = new
+            .split(',')
+            .filter(|word| !word.is_empty() && !has(old, word))
+            .filter(|word| !current_marks.clone().any(|(_, _, value)| has(value, word)))
+            .collect();
+        for (range, _, value) in current_marks {
+            let words = value
+                .split(',')
+                .filter(|word| !has(old, word) || has(new, word))
+                .chain(added.drain(..))
+                .collect::<Vec<_>>()
+                .join(",");
+            if words == *value {
+                continue;
+            }
+            let replacement = if words.is_empty() {
+                String::new()
+            } else {
+                text[range.clone()].replacen(
+                    &format!("{key}={value}"),
+                    &format!("{key}={words}"),
+                    1,
+                )
+            };
+            edits.push((range.clone(), replacement));
+        }
+        if !added.is_empty() {
+            let at = current.range().end;
+            edits.push((
+                at..at,
+                format!("\n%% splat {key}={} %%\n\n", added.join(",")),
+            ));
+        }
+    }
+    edits
+}
+
 const IDENTITY: &[(&str, &str)] = &[("Size", "size"), ("Type", "type")];
 const TYPE_EXTRAS: &[(&str, &str)] = &[
     ("Type Tags", "tags_text"),
@@ -1489,14 +1551,14 @@ pub(super) fn patch(
         after = format!("{front}{}", insert_section(body, &rendered, kind));
     }
     let section = stat_section(&after, kind).ok_or("Stat section not found")?;
-    let desired = stat_section(&rendered, kind).ok_or("Missing stat table")?;
-    let old = stat_section(&old_rendered, kind).ok_or("Missing stat table")?;
+    let desired_section = stat_section(&rendered, kind).ok_or("Missing stat table")?;
+    let old_section = stat_section(&old_rendered, kind).ok_or("Missing stat table")?;
     for head in [headers(kind)]
         .into_iter()
         .chain((kind == "creature").then_some(ABILITY_HEADERS))
     {
-        let desired = desired.table(head).ok_or("Missing stat table")?;
-        let old = old.table(head).ok_or("Missing stat table")?;
+        let desired = desired_section.table(head).ok_or("Missing stat table")?;
+        let old = old_section.table(head).ok_or("Missing stat table")?;
         let actual = section.table(head);
         let mut additions = String::new();
         let abilities = head == ABILITY_HEADERS;
@@ -1580,6 +1642,12 @@ pub(super) fn patch(
             ));
         }
     }
+    edits.extend(patch_hints(
+        &after,
+        &section,
+        (&old_rendered, &old_section),
+        (&rendered, &desired_section),
+    ));
     layout::apply(&mut after, edits);
     for root in roots(kind) {
         let key = format!("{root}_extras");

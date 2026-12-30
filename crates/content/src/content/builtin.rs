@@ -88,6 +88,12 @@ pub fn entries() -> &'static [Entry] {
     })
 }
 
+/// Both the printed SRD entries and their playable definitions.
+pub fn catalogue_entries() -> Result<impl Iterator<Item = &'static Entry> + Clone, String> {
+    let definitions = super::definitions::entries()?;
+    Ok(entries().iter().chain(definitions))
+}
+
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
