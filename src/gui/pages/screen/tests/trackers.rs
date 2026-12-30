@@ -601,6 +601,33 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
 }
 
 #[test]
+fn review_is_the_only_button_to_open_a_pending_roll() {
+    let sizes = crate::gui::harness::layouts("screen-due-review", Seed::Campaign, |shell| {
+        show_race(shell);
+        shell.press("alt-1 2");
+        assert_eq!(shell.due_count(), 1);
+        let review = "Review in Trackers: Bell";
+        let button = shell.expect_unclipped(in_table("due", review));
+        let notice = shell.expect_unclipped(in_table("due", "Open in Trackers: Bell"));
+        assert!(
+            !words_in(shell, "due")
+                .lines()
+                .any(|line| line.starts_with("Open"))
+        );
+        shell.capture_layout("screen-due-review");
+        shell.press("alt-2 down tab");
+        shell.expect_focus(in_table("due", review));
+        shell.press("enter");
+        shell.expect_focus("Roll Rival Track");
+        assert_eq!(shell.due_count(), 1);
+        (button.top() - notice.top(), notice.size.height)
+    });
+    // In a wider tile Review stands beside the notice and the same words take fewer lines.
+    assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
+    assert!(sizes.desktop.1 > sizes.full_4k.1, "{sizes:?}");
+}
+
+#[test]
 fn the_due_tile_is_the_trackers_due_list() {
     let mut shell = race("screen-due", SIZES[1]);
     bell_proposes_favor(&mut shell);
@@ -631,28 +658,40 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
     shell.expect_unclipped(in_table("due", "Dismiss Bell without applying changes"));
     shell.capture("screen-due__02-rolls__1920x1080");
-    // In a narrow tile, the long link shows only where the whole line has room.
-    let (four, three) = (
-        r#""col": 4, "row": 0, "cols": 4"#,
-        r#""col": 4, "row": 0, "cols": 3"#,
-    );
-    write_screen(&mut shell, &tiles_file().replace(four, three));
-    let mut links = std::collections::BTreeSet::new();
-    for width in (1140..1200).step_by(2) {
-        shell.resize(width as f32, 1080.);
-        let drawn = shell.drawn_words().into_iter().map(|(words, _)| words);
-        links.extend(drawn.filter(|words| words.starts_with("Open")));
-        let [row, menu] = ["Open in Trackers: Bell", "More actions for Bell"]
-            .map(|name| shell.expect_bounds(in_table("due", name), "a part of the row"));
-        let room = row.right() - crate::gui::theme::S;
-        assert!(
-            menu.right() <= room + px(0.5),
-            "{width}: {menu:?}, {room:?}"
+    let narrow = |shell: &mut Shell, review| {
+        // A narrow row has room for a link only beside Done. Keep the menu in both cases.
+        let (four, three) = (
+            r#""col": 4, "row": 0, "cols": 4"#,
+            r#""col": 4, "row": 0, "cols": 3"#,
         );
-    }
-    assert!(links.iter().eq(["Open", "Open in Trackers"]), "{links:?}");
-    shell.resize(SIZES[1].0, SIZES[1].1);
-    write_screen(&mut shell, &tiles_file());
+        write_screen(shell, &tiles_file().replace(four, three));
+        let mut links = std::collections::BTreeSet::new();
+        for width in (1060..1140).step_by(10).chain((1140..1200).step_by(2)) {
+            shell.resize(width as f32, 1080.);
+            let tile = tile_box(shell, "due");
+            let drawn = shell.drawn_words().into_iter();
+            links.extend(
+                drawn
+                    .filter(|(words, at)| tile.contains(&at.center()) && words.starts_with("Open"))
+                    .map(|(words, _)| words),
+            );
+            let [row, menu] = ["Open in Trackers: Bell", "More actions for Bell"]
+                .map(|name| shell.expect_bounds(in_table("due", name), "a part of the row"));
+            let room = row.right() - crate::gui::theme::S;
+            assert!(
+                menu.right() <= room + px(0.5),
+                "{width}: {menu:?}, {room:?}"
+            );
+        }
+        if review {
+            assert!(links.is_empty(), "{links:?}");
+        } else {
+            assert!(links.iter().eq(["Open", "Open in Trackers"]), "{links:?}");
+        }
+        shell.resize(SIZES[1].0, SIZES[1].1);
+        write_screen(shell, &tiles_file());
+    };
+    narrow(&mut shell, true);
     shell.press("alt-2 down enter");
     shell.expect_focus("Roll Rival Track");
     shell.click("Roll Rival Track");
@@ -665,7 +704,9 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.click("Roll Rival Track");
     shell.press("ctrl-t");
     shell.expect_tile_text("due", "Done applies Crowd Favor +1", "the consequence");
+    shell.expect_unclipped(in_table("due", "Open in Trackers"));
     shell.capture("screen-due__01-notice__1920x1080");
+    narrow(&mut shell, false);
     rows::PLACED.set(0);
     shell.display_frame(std::time::Duration::from_millis(16));
     assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
@@ -809,19 +850,31 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     let shows = |shell: &mut Shell, value: i64| {
         let name = format!("Elapsed race time: {value} / 120");
         for tile in ["all", "wide"] {
-            shell.expect_unclipped(in_table(tile, &name));
+            let count = shell.expect_unclipped(in_table(tile, &name));
+            let title = shell.expect_unclipped(in_table(tile, "Elapsed race time"));
+            assert!(count.right() - title.left() <= crate::gui::theme::LIST_MEASURE);
         }
     };
     shows(&mut shell, 0);
     click_in(&mut shell, "all", "Enter room");
     shows(&mut shell, 10);
+    let buttons = |shell: &mut Shell| {
+        ["Enter room", "Collect soul"].map(|name| shell.expect_unclipped(in_table("wide", name)))
+    };
+    let before = buttons(&mut shell);
     click_in(&mut shell, "wide", "Fight minute…");
     shell.type_text("15");
+    assert_eq!(buttons(&mut shell), before);
     shell.capture("screen-trackers-tile__01-amount__1920x1080");
     shell.press("enter");
     shows(&mut shell, 25);
     assert!(tile_has_keyboard(&mut shell, "wide"), "the field closed");
     shell.expect_unclipped(in_table("wide", "Due: Bell"));
+    assert_eq!(
+        buttons(&mut shell),
+        before,
+        "the notice follows the actions"
+    );
     shell.capture("screen-trackers-tile__02-due__1920x1080");
     shell.resize(960., 640.);
     shell.capture("screen-trackers-tile__03-small__960x640");
@@ -923,6 +976,20 @@ fn a_fixed_change_does_not_move_an_open_amount() {
             "Fight minute\n>       add: ask",
             "Fight minute\n>       add: 3",
         );
+        let quick = |shell: &mut Shell, active| {
+            let button = shell.expect_unclipped(ENTER);
+            let digit = words_in_box(shell, button).lines().any(|word| word == "1");
+            assert_eq!(digit, active);
+            let label = shell.expect_unclipped(in_table("quick", "label:Enter room"));
+            let effect = shell.expect_text(in_table("quick", "+10"));
+            (button, label, effect)
+        };
+        shell.press("alt-2");
+        let before = quick(shell, false);
+        shell.capture_layout("screen-quick-resting");
+        shell.press("alt-1");
+        assert_eq!(quick(shell, true), before);
+        shell.capture_layout("screen-quick-keys");
         let amounts = [("quick", SEAL), ("all", "Collect soul")].map(|(tile, next)| {
             click_in(shell, tile, "Fight minute…");
             shell.type_text("-00005");
@@ -998,6 +1065,14 @@ fn remove_both_action_lists(shell: &mut Shell, mut gone: String) -> Pixels {
         .map(|(_, at)| at.size.height)
         .max()
         .unwrap();
+    let team = shell.expect_unclipped(in_table("all", "Seals · Party"));
+    let value = shell.expect_unclipped(in_table("all", "Seals · Party: 0"));
+    let action = shell.expect_unclipped(in_table("all", "Take seal: Party"));
+    let limit = team.left() + crate::gui::theme::LIST_MEASURE;
+    assert!(
+        value.right() <= limit && action.right() <= limit,
+        "{team:?} {action:?} {value:?}"
+    );
     shell.capture_layout("screen-fixed-amount-removed");
     let before = shell.read_app(|app| app.trackers.ledger.clone());
     shell.press("alt-3");

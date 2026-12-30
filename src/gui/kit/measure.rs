@@ -86,6 +86,22 @@ pub(crate) fn runs_width(window: &Window, size: Pixels, words: &str, runs: &[Tex
         .fold(px(0.0), Pixels::max)
 }
 
+/// Count the rows of a wrapping row in display order. A control that cannot
+/// fit by itself takes a whole row and cuts its own text.
+pub(crate) fn wrapped_rows(widths: &[Pixels], gap: Pixels, room: Pixels) -> usize {
+    let mut rows = 0;
+    let mut used = px(0.);
+    for &width in widths {
+        if rows == 0 || used + gap + width > room {
+            rows += 1;
+            used = width;
+        } else {
+            used += gap + width;
+        }
+    }
+    rows
+}
+
 /// The number of lines of `words`, wrapped in `room`.
 pub(crate) fn plain_lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
     let run = TextRun {

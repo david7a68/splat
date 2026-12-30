@@ -192,10 +192,11 @@ fn plain(room: &Room, action: &QuickAction, words: String) -> kit::Button {
 }
 
 /// The room that an action takes in a line.
-pub(super) fn width(room: &Room, action: &QuickAction, asks: bool) -> Pixels {
+pub(super) fn width(room: &Room, action: &QuickAction, asks: bool, compact: bool) -> Pixels {
     let words = words(action, asks);
     match asks {
         true => measure::amount_slot(room.window, &words),
+        false if compact => plain(room, action, words).compact().width(room.window),
         false => plain(room, action, words).width(room.window),
     }
 }
@@ -215,7 +216,7 @@ pub(super) fn press(
     };
     let button = plain(room, action, words).name(action.button_name.clone());
     let button = digit.into_iter().fold(button, |button, (n, shown)| {
-        button.key_when(n.to_string(), shown)
+        button.key_slot(n.to_string(), shown)
     });
     let button = match room.content_width() < button.width(window) {
         true => button.compact(),

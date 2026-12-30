@@ -3,7 +3,7 @@ use super::super::tile::{Body, Room, View};
 use super::quick;
 use crate::gui::kit;
 use crate::gui::pages::trackers;
-use crate::gui::theme::{L, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{L, LIST_MEASURE, MIN_TARGET, S, Type, XS, colors};
 use crate::trackers::Trackers;
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{QuickAction, line_object};
@@ -93,12 +93,17 @@ pub(super) fn view(room: &mut Room) -> View {
         let ask = asking.filter(|ask| ask.asked.at_button(&action.reference));
         (ask, ask.is_some() || action.asks)
     };
-    let fits = |line: &Line| {
-        let actions = line.actions.iter();
-        let actions = actions.map(|action| quick::width(room, action, slot(action).1) + S);
-        NAME_LEAST + actions.sum::<Pixels>() + L + value <= room.content_width() - XS
+    let available = room.content_width().min(LIST_MEASURE) - XS;
+    let action_width = |room: &Room, line: &Line, compact| {
+        let widths = line
+            .actions
+            .iter()
+            .map(|action| quick::width(room, action, slot(action).1, compact));
+        widths.sum::<Pixels>() + S * line.actions.len().saturating_sub(1) as f32
     };
-    let beside = lines.iter().all(fits);
+    let beside = lines
+        .iter()
+        .all(|line| NAME_LEAST + S + action_width(room, line, false) + L + value <= available);
     // Enter in an amount field returns the keyboard to the tile. Until the next input,
     // the result identifies the row whose buttons must stay clear.
     let submitted = if !room.arranging && tile.is_focused(room.window) {
@@ -108,8 +113,12 @@ pub(super) fn view(room: &mut Room) -> View {
         None
     };
     // The values keep clear of the scroll bar.
-    let mut column = kit::v_flex().gap(S).w_full().pr(XS);
+    let mut column = kit::v_flex().gap(S).w_full().max_w(LIST_MEASURE).pr(XS);
     for line in lines {
+        // Under the name, trim the padding only if that saves the last wrap.
+        let compact = !beside
+            && action_width(room, &line, false) > available
+            && action_width(room, &line, true) <= available;
         let mut keep_clear = submitted.is_some_and(|act| act.object == line.id);
         let mut actions = Vec::new();
         for action in line.actions.iter().filter(|_| !room.arranging) {
@@ -124,6 +133,7 @@ pub(super) fn view(room: &mut Room) -> View {
             let stop = kit::focus::own_stop(&id, room.window, room.cx);
             keep_clear |= stop.is_focused(room.window);
             let (button, width) = quick::press(room, action, words, None);
+            let button = if compact { button.compact() } else { button };
             actions.push(trackers::quick_button(button.track(&stop), width));
         }
         let row = draw(room, &line, value, beside, actions);

@@ -533,6 +533,24 @@ fn redo_brings_a_tracker_back_with_its_counts() {
 }
 
 #[test]
+fn undo_names_the_discarded_tracker() {
+    let mut shell = Shell::new("tracker-draft-names", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    for name in ["Tide", "Moon"] {
+        shell.click("New tracker");
+        shell.type_text(name);
+        shell.click("Discard draft");
+        shell.expect_words(&format!("Discarded the draft of “{name}”."));
+    }
+    shell.click("id:older-results");
+    shell.expect_unclipped("Undo discard of Moon");
+    shell.click("Undo discard of Tide");
+    shell.expect_unclipped("Draft · Tide");
+    shell.expect_no_target("Draft · Moon", "only Tide was restored");
+}
+
+#[test]
 fn change_a_tracker() {
     for (name, undo) in [
         ("Suspicion", "Undo new tracker"),
@@ -574,10 +592,18 @@ fn change_a_tracker() {
         shell.click("Draft · Patrols");
         shell.click("Discard draft");
         if name == "Suspicion" {
-            shell.click_through(&[undo, "Undo discard tracker draft"]);
+            shell.click_through(&[undo, "Undo discard of Patrols"]);
             shell.expect_contains("The house rules changed.");
             shell.expect_no_target("Draft · Patrols", "the tracker no longer exists");
             shell.expect_no_target("Open note", "the note no longer exists");
+        } else {
+            shell.choose_menu("More actions for Alarm", "Edit tracker…");
+            shell.type_text("Watch");
+            shell.press("escape");
+            shell.click("Undo discard of Patrols");
+            shell.expect_contains("There is a newer draft.");
+            shell.expect_unclipped("Draft · Watch");
+            shell.expect_no_target("Draft · Patrols", "keep the newer draft");
         }
     }
     let mut shell = Shell::new("tracker-changes", Seed::Campaign);
@@ -857,6 +883,30 @@ fn change_a_tracker() {
     fs::remove_file(owner).unwrap();
     shell.click("Undo delete tracker");
     assert_eq!(fs::read(&rules).unwrap(), before);
+}
+
+#[test]
+fn undo_names_the_team_that_took_the_seal() {
+    let mut shell = Shell::new("tracker-team-undo", Seed::Campaign);
+    race_in_play(&mut shell);
+    shell.screen_reader();
+    shell.press("ctrl-t");
+    let teams = ["Old Guard", "Keyring"];
+    for team in teams {
+        press_in_view(&mut shell, &format!("Take seal: {team}"));
+    }
+    let counts = |shell: &mut Shell| teams.map(|team| value(shell, "seals", Some(team)));
+    assert_eq!(counts(&mut shell), [1, 1]);
+    shell.click("id:older-results");
+    for team in teams {
+        let undo = format!("Undo: Take seal: {team}");
+        shell.accessible("Button", &undo);
+        let button = shell.expect_unclipped(&undo);
+        shell.hint_at(button.center(), &undo);
+    }
+    shell.click("Undo: Take seal: Old Guard");
+    assert_eq!(counts(&mut shell), [0, 1]);
+    shell.expect_unclipped("Undo: Take seal: Keyring");
 }
 
 /// Each tracker press has its own Undo.
@@ -1987,7 +2037,10 @@ fn a_notice_from_its_mark_to_done() {
     shell.click("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("id:older-results");
-    shell.expect_bounds("Undo: Lose seal", "older results share the short pane");
+    shell.expect_bounds(
+        "Undo: Lose seal: Convicts",
+        "older results share the short pane",
+    );
     shell.click("id:trackers-show-due");
     shell.expect_focus("Roll Encounters (1, 1d6)");
     shell.expect_contains("A Brown Bear enters the Pit");
@@ -2376,6 +2429,73 @@ fn delete_a_press_with_its_roll() {
     assert_eq!(count(&mut shell), 4);
 }
 
+fn race_action_rows(shell: &mut Shell) -> usize {
+    let buttons = [
+        "Enter room",
+        "Cistern or Sands",
+        "Reach Kitchens seal",
+        "Alcove rest",
+        "Fight minute…",
+        "Collect soul",
+    ]
+    .map(|name| shell.expect_unclipped(name));
+    1 + buttons
+        .windows(2)
+        .filter(|pair| pair[0].top() < pair[1].top())
+        .count()
+}
+
+#[test]
+fn widening_trackers_keeps_the_actions_in_reach() {
+    let mut shell = Shell::new("tracker-width", Seed::Campaign);
+    race_in_play(&mut shell);
+    shell.press("ctrl-t");
+    let mut previous = usize::MAX;
+    let least = crate::design::PANEL_MIN_WIDTH;
+    for width in [least, 384., 409., 412., 432., 488., 504., 520., 536., 560.] {
+        let at = shell.expect_unclipped("Resize Lookup column").center();
+        let to = gpui::point(shell.size().width - px(width), at.y + px(24.));
+        shell.drag(at, to);
+        assert_eq!(
+            shell.read_root_window(crate::gui::SplatRoot::side_width),
+            Some(px(width))
+        );
+        let rows = race_action_rows(&mut shell);
+        assert!(
+            rows <= previous && rows <= 3,
+            "{width}: {previous} to {rows} rows"
+        );
+        previous = rows;
+        let last = shell.expect_unclipped("Collect soul");
+        shell.click("Fight minute…");
+        shell.type_text("17");
+        shell.expect_focus("Fight minute");
+        assert_eq!(typed(&mut shell).as_deref(), Some("17"));
+        assert_eq!(shell.expect_unclipped("Collect soul"), last);
+        shell.press("escape");
+        shell.expect_focus("Fight minute…");
+    }
+    assert!(previous < 3, "the wider panel fits more buttons on a line");
+
+    let path = shell.campaign().path.join("Tournament.md");
+    let long = "Elapsed race time since the party and all three rivals entered the Kitchens";
+    let note = fs::read_to_string(path)
+        .unwrap()
+        .replace("Elapsed race time", long);
+    shell.outside_change_of("Tournament.md", note.as_bytes(), |root| {
+        root.app
+            .trackers
+            .rules
+            .def("race_clock")
+            .is_some_and(|def| def.name == long)
+    });
+    let title = shell.expect_text(Query::under("trackers-scroll", long));
+    let first = shell.expect_unclipped("Enter room");
+    assert!(title.bottom() <= first.top(), "{title:?} over {first:?}");
+    shell.expect_unclipped(&format!("Set value: {long}"));
+    assert_eq!(race_action_rows(&mut shell), previous);
+}
+
 /// Day marks, wrong and empty rules, and the search, at the six sizes.
 #[test]
 fn tracker_panel_layout() {
@@ -2386,6 +2506,10 @@ fn tracker_panel_layout() {
             race_in_play(shell);
             shell.press("ctrl-t");
             shell.capture_step("trackers__teams");
+            let rows = race_action_rows(shell);
+            if shell.size().width >= px(1200.) {
+                assert!(rows <= 3, "{rows} rows of race actions");
+            }
             let more = "More actions for Elapsed race time";
             shell.tab_into(more, 16);
             shell.expect_focus(more);

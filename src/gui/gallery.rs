@@ -373,6 +373,7 @@ fn controls<V: Host>(
     if std::mem::take(&mut gallery.return_to_controls) {
         kit::focus::restore_if_visible(&start, window, cx);
     }
+    let effect = kit::focus::own_stop(&"g-effect".into(), window, cx);
     let buttons = kit::button::inline_line([
         kit::Button::primary("g-primary", "Start fight")
             .track(&start)
@@ -385,6 +386,8 @@ fn controls<V: Host>(
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
         kit::Button::secondary("g-effect", "Enter room")
+            .track(&effect)
+            .key_slot("10", effect.is_focused(window))
             .suffix(Some("+10"))
             .hint("Elapsed race time +10")
             .on_click(press(cx, "Enter room")),

@@ -134,12 +134,10 @@ impl Forms {
     pub fn discard(&mut self) {
         let Some(at) = self.open else { return };
         let form = self.drafts[at].clone();
+        let title = form.title().to_owned();
         self.close(true);
-        self.acts.done(
-            format!("draft-{}", form.owner()),
-            "Discarded the tracker draft.",
-            "Undo discard tracker draft",
-            move |app| {
+        self.acts
+            .discarded(format!("draft-{}", form.owner()), title, move |app| {
                 if let Some((note, _)) = form.original {
                     app.offer_tracker_note(format!("draft-{}", form.owner()), note);
                     check_owner(&app.checked_rules()?, note, &form.key)?;
@@ -155,8 +153,7 @@ impl Forms {
                 forms.drafts.push(form.clone());
                 forms.revision += 1;
                 Ok(())
-            },
-        );
+            });
     }
 }
 
