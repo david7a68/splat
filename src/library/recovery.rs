@@ -10,7 +10,7 @@ pub(super) struct Stamp {
     file: FileId,
     baseline: SharedText,
     draft: Revision,
-    refused: BTreeMap<String, String>,
+    refused: Revision,
 }
 
 /// A draft over the file that it started from.
@@ -252,7 +252,7 @@ impl Library {
             baseline: note.text.to_string(),
             manifest_gone: note.manifest_gone,
             words: self.draft.as_str().to_owned(),
-            refused: self.fields.refused.clone(),
+            refused: (*self.fields.refused).clone(),
             open: true,
         })
     }
@@ -362,6 +362,19 @@ impl Library {
         })
     }
 
+    /// The comparison and its copy include even the fields that cannot go in the file.
+    pub fn draft_for_review(&mut self) -> Arc<str> {
+        let refused = &self.fields.refused;
+        if refused.is_empty() {
+            return self.draft.shared();
+        }
+        let key = (self.draft.revision(), refused.revision());
+        self.fields
+            .comparison
+            .get_or(key, || all_words(&self.draft, refused).into())
+            .clone()
+    }
+
     /// The files and words of the open draft and drafts left with their entries.
     pub fn draft_words(&self) -> impl Iterator<Item = (PathBuf, String)> {
         let open = self.open_file().filter(|_| self.dirty());
@@ -434,7 +447,7 @@ impl Library {
             file: note.file(),
             baseline: note.text.clone(),
             draft: self.draft.revision(),
-            refused: self.fields.refused.clone(),
+            refused: self.fields.refused.revision(),
         };
         if self.checkpoint.as_ref() == Some(&stamp)
             && let Some(claim) = claim
@@ -565,7 +578,7 @@ impl Library {
         self.start_draft(source.words);
         self.draft_origin = entry::DraftOrigin::Checked(source.unique_id);
         self.set_disk(disk);
-        self.fields.refused = source.refused;
+        self.fields.refused.set(source.refused);
     }
 
     /// The entry of a draft, with the text that the draft started from, and what happened to its

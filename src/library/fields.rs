@@ -1,6 +1,7 @@
 //! The open creature, spell or item in a form. The form changes the words of the draft, so its
 //! Save, its Discard and its kept copy are those of the Markdown.
 use super::*;
+use crate::design::memo::{Memo, Revised};
 use splat::content::form;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -21,11 +22,26 @@ pub(super) struct Fields {
     pub edit_as: EditAs,
     typed: Option<Typed>,
     /// The words of each field that its table cannot hold. The draft is not whole without them.
-    pub refused: BTreeMap<String, String>,
+    pub refused: Revised<BTreeMap<String, String>>,
+    pub comparison: Memo<(Revision, Revision), Arc<str>>,
     prose: Kept<Revision, Option<Range<usize>>>,
 }
 
 impl Fields {
+    fn set_refused(&mut self, label: &str, words: Option<String>) -> bool {
+        if self.refused.get(label) == words.as_ref() {
+            return false;
+        }
+        self.refused.revise(|refused| {
+            match words {
+                Some(words) => refused.insert(label.to_owned(), words),
+                None => refused.remove(label),
+            };
+            design::memo::Changed::Yes
+        });
+        true
+    }
+
     /// The file has the draft now. The next key in the same field changes these words. An empty
     /// score keeps the words from before it, so a new score still finds what the old one gave.
     pub fn saved(&mut self, now: Arc<str>) {
@@ -187,12 +203,7 @@ impl Library {
     }
 
     fn refuse_words(&mut self, label: &str, words: Option<String>) {
-        let refused = &mut self.fields.refused;
-        let old = match &words {
-            Some(words) => refused.insert(label.to_owned(), words.clone()),
-            None => refused.remove(label),
-        };
-        if old != words
+        if self.fields.set_refused(label, words)
             && let Some(file) = self.open_file()
         {
             self.acts.changed(entry::draft_object(&file));
@@ -203,7 +214,8 @@ impl Library {
     pub(super) fn start_draft(&mut self, words: impl Into<String>) {
         self.failed = None;
         self.draft_origin = entry::DraftOrigin::Catalogue;
-        self.fields.refused.clear();
+        self.fields.refused = Revised::default();
+        self.fields.comparison.forget();
         self.draft.replace(words);
     }
 
@@ -237,8 +249,7 @@ impl Library {
             if library.open_file().as_ref() != Some(&file) {
                 return Err("The draft changed. Nothing was undone.".into());
             }
-            let refused = &mut library.fields.refused;
-            refused.insert(label.clone(), words.clone());
+            library.fields.set_refused(&label, Some(words.clone()));
             Ok(())
         });
     }

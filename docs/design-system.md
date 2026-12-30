@@ -1654,6 +1654,9 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - **A row opens its own work.** The press shows the DM's words, also when their field was closed. Another open
   form keeps its draft and gives way. A search or a tab that hides the object gives way too. A paused fight
   shows its row in Ready, where Resume is.
+- After a fight ends, each unfinished participant note opens **Review draft**. Its row names the participant
+  on the results page. After **Close fight**, the row shows the first words and the fight name. Copy,
+  Discard and Undo leave the fight and its Log unchanged.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
   **Discarded drafts**, which stays in the menu after the last draft goes. For a scene whose session note
@@ -2151,7 +2154,9 @@ proficiency bonus). Else they stay. Below the scores, name each fixed modifier o
 long as the draft contains it. Splat changes only what it read and understood: a
 name with marks that only YAML reads is not for the form, and its field says to use the Markdown. Words that a
 table cannot hold (an open `[[`) stay in their field and in the kept draft. Save waits and names the field,
-and outside the form the words stand in a message with `Discard these words`. A size, a type, a school or a
+and outside the form the words stand in a message with `Discard these words`. If the file changes, **Your draft**
+and **Copy my draft** include the Markdown followed by each unfinished field with its name. These extra
+lines stay out of the file. A size, a type, a school or a
 rarity has suggestions and accepts other words. A spell has `Ritual` and `Concentration` with `Yes` and `No`,
 because these rows win over the words of its casting time and its duration. Give Duration a full line
 so its time fits after the concentration rule. If Duration says `Concentration` alone or starts with
@@ -4568,6 +4573,9 @@ carry property but keep this note’s own fights available.
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
 share the ID, and names each file, or when the disk has no Trash, because that delete has no Undo. An open
 fight, a live recording or a running job blocks it. The files are checked again when the DM confirms.
+An unfinished scene stays in the [local drafts](#keeping-a-draft) even when the last copy of the note is
+gone. Restore a note with the same session ID to continue the scene, or open **Review draft** to copy or
+discard it.
 
 ### Notes and templates
 

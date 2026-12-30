@@ -1299,6 +1299,82 @@ fn unsent_words_stay_with_their_row() {
 }
 
 #[test]
+fn ended_fight_notes_can_be_reviewed_without_continuing() {
+    let name = "run-ended-notes";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    sessions::new_session_on_page(&mut shell, "Ford");
+    let session = shell.selected_session().unwrap();
+    open_saved(&mut shell, RUN);
+    let id = shell.read_run(Run::id);
+    let path = run_path(&mut shell);
+    let words = "Unpaid contract  ·  ask the courier";
+    let other = "Keep the seal";
+    for (who, text) in [(HERO, words), (CASTER, other)] {
+        shell.scroll_into_view(who);
+        shell.right_click(who);
+        shell.click(Query::menu("Note"));
+        shell.type_text(text);
+        shell.click("Close Edit");
+    }
+    shell.click_through(&["Fight menu", "End fight…"]);
+    shell.press("enter");
+    wait_for_fight_save(&mut shell);
+    assert!(shell.read_run(Run::ended));
+    let result = state(&mut shell);
+    let menu = "id:rail-saved-drafts-trigger";
+    let copy = |shell: &mut Shell, prefix: &str, text: &str| {
+        shell.click(menu);
+        shell.click_starting(prefix);
+        shell.expect_unclipped("Copy draft");
+        shell.click("Copy draft");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(text));
+    };
+    shell.click(menu);
+    let review = format!("Review note for {HERO}");
+    assert!(
+        names().iter().any(|name| name.starts_with(&review)),
+        "an ended fight must still offer review of the unfinished note"
+    );
+    shell.click_starting(&review);
+    shell.capture_step("run-ended-notes__01-review");
+    shell.click("Copy draft");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+    shell.click("Discard draft");
+    assert_eq!(typed(&mut shell, HERO, Field::Note), None);
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Note).as_deref(),
+        Some(other)
+    );
+    shell.click_starting("Undo discard of note");
+    assert_eq!(typed(&mut shell, HERO, Field::Note).as_deref(), Some(words));
+    assert_eq!(state(&mut shell), result);
+    shell.click("Close fight");
+    shell.settle();
+    let saved = fs::read(&path).unwrap();
+    copy(&mut shell, "Review note “Unpaid contract", words);
+    shell.click("id:close-draft-review");
+    shell.update_app(|app| app.timeline.add_long_rest(session));
+    let mut shell = shell.reopen(name);
+    shell.expect_index();
+    assert_eq!(
+        shell.read_app(|app| crate::timeline::can_continue(Some(app.timeline.events()), id)),
+        Err(crate::timeline::ContinueFault::LaterPlay)
+    );
+    copy(&mut shell, "Review note “Unpaid contract", words);
+    shell.click_through(&["Discard draft", "id:close-draft-review"]);
+    copy(&mut shell, "Review note “Keep the seal", other);
+    shell.click_through(&["id:close-draft-review", menu, "Discarded drafts"]);
+    shell.click_starting("Undo discard of note");
+    copy(&mut shell, "Review note “Unpaid contract", words);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    assert_eq!(
+        fs::read(path).unwrap(),
+        saved,
+        "review changed the fight or its log"
+    );
+}
+
+#[test]
 fn correct_makes_one_step_of_one_typed_value() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);

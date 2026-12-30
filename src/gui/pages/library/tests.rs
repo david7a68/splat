@@ -7480,6 +7480,55 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.capture("library-form__03-words-outside-a-table__1200x800");
     shell.click("Discard these words");
     assert!(!shell.library_dirty());
+
+    // A copy at a conflict includes the Markdown and every field outside it.
+    shell.click("Undo discard of Gear");
+    shell.click("Edit");
+    shell.scroll_into_view(field("Immunities").as_str());
+    shell.replace_in(field("Immunities").as_str(), "Cold from [[Winter");
+    shell.click("Markdown");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.type_text(SECOND_WORDS);
+    let draft = shell.library_draft();
+    assert!(draft.contains(SECOND_WORDS));
+    let size = shell.size();
+    assert!(shell.close_window());
+    let disk = format!("{after}\nEdited elsewhere.\n");
+    std::fs::write(&file, &disk).unwrap();
+    let mut shell = shell.restart_after_close("library-form", size);
+    shell.show_page(Page::Library);
+    if !shell.has_target("Copy my draft") {
+        open(&mut shell, "Captain Varra");
+    }
+    let gear = "Gear: A map to [[Cinder";
+    let immunities = "Immunities: Cold from [[Winter";
+    let whole = format!("{draft}\n\n{gear}\n\n{immunities}");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&whole, "copy the whole draft before taking the file");
+    shell.expect_words(gear);
+    shell.expect_words(immunities);
+    shell.capture_step("library-form__03a-conflict-with-two-unfinished-fields");
+    shell.click("id:library-drop-Gear");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(
+        &format!("{draft}\n\n{immunities}"),
+        "only Gear was discarded",
+    );
+    shell.click("Undo discard of Gear");
+    shell.expect_words(gear);
+    assert_eq!(read(&file), disk);
+    shell.click("Use disk version");
+    loaded(&mut shell);
+    assert!(!shell.library_dirty());
+    shell.click("Undo discard of Captain Varra");
+    assert_eq!(shell.library_draft(), draft);
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&whole, "Undo restores both fields with their Markdown");
+    assert_eq!(read(&file), disk);
+    shell.click("Use disk version");
+    loaded(&mut shell);
+    shell.click("Markdown");
     open(&mut shell, "Ashfall");
     shell.press("ctrl-e");
     assert_eq!(mode(&mut shell), Mode::Markdown);

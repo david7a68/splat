@@ -298,7 +298,12 @@ impl Drafts {
 
     pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
         let key = key::source(slot);
-        let entry = self.entries.get(&key).filter(|_| self.is_pending(&key))?;
+        self.pending(&key)
+    }
+
+    /// Read a waiting draft without taking it away from its editor.
+    pub fn pending<'a, T: Deserialize<'a>>(&'a self, key: &str) -> Option<T> {
+        let entry = self.entries.get(key).filter(|entry| !entry.open())?;
         T::deserialize(entry.value()?).ok()
     }
 
