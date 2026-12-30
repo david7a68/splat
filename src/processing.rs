@@ -57,6 +57,8 @@ const ANTHROPIC_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const TEXT_SERVICE: &str = "The transcript and summary service";
 const REVIEW_HEADING: &str = "# Review";
 const MARKED_HEADING: &str = "# Marked transcript";
+pub(crate) const SUMMARY_WARNING: &str =
+    "> This is a draft from an LLM. Check it against your own memory.\n";
 /// Cleaning removes filler. Far less than this means that words were lost.
 const SHORTEST_CLEAN_SHARE: f64 = 0.5;
 
@@ -1107,10 +1109,7 @@ impl Run<'_> {
         warning = warning.or(cut_off);
 
         let reviewed = split_reply(&reply);
-        let summary = format!(
-            "> This is a draft from an LLM. Check it against your own memory.\n\n{}",
-            reviewed.summary
-        );
+        let summary = format!("{SUMMARY_WARNING}\n{}", reviewed.summary);
         results.put(summary_path, Some(&page("summary", &summary)));
         let review = reviewed.review.map(|review| page("review", review));
         results.put(review_path, review.as_deref());

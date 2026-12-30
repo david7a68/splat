@@ -1008,7 +1008,7 @@ impl ProcessingSettings {
         Some(sides)
     }
 
-    pub fn notes(&self) -> Vec<Note> {
+    pub fn notes(&self, visible_warnings: &[Setting]) -> Vec<Note> {
         let file: Option<Note> = match &self.file {
             FileState::InStep => None,
             FileState::Unreadable(why) => Some((
@@ -1055,6 +1055,7 @@ impl ProcessingSettings {
             );
         } else if let Some(SettingsLink { words, repair }) = self.problem(AudioPlan::All)
             && !matches!(repair, Repair::Key(_))
+            && !matches!(repair, Repair::Field(field) if visible_warnings.contains(&field))
         {
             // The field of a missing key says so itself.
             let words = words.trim_end_matches('.').replace(" in Settings", "");

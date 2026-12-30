@@ -6523,6 +6523,23 @@ fn hidden_recordings_keep_recovery_in_reach() {
         shell.capture_step(&format!("recording-scale-{percent}__saved"));
         shell.expect_no_target(rail, "the whole saved row is visible");
 
+        // Tab from the first menu to a clip below the fold. Both recipients
+        // must come into view with Process, without a second key or a click.
+        let name = shell.read_app(|app| app.sessions.recordings[4].name.clone());
+        let process = format!("Process: {name}");
+        let details = format!("Processing details: {name}");
+        assert!(Query::from(&details).control().0.top() > view.bottom());
+        shell.click(&menu);
+        shell.press("escape");
+        shell.tab_into(&process, 24);
+        shell.expect_unclipped(&process);
+        shell.expect_unclipped(&details);
+        shell.capture_step(&format!("recording-scale-{percent}__recipients"));
+        shell.press("tab shift-tab");
+        let at = shell.expect_unclipped(&process).center();
+        shell.expect_unclipped(&details);
+        let top = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(2000.)));
+        shell.scroll(at, top, gpui::Modifiers::control());
         scroll_away(&mut shell, &menu);
         shell.expect_no_target(rail, "leaving the row does not bring the success back");
         fail_recording_review(&mut shell, "The service is busy.");
@@ -6641,6 +6658,50 @@ fn a_live_recording_survives_outside_changes() {
     shell.press("ctrl-shift-r");
     shell.expect_contains("could not verify the recording");
     assert_eq!(std::fs::read(renamed).unwrap(), bytes);
+
+    // After Stop, an incomplete listing proves nothing. A complete listing
+    // without the saved recording ends its rail link and names the missing file.
+    let (mut shell, ..) = live("recording-moved-after-stop", false);
+    let session = shell.selected_session();
+    shell.choose_menu("Left panel view", "Outline");
+    shell.press("ctrl-shift-r");
+    let (saved, _) = first_recording(&mut shell);
+    new_session(&mut shell, "The second watch");
+    assert_ne!(shell.selected_session(), session);
+    let folder = saved.parent().unwrap();
+    std::fs::rename(&saved, saved.with_extension("away")).unwrap();
+    folder_mode(folder, 0o111);
+    let rail = "id:rail-recording";
+    shell.click(rail);
+    assert_eq!(shell.selected_session(), session);
+    shell.expect_contains("could not list all recordings");
+    shell.expect_unclipped(rail);
+    folder_mode(folder, 0o755);
+    shell.click("id:retry-recordings");
+    shell.expect_no_target(rail, "the saved recording is missing");
+    shell.expect_contains(&saved.display().to_string());
+    shell.capture_step("recording-moved-after-stop__missing");
+
+    // Sync can put a campaign in a readable folder. Keep the link for Retry.
+    let (mut shell, ..) = live("recording-claimed-after-stop", false);
+    shell.choose_menu("Left panel view", "Outline");
+    shell.press("ctrl-shift-r");
+    let (saved, menu) = first_recording(&mut shell);
+    let manifest = saved.with_file_name("Campaign.md");
+    let other = crate::library::note_text("Other", "campaign", Some("other"));
+    std::fs::write(&manifest, other).unwrap();
+    shell.click(rail);
+    shell.expect_contains("belongs to another campaign");
+    shell.expect_contains("Campaign.md");
+    shell.expect_unclipped(rail);
+    shell.expect_no_target(&menu, "the other campaign owns this recording");
+    shell.capture_step("recording-claimed-after-stop__retry");
+    std::fs::remove_file(manifest).unwrap();
+    shell.click("id:retry-recordings");
+    shell.expect_unclipped(&menu);
+    shell.advance_clock(std::time::Duration::from_secs(1));
+    shell.settle();
+    shell.expect_no_target(rail, "the whole saved row is visible");
 }
 
 #[test]
@@ -6752,10 +6813,24 @@ fn process_read_and_add_markers() {
         std::fs::write(&raw, format!("---\n{done}: {parts}\n---\n\nA rider.")).unwrap();
         refresh(&mut shell);
         shell.expect_contains(words);
+        let text = format!(
+            "Codex ({}) gets the raw transcript.",
+            crate::processing::CODEX_MODEL
+        );
+        shell.expect_contains(&text);
+        if parts == 3 {
+            shell.expect_contains(&format!("api.openai.com gets audio parts 2 to 3.\n{text}"));
+        } else {
+            assert!(!shell.has_text(|words| words.contains("api.openai.com")));
+        }
     }
     std::fs::remove_file(&raw).unwrap();
     refresh(&mut shell);
     shell.expect_contains("earlier transcript text");
+    shell.expect_contains("api.openai.com gets all audio.\nCodex");
+    shell.expect_contains("current draft notes and events");
+    shell.expect_contains("any saved first pass");
+    shell.expect_contains("several minutes");
     shell.click_starting("Process:");
     shell.capture("recording__03-processed__1200x800");
 
@@ -6972,6 +7047,14 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.click("Recent actions");
     shell.expect_contains("“Session 1: The Bridge” is processed.");
     shell.press("escape");
+    // The warning is already above the draft. Find searches only what the DM reads.
+    shell.type_in("Find in recording", "LLM");
+    shell.expect_words("No matches");
+    shell.press("ctrl-a");
+    shell.type_text("cinder wolves");
+    shell.expect_words("1 of 1");
+    shell.click("Go to match");
+    shell.expect_contains("cinder wolves");
     shell.click("Add to notes");
     shell.expect_note(&draft, "an earlier result cannot be added while processing");
     let revised = "The revised recap.";
@@ -7015,6 +7098,40 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.expect_contains(&format!("{name} stays. It changed after you chose Delete."));
     assert_eq!(read(), "The summary synced again.");
     assert!(!recording.exists() && gone.exists());
+}
+
+/// The WAV can be read even when neither the transcript nor the failure can be saved.
+#[test]
+fn a_failed_transcript_save_stays_on_its_recording() {
+    let mut shell = Shell::new("recording-write-denied", Seed::Campaign);
+    new_session_on_page(&mut shell, "The crossing");
+    shell.update_app(|app| app.processing.simulate_keys());
+    shell.click_through(&["Record", "Start recording", "Stop recording"]);
+    shell.choose_menu("Left panel view", "Recordings");
+    let (clip, _) = first_recording(&mut shell);
+    let folder = clip.parent().unwrap();
+    let transcript = crate::processing::transcript_path(&clip);
+    let name = transcript.file_name().unwrap().to_string_lossy();
+    let reason = format!("no permission to save {name}");
+    folder_mode(folder, 0o555);
+    shell.click_starting("Process:");
+    shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    assert!(!transcript.exists());
+    shell.expect_no_target("Open in Session", "the complete row explains the failure");
+    shell.expect_contains(&reason);
+    shell.expect_contains("Processing failed");
+    shell.click("World");
+    shell.expect_contains(&reason);
+    shell.click("Open in Session");
+    shell.expect_contains(&reason);
+    shell.expect_no_target("Open in Session", "the reason is on the row");
+    shell.capture_step("recording-write-denied__row");
+    folder_mode(folder, 0o755);
+    shell.click_starting("Continue processing:");
+    shell.expect_contains("is processed.");
+    assert!(transcript.exists());
+    shell.click("World");
+    assert!(!shell.has_text(|words| words.contains(&reason)));
 }
 
 /// A failed or cancelled job leads to its own clip and explains how to retry it.
@@ -7072,6 +7189,37 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.expect_contains("It replaces the summary");
     shell.click("Not now");
     assert_eq!(read(), own);
+    // Two clips of one session have separate routes, even in the same minute.
+    shell.click_through(&record);
+    fail_recording_review(&mut shell, crate::processing::CANCELLED);
+    let (later, later_menu) = first_recording(&mut shell);
+    assert_ne!(later, clip);
+    let cancelled = |path: &std::path::Path| {
+        format!(
+            "Processing cancelled for “Session 1: Failed processing” · {}.",
+            crate::sessions::recording_title(path)
+        )
+    };
+    shell.click("World");
+    shell.expect_contains(&cancelled(&clip));
+    shell.expect_contains(&cancelled(&later));
+    shell.capture_step("recording-failed__two-cancellations");
+    shell.resize(960., 640.);
+    for (index, menu) in [(0, &menu), (1, &later_menu)] {
+        shell.click(&format!("id:banner-{index}-Open in Session"));
+        assert_eq!(shell.selected_session(), Some(first));
+        let (button, pane) = Query::from(menu.as_str()).control();
+        assert!(
+            button.top() >= pane.top() && button.top() < pane.top() + button.size.height,
+            "{button:?} at the top of {pane:?}"
+        );
+        shell.click("World");
+    }
+    shell.click("id:banner-0-Dismiss this message");
+    assert!(!shell.has_text(|text| text.contains(&cancelled(&clip))));
+    shell.expect_contains(&cancelled(&later));
+    shell.click("Open in Session");
+    shell.expect_unclipped(&later_menu);
     // A job outlives its note: closing Splat still asks to stop it.
     shell.update(|root, _, cx| {
         review_job(root, 9);
@@ -8565,6 +8713,8 @@ fn the_page_uses_the_window() {
         }
         let process = shell.target_starting("Process:");
         shell.expect_unclipped(&process);
+        let details = shell.target_starting("Processing details:");
+        shell.expect_unclipped(&details);
         shell.capture_layout("session-recordings");
         // An invitation takes no more room than the other views. A canvas takes half.
         let view = shell.expect_unclipped("Resize sessions column");

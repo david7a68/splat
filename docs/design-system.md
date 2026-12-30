@@ -6166,12 +6166,16 @@ the banner, the rail and the session list draw their icon and words from it.
   `Choose an input`; when the session folder or the file is gone, only `Stop recording`.
 - When a recorder stops by itself, keep the reason with the file in plain words, say what was kept and give the
   next step. When Splat cannot check the file, say so on every page and tell the DM where to look.
-- `Recording saved` and `Processed` leave the rail once their row is on screen. A failure, a stop and a cancel
+- `Recording saved` and `Processed` leave the rail once their row is on screen. If opening that link
+  finds no such recording in a complete list, retire the link and name the missing file and folder.
+  A failure, a stop and a cancel
   stay until the DM acts on that recording, dismisses the message or starts its next job. An act on one
-  recording ends only its own messages. Opening a text or a marked event hides that recording’s temporary
+  recording ends only its own messages. If the status file cannot be saved, keep the reason on the
+  row while the alert lasts. Opening a text or a marked event hides that recording’s temporary
   success. It stays in **Recent actions**.
 - Below every page, one banner holds what cannot wait: a stopped recorder or job whose row is not on screen, and
-  drafts that need a choice. A recording alert stays until the row shows its status and recovery controls.
+  drafts that need a choice. A cancellation names the session and recording time. A recording alert
+  stays until the row shows its status and recovery controls.
   The banner leaves the list where the DM put it. It takes at most a third of the window and then scrolls.
 
 ### Processing and results
@@ -6179,9 +6183,11 @@ the banner, the rail and the session list draw their icon and words from it.
 - The Recordings panel lists the session's recordings, newest first: status, length and size, then the texts
   made from it. The row's menu has `Open audio`, `Show in folder`, `Process again…` and `Delete…`. A row whose
   audio is gone keeps its texts.
-- **What leaves the computer.** Splat sends nothing before Process. Under the button, say which service gets the
-  audio and which gets the transcript, the session's name, notes and events, and that it can take several
-  minutes. `Preview notes and events` shows those words; they leave out Secrets and clues. Splat sends only
+- **What leaves the computer.** Splat sends nothing before Process. Under the button, lead each line
+  with the service that gets the audio or text. Show both recipients when Tab reaches the button.
+  Distinguish all audio, the remaining parts and text alone. Name the raw transcript, saved first pass,
+  session name, current draft notes, events and any speech prompt. Say it can take several minutes.
+  `Preview notes and events` shows those words and leaves out Secrets and clues. Splat sends only
   what is still missing, and never sends audio again after a complete transcript. A missing key, model or
   address blocks the button. Its link opens the service details as needed and focuses the field in view.
   When the draft uses another service, focus the service choice and keep the draft.
@@ -6205,7 +6211,8 @@ the banner, the rail and the session list draw their icon and words from it.
   between the summary, the transcript, what the check changed, the first pass and the raw transcript, and
   keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
   summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
-  memory. While that recording is processing, show `Processing` and block `Add to notes`. When the job
+  memory. Leave the generated summary warning out of both the reader and Find. Keep it in the copy
+  added to notes. While that recording is processing, show `Processing` and block `Add to notes`. When the job
   ends, even after a failure, refresh its open result near the same time. When the DM returns to another
   result, restore its own time even if the parts changed. If the open result is gone, show its row.
   Keep other recordings’ places. Check the summary again before adding it.
@@ -6303,7 +6310,8 @@ apply](#how-settings-apply) for saving.
   host and model. For Codex, **Model** shows the model alone. The section opens for **Another service**
   or a missing required address or model.
   Keep the address and model of each service while the DM changes the choice. A
-  field that processing needs says so below itself.
+  field that processing needs says so below itself. Repeat the instruction in the footer only
+  while the field and its warning are out of view or the section is closed.
 - **Keys.** Keep one key for each purpose, service and address in the system's key store, never in the settings
   file. A key is never sent to another service or address; say which one it is for. The masked field takes a new
   key. **Show** reveals only that paste. Each button names its service field for screen readers.
