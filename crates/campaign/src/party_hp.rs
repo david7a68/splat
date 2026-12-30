@@ -86,6 +86,18 @@ pub struct Start {
     pub hp: Option<i64>,
     pub temp: i64,
     pub from: Source,
+    temp_from: Source,
+}
+
+impl Source {
+    fn name(&self) -> &str {
+        match self {
+            Self::Sheet => "the sheet",
+            Self::Rest => "the long rest",
+            Self::Page => "the Party page",
+            Self::Fight(name) => name,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -172,26 +184,30 @@ impl Story {
                 hp: Some(*hp),
                 temp: *temp,
                 from: Source::Fight(name.clone()),
+                temp_from: Source::Fight(name.clone()),
             },
             // Full HP is not known without a maximum.
             None if self.rest_here => Start {
                 hp: sheet.max.or(sheet.hp),
                 temp: 0,
                 from: Source::Rest,
+                temp_from: Source::Rest,
             },
             None => Start {
                 hp: sheet.hp,
                 temp: sheet.temp,
                 from: Source::Sheet,
+                temp_from: Source::Sheet,
             },
         };
         if let Some(own) = hp {
             let hp = own.value.or(sheet.hp);
-            start.hp = hp.map(|hp| hp.min(sheet.max.unwrap_or(hp)));
+            start.hp = fit(hp, sheet.max, false);
             start.from = own.value.map_or(Source::Sheet, |_| Source::Page);
         }
         if let Some(own) = temp {
             start.temp = own.value.unwrap_or(sheet.temp);
+            start.temp_from = own.value.map_or(Source::Sheet, |_| Source::Page);
         }
         start
     }
@@ -256,15 +272,7 @@ impl Story {
     /// `party`: each member that Party has, with what [`Story::start`] needs.
     pub fn carry(&self, party: impl Iterator<Item = (Uuid, Sheet, [Option<Own>; 2])>) -> Carry {
         let start = |(id, sheet, own)| (id, (sheet, self.start(id, sheet, own), own));
-        let mut fights = self.fights_here.values();
-        let from = match fights.next() {
-            Some((run, ..)) if fights.any(|(other, ..)| other != run) => "several fights",
-            Some((_, name, _)) => name,
-            None if self.rest_here => "the long rest",
-            None => "the Party page",
-        };
         Carry {
-            from: from.to_owned(),
             party: party.map(start).collect(),
             story: self.clone(),
         }
@@ -274,7 +282,6 @@ impl Story {
 /// What a setup gives the party: the HP that Party shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Carry {
-    from: String,
     party: BTreeMap<Uuid, (Sheet, Start, [Option<Own>; 2])>,
     story: Story,
 }
@@ -359,7 +366,7 @@ impl Mark {
 }
 
 /// Known HP with another maximum. One who is whole stays whole.
-fn fit(hp: Option<i64>, max: Option<i64>, whole: bool) -> Option<i64> {
+pub fn fit(hp: Option<i64>, max: Option<i64>, whole: bool) -> Option<i64> {
     let hp = hp?;
     Some(max.map_or(hp, |max| if whole { max } else { hp.min(max) }))
 }
@@ -382,8 +389,12 @@ impl Carry {
         fit(sheet.hp, max, sheet.hp == sheet.max)
     }
 
-    pub fn from(&self) -> &str {
-        &self.from
+    /// The sources of current and temporary HP, in the same order as `hp`.
+    pub fn sources(&self, player: Uuid) -> Option<[&str; 2]> {
+        let Some((_, start, _)) = self.party.get(&player) else {
+            return self.story.rest_here.then_some([Source::Rest.name(); 2]);
+        };
+        Some([start.from.name(), start.temp_from.name()])
     }
 
     pub fn missing(&self) -> &[String] {

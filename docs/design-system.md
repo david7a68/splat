@@ -1930,7 +1930,7 @@ entry's picture stays `S` clear of the scroll bar.
   original text. An absent saving throw leaves an empty cell. Unknown rows stay readable.
 - CR gives a missing XP and proficiency bonus. A value that disagrees with them gets a warning, except for
   lair values. Splat never reads a number in a link, a comment or code as one of them.
-- A party member in a reader has the Party page's numbers in place of the identity and vitals of the note:
+- A party member in Library, Lookup or a pin has the Party page's numbers in place of the identity and vitals of the note:
   HP with its source, AC, passive scores, DC and conditions, then the sheet in the order of a narrow Party page:
   the checks and what is left, then actions, spells and traits (`party::shown_member`). A trait shows all its
   words, so that Find marks them where they stand. More than one spell can be open. The line under the numbers
@@ -3826,7 +3826,8 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   cannot change the hidden setup’s preview.
   Opening setup from Encounters or a plan that matches the default leaves play alone. **Start round 1**
   checks the destination again, even after a restart. Starting HP uses the rests of the chosen session.
-- When party HP comes from an earlier fight or a long rest, a message gives the values and offers
+- When party HP carries over, the message and Log name the source of each changed value. Name the
+  source once when it is the same for all. The message gives the previous values and offers
   `Use the starting HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
 
 ### Header and selected participant
@@ -4492,7 +4493,8 @@ When the open note waits for a choice, that note stays.
 Starting, resuming or continuing a fight uses the same checks. A start from the DM screen or an explicit
 choice puts the named session in play as soon as setup opens. When the plan and the destination differ,
 name both and ask which takes new notes and events. Show the paths from the session folder when both
-sessions have the same number. Ask before opening the fight. Cancel and Escape
+sessions have the same number. Pair each action with its session in button order. If the choice changes
+starting HP in Setup, show both values for the players who differ. Ask before opening the fight. Cancel and Escape
 leave play, both notes and the Timeline as they were. Setup adds no event.
 
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
@@ -5816,7 +5818,9 @@ preview do not count.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px. A page below 720 px has it and `Combat sync`
   in the line above the list or the sheet, and not in the header, so the words of the switch and of the state show.
-- Use the open fight’s HP first. Otherwise follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
+- Use the open fight’s AC, initiative bonus and HP. On a sheet show `Spent in this fight` until
+  the sheet confirms that Inspiration is gone. A character made by hand keeps the saved fields in
+  the form and shows any different fight values above them. Outside a fight follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
   for each player, including newer corrections on Party. The header names the source of most members once,
   when it is not the sheets. A card names a source only when
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
@@ -5828,7 +5832,8 @@ preview do not count.
 - The [header](#page-headers) has `Find member`, the `Combat sync` switch, the state, `Rest`, one button for the next
   step to the sheets and `New character`. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
-  last waits with the retry time after a failure. Before the first successful read, the member’s name from
+  last waits with the retry time after a failure. If the first roster read fails, put the reason and retry
+  time above **Refresh party** and keep **New character** secondary. Before the first successful read, the member’s name from
   the roster heads the sheet. A screen reader announces the heading. The sheet has the same button beside
   `Not read yet.`, because the header of a narrow page can have it in `⋯`. The button stays during a read. The
   state gives the connection, `Last read …` and the HP source. While Splat is connected, the icon alone gives the

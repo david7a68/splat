@@ -204,12 +204,23 @@ struct CarriedRow {
     mark: Mark,
 }
 
+impl CarriedRow {
+    fn participant<'a>(
+        &self,
+        state: &'a State,
+        syncs: &BTreeMap<usize, crate::combat_sync::CombatSync>,
+    ) -> Option<&'a Participant> {
+        let live = syncs.get(&self.index).is_some_and(|sync| sync.enabled);
+        (!live && state.has(self.index)).then(|| &state.participants[self.index])
+    }
+}
+
 /// The HP that the party brings from the session's last fight or rest.
 #[derive(Default)]
 struct CarriedHp {
     /// The setup came back from its file.
     saved: bool,
-    from: String,
+    sources: BTreeMap<usize, [String; 2]>,
     rows: Vec<CarriedRow>,
     missing: Vec<String>,
 }
@@ -670,7 +681,7 @@ impl Run {
         };
         self.carried.rows = rows.into_iter().map(row).collect();
         let rows = self.carry_hp(carry);
-        let line = format!("Party HP from {}: {}.", carry.from(), hp_line(&rows));
+        let line = format!("{}: {}.", self.hp_source(&rows), hp_line(&rows));
         let carried = !rows.is_empty();
         for (row, p) in rows {
             self.state.participants[row] = p;
@@ -693,20 +704,50 @@ impl Run {
         }
     }
 
+    /// Use copies of the setup marks. Cancel must leave every correction in place.
+    pub fn setup_difference(&self, choices: &[Carry; 2]) -> Option<[String; 2]> {
+        let mut lines = [Vec::new(), Vec::new()];
+        for row in &self.carried.rows {
+            let Some(p) = row
+                .participant(&self.state, &self.syncs)
+                .filter(|p| p.present)
+            else {
+                continue;
+            };
+            let numbers = choices.each_ref().map(|carry| {
+                let mut mark = row.mark;
+                p.follow(carry, &mut mark)
+                    .map_or_else(|| p.health(), |given| given.shown)
+            });
+            if numbers[0] != numbers[1] {
+                for (lines, [hp, temp]) in lines.iter_mut().zip(numbers) {
+                    lines.push(hp_words_for(p, hp, temp.unwrap_or(0)));
+                }
+            }
+        }
+        (!lines[0].is_empty()).then(|| lines.map(|lines| splat_campaign::and_list(&lines)))
+    }
+
     /// The players whose HP changes. A live sheet is newer than Party.
     fn carry_hp(&mut self, carry: &Carry) -> Vec<(usize, Participant)> {
         let mut rows = Vec::new();
         let (saved, mut read) = (self.carried.saved, false);
         for row in &mut self.carried.rows {
-            let live = self.syncs.get(&row.index).is_some_and(|sync| sync.enabled);
-            if live || !self.state.has(row.index) {
+            let Some(p) = row.participant(&self.state, &self.syncs) else {
                 continue;
-            }
-            let p = &self.state.participants[row.index];
+            };
             let before = row.mark;
             let Some(given) = p.follow(carry, &mut row.mark) else {
                 continue;
             };
+            if let Some(from) = carry.sources(p.definition.id) {
+                let old = self.carried.sources.entry(row.index).or_default();
+                for (old, from) in old.iter_mut().zip(from) {
+                    if old.as_str() != from {
+                        from.clone_into(old);
+                    }
+                }
+            }
             read |= row.mark != before;
             row.now = (given.party[0], given.party[1].unwrap_or(0));
             if given.shown != p.health() {
@@ -717,9 +758,6 @@ impl Run {
                 p.take_hp(&given);
                 rows.push((row.index, p));
             }
-        }
-        if self.carried.from != carry.from() {
-            self.carried.from = carry.from().to_owned();
         }
         if self.carried.missing != carry.missing() {
             self.carried.missing = carry.missing().to_vec();
@@ -748,7 +786,7 @@ impl Run {
                 prepared.temporary_hp = p.temporary_hp;
             }
         }
-        let line = format!("Party HP changed: {}.", hp_line(&rows));
+        let line = format!("{}: {}.", self.hp_source(&rows), hp_line(&rows));
         self.party_hp("change starting HP".into(), line, rows);
     }
 
@@ -782,12 +820,50 @@ impl Run {
         }
     }
 
+    /// Compare the setup with the offered values, in either direction. Only the numbers
+    /// that differ need a source. A correction can replace just one of the two.
+    fn hp_source(&self, rows: &[(usize, Participant)]) -> String {
+        let sources = rows
+            .iter()
+            .filter_map(|(index, other)| {
+                let here = &self.rows()[*index];
+                let [hp, temp] = self.carried.sources.get(index)?;
+                let hp_changed = here.hp() != other.hp();
+                let temp_changed = here.temporary_hp != other.temporary_hp;
+                let from = if temp_changed && !hp_changed {
+                    format!("temporary HP from {temp}")
+                } else if temp_changed && hp != temp {
+                    format!("HP from {hp}, temporary HP from {temp}")
+                } else {
+                    format!("HP from {hp}")
+                };
+                Some((here, from))
+            })
+            .collect::<Vec<_>>();
+        if let Some((_, first)) = sources.first()
+            && sources.iter().all(|(_, from)| from == first)
+        {
+            return format!("Party {first}");
+        }
+        let words = sources
+            .into_iter()
+            .map(|(p, from)| format!("{}: {from}", p.shown_name()));
+        words.collect::<Vec<_>>().join(" · ")
+    }
+
     fn back_to_sheets(&self) -> Vec<(usize, Participant)> {
         let rows = self.carried.rows.iter().filter_map(|row| {
             let reading = self.syncs.get(&row.index).is_some_and(|sync| sync.ready());
             let back = row.back.filter(|back| row.now != *back)?;
-            let given = self.state.has(row.index) && hp_of(&self.rows()[row.index]) == row.now;
-            (given && !reading).then(|| (row.index, on_sheet(&self.rows()[row.index], back)))
+            if reading || !self.state.has(row.index) {
+                return None;
+            }
+            let p = &self.rows()[row.index];
+            if hp_of(p) != row.now {
+                return None;
+            }
+            let restored = on_sheet(p, back);
+            (hp_of(&restored) != row.now).then_some((row.index, restored))
         });
         rows.collect()
     }
@@ -1071,10 +1147,18 @@ impl Run {
         self.syncs.values().any(|sync| sync.session_lost())
     }
 
+    pub fn summary(&self) -> FightSummary {
+        self.state.summary(self.id, &self.spent_inspiration)
+    }
+
+    pub fn fight_row(&self, p: &Participant) -> FightRow {
+        FightRow::of(p, &self.spent_inspiration)
+    }
+
     pub fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
         let players = self.state.here().map(|(_, p)| p).filter(|p| is_player(p));
         players
-            .map(|p| (p.definition.id, FightRow::from(p)))
+            .map(|p| (p.definition.id, self.fight_row(p)))
             .collect()
     }
 
@@ -1114,7 +1198,10 @@ impl Run {
         let row = self.panel_row();
         let unchanged = self.sheet_for == Some(row)
             && match (&self.sheet, record) {
-                (Some(old), Some(new)) => old.same_sheet(new),
+                // Storage compares only content. The panel also shows the last read.
+                (Some(old), Some(new)) => {
+                    old.same_sheet(new) && old.source.fetched_at == new.source.fetched_at
+                }
                 (None, None) => true,
                 _ => false,
             };
@@ -1130,22 +1217,26 @@ impl Run {
 
 fn on_sheet(p: &Participant, (hp, temp): Hp) -> Participant {
     let mut p = p.clone();
+    let hp = splat_campaign::party_hp::fit(hp, p.max_hp, false);
     p.set_hp(hp);
     p.temporary_hp = temp;
     (p.started.hp, p.started.temp) = (hp, temp);
     p
 }
 
-fn hp_words(rows: &[(usize, Participant)]) -> Vec<String> {
-    let words = |(_, p): &(usize, Participant)| {
-        let hp = crate::design::fraction(display(p.hp()), display(p.max_hp));
-        let temp = match p.temporary_hp {
-            0 => String::new(),
-            temp => format!(" with {temp} temporary HP"),
-        };
-        format!("{} at {hp}{temp}", p.shown_name())
+fn hp_words_for(p: &Participant, hp: Option<i64>, temp: i64) -> String {
+    let hp = crate::design::fraction(display(hp), display(p.max_hp));
+    let temp = match temp {
+        0 => String::new(),
+        temp => format!(" with {temp} temporary HP"),
     };
-    rows.iter().map(words).collect()
+    format!("{} at {hp}{temp}", p.shown_name())
+}
+
+fn hp_words(rows: &[(usize, Participant)]) -> Vec<String> {
+    rows.iter()
+        .map(|(_, p)| hp_words_for(p, p.hp(), p.temporary_hp))
+        .collect()
 }
 
 /// The Log keeps each player.
@@ -4604,11 +4695,16 @@ mod tests {
         run.follow_party(&rested(2));
         // The third row is no hero.
         let full = [(Some(20), 0), (Some(20), 0), saved[2]];
-        let line = "Party HP changed: Guard 1 at 20/20 and Guard 2 at 20/20.";
+        let line = "Party HP from the long rest: Guard 1 at 20/20 and Guard 2 at 20/20.";
         assert_eq!((hp(&run), run.last_log().as_str()), (full, line));
         assert!(offered(&run));
         let kept = "Guard 1 at 3/20 with 2 temporary HP and Guard 2 at 5/20.";
-        assert_eq!(note(&run), Some(format!("{SINCE_SAVED} Saved: {kept}")));
+        assert_eq!(
+            note(&run),
+            Some(format!(
+                "{SINCE_SAVED} Party HP from the long rest. Saved: {kept}"
+            ))
+        );
         run.fix(Fix::UseSheets);
         assert_eq!((hp(&run), offered(&run)), (saved, false));
         assert!(run.last_log().ends_with(kept));
@@ -4647,7 +4743,10 @@ mod tests {
         setup.follow_party(&told(&[Told::rest(1, 4)], false).carry(party));
         assert_eq!(health(&setup, 0), (Some(12), 1));
         let saved = "Saved: Guard 1 at 17/20 with 3 temporary HP.";
-        assert_eq!(note(&setup), Some(format!("{SINCE_SAVED} {saved}")));
+        assert_eq!(
+            note(&setup),
+            Some(format!("{SINCE_SAVED} Party HP from the sheet. {saved}"))
+        );
     }
 
     fn hero(id: Uuid) -> Entry {
@@ -4670,6 +4769,57 @@ mod tests {
         };
         let party = std::iter::once((id, Sheet::default(), [None; 2]));
         told(&story, true).carry(party.filter(|_| rest_order == 0))
+    }
+
+    #[test]
+    fn setup_and_log_name_the_source_of_each_corrected_value() {
+        let id = Uuid::new_v4();
+        let fight = Told::fight(1, 1, "Bridge", &[(id, (9, 3))]);
+        let story = told(&[fight], true);
+        let page = |n| Some(story.own(id, Some(n)));
+        let rest = told(&[Told::rest(2, 2)], true);
+        for (story, own, expected, from) in [
+            (
+                &story,
+                [page(7), None],
+                (Some(7), 3),
+                "Party HP from the Party page, temporary HP from Bridge",
+            ),
+            (
+                &story,
+                [None, page(4)],
+                (Some(9), 4),
+                "Party HP from Bridge, temporary HP from the Party page",
+            ),
+            (
+                &story,
+                [page(7), page(4)],
+                (Some(7), 4),
+                "Party HP from the Party page",
+            ),
+            (
+                &rest,
+                [Some(rest.own(id, Some(7))), None],
+                (Some(7), 0),
+                "Party HP from the Party page",
+            ),
+        ] {
+            let carry = story.carry(std::iter::once((id, Sheet::default(), own)));
+            let mut run = next_fight(id);
+            run.starting_hp(vec![(0, CarryHp::Both)], &carry);
+            assert_eq!(health(&run, 0), expected);
+            assert!(
+                run.last_log().starts_with(&format!("{from}: ")),
+                "{}",
+                run.last_log()
+            );
+            assert!(run.notes()[0].words.starts_with(&format!("{from}. ")));
+            run.fix(Fix::UseSheets);
+            assert_eq!(health(&run, 0), (Some(11), 0));
+            run.undo();
+            assert_eq!(health(&run, 0), expected);
+            assert!(run.notes()[0].words.starts_with(from));
+        }
     }
 
     #[test]
@@ -4704,6 +4854,18 @@ mod tests {
         assert_eq!(run.undo_label(), "Undo: use starting HP");
         run.undo();
         assert_eq!(health(&run, 0), (Some(7), 2));
+        // The backup has 11 HP. Lowering the maximum must also limit the offer.
+        run.play(Command::Health(0, Some(7), Some(9)));
+        run.follow_party(&last_fight);
+        assert!(run.notes()[0].words.contains("Hero at 9/9"));
+        run.fix(Fix::UseSheets);
+        assert_eq!(health(&run, 0), (Some(9), 0));
+        assert!(run.row(0).health_known());
+        run.undo();
+        assert_eq!(health(&run, 0), (Some(7), 2));
+        assert_eq!(run.row(0).max_hp, Some(9));
+        run.undo();
+        run.follow_party(&last_fight);
         // Nor do the sheets and another session change a hero who left.
         run.play(Command::Remove(0));
         let steps = run.step_count();

@@ -482,6 +482,88 @@ fn library_browse_layout() {
     );
 }
 
+#[test]
+fn library_uses_the_party_members_current_numbers() {
+    use crate::gui::pages::run::tests_open::open_saved;
+    let views = crate::gui::harness::layout(
+        "library-party-member",
+        Seed::Campaign,
+        |shell| {
+            open_saved(shell, crate::fixtures::RUN);
+            shell.click("Brannoch Vale");
+            shell.type_text("13");
+            shell.press("enter");
+            library(shell);
+            scope(shell, "Made for this campaign");
+            open_row(shell, "Brannoch Vale · ");
+        },
+        |shell| {
+            shell.expect_words("HP from the open fight · Sheet last read 3 h ago");
+            let line = shell.expect_unclipped("Sheet comparisons");
+            assert!(
+                shell
+                    .unique_text(|word, at| word == "50" && line.contains(&at.center()))
+                    .is_some()
+            );
+            assert!(!shell.has_text(|text| text.contains("HP: 58;")));
+            let bottom = shell.size().height;
+            (0..18)
+                .filter(|i| {
+                    shell
+                        .bounds(&format!("library-skill-row-{i}"))
+                        .is_some_and(|at| at.bottom() <= bottom)
+                })
+                .count()
+        },
+    );
+    assert!(
+        views.minimum < views.narrow && views.compact <= views.desktop,
+        "{views:?}"
+    );
+    assert_eq!([views.tall, views.full_4k], [18, 18]);
+}
+
+#[test]
+fn library_marks_a_saved_sheet_after_a_member_leaves() {
+    let mut shell = Shell::new("library-past-member", Seed::Campaign);
+    shell.wait_until("the cached sheet", |root| {
+        root.app.party.sheet("9100001").is_some()
+    });
+    let folder = shell.campaign().path;
+    let path = shell.read_app(|app| app.party.sheet("9100001").unwrap().campaign_path(&folder));
+    let original = read(&path);
+    let edited = original.replacen("HP: 58;", "HP: 58 before the feast;", 1);
+    assert_ne!(edited, original);
+    outside::write(&path, &edited).unwrap();
+    library(&mut shell);
+    scope(&mut shell, "Made for this campaign");
+    open_row(&mut shell, "Brannoch Vale · ");
+    let source = "HP from the sheet · Sheet last read 3 h ago";
+    shell.expect_words(source);
+    let at = shell.expect_text(source.into()).center();
+    shell.click_at(at);
+    shell.press("ctrl-f");
+    shell.type_text("before the feast");
+    shell.expect_contains("HP: 58 before the feast;");
+    shell.expect_contains("The numbers below are from the last save of this note. Now: HP 58/62");
+    shell.press("escape");
+    // Find leaves the reader at the edited line. Watch the live numbers disappear at the top.
+    let up = shell.read(|root| root.pages.library.scroll.max_offset().y);
+    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.), up));
+    shell.scroll(at, delta, Default::default());
+    shell.expect_unclipped("Sheet comparisons");
+    shell.update_app(|app| {
+        let reader = &mut app.party.reader;
+        let mut members = reader.members.clone();
+        members.retain(|member| member.id != "9100001");
+        reader.simulate_roster(members);
+    });
+    shell.settle();
+    shell.expect_no_target("Sheet comparisons", "the member left");
+    shell.expect_words("Character · Sheet read 3 h ago");
+    shell.expect_contains("HP: 58 before the feast;");
+}
+
 /// A long creature fills the columns of its pane before it asks for a scroll.
 #[test]
 fn library_creature_layout() {

@@ -891,12 +891,16 @@ pub(crate) fn name_line(name: &str, kind: Option<String>) -> gpui::Div {
     line.child(name).children(kind.map(kit::secondary_text))
 }
 
+pub(crate) fn sheet_read(entry: &Entry) -> Option<String> {
+    let external = entry.fields.get("splat_external")?;
+    let read = external.get("fetched_at")?.as_u64()?;
+    let age = crate::hermetic::now().saturating_sub(read);
+    Some(format!("Character · Sheet read {}", fetch_age(age)))
+}
+
 /// `member` is the line of a party member. Another sheet says when Splat read it.
 pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement {
-    let external = item.entry.fields.get("splat_external");
-    let read = external.and_then(|sheet| sheet.get("fetched_at")?.as_u64());
-    let read = read.map(|read| crate::hermetic::now().saturating_sub(read));
-    let read = read.map(|age| format!("Character · Sheet read {}", fetch_age(age)));
+    let read = sheet_read(&item.entry);
     let mut subtitle = crate::library::rule_kind(&item.subtitle, item.is_builtin());
     if !item.is_builtin() && !item.owner.is_empty() {
         subtitle.push_str(&format!(" · {}", item.owner));

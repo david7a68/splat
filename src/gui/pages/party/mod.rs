@@ -239,7 +239,16 @@ fn read_sheets(root: &SplatRoot, connected: bool, linked: bool, cx: &Context<Spl
                 root.app.open_campaign(crate::CampaignTab::Link)
             }));
     }
-    Button::quiet("party-refresh", "Refresh party")
+    refresh(root, false, cx)
+}
+
+fn refresh(root: &SplatRoot, primary: bool, cx: &Context<SplatRoot>) -> Button {
+    let button = if primary {
+        Button::primary("party-refresh", "Refresh party")
+    } else {
+        Button::quiet("party-refresh", "Refresh party")
+    };
+    button
         .icon(icons::REFRESH)
         .blocked(root.app.party.reader.refresh_wait())
         .on_click(kit::clicked(cx, |root| {
@@ -357,7 +366,7 @@ fn condition_lines(
 fn footer(
     root: &SplatRoot,
     connected: bool,
-    linked: bool,
+    show_roster_error: bool,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let party = &root.app.party;
@@ -367,7 +376,7 @@ fn footer(
         kit::OpenFile::Show(path.to_owned()).link(id)
     };
     let mut lines = Vec::new();
-    let error = reader.error.as_ref().filter(|_| linked);
+    let error = reader.error.as_ref().filter(|_| show_roster_error);
     lines.extend(error.map(|error| Message::new(Tone::Error, error.clone())));
     for (id, error) in &reader.errors {
         if party.selected_sheet() == Some(id.as_str()) || reader.conflicts.contains_key(id) {
@@ -511,11 +520,17 @@ pub(crate) fn render(
         .size_full()
         .child(header.held(held).draw(room, window, cx));
     let scope = kit::PaneStop::new("party-page");
+    let reader = &root.app.party.reader;
+    let failure = reader
+        .error
+        .as_deref()
+        .filter(|_| empty && !reviewing && linked && !reader.loading());
+    let show_roster_error = linked && failure.is_none();
     let body = if reviewing {
         pending::pane(root, cx)
     } else if empty {
         kit::pane_step::home(add.clone(), window, cx);
-        empty_page(root, &add, (connected, linked), window, cx)
+        empty_page(root, &add, (connected, linked), failure, window, cx)
     } else {
         body(root, connected, room, window, cx)
     };
@@ -545,7 +560,7 @@ pub(crate) fn render(
     }
     results.extend(rest_lines(root, &AskedIn::Party, &scope, cx));
     results.extend(inventory::footer(root, cx));
-    results.extend(footer(root, connected, linked, cx));
+    results.extend(footer(root, connected, show_roster_error, cx));
     page.child(
         scope
             .column()
@@ -597,26 +612,42 @@ fn empty_page(
     root: &SplatRoot,
     add: &gpui::FocusHandle,
     (connected, linked): (bool, bool),
+    failure: Option<&str>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &root.app.party.reader;
-    let title = if linked && reader.loading() {
-        "Reading the party…"
-    } else if linked && reader.error.is_some() {
-        "Could not read the party"
+    let new = new_character("party-empty-add", failure.is_none(), add, cx).new_key(window, cx);
+    let read = if failure.is_some() && connected {
+        refresh(root, true, cx)
     } else {
-        NO_CHARACTERS
+        read_sheets(root, connected, linked, cx)
     };
-    let new = new_character("party-empty-add", true, add, cx).new_key(window, cx);
-    let steps = kit::empty::steps([new]);
     let inventory = (connected && linked).then(|| {
         Button::secondary("party-empty-inventory", "Party inventory")
             .on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()))
     });
-    let steps = steps
-        .child(read_sheets(root, connected, linked, cx))
-        .children(inventory);
+    if let Some(error) = failure {
+        let wait = connected.then(|| reader.refresh_wait()).flatten();
+        let actions = kit::empty::steps([read, new]).children(inventory);
+        let steps = kit::v_flex()
+            .gap(crate::gui::theme::XS)
+            .children(wait.map(kit::secondary_text))
+            .child(actions);
+        return kit::empty_state(
+            icons::PARTY,
+            "Could not read the party",
+            error.to_owned(),
+            Some(steps),
+        )
+        .into_any_element();
+    }
+    let title = if linked && reader.loading() {
+        "Reading the party…"
+    } else {
+        NO_CHARACTERS
+    };
+    let steps = kit::empty::steps([new]).child(read).children(inventory);
     let help = "Add a character by hand, or read the party’s sheets from D&D Beyond.";
     let page = crate::Page::Party;
     super::page_empty(page, icons::PARTY, title, Some(help), steps).into_any_element()

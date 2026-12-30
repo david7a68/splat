@@ -203,7 +203,12 @@ impl Party {
         if before != self.story.revision() && !self.own.is_empty() {
             self.reader.glances_changed();
         }
-        self.carry()
+        self.carry(self.story())
+    }
+
+    pub fn preview_carry(&self, mut story: Story) -> Carry {
+        story.rested(&self.rested);
+        self.carry(&story)
     }
 
     /// Tells the party who is in the open fight.
@@ -238,7 +243,7 @@ impl Party {
         }
         let now = self.story().start(id, sheet, self.own_records(id));
         CurrentHp {
-            hp: now.hp,
+            hp: splat_campaign::party_hp::fit(now.hp, sheet.max, false),
             max: sheet.max,
             temp: now.temp,
             from: match now.from {
@@ -255,14 +260,15 @@ impl Party {
     }
 
     /// The member's numbers in one line, with the HP that `next_fight` adds up.
-    pub fn sheet_line(&self, record: &EntitySnapshot) -> String {
+    pub fn sheet_line(&self, record: &EntitySnapshot, changed_ac: bool) -> String {
         let now = self.sheet_hp(&BTreeMap::new(), record);
         let hp = now.hp.unwrap_or(record.initial.hp);
         let max = now.max.unwrap_or(hp);
         let mut parts = vec![format!("HP {}", fraction(hp, max))];
         parts.extend(design::hp_word(Some(hp), Some(max)).map(|(_, word, _)| word.to_owned()));
         parts.extend((now.temp > 0).then(|| format!("Temp {}", now.temp)));
-        parts.extend(record.stat("armor_class").map(|ac| format!("AC {ac}")));
+        let label = if changed_ac { "Sheet AC" } else { "AC" };
+        parts.extend(record.stat("armor_class").map(|ac| format!("{label} {ac}")));
         parts.extend(sheet_conditions(record));
         let slots = sheet_slots(record).into_iter();
         let slots: Vec<_> = slots
@@ -389,7 +395,11 @@ impl Party {
     }
 
     pub fn glances(&self, run: &BTreeMap<Uuid, FightRow>) -> Vec<Glance> {
-        let hp = |glance: Glance, now: CurrentHp| Glance {
+        let current = |glance: Glance, now: CurrentHp| Glance {
+            ac: glance
+                .note
+                .and_then(|id| run.get(&id))
+                .map_or(glance.ac, |row| row.armor_class),
             hp: now.hp,
             max_hp: now.max,
             temp: now.temp,
@@ -422,7 +432,7 @@ impl Party {
                 ..Glance::default()
             };
             match record {
-                Some(record) => hp(glance, self.sheet_hp(run, record)),
+                Some(record) => current(glance, self.sheet_hp(run, record)),
                 None => glance,
             }
         });
@@ -444,7 +454,7 @@ impl Party {
                 }),
                 ..Glance::default()
             };
-            hp(glance, self.by_hand_hp(run, member))
+            current(glance, self.by_hand_hp(run, member))
         });
         let mut party = linked.chain(by_hand).collect::<Vec<_>>();
         Glance::shorten_names(&mut party);
@@ -589,15 +599,6 @@ impl Party {
         self.write_current(id);
         true
     }
-}
-
-pub struct LiveValues {
-    pub hp: Option<i64>,
-    pub max_hp: Option<i64>,
-    pub temporary_hp: i64,
-    pub conditions: Vec<Condition>,
-    /// None while the run has its own row for them.
-    pub death_saves: Option<(u64, u64)>,
 }
 
 /// The Hit Dice that are left, of the character's level.
@@ -1428,12 +1429,12 @@ mod sheet_now_tests {
         let record = wizard(10);
         let mut party = super::Party::default();
         assert_eq!(
-            party.sheet_line(&record),
+            party.sheet_line(&record, false),
             "HP 17/25 · Temp 4 · AC 19 · Poisoned · Slots L1 1/2"
         );
         let mut hurt = wizard(10);
         hurt.initial.hp = 9;
-        let line = party.sheet_line(&hurt);
+        let line = party.sheet_line(&hurt, false);
         assert!(line.starts_with("HP 9/25 · Bloodied"));
         let older = wizard(5);
         let sheets = [&record, &older];
@@ -1454,7 +1455,7 @@ mod sheet_now_tests {
             } else {
                 "HP 17/25 · Temp 4"
             };
-            assert!(party.sheet_line(&record).starts_with(row));
+            assert!(party.sheet_line(&record, false).starts_with(row));
         }
         assert_eq!(party.next_fight(&[]), None);
     }
@@ -1489,6 +1490,21 @@ mod tests {
             let text = words(none);
             assert!(!text.contains("Reach") && !text.contains("Range"), "{text}");
             assert!(text.starts_with("Dagger · "), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_fights_higher_maximum_does_not_raise_the_sheet_limit() {
+        let id = Uuid::from_u128(1);
+        let fight = Told::fight(10, 1, "Bridge", &[(id, (33, 2))]);
+        let mut party = Party::default();
+        party.set_story(told(&[fight], true));
+        let now = party.current_hp(&BTreeMap::new(), id, WHOLE);
+        assert_eq!((now.hp, now.max, now.temp), (Some(30), Some(30), 2));
+        assert_eq!(now.from.words(), Some("Bridge"));
+        let carry = party.story().carry(std::iter::once((id, WHOLE, [None; 2])));
+        for (max, hp) in [(30, 30), (35, 33)] {
+            assert_eq!(carry.hp(id, Some(max)).unwrap().0, [Some(hp), Some(2)]);
         }
     }
 
@@ -1529,8 +1545,11 @@ mod tests {
         assert_eq!(from(&party, ash, None).words(), Some("Bridge"));
         // The shrine fight gives her a value, the same one by chance: it counts.
         tonight.push(Told::fight(20, 2, "Shrine", &after[..1]));
-        let carry = party.set_story(told(&tonight, true));
-        assert_eq!(carry.from(), "several fights");
+        party.set_story(told(&tonight, true));
+        let players = [mira, ash].into_iter().map(|id| (id, WHOLE, [None; 2]));
+        let carry = party.story().carry(players);
+        assert_eq!(carry.sources(mira), Some(["Shrine"; 2]));
+        assert_eq!(carry.sources(ash), Some(["Bridge"; 2]));
         assert_eq!(from(&party, mira, None).words(), Some("Shrine"));
         assert_eq!(from(&party, ash, None).words(), Some("Bridge"));
         assert_eq!(from(&party, Uuid::from_u128(3), Some(8)).words(), None);

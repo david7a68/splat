@@ -8,7 +8,6 @@ use crate::encounter_run::{
 use crate::encounter_settings::Initiative;
 use snapshot::Again;
 use splat::content::list_formats;
-use splat_session_records::saved_runs::SavedParty;
 
 pub const START_FIGHT: &str = "Start fight";
 pub const RESUME_FIGHT: &str = "Resume fight";
@@ -152,8 +151,9 @@ impl Encounters {
         Some(runs.unread.is_none() && runs.unread_files.is_empty())
     }
 
-    pub fn saved_party(&self, run: Uuid) -> Option<&SavedParty> {
-        self.snapshot.as_ref()?.runs.rows.party(run)
+    pub fn saved_party(&self, run: Uuid) -> Option<splat_campaign::party_hp::Saved<'_>> {
+        let saved = self.snapshot.as_ref()?.runs.rows.party(run)?;
+        Some((saved.played, &saved.hp))
     }
 
     pub fn run_directory(&self, active: &Campaign) -> Option<PathBuf> {
@@ -398,6 +398,13 @@ impl Encounters {
             for record in run.tick_sync(ctx, login, linked) {
                 party.take_read(record);
             }
+            let reader = &party.reader;
+            run.confirm_spends(|id| {
+                reader.online_ids.contains(id)
+                    && reader
+                        .sheet(id)
+                        .is_some_and(|sheet| !sheet.initial.inspiration)
+            });
             run.autosave();
         }
     }

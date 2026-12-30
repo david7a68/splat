@@ -412,7 +412,8 @@ impl Snapshot {
         let initial = self.starting(row, sync).unwrap_or(&none);
         let line = live.zip(creature).and_then(|(party, creature)| {
             let sheet = party.sheet(creature.character.as_deref()?)?;
-            Some(party.sheet_line(sheet))
+            let changed_ac = values.as_ref().is_ok_and(|v| v.armor_class.is_some());
+            Some(party.sheet_line(sheet, changed_ac))
         });
         if let Some(line) = line {
             facts.extend(line.split(" · ").map(fact));

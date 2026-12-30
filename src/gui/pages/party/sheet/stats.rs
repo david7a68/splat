@@ -11,6 +11,7 @@ const BONUS: Pixels = px(32.);
 pub(super) struct Stats<'a> {
     pub record: &'a EntitySnapshot,
     pub host: &'a Host,
+    pub fight: Option<&'a FightRow>,
     pub roller: Option<usize>,
     pub death_saves: Option<String>,
     pub conditions: Vec<String>,
@@ -230,21 +231,36 @@ impl Stats<'_> {
             let mode = crate::design::reader::human_label(mode);
             Some(line(&mode, feet(stat.value)))
         });
-        let inspired = ["No", "Yes"][usize::from(record.initial.inspiration)];
+        let inspired = if self.fight.is_some_and(|row| row.spent_inspiration) {
+            "Spent in this fight"
+        } else if record.initial.inspiration {
+            "Yes"
+        } else {
+            "No"
+        };
         let inspired = kit::body_text(inspired);
         let inspired = self.opens(
             SheetValue::Inspiration,
             "Change Inspiration".into(),
             inspired,
         );
+        let initiative = self
+            .fight
+            .map_or_else(|| record.stat("initiative"), |row| row.initiative_bonus);
         let mut basics = vec![
-            line("Initiative", signed(record, "initiative")),
+            line(
+                "Initiative",
+                initiative.map_or_else(|| known(None), crate::design::signed),
+            ),
             line("Speed", speed),
         ];
         basics.extend(speeds);
         basics.extend([
             line("Proficiency", signed(record, "proficiency_bonus")),
-            values("Inspiration", [inspired]).w_auto(),
+            kit::wrapping_row()
+                .gap_x(XS)
+                .child(label("Inspiration"))
+                .child(inspired),
         ]);
         let life = self
             .hp

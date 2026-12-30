@@ -1844,6 +1844,43 @@ fn party_read_feedback() {
     shell.capture_step("party-read__failed");
 }
 
+#[test]
+fn the_first_read_failure_stays_with_refresh() {
+    let views = crate::gui::harness::layout(
+        "party-first-read-failed",
+        Seed::Campaign,
+        |shell| {
+            shell.open_linked_party();
+            shell.settle();
+            let finish = shell.update_app(|app| {
+                let reader = &mut app.party.reader;
+                reader.members.clear();
+                reader.sheets.clear();
+                reader.loaded = false;
+                reader.hold_roster()
+            });
+            finish(Err("No roster reply.".into()));
+            shell.settle();
+        },
+        |shell| {
+            let reason = shell.expect_text("No roster reply.".into());
+            shell.expect_contains("Retry in ");
+            let wait = shell
+                .text_bounds(|text| text.starts_with("Retry in "))
+                .expect("visible retry time");
+            let refresh = shell.expect_unclipped("Refresh party");
+            let new = shell.expect_unclipped("New character…");
+            assert!(reason.bottom() <= wait.top() && wait.bottom() <= refresh.top());
+            assert!(refresh.top() - reason.bottom() < px(64.));
+            assert!(refresh.right() <= new.left());
+            shell.expect_unclipped("Party inventory").right() - refresh.left()
+        },
+    );
+    // The whole recovery line fits even at minimum size.
+    assert_eq!(views.minimum, views.desktop);
+    assert_eq!(views.compact, views.full_4k);
+}
+
 const STATE: &str = "id:party-sheet-sync";
 
 /// The state of a sheet's sync, its rests, and the values that wait for a read.
@@ -2913,8 +2950,14 @@ impl Hero {
             let mut file: serde_json::Value = serde_json::from_slice(&file).unwrap();
             file["id"] = run.to_string().into();
             let rows = file["state"]["participants"].as_array_mut().unwrap();
-            let row = rows.iter_mut().find(|row| row["name"] == self.name);
-            row.unwrap()["hp"] = hp.into();
+            let row = rows
+                .iter_mut()
+                .find(|row| row["name"] == self.name)
+                .unwrap();
+            row["hp"] = hp.into();
+            if hp > self.max {
+                row["max_hp"] = (hp + 2).into();
+            }
             let copy = path.with_file_name(format!("{run}.json"));
             splat_campaign::file_batch::outside::write(copy, file.to_string()).unwrap();
             read_fights(app);
@@ -3002,6 +3045,25 @@ fn a_new_fight_is_later_than_the_deleted_ones() {
     hero.shell.settle();
     assert_eq!(hero.hp(), 20, "a restart keeps it");
     hero.fights(tonight, 5);
+}
+
+#[test]
+fn party_and_lookup_use_the_sheet_limit_after_a_fight() {
+    let (mut hero, tonight) = Hero::in_play("party-raised-maximum");
+    hero.fight(tonight, hero.max + 3);
+    let shell = &mut hero.shell;
+    let card = shell.target_starting(&format!("{} · ", hero.name));
+    assert!(card.contains(&format!("HP {0}/{0}", hero.max)), "{card}");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    read(shell, &hero.name);
+    let line = shell.expect_unclipped("Sheet comparisons");
+    let full = hero.max.to_string();
+    assert!(
+        shell
+            .unique_text(|word, at| word == full && line.contains(&at.center()))
+            .is_some()
+    );
 }
 
 /// The DM counts a rest in a session that is still to come. It gives no HP before the DM plays that
@@ -4415,6 +4477,8 @@ fn the_party_shows_the_fights_values_until_it_ends() {
             ["Brannoch Vale", "Iselle Marrowind", "Brenna"].map(|name| index_in(run, name));
         run.run_command(Command::TempHp(brannoch, 0));
         run.run_command(Command::Condition(iselle, "Prone".into()));
+        run.fixture_state().participants[brenna].armor_class = Some(16);
+        run.fixture_state().participants[iselle].armor_class = Some(21);
         run.run_command(Command::Condition(brenna, "Dazed".into()));
         run.run_command(Command::Health(brenna, Some(17), Some(24)));
         let mut sheet = app.party.sheet("9100002").unwrap().clone();
@@ -4428,6 +4492,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         "{card}"
     );
     assert!(card.contains("HP 19/38"), "Iselle has fight HP: {card}");
+    assert!(card.contains("AC 21"), "{card}");
     let brannoch = shell.target_starting("Brannoch Vale · ");
     assert!(
         !brannoch.contains("Temp HP"),
@@ -4485,6 +4550,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         shell.unique_text(inside).is_some()
     };
     assert!(shows(&mut shell, "19"), "the fight's HP");
+    assert!(shows(&mut shell, "AC 21"), "the fight's AC");
     shell.expect_words("HP from the open fight · Sheet last read 3 h ago");
     shell.expect_words("Fight: Prone");
     shell.expect_words("Sheet: Frightened");
@@ -4567,6 +4633,8 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         brenna.contains("HP 17/24") && brenna.contains("the open fight"),
         "{brenna}"
     );
+    assert!(brenna.contains("AC 16"), "{brenna}");
+    shell.expect_contains("In this fight: AC 16");
     shell.capture("party-guest__fight__1200x800");
     shell.update_app(|app| {
         app.encounters
@@ -4574,7 +4642,9 @@ fn the_party_shows_the_fights_values_until_it_ends() {
             .unwrap()
             .run_command(crate::encounter_run::Command::End("Victory".into()));
     });
+    assert!(shell.target_starting("Brenna · Guest · ").contains("AC 14"));
     let card = shell.target_starting("Iselle Marrowind · ");
+    assert!(!card.contains("AC 21"));
     assert!(
         !card.contains("Fight:") && card.contains("Sheet: Frightened"),
         "{card}"

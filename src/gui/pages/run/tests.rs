@@ -1573,6 +1573,32 @@ fn correct_makes_one_step_of_one_typed_value() {
 }
 
 #[test]
+fn the_sheet_uses_the_bonus_that_setup_rolls() {
+    let mut shell = Shell::sized("run-sheet-bonus", Seed::Campaign, 1200., 1600.);
+    start(&mut shell, SHRINE);
+    let player = index(&mut shell, PLAYER);
+    let original = row(&mut shell, PLAYER).initiative_bonus.unwrap();
+    assert_ne!(original, 7);
+    let show = |shell: &mut Shell, bonus| {
+        on_run(shell, |run| {
+            run.select(player);
+            run.page.show(Panel::Reference);
+        });
+        shell.settle();
+        shell.expect_words(&format!("Initiative: {}", crate::design::signed(bonus)));
+    };
+    play(&mut shell, Command::Bonus(player, Some(7)));
+    show(&mut shell, 7);
+    on_run(&mut shell, Run::undo);
+    show(&mut shell, original);
+    play(&mut shell, Command::Bonus(player, Some(7)));
+    play(&mut shell, Command::RollInitiative(player));
+    assert!(last_log(&mut shell).contains(" + 7 = "));
+    let mut shell = shell.reopen("run-sheet-bonus");
+    show(&mut shell, 7);
+}
+
+#[test]
 fn setup_starts_round_one_and_undo_brings_it_back() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, SHRINE);
@@ -2661,6 +2687,16 @@ fn a_linked_player_plays_from_the_sheet() {
         "sheet sync state"
     );
     shell.capture("run-sync-states__07-facts-of-the-sheet__960x640");
+    let selected = shell.read_run(|run| run.page.selected);
+    shell.update_app(|app| {
+        let mut record = app.party.sheet("9100002").unwrap().clone();
+        record.source.fetched_at += 2 * 3600;
+        record.source.raw_fetched_at += 2 * 3600;
+        app.party.take_read(record);
+    });
+    shell.settle();
+    shell.expect_words("Last read 1 h ago");
+    assert_eq!(shell.read_run(|run| run.page.selected), selected);
     shell.resize(1200.0, 1600.0);
     on_run(&mut shell, |run| run.simulate_connection = true);
     shell.click_through(&["Fight menu", "Start combat sync"]);

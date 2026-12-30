@@ -1,4 +1,4 @@
-//! A party member's note in Lookup and in a pin: the numbers that the Party page has now and
+//! A party member's note in a reader: the numbers that the Party page has now and
 //! where they come from, then the sheet.
 use super::{bar, sheet};
 use crate::gui::theme::{READER_MEASURE, S, Type, XS, colors};
@@ -50,7 +50,9 @@ pub(crate) fn shown(
     let condition = |line| kit::text(Type::Small, colors().participant.condition, line);
     let conditions = conditions.map(condition);
     let by_hand = party.made_by_hand(at).map(|member| {
-        let initiative = member.facts.initiative.map(crate::design::signed);
+        let fight = root.pages.party.fight.get(&note);
+        let initiative = fight.map_or(member.facts.initiative, |row| row.initiative_bonus);
+        let initiative = initiative.map(crate::design::signed);
         let initiative = initiative.unwrap_or_else(|| known(None));
         let investigation = known(member.facts.investigation);
         kit::secondary_text(format!(

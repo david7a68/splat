@@ -620,7 +620,7 @@ impl State {
             .filter(|&row| self.participants[row].present)
     }
 
-    pub fn summary(&self, id: Uuid) -> FightSummary {
+    pub fn summary(&self, id: Uuid, spent: &BTreeSet<String>) -> FightSummary {
         let listed = self.listed();
         let current = self.current();
         FightSummary {
@@ -630,7 +630,7 @@ impl State {
             turn: listed.iter().position(|row| Some(*row) == current),
             rows: listed
                 .into_iter()
-                .map(|row| FightRow::from(&self.participants[row]))
+                .map(|row| FightRow::of(&self.participants[row], spent))
                 .collect(),
             log: self.log.iter().rev().cloned().collect(),
         }
@@ -1068,6 +1068,9 @@ pub struct FightRow {
     pub id: Uuid,
     pub name: String,
     pub player: bool,
+    pub armor_class: Option<i64>,
+    pub initiative_bonus: Option<i64>,
+    pub spent_inspiration: bool,
     pub hp: Option<i64>,
     pub max_hp: Option<i64>,
     pub temporary_hp: i64,
@@ -1088,12 +1091,15 @@ pub fn party_member(entry: &Entry) -> bool {
             && entry.fields.contains_key("splat_character"))
 }
 
-impl From<&Participant> for FightRow {
-    fn from(p: &Participant) -> Self {
+impl FightRow {
+    pub fn of(p: &Participant, spent: &BTreeSet<String>) -> Self {
         Self {
             id: p.definition.id,
             name: p.name.clone(),
             player: is_player(p),
+            armor_class: p.armor_class,
+            initiative_bonus: p.initiative_bonus,
+            spent_inspiration: spent.contains(&p.key),
             hp: p.hp,
             max_hp: p.max_hp,
             temporary_hp: p.temporary_hp,

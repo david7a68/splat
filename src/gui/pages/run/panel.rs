@@ -382,13 +382,7 @@ fn linked_sheet(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let p = &run.rows()[index];
-    let live = splat_party::party::LiveValues {
-        hp: p.hp(),
-        max_hp: p.max_hp,
-        temporary_hp: p.temporary_hp,
-        conditions: p.conditions.clone(),
-        death_saves: (!p.shows_death_saves()).then(|| (p.successes.into(), p.failures.into())),
-    };
+    let live = run.fight_row(p);
     let known = || kit::Status::of(&crate::party::connection(run.connected));
     let status = run
         .row_sync_word(index)
@@ -423,6 +417,7 @@ fn linked_sheet(
     let row = RunRow {
         index,
         live: &live,
+        shows_death_saves: p.shows_death_saves(),
         actions: (page == 1).then(|| {
             let spells = party_sheet::entries(root, record, 2);
             tile_list(run, index, &spells)

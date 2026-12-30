@@ -135,6 +135,20 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     let hp = member.and_then(|member| super::values::of_hand(root, member, cx));
     // The form has the conditions of the note.
     let fight = draft.id().and_then(|id| root.pages.party.fight.get(&id));
+    let changes = fight.zip(member).and_then(|(row, member)| {
+        let facts = &member.facts;
+        let ac = (row.armor_class != facts.armor_class)
+            .then(|| format!("AC {}", splat_party::party_bar::known(row.armor_class)));
+        let bonus = (row.initiative_bonus != facts.initiative).then(|| {
+            let bonus = row
+                .initiative_bonus
+                .map_or_else(|| "—".into(), crate::design::signed);
+            format!("Initiative {bonus}")
+        });
+        let changes: Vec<_> = ac.into_iter().chain(bonus).collect();
+        (!changes.is_empty())
+            .then(|| kit::secondary_text(format!("In this fight: {}", changes.join(" · "))))
+    });
     let fight = fight.map(|row| row.conditions.as_slice());
     let conditions = super::condition_lines(fight, "", Vec::new());
     let words = kit::v_flex()
@@ -148,6 +162,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
                 .child(kit::secondary_text("Made by hand"))
                 .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
         )
+        .children(changes)
         .children(conditions.into_iter().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")

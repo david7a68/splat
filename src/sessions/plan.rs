@@ -1441,7 +1441,7 @@ impl Sessions {
                 let why = format!("{name} changed. Reload the saved fights.");
                 return Err((Tone::Warning, why));
             }
-            Ok(saved.state.summary(saved.id))
+            Ok(saved.state.summary(saved.id, &saved.spent_inspiration))
         };
         let summary = Rc::new(read());
         self.reads.fight = Some((run, listing, summary.clone()));

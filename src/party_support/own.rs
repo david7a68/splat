@@ -105,7 +105,7 @@ impl Party {
     }
 
     /// What each setup gives the party: the numbers of this page.
-    pub(super) fn carry(&self) -> Carry {
+    pub(super) fn carry(&self, story: &splat_campaign::party_hp::Story) -> Carry {
         let sheets = self.reader.members.iter();
         let sheets = sheets.filter_map(|member| self.sheet(&member.id));
         let sheets = sheets.map(|r| (r.definition.splat_id, super::sheet_numbers(r)));
@@ -113,7 +113,7 @@ impl Party {
         let by_hand = by_hand.map(|member| (member.id, note_numbers(member)));
         let all = sheets.chain(by_hand);
         let party = all.map(|(member, sheet)| (member, sheet, self.own_records(member)));
-        self.story().carry(party)
+        story.carry(party)
     }
 
     pub(super) fn own_records(&self, member: Uuid) -> [Option<Own>; 2] {

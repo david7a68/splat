@@ -4225,6 +4225,23 @@ fn an_encounters_own_groups() {
         .find(|row| row.party)
         .unwrap()
         .key;
+    let change = |shell: &mut Shell, ac| {
+        shell.update_app(|app| app.encounters.change(&hero, |v| v.armor_class = ac));
+        shell.settle();
+    };
+    change(&mut shell, Some(Change::Set(23)));
+    let line = shell
+        .roster_lines()
+        .into_iter()
+        .find(|row| row.key == hero)
+        .unwrap();
+    assert!(
+        line.facts
+            .iter()
+            .any(|(word, ..)| word.replace('\u{a0}', " ").starts_with("Sheet AC "))
+    );
+    assert!(line.changed.unwrap().contains("AC 23"));
+    change(&mut shell, None);
     let edit = format!("id:roster-edit:{hero}");
     let hp = format!("id:roster-number:hp:{hero}-well");
     let temp = format!("id:roster-number:temporary_hp:{hero}-well");
