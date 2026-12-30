@@ -6639,16 +6639,53 @@ fn process_read_and_add_markers() {
     assert!(!shell.has_text(|words| words.contains("is processed.")));
 }
 
-/// Process again and Delete take only the files that the DM saw.
-#[test]
-fn a_synced_summary_survives_process_again_and_delete() {
-    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
-    let mut shell = Shell::new("recording-delete", Seed::Campaign);
+fn processed_recording(name: &str) -> Shell {
+    let mut shell = Shell::new(name, Seed::Campaign);
     new_session_on_page(&mut shell, "The Bridge");
     shell.update_app(|app| app.processing.simulate_keys());
     shell.click_through(&["Record", "Start recording", "Stop recording"]);
     shell.choose_menu("Left panel view", "Recordings");
     shell.click_starting("Process:");
+    shell
+}
+
+#[test]
+fn closing_during_replacement_leads_to_process_again() {
+    let name = "recording-replace-close";
+    let mut shell = processed_recording(name);
+    let session = shell.selected_session().unwrap();
+    let (clip, menu) = first_recording(&mut shell);
+    let summary = crate::processing::summary_path(&clip);
+    let before = std::fs::read(&summary).unwrap();
+    shell.update_and_notify(|root| review_job(root, 5));
+    shell.expect_contains("Pass 2 of 2");
+    shell.press("ctrl-q");
+    shell.expect_contains("Choose Process again… in the recording’s menu");
+    shell.expect_contains("repeat both text passes from the raw transcript");
+    assert!(!shell.has_text(|line| line.contains("Continue processing")));
+    shell.capture("recording-replace-close__01-stop__1200x800");
+    let size = shell.size();
+    assert!(shell.click_to_close("Stop and close"));
+    let mut shell = shell.restart_after_close(name, size);
+    shell.show_page(Page::Sessions);
+    shell.update_app(|app| {
+        app.processing.simulate_keys();
+        app.sessions.open_recording(session, clip);
+    });
+    shell.expect_unclipped(&menu);
+    shell.expect_words("Processed");
+    assert!(Query::from("Continue processing:").starting().is_none());
+    shell.click_through(&[&menu, "Process again…"]);
+    shell.expect_contains("for two passes. The audio is not sent again.");
+    shell.click("Not now");
+    assert_eq!(std::fs::read(summary).unwrap(), before);
+}
+
+/// Process again and Delete take only the files that the DM saw.
+#[test]
+fn a_synced_summary_survives_process_again_and_delete() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let mut shell = processed_recording("recording-delete");
     let (recording, menu) = first_recording(&mut shell);
     let summary = crate::processing::summary_path(&recording);
     let read = || std::fs::read_to_string(&summary).unwrap();
@@ -6718,7 +6755,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     assert!(!recording.exists() && gone.exists());
 }
 
-/// A failed or cancelled job says so on each page, leads to its own clip, and goes on from there.
+/// A failed or cancelled job leads to its own clip and explains how to retry it.
 #[test]
 fn a_failed_job_goes_on_from_its_own_clip() {
     let mut shell = Shell::new("recording-failed", Seed::Campaign);
@@ -6728,8 +6765,13 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     let record = ["Record", "Start recording", "Stop recording"];
     shell.click_through(&record);
     shell.click_through(&record);
+    shell.update_and_notify(|root| review_job(root, 9));
+    shell.press("ctrl-q");
+    shell.expect_contains("Splat keeps the finished parts.");
+    assert!(!shell.has_text(|line| line.contains("Process again…")));
+    shell.press("escape");
     let busy = "The service is busy. Wait, then choose Continue processing.";
-    fail_recording_review(&mut shell, busy);
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Err(busy.into())));
     shell.expect_contains("(2)");
     let (clip, menu) = first_recording(&mut shell);
     new_session(&mut shell, "Another evening");
@@ -6754,9 +6796,20 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.click_through(&[&menu, "Process again…"]);
     shell.click_starting("Continue processing:");
     assert_eq!(read(), own);
+    shell.click("Not now");
 
     fail_recording_review(&mut shell, crate::processing::CANCELLED);
     shell.expect_contains("cancelled");
+    let again = "Continue processing asks before repeating both text passes";
+    shell.expect_contains(again);
+    shell.expect_contains("for two passes. The audio is not sent again.");
+    shell.click("World");
+    shell.expect_contains(again);
+    shell.click("Open in Session");
+    shell.click_starting("Continue processing:");
+    shell.expect_contains("It replaces the summary");
+    shell.click("Not now");
+    assert_eq!(read(), own);
     // A job outlives its note: closing Splat still asks to stop it.
     shell.update(|root, _, cx| {
         review_job(root, 9);

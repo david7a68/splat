@@ -205,12 +205,22 @@ pub fn processing_llm(settings: &ProcessingSettings) -> String {
     }
 }
 
-pub fn recording_destination(settings: &ProcessingSettings, plan: AudioPlan) -> String {
+fn replacement_destination(settings: &ProcessingSettings) -> String {
+    format!(
+        "This sends the raw transcript and {RECORDED_CONTEXT} from the current draft to {} for two passes. The audio is not sent again.",
+        processing_llm(settings)
+    )
+}
+
+pub fn recording_destination(settings: &ProcessingSettings, recording: &Recording) -> String {
+    if recording.has(Made::Summary) {
+        return replacement_destination(settings);
+    }
     let review = format!(
         "{} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the current draft).",
         processing_llm(settings),
     );
-    let audio = match plan {
+    let audio = match recording.audio {
         AudioPlan::TranscriptOnly => return format!("{review} The audio is not sent again."),
         AudioPlan::Remaining { first, total } => {
             format!("The rest of the audio (parts {first} to {total})")
@@ -362,6 +372,10 @@ impl Sessions {
 
     pub fn processing(&self) -> bool {
         self.job.is_some()
+    }
+
+    pub fn processing_close_advice(&self) -> Option<&'static str> {
+        self.job.as_ref().map(|(job, _)| job.close_advice())
     }
 
     pub fn job_of(&self, path: &Path) -> Option<&Job> {
@@ -746,8 +760,8 @@ impl Sessions {
             "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
         };
         format!(
-            "This sends the raw transcript and {RECORDED_CONTEXT} from the current draft to {} for two passes. The audio is not sent again. It replaces the summary, first pass, transcript and review. {gone} Events you added stay on the Timeline.",
-            processing_llm(settings)
+            "{} It replaces the summary, first pass, transcript and review. {gone} Events you added stay on the Timeline.",
+            replacement_destination(settings)
         )
     }
 
@@ -826,7 +840,6 @@ impl Sessions {
         let path = job.recording.clone();
         let label = self.recording_session_label(session);
         let step = format!("It stopped at “{}”.", job.progress.words());
-        let advice = processing::CONTINUE_ADVICE;
         let (clip, status, words) = match result {
             Ok(warning) => {
                 let clip = warning.map_or(Clip::Processed, |_| Clip::Warned);
@@ -834,6 +847,7 @@ impl Sessions {
                 (clip, None, format!("“{label}” is processed. {next}"))
             }
             Err(error) if error == processing::CANCELLED => {
+                let advice = job.cancellation_advice();
                 let status = Some(format!("{CANCELLED}: {step} {advice}"));
                 (Clip::Cancelled, status, format!("{CANCELLED}. {advice}"))
             }

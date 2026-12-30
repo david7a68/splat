@@ -3,7 +3,7 @@
     clippy::disallowed_methods,
     reason = "the test edits a fixture as an outside editor would"
 )]
-use super::harness::{Exit, Shell};
+use super::harness::{Exit, Query, Shell};
 use super::pages::library::tests::{loaded, scope};
 use super::pages::run::tests_open::open_saved;
 use crate::encounter_run::Field;
@@ -48,6 +48,7 @@ fn keep_a_conflict_until_next_time() {
 #[test]
 fn close_rechecks_a_hidden_package_draft() {
     let mut shell = Shell::new("hidden-package-at-close", Seed::Campaign);
+    shell.screen_reader();
     shell.click("Library");
     super::pages::library::tests::manage_packages(&mut shell);
     shell.type_in("Package folder", "Sources/Weather");
@@ -56,9 +57,38 @@ fn close_rechecks_a_hidden_package_draft() {
     let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::write(&local, "another copy").unwrap();
     assert!(!shell.close_window(), "the hidden package needs a decision");
+    let package = "“Sources/Weather” in Library has unsaved changes.";
+    shell.expect_words(package);
+    shell.expect_unclipped(Query::link(package));
+    shell.expect_unclipped("Go back to Sources/Weather in Library");
+    shell.expect_accessible_focus("Go back to Sources/Weather in Library");
     shell.click_through(&["id:close-stay", "Package folder"]);
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Sources/Weather"));
+    shell.press("escape");
+    shell.click("id:library-new");
+    shell.replace_in("id:library-new-folder", "Creatures/Ash");
+    shell.press("ctrl-q");
+    let unnamed = "“New entry” in Library has unsaved changes.";
+    shell.expect_unclipped(Query::link(unnamed));
+    shell.accessible("Link", unnamed);
+    shell.press("escape");
+    shell.type_in("Entry name", "Ember cat");
+    shell.click_through(&["Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.press("ctrl-q");
+    let entry = "“Ember cat” in Library has unsaved changes.";
+    let character = "“Taryn” in Party has unsaved changes.";
+    for line in [package, entry, character] {
+        shell.expect_words(line);
+        shell.expect_unclipped(Query::link(line));
+        shell.accessible("Link", line);
+    }
+    shell.capture("hidden-package-at-close__forms__1200x800");
+    shell.click(Query::link(entry));
+    shell.click("Entry name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Ember cat", "the close link opens its own form");
     shell.press("ctrl-q");
     assert!(shell.click_to_close("Close without saving"));
     assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");

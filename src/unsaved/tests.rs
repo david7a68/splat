@@ -211,7 +211,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             Case {
                 key: key::PARTY_CHARACTER,
                 lock: None,
-                close: &["A character on the Party page has unsaved changes."],
+                close: &["“Taryn” in Party has unsaved changes."],
                 menu: &["Taryn"],
             }
         }

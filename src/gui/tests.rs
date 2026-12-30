@@ -1284,6 +1284,17 @@ fn the_rail_shows_every_fault_and_draft() {
         assert_eq!(fixed(&mut shell), [live, lookup, settings]);
         shell.click("Timeline not readable");
         assert_eq!(shell.page(), Page::Timeline);
+        shell.click("Draft not saved");
+        shell.expect_unclipped("Copy campaign draft path");
+        shell.expect_contains("Keep Splat open");
+        shell.expect_words("“Taryn” in Party has unsaved changes.");
+        shell.expect_words("“Sources/Weather” in Library has unsaved changes.");
+        assert!(!shell.has_text(|line| line.contains("Closing stops")));
+        shell.capture(&format!("shell-statuses__02-draft__{w}x{h}"));
+        shell.press("escape");
+        shell.expect_unclipped("Recording silence");
+        shell.press("ctrl-q");
+        shell.expect_contains("Closing stops the recording.");
     }
 }
 

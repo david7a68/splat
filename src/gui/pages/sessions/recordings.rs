@@ -313,7 +313,7 @@ fn row(
         line.push(process.into_any_element());
         why = why.or(blocked);
         if block.is_none() {
-            let to = recording_destination(&root.app.processing, recording.audio);
+            let to = recording_destination(&root.app.processing, recording);
             let words = format!("{to}\nThis can take several minutes. You can keep working.");
             let name = format!("Processing details: {}", recording.name);
             let preview = preview_button(&key, cx);
