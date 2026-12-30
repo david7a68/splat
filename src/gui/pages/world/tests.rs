@@ -7660,14 +7660,14 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let row = |name, at: usize| {
-        let mut pair = probe::find_all(name);
-        assert_eq!(pair.len(), 2, "two controls named {name}");
-        pair.sort_by_key(|at| at.top());
-        pair[at].center()
-    };
-    let first = |name| row(name, 0);
-    shell.click_at(first("Resolve: Who sent Ira?"));
+    let first = "Who sent Ira? (1 of 2)";
+    let second = "Who sent Ira? (2 of 2)";
+    for label in [first, second] {
+        shell.expect_unclipped(Query::link(label));
+        shell.expect_unclipped(&format!("Resolve: {label}"));
+        shell.expect_unclipped(&format!("Answer {label}"));
+    }
+    shell.click(&format!("Resolve: {first}"));
     shell.reload_index(None);
     shell.settle();
     shell.click("Resolve: Who sent Ira?");
@@ -7695,27 +7695,30 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
 
     let captain = "Undo discard of Who sent Ira? (1 of 2) · The captain";
     let ferryman = "Undo discard of Who sent Ira? (2 of 2) · The ferryman";
-    for (at, answer) in ["The captain", "The ferryman"].into_iter().enumerate() {
-        shell.click_at(row("Answer Who sent Ira?", at));
+    for (label, answer) in [(first, "The captain"), (second, "The ferryman")] {
+        shell.click(&format!("Answer {label}"));
         shell.insert_text(answer);
         shell.press("escape");
-        shell.click("Discard answer to Who sent Ira?");
+        shell.click(&format!("Discard answer to {label}"));
     }
     shell.click("Recent actions");
     shell.expect_unclipped(captain);
     shell.expect_unclipped(ferryman);
     shell.capture("world-identical-answers__00-discards__960x640");
-    for (label, answer) in [(captain, "The captain"), (ferryman, "The ferryman")] {
-        shell.click(label);
+    for (undo, label, answer) in [
+        (captain, first, "The captain"),
+        (ferryman, second, "The ferryman"),
+    ] {
+        shell.click(undo);
         shell.settle();
-        shell.click("Your answer to Who sent Ira?");
+        shell.click(&format!("Your answer to {label}"));
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some(answer));
         shell.press("ctrl-a backspace escape");
     }
     expect_disk(&path, &before, "Undo discard does not submit an answer");
 
-    shell.click_at(first("Answer Who sent Ira?"));
+    shell.click(&format!("Answer {first}"));
     shell.insert_text("The captain");
     shell.press("enter");
     shell.reload_index(None);
@@ -7750,7 +7753,7 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     shell.reload_index(None);
     shell.settle();
     expect_disk(&path, &before, "the earlier answer can now be undone");
-    shell.click_at(first("Your answer to Who sent Ira?"));
+    shell.click(&format!("Your answer to {first}"));
     shell.press("ctrl-a");
     shell.insert_text("The harbour master");
     shell.press("enter");
@@ -7854,12 +7857,50 @@ fn repeated_ticks_and_unfinished_answers_give_the_next_step() {
     shell.click(Query::menu(west));
     shell.settle();
     expect_disk(&path, &sections, "only Save writes the chosen answer");
-    shell.click("Save answer to Who sent Ira?");
+    shell.click(&format!("Save answer to {west}"));
     let saved = sections.replace(
         "## West\n- [ ] Who sent Ira?",
         "## West\n- [x] Who sent Ira? The captain",
     );
     expect_disk(&path, &saved, "the two questions in East stay open");
+}
+
+#[test]
+fn the_note_and_tasks_can_answer_west_by_name() {
+    let mut shell = world_over("world-answer-west", Seed::Campaign, small_size());
+    let body = "## East\n- [ ] Who sent Ira?\n\n## West\n- [ ] Who sent Ira?\n";
+    let id = shell.flat_note("Docks.md", "splat_type: location", body);
+    let path = shell.campaign().path.join("Docks.md");
+    let open = read_note(&path);
+    let west = open.replace(
+        "## West\n- [ ] Who sent Ira?",
+        "## West\n- [x] Who sent Ira? The captain",
+    );
+    shell.screen_reader();
+    for list in ["note", "tasks"] {
+        shell.open_note(id);
+        if list == "note" {
+            shell.click("Answer questions (2)");
+        } else {
+            shell.click_starting("Tasks and questions ·");
+            shell.type_in("Filter tasks and questions", "Who sent Ira");
+        }
+        for section in ["East", "West"] {
+            let label = format!("Who sent Ira? under “{section}”");
+            shell.expect_unclipped(Query::link(&label));
+            shell.accessible("Button", &format!("Answer {label}"));
+            shell.accessible("CheckBox", &format!("Resolve: {label}"));
+        }
+        shell.capture_step(&format!("world-answer-west__{list}"));
+        shell.click("Answer Who sent Ira? under “West”");
+        shell.expect_focus("Your answer to Who sent Ira? under “West”");
+        shell.insert_text("The captain");
+        shell.press("enter");
+        expect_disk(&path, &west, list);
+        if list == "note" {
+            outside::write(&path, &open).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -7874,12 +7915,10 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let tick_both = |shell: &mut Shell| {
+    let tick_both = |shell: &mut Shell, label: &str| {
         let first = |shell: &mut Shell| {
-            let mut rows = probe::find_all("Resolve: Who sent Ira?");
-            assert_eq!(rows.len(), 2);
-            rows.sort_by_key(|row| row.top());
-            shell.click_at(rows[0].center());
+            shell.expect_unclipped(Query::link(label));
+            shell.click(&format!("Resolve: {label}"));
             shell.reload_index(None);
         };
         first(shell);
@@ -7892,7 +7931,7 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
         shell.reload_index(None);
         shell.settle();
     };
-    tick_both(&mut shell);
+    tick_both(&mut shell, "Who sent Ira? under “East”");
     expect_disk(&path, &both, "both sections are ticked");
     shell.click("Recent actions");
     let first = "Undo tick “Who sent Ira?” under “East” in Docks";
@@ -7926,7 +7965,7 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     std::fs::write(&path, &mixed).unwrap();
     shell.reload_index(None);
     shell.settle();
-    tick_both(&mut shell);
+    tick_both(&mut shell, "Who sent Ira? (1 of 2)");
     let both = mixed.replace("[ ]", "[x]");
     expect_disk(&path, &both, "both bullets are ticked");
     shell.click("Recent actions");

@@ -361,26 +361,13 @@ impl Tick {
     /// The menu follows the same task as the draft. Number its choices by
     /// what the DM sees, even when different Markdown shows the same words.
     pub fn move_choices(open: Vec<Self>) -> impl Iterator<Item = (String, String, Self)> {
-        let mut groups = HashMap::<_, Vec<usize>>::new();
-        for (at, tick) in open.iter().enumerate() {
-            groups
-                .entry((&tick.question, &tick.task.under))
-                .or_default()
-                .push(at);
-        }
-        let mut positions = vec![(0, 1); open.len()];
-        for group in groups.into_values() {
-            for (nth, &at) in group.iter().enumerate() {
-                positions[at] = (nth, group.len());
-            }
-        }
-        open.into_iter().zip(positions).map(|(tick, which)| {
-            let place = tick.place(which, !tick.task.under.is_empty());
-            (
-                format!("{:?}", tick.task),
-                format!("{}{place}", tick.question),
-                tick,
-            )
+        let tasks = open
+            .iter()
+            .map(|tick| (tick.question.as_str(), Some(&tick.task)));
+        let labels = checks::question_labels(tasks, true);
+        open.into_iter().zip(labels).map(|(tick, label)| {
+            let label = label.unwrap_or_else(|| tick.question.clone());
+            (format!("{:?}", tick.task), label, tick)
         })
     }
 
@@ -396,19 +383,8 @@ impl Tick {
         (at, count)
     }
 
-    fn place(&self, (at, count): (usize, usize), name_section: bool) -> String {
-        let mut place = String::new();
-        if count > 1 {
-            place = format!(" ({} of {count})", at + 1);
-        }
-        if name_section {
-            if self.task.under.is_empty() {
-                place.push_str(" before the first heading");
-            } else {
-                place.push_str(&format!(" under “{}”", self.task.under.join(" / ")));
-            }
-        }
-        place
+    fn place(&self, position: (usize, usize), name_section: bool) -> String {
+        checks::question_place(position, name_section.then_some(&self.task.under))
     }
 
     fn undo_subject(&self) -> String {

@@ -91,17 +91,86 @@ pub struct Found {
     pub source: super::lines::SourceLine,
     pub words: String,
     pub open_box: Option<Box<(usize, Task)>>,
+    label: Option<String>,
     /// It takes an answer: its words ask, or it stands under `Open questions`. Another line is a
     /// task.
     pub asks: bool,
 }
 
 impl Found {
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.words)
+    }
+
+    fn name_twins(lines: &mut [Self]) {
+        if lines.len() < 2 {
+            return;
+        }
+        let tasks = lines.iter().map(|line| {
+            (
+                line.words.as_str(),
+                line.open_box.as_deref().map(|(_, task)| task),
+            )
+        });
+        let labels = question_labels(tasks, false);
+        for (line, label) in lines.iter_mut().zip(labels) {
+            line.label = label;
+        }
+    }
+
     /// A broken properties block leaves the task readable but stops its edit.
     pub fn task_fault(&self, index: &ContentIndex) -> Option<String> {
         self.open_box.as_ref()?;
         index.items[self.page].property_fault()
     }
+}
+
+/// Number equal visible words in source order, even with different Markdown bullets.
+/// The Move menu always gives the heading. A list needs it only to tell sections apart.
+pub(super) fn question_labels<'a>(
+    tasks: impl ExactSizeIterator<Item = (&'a str, Option<&'a Task>)>,
+    moving: bool,
+) -> Vec<Option<String>> {
+    let mut labels = vec![None; tasks.len()];
+    let mut groups = BTreeMap::<_, BTreeMap<_, Vec<usize>>>::new();
+    for (at, (words, task)) in tasks.enumerate() {
+        let under = task.map(|task| task.under.as_slice());
+        groups
+            .entry(words)
+            .or_default()
+            .entry(under)
+            .or_default()
+            .push(at);
+    }
+    for (words, sections) in groups {
+        let several = sections.len() > 1;
+        for (under, rows) in sections {
+            let heading = under.filter(|name| several || moving && !name.is_empty());
+            if rows.len() == 1 && heading.is_none() {
+                continue;
+            }
+            for (nth, &at) in rows.iter().enumerate() {
+                let place = question_place((nth, rows.len()), heading);
+                labels[at] = Some(format!("{words}{place}"));
+            }
+        }
+    }
+    labels
+}
+
+pub(super) fn question_place((at, count): (usize, usize), under: Option<&[String]>) -> String {
+    let mut place = String::new();
+    if count > 1 {
+        place = format!(" ({} of {count})", at + 1);
+    }
+    if let Some(under) = under {
+        if under.is_empty() {
+            place.push_str(" before the first heading");
+        } else {
+            place.push_str(&format!(" under “{}”", under.join(" / ")));
+        }
+    }
+    place
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -544,6 +613,7 @@ impl Words {
                 asks: under_questions(line.heading.as_deref()) || words.trim_end().ends_with('?'),
                 words,
                 open_box: None,
+                label: None,
             };
             if let Some(done) = line.task {
                 let list = if done { &mut resolved } else { &mut questions };
@@ -570,6 +640,8 @@ impl Words {
                 }
             }
         }
+        Found::name_twins(&mut questions);
+        Found::name_twins(&mut resolved);
         Arc::new(Self {
             questions: questions.into(),
             resolved: resolved.into(),

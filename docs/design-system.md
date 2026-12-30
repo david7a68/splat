@@ -3249,7 +3249,10 @@ heading. Another task has only its checkbox. The checkbox
 `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
 the decision and ticks the task. Each act has an Undo. Undoing an answer restores the question and its exact
 draft, including spaces. Redo saves the same answer only if the question and the restored draft still match.
-Name the answer in **Recent actions**. For identical questions under one heading, keep each draft with its
+When questions in one list of a note read alike, give the section if it differs and the position
+within the section for repeats. Use the same words on the question, its checkbox and its answer
+controls in both the list and the note. Name the answer in **Recent actions**.
+For identical questions under one heading, keep each draft with its
 question through a tick, a save, Undo and Redo. Undo the answers in reverse order. A press on an earlier
 Undo names the change to undo first. Show the position when two answers have the same words.
 If the same question appears under different headings in a note, name the section in the result,

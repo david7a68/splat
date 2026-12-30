@@ -540,7 +540,7 @@ fn found_lines(
     for (at, line) in lines.iter().enumerate() {
         let excerpt = line.source;
         let place = ("world-check-line", slot(line));
-        let link = kit::Link::object(place, line.words.clone(), None)
+        let link = kit::Link::object(place, line.label().to_owned(), None)
             .wrap()
             .on_click(act(cx, move |root, _, index, _, _| {
                 if index.position(id).is_some() {
@@ -707,8 +707,8 @@ pub(super) fn answer_button(
 
 type QuestionStop = Option<(&'static str, usize)>;
 
-enum AnswerTarget {
-    Question((&'static str, usize), QuestionStop),
+enum AnswerTarget<'a> {
+    Question((&'static str, usize), QuestionStop, &'a str),
     Missing(SharedString),
 }
 
@@ -719,14 +719,14 @@ fn after_question(next: QuestionStop, window: &gpui::Window, cx: &mut gpui::App)
 
 fn answer_editor(
     draft: &AnswerDraft,
-    target: AnswerTarget,
+    target: AnswerTarget<'_>,
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let (id, words) = (draft.id, &draft.tick.answer);
-    let (question, next, blocked) = match target {
-        AnswerTarget::Question(at, next) => (Some(at), next, None),
-        AnswerTarget::Missing(help) => (None, None, Some(help)),
+    let (question, next, blocked, label) = match target {
+        AnswerTarget::Question(at, next, label) => (Some(at), next, None, label),
+        AnswerTarget::Missing(help) => (None, None, Some(help), draft.tick.question.as_str()),
     };
     let focus = focus.take_if(|answer| *answer == id).is_some();
     let save =
@@ -744,7 +744,7 @@ fn answer_editor(
         };
     let empty = words.is_empty();
     let part = move |part: &str| SharedString::from(format!("world-answer-{part}-{id}"));
-    let named = |act: &str| format!("{act} answer to {}", draft.tick.question);
+    let named = |act: &str| format!("{act} answer to {label}");
     let field = kit::TextField::new(part("words"), words.clone())
         .name(named("Your"))
         .placeholder("What did you decide?")
@@ -808,8 +808,8 @@ pub(super) fn question_row(
     let row = kit::flex_row();
     let action = if resolved { "Reopen" } else { "Resolve" };
     let tick_box = kit::Checkbox::new(("world-tick", at), "", resolved)
-        .of_line(line.words.clone())
-        .name(format!("{action}: {}", line.words));
+        .of_line(line.label().to_owned())
+        .name(format!("{action}: {}", line.label()));
     let tick_box = match tick.clone() {
         Some(tick) => Some(tick_box.on_click(cx.listener(move |root, _, window, cx| {
             if root.app.world_page.decide(tick.clone()) {
@@ -826,7 +826,7 @@ pub(super) fn question_row(
     };
     let start = tick
         .filter(|_| !resolved && line.asks)
-        .map(|tick| answer_button(tick, at, &line.words, cx).in_line());
+        .map(|tick| answer_button(tick, at, line.label(), cx).in_line());
     let row = row
         .items_start()
         .child(div().w(theme::XXL).flex_none().children(tick_box))
@@ -835,7 +835,12 @@ pub(super) fn question_row(
         .children(start);
     match answer {
         Some(draft) => {
-            let editor = answer_editor(draft, AnswerTarget::Question(question, next), focus, cx);
+            let editor = answer_editor(
+                draft,
+                AnswerTarget::Question(question, next, line.label()),
+                focus,
+                cx,
+            );
             let editor = div().pl(theme::XXL).child(editor);
             kit::v_flex().child(row).child(editor).into_any_element()
         }
