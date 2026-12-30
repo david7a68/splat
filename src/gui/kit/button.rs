@@ -25,6 +25,7 @@ enum Start {
     Normal,
     Hanging,
     Flush,
+    AfterLink,
 }
 
 #[derive(IntoElement)]
@@ -534,7 +535,13 @@ impl RenderOnce for Button {
                 .when(middle, |button| button.justify_center());
         }
         button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
-        button = if self.glyph {
+        button = if self.start == Start::AfterLink {
+            // The wrapping link already has XS at its right edge, just like icon_after.
+            button
+                .w(IconButton::SIZE)
+                .icon_font(Type::Body)
+                .child(self.label.clone())
+        } else if self.glyph {
             let button = button.w(IconButton::SIZE).justify_center();
             button.icon_font(Type::Heading).child(self.label.clone())
         } else {
@@ -765,6 +772,14 @@ impl Button {
         let mut button = Self::quiet(id, icon).name(name).density(Density::Read);
         button.glyph = true;
         button
+    }
+
+    /// A separate change target after a wrapping link, aligned like a value's trailing caret.
+    pub fn link_caret(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self {
+            start: Start::AfterLink,
+            ..Self::new(id, crate::gui::icons::DOWN, name)
+        }
     }
 
     /// The icon stands for the words, which stay the name.

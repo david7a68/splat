@@ -366,9 +366,12 @@ impl ContentIndex {
                 copies.push(DuplicateCopy::campaign(campaign, &entry.entry));
             }
         }
+        let claimed: HashMap<_, Arc<[DuplicateCopy]>> = claimed
+            .into_iter()
+            .map(|(id, group)| (id, group.into()))
+            .collect();
         let mut duplicate_world = BTreeMap::new();
         for group in claimed.values() {
-            let group: Arc<[DuplicateCopy]> = group.clone().into();
             for copy in group.iter() {
                 duplicate_world.insert(copy.path().to_owned(), group.clone());
             }
@@ -455,7 +458,7 @@ impl ContentIndex {
             items: items.into_iter().map(Arc::new).collect(),
             usable,
             duplicate_world: Arc::new(duplicate_world),
-            duplicate_world_ids: Arc::new(claimed.into_keys().collect()),
+            duplicate_world_ids: Arc::new(claimed),
             errors: errors.into(),
             generation,
             last_full_read: generation,

@@ -335,7 +335,7 @@ Read the part's doc comment and its callers. See
 | Give a short effect beside a button label | [`Button::suffix`](../src/gui/kit/button.rs) shows the amount in small muted type, separate from the shortcut | Give the full effect in the hint |
 | Keep values below a heading visible | [`Button::hint_above`](../src/gui/kit/button.rs) puts the keyboard hint above the button when it fits. This leaves the pointer hint unchanged | Use this on tracker headings, tile tab controls and the Rest party button above the players |
 | Keep a warning below a button visible | [`Button::warning_below`](../src/gui/kit/button.rs) puts the hint above the button on hover and keyboard focus | Use this for Undo and Redo on fight results. `MenuButton::in_field` does this for a field with a warning |
-| Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
+| Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a wrapping link and opens the choices under it from `IconButton::link_caret` | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, options, match marks, navigation, Edit match and Replace. When a roll changes, the active field takes the keyboard back. Replace ignores an Enter meant for that roll or a preview. Both fields let the input method finish first. The kit distinguishes each match from the passage below it and keeps the marks visible through a selection. [`Pane::reads`](../src/gui/kit/panes.rs) names the document when the reader takes the keyboard. `panes::on_read` reports when the DM uses a preview | The title of the open document, which documents share the same `FindHandle` and when a preview counts as a visit |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
@@ -495,7 +495,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.hint_above()`, `.warning_below()`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.no_return()`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.always_show_focus()`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. On hover a hint or blocked reason stays clear of the button row. `button::visual_hint(control, words, focused)` shares hover and focus placement with a control that supplies its own accessible description. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `always_show_focus` a button shows its ring whenever it has the keyboard, even after a mouse click. `focus_handle` also does this for a handle supplied by the page. Use `hint_above` on a heading button if its keyboard hint would hide a value below it. Use `warning_below` when a warning under the button needs to stay visible on hover and keyboard focus. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
-| Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
+| Icon button | `IconButton::new(id, glyph, name)`, `IconButton::link_caret(id, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Use `link_caret` after a wrapping link. Its target starts at the link’s edge and the caret has the same gap as on a value button. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)`, `OpenFile::Edit(path)` or `OpenFile::Folder(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()`. Use `OpenFile::commands(path)` on a row | Open a file in its usual app or in Obsidian, or a folder in the file manager. The window checks the path when the DM presses the link |
 | Link (`link`) | `Link::new(id, words)` for a move to a place or a web address, `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.strong()`, `.detail()`, `.wrap()`, `.cut()`, `.ends_with(mark, color)`, `.hint(words)`, `.name(words)`, `.blocked(reason)`, `.on_click(f)` | A move to another place, never an act that changes data. `Link::new` has a quiet line. `Link::object` is a name: its line shows on hover and on focus. Use it with `None` for a name that has no card. `.strong()` sets a name apart from words on its line, and `.detail()` is for words from the object below its name. At least `XL` wide and 24 px high. One line by default. The ring of a link that wraps or is cut ends in its column. A comma or a full stop directly after a link goes in `.ends_with`, inside the ring. `.wrap()` is for words of unknown length: in a row it gives way to the other parts and wraps. `.cut()` gives way and keeps one line, cut with `…`. For `Link::object`, the host finds the destination `to` once; the link then has its card, and Ctrl+click, a middle click or Ctrl+Enter opens the object beside, in Lookup. A link to a place or a web address has no second place to open in |
@@ -3084,6 +3084,7 @@ narrow pane has to wrap the open field:
   The words for Status come from the type: an NPC is alive, dead or missing. A press on the word that the note
   has writes nothing.
 - A link stays a link. The button after it, `Change <label>`, chooses another note.
+  Its caret and the one after a value such as Status have the same size and gap.
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name. In a value of
   one link the name is a link: a press opens the choices with the name in the search and Create at hand.
 - A link whose name several notes have is `<name> · Several notes have this name` in the warning tone. A press on
@@ -3249,7 +3250,10 @@ heading. Another task has only its checkbox. The checkbox
 `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
 the decision and ticks the task. Each act has an Undo. Undoing an answer restores the question and its exact
 draft, including spaces. Redo saves the same answer only if the question and the restored draft still match.
-Name the answer in **Recent actions**. For identical questions under one heading, keep each draft with its
+When questions in one list of a note read alike, give the section if it differs and the position
+within the section for repeats. Use the same words on the question, its checkbox and its answer
+controls in both the list and the note. Name the answer in **Recent actions**.
+For identical questions under one heading, keep each draft with its
 question through a tick, a save, Undo and Redo. Undo the answers in reverse order. A press on an earlier
 Undo names the change to undo first. Show the position when two answers have the same words.
 If the same question appears under different headings in a note, name the section in the result,
@@ -3280,6 +3284,8 @@ DM can choose an open question for those words. Keep any newer draft in place.
 `One name on two notes` and `Said twice`. Under Notes to write, **New note…** starts the note, and
 `Repair in <path>` opens the link in its source, Session notes included. A link shows its first six notes, and
 **Show N more** for the rest. A note with no words yet raises no suggestion.
+When a group title scrolls out of view, its title and advice replace the introduction above
+the list. Follow the top row through a return or an edit. Keep the list at the same height.
 
 ### New notes and NPCs
 
@@ -3353,6 +3359,10 @@ under the title.
 **Go to line N**. **Save repaired note** is blocked while the draft is still wrong. **Close note** keeps the
 draft. A disk change shows both versions. To overwrite there has no Undo, so it asks first. A file that is not
 text opens in no editor: name the file and its fault in the footer.
+
+When several files claim the ID of a draft’s note, World and Lookup name the files and offer
+**Check copies**. Open the existing repair choices without submitting the draft. Keep **Copy my draft**
+and **Discard** available. Once a single file has the ID, its reader can resume the draft.
 
 ### Roll tables in a note
 

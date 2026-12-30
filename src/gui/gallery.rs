@@ -464,8 +464,8 @@ fn controls<V: Host>(
             gallery.picked = Some(pick);
             kit::Answer::Took
         });
-    let change = kit::IconButton::new("g-value-change", icons::DOWN, "Change next fight");
-    let next = kit::Link::object("g-value-link", "Bridge Ambush", None);
+    let change = kit::IconButton::link_caret("g-value-change", "Change next fight");
+    let next = kit::Link::object("g-value-link", "Bridge Ambush", None).wrap();
     let next = kit::Picker::new("g-value-picker", "Next fight", Fights, cx)
         .on_value(next.on_click(press(cx, "Bridge Ambush")), change)
         .removal(Some("Clear value"))

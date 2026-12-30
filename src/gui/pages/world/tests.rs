@@ -2040,12 +2040,26 @@ fn world_long_lists_layout() {
         let new = shell.expect_unclipped("id:world-new-0").right();
         assert!((end - px(1.)..=end).contains(&new), "{new} at {end}");
         shell.capture_layout("world-suggestions");
-        shell.expect_unclipped("Repair Missing 01 in Trail.md");
+        let start = shell.expect_unclipped("Repair Missing 01 in Trail.md");
+        let scroll = |shell: &mut Shell, by| {
+            let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by)));
+            shell.scroll(start.center(), delta, Default::default());
+        };
+        scroll(shell, -320.);
+        shell.expect_contains("Notes to write · These links have no note.");
+        shell.capture_layout("world-suggestions-reason");
+        let deep = rows(shell, "Missing ");
+        scroll(shell, 320.);
+        assert_eq!(
+            shell.expect_unclipped("Repair Missing 01 in Trail.md"),
+            start
+        );
+        shell.expect_words(crate::world::page::PROBLEMS_INTRO);
         shell.expect_contains("Find Missing 01.");
         shell.click("New note for Missing 01");
         assert!(shell.read_app(|app| new_name(app) == "Missing 01"));
         shell.expect_contains("Notes/Missing 01.md");
-        ([questions, missing, inside, remaining], summaries)
+        ([questions, missing, inside, remaining, deep], summaries)
     });
     let sizes = sizes.map(|(rows, summaries)| {
         assert_eq!(
@@ -2060,6 +2074,7 @@ fn world_long_lists_layout() {
         "Things to check",
         "The notes of a place",
         "Questions below an unfinished answer",
+        "Things to check below the fixed reason",
     ];
     for (i, name) in names.into_iter().enumerate() {
         let views = sizes.map(|rows| rows[i]);
@@ -2376,7 +2391,13 @@ fn things_to_check_keep_the_place_in_the_second_list() {
                 && notes[0].as_str() < "Loner 096"
         });
         assert!(middle, "scroll partway into {section}");
+        let reason = format!("{section} · ");
+        shell.expect_contains(&reason);
         let old = top(shell);
+        shell.click_starting("Tasks and questions ·");
+        shell.click_starting("Things to check · ");
+        assert_eq!(top(shell), old, "same first note and offset after a visit");
+        shell.expect_contains(&reason);
         let kept = |s: &mut Shell| {
             let (title, notes, within) = top(s);
             assert_eq!(title, section);
@@ -2491,6 +2512,7 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         assert!(before.2 > px(0.) && before.1.len() == 6);
         batch(shell, true);
         let half = top(shell);
+        shell.expect_contains(&reason);
         assert_eq!(half.1.get(..3), Some(&before.1[3..]));
         assert_eq!(half.2, before.2);
         batch(shell, false);
@@ -2525,6 +2547,7 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         assert_eq!(back.0, section);
         assert_eq!(back.1.get(..5), Some(&left.1[1..]));
         assert_eq!(back.2, left.2);
+        shell.expect_contains(&reason);
         shell.capture_step(&format!("world-check-return__{label}"));
         change_check_note(shell, path, text);
         assert_eq!(top(shell), left, "back at the group the DM scrolled to");
@@ -3557,6 +3580,49 @@ fn creation_path(shell: &mut Shell, capture: &str) {
     shell.press("escape");
 }
 
+/// Measure the gap from the letters to the first painted pixel of the caret.
+fn check_fact_carets(shell: &mut Shell) {
+    let shot = shell.screenshot();
+    let scale = shot.width() as f32 / f32::from(shell.size().width);
+    let labels = shell.drawn_words();
+    let pixel = |at: Pixels| (f32::from(at) * scale).round() as u32;
+    let gap = |words: &str, button: Bounds<Pixels>| {
+        let label = labels
+            .iter()
+            .find(|(text, at)| {
+                text == words
+                    && (at.center().y - button.center().y).abs() < px(2.)
+                    && at.right() <= button.right()
+                    && at.right() >= button.left() - XS - px(1.)
+            })
+            .unwrap_or_else(|| panic!("missing {words} at {button:?}"))
+            .1;
+        let start = pixel(label.right() + XS);
+        let ink = (start..pixel(button.right())).find(|&x| {
+            (pixel(button.center().y - XS)..=pixel(button.center().y + XS))
+                .any(|y| shot.get_pixel(x, y)[0] > 100)
+        });
+        let x = ink.unwrap_or_else(|| panic!("no caret after {words}"));
+        x - pixel(label.right())
+    };
+    let status = gap("Alive", shell.expect_unclipped("Change Status"));
+    for (words, control) in [
+        ("Emberfall", "Change Place"),
+        ("Emberfall Watch", "Change Member of"),
+    ] {
+        let link = shell.expect_unclipped(Query::link(words));
+        let button = shell.expect_unclipped(control);
+        assert!(
+            link.right() <= button.left() && button.size.width >= crate::gui::theme::MIN_TARGET
+        );
+        let after = gap(words, button);
+        assert!(
+            after.abs_diff(status) <= 2,
+            "{words} has {after} pixels, Alive has {status}"
+        );
+    }
+}
+
 /// Who this is and what they want stand at the top, and a value changes in its place.
 #[test]
 fn world_facts_layout() {
@@ -3589,6 +3655,9 @@ fn world_facts_layout() {
         shell.show_page(Page::World);
         shell.open_note(pell);
         shell.capture_layout("world-facts");
+        if shell.size() == default_size() {
+            check_fact_carets(shell);
+        }
         let text = shell.expect_bounds("Text", "the text of the note").top();
         let first = shell.expect_unclipped("Change type");
         let line = first.top();
@@ -5360,6 +5429,90 @@ fn world_rows_go_to_another_place() {
         (form.kind.clone(), form.place.as_ref().unwrap().name.clone())
     });
     assert_eq!(named, ("npc".into(), "Long Hall".into()));
+}
+
+#[test]
+fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
+    use super::reader::Host;
+    for (host, name) in [
+        (Host::World, "world-log-copies"),
+        (Host::Lookup, "lookup-log-copies"),
+    ] {
+        let rooms = harness::layouts(name, Seed::Campaign, |shell| {
+            let file = "Factions/Garrow Watch.md";
+            let other = "Factions/Garrow Watch copy.md";
+            let prose = "A watchman takes the north bridge at dusk.\n\n".repeat(90);
+            let id = shell.flat_note(file, "splat_type: faction", &prose);
+            let root = shell.campaign().path;
+            let original = root.join(file);
+            let copy = root.join(other);
+            let before = read_note(&original);
+            if host == Host::Lookup {
+                shell.show_page(Page::Party);
+                shell.reload_index(Some(id));
+                look_up(shell, "Garrow Watch");
+            } else {
+                shell.show_page(Page::World);
+                shell.open_note(id);
+            }
+            let words = "The bridge is clear.";
+            shell.type_in("Add to Log", words);
+            std::fs::copy(&original, &copy).unwrap();
+            shell.reload_index(None);
+            shell.settle();
+            shell.expect_contains("These files have the same note ID");
+            shell.expect_contains(file);
+            shell.expect_contains(other);
+            assert!(!shell.has_text(|s| s.contains("was deleted")));
+            let check = "Check copies of Garrow Watch";
+            shell.expect_unclipped(check);
+            shell.expect_unclipped("Copy my draft");
+            shell.expect_unclipped("Discard");
+            shell.capture_layout(name);
+            shell.click(check);
+            let separate = "Make Garrow Watch copy.md a separate note";
+            shell.scroll_into_view(separate);
+            for action in [separate, "Make Garrow Watch.md a separate note"] {
+                shell.expect_unclipped(action);
+                shell.expect_unclipped(&format!("label:{action}"));
+            }
+            // The message follows the content, even when no note is open. Measure the
+            // reader once Check copies has opened the long note above the message.
+            shell.capture_layout(&format!("{name}-repair"));
+            let room = shell.update(|root, _, _| {
+                let shown = host.reader(root).showing().expect("a copy is open");
+                host.jump(root).scroll(shown).bounds().size.height
+            });
+            shell.click(separate);
+            shell.reload_index(Some(id));
+            expect_disk(&original, &before, "repair does not submit the draft");
+            let repaired = read_note(&copy);
+            assert_ne!(before, repaired, "the copy has a new ID");
+            if host == Host::Lookup {
+                shell.update_and_notify(|root| root.app.lookup.open_id(id));
+            } else {
+                shell.show_note(id);
+            }
+            shell.click("Log line for Garrow Watch");
+            shell.press("enter");
+            assert!(read_note(&original).contains(words));
+            expect_disk(&copy, &repaired, "only the original gets the line");
+
+            shell.type_in("Add to Log", "A second line.");
+            std::fs::remove_file(&original).unwrap();
+            shell.reload_index(None);
+            shell.settle();
+            shell.expect_contains("was deleted");
+            shell.expect_no_target(check, "the copy no longer has that ID");
+            shell.click("Copy my draft");
+            assert_eq!(shell.clipboard_text().as_deref(), Some("A second line."));
+            room
+        });
+        assert!(
+            rooms.minimum < rooms.narrow && rooms.desktop < rooms.tall,
+            "{name}: a taller reader shows more of the copy above the draft: {rooms:?}"
+        );
+    }
 }
 
 #[test]
@@ -7641,14 +7794,14 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let row = |name, at: usize| {
-        let mut pair = probe::find_all(name);
-        assert_eq!(pair.len(), 2, "two controls named {name}");
-        pair.sort_by_key(|at| at.top());
-        pair[at].center()
-    };
-    let first = |name| row(name, 0);
-    shell.click_at(first("Resolve: Who sent Ira?"));
+    let first = "Who sent Ira? (1 of 2)";
+    let second = "Who sent Ira? (2 of 2)";
+    for label in [first, second] {
+        shell.expect_unclipped(Query::link(label));
+        shell.expect_unclipped(&format!("Resolve: {label}"));
+        shell.expect_unclipped(&format!("Answer {label}"));
+    }
+    shell.click(&format!("Resolve: {first}"));
     shell.reload_index(None);
     shell.settle();
     shell.click("Resolve: Who sent Ira?");
@@ -7676,27 +7829,30 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
 
     let captain = "Undo discard of Who sent Ira? (1 of 2) · The captain";
     let ferryman = "Undo discard of Who sent Ira? (2 of 2) · The ferryman";
-    for (at, answer) in ["The captain", "The ferryman"].into_iter().enumerate() {
-        shell.click_at(row("Answer Who sent Ira?", at));
+    for (label, answer) in [(first, "The captain"), (second, "The ferryman")] {
+        shell.click(&format!("Answer {label}"));
         shell.insert_text(answer);
         shell.press("escape");
-        shell.click("Discard answer to Who sent Ira?");
+        shell.click(&format!("Discard answer to {label}"));
     }
     shell.click("Recent actions");
     shell.expect_unclipped(captain);
     shell.expect_unclipped(ferryman);
     shell.capture("world-identical-answers__00-discards__960x640");
-    for (label, answer) in [(captain, "The captain"), (ferryman, "The ferryman")] {
-        shell.click(label);
+    for (undo, label, answer) in [
+        (captain, first, "The captain"),
+        (ferryman, second, "The ferryman"),
+    ] {
+        shell.click(undo);
         shell.settle();
-        shell.click("Your answer to Who sent Ira?");
+        shell.click(&format!("Your answer to {label}"));
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some(answer));
         shell.press("ctrl-a backspace escape");
     }
     expect_disk(&path, &before, "Undo discard does not submit an answer");
 
-    shell.click_at(first("Answer Who sent Ira?"));
+    shell.click(&format!("Answer {first}"));
     shell.insert_text("The captain");
     shell.press("enter");
     shell.reload_index(None);
@@ -7731,7 +7887,7 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     shell.reload_index(None);
     shell.settle();
     expect_disk(&path, &before, "the earlier answer can now be undone");
-    shell.click_at(first("Your answer to Who sent Ira?"));
+    shell.click(&format!("Your answer to {first}"));
     shell.press("ctrl-a");
     shell.insert_text("The harbour master");
     shell.press("enter");
@@ -7835,12 +7991,50 @@ fn repeated_ticks_and_unfinished_answers_give_the_next_step() {
     shell.click(Query::menu(west));
     shell.settle();
     expect_disk(&path, &sections, "only Save writes the chosen answer");
-    shell.click("Save answer to Who sent Ira?");
+    shell.click(&format!("Save answer to {west}"));
     let saved = sections.replace(
         "## West\n- [ ] Who sent Ira?",
         "## West\n- [x] Who sent Ira? The captain",
     );
     expect_disk(&path, &saved, "the two questions in East stay open");
+}
+
+#[test]
+fn the_note_and_tasks_can_answer_west_by_name() {
+    let mut shell = world_over("world-answer-west", Seed::Campaign, small_size());
+    let body = "## East\n- [ ] Who sent Ira?\n\n## West\n- [ ] Who sent Ira?\n";
+    let id = shell.flat_note("Docks.md", "splat_type: location", body);
+    let path = shell.campaign().path.join("Docks.md");
+    let open = read_note(&path);
+    let west = open.replace(
+        "## West\n- [ ] Who sent Ira?",
+        "## West\n- [x] Who sent Ira? The captain",
+    );
+    shell.screen_reader();
+    for list in ["note", "tasks"] {
+        shell.open_note(id);
+        if list == "note" {
+            shell.click("Answer questions (2)");
+        } else {
+            shell.click_starting("Tasks and questions ·");
+            shell.type_in("Filter tasks and questions", "Who sent Ira");
+        }
+        for section in ["East", "West"] {
+            let label = format!("Who sent Ira? under “{section}”");
+            shell.expect_unclipped(Query::link(&label));
+            shell.accessible("Button", &format!("Answer {label}"));
+            shell.accessible("CheckBox", &format!("Resolve: {label}"));
+        }
+        shell.capture_step(&format!("world-answer-west__{list}"));
+        shell.click("Answer Who sent Ira? under “West”");
+        shell.expect_focus("Your answer to Who sent Ira? under “West”");
+        shell.insert_text("The captain");
+        shell.press("enter");
+        expect_disk(&path, &west, list);
+        if list == "note" {
+            outside::write(&path, &open).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -7855,12 +8049,14 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let tick_both = |shell: &mut Shell| {
+    let tick_both = |shell: &mut Shell, labels: [&str; 2]| {
         let first = |shell: &mut Shell| {
-            let mut rows = probe::find_all("Resolve: Who sent Ira?");
-            assert_eq!(rows.len(), 2);
-            rows.sort_by_key(|row| row.top());
-            shell.click_at(rows[0].center());
+            let [first, second] = labels.map(|label| {
+                shell.expect_unclipped(Query::link(label));
+                shell.expect_unclipped(&format!("Resolve: {label}"))
+            });
+            assert!(first.top() < second.top(), "source order");
+            shell.click_at(first.center());
             shell.reload_index(None);
         };
         first(shell);
@@ -7873,7 +8069,10 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
         shell.reload_index(None);
         shell.settle();
     };
-    tick_both(&mut shell);
+    tick_both(
+        &mut shell,
+        ["Who sent Ira? under “East”", "Who sent Ira? under “West”"],
+    );
     expect_disk(&path, &both, "both sections are ticked");
     shell.click("Recent actions");
     let first = "Undo tick “Who sent Ira?” under “East” in Docks";
@@ -7907,7 +8106,10 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     std::fs::write(&path, &mixed).unwrap();
     shell.reload_index(None);
     shell.settle();
-    tick_both(&mut shell);
+    tick_both(
+        &mut shell,
+        ["Who sent Ira? (1 of 2)", "Who sent Ira? (2 of 2)"],
+    );
     let both = mixed.replace("[ ]", "[x]");
     expect_disk(&path, &both, "both bullets are ticked");
     shell.click("Recent actions");

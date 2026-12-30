@@ -79,7 +79,7 @@ pub(super) fn note_questions(
     let mut section = kit::QuietSection::new(key, title);
     for (row, question) in questions.iter().take(8).enumerate() {
         let place = ("world-note-question", row);
-        let words = kit::Link::object(place, question.words.clone(), None)
+        let words = kit::Link::object(place, question.label().to_owned(), None)
             .wrap()
             .on_click(on_note(
                 cx,
