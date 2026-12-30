@@ -1725,8 +1725,40 @@ fn next_turn_stays_under_the_pointer() {
         give(shell, &who, "Bless 1 round");
         shell.expect_unclipped("id:run-turn-reminders");
         shell.capture_layout("run-turns");
+        // The same cue belongs to both injured players, even when one condition is longer.
+        for (name, max, condition) in [
+            ("Iselle Marrowind", "/38", "Prone"),
+            ("Kestrel Dunmoor", "/41", "Poisoned"),
+        ] {
+            let start = format!("{name}, ");
+            let row =
+                shell.target_starting(Query::under("run-roster", &start).role(gpui::Role::Group));
+            assert!(row.contains("Bloodied") && row.contains(condition), "{row}");
+            let row = shell.expect_unclipped(&row);
+            let words = shell.drawn_in(row);
+            assert!(
+                words.contains(condition) && !words.contains("Bloodied"),
+                "{words}"
+            );
+            let mark = format!("Bloodied mark of {name}");
+            let mark = shell.expect_unclipped(Query::under("run-roster", &mark));
+            assert!(row.contains(&mark.center()));
+            let (_, hp) = shell
+                .unique_text(|text, at| text == max && row.contains(&at.center()))
+                .unwrap();
+            assert!(mark.left() >= hp.right() && mark.left() <= hp.right() + theme::S);
+        }
+        shell.expect_no_target("Bloodied mark of Brannoch Vale", "above half HP");
         let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
         let shortcut = shell.shows_text("Ctrl+Enter");
+        let names = shell.drawn_words();
+        let name = names
+            .iter()
+            .find(|(word, at)| roster.contains(&at.center()) && word.starts_with("Sable,"))
+            .expect("the guardian's name");
+        let letters = name.0.chars().count();
+        let last = shell.bounds("Ember Cultist 3");
+        let all = last.is_some_and(|row| row.bottom() <= roster.bottom());
         round(shell);
         assert!(
             shell.drawn_words().iter().any(|(word, at)| {
@@ -1741,8 +1773,17 @@ fn next_turn_stays_under_the_pointer() {
             assert_eq!(shell.size(), gpui::size(px(1280.), px(720.)));
             round(shell);
         }
-        (roster.size, shortcut)
+        (roster.size, shortcut, letters, all)
     });
+    assert!(
+        !views.minimum.3 && views.narrow.3,
+        "height shows the last turn"
+    );
+    assert!(
+        views.compact.2 < views.desktop.2,
+        "width reveals more of the name"
+    );
+    assert!(views.tall.3 && views.full_4k.3);
     assert!(views.narrow.0.height > views.minimum.0.height);
     assert!(views.desktop.0.width > views.compact.0.width);
     assert!(views.tall.0.height > views.desktop.0.height);

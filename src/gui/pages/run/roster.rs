@@ -1,6 +1,6 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
-use crate::design::{hp_state, hp_word};
+use crate::design::{HpState, hp_state, hp_word};
 use crate::encounter_run::effect::{self, Move, Time};
 use crate::encounter_run::rolling::{RowChoice, SAVES, Share};
 use crate::encounter_run::view;
@@ -464,11 +464,25 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
     })
 }
 
+/// The roster and the Fight tile keep the same mark with the HP number.
+pub(crate) fn hp_mark(p: &Participant) -> Option<gpui::Div> {
+    let (icon, word, color) = kit::hp::word(p.hp(), p.max_hp)?;
+    Some(kit::target(
+        kit::icon(icon, Type::Small, color),
+        format!("{word} mark of {}", p.shown_name()),
+    ))
+}
+
+fn bloodied(p: &Participant) -> bool {
+    p.present && hp_state(p.hp(), p.max_hp) == HpState::Bloodied
+}
+
 /// The numbers of a creature's HP as a row and the head of the card show them.
 struct Reading {
     hp: String,
     max: String,
     temp: i64,
+    bloodied: bool,
     /// The mark of the last step: what it did to the HP, or that it put the row in the fight.
     change: Option<(Type, Hsla, String)>,
 }
@@ -492,6 +506,7 @@ impl Reading {
             hp: number(p.hp()),
             max: crate::design::fraction("", number(p.max_hp)),
             temp: p.temporary_hp,
+            bloodied: bloodied(p),
             change,
         }
     }
@@ -504,6 +519,8 @@ impl Reading {
             hp: number(most),
             max: crate::design::fraction("", number(p.max_hp)),
             temp: p.temporary_hp,
+            // A hit that crosses half HP must not move the names.
+            bloodied: p.present && p.max_hp.is_some_and(|max| max >= 2),
             change: change.map(|words| (Type::Numeral, colors().muted, words)),
         }
     }
@@ -530,9 +547,13 @@ impl Reading {
         });
         let change = self.change.as_ref();
         let change = change.map(|(ty, _, words)| theme::S + width(*ty, scale.hp * 0.8, words));
+        let mark = self
+            .bloodied
+            .then(|| theme::XS + kit::measure::icon_width(window, Type::Small, icons::BLOODIED));
         // The bold numerals are the widest ones.
         width(Type::NumeralLarge, scale.hp, &self.hp)
             + width(Type::Numeral, scale.hp_max, &self.max)
+            + mark.unwrap_or_default()
             + temp.unwrap_or_default()
             + change.unwrap_or_default()
     }
@@ -573,7 +594,11 @@ pub(super) fn life(
         reading.change = None;
     }
     let Reading {
-        hp, max, change, ..
+        hp,
+        max,
+        bloodied,
+        change,
+        ..
     } = reading;
     let line = px(scale.hp);
     // Every part stands on the baseline of the current HP.
@@ -594,6 +619,11 @@ pub(super) fn life(
         .child(
             kit::flex_row()
                 .child(reading)
+                .children(
+                    hp_mark(p)
+                        .filter(|_| bloodied)
+                        .map(|mark| kit::h_flex().h(line).ml(theme::XS).child(mark)),
+                )
                 .when(p.temporary_hp > 0, |line| {
                     let temp = kit::hp::temp(p.temporary_hp, whole).ml(theme::XS);
                     line.child(part(Type::Small, Type::Small.size(), temp))
@@ -715,6 +745,8 @@ struct Widths {
 /// condition and the count, and the facts that show when there is room.
 #[derive(Default)]
 pub(super) struct States {
+    /// The HP number already carries this mark. Keep its word for speech, hints and setup details.
+    by_hp: Option<Part>,
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
     note: Option<Part>,
@@ -734,6 +766,7 @@ impl States {
         let conflict = sync == Some(SyncState::Conflict);
         let sync = sync.map(sync_status);
         let sync = sync.map(|status| part(status.word.to_string(), status.color).icon(status.icon));
+        let mut by_hp = None;
         let mut first = Vec::new();
         let mut last = Vec::new();
         let out = run.state().sits_out(index);
@@ -741,13 +774,18 @@ impl States {
             first.push(part("Absent", c.muted).icon(icons::ABSENT));
         } else {
             let hp = hp_word(p.hp(), p.max_hp);
-            first.extend(hp.map(|(icon, word, color)| {
+            let hp = hp.map(|(icon, word, color)| {
                 let color = if out { c.muted } else { theme::color(color) };
                 Part {
                     said: true,
                     ..part(word, color).icon(icon)
                 }
-            }));
+            });
+            if bloodied(p) {
+                by_hp = hp;
+            } else {
+                first.extend(hp);
+            }
             if p.initiative.is_none() && run.state().phase != Phase::Setup {
                 let name = format!("No initiative for {who}");
                 first.push(part("No initiative", c.accent).act(name, Run::open_initiative));
@@ -909,6 +947,7 @@ impl States {
             })
         });
         let mut states = Self {
+            by_hp,
             first,
             conditions,
             note,
@@ -950,7 +989,7 @@ impl States {
             Some((words, color))
         };
         let one = |part: Part| (part.words, part.color);
-        let words = self.first.into_iter().map(one);
+        let words = self.by_hp.into_iter().chain(self.first).map(one);
         let words = words.chain(self.conditions.into_iter().filter_map(whole));
         let words = words.chain(self.note.into_iter().map(one));
         words.chain(self.last.into_iter().map(one))
@@ -1407,11 +1446,11 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
 
 /// The roster and the Fight tile read the same order. When a delayed creature is next again,
 /// the current turn takes precedence.
-pub(crate) fn turn_mark(run: &Run, index: usize) -> Option<gpui::Div> {
+pub(crate) fn turn_mark(run: &Run, index: usize, next: Option<usize>) -> Option<gpui::Div> {
     let c = colors().turn;
     let (mark, glyph, color) = if super::is_running(run) && run.current() == Some(index) {
         ("Turn", icons::MAJOR_EVENT, c.current)
-    } else if run.next_up() == Some(index) {
+    } else if next == Some(index) {
         ("Next", icons::NEXT, c.next)
     } else {
         return None;
@@ -1460,7 +1499,7 @@ fn initiative(
             .w_full();
         return place.child(field).into_any_element();
     }
-    let mark = turn_mark(run, index);
+    let mark = turn_mark(run, index, run.next_up());
     let total = kit::text(
         Type::Numeral,
         if current { c.turn.current } else { c.muted },

@@ -65,6 +65,21 @@ pub struct Readout {
 }
 
 impl Readout {
+    /// Width of the same three pieces that render on the current HP's baseline.
+    pub fn width(&self, window: &Window) -> Pixels {
+        let width = |ty: Type, size, words: &str| {
+            super::measure::shaped(window, ty.font(), px(size), words).ceil()
+        };
+        let current = current_type(self.hp, self.max);
+        let hp = width(current, self.scale.hp, &known(self.hp));
+        let max = crate::design::fraction("", known(self.max));
+        let max = width(Type::Small, self.scale.hp_max, &max);
+        let temp = self.temp.map(|(value, whole)| {
+            S + super::measure::width(window, Type::Small, &temp_words(value, whole))
+        });
+        hp + max.max(self.slot) + temp.unwrap_or_default()
+    }
+
     /// The temporary HP after the maximum, `whole` with its word.
     pub fn temp(self, temp: i64, whole: bool) -> Self {
         let temp = (temp > 0).then_some((temp, whole));
