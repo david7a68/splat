@@ -4696,7 +4696,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.press("ctrl-c");
     shell.expect_clipboard("Low water copy 2", "sync added the first copy");
     shell.press("escape");
-    fs::remove_file(&copy).unwrap();
+    splat_campaign::file_batch::remove_read(&copy, b"{}").unwrap();
     let source = read(&mut shell, BOARD);
     assert!(source.contains("Ask the ferryman") && source.contains(r#"{ "slot" : 1.00 }"#));
     for (width, height) in [(960., 640.), (1200., 800.)] {
