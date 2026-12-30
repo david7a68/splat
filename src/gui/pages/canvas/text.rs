@@ -1,6 +1,6 @@
 //! The visit owns the words until they reach the board or return to a local draft.
 use super::{Mode, Selection, SplatRoot, State, kit, theme, viewport};
-use crate::canvas::{Card, Content, TextCard};
+use crate::canvas::{Card, Content, Side, TextCard};
 use crate::design::memo::Revision;
 use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::theme::{Type, TypeFace};
@@ -221,6 +221,20 @@ impl State {
         self.mode = Mode::Text(Box::new(visit));
     }
 
+    /// The first save of this card also writes the arrow to it.
+    pub(super) fn link_text(
+        &mut self,
+        site: super::Site,
+        (from, side): (&str, Side),
+        words: String,
+        window: &Window,
+    ) {
+        self.add_text(site, words, window);
+        if let Mode::Text(visit) = &mut self.mode {
+            visit.card.from = Some((from.to_owned(), side));
+        }
+    }
+
     fn resume_text(&mut self, name: &str, id: &str) {
         self.open(name);
         self.edit_text(name, id);
@@ -429,9 +443,12 @@ impl State {
         let Some(tab) = self.tab() else { return };
         let board = &tab.board;
         let Mode::Text(v) = &self.mode else { return };
-        let Some(mut fresh) = TextCard::open(board, &v.card.id)
-            .or_else(|| Some(TextCard::new(board, v.card.at?, String::new())))
-        else {
+        let new = || {
+            let mut card = TextCard::new(board, v.card.at?, String::new());
+            card.from.clone_from(&v.card.from);
+            Some(card)
+        };
+        let Some(mut fresh) = TextCard::open(board, &v.card.id).or_else(new) else {
             return;
         };
         fresh.words.clone_from(&v.card.words);

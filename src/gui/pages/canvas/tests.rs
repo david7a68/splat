@@ -3368,6 +3368,102 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         .last()
         .map(|card| (card.x, card.y));
     assert_eq!(at, Some((276 + 120, 0)));
+    // An arrow to empty space goes on with a text card.
+    let original = file.to_string();
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    let bell = shell.expect_unclipped("Canvas item The bell");
+    let pull = |shell: &mut Shell| {
+        hover(shell, bell.center());
+        let dot = shell.expect_unclipped("Drag from right of The bell");
+        let corner = bell.dilate(FOCUS_WIDTH).top_right();
+        shell.drag(dot.center(), corner + point(px(160.), px(40.)));
+        shell.expect_focus("Find or create a note");
+    };
+    pull(&mut shell);
+    shell.press("tab tab");
+    shell.expect_focus("Text card");
+    shell.press("enter");
+    shell.expect_unclipped("Text card editor");
+    shell.press("escape");
+    shell.expect_no_target("Text card editor", "Escape ends the visit");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "an empty card and no arrow"
+    );
+    pull(&mut shell);
+    shell.insert_text("The abbot");
+    shell.capture("world-canvas__linked-text-picker__1200x800");
+    shell.resize(960., 640.);
+    shell.expect_unclipped("Text card");
+    shell.capture("world-canvas__linked-text-picker__960x640");
+    shell.resize(1200., 800.);
+    shell.click("Text card");
+    let editor = shell.expect_unclipped("Text card editor");
+    let picture = shell.capture_pixels("world-canvas__linked-text-pending__1200x800");
+    assert_eq!(read(&mut shell, BOARD), original, "nothing is saved yet");
+    let gap = gpui::Bounds::from_corners(
+        point(bell.right() + px(40.), bell.top()),
+        point(editor.left() - px(40.), bell.bottom()),
+    );
+    let line = shell.paints(&picture, gap, crate::gui::theme::colors().accent);
+    assert!(line, "a line goes to the card before its first save");
+    shell.insert_text(" listens");
+    shell.press("escape");
+    let joined = |shell: &mut Shell, words: &str| {
+        use crate::canvas::Side;
+        let saved = board(shell);
+        let card = saved.cards().last().unwrap();
+        let [edge] = saved.edges() else {
+            panic!("one arrow, got {:?}", saved.edges());
+        };
+        assert_eq!(
+            (&*edge.from, &*edge.to, card.caption()),
+            ("bell", &*card.id, words)
+        );
+        let sides = (edge.from_side, edge.to_side);
+        let across = matches!(sides, (Some(Side::Right), Some(Side::Left)));
+        assert!(across, "{sides:?}");
+        (card.x, card.y)
+    };
+    assert_eq!(joined(&mut shell, "The abbot listens"), (276 + 160, 40));
+    shell.expect_contains("Added text card and arrow.");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original, "one Undo takes both");
+    // The menu puts it where a linked note goes.
+    shell.right_click("Canvas item The bell");
+    shell.capture("world-canvas__linked-text-menu__1200x800");
+    shell.click(Query::menu("Add linked text"));
+    shell.type_text("The monks");
+    shell.press("escape");
+    assert_eq!(joined(&mut shell, "The monks"), (276 + 120, 0));
+    shell.press("ctrl-z");
+    // The first card goes before the first save: the words stay, without an arrow.
+    pull(&mut shell);
+    shell.click("Text card");
+    shell.type_text("Keep these words");
+    let mut gone = file.clone();
+    gone["nodes"].as_array_mut().unwrap().remove(0);
+    write(&mut shell, BOARD, &gone.to_string());
+    shell.focus_window_again();
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    let saved = board(&mut shell);
+    assert_eq!(saved.cards().last().unwrap().caption(), "Keep these words");
+    assert!(saved.edges().is_empty(), "{:?}", saved.edges());
+    // The arrow comes back with a draft.
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    pull(&mut shell);
+    shell.click("Text card");
+    shell.type_text("Nine rings");
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart("canvas-text-page", crate::gui::harness::Exit::Crash);
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.open_draft("Text card · Low water · Nine rings · World");
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    joined(&mut shell, "Nine rings");
     // The link opens its note.
     shell.click(Query::link("Mara Venn"));
     assert!(shell.read_app(|app| app.lookup.drawn()));
@@ -5849,6 +5945,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         "Edit text",
         "Make a World note…",
         "Draw arrow",
+        "Add linked text",
         "Add linked note…",
     ] {
         shell.expect_no_target(one, "an action of one card");

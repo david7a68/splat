@@ -36,6 +36,20 @@ fn end(rect: Rect, side: Option<Side>, other: Rect) -> (P, P) {
     }
 }
 
+/// The ends of an arrow and its two control points.
+fn curve(from: (Rect, Option<Side>), to: (Rect, Option<Side>), lane: P) -> [P; 4] {
+    let (a, da) = end(from.0, from.1, to.0);
+    let (b, db) = end(to.0, to.1, from.0);
+    let d = b - a;
+    let reach = (d.magnitude() as f32 * 0.4).clamp(12., 180.);
+    let push = if d.x.abs() >= d.y.abs() {
+        point(px(0.), lane.y)
+    } else {
+        point(lane.x, px(0.))
+    } * (4. / 3.);
+    [a, a + da * reach + push, b + db * reach + push, b]
+}
+
 impl Route {
     fn shape(&mut self, board: &Board, layout: &geometry::Layout, slide: Option<Slide>) {
         let edge = &board.edges()[self.edge];
@@ -47,17 +61,9 @@ impl Route {
             }
             r
         };
-        let (from, to) = (card(&edge.from), card(&edge.to));
-        let (a, da) = end(from, edge.from_side, to);
-        let (b, db) = end(to, edge.to_side, from);
-        let d = b - a;
-        let reach = (d.magnitude() as f32 * 0.4).clamp(12., 180.);
-        let push = if d.x.abs() >= d.y.abs() {
-            point(px(0.), self.lane.y)
-        } else {
-            point(self.lane.x, px(0.))
-        } * (4. / 3.);
-        let (p, q) = (a + da * reach + push, b + db * reach + push);
+        let from = (card(&edge.from), edge.from_side);
+        let to = (card(&edge.to), edge.to_side);
+        let [a, p, q, b] = curve(from, to, self.lane);
         self.controls = [p, q];
         self.points = std::array::from_fn(|i| {
             let t = i as f32 / 16.;
@@ -650,25 +656,21 @@ pub(super) fn paint(arrows: Rc<Visible>, drawing: bool) -> impl IntoElement {
     })
 }
 
-pub(super) fn preview((source, side): (Rect, Option<Side>)) -> impl IntoElement {
+/// An arrow that is not on the board yet, to a new card or else to the pointer.
+pub(super) fn preview(from: (Rect, Option<Side>), to: Option<Rect>) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
-        let mouse = window.mouse_position() - bounds.origin;
-        if source.contains(&mouse) {
-            return;
-        }
-        let (start, dir) = end(source, side, Rect::new(mouse, Default::default()));
-        stroke(
-            [
-                start,
-                start + dir * f32::from(theme::MIN_TARGET),
-                start,
-                mouse,
-            ],
-            bounds.origin,
-            colors().accent,
-            [false, true],
-            window,
-        );
+        let line = if let Some(to) = to {
+            curve(from, (to, None), P::default())
+        } else {
+            let mouse = window.mouse_position() - bounds.origin;
+            if from.0.contains(&mouse) {
+                return;
+            }
+            let (start, dir) = end(from.0, from.1, Rect::new(mouse, Default::default()));
+            let reach = start + dir * f32::from(theme::MIN_TARGET);
+            [start, reach, start, mouse]
+        };
+        stroke(line, bounds.origin, colors().accent, [false, true], window);
     })
 }
 

@@ -176,6 +176,8 @@ For a quick idea, double-click empty space, or select no card and type. You can 
 onto the board with Ctrl+V. The words belong to the canvas. Double-click the
 text card or press Enter to edit it. Choose **Done** or press Escape to finish.
 Undo on the board takes back all the words from that visit.
+To join a new text card to a card, drag from a dot at the edge of that card to empty space and
+choose **Text card**, or choose **Add linked text** in its menu. The card and its arrow share one Undo.
 
 To use the idea elsewhere, right-click the text card or press Shift+F10.
 Choose **Make a World note…**. Keep the first line as the heading or type

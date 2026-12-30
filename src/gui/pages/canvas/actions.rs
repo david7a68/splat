@@ -109,6 +109,22 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize, window: &Window) {
     }
 }
 
+/// Open a text card at the end of the arrow, with the words of the search. A filter stays there.
+fn write_card(root: &mut SplatRoot, window: &Window) {
+    let state = &mut root.pages.canvas;
+    let Mode::Search(Placement::Add {
+        site,
+        from: Some(from),
+    }) = &state.mode
+    else {
+        return;
+    };
+    let (site, from) = (site.clone(), from.clone());
+    let words = Query::parse(&state.search().query).text.trim().to_owned();
+    state.search().placed();
+    state.link_text(site, from.start(), words, window);
+}
+
 const SEARCH: &str = "canvas-find";
 
 pub(super) fn render(
@@ -124,6 +140,7 @@ pub(super) fn render(
         return kit::secondary_text("Loading notes…").into_any_element();
     };
     let adding = root.pages.canvas.adding();
+    let linked = matches!(&root.pages.canvas.mode, Mode::Search(at) if at.pull().is_some());
     let state = root.pages.canvas.search();
     let focus = !std::mem::replace(&mut state.shown, true);
     let words = state.query.as_str().to_owned();
@@ -217,10 +234,18 @@ pub(super) fn render(
     } else {
         Some("No World notes to reconnect. Restore the note or create one first.".to_owned())
     };
+    let text = linked.then(|| {
+        let text = kit::Button::quiet("canvas-text-card", "Text card").density(Density::Read);
+        kit::button::flush_line([text.on_click(cx.listener(|root, _, window, cx| {
+            write_card(root, window);
+            cx.notify();
+        }))])
+    });
     let content = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .size_full()
         .gap(S)
         .child(field)
+        .children(text)
         .children(create.map(|(actions, _)| actions))
         .children(hint.clone().map(kit::secondary_text));
     if matches.rows.is_empty() {

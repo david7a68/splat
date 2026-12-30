@@ -2962,9 +2962,12 @@ Only the title and border of a group count. Drop on another card to save an arro
 Drop on empty space to open **Add note** there. The card menu’s **Add linked note…** opens
 the same picker and draws from the side with most room. Save a new card and its arrow together. If the note
 is on the canvas, link to its card. Undo leaves the note in World. Escape cancels the drag.
+With an arrow, the first choice of the picker is **Text card**. It opens the editor of a new card at that place,
+and the words in the search are its first text. **Add linked text** in the menu of one card opens the editor at once.
+Show the line to the new card before the first save. If the first card is gone by then, save the words without an arrow.
 
 On a board with one card, **Draw arrow** in the bar and menu and the A key all say
-`Add a second card first.` Keep **Add linked note…** available.
+`Add a second card first.` Keep **Add linked text** and **Add linked note…** available.
 **Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
 the selected title or the keyboard on **Draw arrow** opens the card list in that bar, and no line shows. Escape or a click on empty
 space cancels. Put the optional label field near the target. Keep typed words if the file changes.
