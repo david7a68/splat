@@ -2615,6 +2615,12 @@ fn fight_layouts() {
         shell.press("ctrl-z ctrl-z");
         assert_eq!(health(shell), [first, second, hero]);
         assert_eq!(shell.read_run(Run::unapplied_note), before);
+        // Even with all four amounts in the footer, all eight rows fit.
+        let names = shell.read_run(|run| Vec::from_iter(run.rows().iter().map(|p| p.name.clone())));
+        assert_eq!(names.len(), 8);
+        for name in names {
+            shell.expect_unclipped(Query::under("run-roster", &name));
+        }
         shell.click(review);
         shell.expect_focus("Cancel");
         shell.expect_unclipped("Drop 4 amounts");

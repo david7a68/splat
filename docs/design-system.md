@@ -3682,6 +3682,9 @@ Ordinary saving is silent.
 
 ### Roster and setup
 
+Below 560 px of roster width, use `Small` for the summaries of carried HP and unapplied amounts
+under the rows. Keep all names and values, and keep the usual size for errors and actions.
+
 **Rows of a fight.** Keep initiative, side and portrait, name, AC, PP (passive Perception), HP and states in
 aligned columns, with one height and one set of columns for the whole roster (`roster::Plan`). Unknown values
 are `—`. Hide the PP column when no value is known, or when most are unknown on a narrow roster. While an attack

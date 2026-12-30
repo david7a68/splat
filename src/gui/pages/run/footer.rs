@@ -3,7 +3,7 @@ use super::{in_run, named, on_run, on_run_plain, on_value};
 use crate::encounter_run::notes::{Fix, Link, Note};
 use crate::encounter_run::{Command, FocusTarget, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window};
 use splat_party::combat_sync::SyncState;
 use theme::Density;
 
@@ -69,12 +69,25 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
     )
 }
 
+pub(super) fn roster_notes(run: &Run, width: Pixels, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let narrow = width < super::header::NARROW;
+    render_notes("run-messages", run.notes(), narrow, cx)
+}
+
 pub(super) fn notes(
     id: &'static str,
     notes: impl IntoIterator<Item = Note>,
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let cx = &*cx;
+    render_notes(id, notes, false, cx)
+}
+
+fn render_notes(
+    id: &'static str,
+    notes: impl IntoIterator<Item = Note>,
+    narrow: bool,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let press = |fix: Fix| {
         kit::clicked(cx, move |root: &mut SplatRoot| {
             root.app.with_run_file(|run| run.fix(fix.clone()));
@@ -108,6 +121,11 @@ pub(super) fn notes(
                 None => {}
             }
             for (n, (words, fix)) in note.choices.into_iter().enumerate() {
+                // In a narrow roster, let the summaries wrap at the size of supporting facts.
+                // Keep the actions and any error at their usual size.
+                if narrow && matches!(fix, Fix::UseSheets | Fix::Unapplied(false)) {
+                    message = message.small();
+                }
                 let id = named(format!("{id}-{at}-{n}"));
                 if fix == Fix::Dismiss {
                     let close = kit::IconButton::new(id, icons::CLOSE, words);
