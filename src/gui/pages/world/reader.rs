@@ -1609,9 +1609,8 @@ fn faults(
         column = column.child(
             kit::v_flex()
                 .pl(theme::S + theme::ICON_SLOT)
-                .items_start()
                 .gap(theme::XS)
-                .child(separate)
+                .child(kit::button::line([separate]))
                 .child(kit::help(consequence)),
         );
     }

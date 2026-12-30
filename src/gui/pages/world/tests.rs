@@ -5470,7 +5470,12 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             shell.expect_unclipped("Discard");
             shell.capture_layout(name);
             shell.click(check);
-            shell.scroll_into_view("Make Garrow Watch copy.md a separate note");
+            let separate = "Make Garrow Watch copy.md a separate note";
+            shell.scroll_into_view(separate);
+            for action in [separate, "Make Garrow Watch.md a separate note"] {
+                shell.expect_unclipped(action);
+                shell.expect_unclipped(&format!("label:{action}"));
+            }
             // The message follows the content, even when no note is open. Measure the
             // reader once Check copies has opened the long note above the message.
             shell.capture_layout(&format!("{name}-repair"));
@@ -5478,7 +5483,7 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
                 let shown = host.reader(root).showing().expect("a copy is open");
                 host.jump(root).scroll(shown).bounds().size.height
             });
-            shell.click("Make Garrow Watch copy.md a separate note");
+            shell.click(separate);
             shell.reload_index(Some(id));
             expect_disk(&original, &before, "repair does not submit the draft");
             let repaired = read_note(&copy);
