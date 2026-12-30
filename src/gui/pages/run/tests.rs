@@ -2661,6 +2661,16 @@ fn a_linked_player_plays_from_the_sheet() {
         "sheet sync state"
     );
     shell.capture("run-sync-states__07-facts-of-the-sheet__960x640");
+    let selected = shell.read_run(|run| run.page.selected);
+    shell.update_app(|app| {
+        let mut record = app.party.sheet("9100002").unwrap().clone();
+        record.source.fetched_at += 2 * 3600;
+        record.source.raw_fetched_at += 2 * 3600;
+        app.party.take_read(record);
+    });
+    shell.settle();
+    shell.expect_words("Last read 1 h ago");
+    assert_eq!(shell.read_run(|run| run.page.selected), selected);
     shell.resize(1200.0, 1600.0);
     on_run(&mut shell, |run| run.simulate_connection = true);
     shell.click_through(&["Fight menu", "Start combat sync"]);

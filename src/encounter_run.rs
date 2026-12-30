@@ -1121,7 +1121,8 @@ impl Run {
         let row = self.panel_row();
         let unchanged = self.sheet_for == Some(row)
             && match (&self.sheet, record) {
-                (Some(old), Some(new)) => old.same_sheet(new),
+                // Each accepted read owns a new snapshot, even if only its time changed.
+                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
                 (None, None) => true,
                 _ => false,
             };
