@@ -398,6 +398,13 @@ impl Encounters {
             for record in run.tick_sync(ctx, login, linked) {
                 party.take_read(record);
             }
+            let reader = &party.reader;
+            run.confirm_spends(|id| {
+                reader.online_ids.contains(id)
+                    && reader
+                        .sheet(id)
+                        .is_some_and(|sheet| !sheet.initial.inspiration)
+            });
             run.autosave();
         }
     }

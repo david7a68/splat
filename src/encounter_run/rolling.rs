@@ -1092,6 +1092,24 @@ impl Run {
         }
     }
 
+    /// A Party refresh can confirm a spend while another row or page is open.
+    /// A running sync checks its own confirmed values instead.
+    pub(crate) fn confirm_spends(&mut self, confirmed: impl Fn(&str) -> bool) {
+        if self.spent_inspiration.is_empty() || self.ended() {
+            return;
+        }
+        for row in 0..self.rows().len() {
+            let p = &self.rows()[row];
+            if self.spent_inspiration.contains(&p.key)
+                && !self.syncs.get(&row).is_some_and(|sync| sync.enabled)
+                && let Some((_, id)) = super::remote_identity(p)
+                && confirmed(&id)
+            {
+                self.note_sheet_inspiration(row, false);
+            }
+        }
+    }
+
     pub fn can_buy_advantage(&self, row: usize) -> bool {
         self.inspiration == Some(Inspiration::Advantage) && self.has_inspiration(row)
     }

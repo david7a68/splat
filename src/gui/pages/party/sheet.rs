@@ -20,9 +20,9 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
-    BACKGROUND_PAGE, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    casts_from_slots, definition_words, has_spells, hit_dice, overview_death_saves, plain_words,
-    sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
+    BACKGROUND_PAGE, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array, casts_from_slots,
+    definition_words, has_spells, hit_dice, overview_death_saves, plain_words, sheet_chips,
+    sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::{collections::HashMap, sync::Arc};
@@ -257,15 +257,16 @@ pub(super) fn view(
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
     if let Some(record) = record {
         let now = root.app.party.sheet_hp(&state.fight, record);
+        let member = record.definition.splat_id;
+        let fight = state.fight.get(&member);
         let panel = |room| {
-            let id = record.definition.splat_id;
             let stats = stats::Stats {
                 record,
                 host: &Host::Party,
-                fight: state.fight.get(&id),
+                fight,
                 roller: None,
                 death_saves: root.app.party.death_saves(&state.fight, record),
-                conditions: super::conditions(root, id, Some(record)),
+                conditions: super::conditions(root, member, Some(record)),
                 rest_note: root.app.party.rest_note(&state.fight, record),
                 values: values.as_ref(),
                 other_pools: root.app.party.other_pools(&selected),
@@ -282,7 +283,7 @@ pub(super) fn view(
                 .child(kit::text::one_line(Type::Name, c.text, name))
                 .child(comparisons(
                     (now.hp, now.max, now.temp),
-                    numbers(record, state.fight.get(&record.definition.splat_id)),
+                    numbers(record, fight),
                     values.as_ref(),
                 ))
                 .child(summary);
@@ -476,14 +477,17 @@ pub(crate) fn page_body(
     run: Option<RunRow>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    if let (0, Some(RunRow { index, live, shows_death_saves, .. })) = (page, &run) {
+    if let (0, Some(row)) = (page, &run) {
+        let live = row.live;
         let room = root.pages.party.run_room.clone();
         let stats = stats::Stats {
             record,
             host: &Host::Run,
             fight: Some(live),
-            roller: Some(*index),
-            death_saves: (!*shows_death_saves).then(|| overview_death_saves(live.hp, live.death_saves)).flatten(),
+            roller: Some(row.index),
+            death_saves: (!row.shows_death_saves)
+                .then(|| overview_death_saves(live.hp, live.death_saves))
+                .flatten(),
             conditions: super::condition_lines(
                 Some(&live.conditions),
                 "Sheet",
@@ -502,7 +506,9 @@ pub(crate) fn page_body(
             }
         });
         let page = kit::v_flex().relative().gap(S).child(measure);
-        let page = page.child(passives(numbers(record, Some(live)))).child(stats.panel());
+        let page = page
+            .child(passives(numbers(record, Some(live))))
+            .child(stats.panel());
         return page.into_any_element();
     }
     let host = run.as_ref().map_or(Host::Party, |_| Host::Run);

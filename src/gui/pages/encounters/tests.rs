@@ -4230,8 +4230,16 @@ fn an_encounters_own_groups() {
         shell.settle();
     };
     change(&mut shell, Some(Change::Set(23)));
-    let line = shell.roster_lines().into_iter().find(|row| row.key == hero).unwrap();
-    assert!(line.facts.iter().any(|(word, ..)| word.replace('\u{a0}', " ").starts_with("Sheet AC ")));
+    let line = shell
+        .roster_lines()
+        .into_iter()
+        .find(|row| row.key == hero)
+        .unwrap();
+    assert!(
+        line.facts
+            .iter()
+            .any(|(word, ..)| word.replace('\u{a0}', " ").starts_with("Sheet AC "))
+    );
     assert!(line.changed.unwrap().contains("AC 23"));
     change(&mut shell, None);
     let edit = format!("id:roster-edit:{hero}");

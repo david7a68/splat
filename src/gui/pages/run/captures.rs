@@ -1020,16 +1020,25 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     let mut shell = shell.reopen("run-rolls");
     shell.click(HERO);
     shell.expect_words("Spent in this fight");
+    shell.show_page(crate::Page::Party);
+    shell.press("ctrl-k");
+    crate::gui::pages::lookup::tests::read(&mut shell, HERO);
+    shell.expect_words("Spent in this fight");
     for (inspired, word) in [(false, "No"), (true, "Yes")] {
         shell.update_app(|app| {
             let mut record = app.party.sheet("9100001").unwrap().clone();
             record.initial.inspiration = inspired;
+            record.source.fetched_at += 1;
             app.party.take_read(record);
         });
         shell.settle();
         shell.expect_words(word);
         assert!(!shell.shows_text("Spent in this fight"));
     }
+    shell.press("escape");
+    shell.show_page(crate::Page::Run);
+    shell.expect_words("Yes");
+    assert!(!shell.shows_text("Spent in this fight"));
 
     // A sheet update may arrive while the DM is choosing a roll.
     let mut shell = Shell::new("run-rolls-sync", Seed::Campaign);

@@ -1198,8 +1198,10 @@ impl Run {
         let row = self.panel_row();
         let unchanged = self.sheet_for == Some(row)
             && match (&self.sheet, record) {
-                // Each accepted read owns a new snapshot, even if only its time changed.
-                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                // Storage compares only content. The panel also shows the last read.
+                (Some(old), Some(new)) => {
+                    old.same_sheet(new) && old.source.fetched_at == new.source.fetched_at
+                }
                 (None, None) => true,
                 _ => false,
             };

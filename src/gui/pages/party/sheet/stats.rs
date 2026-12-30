@@ -244,15 +244,23 @@ impl Stats<'_> {
             "Change Inspiration".into(),
             inspired,
         );
-        let initiative = self.fight.map_or_else(|| record.stat("initiative"), |row| row.initiative_bonus);
+        let initiative = self
+            .fight
+            .map_or_else(|| record.stat("initiative"), |row| row.initiative_bonus);
         let mut basics = vec![
-            line("Initiative", initiative.map_or_else(|| known(None), crate::design::signed)),
+            line(
+                "Initiative",
+                initiative.map_or_else(|| known(None), crate::design::signed),
+            ),
             line("Speed", speed),
         ];
         basics.extend(speeds);
         basics.extend([
             line("Proficiency", signed(record, "proficiency_bonus")),
-            kit::wrapping_row().gap_x(XS).child(label("Inspiration")).child(inspired),
+            kit::wrapping_row()
+                .gap_x(XS)
+                .child(label("Inspiration"))
+                .child(inspired),
         ]);
         let life = self
             .hp

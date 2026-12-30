@@ -140,11 +140,14 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
         let ac = (row.armor_class != facts.armor_class)
             .then(|| format!("AC {}", splat_party::party_bar::known(row.armor_class)));
         let bonus = (row.initiative_bonus != facts.initiative).then(|| {
-            let bonus = row.initiative_bonus.map_or_else(|| "—".into(), crate::design::signed);
+            let bonus = row
+                .initiative_bonus
+                .map_or_else(|| "—".into(), crate::design::signed);
             format!("Initiative {bonus}")
         });
         let changes: Vec<_> = ac.into_iter().chain(bonus).collect();
-        (!changes.is_empty()).then(|| kit::secondary_text(format!("In this fight: {}", changes.join(" · "))))
+        (!changes.is_empty())
+            .then(|| kit::secondary_text(format!("In this fight: {}", changes.join(" · "))))
     });
     let fight = fight.map(|row| row.conditions.as_slice());
     let conditions = super::condition_lines(fight, "", Vec::new());
