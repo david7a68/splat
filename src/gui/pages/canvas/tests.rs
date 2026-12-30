@@ -756,10 +756,11 @@ fn obsidian_canvas_layout() {
             shell.press("enter");
             shell.capture_layout("world-canvas__group-conflict");
             shell.expect_unclipped("Replace name");
+            shell.expect_words("The name changed to “Upper bank”.");
             shell.expect_unclipped("Cancel");
             assert_eq!(
                 shell.accessible("TextInput", "Group name")["description"],
-                "The name changed to “Upper bank”. Save again to use your words."
+                "The name changed to “Upper bank”."
             );
             let room = shell.expect_unclipped("Canvas area");
             let comparing = whole_targets("Canvas item ", room);
@@ -3632,7 +3633,7 @@ fn selected_cards_move_and_leave_together() {
     let changed = grouped("The old ferry");
     write(&mut shell, BOARD, &changed);
     shell.press("enter");
-    shell.expect_words("The name changed to “The old ferry”. Save again to use your words.");
+    shell.expect_words("The name changed to “The old ferry”.");
     shell.expect_unclipped("Replace name");
     assert_eq!(read(&mut shell, BOARD), changed);
     shell.press("enter");
