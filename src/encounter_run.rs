@@ -743,7 +743,7 @@ impl Run {
             if let Some(from) = carry.sources(p.definition.id) {
                 let old = self.carried.sources.entry(row.index).or_default();
                 for (old, from) in old.iter_mut().zip(from) {
-                    if old != from {
+                    if old.as_str() != from {
                         from.clone_into(old);
                     }
                 }
@@ -4777,20 +4777,30 @@ mod tests {
         let fight = Told::fight(1, 1, "Bridge", &[(id, (9, 3))]);
         let story = told(&[fight], true);
         let page = |n| Some(story.own(id, Some(n)));
-        for (own, expected, from) in [
+        let rest = told(&[Told::rest(2, 2)], true);
+        for (story, own, expected, from) in [
             (
+                &story,
                 [page(7), None],
                 (Some(7), 3),
                 "Party HP from the Party page, temporary HP from Bridge",
             ),
             (
+                &story,
                 [None, page(4)],
                 (Some(9), 4),
                 "Party HP from Bridge, temporary HP from the Party page",
             ),
             (
+                &story,
                 [page(7), page(4)],
                 (Some(7), 4),
+                "Party HP from the Party page",
+            ),
+            (
+                &rest,
+                [Some(rest.own(id, Some(7))), None],
+                (Some(7), 0),
                 "Party HP from the Party page",
             ),
         ] {

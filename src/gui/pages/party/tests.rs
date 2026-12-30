@@ -2950,8 +2950,14 @@ impl Hero {
             let mut file: serde_json::Value = serde_json::from_slice(&file).unwrap();
             file["id"] = run.to_string().into();
             let rows = file["state"]["participants"].as_array_mut().unwrap();
-            let row = rows.iter_mut().find(|row| row["name"] == self.name);
-            row.unwrap()["hp"] = hp.into();
+            let row = rows
+                .iter_mut()
+                .find(|row| row["name"] == self.name)
+                .unwrap();
+            row["hp"] = hp.into();
+            if hp > self.max {
+                row["max_hp"] = (hp + 2).into();
+            }
             let copy = path.with_file_name(format!("{run}.json"));
             splat_campaign::file_batch::outside::write(copy, file.to_string()).unwrap();
             read_fights(app);
@@ -3039,6 +3045,25 @@ fn a_new_fight_is_later_than_the_deleted_ones() {
     hero.shell.settle();
     assert_eq!(hero.hp(), 20, "a restart keeps it");
     hero.fights(tonight, 5);
+}
+
+#[test]
+fn party_and_lookup_use_the_sheet_limit_after_a_fight() {
+    let (mut hero, tonight) = Hero::in_play("party-raised-maximum");
+    hero.fight(tonight, hero.max + 3);
+    let shell = &mut hero.shell;
+    let card = shell.target_starting(&format!("{} · ", hero.name));
+    assert!(card.contains(&format!("HP {0}/{0}", hero.max)), "{card}");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    read(shell, &hero.name);
+    let line = shell.expect_unclipped("Sheet comparisons");
+    let full = hero.max.to_string();
+    assert!(
+        shell
+            .unique_text(|word, at| word == full && line.contains(&at.center()))
+            .is_some()
+    );
 }
 
 /// The DM counts a rest in a session that is still to come. It gives no HP before the DM plays that
