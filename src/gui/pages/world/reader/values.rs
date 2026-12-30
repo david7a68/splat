@@ -175,7 +175,7 @@ pub(super) fn values(
             let button = button.track(&stop).hint(row.label);
             choices(host, item, field, button, cx).into_any_element()
         } else if let ValueShown::Relationships(all) = row.value {
-            let button = kit::IconButton::new(change_id(host, key), icons::DOWN, name);
+            let button = kit::IconButton::link_caret(change_id(host, key), name);
             relationships::shown(host, id, all, index, (button.track(&stop), press), cx)
         } else if let ValueShown::Words(words) = &row.value
             && field.is_some()
@@ -185,7 +185,7 @@ pub(super) fn values(
             let button = button.track(&stop).hint(row.label);
             button.on_click(press).into_any_element()
         } else {
-            let button = kit::IconButton::new(change_id(host, key), icons::DOWN, name);
+            let button = kit::IconButton::link_caret(change_id(host, key), name);
             let button = button.track(&stop);
             let now = match row.value {
                 ValueShown::Link(at, _) => Some(at),

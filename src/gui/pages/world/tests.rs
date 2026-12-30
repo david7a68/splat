@@ -3576,6 +3576,49 @@ fn creation_path(shell: &mut Shell, capture: &str) {
     shell.press("escape");
 }
 
+/// Measure the gap from the letters to the first painted pixel of the caret.
+fn check_fact_carets(shell: &mut Shell) {
+    let shot = shell.screenshot();
+    let scale = shot.width() as f32 / f32::from(shell.size().width);
+    let labels = shell.drawn_words();
+    let pixel = |at: Pixels| (f32::from(at) * scale).round() as u32;
+    let gap = |words: &str, button: Bounds<Pixels>| {
+        let label = labels
+            .iter()
+            .find(|(text, at)| {
+                text == words
+                    && (at.center().y - button.center().y).abs() < px(2.)
+                    && at.right() <= button.right()
+                    && at.right() >= button.left() - XS - px(1.)
+            })
+            .unwrap_or_else(|| panic!("missing {words} at {button:?}"))
+            .1;
+        let start = pixel(label.right() + XS);
+        let ink = (start..pixel(button.right())).find(|&x| {
+            (pixel(button.center().y - XS)..=pixel(button.center().y + XS))
+                .any(|y| shot.get_pixel(x, y)[0] > 100)
+        });
+        let x = ink.unwrap_or_else(|| panic!("no caret after {words}"));
+        x - pixel(label.right())
+    };
+    let status = gap("Alive", shell.expect_unclipped("Change Status"));
+    for (words, control) in [
+        ("Emberfall", "Change Place"),
+        ("Emberfall Watch", "Change Member of"),
+    ] {
+        let link = shell.expect_unclipped(Query::link(words));
+        let button = shell.expect_unclipped(control);
+        assert!(
+            link.right() <= button.left() && button.size.width >= crate::gui::theme::MIN_TARGET
+        );
+        let after = gap(words, button);
+        assert!(
+            after.abs_diff(status) <= 2,
+            "{words} has {after} pixels, Alive has {status}"
+        );
+    }
+}
+
 /// Who this is and what they want stand at the top, and a value changes in its place.
 #[test]
 fn world_facts_layout() {
@@ -3608,6 +3651,9 @@ fn world_facts_layout() {
         shell.show_page(Page::World);
         shell.open_note(pell);
         shell.capture_layout("world-facts");
+        if shell.size() == default_size() {
+            check_fact_carets(shell);
+        }
         let text = shell.expect_bounds("Text", "the text of the note").top();
         let first = shell.expect_unclipped("Change type");
         let line = first.top();
