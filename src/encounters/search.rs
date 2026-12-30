@@ -387,15 +387,6 @@ impl Encounters {
         (rows.collect(), start, all.len())
     }
 
-    /// How many rows lost the same creature.
-    pub fn missing_rows(&self, key: &str) -> usize {
-        let (Some(table), Some(row)) = (self.table_of(key), self.row(key)) else {
-            return 0;
-        };
-        let rows = self.rows(table).iter();
-        rows.filter(|other| other.creature == row.creature).count()
-    }
-
     // Saved groups.
 
     /// What the encounter becomes with this group, and the sides that turn.

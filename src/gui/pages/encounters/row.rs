@@ -117,7 +117,9 @@ pub(super) fn row(
         let key = key.clone();
         super::press(cx, move |root| toggle(root, &key, "name"))
     };
-    let open = root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
+    let replace = line.gone.as_ref().filter(|gone| gone.repair.is_none());
+    let editable = line.creature.is_some() || replace.is_some();
+    let open = editable && root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
 
     let changed = line.changed.as_ref().filter(|_| !open);
@@ -198,7 +200,7 @@ pub(super) fn row(
         }
     });
 
-    let edit = if line.gone.is_some() {
+    let edit = if replace.is_some() {
         "Replace…"
     } else {
         "Edit"
@@ -225,6 +227,7 @@ pub(super) fn row(
             kit::Button::quiet(id("edit"), label)
                 .name(name)
                 .track(&handle)
+                .blocked(line.fault.as_deref().filter(|_| !editable))
                 .hint("Alt+Up or Alt+Down moves this row.")
                 .on_click(press(cx))
         }
@@ -305,9 +308,8 @@ pub(super) fn row(
     )
     .children(line.fault.clone().map(wrong));
     if open {
-        block = if line.gone.is_some() {
-            let packages = line.gone.as_ref().is_some_and(|gone| gone.check_packages);
-            block.child(replacement(root, line, packages, cx))
+        block = if let Some(gone) = replace {
+            block.child(replacement(root, table, key, gone.check_packages, cx))
         } else {
             block.child(form(root, table, line, window, cx))
         };
@@ -928,22 +930,27 @@ pub(super) type Replacing = (String, bool, usize);
 
 fn replacement(
     root: &mut SplatRoot,
-    line: &RowLine,
+    table: Table,
+    key: &str,
     packages: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     const PAGE: usize = 5;
-    let key = &line.key;
     let id = |part: &str| name_id(format!("replacement-{part}:{key}"));
     let state = root.pages.encounters.replacing.get(key).cloned();
     let (query, all, start) = state.unwrap_or_else(|| (String::new(), true, 0));
     let page = &mut root.app.encounters;
+    let Some(offer) = page.replacement_for(table, key) else {
+        return div();
+    };
+    let same = offer.all_rows();
+    let offer = Rc::new(offer);
     let (rows, start, total) = page.replacement_rows(&query, start, PAGE);
-    let same = page.missing_rows(key);
-    let owner = key.clone();
+    let owner = key.to_owned();
     let choose = move |root: &mut SplatRoot, creature: Uuid| {
-        root.app.encounters.replace_creature(&owner, creature, all);
-        root.pages.encounters.replacing.remove(&owner);
+        if root.app.encounters.replace_creature(&offer, creature, all) {
+            root.pages.encounters.replacing.remove(&owner);
+        }
     };
     let picker = name_id(format!("replacement-choice:{key}:{start}:{query}"));
     let names: Vec<_> = rows.iter().map(|row| row.id.to_string()).collect();
@@ -953,13 +960,13 @@ fn replacement(
         .map(|row| row.unavailable.is_none().then_some(row.id))
         .collect();
     let turn = |edit: fn(&mut Replacing, usize)| {
-        let owner = key.clone();
+        let owner = key.to_owned();
         move |root: &mut SplatRoot, to: &usize| {
             let state = root.pages.encounters.replacing.entry(owner.clone());
             edit(state.or_insert_with(|| (String::new(), true, 0)), *to);
         }
     };
-    let owner = key.clone();
+    let owner = key.to_owned();
     let none = (total == 0).then(|| kit::NoMatches::new(id("search"), "creatures", &query));
     let field = kit::TextField::new(id("search"), query)
         .search()
@@ -994,8 +1001,8 @@ fn replacement(
                 .icons("replacements", turn),
         );
     }
-    if same > 1 {
-        let words = format!("Replace all {same} {} rows", line.name);
+    if let Some(same) = same {
+        let words = format!("Replace {same}");
         let tick = kit::Checkbox::new(id("all"), words, all);
         let flip = turn(|state, _| state.1 ^= true);
         block = block.child(tick.on_click(press(cx, move |root| flip(root, &0))));

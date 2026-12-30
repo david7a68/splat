@@ -82,7 +82,7 @@ pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK, matching_name};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
 pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team, shown_name};
-pub use edit::{Roster, RowMove, Table};
+pub use edit::{Replacement, Roster, RowMove, Table};
 pub use list::*;
 pub use open::{EditorFocus, Open};
 pub use runs::*;

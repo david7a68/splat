@@ -140,7 +140,7 @@ pub(super) fn unread_roster(entry: &Entry, known: &BTreeMap<String, String>) -> 
     })
 }
 
-fn counted_rows(names: &[String]) -> String {
+pub(super) fn counted_rows(names: &[String]) -> String {
     let mut counted: Vec<(&str, usize)> = Vec::new();
     for name in names {
         match counted.iter_mut().find(|(known, _)| known == name) {
@@ -266,9 +266,8 @@ impl Encounter {
             .rows
             .iter()
             .filter(|row| {
-                row.creature.as_ref().is_some_and(|other| {
-                    catalogue.resolve_ref(other).is_err()
-                        && catalogue.unreadable_ref(other).is_some() == note.is_some()
+                row.missing_creature(catalogue).is_some_and(|other| {
+                    catalogue.unreadable_ref(other).is_some() == note.is_some()
                 })
             })
             .map(|row| row.name(snapshot))

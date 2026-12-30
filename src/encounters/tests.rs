@@ -704,8 +704,11 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     );
     desk.read();
     desk.open(ARENA);
-    desk.page
-        .replace_creature(&desk.keys()[1], desk.scout, false);
+    let offer = desk
+        .page
+        .replacement_for(Table::Roster, &desk.keys()[1])
+        .unwrap();
+    desk.page.replace_creature(&offer, desk.scout, false);
     assert_eq!(desk.draft().rows[1].overrides["name"], "The doorman");
 
     let mut desk = Desk::arena();
@@ -2415,7 +2418,17 @@ fn undo_puts_back_only_what_its_act_left() {
     let copy = desk.keys()[1].clone();
     desk.remove("Scout.md");
     desk.read();
-    desk.page.replace_creature(&scout, spare, true);
+    let offer = desk.page.replacement_for(Table::Roster, &scout).unwrap();
+    // The same row key can now hold a party slot. The earlier choice cannot touch either row.
+    let old = desk.draft().rows[1].clone();
+    desk.draft().rows[1].creature = None;
+    desk.draft().rows[1].party_slot = Some("scout".into());
+    let changed = desk.draft().rows.clone();
+    assert!(desk.page.replacement_for(Table::Roster, &copy).is_none());
+    assert!(!desk.page.replace_creature(&offer, spare, true));
+    assert_eq!(desk.draft().rows, changed);
+    desk.draft().rows[1] = old;
+    desk.page.replace_creature(&offer, spare, true);
     let replaced = desk.draft().rows.clone();
     desk.page.set_count(&copy, &Ok(2));
     let why = desk.undo("Undo replace Scout").unwrap();
@@ -2436,11 +2449,13 @@ fn undo_puts_back_only_what_its_act_left() {
         let (id, key) = (None, None);
         row.creature = Some(EntryRef { id, key, link });
     }
-    assert_eq!(desk.page.missing_rows(&scout), 1);
+    let offer = desk.page.replacement_for(Table::Roster, &scout).unwrap();
+    assert_eq!(offer.all_rows(), None);
     desk.draft().rows = rows;
     // Names and starting values cross a replacement.
     desk.page.set_starting(&scout, "hp", Some(&Ok(7)));
-    desk.page.replace_creature(&scout, spare, false);
+    let offer = desk.page.replacement_for(Table::Roster, &scout).unwrap();
+    desk.page.replace_creature(&offer, spare, false);
     let row = desk.page.row(&scout).unwrap().clone();
     assert_eq!(row.creature, Some(EntryRef::id(spare)));
     assert_eq!(row.overrides["name"], "Scout");
