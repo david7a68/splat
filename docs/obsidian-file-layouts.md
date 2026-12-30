@@ -208,6 +208,11 @@ and prose when it saves.
 - Slot keys go in comments in the Note cell. Splat keeps text on both sides
   of the comments. Copying a roster row copies its visible values to a new
   slot. Splat flags a copied party member.
+- Selecting a World NPC keeps its note ID in the roster slot or a
+  `%% splat npc=<id> %%` comment in the group member’s Note cell. The Creature
+  link supplies the numbers. Changing the name or the numbers keeps the person.
+  A copied row with the same NPC ID needs repair. Remove the extra row or
+  reduce a count above one before starting the fight. A name alone links no note.
 - Use `Side rivals` for a group member's side. In roster Changes, use
   `Start HP 12` for starting HP. Speed accepts `40`, `40 ft` or `40 ft.` and
   saves as `Speed 40 ft.`.

@@ -3194,7 +3194,10 @@ initiative. Open the stat block search in view with the keyboard in it. Keep the
 search, also while the DM types. Escape clears a filled search.
 With the search empty, Escape returns to the choice. Escape again closes the form. The DM can save
 that stat block to the note there. When the run refuses, keep the form and show the
-reason. An NPC in the fight has a link to its row. Splat keeps no draft of this form.
+reason. An NPC in the fight has a link to its row, including in Setup. Match the note ID,
+so two people can share a name and stat block. An older group or roster row with only a name and
+stat block stays a named creature. Remove the linked row to add that person again.
+Splat keeps no draft of this form.
 
 ### The note's text
 
@@ -3538,8 +3541,9 @@ Drag a row, use the menu or press Alt+Up and Alt+Down to move it within its bloc
 among Party rows. A group has one block. `Change one` splits one creature into the next row and opens
 its name. Duplicate adds the whole count and says how many it added. The menu also
 has Open in Lookup, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
-Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
-side, including Party.
+Remove. A character with a sheet and a World NPC each count once and have no Duplicate. If a file gives
+one of them a larger count, let the DM reduce it to one. Other creatures keep their count on every side,
+including Party.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
 (Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. A result gives the size and type with its stats and says
@@ -3553,7 +3557,8 @@ short, move the notes below the roster first. When the reader no longer fits, sh
 presses a name in the roster or results. The stat block then takes the place of the results. `Results`
 and Escape return to the search. Keep the search words and the keyboard there after Add or Enter.
 
-Groups adds a shared group to the roster. When names match, show the same folder or file as in the
+Groups adds a shared group to the roster. If that would repeat an NPC, keep the whole group out
+and name the person. When names match, show the same folder or file as in the
 picker for groups that join a fight. `Keep as a later wave` copies it
 for this encounter without changing the starting XP. Keep both actions near the group name.
 Party adds one member or all. If there are no members, point to `New character…` in Party.
@@ -4260,7 +4265,8 @@ first, and a refused write keeps the roster and the typed words.
 
 - **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
   and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every
-  creature of the campaign, then the other groups. When creature names match, keep the
+  creature of the campaign, then the other groups. An NPC already in the fight has `Show <name>`,
+  which selects that row in Setup or in play. When creature names match, keep the
   same file label as the encounter finder in the list, the chosen form and the spoken Add action.
   `Make up “words”` adds a creature that has no file, and
   `Make a group with this name` opens the editor.

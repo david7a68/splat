@@ -25,70 +25,74 @@ pub enum Arrival {
 
 /// What the search found: the groups near this fight, the creatures, then the other groups. With no
 /// words, the creatures are those that fight now.
-pub enum FoundArrivals {
-    Again { near: usize, fighting: Vec<Uuid> },
-    Named { groups: Found, creatures: Found },
+pub struct FoundArrivals {
+    near: usize,
+    groups: Option<Found>,
+    /// With words, only participants without a matching catalogue result.
+    fighting: Vec<Uuid>,
+    creatures: Found,
 }
 
 impl FoundArrivals {
     pub fn again(&self) -> bool {
-        matches!(self, Self::Again { .. })
+        self.groups.is_none()
+    }
+
+    fn creature_count(&self) -> usize {
+        self.fighting.len() + self.creatures.len()
     }
 
     pub fn count(&self) -> usize {
-        match self {
-            Self::Again { near, fighting } => near + fighting.len(),
-            Self::Named { groups, creatures } => groups.len() + creatures.len(),
-        }
+        self.groups.as_ref().map_or(self.near, Found::len) + self.creature_count()
     }
 
     /// The groups before the first creature. No heading without both kinds.
     pub fn divider(&self) -> Option<usize> {
-        let (near, creatures) = match self {
-            Self::Again { near, fighting } => (*near, fighting.len()),
-            Self::Named { groups, creatures } => (groups.first_len(), creatures.len()),
-        };
-        (near > 0 && creatures > 0).then_some(near)
+        (self.near > 0 && self.creature_count() > 0).then_some(self.near)
     }
 
     pub fn key(&self, run: &Run, row: usize) -> Option<Arrival> {
         let offer = &run.arrival_offer;
-        match self {
-            Self::Again { near, fighting } => match row.checked_sub(*near) {
-                None => offer.near_at(row).map(Arrival::Group),
-                Some(at) => fighting.get(at).copied().map(Arrival::Creature),
-            },
-            Self::Named { groups, creatures } => {
-                let near = groups.first_len();
-                let row = match row.checked_sub(near) {
-                    None => row,
-                    Some(at) if at < creatures.len() => {
-                        let place = creatures.place(at)?;
-                        return Some(Arrival::Creature(run.creatures.rows().get(place)?.entry.id));
-                    }
-                    Some(_) => row - creatures.len(),
-                };
-                Some(Arrival::Group(*offer.choices.key_at(groups.place(row)?)?))
+        let group_row = match row.checked_sub(self.near) {
+            None => row,
+            Some(at) if at < self.fighting.len() => {
+                return Some(Arrival::Creature(self.fighting[at]));
             }
-        }
+            Some(at) if at < self.creature_count() => {
+                let place = self.creatures.place(at - self.fighting.len())?;
+                return Some(Arrival::Creature(run.creatures.rows().get(place)?.entry.id));
+            }
+            Some(_) => row - self.creature_count(),
+        };
+        let id = match &self.groups {
+            None => offer.near_at(group_row)?,
+            Some(groups) => *offer.choices.key_at(groups.place(group_row)?)?,
+        };
+        Some(Arrival::Group(id))
     }
 
     pub fn position(&self, run: &Run, key: Arrival) -> Option<usize> {
         let offer = &run.arrival_offer;
-        match (self, key) {
-            (Self::Again { .. }, Arrival::Group(id)) => Some(offer.near.get(&id)?.0),
-            (Self::Again { near, fighting }, Arrival::Creature(id)) => {
-                Some(near + fighting.iter().position(|&here| here == id)?)
+        match key {
+            Arrival::Creature(id) => {
+                let place = self
+                    .fighting
+                    .iter()
+                    .position(|&here| here == id)
+                    .or_else(|| {
+                        Some(self.fighting.len() + run.creatures.position(&self.creatures, id)?)
+                    })?;
+                Some(self.near + place)
             }
-            (Self::Named { groups, creatures }, Arrival::Creature(id)) => {
-                Some(groups.first_len() + run.creatures.position(creatures, id)?)
-            }
-            (Self::Named { groups, creatures }, Arrival::Group(id)) => {
+            Arrival::Group(id) => {
+                let Some(groups) = &self.groups else {
+                    return Some(offer.near.get(&id)?.0);
+                };
                 let row = offer.choices.position(groups, &id)?;
-                Some(if row < groups.first_len() {
+                Some(if row < self.near {
                     row
                 } else {
-                    row + creatures.len()
+                    row + self.creature_count()
                 })
             }
         }
@@ -247,27 +251,37 @@ impl Run {
 
     pub fn find_arrivals(&self, words: &str) -> FoundArrivals {
         let offer = &self.arrival_offer;
-        if words.trim().is_empty() {
-            return FoundArrivals::Again {
-                near: offer.near.len(),
-                fighting: self.fighting(),
+        let words = words.trim().to_lowercase();
+        let groups = (!words.is_empty()).then(|| offer.choices.find(&words, &[]));
+        let creatures = if words.is_empty() {
+            Found::default()
+        } else {
+            self.creatures.find(&words)
+        };
+        // A World NPC can have no stat block, or a different name in this
+        // fight. Look only at this fight to supplement the campaign index.
+        let mut seen = HashSet::new();
+        let mut fighting = Vec::new();
+        for (_, p) in self.state.here() {
+            let person = crate::world::run_npc_id(&p.definition);
+            let id = person.unwrap_or(p.definition.id);
+            let show = if words.is_empty() {
+                person.is_some() || p.npc && self.creatures.get(id).is_some()
+            } else {
+                person.is_some()
+                    && p.name.to_lowercase().contains(&words)
+                    && self.creatures.position(&creatures, id).is_none()
             };
-        }
-        let groups = offer.choices.find(words, &[]);
-        let creatures = self.creatures.find(&words.trim().to_lowercase());
-        FoundArrivals::Named { groups, creatures }
-    }
-
-    /// The creatures of the campaign that fight here, in the order of the rows.
-    fn fighting(&self) -> Vec<Uuid> {
-        let mut rows: Vec<Uuid> = Vec::new();
-        for p in self.rows().iter().filter(|p| p.npc) {
-            let id = p.definition.id;
-            if !rows.contains(&id) && self.creatures.get(id).is_some() {
-                rows.push(id);
+            if show && seen.insert(id) {
+                fighting.push(id);
             }
         }
-        rows
+        FoundArrivals {
+            near: groups.as_ref().map_or(offer.near.len(), Found::first_len),
+            groups,
+            fighting,
+            creatures,
+        }
     }
 
     pub fn pick_group(&mut self, id: Uuid) -> bool {
@@ -323,6 +337,7 @@ impl Run {
         if let Some(problem) = &group.problem {
             return Err(problem.clone());
         }
+        self.check_people(group)?;
         let typed = self.typed(&group.id.to_string(), Field::Total);
         let total = self
             .group_blank_initiative(group)

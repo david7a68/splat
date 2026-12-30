@@ -416,6 +416,13 @@ impl Encounters {
         if let Some(snapshot) = &self.snapshot
             && !run.reads_from(snapshot.revision)
         {
+            run.link_saved_npcs(|id| {
+                snapshot
+                    .catalogue
+                    .entries
+                    .get(&id)
+                    .is_some_and(|note| note.entry.kind == "world")
+            });
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
             run.creatures = Arc::clone(snapshot.run_creatures());
             run.party = Some(Arc::clone(snapshot.run_party()));
@@ -850,9 +857,8 @@ impl Encounters {
         if let Some(id) = fight.creature {
             let mut row = Row::slot(id, "enemies");
             row.count = RowCount::new(fight.count);
-            if fight.npc {
-                row.overrides
-                    .insert("name".into(), fight.name.as_str().into());
+            if let Some(id) = fight.npc {
+                row.set_npc(id, &fight.name);
             }
             draft.rows.push(row);
         }
@@ -890,6 +896,7 @@ impl Encounters {
             && let Some(run) = self.run.as_mut()
         {
             run.made_up(&fight.name);
+            run.ad_hoc.npc = fight.npc;
         }
         Ok(())
     }
@@ -1024,7 +1031,7 @@ impl Snapshot {
         let mut fighter = Fighter::with_overrides(
             row.key.clone(),
             row.side.clone(),
-            self.run_entry(id, overrides.name.as_deref()),
+            self.run_entry(id, overrides.name.as_deref(), row.npc_id()),
             initial,
             &overrides,
             present,
