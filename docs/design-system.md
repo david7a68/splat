@@ -2824,6 +2824,7 @@ selected, the first letter opens the card and is in it. A card shows its Markdow
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Paste** and **Fit**.
 Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
+Give **Done** the primary fill. Keep its background opaque so card text cannot show through.
 Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
 Show `Saved` after the write. Leave **Done** in place. An empty new card has no saved mark.
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
