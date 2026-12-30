@@ -206,6 +206,16 @@ impl Edge {
             self.to_end.as_deref() != Some("none"),
         ]
     }
+
+    /// The arrow between the names of its two cards.
+    pub fn sign(&self) -> &'static str {
+        match self.heads() {
+            [false, true] => "→",
+            [true, false] => "←",
+            [true, true] => "↔",
+            [false, false] => "–",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
@@ -855,18 +865,20 @@ impl Board {
             n => format!("colour of {n} cards"),
         };
         self.change(("Changed", "change"), &object, |file| {
-            for id in ids {
-                item(&mut file.nodes, id).edit(|node| match code {
-                    Some(value) => node["color"] = value.into(),
-                    None => {
-                        node.as_object_mut().unwrap().remove("color");
-                    }
-                });
+            for node in &mut file.nodes {
+                if node["id"].as_str().is_some_and(|id| ids.contains(id)) {
+                    node.edit(|node| match code {
+                        Some(value) => node["color"] = value.into(),
+                        None => {
+                            node.as_object_mut().unwrap().remove("color");
+                        }
+                    });
+                }
             }
         })
     }
 
-    pub fn resize(&mut self, frames: &[(String, Frame)]) -> Result<(), String> {
+    pub fn resize(&mut self, frames: &BTreeMap<String, Frame>) -> Result<(), String> {
         let mut changed = false;
         for (id, frame) in frames {
             changed |= self.require(id)?.frame() != *frame;
@@ -879,11 +891,13 @@ impl Board {
             n => format!("{n} cards"),
         };
         self.change(("Resized", "resize"), &object, |file| {
-            for (id, frame) in frames {
-                item(&mut file.nodes, id).edit(|node| {
-                    node["width"] = frame.width.into();
-                    node["height"] = frame.height.into();
-                });
+            for node in &mut file.nodes {
+                if let Some(frame) = node["id"].as_str().and_then(|id| frames.get(id)) {
+                    node.edit(|node| {
+                        node["width"] = frame.width.into();
+                        node["height"] = frame.height.into();
+                    });
+                }
             }
         })
     }

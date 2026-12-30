@@ -2975,8 +2975,8 @@ the displayed words. A further outside change needs a fresh decision.
 
 Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
 Save both sides of a new arrow. Use the edge the DM dragged from and choose facing sides otherwise.
-Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. An arrow with both
-has `↔` in its name. Use the
+Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
+`→`, `←`, `↔` or, without a head, `–`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
 a card, look along the curve for a gap that fits the label. If none fits, keep it near the middle,
