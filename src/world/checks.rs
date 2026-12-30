@@ -127,7 +127,7 @@ impl Found {
 
 /// Number equal visible words in source order, even with different Markdown bullets.
 /// The Move menu always gives the heading. A list needs it only to tell sections apart.
-pub(super) fn question_labels<'a>(
+pub fn question_labels<'a>(
     tasks: impl ExactSizeIterator<Item = (&'a str, Option<&'a Task>)>,
     moving: bool,
 ) -> Vec<Option<String>> {
@@ -158,7 +158,7 @@ pub(super) fn question_labels<'a>(
     labels
 }
 
-pub(super) fn question_place((at, count): (usize, usize), under: Option<&[String]>) -> String {
+pub fn question_place((at, count): (usize, usize), under: Option<&[String]>) -> String {
     let mut place = String::new();
     if count > 1 {
         place = format!(" ({} of {count})", at + 1);
