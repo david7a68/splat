@@ -4,7 +4,7 @@ use crate::design::memo::{Revised, Revision};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use splat_campaign::changes::Receipt;
-use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
+use splat_campaign::file_batch::{Change, FileAct, Print, Refusal, held};
 use splat_content::{content, file_fault::FileFault};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -401,6 +401,8 @@ impl<'a> FileCard<'a> {
 
 enum Save<'a> {
     Board,
+    /// The exact bytes of another canvas.
+    Copy(Vec<u8>),
     Place(FileCard<'a>),
     Convert(Change),
 }
@@ -451,15 +453,27 @@ impl Board {
     }
 
     pub fn create(place: (Uuid, &Path), name: &str) -> Result<Self, String> {
+        Self::make(place, name, Layout::default(), Save::Board)
+    }
+
+    /// A second file with the exact bytes, including fields that Splat does not display.
+    pub fn copy(&self, name: &str) -> Result<Self, String> {
+        let bytes = held(&self.path, Some(&self.bytes)).map_err(|why| why.words(&self.path))?;
+        let bytes = bytes.expect("the canvas has bytes");
+        let layout = Layout::read(&self.name, &bytes)?;
+        Self::make((self.owner, self.root()), name, layout, Save::Copy(bytes))
+    }
+
+    fn make(
+        place: (Uuid, &Path),
+        name: &str,
+        layout: Layout,
+        save: Save<'_>,
+    ) -> Result<Self, String> {
         let mut board = Self::empty(place, Self::valid_name(name)?)?;
+        let object = format!("canvas “{}”", board.name);
         board
-            .save(
-                None,
-                Layout::default(),
-                ("Created", "create"),
-                &format!("canvas “{}”", board.name),
-                Save::Board,
-            )
+            .save(None, layout, ("Created", "create"), &object, save)
             .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }
@@ -646,7 +660,10 @@ impl Board {
         object: &str,
         save: Save<'_>,
     ) -> Result<(), String> {
-        let bytes = layout.document.text()?.into_bytes();
+        let bytes = match &save {
+            Save::Copy(bytes) => bytes.clone(),
+            _ => layout.document.text()?.into_bytes(),
+        };
         let after = Some(bytes.clone());
         let board = Change {
             path: self.path.clone(),
