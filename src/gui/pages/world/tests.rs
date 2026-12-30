@@ -5382,6 +5382,75 @@ fn world_rows_go_to_another_place() {
 }
 
 #[test]
+fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
+    for lookup in [false, true] {
+        let name = if lookup {
+            "lookup-log-copies"
+        } else {
+            "world-log-copies"
+        };
+        let rooms = harness::layouts(name, Seed::Campaign, |shell| {
+            let file = "Factions/Garrow Watch.md";
+            let other = "Factions/Garrow Watch copy.md";
+            let id = shell.world_entry(file, "faction", "");
+            let root = shell.campaign().path;
+            let original = root.join(file);
+            let copy = root.join(other);
+            let before = read_note(&original);
+            if lookup {
+                shell.show_page(Page::Party);
+                shell.reload_index(Some(id));
+                look_up(shell, "Garrow Watch");
+            } else {
+                shell.show_page(Page::World);
+                shell.open_note(id);
+            }
+            let words = "The bridge is clear.";
+            shell.type_in("Add to Log", words);
+            std::fs::copy(&original, &copy).unwrap();
+            shell.reload_index(None);
+            shell.settle();
+            shell.expect_contains("These files have the same note ID");
+            shell.expect_contains(file);
+            shell.expect_contains(other);
+            assert!(!shell.has_text(|s| s.contains("was deleted")));
+            let check = "Check copies of Garrow Watch";
+            let room = shell.expect_unclipped(check).top();
+            shell.expect_unclipped("Copy my draft");
+            shell.expect_unclipped("Discard");
+            shell.capture_layout(name);
+            shell.click(check);
+            shell.scroll_into_view("Make Garrow Watch copy.md a separate note");
+            shell.click("Make Garrow Watch copy.md a separate note");
+            shell.reload_index(Some(id));
+            expect_disk(&original, &before, "repair does not submit the draft");
+            let repaired = read_note(&copy);
+            assert_ne!(before, repaired, "the copy has a new ID");
+            if lookup {
+                shell.update_and_notify(|root| root.app.lookup.open_id(id));
+            } else {
+                shell.show_note(id);
+            }
+            shell.click("Log line for Garrow Watch");
+            shell.press("enter");
+            assert!(read_note(&original).contains(words));
+            expect_disk(&copy, &repaired, "only the original gets the line");
+
+            shell.type_in("Add to Log", "A second line.");
+            std::fs::remove_file(&original).unwrap();
+            shell.reload_index(None);
+            shell.settle();
+            shell.expect_contains("was deleted");
+            shell.expect_no_target(check, "the copy no longer has that ID");
+            shell.click("Copy my draft");
+            assert_eq!(shell.clipboard_text().as_deref(), Some("A second line."));
+            room
+        });
+        assert!(rooms.minimum < rooms.narrow && rooms.desktop < rooms.tall);
+    }
+}
+
+#[test]
 fn world_note_duplicated_offers_each_repair() {
     let mut shell = world_over("world-note-duplicated", Seed::Campaign, default_size());
     let guard = note_id(&mut shell, "Guard");

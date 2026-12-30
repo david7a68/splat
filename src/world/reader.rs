@@ -244,10 +244,11 @@ impl Part {
     }
 }
 
-/// Unsaved words whose note is gone.
+/// Unsaved words whose note is missing or cannot be written.
 pub struct Waiting {
     pub note: Uuid,
     pub part: Part,
+    pub repair: Option<String>,
     pub message: String,
     pub words: String,
 }
@@ -707,12 +708,41 @@ impl Reader {
         let (Some(campaign), Some(index)) = (&self.campaign, &self.index) else {
             return Vec::new();
         };
-        let gone = |note: &Uuid| index.position(*note).is_none();
-        let lost = |note, part, name: &str, what: String, words: &str| Waiting {
-            note,
-            part,
-            message: format!("“{name}” was deleted. {what}: “{}”", words.trim()),
-            words: words.to_owned(),
+        let gone =
+            |note: &Uuid| index.position(*note).is_none() || index.world_copies(*note).is_some();
+        let wait = |note, part, name: &str, words: String, message: String| {
+            let copies = index.world_copies(note);
+            let message = match copies {
+                None => message,
+                Some(copies) => {
+                    let paths = copies
+                        .iter()
+                        .map(DuplicateCopy::path)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let draft = match part {
+                        Part::Log(_) => format!("Log line for “{name}”"),
+                        Part::Field(field) => format!("{} for “{name}”", field.name()),
+                        Part::Link => format!("Linked note for “{name}”"),
+                        Part::Text => format!("Text of “{name}”"),
+                    };
+                    let start = crate::design::start_of(words.trim(), 60);
+                    format!(
+                        "These files have the same note ID: {paths}. {draft} still in draft: “{start}”"
+                    )
+                }
+            };
+            Waiting {
+                note,
+                part,
+                repair: copies.map(|_| format!("Check copies of {name}")),
+                message,
+                words,
+            }
+        };
+        let lost = |note, part, name: &str, what: String, words: &str| {
+            let message = format!("“{name}” was deleted. {what}: “{}”", words.trim());
+            wait(note, part, name, words.to_owned(), message)
         };
         let (fields, logs) = self.dirty();
         let fields = fields.filter(|draft| gone(&draft.note)).map(|draft| {
@@ -730,14 +760,10 @@ impl Reader {
                 let source = &draft.source;
                 let name = &draft.creation.name;
                 let kind = type_label(&draft.creation.kind);
-                waiting.push(Waiting {
-                    note,
-                    part: Part::Link,
-                    message: format!(
-                        "“{source}” is missing. The draft of “{name}” ({kind}) is waiting for it."
-                    ),
-                    words: name.clone(),
-                });
+                let message = format!(
+                    "“{source}” is missing. The draft of “{name}” ({kind}) is waiting for it."
+                );
+                waiting.push(wait(note, Part::Link, source, name.clone(), message));
             }
         }
         let writable = |id: Uuid| {
@@ -746,16 +772,17 @@ impl Reader {
                 .is_some_and(|at| edit::editable_text(&index.items[at], index))
         };
         for (note, name, gone) in self.texts.waiting(campaign.id, self.place(), writable) {
-            waiting.push(Waiting {
-                note,
-                part: Part::Text,
-                message: if gone {
-                    format!("The note for your unsaved text of {name} is gone from its folder. It was deleted or moved out of the campaign.")
-                } else {
-                    format!("Your unsaved text of {name} waits: its note changed on disk and cannot be written now. Copy the text, or repair the note.")
-                },
-                words: self.texts.words(campaign.id, note).unwrap_or_default(),
-            });
+            let message = if gone {
+                format!(
+                    "The note for your unsaved text of {name} is gone from its folder. It was deleted or moved out of the campaign."
+                )
+            } else {
+                format!(
+                    "Your unsaved text of {name} waits: its note changed on disk and cannot be written now. Copy the text, or repair the note."
+                )
+            };
+            let words = self.texts.words(campaign.id, note).unwrap_or_default();
+            waiting.push(wait(note, Part::Text, &name, words, message));
         }
         waiting
     }

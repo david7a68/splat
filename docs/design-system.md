@@ -3359,6 +3359,10 @@ under the title.
 draft. A disk change shows both versions. To overwrite there has no Undo, so it asks first. A file that is not
 text opens in no editor: name the file and its fault in the footer.
 
+When several files claim the ID of a draft’s note, World and Lookup name the files and offer
+**Check copies**. Open the existing repair choices without submitting the draft. Keep **Copy my draft**
+and **Discard** available. Once a single file has the ID, its reader can resume the draft.
+
 ### Roll tables in a note
 
 A table with a dice marker has a **Roll** button and a field, `Your roll`, for the DM's own dice. The result has

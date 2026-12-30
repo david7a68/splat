@@ -112,7 +112,21 @@ pub(crate) fn note_acts(
             .on_click(kit::clicked(cx, move |root| {
                 host.reader(root).discard_waiting(note, part);
             }));
-        let message = kit::Message::new(kit::Tone::Warning, waiting.message)
+        let mut message = kit::Message::new(kit::Tone::Warning, waiting.message);
+        if let Some(label) = waiting.repair {
+            let check = kit::Button::secondary(id("check"), label)
+                .density(crate::gui::theme::Density::Read)
+                .on_click(super::act(cx, move |root, _, index, _, _| {
+                    // Either copy shows the choices for the whole group. Resolve it again on press.
+                    if let Some(copy) = index.world_copies(note).and_then(|copies| copies.first())
+                        && let Some(at) = index.at_path(copy.path())
+                    {
+                        host.go(root, index, at);
+                    }
+                }));
+            message = message.action(check);
+        }
+        let message = message
             .copy_draft(id("copy"), waiting.words)
             .action(discard);
         lines.push(message.into_any_element());
