@@ -547,6 +547,11 @@ fn library_marks_a_saved_sheet_after_a_member_leaves() {
     shell.expect_contains("HP: 58 before the feast;");
     shell.expect_contains("The numbers below are from the last save of this note. Now: HP 58/62");
     shell.press("escape");
+    // Find leaves the reader at the edited line. Watch the live numbers disappear at the top.
+    let up = shell.read(|root| root.pages.library.scroll.max_offset().y);
+    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.), up));
+    shell.scroll(at, delta, Default::default());
+    shell.expect_unclipped("Sheet comparisons");
     shell.update_app(|app| {
         let reader = &mut app.party.reader;
         let mut members = reader.members.clone();
@@ -555,7 +560,7 @@ fn library_marks_a_saved_sheet_after_a_member_leaves() {
     });
     shell.settle();
     shell.expect_no_target("Sheet comparisons", "the member left");
-    shell.expect_contains("Sheet read 3 h ago");
+    shell.expect_words("Character · Sheet read 3 h ago");
     shell.expect_contains("HP: 58 before the feast;");
 }
 
