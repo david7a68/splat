@@ -109,6 +109,16 @@ impl SavedField {
 }
 
 impl FieldDraft {
+    /// A timed save during this edit must not reset the filter.
+    pub fn suggestion_filter(&self) -> String {
+        let original = self.saved.first().map_or(&self.start, |save| &save.before);
+        if self.words == *original {
+            String::new()
+        } else {
+            self.field.suggestion_filter(&self.words)
+        }
+    }
+
     pub fn dirty(&self) -> bool {
         self.words.trim() != self.start.trim()
             && (self.field.value(&self.words)).map_or(true, |value| {
