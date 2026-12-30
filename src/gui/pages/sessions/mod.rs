@@ -397,7 +397,7 @@ pub(crate) fn render(
         note::opens(root, window, cx);
     }
     let (body, columns) = match content {
-        Content::Folder => (folder_fault(root, cx), Columns::single(width)),
+        Content::Folder => folder_fault(root, width, window, cx),
         Content::Templates => (templates::render(root, window, cx), Columns::single(width)),
         Content::New | Content::Notes => notes_view(root, width, window, cx),
     };
@@ -444,11 +444,30 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let words = root.app.sessions.folder_fault();
-    let words = words.unwrap_or_else(|| NO_FOLDER.to_owned());
-    let message = kit::Message::new(kit::Tone::Warning, words).action(edit_folder(cx));
-    message.into_any_element()
+fn folder_fault(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, Columns) {
+    let sessions = &root.app.sessions;
+    let words = sessions.folder_fault().unwrap_or_else(|| {
+        format!(
+            "Restore the session folder at “{}”.",
+            sessions.saved_folder()
+        )
+    });
+    let mut message = kit::Message::new(kit::Tone::Warning, words);
+    // A note lost with its folder needs the same folder back. A note
+    // already absent from the list keeps its separate file choices.
+    if !sessions.has_unsaved_words() || sessions.gv_selected_note().is_none() {
+        message = message.action(edit_folder(cx));
+    }
+    if !sessions.notebook_visible() || !sessions.gv_has_draft() {
+        return (message.into_any_element(), Columns::single(width));
+    }
+    note::opens(root, window, cx);
+    session::offline(root, message, width, window, cx)
 }
 
 fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {
@@ -655,6 +674,9 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     let focused = form::owns_save(root);
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
+        if sessions.notebook_visible() {
+            sessions.gv_save_note();
+        }
         return;
     }
     if sessions.gv_templates_shown() {

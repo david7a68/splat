@@ -40,14 +40,15 @@ pub(crate) fn render(
     }
     files(root, &mut rows, cx);
     let sessions = &root.app.sessions;
-    let draft = if sessions.on_page && sessions.gv_templates_shown() {
-        sessions.editor_draft(true).map(|draft| (draft, true))
-    } else {
-        None
+    let waiting = |template| {
+        let draft = sessions.editor_draft(template)?;
+        (draft.needs_attention() || draft.autosaves() && sessions.folder_missing())
+            .then_some((draft, template))
     };
-    let draft = draft
-        .filter(|(draft, _)| draft.needs_attention())
-        .or_else(|| sessions.unsaved_note().map(|draft| (draft, false)));
+    let draft = (sessions.on_page && sessions.gv_templates_shown())
+        .then(|| waiting(true))
+        .flatten()
+        .or_else(|| waiting(false));
     if let Some((draft, template)) = draft {
         let warning = draft_warning(root, draft, template, rows.len(), cx);
         rows.extend(warning.into_iter().map(IntoElement::into_any_element));
@@ -241,6 +242,18 @@ fn draft_warning(
     };
     let act = |label: String, act| button(at, label, false, cx, press(act));
     let warning = |words: String| kit::Message::new(Tone::Warning, words);
+    let discard = || {
+        kit::Button::destructive(id(at, "Discard"), "Discard")
+            .of_line(subject.clone())
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, press(DraftAct::Discard)))
+    };
+    let retry = || act("Try to save again".to_owned(), DraftAct::Save);
+    let sessions = &root.app.sessions;
+    // An unlisted note was missing even at the last successful scan.
+    let missing_before =
+        !template && sessions.gv_selected_note().is_none() && draft.state.is_missing();
+    let offline = sessions.folder_missing();
     let message = match &draft.state {
         DraftState::Conflict { seen_at, .. } => {
             let undo = kit::message::undo_choice(RELOAD_DRAFT);
@@ -260,28 +273,47 @@ fn draft_warning(
                 .action(act(RELOAD_DRAFT.to_owned(), DraftAct::Reload))
                 .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))
         }
+        DraftState::Missing { .. } | DraftState::Failed(_) | DraftState::Unsaved
+            if offline && !missing_before && draft.dropped.is_none() =>
+        {
+            let restore = if sessions.on_page {
+                "Restore access to the session folder".to_owned()
+            } else {
+                format!("Restore access to “{}”", draft.search_folder.display())
+            };
+            let message = warning(format!("{subject} was not saved. {restore}, then try to save again."))
+                .copy_draft(id(at, "Copy my draft"), draft.body.shared())
+                .action(retry());
+            if draft.state.is_missing() {
+                message.action(discard())
+            } else {
+                message
+            }
+        }
         DraftState::Missing { .. } if draft.dropped.is_some() => {
             warning(format!("{subject} is gone from the folder. The editor shows its last saved words. Save them as a new file to keep them."))
                 .action(act("Save these words as a new file".to_owned(), DraftAct::SaveAgain))
         }
         DraftState::Missing { moved_to, .. } => {
+            let save = act("Save my draft as a new file".to_owned(), DraftAct::SaveAgain);
             let message = match moved_to {
+                _ if offline && sessions.folder_fault().is_some() => {
+                    warning(format!("{subject} is missing. Restore the session folder before saving a new file."))
+                        .copy_draft(id(at, "Copy my draft"), draft.body.shared())
+                        .action(save.blocked(Some(super::NO_FOLDER)))
+                }
                 Some(path) => {
                     let path = path.strip_prefix(&draft.search_folder).unwrap_or(path).display();
                     warning(format!(
                         "{subject} was moved or renamed. It is now {path}. Your draft is still here."
                     ))
                     .action(act(format!("Save my draft to {path}"), DraftAct::SaveMoved))
+                    .action(save)
                 }
-                None => warning(format!("{subject} is gone from the folder. Your draft is still here. Choose where to save it, or discard it.")),
+                None => warning(format!("{subject} is gone from the folder. Your draft is still here. Choose where to save it, or discard it."))
+                    .action(save),
             };
-            let discard = kit::Button::destructive(id(at, "Discard"), "Discard")
-                .of_line(subject.clone())
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, press(DraftAct::Discard)));
-            message
-                .action(act("Save my draft as a new file".to_owned(), DraftAct::SaveAgain))
-                .action(discard)
+            message.action(discard())
         }
         DraftState::Failed(_) => {
             let problem = draft.problem().unwrap_or_default();
@@ -289,12 +321,13 @@ fn draft_warning(
                 Some(why) => format!("{subject} was not saved. {why}"),
                 None => format!("{subject}: {problem}"),
             };
-            kit::Message::new(Tone::Error, words)
-                .action(act("Try to save again".to_owned(), DraftAct::Save))
+            kit::Message::new(Tone::Error, words).action(retry())
         }
         _ => return Vec::new(),
     };
-    let refused = draft.state.is_missing().then(|| draft.problem()).flatten();
+    let refused = (draft.state.is_missing() || offline)
+        .then(|| draft.problem())
+        .flatten();
     let refused = refused.map(|why| kit::Message::new(Tone::Error, format!("{subject}: {why}")));
     refused.into_iter().chain([message]).collect()
 }

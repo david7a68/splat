@@ -31,6 +31,48 @@ fn is_narrow(width: Pixels) -> bool {
     width < theme::PANEL_MIN_WIDTH * 2. + S + L
 }
 
+fn editor_column(limit: Pixels) -> kit::EdgeColumn {
+    let least = theme::PANEL_MIN_WIDTH;
+    column(least + S, least + L, limit)
+}
+
+/// Keep both handles (including the caret in a second editor) without
+/// exposing the last scan's list, file links or actions.
+pub(super) fn offline(
+    root: &mut SplatRoot,
+    warning: kit::Message,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, super::Columns) {
+    let paired = root.app.sessions.gv_left_panel() == (Panel::Editor, true);
+    let mut columns = super::Columns::single(width);
+    let mut body = kit::flex_row().size_full().gap(L);
+    if paired {
+        let other = left_editor(root, window, cx);
+        if is_narrow(width) {
+            body = body
+                .flex_col()
+                .gap(XS)
+                .child(div().flex_1().min_h_0().child(other));
+        } else {
+            let left = editor_column(width);
+            columns.first = left.width(width, cx) - S;
+            columns.draft.start = columns.first + S + L;
+            body = body.child(left.render(width, div().size_full().pr(S).child(other), window, cx));
+        }
+    }
+    let note = super::note::render(root, NoteView::Page, None, window, cx).0;
+    let draft = kit::v_flex()
+        .min_h_0()
+        .min_w_0()
+        .flex_1()
+        .child(div().flex_1().min_h_0().child(note))
+        .child(note_tools(root, NoteView::Page, window, cx));
+    let pane = kit::Pane::editor("session", warning, body.child(draft));
+    (pane.into_any_element(), columns)
+}
+
 /// In a narrow window Events takes the place of the list of sessions.
 fn toggle_events(root: &mut SplatRoot, width: Pixels) {
     let sessions = &mut root.app.sessions;
@@ -82,8 +124,7 @@ pub(super) fn render(
         kit::EdgeColumn::new(canvas, side, natural, least..=width)
             .page_keeps((width - least).min(theme::PANEL_MIN_WIDTH + L))
     } else if paired && !stacked {
-        let least = theme::PANEL_MIN_WIDTH;
-        column(least + S, least + L, limit)
+        editor_column(limit)
     } else {
         left_column(width, limit)
     };

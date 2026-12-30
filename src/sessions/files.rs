@@ -308,7 +308,7 @@ impl Sessions {
             }
             DraftAct::SaveAgain => draft.save_again(),
             DraftAct::SaveMoved => draft.save_moved(),
-            DraftAct::Save => drop(draft.save()),
+            DraftAct::Save => self.save_editor(template),
         }
         if let Some((left, words, undo)) = left
             && let Some(key) = key
@@ -1162,12 +1162,28 @@ impl Sessions {
         changed.map(|(_, now)| now)
     }
 
-    pub fn gv_save_template(&mut self) {
-        if !self.modal
-            && let Some(draft) = &mut self.template_draft
-        {
-            draft.save();
+    /// An explicit retry can beat the next file check. Follow the original file
+    /// first so a change needs a choice and a missing file is never recreated.
+    pub(super) fn save_editor(&mut self, template: bool) {
+        let draft = if template {
+            &mut self.template_draft
+        } else {
+            &mut self.draft
+        };
+        let Some(draft) = draft.as_mut().filter(|_| !self.modal) else {
+            return;
+        };
+        if draft.state.is_missing() {
+            draft.follow_disk();
         }
+        draft.save();
+        if self.folder_read_failed() {
+            self.check_files();
+        }
+    }
+
+    pub fn gv_save_template(&mut self) {
+        self.save_editor(true);
     }
 
     /// The words in the field of the settings, also before the DM saves them.

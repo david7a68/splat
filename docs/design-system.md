@@ -4517,7 +4517,10 @@ newest. When it is not the open note, a line says where events go, with a button
 the window's result line. For a file conflict, missing file or failed save, show a banner below the page
 ([Keeping a draft](#keeping-a-draft)). **Compare changes** puts the disk version above the local draft.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
-choices. Keep the folder warning and the choices for an unsaved draft. Only the same campaign
+choices. Keep the open note, its caret and the second editor if it was open. When the folder
+disappears with the note, name the folder to restore. Keep the destination locked and offer
+**Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
+writing. If it changed, show the two versions for a choice. Only the same campaign
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
 no sessions from the previous campaign. Open the usual session when the folder becomes readable.
 Show the file warnings that still apply after the next successful scan.

@@ -1611,7 +1611,7 @@ impl Draft {
         }
         if self.path.parent().is_none_or(|parent| !parent.is_dir()) {
             self.refuse_save_again(Failure::FolderGone(
-                "Session folder is gone. Edit the session folder before saving.".into(),
+                "Session folder is gone. Restore it before saving.".into(),
             ));
             return;
         }

@@ -2037,6 +2037,86 @@ fn a_synced_campaign_claims_the_sessions_parent() {
 }
 
 #[test]
+fn a_session_folder_can_move_while_typing() {
+    use std::fs;
+    let views = crate::gui::harness::layouts("session-offline", Seed::Campaign, |shell| {
+        let folder = shell.campaign().path.with_file_name("North Coast");
+        let away = folder.with_file_name("Away");
+        choose_session_folder(shell, folder.to_str().unwrap());
+        shell.click("Session");
+        fixture_session(shell, TITLE);
+        let file = session_file(shell);
+        let id = shell.selected_session().unwrap();
+        let moved = away.join(file.file_name().unwrap());
+        let before = fs::read_to_string(&file).unwrap();
+        let mut mine = note_words(shell);
+        shell.end_of_note();
+        fs::rename(&folder, &away).unwrap();
+        for letter in "Meet on the pier.".chars() {
+            shell.type_text(&letter.to_string());
+            mine.push(letter);
+            shell.expect_note(&mine, "each letter reaches the same draft");
+            assert!(note_has_keyboard(shell, false), "after {letter}");
+        }
+        shell.press("ctrl-s");
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.settle();
+        expect_folder_warning(shell, &folder);
+        assert!(shell.read_app(|app| app.campaign_lock(false).is_some()));
+        shell.expect_no_target("Edit session folder", "the destination is locked");
+        shell.expect_no_target("Save my draft as a new file", "the whole folder moved");
+        shell.expect_unclipped("Try to save again");
+        shell.expect_unclipped("Copy my draft");
+        assert!(!folder.exists());
+        assert_eq!(fs::read_to_string(&moved).unwrap(), before);
+        shell.capture_layout("session-offline");
+        let editor = shell.expect_unclipped("Note text");
+        shell.click("Copy my draft");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(mine.as_str()));
+        shell.click("Try to save again");
+        assert!(!folder.exists());
+        shell.type_text(" At noon.");
+        mine.push_str(" At noon.");
+        shell.expect_note(&mine, "a failed retry returns the caret");
+        fs::rename(&away, &folder).unwrap();
+        shell.click("Try to save again");
+        shell.settle();
+        shell.expect_no_target("Try to save again", "the note is saved");
+        assert_eq!(shell.selected_session(), Some(id));
+        assert!(fs::read_to_string(&file).unwrap().ends_with(&mine));
+
+        // The other editor keeps its own caret. This time the file comes back changed.
+        shell.choose_menu("Left panel view", "Editor");
+        shell.click("Left note text");
+        shell.press("ctrl-end");
+        fs::rename(&folder, &away).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.type_text(" Bring a lantern.");
+        mine.push_str(" Bring a lantern.");
+        shell.press("ctrl-s");
+        shell.expect_note(&mine, "a poll before the first key keeps the left editor");
+        shell.capture_layout("session-offline-pair");
+        let left = shell.expect_unclipped("Left note text");
+        let right = shell.expect_unclipped("Note text");
+        assert!(!left.intersects(&right));
+        let outside = format!("{before}The boat left early.");
+        fs::write(&moved, &outside).unwrap();
+        fs::rename(&away, &folder).unwrap();
+        shell.press("ctrl-s");
+        shell.settle();
+        assert!(conflict(shell));
+        assert_eq!(fs::read_to_string(&file).unwrap(), outside);
+        shell.expect_note(&mine, "a changed file keeps both versions");
+        (editor.size, right.size)
+    });
+    for sizes in [views.map(|v| v.0), views.map(|v| v.1)] {
+        assert!(sizes.minimum.height < sizes.narrow.height);
+        assert!(sizes.narrow.width < sizes.desktop.width);
+        assert!(sizes.desktop.height < sizes.tall.height);
+    }
+}
+
+#[test]
 fn session_folder_warning_layout() {
     let views = crate::gui::harness::layouts("session-folder-warning", Seed::Campaign, |shell| {
         // One folder name wider than a line, with no spaces to break at.
@@ -2056,6 +2136,7 @@ fn session_folder_warning_layout() {
         let (warning, text) = expect_folder_warning(shell, &outside);
         let edit = shell.expect_unclipped("Edit session folder");
         let save = shell.expect_unclipped("Save my draft as a new file");
+        shell.expect_unclipped("Copy my draft");
         shell.expect_unclipped("Discard");
         assert!(text.bottom() <= edit.top() && edit.bottom() < save.top());
         shell.click("Edit session folder");
