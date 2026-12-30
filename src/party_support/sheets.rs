@@ -238,7 +238,7 @@ impl Party {
         }
         let now = self.story().start(id, sheet, self.own_records(id));
         CurrentHp {
-            hp: now.hp,
+            hp: splat_campaign::party_hp::fit(now.hp, sheet.max, false),
             max: sheet.max,
             temp: now.temp,
             from: match now.from {
@@ -1489,6 +1489,21 @@ mod tests {
             let text = words(none);
             assert!(!text.contains("Reach") && !text.contains("Range"), "{text}");
             assert!(text.starts_with("Dagger · "), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_fights_higher_maximum_does_not_raise_the_sheet_limit() {
+        let id = Uuid::from_u128(1);
+        let fight = Told::fight(10, 1, "Bridge", &[(id, (33, 2))]);
+        let mut party = Party::default();
+        party.set_story(told(&[fight], true));
+        let now = party.current_hp(&BTreeMap::new(), id, WHOLE);
+        assert_eq!((now.hp, now.max, now.temp), (Some(30), Some(30), 2));
+        assert_eq!(now.from.words(), Some("Bridge"));
+        let carry = party.story().carry(std::iter::once((id, WHOLE, [None; 2])));
+        for (max, hp) in [(30, 30), (35, 33)] {
+            assert_eq!(carry.hp(id, Some(max)).unwrap().0, [Some(hp), Some(2)]);
         }
     }
 

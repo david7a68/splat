@@ -187,7 +187,7 @@ impl Story {
         };
         if let Some(own) = hp {
             let hp = own.value.or(sheet.hp);
-            start.hp = hp.map(|hp| hp.min(sheet.max.unwrap_or(hp)));
+            start.hp = fit(hp, sheet.max, false);
             start.from = own.value.map_or(Source::Sheet, |_| Source::Page);
         }
         if let Some(own) = temp {
@@ -359,7 +359,7 @@ impl Mark {
 }
 
 /// Known HP with another maximum. One who is whole stays whole.
-fn fit(hp: Option<i64>, max: Option<i64>, whole: bool) -> Option<i64> {
+pub fn fit(hp: Option<i64>, max: Option<i64>, whole: bool) -> Option<i64> {
     let hp = hp?;
     Some(max.map_or(hp, |max| if whole { max } else { hp.min(max) }))
 }

@@ -786,8 +786,15 @@ impl Run {
         let rows = self.carried.rows.iter().filter_map(|row| {
             let reading = self.syncs.get(&row.index).is_some_and(|sync| sync.ready());
             let back = row.back.filter(|back| row.now != *back)?;
-            let given = self.state.has(row.index) && hp_of(&self.rows()[row.index]) == row.now;
-            (given && !reading).then(|| (row.index, on_sheet(&self.rows()[row.index], back)))
+            if reading || !self.state.has(row.index) {
+                return None;
+            }
+            let p = &self.rows()[row.index];
+            if hp_of(p) != row.now {
+                return None;
+            }
+            let restored = on_sheet(p, back);
+            (hp_of(&restored) != row.now).then_some((row.index, restored))
         });
         rows.collect()
     }
@@ -1130,6 +1137,7 @@ impl Run {
 
 fn on_sheet(p: &Participant, (hp, temp): Hp) -> Participant {
     let mut p = p.clone();
+    let hp = splat_campaign::party_hp::fit(hp, p.max_hp, false);
     p.set_hp(hp);
     p.temporary_hp = temp;
     (p.started.hp, p.started.temp) = (hp, temp);
@@ -4704,6 +4712,18 @@ mod tests {
         assert_eq!(run.undo_label(), "Undo: use starting HP");
         run.undo();
         assert_eq!(health(&run, 0), (Some(7), 2));
+        // The backup has 11 HP. Lowering the maximum must also limit the offer.
+        run.play(Command::Health(0, Some(7), Some(9)));
+        run.follow_party(&last_fight);
+        assert!(run.notes()[0].words.contains("Hero at 9/9"));
+        run.fix(Fix::UseSheets);
+        assert_eq!(health(&run, 0), (Some(9), 0));
+        assert!(run.row(0).health_known());
+        run.undo();
+        assert_eq!(health(&run, 0), (Some(7), 2));
+        assert_eq!(run.row(0).max_hp, Some(9));
+        run.undo();
+        run.follow_party(&last_fight);
         // Nor do the sheets and another session change a hero who left.
         run.play(Command::Remove(0));
         let steps = run.step_count();
