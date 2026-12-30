@@ -2394,6 +2394,10 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         let reason = format!("{section} · ");
         shell.expect_contains(&reason);
         let old = top(shell);
+        shell.click_starting("Tasks and questions ·");
+        shell.click_starting("Things to check · ");
+        assert_eq!(top(shell), old, "same first note and offset after a visit");
+        shell.expect_contains(&reason);
         let kept = |s: &mut Shell| {
             let (title, notes, within) = top(s);
             assert_eq!(title, section);
@@ -8030,10 +8034,14 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let tick_both = |shell: &mut Shell, label: &str| {
+    let tick_both = |shell: &mut Shell, labels: [&str; 2]| {
         let first = |shell: &mut Shell| {
-            shell.expect_unclipped(Query::link(label));
-            shell.click(&format!("Resolve: {label}"));
+            let [first, second] = labels.map(|label| {
+                shell.expect_unclipped(Query::link(label));
+                shell.expect_unclipped(&format!("Resolve: {label}"))
+            });
+            assert!(first.top() < second.top(), "source order");
+            shell.click_at(first.center());
             shell.reload_index(None);
         };
         first(shell);
@@ -8046,7 +8054,10 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
         shell.reload_index(None);
         shell.settle();
     };
-    tick_both(&mut shell, "Who sent Ira? under “East”");
+    tick_both(
+        &mut shell,
+        ["Who sent Ira? under “East”", "Who sent Ira? under “West”"],
+    );
     expect_disk(&path, &both, "both sections are ticked");
     shell.click("Recent actions");
     let first = "Undo tick “Who sent Ira?” under “East” in Docks";
@@ -8080,7 +8091,10 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     std::fs::write(&path, &mixed).unwrap();
     shell.reload_index(None);
     shell.settle();
-    tick_both(&mut shell, "Who sent Ira? (1 of 2)");
+    tick_both(
+        &mut shell,
+        ["Who sent Ira? (1 of 2)", "Who sent Ira? (2 of 2)"],
+    );
     let both = mixed.replace("[ ]", "[x]");
     expect_disk(&path, &both, "both bullets are ticked");
     shell.click("Recent actions");
