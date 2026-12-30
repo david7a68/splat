@@ -1,4 +1,4 @@
-//! A party member's note in Lookup and in a pin: the numbers that the Party page has now and
+//! A party member's note in a reader: the numbers that the Party page has now and
 //! where they come from, then the sheet.
 use super::{bar, sheet};
 use crate::gui::theme::{READER_MEASURE, S, Type, XS, colors};

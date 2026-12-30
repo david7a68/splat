@@ -8,7 +8,9 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
     encounters::add_to,
     party,
-    reader::entry::{EntryLink, EntryText, EntryView, LibraryWidth, Source, sheet_read, title_with_art},
+    reader::entry::{
+        EntryLink, EntryText, EntryView, LibraryWidth, Source, sheet_read, title_with_art,
+    },
     screen::placement,
 };
 use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS};
@@ -739,30 +741,35 @@ fn read_body(
         return (div().into_any_element(), LibraryWidth::Pair);
     };
     let entry = parsed.entry.as_ref().ok();
-    let member = entry.filter(|_| matches!(note.owner, library::Owner::Campaign(_))).and_then(|entry| {
-        let host = party::sheet::Host::Reader {
-            key: "library".into(),
-            find: root.pages.library.find.clone(),
-            open: std::rc::Rc::new(kit::on_edit(cx, |root: &mut SplatRoot, to: &Destination| {
-                root.app.notes_give_way();
-                root.app.lookup.open_destination(to);
-            })),
-        };
-        party::shown_member(root, entry.id, &host, room, cx)
-    });
-    let subtitle = entry.filter(|_| member.is_none()).and_then(sheet_read)
+    let member = entry
+        .filter(|entry| {
+            matches!(note.owner, library::Owner::Campaign(_))
+                && crate::encounter_run::party_member(entry)
+        })
+        .and_then(|entry| {
+            let host = party::sheet::Host::Reader {
+                key: "library".into(),
+                find: root.pages.library.find.clone(),
+                open: std::rc::Rc::new(kit::on_edit(
+                    cx,
+                    |root: &mut SplatRoot, to: &Destination| {
+                        root.app.notes_give_way();
+                        root.app.lookup.open_destination(to);
+                    },
+                )),
+            };
+            party::shown_member(root, entry.id, &host, room, cx)
+        });
+    let subtitle = entry
+        .filter(|_| member.is_none())
+        .and_then(sheet_read)
         .unwrap_or_else(|| library.kind_line());
     let problem = problem(library, cx).map(|problem| div().pt(L).pb(L).child(problem));
     let head = kit::v_flex()
         .w_full()
         .max_w(READER_MEASURE)
         .pt(XS)
-        .child(title_with_art(
-            &library.title(),
-            &subtitle,
-            entry,
-            cx,
-        ))
+        .child(title_with_art(&library.title(), &subtitle, entry, cx))
         .children(problem);
     let open = kit::on_edit(cx, |root, link: &EntryLink| {
         let library = &mut root.app.library;
