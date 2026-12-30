@@ -346,8 +346,8 @@ type_scale! {
     Mono => (13.0, 18.0, FAMILY_UI),
 }
 
-/// The height of a Library entry row.
-pub const ENTRY_ROW_HEIGHT: f32 = 44.0;
+/// A Library entry with its facts below the name and one small gap before the next name.
+pub const ENTRY_ROW_HEIGHT: f32 = Type::Body.line() + Type::Small.line() + XS;
 
 /// WCAG contrast of two colours.
 #[cfg(any(test, feature = "test-support"))]

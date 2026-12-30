@@ -384,7 +384,6 @@ impl Splat {
         };
         let (library, package) = (&self.library, self.library.package.shown_name());
         form(library.package_draft(), "package", package, |library| {
-            // Its fields open over a changed entry. Only its actions wait.
             library.open_package_form(match library.package.path.is_empty() {
                 true => crate::library::PackageFocus::Name,
                 false => crate::library::PackageFocus::Folder,

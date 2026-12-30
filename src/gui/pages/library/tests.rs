@@ -352,6 +352,7 @@ fn library_browse_layout() {
     #[derive(Debug)]
     struct List {
         grouped: usize,
+        items: usize,
         rows: usize,
         facts: usize,
     }
@@ -403,10 +404,27 @@ fn library_browse_layout() {
             assert!(words.iter().any(|word| word == source), "{words:?}");
         }
         choose(shell, Section::Items, "items");
+        let items = shell.whole_rows("library-row-");
+        let drawn = |shell: &mut Shell, prefix: &str| {
+            let name = shell.target_starting(prefix);
+            let row = shell.expect_unclipped(&name);
+            shell.drawn_in(row)
+        };
+        let price = drawn(shell, "Alchemist’s Supplies");
+        let bonus = drawn(shell, "Ammunition, +1");
+        shell.expect_unclipped("Sort by Attunement");
+        if shell.size().width > px(1920.) {
+            let amulet = drawn(shell, "Amulet of Proof");
+            assert!(
+                amulet.contains("Amulet of Proof against Detection and Location"),
+                "{amulet}"
+            );
+        }
         let facts = choose(shell, Section::Creatures, "creatures");
         shows(shell, "Aboleth · ", &["Aberration", "Large"]);
         shell.click("Sort by CR");
         shell.capture_step("library-browse-layout__sorted");
+        let commoner = drawn(shell, "Commoner · ");
         let table = shell.size().width >= px(1920.);
         if table {
             for (fact, value) in [("Type", "Beast"), ("Size", "Tiny")] {
@@ -451,12 +469,39 @@ fn library_browse_layout() {
         shell.click("Sort by Size");
         set_width(shell, Some(220.));
         shell.expect_unclipped("Reverse the order of Size");
+        set_width(shell, None);
+        shell.update_and_notify(|root| {
+            root.app
+                .library
+                .choose_scope(crate::library::Scope::Campaign)
+        });
+        choose(shell, Section::Items, "campaign-items");
+        let mail = drawn(shell, "Chain Mail · ");
+        assert!(
+            price.contains("Alchemist’s Supplies (50 GP)")
+                && bonus.contains("Ammunition, +1, +2, or +3")
+                && commoner.contains("Small, Medium")
+                && mail.contains("Equipment"),
+            "keep prices, bonuses, sizes and the kind: {price}, {bonus}, {commoner}, {mail}"
+        );
+        if table {
+            assert_eq!(mail.matches('—').count(), 2, "no type or rarity: {mail}");
+        }
         List {
             grouped,
+            items,
             rows,
             facts,
         }
     });
+    let items = views.map(|list| list.items);
+    assert!(
+        items.compact > items.minimum
+            && items.desktop > items.narrow
+            && items.tall > items.desktop
+            && items.full_4k >= items.tall,
+        "the table fits more items at the same height: {views:?}"
+    );
     let (rows, facts) = (views.map(|list| list.rows), views.map(|list| list.facts));
     assert!(
         rows.minimum > 0
@@ -1145,6 +1190,73 @@ pub(crate) const ASH_DRAFT: &str = "Ash Exposure in the Ashen Marches package ·
 const DRAFT_WORDS: &str = "Rangers of the ash line are exempt. ";
 const SECOND_WORDS: &str = "Rangers carry spare cloth. ";
 const THIRD_WORDS: &str = "Cloth wears out in a week. ";
+
+#[test]
+fn the_library_explains_why_another_draft_must_wait() {
+    let mut shell = Shell::new("library-draft-choice", Seed::Campaign);
+    library(&mut shell);
+    manage_packages(&mut shell);
+    shell.type_in("Package folder", "Sources/Weather");
+    shell.press("escape");
+    scope(&mut shell, "Ashen Marches");
+    let package = package_folder(&mut shell);
+    let rule = package.join("Rules/Ash Exposure.md");
+    let saved = read(&rule);
+    shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
+    shell.press("ctrl-end");
+    shell.type_text(DRAFT_WORDS);
+    let first = shell.library_draft();
+    assert!(first.contains(DRAFT_WORDS));
+
+    open_row(&mut shell, "Ashfall · ");
+    shell.click_through(&["Markdown", "Markdown editor"]);
+    shell.press("ctrl-end");
+    shell.type_text(SECOND_WORDS);
+    let second = shell.library_draft();
+    assert!(second.contains(SECOND_WORDS));
+    let spell = package.join("Spells/Ashfall.md");
+    let outside = format!("{}\nEdited elsewhere.\n", read(&spell));
+    std::fs::write(&spell, &outside).unwrap();
+    shell.press("ctrl-s");
+    shell.expect_unclipped("Library file comparison");
+    let reason = crate::design::CHANGED_ON_DISK;
+    let blocked = |shell: &mut Shell, choice| {
+        assert!(!shell.shows_text(reason));
+        shell.show_page(Page::Timeline);
+        shell.open_draft(choice);
+        assert_eq!(shell.page(), Page::Library);
+        shell.expect_words(reason);
+        shell.expect_library_entry("Ashfall");
+        shell.expect_unclipped("Library file comparison");
+        assert_eq!(shell.library_draft(), second);
+        assert_eq!(read(&spell), outside);
+        assert_eq!(read(&rule), saved);
+    };
+    blocked(&mut shell, ASH_DRAFT);
+    shell.capture_step("library-draft-choice__changed-file-first");
+    shell.click("Use disk version");
+    loaded(&mut shell);
+    assert!(!shell.shows_text(reason));
+    shell.click("Undo discard of Ashfall");
+    let folder = "Sources/Weather · Library";
+    blocked(&mut shell, folder);
+    shell.click("Use disk version");
+    loaded(&mut shell);
+    assert!(!shell.shows_text(reason));
+
+    shell.open_draft(ASH_DRAFT);
+    shell.expect_unclipped("Markdown editor");
+    shell.expect_library_entry("Ash Exposure");
+    assert_eq!(shell.library_draft(), first);
+    shell.open_draft(folder);
+    shell.expect_unclipped("Package folder");
+    assert_eq!(
+        shell.read_app(|app| app.library.package.path.clone()),
+        "Sources/Weather"
+    );
+    assert_eq!(read(&spell), outside);
+    assert_eq!(read(&rule), saved);
+}
 
 #[test]
 fn library_author_small() {
