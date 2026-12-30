@@ -35,13 +35,16 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     shell.press("down enter");
     shell.expect_unclipped("2 · Table");
     shell.expect_accessible_focus("New tile at column 1, row 1");
+    shell.expect_words("New tile, top left");
     shell.press("escape");
     market(&mut shell);
     shell.press("home right");
     shell.expect_accessible_focus("Split right of Party");
+    shell.expect_words("Split right of Party");
     let split = shell.accessible("Button", "Split right of Party");
     assert_eq!(split["selected"], true);
     shell.press("pagedown");
+    shell.expect_words("Split above Party");
     let split = shell.accessible("Button", "Split right of Party");
     assert_eq!(split["selected"], false);
     shell.press("pageup");
@@ -63,7 +66,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     market(&mut shell);
     shell.click("Add tab to Due +1");
     shell.expect_accessible_focus("Add tab to Due +1");
-    assert!(shell.has_text(|text| text.starts_with("New tab in Due")));
+    shell.expect_words("Add tab to Due +1");
     shell.press("enter");
     let pinned = file.read().unwrap();
     market(&mut shell);

@@ -29,14 +29,24 @@ pub(super) enum Side {
 }
 
 impl Side {
-    fn words(self) -> (&'static str, &'static str) {
+    const fn words(self) -> &'static str {
         match self {
-            Self::Tab => ("Add tab", "New tab in"),
-            Self::Left => ("Split left", "Left of"),
-            Self::Right => ("Split right", "Right of"),
-            Self::Top => ("Split above", "Above"),
-            Self::Bottom => ("Split below", "Below"),
-            Self::Free => ("New tile", ""),
+            Self::Tab => "Add tab",
+            Self::Left => "Split left",
+            Self::Right => "Split right",
+            Self::Top => "Split above",
+            Self::Bottom => "Split below",
+            Self::Free => "New tile",
+        }
+    }
+
+    fn destination(self, title: &str) -> String {
+        let words = self.words();
+        match self {
+            Self::Tab => format!("{words} to {title}"),
+            Self::Left | Self::Right => format!("{words} of {title}"),
+            Self::Top | Self::Bottom => format!("{words} {title}"),
+            Self::Free => format!("{words}, {title}"),
         }
     }
 }
@@ -95,8 +105,10 @@ impl Zone {
 }
 
 /// The splits in the menu of a tile.
-pub(super) const SPLITS: [(&str, Side); 2] =
-    [("Split right", Side::Right), ("Split below", Side::Bottom)];
+pub(super) const SPLITS: [(&str, Side); 2] = [
+    (Side::Right.words(), Side::Right),
+    (Side::Bottom.words(), Side::Bottom),
+];
 
 /// The parts that a tile can give to a new one: the side, the part, and what the tile keeps.
 fn parts(tile: &Tile, least: Span) -> Vec<(Side, Place, Place)> {
@@ -783,16 +795,11 @@ fn map(
                 cx.notify();
             }
         });
-        let words = zone.side.words().0;
         let label = match tile.map(|tile| &titles[&tile.id]) {
             Some(title) if zone.existing(root, grid, &picker.kind).is_some() => {
                 format!("{SELECT_EXISTING} in {title}")
             }
-            Some(title) => match zone.side {
-                Side::Tab => format!("{words} to {title}"),
-                Side::Top | Side::Bottom => format!("{words} {title}"),
-                _ => format!("{words} of {title}"),
-            },
+            Some(title) => zone.side.destination(title),
             None => {
                 let Place { col, row, .. } = zone.place;
                 format!("New tile at column {}, row {}", col + 1, row + 1)
@@ -889,9 +896,9 @@ pub(crate) fn dialog(
         (Err(why), _) => why.to_owned(),
         (_, Some(why)) => why.clone(),
         (Ok(zone), None) => match zone.tile.as_ref().map(|id| &titles[id]) {
-            None => format!("New tile, {}", picker.free_place(zone.place)),
+            None => zone.side.destination(&picker.free_place(zone.place)),
             Some(name) if existing => format!("Already pinned · {} · {name}", shown.label()),
-            Some(name) => format!("{} {name}", zone.side.words().1),
+            Some(name) => zone.side.destination(name),
         },
     };
     let confirm_words = match (&picker.error, existing) {
@@ -1045,7 +1052,7 @@ pub(super) fn drop_area(
     };
     let kind = dragged(root, &drag.file);
     let existing = kind.and_then(|kind| zone.existing(root, &shown.grid, &kind));
-    let words = existing.map_or(zone.side.words().0, |_| SELECT_EXISTING);
+    let words = existing.map_or(zone.side.words(), |_| SELECT_EXISTING);
     let words = kit::text(Type::Strong, colors().accent, words);
     let preview = super::boxed(rect)
         .id("pin-drop-preview")

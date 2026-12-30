@@ -403,7 +403,11 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
         first_found(&mut shell).is_none(),
         "no list over the pin map"
     );
+    shell.click("Split below Lookup");
+    shell.expect_words("Split below Lookup");
+    shell.capture_step("screen-entries-search__03-split");
     shell.click("Add tab to Lookup");
+    shell.expect_words("Add tab to Lookup");
     shell.press("escape");
     file.expect_bytes(&held, "closing the map pinned nothing");
     // Ctrl+F searches an entry when its reader has the keyboard.

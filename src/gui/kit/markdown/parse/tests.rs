@@ -112,6 +112,28 @@ fn a_heading_stands_with_its_own_words() {
         });
         assert_eq!(spaces.collect::<Vec<_>>().join(" "), expected, "{note:?}");
     }
+
+    // A section reader starts below the note title. Only the first subheading
+    // loses the gap that separates it from earlier text.
+    let note = "# Ash\n\n## Road\n\nElm\n\n## Pier";
+    let gaps = |start| {
+        let inputs = Inputs {
+            mode: Mode::Tile,
+            start,
+            ..of(Source::Note)
+        };
+        read(note, inputs)
+            .blocks
+            .into_iter()
+            .filter_map(|block| match block {
+                Block::Gap(space) => Some(space),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let gap = page::above(HeadingLevel::H2) - S;
+    assert_eq!(gaps(0), [Pixels::ZERO, gap, gap]);
+    assert_eq!(gaps("# Ash\n".len()), [Pixels::ZERO, Pixels::ZERO, gap]);
 }
 
 /// The look of the stretch that is exactly `words`.

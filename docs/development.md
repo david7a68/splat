@@ -444,7 +444,7 @@ window to clear the samples. You can leave Splat running.
   Hover over the cut line to read the whole path and **Level 5 · AC 16**.
   Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
   with the first letter of **Create campaign folder** on the next line.
-  Hover over the task below Ash or use Tab to see why it waits.
+  Below Ash, **At the pier** starts the section without an extra gap. Hover over the task or use Tab to see why it waits.
   Below **Find “key”**, check that the Level table has no roll button. The image warning
   names `Keep.png` and says how to try again.
   Open **Fight**. Type a name. **Fight for Session 3** stays above the search.
