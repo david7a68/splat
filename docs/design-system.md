@@ -1663,7 +1663,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   **Discarded drafts**, which stays in the menu after the last draft goes. For a scene whose session note
   is missing, show the session ID in the review and the discard result so the DM can search for the file.
 - `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
-  step. The advice for open work comes first. Splat retries a failed write by itself.
+  step. The advice for open work comes first. List the work that depends on the failed draft file.
+  Explain what closing would stop only in the close prompt. Splat retries a failed write by itself.
 - When this version cannot read the draft of a form, Splat keeps its text in a file, and names the form and
   the path.
 - A failed session note or template has its own line, which opens the same place as `Go back` in the close dialog.
@@ -6090,8 +6091,10 @@ the banner, the rail and the session list draw their icon and words from it.
   what is still missing, and never sends audio again after a complete transcript. A missing key, model or
   address blocks the button. Its link opens the service details as needed and focuses the field in view.
   When the draft uses another service, focus the service choice and keep the draft.
-- Processing shows one line with its step and `Cancel`. One recording is processed at a time. What is done
-  stays, and `Continue processing` adds the rest.
+- Processing shows one line with its step and `Cancel`. One recording is processed at a time.
+  On the first run, `Continue processing` adds the missing parts. During a replacement, closing stops
+  the job. With the summary still in place, the close prompt points to `Process again…` in the menu.
+  After Cancel, `Continue processing` asks before repeating both text passes from the raw transcript.
 - `Process again…` asks first, starts from the raw transcript, and says what it replaces and where the old files
   go. `Not now` comes first. A result file that changed on disk stays and is named.
 - **Delete.** Name the audio and texts that go, and say that the Timeline stays as it is. With no Trash on the

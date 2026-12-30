@@ -163,12 +163,7 @@ fn statuses(
     cx: &mut Context<SplatRoot>,
 ) -> (Option<Div>, Div) {
     let c = colors();
-    // The work that a blocked draft file does not hold, in the words of the close prompt.
-    let at_risk = match root.app.recovery.failed() {
-        true => root.unsaved_items(),
-        false => Vec::new(),
-    };
-    let at_risk: Vec<_> = at_risk.into_iter().map(|work| work.line).collect();
+    let work = root.unsaved_work();
     let app = &root.app;
     let mut faults = v_flex().gap(RAIL_ITEM_GAP);
     let mut facts = v_flex().gap(RAIL_ITEM_GAP);
@@ -220,7 +215,8 @@ fn statuses(
             errors.join(" ")
         ));
         let details = super::recovery::fault_details(app, root.copied.as_ref(), cx);
-        let details = details.children(at_risk.into_iter().map(secondary_text));
+        let at_risk = work.iter().filter(|row| row.draft_at_risk(app));
+        let details = details.children(at_risk.map(|row| secondary_text(row.line.clone())));
         faults = faults.child(details_on("rail-draft-help", link, details));
     }
     if root.state_retry.is_some() {
@@ -234,17 +230,17 @@ fn statuses(
             .when_some(hint, |line, hint| line.hint(hint));
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    facts = facts.children(drafts(root, window, cx));
+    facts = facts.children(drafts(root, work, window, cx));
     (live, faults.child(facts))
 }
 
 /// One menu leads to the work that waits for the DM. Its colour warns when a file took no save.
 fn drafts(
-    root: &mut SplatRoot,
+    root: &SplatRoot,
+    mut waiting: Vec<Work>,
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<impl IntoElement> {
-    let mut waiting = root.unsaved_work();
     waiting.retain(Work::waits);
     let discarded = root.has_discarded_drafts();
     let word = match waiting.len() {

@@ -778,8 +778,11 @@ match** to read that part or add the matched event. Escape returns to your
 previous place. Choose **Show in folder** in the row menu
 to find a saved recording or open its folder if the file has moved.
 
-If processing stops, select **Continue processing**. To replace a result,
-choose **Process again…** and review the confirmation. This requires the
+If the first run stops, use **Continue processing** to finish it. To replace a result,
+choose **Process again…** from the recording’s menu and review the confirmation.
+Use the same menu if you closed Splat during a replacement. After **Cancel**,
+**Continue processing** also asks you to confirm the replacement. Splat repeats both
+text passes from the raw transcript. This requires the
 complete saved transcript. Splat reuses it without sending audio again or
 asking for a speech key. If you are reading a result, Splat updates it when
 processing ends, even if only part of the work finished. If the result is gone,

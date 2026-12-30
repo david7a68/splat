@@ -1,5 +1,5 @@
 //! Processing of a recording by the services the DM chose: speech to text, then two passes of an
-//! LLM. Each result is a file beside the recording, and each step resumes where it stopped.
+//! LLM. Each result is a file beside the recording. Replacing results repeats both text passes.
 //! Test builds have no route to a service from `start`.
 #[path = "processing/settings.rs"]
 pub mod settings;
@@ -566,14 +566,22 @@ pub const WAIT_ADVICE: &str = "Wait, then choose Continue processing.";
 pub const LATER_ADVICE: &str = "Process it again later.";
 pub const GOES_ON_ADVICE: &str = "It goes on from where it stopped.";
 pub const CONTINUE_ADVICE: &str = "Continue processing goes on from there.";
-pub const CANCELLED: &str = "Cancelled. Processing it again goes on from where it stopped.";
+const REPEAT_ADVICE: &str =
+    "Continue processing asks before repeating both text passes from the raw transcript.";
+pub const CANCELLED: &str = "Cancelled.";
 
 pub fn without_retry_advice(words: &str) -> String {
-    [WAIT_ADVICE, LATER_ADVICE, GOES_ON_ADVICE, CONTINUE_ADVICE]
-        .iter()
-        .fold(words.to_owned(), |words, advice| {
-            words.replace(&format!(" {advice}"), "")
-        })
+    [
+        WAIT_ADVICE,
+        LATER_ADVICE,
+        GOES_ON_ADVICE,
+        CONTINUE_ADVICE,
+        REPEAT_ADVICE,
+    ]
+    .iter()
+    .fold(words.to_owned(), |words, advice| {
+        words.replace(&format!(" {advice}"), "")
+    })
 }
 
 struct Failure {
@@ -818,17 +826,23 @@ impl Run<'_> {
         if response.status().is_success() {
             return Ok(response);
         }
+        let retry = |wait| match self.request.replace {
+            Some(_) => format!("{LATER_ADVICE} {REPEAT_ADVICE}"),
+            None => format!("{wait} {GOES_ON_ADVICE}"),
+        };
         let mut words = match status {
             401 | 403 => format!("{service} did not accept the API key. Check it in Settings."),
             404 => {
                 format!("{service} does not know this address or model. Check them in Settings.")
             }
             408 | 409 | 429 => format!(
-                "{service} is busy, or your limit is reached. {WAIT_ADVICE} {GOES_ON_ADVICE}"
+                "{service} is busy, or your limit is reached. {}",
+                retry(WAIT_ADVICE)
             ),
-            500.. => {
-                format!("{service} has a problem on its side. {LATER_ADVICE} {GOES_ON_ADVICE}")
-            }
+            500.. => format!(
+                "{service} has a problem on its side. {}",
+                retry(LATER_ADVICE)
+            ),
             _ => format!("{service} refused the request, with status {status}."),
         };
         words.extend(self.said(&response.json().unwrap_or_default()));
@@ -1133,6 +1147,7 @@ pub struct Job {
     pub(crate) campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
     pub progress: Progress,
+    replacing: bool,
     cancel: Arc<AtomicBool>,
     messages: mpsc::Receiver<Message>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1146,18 +1161,42 @@ impl Drop for Job {
 }
 
 impl Job {
+    /// A held job simulates the decision the recording row requires for an existing summary.
+    #[cfg(any(test, feature = "test-support"))]
     fn new(recording: PathBuf) -> (Self, mpsc::Sender<Message>) {
+        let replacing = summary_path(&recording).is_file();
+        Self::channel(recording, replacing)
+    }
+
+    fn channel(recording: PathBuf, replacing: bool) -> (Self, mpsc::Sender<Message>) {
         let (tx, messages) = mpsc::channel();
         let job = Self {
             campaign: None,
             recording,
             progress: Progress::Reading,
+            replacing,
             cancel: Arc::default(),
             messages,
             #[cfg(any(test, feature = "test-support"))]
             _held: None,
         };
         (job, tx)
+    }
+
+    pub(crate) fn close_advice(&self) -> &'static str {
+        if self.replacing {
+            "Closing stops processing. The saved results stay. Choose Process again… in the recording’s menu to repeat both text passes from the raw transcript."
+        } else {
+            "Closing stops processing. Splat keeps the finished parts. Open the recording to finish processing."
+        }
+    }
+
+    pub(crate) fn cancellation_advice(&self) -> &'static str {
+        if self.replacing {
+            REPEAT_ADVICE
+        } else {
+            CONTINUE_ADVICE
+        }
     }
 
     pub fn cancel(&self) {
@@ -1188,7 +1227,7 @@ pub fn start(
     approved: AudioPlan,
     load_keys: impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static,
 ) -> Job {
-    let (mut job, tx) = Job::new(request.recording.clone());
+    let (mut job, tx) = Job::channel(request.recording.clone(), request.replace.is_some());
     job.campaign.clone_from(&request.campaign);
     #[cfg(any(test, feature = "test-support"))]
     if cfg!(any(test, feature = "test-support")) {
@@ -1664,6 +1703,23 @@ mod tests {
         assert_eq!(*waits.lock().unwrap(), [Progress::Waiting { seconds: 2 }]);
         cancel.store(true, Ordering::Relaxed);
         assert_eq!(run.ask_for(&mut step), Err(CANCELLED.into()));
+
+        // A retry after replacement starts with the raw transcript even during the second pass.
+        request.replace = Some(Replace::of(&request.recording));
+        let run = Run {
+            request: &request,
+            cancel: &AtomicBool::new(false),
+            report: &|_| {},
+        };
+        for status in [429, 503] {
+            let (url, _) = serve(vec![(status, "{}".into())]);
+            let post = client().unwrap().post(url).body("{}");
+            let failure = run.send(TEXT_SERVICE, "test", post).unwrap_err();
+            assert!(failure.retryable);
+            assert!(failure.words.contains("repeating both text passes"));
+            assert!(!failure.words.contains("where it stopped"));
+            assert!(!without_retry_advice(&failure.words).contains("Continue processing"));
+        }
     }
 
     #[test]

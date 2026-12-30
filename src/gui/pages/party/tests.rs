@@ -4122,6 +4122,24 @@ fn party_sheet_review() {
     shell.expect_member(&a, "selected member");
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
     shell.expect_unclipped(Query::under("party-review", "Unsent sheet changes"));
+    let from_session = |shell: &mut Shell| {
+        shell.click("Session");
+        assert!(shell.read_app(|app| app.party.connected()));
+        shell.expect_unclipped(Query::under("rail", "Unsent sheet changes"));
+        shell.click("Unsent sheet changes");
+        assert_eq!(shell.page(), Page::Party);
+        shell.expect_unclipped("Back to the party");
+    };
+    from_session(&mut shell);
+    shell.click(&format!("Discard changes to {first}"));
+    shell.expect_no_target(
+        &format!("Discard changes to {first}"),
+        "only the second waits",
+    );
+    shell.expect_words("HP: 58/62 HP, 6 temporary HP");
+    shell.click(&format!("Undo discard {first}"));
+    shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+    shell.click("Back to the party");
     shell.press("ctrl-q");
     assert!(shell.has_text(|text| text.contains(&first) && text.contains("HP: 57/62 HP")));
     assert!(shell.has_text(|text| text.contains(&second) && text.contains("6 temporary HP")));
@@ -4252,6 +4270,9 @@ fn party_sheet_review() {
     });
     let c = shell.read_app(|app| app.party.reader.members[1].id.clone());
     shell.expect_member(&c, "the neighbour of the member that left");
+    from_session(&mut shell);
+    shell.expect_contains("no longer in this party");
+    shell.click("Back to the party");
     shell.click(Query::under("party-review", "Unsent sheet changes"));
     assert!(!shell.has_target(&format!("Open sheet of {second}")));
     shell.click("Refresh party");
@@ -4260,6 +4281,10 @@ fn party_sheet_review() {
     shell.expect_contains("no longer in this party");
     shell.click(&format!("Discard changes to {second}"));
     assert!(!shell.read_app(|app| app.party.unconfirmed()));
+    shell.expect_no_target(
+        "Unsent sheet changes",
+        "the final discard clears both links",
+    );
     shell.expect_words(&format!("Discarded unsent sheet changes for “{second}”."));
 }
 
@@ -4284,7 +4309,7 @@ fn party_sheet_campaigns() {
     // The same remote character can move to a second local campaign.
     // Leave the first with no link and switch before its next timer.
     shell.update_app(|app| app.campaigns.link(None).unwrap());
-    shell.click("Unsent sheet changes");
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     shell.expect_words("Link the original D&D Beyond campaign to compare these values.");
     shell.expect_unclipped("Open Link and folder");
@@ -4302,11 +4327,11 @@ fn party_sheet_campaigns() {
     read_sheet(&mut shell);
     more_temp(&mut shell);
     shell.click_through(&["id:active-campaign", CAMPAIGN]);
-    shell.click("Unsent sheet changes");
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     assert!(!shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
     shell.click_through(&["id:active-campaign", QUIET_CAMPAIGN]);
-    shell.click("Unsent sheet changes");
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.expect_words("HP: 58/62 HP, 6 temporary HP");
     assert!(!shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
     shell.capture("party-sheet-campaigns__02-returned__960x1080");

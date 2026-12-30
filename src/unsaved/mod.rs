@@ -110,6 +110,22 @@ impl Work {
         }
     }
 
+    /// The close link names the same form as the drafts menu, including its fallback name.
+    fn form(
+        key: &str,
+        name: &str,
+        place: &'static str,
+        draft: &'static str,
+        open: impl Fn(&mut SplatRoot) + 'static,
+    ) -> Self {
+        Self {
+            line: format!("“{name}” in {place} has unsaved changes."),
+            draft,
+            lock: Lock::Copy,
+            ..Self::new(key, name, place, open)
+        }
+    }
+
     /// The menu and the prompt can outlive the campaign that supplied a row.
     pub(crate) fn open(&self, root: &mut SplatRoot) {
         if root.app.campaigns.active_id() == self.campaign {
@@ -143,6 +159,16 @@ impl Work {
     /// Unfinished work that waits for the DM.
     pub(crate) fn waits(&self) -> bool {
         self.listed() && self.kind == Kind::Edit
+    }
+
+    /// A job may block closing without depending on a draft file.
+    pub(crate) fn draft_at_risk(&self, app: &Splat) -> bool {
+        !self.draft.is_empty()
+            && !self.line.is_empty()
+            && app
+                .recovery
+                .file_of(self.draft)
+                .is_some_and(crate::recovery::File::at_risk)
     }
 
     fn is_in(&self, key: &str) -> bool {
@@ -354,12 +380,7 @@ impl Splat {
                 root.app.page = Page::Library;
                 open(&mut root.app.library);
             };
-            rows.extend(held.then(|| Work {
-                line: format!("The {kind} draft is not saved."),
-                draft: key::LIBRARY_FORMS,
-                lock: Lock::Copy,
-                ..Work::new(kind, name, "Library", open)
-            }));
+            rows.extend(held.then(|| Work::form(kind, name, "Library", key::LIBRARY_FORMS, open)));
         };
         let (library, package) = (&self.library, self.library.package.shown_name());
         form(library.package_draft(), "package", package, |library| {
@@ -551,15 +572,16 @@ impl Splat {
     fn party_work(&self, rows: &mut Vec<Work>) {
         let (party, place) = (&self.party, Page::Party.name());
         if party.by_hand.dirty() {
-            rows.push(Work {
-                line: "A character on the Party page has unsaved changes.".to_owned(),
-                draft: key::PARTY_CHARACTER,
-                lock: Lock::Copy,
-                ..Work::new("character", party.by_hand.shown_name(), place, |root| {
+            rows.push(Work::form(
+                "character",
+                party.by_hand.shown_name(),
+                place,
+                key::PARTY_CHARACTER,
+                |root| {
                     pages::party::uncover(root);
                     root.app.page = Page::Party;
-                })
-            });
+                },
+            ));
         }
         if let Some(name) = party.by_hand.held_name() {
             let name = if name.trim().is_empty() {
@@ -567,15 +589,16 @@ impl Splat {
             } else {
                 name
             };
-            rows.push(Work {
-                line: format!("The new character “{name}” is not saved."),
-                draft: key::PARTY_HELD,
-                lock: Lock::Copy,
-                ..Work::new("held-character", name, place, |root| {
+            rows.push(Work::form(
+                "held-character",
+                name,
+                place,
+                key::PARTY_HELD,
+                |root| {
                     root.app.page = Page::Party;
                     pages::party::show_held(root);
-                })
-            });
+                },
+            ));
         }
         let mut waits = |line: String, open: fn(&mut SplatRoot)| {
             rows.push(Work {
@@ -606,6 +629,7 @@ impl Splat {
             Work {
                 line: format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
                 advice: sheet.advice.to_owned(),
+                draft: key::PARTY_SHEET_EDITS,
                 kind: Kind::Sheet,
                 loses: !kept,
                 ..Work::new(key, name, place, open)
@@ -662,10 +686,8 @@ impl Splat {
         if self.sessions.recording() {
             job("Closing stops the recording. What is recorded so far is kept.");
         }
-        if self.sessions.processing() {
-            job(
-                "Closing stops processing. What is done is kept. Continue processing goes on from there.",
-            );
+        if let Some(advice) = self.sessions.processing_close_advice() {
+            job(advice);
         }
     }
 
@@ -709,7 +731,6 @@ impl Splat {
             say(status, page(Page::Timeline));
         }
         let party = &self.party;
-        let (waits, conflict) = (party.unconfirmed(), party.conflicted_sheet());
         if party.sync_stopped {
             let open = |root: &mut SplatRoot| {
                 if root.app.party.unconfirmed() {
@@ -724,11 +745,10 @@ impl Splat {
                 c.sync.pending,
             );
             say(paused, Rc::new(open));
-        }
-        if waits && (conflict.is_some() || !party.connected() && !party.sync_stopped) {
+        } else if party.needs_sheet_review() {
             let status = status(icons::WARN, UNSENT_SHEET_CHANGES, c.sync.conflict);
             say(status, Rc::new(pages::party::review_changes));
-        } else if let Some(owner) = conflict {
+        } else if let Some(owner) = party.conflicted_sheet() {
             let open = move |root: &mut SplatRoot| {
                 root.app.page = Page::Party;
                 if root.app.party.can_open(owner) {
@@ -811,7 +831,8 @@ impl SplatRoot {
         for file in self.app.recovery.files() {
             let keys = || file.drafts.open_keys();
             if file.saved() {
-                items.retain(|work| !keys().any(|key| work.is_in(key)));
+                // A local copy protects the words. An unsent sheet still needs a decision.
+                items.retain(|work| !work.loses || !keys().any(|key| work.is_in(key)));
             } else if let Some(error) = file.failure().filter(|_| file.at_risk()) {
                 let named = |key| items.iter().any(|work| work.is_in(key));
                 if keys().next().is_none() || !keys().all(named) {
