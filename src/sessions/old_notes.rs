@@ -2,11 +2,11 @@
 //! can use them as sessions: Splat writes the four properties of a session, as one act.
 use super::*;
 use crate::design::{HasUndo, ResultOrder};
-use crate::sessions::{patch_fields, path_name};
+use crate::sessions::path_name;
 use crate::timeline::RemovingSessions;
 use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
 use splat_content_ui::note_template::{Date, note_from};
-use splat_content_ui::session_notes::split_note;
+use splat_content_ui::session_notes::SessionFields;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 /// More files than this wait for the disk on a thread of their own.
@@ -18,6 +18,7 @@ pub struct OldNote {
     /// The path in the session folder: two folders can have a file of one name.
     pub file: String,
     seen: Print,
+    existing: SessionFields,
     /// None keeps the file a World note.
     pub number: Option<u32>,
     pub date: Option<String>,
@@ -109,22 +110,32 @@ pub struct OldNotes {
 }
 
 impl OldNotes {
-    pub(in crate::sessions) fn new(
+    pub(in crate::sessions) fn new<'a>(
         folder: &Path,
-        notes: impl IntoIterator<Item = (PathBuf, Print)>,
+        notes: impl IntoIterator<Item = (PathBuf, Print, &'a SessionFields)>,
     ) -> Self {
         let notes = notes.into_iter();
-        let notes = notes.filter(|(path, _)| !is_conflict_copy(&path_name(path)));
+        let notes = notes.filter(|(path, ..)| !is_conflict_copy(&path_name(path)));
         let mut rows: Vec<_> = notes
-            .map(|(path, seen)| {
+            .map(|(path, seen, existing)| {
                 let (date, name) = date_in(&path.file_stem().unwrap_or_default().to_string_lossy());
                 let name = trimmed(&name);
                 let (number, title) = number_in(name).unzip();
+                // A number in the name makes a file eligible. Its properties
+                // take precedence over what the name suggests.
+                let number = number.map(|n| existing.number.unwrap_or(n));
+                let date = existing
+                    .date
+                    .clone()
+                    .or(date)
+                    .filter(|date| !date.is_empty());
+                let title = existing.title.as_deref().or(title).unwrap_or(name);
                 let file = path.strip_prefix(folder).unwrap_or(&path);
                 OldNote {
                     number,
                     date,
-                    title: title.unwrap_or(name).to_owned(),
+                    title: title.to_owned(),
+                    existing: existing.clone(),
                     uses: 0,
                     file: file.to_string_lossy().into_owned(),
                     path,
@@ -164,30 +175,20 @@ fn as_session(text: &str, row: &OldNote) -> Result<String, String> {
     let mut own = serde_yaml_ng::Mapping::new();
     let id = crate::hermetic::new_uuid().to_string();
     own.insert("session_id".into(), id.into());
-    own.insert("session_number".into(), row.number.unwrap_or(1).into());
-    if !row.title.is_empty() {
+    if row.existing.number.is_none()
+        && let Some(number) = row.number
+    {
+        own.insert("session_number".into(), number.into());
+    }
+    if row.existing.title.is_none() && !row.title.is_empty() {
         own.insert("session_title".into(), row.title.clone().into());
     }
-    if let Some(date) = &row.date {
+    if row.existing.date.is_none()
+        && let Some(date) = &row.date
+    {
         own.insert("session_date".into(), date.clone().into());
     }
-    let Some((front, _)) = split_note(text) else {
-        return note_from(&crate::sessions::normalise_line_endings(text), &own, "");
-    };
-    let has = |key: &str| {
-        front
-            .lines()
-            .any(|line| line.starts_with(&format!("{key}:")))
-    };
-    let own = own
-        .iter()
-        .filter_map(|(key, value)| Some((key.as_str()?, value)));
-    let own = own.filter(|(key, _)| !has(key));
-    patch_fields(
-        text,
-        &own.map(|(key, value)| (key, Some(value.clone())))
-            .collect::<Vec<_>>(),
-    )
+    note_from(&crate::sessions::normalise_line_endings(text), &own, "")
 }
 
 /// The old and the new words of a file, while it holds what Splat read.
@@ -204,13 +205,20 @@ fn words_of(row: &OldNote) -> Result<(String, String), String> {
 
 type Files = Arc<Mutex<FileAct<String, String>>>;
 
+/// Only the files from this review can take part in a retry.
+#[derive(Clone, Default)]
+struct Press {
+    reviewed: Vec<OldNote>,
+    why: String,
+}
+
 /// The press, its Undo or its Redo. Each one changes all of the files, or none.
 #[derive(Clone)]
 pub(super) struct Step {
     files: Files,
     id: ResultOrder,
     /// For the press: why some files take no part.
-    press: Option<String>,
+    press: Option<Press>,
 }
 
 /// The write on a thread of its own.
@@ -264,12 +272,25 @@ impl Sessions {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn use_old_notes(&mut self) {
+        self.use_reviewed(self.old_notes().clone());
+    }
+
+    pub fn use_reviewed(&mut self, old: OldNotes) {
+        let reviewed = old.usable().to_vec();
+        self.convert(Press {
+            reviewed,
+            why: String::new(),
+        });
+    }
+
+    fn convert(&mut self, mut press: Press) {
         if self.using_old_notes() || self.identity_undo.is_some() {
             return;
         }
         let (mut files, mut left) = (Vec::new(), Vec::new());
-        for row in self.old_notes().usable() {
+        for row in &press.reviewed {
             match words_of(row) {
                 // The act starts as one that was undone.
                 Ok((after, before)) => files.push(Change {
@@ -280,7 +301,7 @@ impl Sessions {
                 Err(why) => left.push(why),
             }
         }
-        let why = match &*left {
+        press.why = match &*left {
             [] if files.is_empty() => "No note is left to use as a session.".to_owned(),
             [] => String::new(),
             [why] => why.clone(),
@@ -288,15 +309,62 @@ impl Sessions {
         };
         if files.is_empty() {
             self.refresh();
-            return self.acts.refuse(why);
+            return self.offer_rest(press);
         }
         let press = Step {
             files: Arc::new(Mutex::new(FileAct::completed(files))),
             id: ResultOrder::step(HasUndo::Later),
-            press: Some(why),
+            press: Some(press),
         };
         if let Err(why) = self.write_old(press, Rc::default()) {
             self.acts.refuse(why);
+        }
+    }
+
+    fn offer_rest(&mut self, mut press: Press) {
+        self.acts.refuse(std::mem::take(&mut press.why));
+        if !self.gv_none_yet() && !press.reviewed.is_empty() {
+            self.acts
+                .offer("Use the rest as sessions", move |sessions| {
+                    sessions.retry(&press);
+                });
+        }
+    }
+
+    /// The DM can repair a file before trying again. Show any new session
+    /// details before accepting them, and never add a new path to the press.
+    fn retry(&mut self, press: &Press) {
+        self.refresh();
+        let current: HashMap<_, _> = self
+            .old_notes()
+            .usable()
+            .iter()
+            .map(|row| (&row.path, row))
+            .collect();
+        let mut next = Press::default();
+        for old in &press.reviewed {
+            let Some(&row) = current.get(&old.path) else {
+                continue;
+            };
+            if (old.number, &old.title, &old.date) != (row.number, &row.title, &row.date) {
+                // Show one change at a time. Others still need their own review.
+                if !next.why.is_empty() {
+                    next.reviewed.push(old.clone());
+                    continue;
+                }
+                let number = row.number.unwrap();
+                let date = row.date.as_deref().unwrap_or("No date");
+                next.why = format!(
+                    "Check {} before trying again. Session {number} · {date} · {}",
+                    row.file, row.title
+                );
+            }
+            next.reviewed.push(row.clone());
+        }
+        if next.why.is_empty() {
+            self.convert(next);
+        } else {
+            self.offer_rest(next);
         }
     }
 
@@ -349,7 +417,7 @@ impl Sessions {
         };
         if let OldWrite::Writing { step, .. } = std::mem::take(&mut self.old_write) {
             let (id, press) = (step.id, step.press.is_some());
-            let all = wrote.is_ok() && step.press.as_ref().is_none_or(String::is_empty);
+            let all = wrote.is_ok() && step.press.as_ref().is_none_or(|press| press.why.is_empty());
             self.old_write = OldWrite::Ended(all);
             // The DM can be in another place by now, and types there.
             let answer = self.wrote_old(step, wrote, !id.input_since());
@@ -384,13 +452,20 @@ impl Sessions {
         {
             self.focus_notes = Some(super::note::NoteLine::Created(draft.body.revision()));
         }
-        let Some(mut why) = step.press.clone() else {
+        let Some(mut press) = step.press else {
             return wrote;
         };
         if let Err(fault) = wrote {
-            why = fault;
+            press.why = fault;
         } else {
-            let count = step.files.lock().map_or(0, |files| files.files().len());
+            let count = {
+                let files = step.files.lock().unwrap_or_else(PoisonError::into_inner);
+                if !press.why.is_empty() {
+                    let written: HashSet<_> = files.files().iter().map(|file| &file.path).collect();
+                    press.reviewed.retain(|row| !written.contains(&row.path));
+                }
+                files.files().len()
+            };
             let words = design::count(count, "note is now a session.", "notes are now sessions.");
             let (id, undo) = (
                 step.id,
@@ -410,12 +485,8 @@ impl Sessions {
                     })
                 });
         }
-        if !why.is_empty() {
-            self.acts.refuse(why);
-            if !self.gv_none_yet() && self.old_notes().count() > 0 {
-                self.acts
-                    .offer("Use the rest as sessions", Self::use_old_notes);
-            }
+        if !press.why.is_empty() {
+            self.offer_rest(press);
         }
         Ok(())
     }
@@ -474,9 +545,24 @@ impl Sessions {
 mod tests {
     use super::*;
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "write the old notes in a temporary folder"
+    )]
+    fn preview(names: &[&str], text: &str) -> Arc<[OldNote]> {
+        let folder = tempfile::tempdir().unwrap();
+        for name in names {
+            let file = folder.path().join(format!("{name}.md"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let mut scan = crate::sessions::folder_read::SessionFolder::default();
+        scan.scan(folder.path(), std::time::UNIX_EPOCH);
+        scan.old_notes().rows.clone()
+    }
+
     fn rows(names: &[&str]) -> Arc<[OldNote]> {
-        let file = |name: &&str| (PathBuf::from(format!("{name}.md")), Print::of(b""));
-        OldNotes::new(Path::new(""), names.iter().map(file)).rows
+        preview(names, "")
     }
 
     #[test]
@@ -540,9 +626,12 @@ mod tests {
 
     #[test]
     fn a_note_keeps_its_words_and_the_properties_that_it_has() {
-        let one = &rows(&["Session 2 - Mill 2024-03-12"])[0];
+        let convert = |text: &str| {
+            let rows = preview(&["Session 2 - Mill 2024-03-12"], text);
+            as_session(text, &rows[0])
+        };
         let front = "---\ntags: [a, b]\nsession_date: soon\nmood:   grim # mine\n---\n# Mill\n";
-        let text = as_session(front, one).unwrap();
+        let text = convert(front).unwrap();
         assert!(text.ends_with("---\n# Mill\n"));
         assert!(text.starts_with("---\ntags: [a, b]\nsession_date: soon\nmood:   grim # mine\n"));
         let note = crate::sessions::parse_note(Path::new("a.md"), &text).unwrap();
@@ -550,8 +639,25 @@ mod tests {
             (note.number, &*note.title, &*note.date),
             (2, "Mill", "soon")
         );
-        let text = as_session("Words\r\n---\r\nmore", one).unwrap();
+        for key in [
+            "session_title",
+            "'session_title'",
+            "session_title ",
+            "\"session_title\"",
+        ] {
+            let front = format!(
+                "---\n{key}: My own words # keep\n'session_date': soon\nsession_number : 17\n"
+            );
+            let text = convert(&format!("{front}---\nWords")).unwrap();
+            assert!(text.starts_with(&front), "{text}");
+            let note = crate::sessions::parse_note(Path::new("a.md"), &text).unwrap();
+            assert_eq!(
+                (note.number, &*note.title, &*note.date),
+                (17, "My own words", "soon")
+            );
+        }
+        let text = convert("Words\r\n---\r\nmore").unwrap();
         assert!(text.ends_with("---\nWords\n---\nmore"));
-        assert!(as_session("---\n- a list\n---\nWords", one).is_err());
+        assert!(convert("---\n- a list\n---\nWords").is_err());
     }
 }

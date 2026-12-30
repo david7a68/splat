@@ -4483,6 +4483,42 @@ fn scene_drafts_outlast_both_kinds_of_session_delete() {
     );
 }
 
+#[test]
+fn the_vault_preview_uses_the_properties_the_notes_keep() {
+    let mut shell = Shell::new("vault-preview", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mill = folder.join("Session 2 - Mill 2024-03-12.md");
+    let front = "---\n\"session_title\": The flood # keep\nsession_number: 17\nsession_date : 2025-01-03\nmood:   grim\n";
+    let original = format!("{front}---\nThe wheel stopped.\n");
+    std::fs::write(&mill, &original).unwrap();
+    std::fs::write(folder.join("Session 17 - Ford.md"), "A crossing.").unwrap();
+    std::fs::write(folder.join("Session 9 - Gate.md"), "Closed.").unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
+    shell.expect_words("The flood");
+    shell.expect_words("2025-01-03");
+    let twice = shell
+        .texts()
+        .into_iter()
+        .filter(|(word, _)| word == "17 · twice")
+        .count();
+    assert_eq!(twice, 2);
+    let top =
+        |shell: &mut Shell, title: &str| shell.text_bounds(|word| word == title).unwrap().top();
+    assert!(top(&mut shell, "Gate") < top(&mut shell, "The flood"));
+    shell.capture("vault-preview__properties__1200x800");
+    shell.click("Use them as sessions");
+    vault_written(&mut shell);
+    let saved = std::fs::read_to_string(&mill).unwrap();
+    assert!(saved.starts_with(front), "{saved}");
+    let note = shell.session_named("The flood").unwrap();
+    assert_eq!((note.number, &*note.date), (17, "2025-01-03"));
+    shell.click("Undo use as sessions");
+    vault_written(&mut shell);
+    assert_eq!(std::fs::read_to_string(&mill).unwrap(), original);
+}
+
 /// Notes from before Splat become sessions on one press, and one Undo gives the exact files back.
 #[test]
 fn the_notes_of_a_vault_become_sessions() {

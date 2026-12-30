@@ -4305,7 +4305,9 @@ folder. The list uses the width of the page. A long path keeps its end, so the f
 stays in view. `Use them as sessions` stands under
 it, before `New session…`. Splat writes only on the press.
 
-- The values come from the name of the file (`sessions/old_notes.rs`). A name gives a number when it is one, starts
+- The file name determines which notes can become sessions (`sessions/old_notes.rs`). The list uses the
+  number, title and date from the note. The file name supplies only missing values.
+  A name gives a number when it is one, starts
   with `Session`, `Sitzung` or `S` and one, or starts with one and a separator (`12 - The Mill`). A date with the
   year first is a date, wherever it stands. In doubt, as in `12 March 2024`, `2024 Mill` or `100 NPC names`, there is
   no number, and the row says `World note`. When a number repeats, each row says `twice` for a pair
@@ -4315,7 +4317,9 @@ it, before `New session…`. Splat writes only on the press.
 - The act adds `session_id`, `session_number`, `session_title` and `session_date`. A property that the note has
   stays as it is. All the files change, or none does. The words of the last read count, so an edit from
   before it goes along. A file that changed after that read takes no part: Splat says why, and offers
-  `Use the rest as sessions`.
+  `Use the rest as sessions`. This retries only files left from that review. If a repair changes a number,
+  title or date, show the file and the new values before the DM tries again. Keep the button after another
+  failed attempt while files remain.
 - Undo gives all the exact files back. If a file changed or a new session has work that needs its ID,
   keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
   words typed while the files change.

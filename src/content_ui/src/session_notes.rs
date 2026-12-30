@@ -128,27 +128,65 @@ impl Note {
     }
 }
 
+/// The absence of a property matters when a note becomes a session. Only a
+/// missing property may take its value from the file name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionFields {
+    id: Option<String>,
+    pub number: Option<u32>,
+    pub title: Option<String>,
+    pub date: Option<String>,
+}
+
+impl SessionFields {
+    pub fn read(text: &str) -> Self {
+        let Some(value) =
+            properties_yaml(text).and_then(|yaml| serde_yaml_ng::from_str::<Value>(yaml).ok())
+        else {
+            return Self::default();
+        };
+        let text_of = |name: &str| {
+            value.get(name).map(|value| match value {
+                Value::String(text) => text.clone(),
+                Value::Number(number) => number.to_string(),
+                _ => String::new(),
+            })
+        };
+        Self {
+            id: value
+                .get("session_id")
+                .map(|id| id.as_str().unwrap_or_default().to_owned()),
+            number: value
+                .get("session_number")
+                .map(|n| n.as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0)),
+            title: text_of("session_title"),
+            date: text_of("session_date"),
+        }
+    }
+
+    pub fn note(&self, path: &Path) -> Option<Note> {
+        Some(Note {
+            id: Uuid::parse_str(self.id.as_deref()?).ok()?,
+            number: self.number.unwrap_or(0),
+            title: self.title.clone().unwrap_or_default(),
+            date: self.date.clone().unwrap_or_default(),
+            path: path.to_owned(),
+            also: Vec::new(),
+        })
+    }
+
+    pub fn claims_session(&self, text: &str) -> bool {
+        self.id.is_some() || text.lines().any(|line| line.starts_with("session_id:"))
+    }
+}
+
 pub fn parse_note(path: &Path, text: &str) -> Option<Note> {
-    let value: Value = serde_yaml_ng::from_str(properties_yaml(text)?).ok()?;
-    let id = Uuid::parse_str(value.get("session_id")?.as_str()?).ok()?;
-    let text_of = |name: &str| match value.get(name) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        _ => String::new(),
-    };
-    let number = value.get("session_number").and_then(Value::as_u64);
-    Some(Note {
-        id,
-        number: number.and_then(|n| n.try_into().ok()).unwrap_or(0),
-        title: text_of("session_title"),
-        date: text_of("session_date"),
-        path: path.to_owned(),
-        also: Vec::new(),
-    })
+    SessionFields::read(text).note(path)
 }
 
 pub fn unreadable_note(path: &Path, text: &str) -> bool {
-    text.lines().any(|line| line.starts_with("session_id:")) && parse_note(path, text).is_none()
+    let fields = SessionFields::read(text);
+    fields.claims_session(text) && fields.note(path).is_none()
 }
 
 pub fn list_notes(folder: &Path) -> Vec<Note> {
