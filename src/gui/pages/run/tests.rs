@@ -1040,13 +1040,28 @@ fn change_run_file(shell: &mut Shell, path: &std::path::Path) -> String {
 
 #[test]
 fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
+    let roster = crate::gui::harness::layouts("run-save-retry", Seed::Campaign, save_retry);
+    expect_roster_growth(roster);
+}
+
+fn save_retry(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
     use std::os::unix::fs::PermissionsExt;
 
-    let mut shell = Shell::new("run-save-retry", Seed::Campaign);
-    open_saved(&mut shell, RUN);
-    let path = run_path(&mut shell);
+    shell.update_app(|app| {
+        read_fights(app);
+        app.encounters.set_folder(
+            crate::encounter_settings::CombatFolder::Runs,
+            "Table fights",
+        );
+        app.encounters
+            .note_act(crate::encounters::NoteAct::MoveRuns);
+    });
+    open_saved(shell, RUN);
+    let path = run_path(shell);
     let folder = path.parent().unwrap();
+    assert_eq!(folder, shell.campaign().path.join("Table fights"));
     let saved = fs::read(&path).unwrap();
+    let current = turn(shell);
     let access = fs::metadata(folder).unwrap().permissions();
     fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
     shell.type_in(HERO, "1");
@@ -1054,14 +1069,22 @@ fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
     let failed = shell.poll_until(100, |shell| {
         shell.read_run(|run| run.save_problem().is_some())
     });
-    shell.capture("run-save-retry__no-permission__1200x800");
+    shell.expect_contains(&format!("Splat could not save {RUN}."));
+    shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    shell.expect_unclipped("Open folder");
+    shell.capture_step("run-save-retry__no-permission");
+    let room = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+    shell.click("Open folder");
+    let url = crate::gui::kit::file::file_url(folder).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files.clone()), [url]);
+    assert_eq!(turn(shell), current);
     const RETRY: &str = "Splat will try to save again.";
     let dismiss = shell.has_target("Dismiss");
     let retry = shell.has_text(|words| words.contains(RETRY));
     let advice = shell.has_text(|words| {
         words.contains("Give your user account permission to change the file and its folder.")
     });
-    let still = on_run(&mut shell, |run| {
+    let still = on_run(shell, |run| {
         run.fix(crate::encounter_run::notes::Fix::Dismiss);
         run.save_problem()
     });
@@ -1083,11 +1106,21 @@ fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
     let written = fs::read(&path).unwrap();
     assert_ne!(written, saved);
     assert_eq!(
-        state(&mut shell),
+        state(shell),
         serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
     );
     assert_eq!(shell.read_run(Run::save_problem), None);
     assert!(!shell.has_text(|text| text.contains(RETRY)));
+    shell.expect_no_target("Open folder", "the save recovered");
+    room
+}
+
+fn expect_roster_growth(roster: crate::gui::harness::Layout<gpui::Size<gpui::Pixels>>) {
+    assert!(roster.minimum.height < roster.narrow.height);
+    assert!(roster.compact.height < roster.desktop.height);
+    assert!(roster.desktop.height < roster.tall.height);
+    assert!(roster.narrow.width < roster.desktop.width);
+    assert!(roster.tall.width < roster.full_4k.width);
 }
 
 #[test]
@@ -1127,11 +1160,7 @@ fn a_changed_run_file_asks_before_replacing_it() {
             shell.read(|root| root.pages.run.roster_scroll.bounds().size)
         },
     );
-    assert!(roster.minimum.height < roster.narrow.height);
-    assert!(roster.compact.height < roster.desktop.height);
-    assert!(roster.desktop.height < roster.tall.height);
-    assert!(roster.narrow.width < roster.desktop.width);
-    assert!(roster.tall.width < roster.full_4k.width);
+    expect_roster_growth(roster);
 }
 
 /// Every way out of a fight whose file changed keeps the file and the fight.

@@ -17,6 +17,7 @@ pub struct Note {
 /// Open a place without changing the fight or the targets in Amount.
 pub enum Link {
     ReviewSave { key: String, name: String },
+    Folder(std::path::PathBuf),
 }
 
 /// The file named by the warning and by its confirmation menu.
@@ -84,10 +85,18 @@ impl Run {
                     Fix::Replace(file.clone()),
                 ),
                 Some(Fault::Gone) => keep(Note::new(Tone::Error, words)),
-                _ => Note::new(
-                    Tone::Error,
-                    format!("{words} Splat will try to save again."),
-                ),
+                _ => {
+                    let name = &self.name;
+                    let words = format!(
+                        "Splat could not save {name}. {words} Splat will try to save again."
+                    );
+                    let mut note = Note::new(Tone::Error, words);
+                    note.link = self
+                        .path()
+                        .and_then(|path| path.parent())
+                        .map(|dir| Link::Folder(dir.to_owned()));
+                    note
+                }
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {

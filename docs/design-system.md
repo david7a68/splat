@@ -4263,7 +4263,7 @@ after.
 | Changed on disk | `<file> changed on disk. Choose how to keep this fight.` | `Save as a new file` or `Replace the file with this fight`, then `Replace file` |
 | Changed again before confirmation | `<file> changed again. No file was replaced.` | Choose again. Splat keeps the fight open and the outside file intact |
 | Gone | `The run file is gone. Save it again, or close the fight without it.` | `Save it again`, or close |
-| Ordinary save failed | The cause, how to fix it and a notice that Splat will try again | Restore write access or fix the other cause. The message stays without `Dismiss` until the save succeeds |
+| Ordinary save failed | The fight name, file, cause, how to fix it and a notice that Splat will try again | `Open folder` goes to the folder of this run file. Restore write access or fix the other cause. The message stays without `Dismiss` until the save succeeds |
 | Copy or replacement failed after a change on disk | The error stays with the file choices, without `Dismiss` | Fix the cause and choose again. Splat never retries either action on its own. Each replacement needs confirmation |
 
 The confirmation for `Replace file` repeats the filename and the reason for the choice, even when the menu

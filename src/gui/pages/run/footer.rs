@@ -86,20 +86,26 @@ pub(super) fn notes(
         .map(|(at, note)| {
             let reason = gpui::SharedString::from(note.words);
             let mut message = kit::Message::new(note.tone, reason.clone());
-            if let Some(Link::ReviewSave { key, name }) = note.link {
-                let label = format!("Review {name}’s save");
-                let review =
-                    kit::Button::secondary("run-review-save", label).density(Density::Read);
-                message =
-                    message.action(review.on_click(cx.listener(move |root, _, window, cx| {
-                        let Some(run) = root.app.encounters.run_mut() else {
-                            return;
-                        };
-                        run.page.keyboard_row = Some(key.clone());
-                        run.page.scroll = true;
-                        kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
-                        cx.notify();
-                    })));
+            match note.link {
+                Some(Link::Folder(path)) => {
+                    message = message.action(kit::OpenFile::Folder(path).link("run-open-folder"));
+                }
+                Some(Link::ReviewSave { key, name }) => {
+                    let label = format!("Review {name}’s save");
+                    let review =
+                        kit::Button::secondary("run-review-save", label).density(Density::Read);
+                    message =
+                        message.action(review.on_click(cx.listener(move |root, _, window, cx| {
+                            let Some(run) = root.app.encounters.run_mut() else {
+                                return;
+                            };
+                            run.page.keyboard_row = Some(key.clone());
+                            run.page.scroll = true;
+                            kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
+                            cx.notify();
+                        })));
+                }
+                None => {}
             }
             for (n, (words, fix)) in note.choices.into_iter().enumerate() {
                 let id = named(format!("{id}-{at}-{n}"));
