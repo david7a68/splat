@@ -1,9 +1,9 @@
 //! The messages under each body, and the dialogs that close, end or stop the sync of a fight.
 use super::{in_run, named, on_run, on_run_plain, on_value};
-use crate::encounter_run::notes::{Fix, Note};
+use crate::encounter_run::notes::{Fix, Link, Note};
 use crate::encounter_run::{Command, FocusTarget, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window};
 use splat_party::combat_sync::SyncState;
 use theme::Density;
 
@@ -69,12 +69,25 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
     )
 }
 
+pub(super) fn roster_notes(run: &Run, width: Pixels, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let narrow = width < super::header::NARROW;
+    render_notes("run-messages", run.notes(), narrow, cx)
+}
+
 pub(super) fn notes(
     id: &'static str,
     notes: impl IntoIterator<Item = Note>,
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let cx = &*cx;
+    render_notes(id, notes, false, cx)
+}
+
+fn render_notes(
+    id: &'static str,
+    notes: impl IntoIterator<Item = Note>,
+    narrow: bool,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let press = |fix: Fix| {
         kit::clicked(cx, move |root: &mut SplatRoot| {
             root.app.with_run_file(|run| run.fix(fix.clone()));
@@ -86,7 +99,33 @@ pub(super) fn notes(
         .map(|(at, note)| {
             let reason = gpui::SharedString::from(note.words);
             let mut message = kit::Message::new(note.tone, reason.clone());
+            match note.link {
+                Some(Link::Folder(path)) => {
+                    message = message.action(kit::OpenFile::Folder(path).link("run-open-folder"));
+                }
+                Some(Link::ReviewSave { key, name }) => {
+                    let label = format!("Review {name}’s save");
+                    let review =
+                        kit::Button::secondary("run-review-save", label).density(Density::Read);
+                    message =
+                        message.action(review.on_click(cx.listener(move |root, _, window, cx| {
+                            let Some(run) = root.app.encounters.run_mut() else {
+                                return;
+                            };
+                            run.page.keyboard_row = Some(key.clone());
+                            run.page.scroll = true;
+                            kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
+                            cx.notify();
+                        })));
+                }
+                None => {}
+            }
             for (n, (words, fix)) in note.choices.into_iter().enumerate() {
+                // In a narrow roster, let the summaries wrap at the size of supporting facts.
+                // Keep the actions and any error at their usual size.
+                if narrow && matches!(fix, Fix::UseSheets | Fix::Unapplied(false)) {
+                    message = message.small();
+                }
                 let id = named(format!("{id}-{at}-{n}"));
                 if fix == Fix::Dismiss {
                     let close = kit::IconButton::new(id, icons::CLOSE, words);

@@ -130,7 +130,7 @@ pub(super) fn render(
         .run
         .place_roster(run, &order, plan.height, shown, reveal);
     let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);
-    let mut messages = footer::notes("run-messages", run.notes(), cx);
+    let mut messages = footer::roster_notes(run, width, cx);
     messages.extend(header::alerts(run, width, window, cx));
     let list = arrivals::drop_zone(
         kit::v_flex().flex_1().min_h_0().track_focus(&focus),

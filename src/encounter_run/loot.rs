@@ -1,5 +1,5 @@
 //! Loot at the end of a fight: each `Roll` line rolls once, and the rewards list it.
-use super::{Command, Run, State};
+use super::{Command, Run, State, command::StepWords};
 use crate::roll_table::TableRoll;
 use splat::content::loot::Loot;
 pub use splat_session_records::rewards::{Holder, Rewards, place, plain_roll};
@@ -92,14 +92,17 @@ pub(crate) fn roll(state: &mut State, rolls: Vec<LootRoll>) -> Result<Vec<String
     Ok(lines)
 }
 
-pub(crate) fn describe(rolls: &[LootRoll]) -> String {
+pub(super) fn describe(rolls: &[LootRoll]) -> StepWords {
     let words = match rolls.iter().map(|roll| roll.times).sum() {
         1 => "loot roll".to_owned(),
         times => format!("{times} loot rolls"),
     };
     match rolls {
-        [one] => format!("{words} on {}", one.roll.key),
-        _ => words,
+        [one] => StepWords::on(
+            format!("{words} on {}", one.roll.key),
+            format!(" for {}", one.owner),
+        ),
+        _ => words.into(),
     }
 }
 

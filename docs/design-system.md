@@ -3682,6 +3682,9 @@ Ordinary saving is silent.
 
 ### Roster and setup
 
+Below 560 px of roster width, use `Small` for the summaries of carried HP and unapplied amounts
+under the rows. Keep all names and values, and keep the usual size for errors and actions.
+
 **Rows of a fight.** Keep initiative, side and portrait, name, AC, PP (passive Perception), HP and states in
 aligned columns, with one height and one set of columns for the whole roster (`roster::Plan`). Unknown values
 are `—`. Hide the PP column when no value is known, or when most are unknown on a narrow roster. While an attack
@@ -3863,7 +3866,8 @@ number or letter that tells two creatures apart. Let the Undo icon stand for the
 make room for the number, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
 fit, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
-several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
+several rows counts them (`10 damage for 3 participants`). When damage, healing or temporary HP differs
+by row, omit the amount (`damage for 2 participants`). A step with different acts says `2 changes` when its
 words do not fit. The steps last until the run closes, at most 100.
 
 - While an action waits for its targets, Undo takes back what the DM did for it, newest first: each target that
@@ -3876,7 +3880,8 @@ words do not fit. The steps last until the run closes, at most 100.
   entries from before it. A creature that leaves ends only the entries that name it,
   and each entry of targets made after it became a target.
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
-  changes and the footer says why, with the file's choices.
+  changes and the footer says why, with the file's choices. If the fight has the keyboard, pressing
+  Undo or Redo again after a refused write names the button that can retry the step.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
 - No creature leaves the fight with unsent words. While its note or its effect field holds some, Remove, Undo of its
@@ -3966,6 +3971,8 @@ only the reviewed shares. The number in Amount stays.
   names.
 - A number whose target still needs a save waits for the ruling, also after `Stop action`. The row says
   `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
+  The refusal offers `Review Brannoch Vale’s save` to open that menu. The footer lists ready amounts
+  separately so the DM can still apply each one on its row.
 - It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
   and the Log keeps it.
 
@@ -4261,7 +4268,7 @@ after.
 | Changed on disk | `<file> changed on disk. Choose how to keep this fight.` | `Save as a new file` or `Replace the file with this fight`, then `Replace file` |
 | Changed again before confirmation | `<file> changed again. No file was replaced.` | Choose again. Splat keeps the fight open and the outside file intact |
 | Gone | `The run file is gone. Save it again, or close the fight without it.` | `Save it again`, or close |
-| Ordinary save failed | The cause, how to fix it and a notice that Splat will try again | Restore write access or fix the other cause. The message stays without `Dismiss` until the save succeeds |
+| Ordinary save failed | The fight name, file, cause, how to fix it and a notice that Splat will try again | `Open folder` goes to the folder of this run file. Restore write access or fix the other cause. The message stays without `Dismiss` until the save succeeds |
 | Copy or replacement failed after a change on disk | The error stays with the file choices, without `Dismiss` | Fix the cause and choose again. Splat never retries either action on its own. Each replacement needs confirmation |
 
 The confirmation for `Replace file` repeats the filename and the reason for the choice, even when the menu
@@ -4293,7 +4300,8 @@ The body shows `Final state` with the fight's own rows, then the loot. Beside it
 the Log or Prep.
 
 - `Copy loot` copies the whole list. `Roll` rolls one line, and `Roll all` every line that is ready. A line
-  whose table is missing says so. A roll names its table and its dice.
+  whose table is missing says so. A roll names its table and its dice. Undo and Redo of one line
+  name both the table and the holder, even when that line rolls more than once.
 - A creature still standing keeps its unrolled loot, in a closed fold. Only what was rolled goes into Copy loot
   and Add rewards.
 - `Copy rewards` and `Add rewards` give the loot and the XP. Add rewards writes them to the session that owns

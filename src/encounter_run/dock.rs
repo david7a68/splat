@@ -1,6 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
-use super::rolling::{RowChoice, SAVE_NEEDED, Share, ask_ruling};
+use super::rolling::{RowChoice, SAVE_NEEDED, Share};
 use super::{Command, FocusTarget, NotesBeside, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,7 @@ pub struct Amount {
 }
 
 pub const AMOUNT_HELP: &str = "Try 7, 3+4, +5 to heal, or =20 to set HP.";
+pub(super) const SAVE_FIRST: &str = "Save needed. Apply waits for all saves.";
 
 impl Amount {
     pub fn read(text: &str) -> Result<Self, String> {
@@ -417,6 +418,12 @@ impl Run {
         self.unapplied_words(Some(row), true)
     }
 
+    pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
+        let mut saves = self.waits().filter(|it| it.open.is_some());
+        let row = saves.find_map(|it| self.row_of(it.row.as_deref()?))?;
+        Some(&self.rows()[row])
+    }
+
     fn waiting_for(&self, words: String, key: Option<&str>, open: bool) -> String {
         let Some(key) = key else {
             return format!("{words} with no target");
@@ -429,18 +436,31 @@ impl Run {
     }
 
     pub fn unapplied_note(&self) -> Option<String> {
-        let rows = (0..self.rows().len()).flat_map(|row| {
-            let key = self.rows()[row].key.as_str();
-            [false, true].into_iter().filter_map(move |open| {
-                let words = self.unapplied_words(Some(row), open)?;
-                Some(self.waiting_for(words, Some(key), open))
-            })
-        });
-        let free = self.unapplied_words(None, false);
-        let free = free.map(|words| self.waiting_for(words, None, false));
-        let rows: Vec<_> = free.into_iter().chain(rows).collect();
-        let words = splat_campaign::name_list(&rows);
-        (!rows.is_empty()).then(|| format!("Not applied: {words}."))
+        let mut waiting = Vec::new();
+        if let Some(words) = self.unapplied_words(None, false) {
+            waiting.push(self.waiting_for(words, None, false));
+        }
+        let mut ready = Vec::new();
+        for (row, p) in self.rows().iter().enumerate() {
+            if let Some(words) = self.unruled(row) {
+                waiting.push(self.waiting_for(words, Some(&p.key), true));
+            }
+            if let Some(words) = self.unapplied(row) {
+                ready.push(self.waiting_for(words, Some(&p.key), false));
+            }
+        }
+        // A save or a number without a target must not crowd ready rows out of the list.
+        if waiting.is_empty() {
+            waiting = ready;
+        } else if !ready.is_empty() {
+            let waiting = splat_campaign::name_list(&waiting);
+            let ready = splat_campaign::name_list(&ready);
+            return Some(format!(
+                "Not applied: {waiting}. Ready on their rows: {ready}."
+            ));
+        }
+        (!waiting.is_empty())
+            .then(|| format!("Not applied: {}.", splat_campaign::name_list(&waiting)))
     }
 
     pub(super) fn untargeted(&self) -> Option<&Number> {
@@ -485,6 +505,10 @@ impl Run {
     /// Apply the ready amounts on this row or ask before dropping them. A batch drop
     /// also includes open saves and amounts without a target.
     pub fn request_unapplied(&mut self, row: Option<usize>, apply: bool) {
+        if row.is_none() && apply && self.blocking_save().is_some() {
+            self.error = Some(SAVE_FIRST.into());
+            return;
+        }
         let rows = row.map_or(0..self.rows().len(), |row| row..row + 1);
         let rows = rows.map(|row| Some(&self.rows()[row].key));
         let free = (row.is_none() && !apply).then_some(None);
@@ -495,11 +519,6 @@ impl Run {
         let mut waits: Vec<_> = waits.cloned().collect();
         if row.is_some() {
             waits.retain(|number| number.open.is_none());
-        } else if apply && let Some(open) = waits.iter().find(|number| number.open.is_some()) {
-            let name = self.row_of(open.row.as_deref().unwrap_or_default());
-            let name = name.map(|row| self.rows()[row].shown_name());
-            self.error = name.map(|name| ask_ruling(&name, "Save needed"));
-            return;
         }
         self.settle_numbers(waits, if apply { Share::Full } else { Share::Zero });
     }
@@ -626,6 +645,9 @@ impl Run {
     fn let_go(&mut self, numbers: &[Number]) {
         self.numbers.retain(|number| !numbers.contains(number));
         self.waiting.take_if(|cast| cast.owns_any(numbers));
+        if self.error.as_deref() == Some(SAVE_FIRST) {
+            self.error = None;
+        }
     }
 
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.

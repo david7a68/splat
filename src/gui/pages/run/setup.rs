@@ -61,7 +61,7 @@ pub(super) fn render(
     let list = kit::v_flex().flex_1().min_h_0();
     let list = arrivals::drop_zone(list, "run-setup-drop", cx)
         .child(kit::scroll_column("run-setup-rows", rows));
-    let notes = super::footer::notes("run-messages", run.notes(), cx);
+    let notes = super::footer::roster_notes(run, width, cx);
     let alert = header::sync_alert(run, width - theme::L * 2.0, window, cx);
     let notes = not_here(run, cx)
         .into_iter()

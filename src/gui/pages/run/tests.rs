@@ -254,10 +254,12 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("enter");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 11, wolf_hp - 9]);
+    shell.expect_unclipped("Undo: damage for 2 participants");
     // With no digit of its own, Amount gives Ctrl+Z to the fight.
     shell.press("ctrl-z");
     let now = [CASTER, WOLF].map(|name| hp(&mut shell, name));
     assert_eq!(now, [full - 7, wolf_hp], "one step for both rows");
+    shell.expect_unclipped("Redo: damage for 2 participants");
     assert_eq!(aim(&mut shell), (targets, vec![cultist], "9".into()));
     shell.press("ctrl-shift-z");
     assert_eq!(
@@ -266,6 +268,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     );
     assert_eq!(amount(&mut shell), "");
     let damage = shell.read_run(Run::undo_label);
+    assert_eq!(damage, "Undo: damage for 2 participants");
     let current = turn(&mut shell);
     shell.click_through(&["Next turn", "Undo: next turn"]);
     shell.expect_unclipped(&damage);
@@ -1039,14 +1042,71 @@ fn change_run_file(shell: &mut Shell, path: &std::path::Path) -> String {
 }
 
 #[test]
-fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
+fn a_refused_fight_write_keeps_the_named_retry_for_each_direction() {
     use std::os::unix::fs::PermissionsExt;
 
-    let mut shell = Shell::new("run-save-retry", Seed::Campaign);
+    let mut shell = Shell::new("run-history-retry", Seed::Campaign);
     open_saved(&mut shell, RUN);
     let path = run_path(&mut shell);
     let folder = path.parent().unwrap();
+    let access = fs::metadata(folder).unwrap().permissions();
+    let full = hp(&mut shell, CASTER);
+    enter(&mut shell, CASTER, "4");
+    wait_for_fight_save(&mut shell);
+    for (key, act, refused, after) in [
+        ("ctrl-z", "Undo", "was not undone", full),
+        ("ctrl-shift-z", "Redo", "was not redone", full - 4),
+    ] {
+        let before = state(&mut shell);
+        let saved = fs::read(&path).unwrap();
+        shell.update(|root, window, cx| window.focus(&root.focus, cx));
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+        shell.press(key);
+        fs::set_permissions(folder, access.clone()).unwrap();
+        shell.expect_contains(refused);
+        shell.press(key);
+        let label = format!("{act}: 4 damage to {CASTER}");
+        shell.expect_words(&format!("Use “{label}” to try again."));
+        shell.expect_contains(refused);
+        shell.capture_step(&format!("run-history-retry__{}", act.to_lowercase()));
+        assert_eq!(state(&mut shell), before);
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        shell.click(&label);
+        assert_eq!(hp(&mut shell, CASTER), after);
+        assert!(!shell.has_text(|text| text.contains(refused)));
+        let written = fs::read(&path).unwrap();
+        assert_ne!(written, saved);
+        assert_eq!(
+            state(&mut shell),
+            serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
+    let roster = crate::gui::harness::layouts("run-save-retry", Seed::Campaign, save_retry);
+    expect_roster_growth(roster);
+}
+
+fn save_retry(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
+    use std::os::unix::fs::PermissionsExt;
+
+    shell.update_app(|app| {
+        read_fights(app);
+        app.encounters.set_folder(
+            crate::encounter_settings::CombatFolder::Runs,
+            "Table fights",
+        );
+        app.encounters
+            .note_act(crate::encounters::NoteAct::MoveRuns);
+    });
+    open_saved(shell, RUN);
+    let path = run_path(shell);
+    let folder = path.parent().unwrap();
+    assert_eq!(folder, shell.campaign().path.join("Table fights"));
     let saved = fs::read(&path).unwrap();
+    let current = turn(shell);
     let access = fs::metadata(folder).unwrap().permissions();
     fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
     shell.type_in(HERO, "1");
@@ -1054,14 +1114,22 @@ fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
     let failed = shell.poll_until(100, |shell| {
         shell.read_run(|run| run.save_problem().is_some())
     });
-    shell.capture("run-save-retry__no-permission__1200x800");
+    shell.expect_contains(&format!("Splat could not save {RUN}."));
+    shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    shell.expect_unclipped("Open folder");
+    shell.capture_step("run-save-retry__no-permission");
+    let room = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+    shell.click("Open folder");
+    let url = crate::gui::kit::file::file_url(folder).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files.clone()), [url]);
+    assert_eq!(turn(shell), current);
     const RETRY: &str = "Splat will try to save again.";
     let dismiss = shell.has_target("Dismiss");
     let retry = shell.has_text(|words| words.contains(RETRY));
     let advice = shell.has_text(|words| {
         words.contains("Give your user account permission to change the file and its folder.")
     });
-    let still = on_run(&mut shell, |run| {
+    let still = on_run(shell, |run| {
         run.fix(crate::encounter_run::notes::Fix::Dismiss);
         run.save_problem()
     });
@@ -1083,11 +1151,21 @@ fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
     let written = fs::read(&path).unwrap();
     assert_ne!(written, saved);
     assert_eq!(
-        state(&mut shell),
+        state(shell),
         serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
     );
     assert_eq!(shell.read_run(Run::save_problem), None);
     assert!(!shell.has_text(|text| text.contains(RETRY)));
+    shell.expect_no_target("Open folder", "the save recovered");
+    room
+}
+
+fn expect_roster_growth(roster: crate::gui::harness::Layout<gpui::Size<gpui::Pixels>>) {
+    assert!(roster.minimum.height < roster.narrow.height);
+    assert!(roster.compact.height < roster.desktop.height);
+    assert!(roster.desktop.height < roster.tall.height);
+    assert!(roster.narrow.width < roster.desktop.width);
+    assert!(roster.tall.width < roster.full_4k.width);
 }
 
 #[test]
@@ -1127,11 +1205,7 @@ fn a_changed_run_file_asks_before_replacing_it() {
             shell.read(|root| root.pages.run.roster_scroll.bounds().size)
         },
     );
-    assert!(roster.minimum.height < roster.narrow.height);
-    assert!(roster.compact.height < roster.desktop.height);
-    assert!(roster.desktop.height < roster.tall.height);
-    assert!(roster.narrow.width < roster.desktop.width);
-    assert!(roster.tall.width < roster.full_4k.width);
+    expect_roster_growth(roster);
 }
 
 /// Every way out of a fight whose file changed keeps the file and the fight.
@@ -2275,8 +2349,28 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.click("Session for rewards");
     shell.click(&first.label());
     shell.expect_unclipped("Add rewards");
+    shell.click("Roll 2 × gems for Sunken Vault");
+    let vault = loot(&mut shell);
+    assert_eq!(vault.len(), 1);
+    shell.expect_unclipped("Undo: 2 loot rolls on gems for Sunken Vault");
     shell.click_through(&["1 creature still carries loot", "Roll gems for Vault Guard"]);
     shell.expect_words("Included in rewards");
+    let both = loot(&mut shell);
+    assert_eq!(both.len(), 2);
+    let guard = "Undo: loot roll on gems for Vault Guard";
+    shell.expect_unclipped(guard);
+    shell.show_page(Page::Party);
+    shell.press("ctrl-z");
+    shell.expect_contains("Run · loot roll on gems for Vault Guard. Press again to undo.");
+    assert_eq!(loot(&mut shell), both);
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), vault);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Run · loot roll on gems for Vault Guard. Press again to redo.");
+    assert_eq!(loot(&mut shell), vault);
+    shell.press("ctrl-shift-z");
+    assert_eq!(loot(&mut shell), both);
+    shell.show_page(Page::Run);
     shell.capture("run-loot__08-standing__960x1080");
     shell.click("Copy loot");
     assert!(shell.has_target("Copied"));
@@ -2381,7 +2475,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     let undo = shell.bounds("id:run-undo").unwrap();
     assert!(
         shell
-            .unique_text(|words, at| words == "Undo: loot roll on gems" && !at.intersects(&undo))
+            .unique_text(|words, at| words == guard && !at.intersects(&undo))
             .is_some_and(|(_, hint)| hint.bottom() <= undo.top())
     );
     shell.capture_step("run-loot__12-redo-after-rest");
@@ -2397,11 +2491,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     for (width, height) in [(960., 640.), (1920., 1080.)] {
         shell.resize(width, height);
         for (id, words, capture) in [
-            (
-                "id:run-undo",
-                "Undo: loot roll on gems",
-                "run-loot__14-undo-hover",
-            ),
+            ("id:run-undo", guard, "run-loot__14-undo-hover"),
             (
                 "id:run-redo",
                 "Redo: continue fight",

@@ -2024,7 +2024,7 @@ mod tests {
         }
         // A step for two creatures names neither of them as the one.
         for (hits, short) in [
-            ([(0, 1), (1, 2)], ["2 damage", " for 2 participants"]),
+            ([(0, 1), (1, 2)], ["damage", " for 2 participants"]),
             (
                 [(1, 1), (1, 2)],
                 ["2 changes", &*format!(" to {}", names[1])],
@@ -2033,6 +2033,21 @@ mod tests {
             let hits = hits.map(|(row, hit)| Command::Damage(row, hit));
             run.play(Command::Several(hits.into()));
             assert_eq!(run.undo_short(), short);
+        }
+        for (commands, act) in [
+            (
+                [Command::Hit(0, 4, "Spear".into()), Command::Damage(1, 4)],
+                "4 damage",
+            ),
+            ([Command::Heal(0, 1), Command::Heal(1, 2)], "healing"),
+            (
+                [Command::TempHp(0, 5), Command::TempHp(1, 6)],
+                "temporary HP",
+            ),
+        ] {
+            run.play(Command::Several(commands.into()));
+            assert_eq!(run.undo_short(), [act, " for 2 participants"]);
+            run.undo();
         }
         let both = [Command::Damage(0, 1), Command::Heal(1, 2)];
         run.play(Command::Several(both.into()));
@@ -2326,7 +2341,7 @@ mod tests {
                     run.fixture_row(1).temporary_hp = 0;
                     run.play(Command::Several(hits.into()));
                 },
-                "18 damage for 2 participants, concentration ends",
+                "damage for 2 participants, concentration ends",
             ),
             (
                 "two hits on one row",
@@ -5231,7 +5246,7 @@ mod tests {
         for (name, action) in [
             ("next turn", Command::Next),
             ("5 damage to Guard 2", Command::Damage(1, 5)),
-            ("loot roll on gems", loot),
+            ("loot roll on gems for Ambush", loot),
         ] {
             let mut run = started();
             if matches!(action, Command::Loot(_)) {
@@ -5306,15 +5321,38 @@ mod tests {
             ["encounter", "slot1"],
             "not the creature that still stands"
         );
-        assert_eq!(run.unrolled(&run.holders()).ready.len(), 3);
+        let holders = run.holders();
+        assert_eq!(run.unrolled(&holders).ready.len(), 3);
 
         let roll = |holder: &str, line, times, text: &str| loot::LootRoll {
             place: loot::place(holder, line),
-            owner: "Ambush".into(),
+            owner: holders
+                .iter()
+                .find(|h| h.key == holder)
+                .unwrap()
+                .name
+                .clone(),
             roll: gems("gems", None, text),
             times,
         };
         let before = json(&run);
+        run.play(Command::Loot(vec![roll("slot1", 1, 1, "Ruby")]));
+        assert_eq!(run.undo_label(), "Undo: loot roll on gems for Guard 2");
+        let first = json(&run);
+        run.play(Command::Loot(vec![roll("slot2", 1, 1, "Sapphire")]));
+        assert_eq!(run.undo_short(), ["loot roll on gems", " for Guard 3"]);
+        let both = json(&run);
+        run.undo();
+        assert_eq!(json(&run), first);
+        assert_eq!(
+            run.redo_label().as_deref(),
+            Some("Redo: loot roll on gems for Guard 3")
+        );
+        run.redo();
+        assert_eq!(json(&run), both);
+        run.undo();
+        run.undo();
+        assert_eq!(json(&run), before);
         run.play(Command::Loot(vec![
             roll("encounter", 1, 2, "Ruby"),
             roll("slot1", 1, 1, "Ruby"),
@@ -5366,7 +5404,7 @@ mod tests {
         );
         run.undo();
         assert_eq!(json(&run), ended);
-        assert_eq!(run.undo_label(), "Undo: 2 loot rolls on gems");
+        assert_eq!(run.undo_label(), "Undo: 2 loot rolls on gems for Ambush");
         // A dead creature that leaves the fight still gives its loot and its XP. One that stood
         // gives what the DM rolled for it, and not its item.
         run.play(Command::Loot(vec![roll("slot2", 1, 1, "Sapphire")]));

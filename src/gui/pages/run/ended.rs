@@ -97,7 +97,7 @@ pub(super) fn render(
                 .render(room, panel, window, cx),
         );
     }
-    let notes = super::footer::notes("run-messages", run.notes(), cx);
+    let notes = super::footer::roster_notes(run, room, cx);
     kit::v_flex()
         .size_full()
         .child(body)
