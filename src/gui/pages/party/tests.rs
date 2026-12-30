@@ -1864,6 +1864,7 @@ fn the_first_read_failure_stays_with_refresh() {
         },
         |shell| {
             let reason = shell.expect_text("No roster reply.".into());
+            shell.expect_contains("Retry in ");
             let wait = shell
                 .text_bounds(|text| text.starts_with("Retry in "))
                 .expect("visible retry time");
