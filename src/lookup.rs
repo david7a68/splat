@@ -430,6 +430,7 @@ pub struct ContentIndex {
     locations: Arc<matching::shelf::RoaringBitmap>,
     bodies: Arc<crate::body_search::Bodies>,
     pub world_choices: Arc<creature_filter::Choices>,
+    field_uses: world::FieldUses,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -1223,6 +1224,10 @@ fn from_folder(from: Option<&NoteFile>) -> &str {
 }
 
 impl ContentIndex {
+    pub fn field_suggestions(&self, field: world::InlineField) -> Option<&world::SavedValues> {
+        self.field_uses.get(field)
+    }
+
     pub(crate) fn read_as_seen(&self, path: &str) -> Result<Option<String>, String> {
         let campaign = self
             .campaign
