@@ -7,7 +7,10 @@ mod pickers;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::design::{DraftChoice, memo::Revision};
+use crate::design::{
+    DraftChoice,
+    memo::{Memo, Revision},
+};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, S, XS, colors,
@@ -45,6 +48,8 @@ pub struct State {
     last_list: Option<(timeline::page::Filters, usize)>,
     /// The draft and the file of a conflict, for this version of each.
     comparison: Option<((Revision, FileStamp), Texts)>,
+    unread_draft: Memo<Revision, Arc<str>>,
+    copied_draft: Option<kit::Copied<Revision>>,
 }
 
 type FileStamp = Option<(u64, std::time::SystemTime)>;
@@ -267,10 +272,24 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             }
         }))
         .child(header);
-    let unreadable = root.app.timeline.unreadable().is_some();
-    if unreadable {
-        page = page.children(unread_message(root, cx));
-    } else if root.app.timeline.conflict() {
+    let book = &root.app.timeline;
+    if let Some(why) = book.unreadable() {
+        let message = unread_message(root, why, cx);
+        page = page.child(div().pb(L).child(message));
+        if let Some(words) = book.waiting_draft() {
+            let kept = &mut root.pages.timeline.unread_draft;
+            let draft = kept.get_or(book.revision(), || words.into());
+            let review = kit::TextEditor::new("timeline-waiting-draft", draft.clone())
+                .name("Your timeline draft")
+                .read_only(true)
+                .mono()
+                .fill();
+            return page
+                .child(kit::group_heading("Your draft", 0, true))
+                .child(div().flex_1().min_h_0().child(review))
+                .into_any_element();
+        }
+    } else if book.conflict() {
         let refusal = root
             .app
             .timeline
@@ -282,7 +301,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(conflict(root, cx))
             .into_any_element();
     }
-    let empty = root.app.timeline.events().is_empty() && !unreadable;
+    let empty = book.events().is_empty() && book.unreadable().is_none();
     page = page.child(add_controls(root, empty, width, window, cx));
     page = page.child(kit::gap(XS));
     if empty {
@@ -451,13 +470,29 @@ fn detail_footer(
     footer
 }
 
-fn unread_message(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
+fn unread_message(root: &SplatRoot, why: &str, cx: &Context<SplatRoot>) -> kit::Message {
     let book = &root.app.timeline;
     let again = kit::Button::secondary("timeline-read-again", "Try again")
         .density(Density::Read)
         .on_click(kit::clicked(cx, |root| root.app.timeline.retry_read()));
-    let mut message =
-        kit::Message::new(kit::Tone::Error, book.unreadable()?.to_owned()).action(again);
+    let words = match &book.error {
+        Some(error) if book.gone() => format!("Timeline.md is missing. {error}"),
+        _ => why.to_owned(),
+    };
+    let mut message = kit::Message::new(kit::Tone::Error, words).action(again);
+    if book.not_saved() {
+        // Events can still be edited when the file is gone. Render the whole file only on Copy.
+        let copied = root.pages.timeline.copied_draft.as_ref();
+        let copy = kit::Button::secondary("timeline-copy-draft", "Copy my draft")
+            .density(Density::Read)
+            .copied(copied.and_then(kit::Copied::owner) == Some(&book.revision()))
+            .on_click(cx.listener(|root, _, window, cx| {
+                let book = &root.app.timeline;
+                let receipt = kit::Copied::write(book.revision(), book.draft_text(), window, cx);
+                root.pages.timeline.copied_draft = Some(receipt);
+            }));
+        message = message.action(copy);
+    }
     if book.gone() {
         let words = "Save this timeline there again";
         message = message.action(
@@ -466,7 +501,7 @@ fn unread_message(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElemen
                 .on_click(kit::clicked(cx, |root| root.app.timeline.save_again())),
         );
     }
-    Some(div().pb(L).child(message).into_any_element())
+    message
 }
 
 /// The file changed under unsaved events: both versions, and the choice.
