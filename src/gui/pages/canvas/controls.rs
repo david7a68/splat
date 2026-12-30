@@ -1,6 +1,6 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
-use crate::canvas::{Card, Content};
+use crate::canvas::{Card, Content, Frame};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -489,8 +489,9 @@ pub(super) fn card_menu(
         layer = layer.item(action);
     }
     let id = &card.id;
+    let several = removal(root, id);
     let owner = Subject::current(root, id);
-    if card.note() {
+    if card.note() && several.is_none() {
         for (what, label, icon) in [
             (CopyNote::Words, "Copy note", icons::COPY),
             (CopyNote::File, "Copy note file", icons::DOCUMENT),
@@ -517,7 +518,6 @@ pub(super) fn card_menu(
     for link in links {
         layer = layer.item(link);
     }
-    let several = removal(root, id);
     if several.is_some() {
         let id = id.to_owned();
         let click = kit::clicked(cx, move |root| group(root, &id, revision));
@@ -541,14 +541,21 @@ pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
     }
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    let Some(size) = tab.board.card(id).map(|card| (card.width, card.height)) else {
+    let ids = tab.with_selected(id);
+    let cards = ids.iter().filter_map(|id| tab.board.card(id));
+    let Some(around) = Frame::around(cards.map(Card::frame)) else {
         return;
     };
-    let site = tab.suggest(size, Default::default());
-    if let Some(copy) = state.change(|board| board.duplicate(id, site.at)) {
-        super::choose_card(root, &copy);
-        root.pages.canvas.viewport().resume(&copy);
-        root.pages.canvas.viewport().added(&copy);
+    let site = tab.suggest((around.width, around.height), Default::default());
+    let by = (
+        site.at.0.saturating_sub(around.x),
+        site.at.1.saturating_sub(around.y),
+    );
+    if let Some(copies) = state.change(|board| board.duplicate(&ids, by)) {
+        let copy = &copies[id];
+        state.mark(copies.values().cloned().collect(), Some(copy));
+        state.viewport().resume(copy);
+        state.viewport().added(copy);
     }
 }
 

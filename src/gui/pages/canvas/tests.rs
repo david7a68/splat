@@ -5754,6 +5754,20 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     write(&mut shell, BOARD, &original);
     shell.focus_window_again();
     let arrow = shell.text_bounds(|words| words == "Six hours").unwrap();
+    // The file gives a head to the start of this arrow, and none to its end.
+    let ends = ["Low tide", "High tide"].map(|name| shell.bounds(&format!("Canvas item {name}")));
+    let [from, to] = ends.map(Option::unwrap);
+    let picture = shell.capture_pixels("world-canvas__start-head__1200x800");
+    let scale = picture.width() as f32 / 1200.;
+    let pixel = |at: gpui::Pixels| (f32::from(at) * scale).round() as u32;
+    let heads = [from.right() + px(6.), to.left() - px(6.)].map(|x| {
+        let beside = [-4., -3., 3., 4.].map(|y| from.center().y + px(y));
+        let ground = picture.get_pixel(pixel(x), pixel(from.center().y + px(12.)));
+        beside
+            .iter()
+            .any(|&y| picture.get_pixel(pixel(x), pixel(y)) != ground)
+    });
+    assert_eq!(heads, [true, false], "the heads at the start and the end");
     for undo in [true, false] {
         shell.button_at(arrow.center(), gpui::MouseButton::Right, Default::default());
         if undo {
@@ -5820,6 +5834,60 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+
+    // With two cards selected, each action is for both, with one Undo.
+    let saved = |shell: &mut Shell| -> serde_json::Value {
+        serde_json::from_str(&read(shell, BOARD)).unwrap()
+    };
+    shell.press("escape");
+    shell.click_at(from.center());
+    shell.click_at_with(to.center(), gpui::Modifiers::shift());
+    shell.button_at(to.center(), gpui::MouseButton::Right, Default::default());
+    shell.capture("world-canvas__several-menu__1200x800");
+    shell.expect_target("Remove 2 cards", "the menu is open");
+    for one in [
+        "Edit text",
+        "Make a World note…",
+        "Draw arrow",
+        "Add linked note…",
+    ] {
+        shell.expect_no_target(one, "an action of one card");
+    }
+    shell.click_through(&["Card colour…", "Red"]);
+    let red = saved(&mut shell);
+    assert_eq!([0, 1].map(|n| red["nodes"][n]["color"].clone()), ["1", "1"]);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-shift-right");
+    let wide = saved(&mut shell);
+    assert_eq!(
+        [0, 1].map(|n| wide["nodes"][n]["width"].clone()),
+        [236, 236]
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-d");
+    let twice = saved(&mut shell);
+    let (nodes, edges) = (&twice["nodes"], &twice["edges"]);
+    assert_eq!(
+        (
+            nodes.as_array().unwrap().len(),
+            edges.as_array().unwrap().len()
+        ),
+        (4, 2)
+    );
+    let apart = |a: usize, b: usize| {
+        ["x", "y"].map(|at| nodes[b][at].as_i64().unwrap() - nodes[a][at].as_i64().unwrap())
+    };
+    assert_eq!(apart(2, 3), apart(0, 1), "the copies keep their places");
+    assert_ne!(apart(0, 2), [0, 0]);
+    let mut copy = edges[0].clone();
+    copy["id"] = edges[1]["id"].clone();
+    (copy["fromNode"], copy["toNode"]) = (nodes[2]["id"].clone(), nodes[3]["id"].clone());
+    assert_eq!(edges[1], copy, "the arrow between them has a copy");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("escape");
 
     // A short arrow between two text cards moves its label below the line.
     let mut short: serde_json::Value = serde_json::from_str(&original).unwrap();

@@ -1,7 +1,7 @@
 //! Screen positions = file positions × zoom + plane shift + scroll offset.
 //! The grid stays in file coordinates when the DM pans or zooms.
 use super::{CARD_HEIGHT, CARD_WIDTH};
-use crate::canvas::{Board, Card, Edge};
+use crate::canvas::{Board, Card, Edge, Frame};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S, Type, TypeFace};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
@@ -41,9 +41,13 @@ struct Grid {
 }
 
 fn bounds(card: &Card) -> Rect {
+    in_file(card.frame())
+}
+
+fn in_file(frame: Frame) -> Rect {
     Bounds::new(
-        point(px(card.x as f32), px(card.y as f32)),
-        size(px(card.width as f32), px(card.height as f32)),
+        point(px(frame.x as f32), px(frame.y as f32)),
+        size(px(frame.width as f32), px(frame.height as f32)),
     )
 }
 
@@ -205,7 +209,11 @@ impl Layout {
     }
 
     pub fn rect(&self, card: &Card) -> Rect {
-        let rect = bounds(card);
+        self.frame(card.frame())
+    }
+
+    pub fn frame(&self, frame: Frame) -> Rect {
+        let rect = in_file(frame);
         let of = rect.size.map(|v| (v * self.scale).max(minimum()));
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
