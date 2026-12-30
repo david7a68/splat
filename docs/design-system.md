@@ -2903,9 +2903,10 @@ Tab into long text to use the reading keys.
 Drag the right edge, the bottom edge or the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
 and an arrow key on the title. Save the size on release. Escape cancels a drag.
 Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
-space. Holding a card within 40 px of an edge scrolls the board. Shift+click adds or removes a card
-from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
-note and text cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
+space. Holding a card within 40 px of an edge scrolls the board. Shift+click or Ctrl+click adds or removes a card
+from the selection. Shift+drag on empty space adds the note and text cards the box touches to the
+selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all note and text cards. A drag,
+an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
 Give the board its canvas name for a screen reader. Name each card as in **Find a card**,
 including a folder or number for equal names. Links in a text card have their own Tab stops.
