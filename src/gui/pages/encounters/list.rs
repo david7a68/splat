@@ -320,6 +320,22 @@ pub(super) fn act(
 fn run(root: &mut SplatRoot, action: ListAction) {
     let state = &mut root.pages.encounters.list;
     match &action {
+        ListAction::Remove(note) => {
+            let Some(active) = root.app.campaigns.active_campaign() else {
+                return;
+            };
+            let plan = match note.deletion(&active) {
+                Ok(plan) => plan,
+                Err(why) => return root.app.encounters.acts.refuse(why),
+            };
+            let note = note.clone();
+            root.delete_note(plan, move |root, plan| {
+                if let Err(why) = root.app.encounters.remove_note(note, plan) {
+                    root.app.encounters.acts.refuse(why);
+                }
+            });
+            return;
+        }
         ListAction::Rename(note) => {
             state.asked = Some(Asked::Rename {
                 words: note.name.clone(),

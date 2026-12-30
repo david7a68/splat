@@ -8710,6 +8710,8 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
 
 #[test]
 fn world_file_commands() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+
     let row = |id: Uuid| format!("id:world-note-{}", id.as_u128() as u64);
     let shell = &mut Shell::with_size("world-files", Seed::Campaign, default_size());
     let id = shell.world_entry("NPCs/Aryn.md", "npc", "");
@@ -8813,6 +8815,13 @@ fn world_file_commands() {
     shell.click(&row(id));
     shell.press("delete");
     assert!(!path.exists(), "Delete acts on the focused row");
+    let trash = shell.home().join(".data/Trash/files");
+    let aryn = trash.join("Aryn.md");
+    assert_eq!(
+        std::fs::read(&aryn).as_ref().ok(),
+        Some(&before),
+        "Trash keeps the deleted note"
+    );
     let undo = "Undo delete Aryn";
     shell.expect_unclipped(undo);
     let next = note_id(shell, "Guard 01");
@@ -8824,6 +8833,7 @@ fn world_file_commands() {
         "the deleted note returns"
     );
     assert_eq!(shell.selected_world_note(), Some(id));
+    assert!(!aryn.exists(), "Undo took the note out of the Trash");
     // The question about the links stands where the result of the status still shows.
     let odo = "splat_type: npc\nsplat_status: alive";
     let odo = shell.flat_note("NPCs/Odo.md", odo, "Waits.\n");
@@ -8873,6 +8883,8 @@ fn world_file_commands() {
     shell.capture("world-delete-linked__960x640");
     shell.click(keep);
     assert!(!path.exists());
+    let gone = trash.join("Ash.md");
+    assert_eq!(std::fs::read(&gone).unwrap(), note);
     let linked = |words: &str| {
         for file in ["North.md", "South.md"] {
             assert_eq!(read_note(root.join(file)), words, "{file}");
@@ -8881,9 +8893,36 @@ fn world_file_commands() {
     linked("Ash and Ash.");
     shell.expect_contains("2 files keep the name as text.");
     shell.press("ctrl-z");
+    assert!(!gone.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), note);
+    linked("[[Ash]] and [[Ash#Door]].");
+    assert_eq!(shell.selected_world_note(), Some(ash));
+    // A disk without Trash needs both decisions before any of the three files can change.
+    set_test_trash(TestTrash::default());
+    let menu = ["More actions for Ash", "Delete note"];
+    shell.click_through(&menu);
+    shell.expect_unclipped("Delete for good");
+    shell.click("Keep the file");
+    assert_eq!(std::fs::read(&path).unwrap(), note);
+    linked("[[Ash]] and [[Ash#Door]].");
+    shell.click_through(&menu);
+    shell.click("Delete for good");
+    let remove = "Delete for good and keep the names as text";
+    shell.expect_unclipped(remove);
+    assert_eq!(std::fs::read(&path).unwrap(), note);
+    linked("[[Ash]] and [[Ash#Door]].");
+    shell.capture("world-delete-permanent-linked__960x640");
+    shell.click(remove);
+    assert!(!path.exists() && !gone.exists());
+    linked("Ash and Ash.");
+    shell.press("ctrl-z");
     assert_eq!(std::fs::read(&path).ok(), Some(note));
     linked("[[Ash]] and [[Ash#Door]].");
     assert_eq!(shell.selected_world_note(), Some(ash));
+    set_test_trash(TestTrash {
+        data: Some(shell.home().join(".data")),
+        top: None,
+    });
     // Words with the name and no link need the alias, so Enter keeps it.
     let watch = root.join("Watch.md");
     // The Library has an Aboleth too, but words without a link lead only to World notes.

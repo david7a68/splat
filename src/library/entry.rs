@@ -7,7 +7,7 @@ use crate::link_rename::{
     LinkEdits, Linking, OwnWords, Place, PlannedEdits, Renames, Shows, by_name, kept_links,
 };
 use splat::content::links::RelativePath;
-use splat_campaign::file_batch::{FileAct, Print};
+use splat_campaign::file_batch::{FileAct, NoteDeletion, Print};
 use splat_content_ui::requests::Ask;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -1971,25 +1971,45 @@ impl Library {
         Ok(())
     }
 
-    /// Move an entry of the campaign or of a package out of its folder, and open the next one of the
-    /// list.
-    pub fn delete(&mut self, at: usize) -> Result<(), String> {
+    fn deletion_target(&self, at: usize) -> Result<(PathBuf, Print), String> {
         if let Some(why) = self.entry_locked(at) {
             return Err(why.into());
         }
+        let note = self.note(at).ok_or(NOTE_CHANGED)?;
+        let root = note.owner.root().ok_or(NOTE_CHANGED)?;
+        let path = note_path(root, &note.path)?;
+        if let Some(locked) = ReadOnly::of(root, &path) {
+            return Err(locked.delete_reason());
+        }
+        let files = std::slice::from_ref(&path);
+        self.may_change(files)?;
+        self.check_file_owners(files)?;
+        Ok((path, Print::of(note.text.as_bytes())))
+    }
+
+    pub fn plan_delete(&self, at: usize) -> Result<NoteDeletion, String> {
+        let (path, seen) = self.deletion_target(at)?;
+        Ok(NoteDeletion::new(&path, seen))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delete(&mut self, at: usize) -> Result<(), String> {
+        let plan = self.plan_delete(at)?.confirmed();
+        self.delete_entry(at, &plan)
+    }
+
+    /// Check the file again after the question, then open its neighbour in the list.
+    pub fn delete_entry(&mut self, at: usize, plan: &NoteDeletion) -> Result<(), String> {
+        let (path, seen) = self.deletion_target(at)?;
         let loaded = self.loaded.as_ref().ok_or(NOTE_CHANGED)?;
         let note = &loaded.notes[at];
         let (Some(root), Some(file)) = (note.owner.root(), entry_file(note)) else {
             return Err(NOTE_CHANGED.into());
         };
-        let root = root.to_owned();
         let key = RepairKey {
             owner: note.owner.key(),
-            root: root.clone(),
+            root: root.to_owned(),
         };
-        let path = note_path(&root, &note.path)?;
-        let locked = ReadOnly::of(&root, &path);
-        locked.map_or(Ok(()), |locked| Err(locked.delete_reason()))?;
         let name = note.name().to_owned();
         let mut words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
         let campaign = loaded.owners.iter().find_map(|owner| match owner {
@@ -1999,8 +2019,7 @@ impl Library {
         if let Some(campaign) = campaign.filter(|_| loaded.chose(at)) {
             words.push_str(&format!(" {campaign} chose it."));
         }
-        self.check_file_owners(std::slice::from_ref(&path))?;
-        let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
+        let act = plan.delete(&path, &seen)?;
         let next = |found: &Arc<index::Found>| found.beside(at, |at| self.previews(at));
         match self.found().and_then(next) {
             Some(next) => {

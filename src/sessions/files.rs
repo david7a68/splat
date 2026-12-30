@@ -3,7 +3,7 @@
 use super::*;
 use crate::design::{HasUndo, ResultOrder};
 use crate::sessions::{NoteUndo, WriteUndo};
-use splat_campaign::file_batch::{self, FileAct, Print, trash::Bin};
+use splat_campaign::file_batch::{self, NoteDeletion, Print, trash::Bin};
 use std::{borrow::Cow, collections::HashMap};
 
 const FILES_CHANGED: &str =
@@ -1075,8 +1075,13 @@ impl Sessions {
         words.map(|words| Print::of(words.as_bytes()))
     }
 
+    pub fn template_deletion(&self, name: &str, seen: Option<Print>) -> Option<NoteDeletion> {
+        let path = self.listed_template(name)?.path.as_deref()?;
+        Some(NoteDeletion::new(path, seen?))
+    }
+
     /// `seen`: the words as the menu or the page showed them.
-    pub fn gv_delete_template(&mut self, name: &str, seen: Option<Print>) {
+    pub fn delete_template(&mut self, name: &str, seen: Option<Print>, plan: &NoteDeletion) {
         let template = self.listed_template(name);
         let path = template.and_then(|template| template.path.clone());
         let (Some(path), Some(seen)) = (path, seen) else {
@@ -1092,7 +1097,7 @@ impl Sessions {
         if let Err(why) = self.check_owners([path.as_path()]) {
             return self.acts.refuse(why);
         }
-        let act = match FileAct::delete_seen(&path, &seen) {
+        let act = match plan.delete(&path, &seen) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
         };
@@ -1104,10 +1109,10 @@ impl Sessions {
         self.left().remove(&template_key(name));
         let (words, undo) = (format!("Deleted “{name}”."), format!("Undo delete {name}"));
         let name = name.to_owned();
-        // A new template with this name does not end the Undo: it holds the only copy of the words.
+        // Undo keeps its own words even if another template later uses this name.
         self.acts
             .checked(template_key(&name), words, undo, move |sessions| {
-                sessions.check_owners(act.files().iter().map(|file| file.path.as_path()))?;
+                sessions.check_owners([path.as_path()])?;
                 crate::sessions::restore_template(&act)?;
                 sessions.refresh_templates();
                 sessions.select_template(&name);

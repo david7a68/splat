@@ -303,8 +303,7 @@ impl Library {
         self.acts.done(object, words, label, undo);
     }
 
-    /// Keep the result of a delete. A later act on its path does not end this Undo, because it holds
-    /// the only copy of the words.
+    /// A delete keeps its own copy for Undo, even if the DM empties the Trash or reuses the path.
     fn deleted(
         &mut self,
         path: PathBuf,
@@ -671,7 +670,7 @@ impl Library {
             }
         }
         self.left.retain(|object, bytes| {
-            // The Undo of a delete holds the only copy of the words.
+            // A delete keeps its Undo even when another file takes its place.
             let same = bytes.is_none()
                 || self.acts.of(object).is_none()
                 || fs::read(object).ok() == *bytes;

@@ -1868,7 +1868,7 @@ entry to both places (`library/acts.rs`). `Rename…` (F2) is for an entry of th
 the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. When the
 file has another name, `Rename…` goes to the name of the entry in `Edit`. When another program gives the file
 of the open entry another name, the list and the reader stay on that entry. `Delete entry` is for the campaign
-and the packages of the DM. Its result names who used the entry, and its Undo puts the file back while the
+and the packages of the DM. A draft of that file on another page also stops deletion. Its result names who used the entry, and its Undo puts the file back while the
 package is still in Splat. After it the next row opens, or the one before it at the end of the list, and the
 list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent` until the DM reads it.
 When no row is left, the search has it.
@@ -2462,8 +2462,13 @@ write and names the file (`<file> changed on disk. No outside edit was replaced.
 is gone, keep the draft and ask the DM what to do. A change of several files, or an Undo, has no new words
 to save: refuse it and name the file. A change of several files writes all of them or none.
 
-Deleting a single session note moves it to the Trash at once, with an Undo. Ask first when the disk has no
-Trash, or when several files share the session's id. Name the files that go and what stays.
+Move a deleted encounter, group, template, Library entry or World note to the Trash. On a disk without
+Trash, show the path and put the keyboard on **Keep the file**. **Delete for good** applies only to
+that file and version. Both ways have Undo while the campaign stays open. If a move to the Trash fails,
+keep the file and say why.
+
+A single session note also goes to the Trash with Undo. Ask first when the disk has no Trash or when
+several files share the session's ID. Name the files that go and what stays.
 
 Splat reads schema 2 and Timeline version 3 only. A file with another version is a file that cannot be read.
 Reading writes nothing. `splat check <folder>` lists every file that Splat cannot read, or reads in part,
@@ -3323,7 +3328,9 @@ new rename to the same name: the words and links that came since the Undo stay a
 Timeline event uses the name as plain text, name that file and move nothing.
 
 **Delete** asks first when a file has a link to the note or its name as a value. Say how many files do, open the
-first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last. Each
+first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last.
+On a disk without Trash, ask about the file first. The last choice then says **Delete for good and keep
+the names as text**. Each
 link that leads only to this note becomes the words that it shows, in the same place, and a canvas card becomes a
 text card. A link that also means another note stays. Read every file again at each press. When one of these files
 cannot change or has unsaved words, name it, keep the note and write nothing. Do the same when the words in a World

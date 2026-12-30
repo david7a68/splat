@@ -1329,6 +1329,15 @@ fn library_scope() {
     shell.press("escape delete");
     loaded(&mut shell);
     assert!(!file.exists(), "Delete entry removed {}", file.display());
+    let trash = shell
+        .home()
+        .join(".data/Trash/files")
+        .join(file.file_name().unwrap());
+    assert_eq!(
+        std::fs::read(&trash).ok().as_ref(),
+        Some(&bytes),
+        "the deleted entry stays in the Trash"
+    );
     shell.expect_contains("Deleted “Fireball”.");
     assert!(shown(&mut shell, "Splat could not read Torn Page.md"));
     std::fs::remove_file(&broken).unwrap();
@@ -3606,6 +3615,42 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     });
     shell.expect_contains("This entry changed. Open its menu again.");
     assert!(file.exists());
+
+    // Without a Trash, the question belongs to this version of the file.
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    set_test_trash(TestTrash::default());
+    reader_action(&mut shell, "Delete entry");
+    assert!(
+        file.exists(),
+        "Delete must wait for confirmation on a disk without Trash"
+    );
+    shell.expect_focus("Keep the file");
+    shell.press("enter");
+    assert_eq!(read(&file), other);
+    reader_action(&mut shell, "Delete entry");
+    let changed = format!("{other}\nThe innkeeper has a key.\n");
+    shell.synced_change_of(file.to_str().unwrap(), changed.as_bytes(), |root| {
+        root.app
+            .library
+            .open_note()
+            .is_some_and(|note| *note.text == *changed)
+    });
+    shell.click("Delete for good");
+    assert_eq!(read(&file), changed, "the new words were never approved");
+    reader_action(&mut shell, "Delete entry");
+    set_mode(&file, 0o444);
+    shell.click("Delete for good");
+    assert!(file.exists() && shown(&mut shell, "This file is read only."));
+    set_mode(&file, 0o644);
+    reader_action(&mut shell, "Delete entry");
+    shell.click("Delete for good");
+    assert!(!file.exists());
+    shell.click("Undo delete Brannoch Vale");
+    assert_eq!(read(&file), changed);
+    set_test_trash(TestTrash {
+        data: Some(shell.home().join(".data")),
+        top: None,
+    });
 
     // A long tool goes into the menu of the reader with all the tools after it.
     shell.show_page(Page::Encounters);
