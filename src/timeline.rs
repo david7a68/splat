@@ -195,8 +195,11 @@ enum Addition {
 
 enum Presence {
     Here(Box<formats::Piece>),
-    Gone(Arc<formats::Piece>, u64, BTreeSet<Uuid>),
+    Gone(Arc<formats::Piece>, u64, Detached),
 }
+
+/// The session name and relative file at the time this step removed the link.
+type Detached = BTreeMap<Uuid, String>;
 
 /// Play gives a waiting rest its place even while a change or a deletion keeps it out of the
 /// Timeline. The place belongs to the Undo and gives no HP until that Undo puts the rest back.
@@ -287,6 +290,7 @@ pub struct Book {
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, String>,
     pub session_links: BTreeMap<Uuid, String>,
+    session_files: BTreeMap<Uuid, String>,
     removing_sessions: Weak<RemovingSessions>,
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
@@ -618,6 +622,7 @@ impl Book {
         let mut old = std::mem::take(self);
         let mut shelved = std::mem::take(&mut old.shelved);
         let (session_links, any) = (std::mem::take(&mut old.session_links), old.any.clone());
+        let session_files = std::mem::take(&mut old.session_files);
         old.acts.clear();
         if let Some(path) = old.path.clone() {
             let kept = Self {
@@ -638,6 +643,7 @@ impl Book {
             path,
             shelved,
             session_links,
+            session_files,
             any,
             ..back.unwrap_or_default()
         };
@@ -1857,14 +1863,22 @@ impl Book {
             .ok_or(EVENT_CHANGED)
     }
 
+    /// Keep display names separate from the stems used to resolve handwritten links.
+    pub fn link_sessions(&mut self, notes: impl Iterator<Item = (Uuid, String, String)>) {
+        (self.session_links, self.session_files) = notes
+            .map(|(id, stem, file)| ((id, stem), (id, file)))
+            .unzip();
+    }
+
     /// A change or delete can take a link away. Undo must check just those links,
     /// leaving a missing ID already in the DM's words as it was.
-    fn detached_sessions(&self, before: &Event, after: Option<&Event>) -> BTreeSet<Uuid> {
-        let known = before
-            .sessions()
-            .flatten()
-            .filter(|id| self.session_links.contains_key(id));
-        let mut links: BTreeSet<_> = known.collect();
+    fn detached_sessions(&self, before: &Event, after: Option<&Event>) -> Detached {
+        let mut links = Detached::new();
+        for id in before.sessions().flatten() {
+            if let Some(stem) = self.session_links.get(&id) {
+                links.insert(id, self.session_files.get(&id).unwrap_or(stem).clone());
+            }
+        }
         if let Some(after) = after {
             for id in after.sessions().flatten() {
                 links.remove(&id);
@@ -1905,6 +1919,39 @@ impl Book {
             .ok_or("Restore the session with its original ID, then try again.")
     }
 
+    fn missing_session_warning(
+        &mut self,
+        order: ResultOrder,
+        links: &Detached,
+        missing: &BTreeSet<Uuid>,
+        can_unlink: bool,
+    ) -> String {
+        let several = missing.len() > 1;
+        let mut why = match (several, can_unlink) {
+            (false, false) => "Restore the session with its original ID, then try again.",
+            (false, true) => "Restore the session with its original ID or keep the event without the missing links.",
+            (true, false) => "Restore the sessions with their original IDs, then try again.",
+            (true, true) => "Restore the sessions with their original IDs or keep the event without the missing links.",
+        }.to_owned();
+        let mut copies = Vec::new();
+        for (at, id) in missing.iter().enumerate() {
+            let file = &links[id];
+            let label = if several {
+                let number = at + 1;
+                why.push_str(&format!(" {number}. {file}."));
+                format!("Copy session ID {number}")
+            } else {
+                why.push_str(&format!(" {file}."));
+                "Copy session ID".to_owned()
+            };
+            copies.push((label, id.to_string()));
+        }
+        if let Some(act) = self.acts.show_result(order) {
+            act.refusal_copies = copies;
+        }
+        why
+    }
+
     /// Change event `at` as one act.
     pub(crate) fn change(
         &mut self,
@@ -1920,9 +1967,12 @@ impl Book {
         self.touch();
         let mut after = self.story.pieces[at].clone();
         let mut links = self.detached_sessions(&before.event, Some(&after.event));
-        self.swap_event(after.event.id.clone(), words, label, move |book, _| {
+        self.swap_event(after.event.id.clone(), words, label, move |book, order| {
             let at = book.as_left(&after)?;
-            book.check_event_links(links.iter().copied())?;
+            let missing = book.missing_event_links(links.keys().copied())?;
+            if !missing.is_empty() {
+                return Err(book.missing_session_warning(order, &links, &missing, false));
+            }
             before.keep_link_owner(&after, book.events[at].session);
             links = book.detached_sessions(&book.events[at], Some(&before.event));
             std::mem::swap(&mut before, &mut book.story.pieces[at]);
@@ -2230,10 +2280,11 @@ impl Book {
                     if added.is_none() && let Some(act) = book.acts.show_result(order) {
                         act.offers.retain(|(label, _)| label != RECOVER_EVENT);
                     }
-                    let missing = book.missing_event_links(links.iter().copied())?;
+                    let missing = book.missing_event_links(links.keys().copied())?;
                     // Undo of Delete needs approval to omit missing links.
                     // Redo of Add already has permission to restore the event without them.
                     if !missing.is_empty() && added.is_none() && approved.as_ref() != Some(&missing) {
+                        let why = book.missing_session_warning(order, links, &missing, true);
                         let choice = choice.clone();
                         let restore = move |book: &mut Book| {
                             if let Some(act) = book.act(order)
@@ -2248,7 +2299,7 @@ impl Book {
                         if let Some(act) = book.acts.show_result(order) {
                             act.offers.push((RECOVER_EVENT.into(), Rc::new(restore)));
                         }
-                        return Err("Restore the session with its original ID or keep the event without the missing links.".into());
+                        return Err(why);
                     }
                     let at = book.story.put_back((**removed).clone(), *hole);
                     book.removed.remove(&event.id);
@@ -4463,8 +4514,8 @@ mod tests {
         let name = book.session_links.remove(&session).unwrap();
         blocked(
             &mut book,
-            "Restore the session with its original ID, then try again.",
-            "Restore the session with its original ID or keep the event without the missing links.",
+            "Restore the session with its original ID, then try again. Session 1.",
+            "Restore the session with its original ID or keep the event without the missing links. Session 1.",
         );
         let recover = book
             .acts
@@ -5057,6 +5108,10 @@ mod tests {
                     .clone()
             };
             assert!(!book.undo(delete));
+            let why = book.act(delete).unwrap().refused.as_deref().unwrap();
+            for (id, name) in &active {
+                assert_eq!(why.contains(name), missing.contains(id), "{why}");
+            }
             let first = recover(&book);
             let writing = book.removing_sessions(BTreeSet::from([mill]));
             first(&mut book);

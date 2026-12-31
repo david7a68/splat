@@ -733,13 +733,18 @@ fn adding_an_event_waits_for_session_undo() {
     );
     shell.expect_contains("Restore the session");
     shell.expect_unclipped(undo);
+    shell.expect_contains("Session 101: The ford (Session 101 - The ford.md)");
+    shell.expect_unclipped("Copy session ID");
     shell.capture("timeline-vault__deleted-session-gone__1200x800");
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&ford.to_string(), "the original session of the deleted event");
     assert_eq!(fs::read(&timeline).unwrap(), kept);
     fs::write(path, converted).unwrap();
     shell.refresh_sessions();
     undo_result(&mut shell, undo);
     shell.press("ctrl-s");
     assert_eq!(event(&mut shell, &old), saved);
+    shell.expect_no_target("Copy session ID", "the original link is back");
     assert_eq!(on_disk(&timeline, &old), saved);
     assert_eq!(on_disk(&timeline, &day).session, None);
 }
@@ -782,19 +787,27 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
         shell.has_target(recover),
         "the deleted notes have no way back"
     );
-    for (width, height) in [
+    shell.expect_contains("Session 1: Ford (Session 1 - Ford.md)");
+    let [minimum, narrow, desktop, tall, full, compact] = [
         (960., 640.),
         (960., 1080.),
         (1920., 1080.),
         (1920., 2160.),
         (3840., 2160.),
         (1200., 800.),
-    ] {
+    ].map(|(width, height)| {
         shell.resize(width, height);
         shell.capture_layout("timeline-vault-recover");
         shell.expect_unclipped(undo);
         shell.expect_unclipped(recover);
-    }
+        shell.expect_unclipped("Copy session ID");
+        shell.read(|root| root.pages.timeline.form.bounds().size)
+    });
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && desktop.width < full.width);
+    assert!(compact.height < desktop.height && desktop.height < full.height);
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&ford.to_string(), "the new conversion has another ID");
     shell.click(recover);
     shell.press("ctrl-s");
     assert_eq!(event(&mut shell, &day.id), day);
@@ -804,6 +817,7 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
     assert_eq!(recovered.session, None);
     assert_eq!(event(&mut shell, &id), recovered);
     assert!(!shell.has_target(recover));
+    shell.expect_no_target("Copy session ID", "the DM chose to leave out the link");
     shell.capture("timeline-vault__recovered-event__1200x800");
 }
 
@@ -872,7 +886,11 @@ fn changing_an_events_session_waits_for_session_undo() {
     );
     shell.expect_contains("Restore the session");
     shell.expect_unclipped(undo);
+    shell.expect_contains("Session 101: The ford (Session 101 - The ford.md)");
+    shell.expect_unclipped("Copy session ID");
     shell.capture("timeline-vault__moved-session-gone__1200x800");
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&ford.to_string(), "the old session, not the new one");
     assert_eq!(on_disk(&timeline, &old).session, Some(mill));
     assert_eq!(on_disk(&timeline, &day).title, "At the mill");
     assert_eq!(fs::read_to_string(path).unwrap(), words);

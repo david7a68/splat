@@ -25,7 +25,7 @@ pub(crate) fn redo_copy(
         words.push(' ');
         words.push_str(&start.replace('\n', " "));
     }
-    Message::new(Tone::Warning, words).copy_text(control("redo", "copy", order), text)
+    Message::new(Tone::Warning, words).copy_named(control("redo", "copy", order), "Copy text", text)
 }
 
 /// A refusal stays with its object. The window shows the newest completed action.
@@ -95,6 +95,11 @@ fn lines<'a, W: ?Sized + 'static>(
                 None => (Tone::Info, act.words.clone()),
             };
             let mut message = Message::new(act.attention.unwrap_or(tone), words);
+            if refusal || act.refused.is_some() {
+                for (label, text) in &act.refusal_copies {
+                    message = message.copy_named(named(label), label.clone(), text.clone());
+                }
+            }
             if let Some(label) = &act.undo {
                 let button = Button::quiet(named("undo"), "Undo")
                     .mark(super::results::undo_target(order))

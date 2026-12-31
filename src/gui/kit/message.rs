@@ -270,18 +270,19 @@ impl Message {
 
     /// Copies exactly the version in the comparison.
     pub fn copy_draft(self, id: impl Into<ElementId>, draft: impl Into<SharedString>) -> Self {
-        self.action(CopyDraft {
-            id: id.into(),
-            draft: draft.into(),
-            label: "Copy my draft",
-        })
+        self.copy_named(id, "Copy my draft", draft)
     }
 
-    pub(super) fn copy_text(self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+    pub(crate) fn copy_named(
+        self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+    ) -> Self {
         self.action(CopyDraft {
             id: id.into(),
             draft: text.into(),
-            label: "Copy text",
+            label: label.into(),
         })
     }
 
@@ -439,7 +440,7 @@ pub enum DraftRisk {
 struct CopyDraft {
     id: ElementId,
     draft: SharedString,
-    label: &'static str,
+    label: SharedString,
 }
 
 impl RenderOnce for CopyDraft {
