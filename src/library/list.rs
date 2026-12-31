@@ -681,7 +681,7 @@ impl Library {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
             line.rest.clear();
-            if in_body && !line.shared {
+            if in_body && !line.shared && !note.has_own_page() {
                 line.source.clear();
             }
         }
