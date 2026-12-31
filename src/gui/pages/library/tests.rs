@@ -7234,13 +7234,86 @@ fn library_keeps_an_occupied_npc_and_its_draft() {
     };
     let pending = draft(&mut shell);
     assert!(pending.contains(words), "{pending:?}");
+    let source = "Notes/Captain Varra.md";
+    let creature_file = campaign.path.join(source);
+    let before = read(&creature_file);
+    let creature = splat::content::Entry::parse(source, &before).unwrap();
     reader_action(&mut shell, "Make NPC note");
     shell.settle();
     assert!(shell.page() == Page::Library);
     shell.expect_contains("NPCs/Captain Varra.md already exists");
     assert_eq!(draft(&mut shell), pending);
     assert_eq!(read(&file), original);
+    shell.expect_focus("NPC name");
+    shell.type_text("Tower Captain");
+    shell.expect_contains("Will create NPCs/Tower Captain.md");
+    shell.press("enter");
+    let created = opened_npc(&mut shell, &creature, "Tower Captain");
+    assert_ne!(created, npc);
+    assert_eq!(draft(&mut shell), pending);
+    assert_eq!(read(&file), original);
+    assert_eq!(read(&creature_file), before);
+    // Undo saves open notes before checking their links. Keep this draft pending
+    // through that save, as when only the old NPC file is read only.
+    set_mode(&file, 0o444);
+    shell.click("Undo create Tower Captain");
+    assert!(!campaign.path.join("NPCs/Tower Captain.md").exists());
+    assert_eq!(draft(&mut shell), pending);
+    assert_eq!(read(&file), original);
+    assert_eq!(read(&creature_file), before);
     shell.capture("library-npc-taken__01-held-draft__1920x1080");
+}
+
+#[test]
+fn library_npc_name_layout() {
+    let views = crate::gui::harness::layouts("library-npc-name", Seed::Campaign, |shell| {
+        library(shell);
+        let rows = shell.whole_rows("library-row-");
+        let row = shell.target_starting("Captain Varra · ");
+        // An outside note can take the name before the index sees it.
+        shell.world_entry("NPCs/Captain Varra.md", "npc", "");
+        shell.right_click(&row);
+        shell.click(Query::menu("Make NPC note"));
+        shell.expect_contains("NPCs/Captain Varra.md already exists");
+        shell.expect_focus("NPC name");
+        let field = shell.expect_unclipped("NPC name");
+        shell.expect_unclipped("Cancel");
+        shell.expect_unclipped("Create NPC note");
+        shell.capture_layout("library-npc-name");
+        shell.type_text("East Watch");
+        shell.expect_contains("Will create NPCs/East Watch.md");
+        shell.capture_layout("library-npc-destination");
+        if shell.size().width == px(1200.) {
+            shell.world_entry("NPCs/East Watch.md", "npc", "");
+            let taken = shell.campaign().path.join("NPCs/East Watch.md");
+            let before = read(&taken);
+            shell.click("Create NPC note");
+            shell.expect_contains("NPCs/East Watch.md already exists");
+            shell.expect_focus("NPC name");
+            assert_eq!(read(&taken), before);
+            shell.type_text("West Watch");
+            let source = shell.campaign().path.join("Notes/Captain Varra.md");
+            let changed = crate::library::note_text("Another captain", "creature", None);
+            std::fs::write(&source, &changed).unwrap();
+            shell.press("enter");
+            shell.expect_contains("Check Notes/Captain Varra.md");
+            assert_eq!(read(source), changed);
+            assert!(!shell.campaign().path.join("NPCs/West Watch.md").exists());
+        }
+        shell.press("escape");
+        shell.expect_no_target("NPC name", "Escape closes the name choice");
+        assert!(shell.page() == Page::Library);
+        (rows, field.size.width)
+    });
+    assert!(
+        views.minimum.0 < views.narrow.0
+            && views.compact.0 < views.desktop.0
+            && views.desktop.0 < views.tall.0
+    );
+    assert_eq!(
+        views.minimum.1, views.full_4k.1,
+        "the complete form fits at one reading width"
+    );
 }
 
 #[test]
@@ -7304,7 +7377,7 @@ fn make_npc_under_another_campaign(checked: bool) {
     }
     assert_eq!(failed(&mut shell), checked);
     reader_action(&mut shell, "Make NPC note");
-    let npc = opened_npc(&mut shell, &creature);
+    let npc = opened_npc(&mut shell, &creature, &creature.name);
     assert!(
         failed(&mut shell),
         "the new note cannot clear a campaign error"
@@ -7316,13 +7389,14 @@ fn make_npc_under_another_campaign(checked: bool) {
     assert_eq!(read(campaign.path.join(source)), original);
 }
 
-fn opened_npc(shell: &mut Shell, creature: &splat::content::Entry) -> uuid::Uuid {
+fn opened_npc(shell: &mut Shell, creature: &splat::content::Entry, name: &str) -> uuid::Uuid {
     shell.settle();
     assert!(shell.page() == Page::World);
     let campaign = shell.campaign();
-    let relative = format!("NPCs/{}.md", creature.name);
+    let relative = format!("NPCs/{name}.md");
     let initial = read(campaign.path.join(&relative));
     let npc = splat::content::Entry::parse(&relative, &initial).unwrap();
+    assert_eq!(npc.name, name);
     shell.read_app(|app| {
         assert_eq!(app.world_page.at.note, Some(npc.id));
         let index = app.lookup.index().expect("the campaign index");
@@ -7428,7 +7502,7 @@ fn copy_to_two_folders() {
     });
     reader_action(&mut shell, "Make NPC note");
     assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
-    opened_npc(&mut shell, &creature);
+    opened_npc(&mut shell, &creature, &creature.name);
 
     // Another copy at the path of one that is gone starts its own history in the editor.
     shell.show_page(Page::Library);

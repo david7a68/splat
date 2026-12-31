@@ -40,6 +40,7 @@ struct EditorVisit {
 
 #[derive(Default)]
 pub struct State {
+    npc: Option<acts::NpcName>,
     /// The result of an addition to the open encounter draft. It ends with the new row there.
     pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
@@ -114,6 +115,7 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<Reading> {
 pub(crate) fn poll(root: &mut SplatRoot) {
     let app = &mut root.app;
     if app.page != Page::Library {
+        root.pages.library.npc = None;
         root.pages.library.added.clear();
         root.pages.library.to_reader = false;
         return;
@@ -246,7 +248,8 @@ pub(crate) fn render(
     let body = body(root, index.as_ref(), width, window, cx);
     let dialog = index
         .and_then(|index| super::world::files::dialog(root, &index, window, cx))
-        .or_else(|| forms::removal(root, window, cx));
+        .or_else(|| forms::removal(root, window, cx))
+        .or_else(|| acts::npc_dialog(root, window, cx));
     div()
         .id("library-page")
         .flex()

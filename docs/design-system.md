@@ -2126,7 +2126,9 @@ the choices back. A failed Undo keeps its result.
 
 A creature that the campaign uses offers `Start fight`, or `Add to fight` while a fight is open, and `Add to
 <name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one
-World note with a link to the campaign's creature, and opens it in World.
+World note with a link to the campaign's creature, and opens it in World. If the name is taken,
+select it in `NPC name` for replacement. Show the destination as the DM types. `Create NPC note`
+or Enter uses the new name and links to the same creature. Cancel leaves both files alone.
 
 **Add to encounter…** is on each creature that the campaign uses, also a built-in one: in the reader and the
 row menu of the Library and Lookup, and in World for an NPC with a stat block. With the editor open,
@@ -3471,7 +3473,8 @@ Before any write, check the draft for Save, the roster and run folder for a new 
 saved file for Resume. A second file
 with the same fight ID blocks Resume. Use the draft’s roster even from History, a plan or a tile.
 The plan and DM screen mark a draft with `Draft` and show its name, difficulty and roster. A paused
-fight keeps its own state. The selected draft says why a start is blocked. Resume opens the editor for repairs.
+fight keeps its own state. The selected draft says why a start is blocked. Below its actions, show
+the draft’s own read-aloud text and notes. Resume opens the editor for repairs.
 A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 
@@ -3569,7 +3572,8 @@ even when both choices agree.
 The rule, encounter name and group XP in the editor and in Groups follow the encounter's
 draft. Add `(draft)` to its name when the draft waits in another editor. Without a draft, use
 the saved encounter. A fight in progress keeps its own rules.
-A neutral creature keeps its row and its turn but adds no XP.
+A neutral creature keeps its row and its turn but adds no XP. Beside a changed side, `Use group side`
+or `Use row side` removes the change and restores the side the member or creature inherits.
 
 **A row** shows its count, name, side and stats, then its fault or `Changed` link. Omit the usual `Enemies`
 label in the encounter roster. Edit and the menu stand at the right edge. Edit shows the display name,
@@ -3723,6 +3727,8 @@ words. The next one leaves the editor. A letter or Down opens the suggestions ag
 Its hint explains where to edit a creature’s loot. The suggestions end with `Roll on a table…` for the
 campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
 the place of the finder and of the stat block beside it (`EdgeColumn::spans`), so the roster does not move.
+In `All items…`, show a single selected rarity by name and several by count. When no item matches
+with the filter on, offer `Clear rarity` beside the result. Keep the search and quantity.
 In item suggestions, show the source once in the detail line. For items with the same name from one
 source, show the shortest folder or file that tells them apart. When several folders are needed,
 show the first one before the facts. Keep both ends of a long folder and any file name in view.
