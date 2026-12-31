@@ -770,10 +770,14 @@ fn read_body(
             };
             party::shown_member(root, entry.id, &host, room, cx)
         });
-    let subtitle = entry
+    let mut subtitle = entry
         .filter(|_| member.is_none())
         .and_then(sheet_read)
         .unwrap_or_else(|| library.kind_line());
+    if member.is_some() && let Some(armor) = party::member_armor(root, note) {
+        subtitle.push_str(" · ");
+        subtitle.push_str(&armor);
+    }
     let problem = problem(library, cx).map(|problem| div().pt(L).pb(L).child(problem));
     let head = kit::v_flex()
         .w_full()

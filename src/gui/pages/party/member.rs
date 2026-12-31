@@ -18,6 +18,40 @@ pub(crate) fn line(root: &SplatRoot, note: Uuid) -> Option<String> {
     party.sheet(&id).map(splat_party_page::class_line)
 }
 
+/// The catalogue sorts by the saved value, even when a fight replaces it.
+pub(crate) fn armor(root: &SplatRoot, note: &crate::library::Note) -> Option<String> {
+    let entry = note.entry.as_ref()?;
+    if !matches!(note.owner, crate::library::Owner::Campaign(_))
+        || !crate::encounter_run::party_member(entry)
+    {
+        return None;
+    }
+    let row = root.pages.party.fight.get(&entry.id)?;
+    let saved = entry.fields.stat("armor_class");
+    if row.armor_class == saved || root.app.party.member_of(entry.id).is_none() {
+        return None;
+    }
+    Some(format!("Fight AC {} · Saved AC {}", known(row.armor_class), known(saved)))
+}
+
+/// The summary of a name match follows play, even while the query stays the same.
+pub(crate) fn result(root: &SplatRoot, item: &crate::lookup::Item) -> Option<String> {
+    if item.folder != crate::lookup::Folder::Campaign
+        || !crate::encounter_run::party_member(&item.entry)
+    {
+        return None;
+    }
+    let (at, _) = root.app.party.member_of(item.entry.id)?;
+    let party = super::glances(root);
+    let glance = party.get(at)?;
+    let ac = if root.app.party.in_fight(item.entry.id) {
+        "Fight AC"
+    } else {
+        "AC"
+    };
+    Some(format!("{ac} {} · {}", known(glance.ac), glance.hp_line()))
+}
+
 /// The lines that a tile has while the DM arranges the grid.
 pub(crate) fn preview(root: &SplatRoot, note: Uuid) -> Option<Vec<String>> {
     let (at, _) = root.app.party.member_of(note)?;

@@ -1056,14 +1056,25 @@ impl Loaded {
     pub fn row_line(
         &self,
         at: usize,
-        ((scope, section), sorted): (index::Place, Option<facts::Fact>),
+        place: (index::Place, Option<facts::Fact>),
         index: Option<&crate::lookup::ContentIndex>,
     ) -> RowLine {
+        self.row_line_with_armor(at, place, index, None)
+    }
+
+    pub fn row_line_with_armor(
+        &self,
+        at: usize,
+        ((scope, section), sorted): (index::Place, Option<facts::Fact>),
+        index: Option<&crate::lookup::ContentIndex>,
+        armor: Option<&str>,
+    ) -> RowLine {
         let named = section == Section::All;
-        let line = self.described(at, Some(scope), |at, entry| {
-            let facts = self.index().facets(at);
+        let line = self.described(at, Some(scope), |other, entry| {
+            let facts = self.index().facets(other);
+            let armor = armor.filter(|_| other == at);
             facts
-                .and_then(|facets| facts::line(entry, facets, named, sorted))
+                .and_then(|facets| facts::line(entry, facets, named, sorted, armor))
                 .unwrap_or_else(|| (presentation::subtitle(entry), String::new()))
         });
         let mark = self.row_mark(at, index);

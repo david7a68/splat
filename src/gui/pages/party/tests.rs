@@ -4674,12 +4674,36 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     assert!(brenna.contains("AC 16"), "{brenna}");
     shell.expect_contains("In this fight: AC 16");
     shell.capture("party-guest__fight__1200x800");
+    // Before Enter, the row and its accessible name follow changes under the same query.
+    shell.press("ctrl-k ctrl-a");
+    shell.type_text("Brenna");
+    let result = |shell: &mut Shell, stats: &str| {
+        shell.settle();
+        assert!(shell.read_app(|app| app.lookup.results_shown()));
+        let row = shell.target_starting("Brenna · ");
+        assert!(row.contains(stats), "{row}");
+        let area = shell.expect_unclipped(&row);
+        assert!(shell.drawn_in(area).contains(stats), "{stats}");
+    };
+    let before = "Fight AC 16 · HP 17/24";
+    result(&mut shell, before);
+    shell.capture("party-guest__lookup-result__1200x800");
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let brenna = index_in(run, "Brenna");
+        run.run_command(Command::Health(brenna, Some(9), Some(24)));
+    });
+    result(&mut shell, "Fight AC 16 · HP 9/24");
+    shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
+    result(&mut shell, before);
     shell.update_app(|app| {
         app.encounters
             .run_mut()
             .unwrap()
             .run_command(crate::encounter_run::Command::End("Victory".into()));
     });
+    result(&mut shell, "AC 14 · HP 26/26");
+    shell.press("escape");
     assert!(shell.target_starting("Brenna · Guest · ").contains("AC 14"));
     let card = shell.target_starting("Iselle Marrowind · ");
     assert!(!card.contains("AC 21"));
@@ -4698,6 +4722,15 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         shows(&mut shell, "27"),
         "the fight's HP goes with the fight"
     );
+    // A later correction in Party can replace just the temporary HP in the open reader.
+    shell.update_app(|app| {
+        let member = app.party.sheet("9100002").unwrap().definition.splat_id;
+        app.party.set_own(member, splat_party::party::Health::Temp, 5);
+        app.party.end_edit();
+    });
+    shell.settle();
+    shell.expect_words("HP from the sheet · Temp HP 5 from the Party page · Sheet last read 3 h ago");
+    shell.capture("party-guest__lookup-split-hp__1200x800");
 }
 /// Asks Find in Lookup for these words. The first match is the current one.
 fn finds(shell: &mut Shell, words: &str) -> bool {

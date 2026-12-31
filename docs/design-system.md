@@ -2066,7 +2066,10 @@ Find in that entry.
 · AC 15 · HP 52 · Monstrosity · Large`. Leave `S` between these rows, or `XS` when the sections column
 cannot fit even with the side panel closed. Opening the panel keeps that gap. A list wide enough for a column for each fact has
 one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
-order. Keep room for short prices and bonuses in item names and for common pairs of creature sizes.
+order. When a party member’s AC differs in the open fight, the second line, accessible name, hint and
+reader distinguish `Fight AC` and `Saved AC`. A table labels the column `Saved AC` while the party is
+in a fight. Always sort on the saved value. Keep room for short prices and bonuses in item names and
+for common pairs of creature sizes.
 The last heading can use the space above the row menu and scroll bar. The fact that sorts the list stays
 when others go (`facts::kept`). A missing value is `—`, and of a yes or no only the `Yes` shows. When no fact
 has a value to show, keep the kind beside the name, such as `Equipment`.
@@ -2267,7 +2270,9 @@ has its count (`Creatures 12`, `Spells 3`). A press puts its `type:` in the sear
 They have one line, and the kinds that do not fit are in its menu `More` (`Kinds` when none fits). The rows are 40 px: the name
 and muted details, then an excerpt with the found words in the text colour and `Strong` weight (`kit::marked`), with no ground. A row that matched by its name
 has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
-note, or the first words under a heading. The row's accessible name says both lines. The excerpt has no
+note, or the first words under a heading. A party member’s summary uses current AC and HP, even
+while the fight changes under the same query. A matching passage still comes first.
+The row's accessible name says both lines. The excerpt has no
 mark of a list, a tick, emphasis or a link (`world::lines::plain_lines`), and keeps the number of a numbered line. Search what the reader and the row show, never hidden data or comments. Exact titles and aliases come first, across entries,
 sessions and events, then headings, facts and text (see **Searches**). A heading has a row of its own with the file's path. Two World
 notes with the exact name show their types and paths, and none opens until the DM picks one.

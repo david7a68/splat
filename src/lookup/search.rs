@@ -673,11 +673,15 @@ impl Matches {
     }
 
     /// The line under the title of a row: its words with a match, else its facts or its first words.
-    pub fn second_line(&self, row: usize) -> Option<String> {
+    pub fn second_line(&self, row: usize, member: impl FnOnce(&Item) -> Option<String>) -> Option<String> {
         if let Some((words, _)) = self.excerpt(row) {
             return Some(words);
         }
         let hit = self.hit(row)?;
+        // A member’s numbers change without a new search. Never keep them in first_lines.
+        if let Hit::Entry(at) = hit && let Some(line) = member(&self.source.index.items[at]) {
+            return Some(line);
+        }
         let read = || match hit {
             Hit::Entry(at) => super::card::result_line(&self.source.index.items[at]),
             Hit::Heading(at, n) => {

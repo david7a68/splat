@@ -641,11 +641,22 @@ impl Library {
         index: Option<&ContentIndex>,
         columns: &[Fact],
     ) -> Option<EntryRow> {
+        self.entry_row_with_armor(row, index, columns, |_| None)
+    }
+
+    pub fn entry_row_with_armor(
+        &self,
+        row: usize,
+        index: Option<&ContentIndex>,
+        columns: &[Fact],
+        armor: impl FnOnce(&Note) -> Option<String>,
+    ) -> Option<EntryRow> {
         let (loaded, found) = (self.loaded.as_ref()?, self.found()?);
         let at = found.note(row)?;
         let note = &loaded.notes[at];
         let place = found.group(row).unwrap_or(self.view.place());
-        let mut line = loaded.row_line(at, (place, self.sort().by), index);
+        let armor = armor(note);
+        let mut line = loaded.row_line_with_armor(at, (place, self.sort().by), index, armor.as_deref());
         if note.error.is_some() && self.open == Some(at) && self.dirty() {
             line.facts = format!("On disk · {}", line.facts);
         }

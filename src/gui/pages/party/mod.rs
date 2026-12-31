@@ -35,7 +35,8 @@ use uuid::Uuid;
 pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
 pub(crate) use member::{
-    Member, line as member_line, preview as member_preview, shown as shown_member,
+    Member, armor as member_armor, line as member_line, preview as member_preview,
+    result as member_result, shown as shown_member,
 };
 pub(crate) use rest::{lines as rest_lines, menu as rest_menu};
 pub(super) use splat_party::members::NEW_CHARACTER;
@@ -69,6 +70,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn has_fighters(&self) -> bool {
+        !self.fight.is_empty()
+    }
+
     fn reveals(&self, part: &str) -> bool {
         let asked = self.reveal.take();
         let here = asked.as_deref() == Some(part);
