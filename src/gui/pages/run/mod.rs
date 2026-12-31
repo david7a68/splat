@@ -23,7 +23,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 pub(crate) mod tests_open;
 
-use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounter_run::{Command, NotesBeside, Panel, Phase, Run};
 use crate::encounters::Reveal;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, design};
@@ -72,7 +72,8 @@ pub struct State {
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
     log: std::cell::RefCell<log::Shown>,
-    side_open: bool,
+    /// The fight field that lent the keyboard to Lookup, Trackers or Notes.
+    side_field: Option<(uuid::Uuid, kit::pane_step::Origin)>,
     beside_focus: Option<gpui::FocusHandle>,
     begin_focus: Option<gpui::FocusHandle>,
     conditions_focus: Vec<gpui::FocusHandle>,
@@ -132,6 +133,7 @@ fn compact(available: Pixels, whole: Pixels) -> bool {
 
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Run {
+        root.pages.run.side_field = None;
         return;
     }
     stat_block::poll(root, cx);
@@ -145,17 +147,32 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         root.app.close_notes();
         root.app.lookup.make_room_for_run();
     }
-    // The window uncovers waiting Notes after this poll. Only take the keyboard
-    // for the fight when the last panel closes.
+    // The window uncovers waiting Notes after this poll. A switch between panels
+    // is still one visit. Only the last close gives the keyboard back.
     let side_open = root.app.lookup.place() == crate::lookup::Place::Panel
         || root.app.sessions.notes_open
         || root.app.notes_waiting();
-    if std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open {
-        window.focus(&root.focus, cx);
-    }
     let Some(run) = root.app.encounters.run_mut() else {
+        root.pages.run.side_field = None;
         return;
     };
+    let field = &mut root.pages.run.side_field;
+    let in_fight = kit::field::in_context(kit::pane_step::RUN_PAGE, window);
+    // With no session, Notes has no editor. The page holds focus when the
+    // compact head hides Dice. Only a real fight control replaces the opener.
+    let empty_notes = run.page.notes == NotesBeside::NoNote && root.focus.is_focused(window);
+    let control = in_fight && !empty_notes;
+    if side_open && (!run.page.lookup_open || control) {
+        // A deliberate move back into the fight changes the opener, also in
+        // the compact head. A button must never take Enter from an attack.
+        *field = kit::pane_step::Origin::fight_field(window, cx).map(|here| (run.id(), here));
+    } else if !side_open {
+        let from = field.take();
+        if run.page.lookup_open && !control {
+            let here = from.filter(|(id, _)| *id == run.id()).map(|(_, here)| here);
+            kit::pane_step::return_from_panel(here, &root.focus, window, cx);
+        }
+    }
     run.refresh_portraits();
     run.autosave();
     if let Some(row) = run.asking().map(|asking| asking.row)

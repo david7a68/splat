@@ -101,6 +101,7 @@ pub(super) fn render(
         view
     };
     column
+        .key_context(kit::pane_step::RUN_REFERENCE)
         .child(RunReader {
             view,
             row: rolls::RunRow {

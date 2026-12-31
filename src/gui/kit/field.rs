@@ -272,13 +272,15 @@ fn select_number<M: InputModeKind>(
 fn keyboard<M: InputModeKind>(
     id: &ElementId,
     input: &Entity<InputBaseState<M>>,
+    words: Option<&SharedString>,
     window: &Window,
     cx: &mut App,
 ) -> gpui::FocusHandle {
     let state = input.read(cx);
     let keyboard = state.focus_handle(cx);
     let caret = (state.selected_range(), state.is_selection_reversed());
-    if let Some((range, reversed)) = super::pane_step::field(id, &keyboard, caret, window, cx) {
+    let moved = super::pane_step::field(id, &keyboard, caret, words, window, cx);
+    if let Some((range, reversed)) = moved {
         input.update(cx, |state, cx| {
             state.set_selected_range_with_direction(range, reversed, cx);
         });
@@ -685,7 +687,8 @@ impl RenderOnce for TextField {
         if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
-        let keyboard = keyboard(&self.id, &input, window, cx);
+        let words = set.masked.is_none().then_some(&value);
+        let keyboard = keyboard(&self.id, &input, words, window, cx);
         let focused = keyboard.is_focused(window);
         if let Some(left) = left.filter(|_| focused) {
             super::menu::writes_in(&keyboard, left, window, cx);
@@ -1096,7 +1099,7 @@ impl RenderOnce for TextEditor {
                 }
             });
         }
-        let keyboard = keyboard(&self.id, &input, window, cx);
+        let keyboard = keyboard(&self.id, &input, Some(&self.value), window, cx);
         let focused = keyboard.is_focused(window);
         let plain = if set.mono { Type::Mono } else { Type::Body };
         let ty = set.text_type.unwrap_or(plain);
