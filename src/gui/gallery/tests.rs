@@ -158,6 +158,11 @@ fn gallery_layouts() {
         shell.click_through(&["id:g-scope", "Session notes"]);
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Cross the ford."));
+        // In the app window, Lookup borrows the keyboard from the editor.
+        shell.press("end shift-left ctrl-k");
+        shell.expect_focus(crate::lookup::SEARCH_NAME);
+        shell.press("escape ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("."));
         // Two copies of a file can have one key. The arrows pass both rows.
         shell.update_and_notify(|root| samples(root).show(vec![3, 1, 1, 2]));
         shell.click("id:g-session-3");

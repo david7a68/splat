@@ -72,7 +72,8 @@ pub struct State {
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
     log: std::cell::RefCell<log::Shown>,
-    side_open: bool,
+    /// The fight field that lent the keyboard to Lookup, Trackers or Notes.
+    side_field: Option<(uuid::Uuid, kit::pane_step::Origin)>,
     beside_focus: Option<gpui::FocusHandle>,
     begin_focus: Option<gpui::FocusHandle>,
     conditions_focus: Vec<gpui::FocusHandle>,
@@ -132,6 +133,7 @@ fn compact(available: Pixels, whole: Pixels) -> bool {
 
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Run {
+        root.pages.run.side_field = None;
         return;
     }
     stat_block::poll(root, cx);
@@ -145,17 +147,33 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         root.app.close_notes();
         root.app.lookup.make_room_for_run();
     }
-    // The window uncovers waiting Notes after this poll. Only take the keyboard
-    // for the fight when the last panel closes.
+    // The window uncovers waiting Notes after this poll. A switch between panels
+    // is still one visit. Only the last close gives the keyboard back.
     let side_open = root.app.lookup.place() == crate::lookup::Place::Panel
         || root.app.sessions.notes_open
         || root.app.notes_waiting();
-    if std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open {
-        window.focus(&root.focus, cx);
-    }
     let Some(run) = root.app.encounters.run_mut() else {
+        root.pages.run.side_field = None;
         return;
     };
+    let field = &mut root.pages.run.side_field;
+    if side_open
+        && root.focus.is_rendered(window)
+        && kit::field::in_context(kit::pane_step::RUN_PAGE, window)
+    {
+        // A deliberate move back into the fight changes the opener, also in
+        // the compact head. A button must never take Enter from an attack.
+        *field = kit::pane_step::Origin::field_here(window, cx).map(|here| (run.id(), here));
+    } else if !side_open {
+        let from = field.take();
+        if run.page.lookup_open && keys::in_side(window) {
+            if let Some((_, here)) = from.filter(|(id, _)| *id == run.id()) {
+                here.resume(&root.focus, window, cx);
+            }
+            // A new target can have replaced the field while the DM read.
+            kit::pane_step::Origin::control(&root.focus).resume(&root.focus, window, cx);
+        }
+    }
     run.refresh_portraits();
     run.autosave();
     if let Some(row) = run.asking().map(|asking| asking.row)

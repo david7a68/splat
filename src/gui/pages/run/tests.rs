@@ -724,6 +724,7 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert!(shell.lookup_open());
     shell.press("escape");
     assert!(!shell.lookup_open());
+    shell.expect_focus("Amount");
     shell.press("4 c escape 5");
     assert_eq!(amount(&mut shell), "12345");
     ctrl_click(&mut shell, WOLF);
@@ -739,6 +740,127 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert_eq!(waits, (String::new(), None));
     shell.press("5 enter ctrl-z 4 enter");
     assert_eq!(hp(&mut shell, CASTER), before - 4);
+}
+
+#[test]
+fn lookup_returns_to_the_edit_in_amount() {
+    let moved = crate::gui::harness::layouts("run-lookup-amount", Seed::Campaign, |shell| {
+        open_saved(shell, RUN);
+        shell.click(CASTER);
+        let caster = index(shell, CASTER);
+        let read = |shell: &mut Shell, spell: &str| {
+            shell.expect_focus("Amount");
+            let held = aim(shell);
+            shell.press("ctrl-k");
+            shell.expect_index();
+            shell.type_text(spell);
+            shell.press("enter");
+            shell.expect_entry(spell, "the spell opened");
+            let moved = shell.read_run(|run| run.page.hide_panel);
+            shell.expect_unclipped("Amount");
+            shell.press("escape");
+            shell.settle();
+            assert!(!shell.lookup_open());
+            assert_eq!(selected(shell), CASTER);
+            assert_eq!(aim(shell), held);
+            moved
+        };
+        let before = hp(shell, CASTER);
+        shell.type_text("7");
+        let moved = read(shell, "Moonbeam");
+        let focused = shell.read_root_window(|_, window, _| {
+            crate::gui::kit::field::in_context("RunAmount", window)
+        });
+        shell.press("backspace");
+        let cleared = amount(shell);
+        shell.press("2");
+        let typed = amount(shell);
+        shell.press("enter");
+        assert_eq!(
+            (focused, cleared.as_str(), typed.as_str(), hp(shell, CASTER)),
+            (true, "", "2", before - 2)
+        );
+
+        // Both 723 and 732 would drop the original creature to zero.
+        play(shell, Command::Health(caster, Some(800), Some(800)));
+        assert_eq!(hp(shell, CASTER), 800);
+        shell.type_text("73");
+        shell.press("left");
+        assert_eq!(read(shell, "Levitate"), moved);
+        shell.expect_focus("Amount");
+        shell.capture_step("run-lookup-amount__caret");
+        shell.press("2");
+        assert_eq!(amount(shell), "723");
+        shell.press("enter");
+        assert_eq!(hp(shell, CASTER), 77);
+        moved
+    });
+    assert!(moved.minimum && moved.narrow && moved.compact);
+    assert!(!moved.desktop && !moved.tall && !moved.full_4k);
+}
+
+#[test]
+fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
+    let mut shell = Shell::new("run-side-field", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    // A new turn from Lookup replaces the opener. Give the commands to
+    // the fight, even when the new participant also has an Amount field.
+    let actor = turn(&mut shell).unwrap();
+    shell.click(&actor);
+    shell.expect_focus("Amount");
+    shell.press("ctrl-k ctrl-enter");
+    assert_ne!(turn(&mut shell).as_ref(), Some(&actor));
+    assert_ne!(selected(&mut shell), actor);
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    assert!(shell.read_root_window(|root, window, _| root.focus.is_focused(window)));
+
+    // The compact head leaves Dice out. Resize while away, then switch
+    // panels. Shift+Left must still extend the selection over the d.
+    shell.replace_in("Dice", "2d8");
+    shell.press("shift-left ctrl-k");
+    shell.expect_no_target("Dice", "the compact head keeps Dice in a menu");
+    shell.resize(1920., 1080.);
+    shell.press("ctrl-t ctrl-w");
+    shell.expect_focus("Dice");
+    shell.press("shift-left");
+    shell.type_text("d4");
+    assert_eq!(shell.read_run(|run| run.dice.clone()), "2d4");
+    shell.resize(1200., 800.);
+
+    // Search again from the compact head. Its new opener is Effect.
+    shell.click(CASTER);
+    shell.press("ctrl-k");
+    shell.click("Amount");
+    shell.press("e");
+    shell.type_text("sow");
+    shell.press("left left ctrl-k");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.click("Close Lookup");
+    shell.expect_focus("Effect");
+    shell.type_text("l");
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Effect).as_deref(),
+        Some("slow")
+    );
+    shell.press("escape");
+
+    // A button must give Enter back to the fight.
+    shell.click(CASTER);
+    shell.press("7 tab");
+    shell.expect_focus("Damage");
+    shell.press("ctrl-k escape");
+    assert!(shell.read_root_window(|root, window, _| root.focus.is_focused(window)));
+
+    // The DM chose a different field and closed Lookup without leaving it.
+    shell.press("ctrl-k");
+    shell.click(WOLF);
+    shell.expect_focus("Amount");
+    shell.press("ctrl-a 7 3 left ctrl-w");
+    shell.expect_focus("Amount");
+    shell.press("2");
+    assert_eq!(selected(&mut shell), WOLF);
+    assert_eq!(amount(&mut shell), "723");
 }
 
 /// The names of the rows as they are drawn, from the top. `part` is what each row shows with it.
@@ -3829,6 +3951,7 @@ fn keys_go_to_the_pane_that_has_them() {
     assert!(shell.lookup_open());
     shell.press("escape");
     assert!(!shell.lookup_open());
+    assert!(shell.read_root_window(|root, window, _| root.focus.is_focused(window)));
     // F6 goes to the panel beside the roster and back to the same control.
     shell.click(CASTER);
     let focus = |shell: &mut Shell| shell.read_window(Window::focused);

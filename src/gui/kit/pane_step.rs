@@ -121,6 +121,11 @@ impl Origin {
         self.writing
     }
 
+    /// Only the input itself, never a button in its frame.
+    pub(crate) fn field_here(window: &Window, cx: &App) -> Option<Self> {
+        Self::here(window, cx).filter(|here| here.writing && here.field.is_some())
+    }
+
     pub(crate) fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
         drawn(window, cx, |d| {
             d.back.push((page.clone(), self.focus, self.field))
@@ -227,6 +232,7 @@ type Caret = (std::ops::Range<usize>, bool);
 struct Field {
     focus: WeakFocusHandle,
     caret: Caret,
+    words: Option<SharedString>,
 }
 
 /// A page that opens and places the keyboard itself: see [`opens`].
@@ -347,39 +353,52 @@ pub(super) fn control(
     handle
 }
 
-/// A field keeps its own id when a resize changes its path. Give the new
-/// field any pending return, and the selection if the DM was typing in it.
+/// A field keeps its own id when a resize or a panel changes its path.
+/// The opener can move twice while the panel holds the keyboard.
 pub(super) fn field(
     id: &ElementId,
     handle: &FocusHandle,
     caret: Caret,
+    words: Option<&SharedString>,
     window: &Window,
     cx: &mut App,
 ) -> Option<Caret> {
     let holder = window.focused(cx);
     drawn(window, cx, |d| {
-        let field = Field {
-            focus: handle.downgrade(),
-            caret: caret.clone(),
-        };
+        let mut opener = false;
         for (_, target, name) in &mut d.back {
             if name.as_ref() == Some(id) {
                 *target = handle.clone();
+                opener = true;
             }
         }
         for held in &mut d.trail {
             if held.field.as_ref() == Some(id) {
                 held.focus = handle.clone();
+                opener = true;
             }
         }
-        let old = d.fields.insert(id.clone(), field)?;
-        if old.focus == *handle {
-            d.caret_moved |= holder.as_ref() == Some(handle) && old.caret != caret;
+        let field = d.fields.entry(id.clone()).or_insert_with(|| Field {
+            focus: handle.downgrade(),
+            caret: caret.clone(),
+            words: None,
+        });
+        let focused = holder.as_ref() == Some(handle);
+        let previous_words = std::mem::replace(&mut field.words, words.cloned());
+        if field.focus == *handle {
+            d.caret_moved |= focused && field.caret != caret;
+            field.caret = caret;
             return None;
         }
-        let holder = holder.filter(|holder| old.focus == *holder)?;
-        d.back.push((holder, handle.clone(), None));
-        Some(old.caret)
+        let previous = std::mem::replace(&mut field.focus, handle.downgrade());
+        if let Some(holder) = holder.filter(|holder| previous == *holder) {
+            d.back.push((holder, handle.clone(), None));
+        } else if focused || !opener || words.is_none() || previous_words.as_ref() != words {
+            // An explicit focus request or replacement text has its own selection.
+            field.caret = caret;
+            return None;
+        }
+        Some(field.caret.clone())
     })
 }
 

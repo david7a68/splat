@@ -127,7 +127,6 @@ pub(crate) fn note_keyboard(root: &mut SplatRoot, window: &Window, cx: &mut Cont
 
 fn keyboard_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> KeyboardAt {
     // The first frame of the app has no contexts yet, and it is never the page of a fight.
-    let within = |name| kit::field::in_context(name, window);
     let mut grid = root.pages.run.conditions_focus.iter();
     // A press of the mouse on a condition is a press on a button.
     let by_key = window.last_input_was_keyboard();
@@ -136,9 +135,9 @@ fn keyboard_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> KeyboardAt 
         KeyboardAt::Away
     } else if kit::menu::any_open(window, cx) {
         KeyboardAt::Button
-    } else if within("RunAmount") {
+    } else if kit::field::in_context("RunAmount", window) {
         KeyboardAt::Amount
-    } else if within("Lookup") || within("NotesPanel") {
+    } else if in_side(window) {
         KeyboardAt::Side
     } else if kit::field::typing(window) || by_key && grid.any(|handle| handle.is_focused(window)) {
         KeyboardAt::Field
@@ -147,6 +146,10 @@ fn keyboard_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> KeyboardAt 
     } else {
         KeyboardAt::Button
     }
+}
+
+pub(super) fn in_side(window: &Window) -> bool {
+    kit::field::in_context("Lookup", window) || kit::field::in_context("NotesPanel", window)
 }
 
 fn roster_has_keyboard(root: &SplatRoot, window: &Window) -> bool {
