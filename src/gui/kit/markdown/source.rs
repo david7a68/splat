@@ -287,6 +287,8 @@ pub(super) struct ReadCell {
     pub layout: TextLayout,
     pub words: SharedString,
     pub map: Rc<Map>,
+    /// The place for a caret when the words have no source, as in an empty cell.
+    pub caret: Option<usize>,
 }
 
 /// A block, a row and a column.
@@ -650,7 +652,7 @@ impl Presses {
         let shown = shown.filter(|cell| !cell.visible.is_empty());
         let cell = shown.min_by(|a, b| away(a).total_cmp(&away(b)))?;
         let (byte, left) = Line::closest(&cell.layout, &cell.words, position);
-        cell.map.at(byte, left)
+        cell.map.at(byte, left).or(cell.caret)
     }
 
     /// Whether the press that ends now was on a control in the words, such as a link.

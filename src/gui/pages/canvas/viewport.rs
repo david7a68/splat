@@ -472,6 +472,15 @@ impl State {
         }
     }
 
+    /// Move the board as little as needed to see a part of this arrow.
+    fn show_arrow(&mut self, index: usize) {
+        let Some(layout) = &self.layout else { return };
+        let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
+        if let Some(by) = arrows::out_of_view(layout, index, view.inset(S)) {
+            self.pan(by);
+        }
+    }
+
     fn edge(&mut self, at: Point<Pixels>, cx: &mut Context<SplatRoot>) {
         let bounds = self.scroll.bounds();
         let by = |p: Pixels, start: Pixels, end: Pixels| {
@@ -1699,10 +1708,41 @@ fn remove_group(root: &mut SplatRoot, id: &str) {
     }
 }
 
+/// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
+fn arrow_rows(
+    root: &SplatRoot,
+    layout: &geometry::Layout,
+    id: &str,
+    cx: &Context<SplatRoot>,
+) -> Vec<kit::MenuItem> {
+    let Some(board) = super::board(root) else {
+        return Vec::new();
+    };
+    let revision = layout.revision;
+    let mut seen = HashMap::new();
+    let rows = layout.outgoing(board, id).enumerate();
+    let rows = rows.map(|(row, (index, edge))| {
+        let mut words = super::title(root, &edge.to);
+        if !edge.label.is_empty() {
+            words = format!("{words} · {}", edge.label);
+        }
+        let count = seen.entry(words.clone()).or_insert(0);
+        *count += 1;
+        let words = match *count {
+            1 => format!("Arrow to {words}…"),
+            count => format!("Arrow {count} to {words}…"),
+        };
+        let item = arrows::menu_item(arrows::Seen { revision, index }, edge, words, cx);
+        if row == 0 { item.rule_before() } else { item }
+    });
+    rows.collect()
+}
+
 fn group_menu(
     menu: ElementId,
     palette: ElementId,
     card: &Card,
+    arrows: Vec<kit::MenuItem>,
     revision: Revision,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
@@ -1723,7 +1763,9 @@ fn group_menu(
     let layer = kit::LayerMenu::new(menu);
     let part = geometry::Part::of([card]).map(Zoom::Part);
     let fit = fit_item("Fit group", cx, move |_, _, _| part);
-    layer.item(rename).item(color).item(fit).item(remove)
+    let layer = layer.item(rename).item(color).item(fit);
+    let layer = arrows.into_iter().fold(layer, kit::LayerMenu::item);
+    layer.item(remove)
 }
 
 /// The type of a group's name, and its room at the sides.
@@ -1761,30 +1803,20 @@ fn group_named_at<'a>(
     })
 }
 
-fn colors_menu(
-    root: &SplatRoot,
+/// The six colours and none. `now` has the tick. Without it, the cards have different colours.
+fn colors_menu<C>(
     menu: ElementId,
-    card: &Card,
-    revision: Revision,
-    cx: &Context<SplatRoot>,
-) -> kit::LayerMenu {
+    now: Option<Option<&str>>,
+    choose: impl Fn(Option<&'static str>) -> C,
+) -> kit::LayerMenu
+where
+    C: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+{
     let mut layer = kit::LayerMenu::new(menu);
-    let color = root
-        .pages
-        .canvas
-        .tab()
-        .and_then(|tab| tab.view.several.color.as_ref());
     let choices = crate::canvas::COLORS.map(|(code, name, _)| (Some(code), name));
     for (code, name) in [(None, "No colour")].into_iter().chain(choices) {
-        let id = card.id.clone();
-        let click = seen(cx, revision, move |root| {
-            let chosen = super::group(root, &id);
-            root.pages
-                .canvas
-                .change(|board| board.set_color(&chosen, code));
-        });
-        let checked = color.is_some_and(|color| color.as_deref() == code);
-        layer = layer.item(kit::MenuItem::new(name).checked(checked).on_click(click));
+        let item = kit::MenuItem::new(name).checked(now == Some(code));
+        layer = layer.item(item.on_click(choose(code)));
     }
     layer
 }
@@ -1914,7 +1946,16 @@ fn with_menu(
         .on_key_down(key);
     let revision = layout.revision;
     if kit::menu::is_open(&palette, window, cx) {
-        let layer = colors_menu(root, palette, drawn.card, revision, cx);
+        let color = root.pages.canvas.viewport().several.color.clone();
+        let color = color.as_ref().map(Option::as_deref);
+        let layer = colors_menu(palette, color, |code| {
+            let id = id.clone();
+            seen(cx, revision, move |root| {
+                let chosen = super::group(root, &id);
+                let state = &mut root.pages.canvas;
+                state.change(|board| board.set_color(&chosen, code));
+            })
+        });
         return frame.child(layer.at(root.pages.canvas.viewport().menu_at));
     }
     let align = named(&format!("align-{:?}", layout.revision), id);
@@ -1925,7 +1966,8 @@ fn with_menu(
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         if group {
-            return group_menu(menu, palette, drawn.card, revision, cx).at(at);
+            let arrows = arrow_rows(root, layout, id, cx);
+            return group_menu(menu, palette, drawn.card, arrows, revision, cx).at(at);
         }
         let color = kit::MenuItem::new("Card colour…").on_click(move |_, window, cx| {
             kit::menu::open_popup(palette.clone(), window, cx);
@@ -2018,25 +2060,7 @@ fn with_menu(
         let draw = super::controls::arrow_button(super::board(root).unwrap(), id, cx);
         let arrow = kit::MenuItem::from(draw).key("A");
         actions.extend([arrow, color]);
-        let mut seen = std::collections::HashMap::new();
-        let arrows = super::board(root)
-            .into_iter()
-            .flat_map(|board| layout.outgoing(board, id))
-            .flat_map(|(index, edge)| {
-                let target = super::title(root, &edge.to);
-                let words = match edge.label.as_str() {
-                    "" => target,
-                    label => format!("{label} · {target}"),
-                };
-                let count = seen.entry(words.clone()).or_insert(0);
-                *count += 1;
-                let words = if *count == 1 {
-                    words
-                } else {
-                    format!("{words}, arrow {count}")
-                };
-                arrows::items(arrows::Seen { revision, index }, &edge.id, Some(words), cx)
-            });
+        let arrows = arrow_rows(root, layout, id, cx);
         super::controls::card_menu(
             root,
             menu,
