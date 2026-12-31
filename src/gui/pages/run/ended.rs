@@ -63,11 +63,9 @@ pub(super) fn render(
     } else {
         "Show loot and rewards"
     };
-    let jump = kit::Button::quiet("run-show-rewards", words)
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, move |root| {
-            root.pages.run.show_rewards = Some(id);
-        }));
+    let jump = kit::Link::new("run-show-rewards", words).on_click(kit::clicked(cx, move |root| {
+        root.pages.run.show_rewards = Some(id);
+    }));
     let heading = kit::wrapping_row()
         .gap_x(theme::S)
         .child(kit::text::group_label("Final state", 0))
@@ -89,7 +87,7 @@ pub(super) fn render(
         .child(heading)
         .child(plan.labels(order.len()))
         .child(rows)
-        .child(kit::gap(theme::L))
+        .child(kit::gap(theme::S))
         .child(kit::reveal::revealed(
             loot,
             jump.then_some(kit::reveal::Align::Top),
