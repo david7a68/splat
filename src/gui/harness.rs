@@ -793,6 +793,11 @@ impl Shell {
         self.update(move |_, _, cx| cx.write_to_clipboard(item));
     }
 
+    /// The cursor that the window shows for the place of the pointer.
+    pub(crate) fn cursor(&self) -> serde_json::Value {
+        self.inspect(|cx| cx.debug_state()["windows"][0]["cursor_style"].clone())
+    }
+
     pub(crate) fn clipboard_text(&self) -> Option<String> {
         self.inspect(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
     }
