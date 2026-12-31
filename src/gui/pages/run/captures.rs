@@ -1679,6 +1679,13 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     let name = shell.read_run(|run| run.rows()[silver].shown_name());
     let menu = format!("Cold Breath of {name} rolls by itself: open its menu");
     shell.scroll_into_view(&*menu);
+    let undo = shell.expect_unclipped("id:run-undo");
+    assert!(
+        shell.drawn_words().iter().any(|(words, at)| {
+            undo.contains(&at.center()) && words.starts_with("Cold Breath spent, Anc")
+        }),
+        "Undo must show the action and the start of the creature’s name"
+    );
     shell.capture("run-spells__10-recharge-spent__1200x800");
     shell.click(&menu);
     shell.expect_unclipped(Query::menu("Mark Cold Breath ready"));

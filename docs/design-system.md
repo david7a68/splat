@@ -4077,7 +4077,7 @@ are present, suggest checking death saves or restoring HP.
 fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
 keeps its place too. When words do not fit, keep the act, the start of the name and any
 number or letter that tells two creatures apart. Let the Undo icon stand for the word to
-make room for the number, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
+make room for the act and name, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
 fit, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
 several rows counts them (`10 damage for 3 participants`). When damage, healing or temporary HP differs
