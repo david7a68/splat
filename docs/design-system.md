@@ -3014,8 +3014,8 @@ With an arrow, the first choice of the picker is **Text card**. It opens the edi
 and the words in the search are its first text. **Add linked text** in the menu of one card opens the editor at once.
 Show the line to the new card before the first save. If the first card is gone by then, save the words without an arrow.
 A new card that the DM empties before the visit or its draft ends leaves the board with its arrow. If another
-program added, replaced or changed an arrow on that card, the card stays. The local draft keeps
-the arrow it created. Without that record, it leaves any connected card in place.
+program changed that card or added, replaced or changed an arrow on it, the card stays. The local
+draft keeps the card and arrow it wrote. Without that record, it leaves the card in place.
 
 On a board with one card, **Draw arrow** in the bar and menu and the A key all say
 `Add a second card first.` Keep **Add linked text** and **Add linked note…** available.

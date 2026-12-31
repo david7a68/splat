@@ -360,7 +360,10 @@ pub struct TextCard {
     /// The card and the side that an arrow to this new card starts from.
     #[serde(default)]
     pub from: Option<(String, Side)>,
-    /// Only this unchanged arrow may go with an emptied card. Older drafts have no such proof.
+    /// The last card and arrow this draft created, including fields that the
+    /// rendering model does not know. Older drafts have no proof of ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written_node: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     original_arrow: Option<Value>,
     /// This draft made the card. It stays true after the first save.
@@ -379,6 +382,7 @@ impl TextCard {
             at: Some(at),
             words,
             from: None,
+            written_node: None,
             original_arrow: None,
             made: true,
             base: Print::of(&board.bytes),
@@ -396,6 +400,7 @@ impl TextCard {
             at: None,
             words: words.clone(),
             from: None,
+            written_node: None,
             original_arrow: None,
             made: false,
             base: Print::of(&board.bytes),
@@ -410,14 +415,28 @@ impl TextCard {
         fresh.words.clone_from(&self.words);
         fresh.made = self.made;
         fresh.from.clone_from(&self.from);
+        fresh.written_node.clone_from(&self.written_node);
         fresh.original_arrow.clone_from(&self.original_arrow);
         Some(fresh)
+    }
+
+    fn node<'a>(&self, board: &'a Board) -> Option<&'a Value> {
+        board
+            .layout
+            .document
+            .nodes
+            .iter()
+            .find(|node| node["id"] == self.id)
+            .map(|node| &**node)
     }
 
     pub fn emptied(&self, board: &Board) -> bool {
         self.made
             && self.words.is_empty()
-            && board.card(&self.id).is_some()
+            && self
+                .written_node
+                .as_ref()
+                .is_some_and(|node| self.node(board) == Some(node))
             && board.layout.document.edges.iter().all(|edge| {
                 let touches = edge["fromNode"] == self.id || edge["toNode"] == self.id;
                 !touches || self.original_arrow.as_ref() == Some(edge)
@@ -494,6 +513,11 @@ impl TextCard {
             }
         }
         self.base = Print::of(&board.bytes);
+        // A reviewed edit has no placement of its own. Never claim an outside
+        // change to the card by accepting the board as a new base.
+        if self.at.is_some() {
+            self.written_node = self.node(board).cloned();
+        }
         // Keep the start of this visit, even after several automatic saves.
         if let Some(first) = &mut self.wrote {
             let before = first.act.files()[0].before.clone();
@@ -1635,7 +1659,10 @@ mod tests {
         let mut prior = saved.clone();
         prior.as_object_mut().unwrap().remove("written_node");
         let earlier: TextCard = serde_json::from_value(prior).unwrap();
-        assert!(!earlier.emptied(&board), "keep a card without its original shape");
+        assert!(
+            !earlier.emptied(&board),
+            "keep a card without its original shape"
+        );
         saved.as_object_mut().unwrap().remove("original_arrow");
         let earlier: TextCard = serde_json::from_value(saved).unwrap();
         assert!(!earlier.emptied(&board), "keep an arrow of unknown origin");
@@ -1651,7 +1678,10 @@ mod tests {
         node["custom"] = json!({"notes": "The ford floods at night."});
         outside::write(&board.path, other.to_string()).unwrap();
         board.refresh().unwrap();
-        assert!(!plain.emptied(&board), "keep an outside field on an unlinked card");
+        assert!(
+            !plain.emptied(&board),
+            "keep an outside field on an unlinked card"
+        );
     }
 
     #[test]
