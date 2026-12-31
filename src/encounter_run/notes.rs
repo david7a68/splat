@@ -289,6 +289,14 @@ impl Run {
         if !self.roster_faults.is_empty() {
             return Some("Fix the unread row first.".to_owned());
         }
+        let mut people = super::ad_hoc::Npcs::default();
+        for (_, row) in self.state.here() {
+            if let Some(id) = crate::world::run_npc_id(&row.definition)
+                && let Err(why) = people.add(id, &row.name, 1)
+            {
+                return Some(why);
+            }
+        }
         typed().or_else(|| self.state.not_ready(&self.initiative))
     }
 

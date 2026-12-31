@@ -6021,12 +6021,14 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     assert_eq!(edges[1], copy, "the arrow between them has a copy");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
-    // The copy of a tall card has its place out of view. An outside change stops the copy first.
+    // This card leaves no room for its copy in the view. An outside change stops the copy first.
     let mut tall: serde_json::Value = serde_json::from_str(&original).unwrap();
-    tall["nodes"][0]["height"] = json!(3000);
+    (tall["nodes"][0]["width"], tall["nodes"][0]["height"]) = (json!(900), json!(3000));
+    tall["edges"] = json!([]);
     write(&mut shell, BOARD, &tall.to_string());
     shell.focus_window_again();
     shell.click_at(from.center());
+    assert_eq!(selected(&mut shell).as_deref(), Some("a"));
     let before = shell.expect_bounds("Canvas item High tide", "the second card");
     tall["nodes"][1]["text"] = json!("High water");
     write(&mut shell, BOARD, &tall.to_string());
@@ -6034,10 +6036,6 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     shell.expect_contains("The canvas changed on disk. Duplicate the card again.");
     let after = shell.expect_bounds("Canvas item High water", "the outside words show");
     assert_eq!(before, after, "the view stays");
-    assert_eq!(read(&mut shell, BOARD), tall.to_string());
-    shell.press("ctrl-d");
-    assert_eq!(saved(&mut shell)["nodes"].as_array().unwrap().len(), 3);
-    shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), tall.to_string());
     write(&mut shell, BOARD, &original);
     shell.focus_window_again();

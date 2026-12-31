@@ -359,6 +359,7 @@ pub struct RowLine {
     pub level: Option<u64>,
     pub count: u64,
     pub can_repeat: bool,
+    pub count_limit: u64,
     pub party: bool,
     /// A roster row of a creature, not of a party member: `Make it yours` fits it.
     pub own: Option<bool>,
@@ -456,8 +457,9 @@ impl Snapshot {
                 check_packages: note.is_none() && !deleted,
             }
         });
-        let npc =
-            |entry| row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some();
+        let npc_name = row.npc_id().is_some()
+            && row.overrides.len() == 1
+            && row.overrides.contains_key("name");
         let (more, problems) = entry
             .zip(values.as_ref().ok())
             .map(|(entry, values)| {
@@ -468,7 +470,7 @@ impl Snapshot {
             Some(more)
         } else {
             entry
-                .filter(|entry| !open && !row.overrides.is_empty() && !npc(entry))
+                .filter(|_| !open && !row.overrides.is_empty() && !npc_name)
                 .map(|_| "Changed".into())
         };
         let indexed = entry.and_then(|entry| catalogue.entries.get(&entry.id));
@@ -481,6 +483,14 @@ impl Snapshot {
                 format!("Party slot “{slot}”. Edit this row in Library → Made for this campaign.")
             })
         });
+        let can_repeat = creature.is_some_and(|c| row.can_repeat(c));
+        // Unavailable group members still have an editable count. A linked
+        // person with a bad count can only move down towards one.
+        let count_limit = if can_repeat || !group.is_empty() && row.npc_id().is_none() {
+            content::encounter_group::MAX_COUNT
+        } else {
+            row.number()
+        };
         RowLine {
             key: row.key.clone(),
             base: row.base_name(self),
@@ -488,7 +498,8 @@ impl Snapshot {
             creature: entry.map(|entry| entry.id),
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
             count: row.number(),
-            can_repeat: creature.is_some_and(|c| c.can_repeat()),
+            can_repeat,
+            count_limit,
             party: row_count::is_party(side),
             needs_cr: own.is_some()
                 && entry.is_some_and(|entry| crate::difficulty::creature_xp(entry).is_none()),

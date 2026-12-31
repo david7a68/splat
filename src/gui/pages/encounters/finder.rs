@@ -552,7 +552,7 @@ fn result(
     }
     let named = counted_name(row, adds);
     let action = if row.in_roster {
-        kit::h_flex().child(in_roster())
+        kit::h_flex().child(in_roster(place))
     } else {
         let hint = after
             .filter(|_| !active)
@@ -620,8 +620,8 @@ fn projection(page: &Encounters, roster: Roster, row: &ResultRow, adds: u64) -> 
     page.fight_after(row.id, adds)
 }
 
-fn in_roster() -> AnyElement {
-    let status = kit::Status::new(icons::OK, "In roster", colors().muted);
+fn in_roster(place: &str) -> AnyElement {
+    let status = kit::Status::new(icons::OK, format!("In {place}"), colors().muted);
     kit::status(&status).into_any_element()
 }
 
@@ -936,7 +936,10 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
             let words = format!("Remove {name} from roster");
             let remove = kit::IconButton::new(("participant-remove", at), icons::REMOVE, words);
             let remove = remove.on_click(set(cx, false));
-            kit::h_flex().gap(XS).child(in_roster()).child(remove)
+            kit::h_flex()
+                .gap(XS)
+                .child(in_roster("roster"))
+                .child(remove)
         } else {
             let add = kit::Button::row_add(("participant-add", at))
                 .name(format!("Add {name}"))
@@ -1036,11 +1039,11 @@ fn saved(
     cx: &mut Context<SplatRoot>,
 ) -> kit::list::Item {
     let name = root.app.encounters.group_label(group);
-    let after = root.app.encounters.group_after(group);
+    let blocked = root.app.encounters.saved_group_blocked(group);
     let (adding, copying) = (Arc::clone(group), Arc::clone(group));
     let add = kit::Button::row_add(("participant-add", at))
         .name(format!("Add {name}"))
-        .blocked(group.problem.clone())
+        .blocked(blocked.clone())
         .on_click(page_act(cx, move |page| page.add_saved_group(&adding)));
     let faulty = group.problem.is_some() || !group.warnings.is_empty();
     let later = kit::Button::quiet(("participant-later", at), "Keep as a later wave")
@@ -1061,7 +1064,9 @@ fn saved(
         .id("group-choice")
         .py(XS)
         .child(title)
-        .child(kit::secondary_text(group.problem.clone().unwrap_or(after)))
+        .child(kit::secondary_text(
+            blocked.unwrap_or_else(|| root.app.encounters.group_after(group)),
+        ))
         .child(kit::secondary_text(group.member_summary()))
         .children(warnings.map(|warning| kit::secondary_text(warning.text.clone())));
     kit::list::Item::custom(name, row)
