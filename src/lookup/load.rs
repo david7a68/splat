@@ -25,7 +25,7 @@ pub(super) struct Tables {
     pub id_files: imbl::HashMap<Uuid, Vec<usize>>,
     pub spells: imbl::Vector<usize>,
     /// Encounters affected by each pending ID repair. Built only for IDs with copies.
-    pub repair_users: HashMap<Uuid, Vec<usize>>,
+    pub repair_users: imbl::HashMap<Uuid, Vec<usize>>,
     pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: imbl::OrdMap<String, Vec<usize>>,
