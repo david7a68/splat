@@ -231,7 +231,7 @@ pub(super) fn values(
     let add = writable.then(|| {
         let edit = on_note(cx, host, id, |reader, _| reader.edit_text_fields());
         let button = kit::Button::quiet(host.id("world-add-field"), "Add field");
-        let button = button.icon_after(icons::DOWN).compact().flush();
+        let button = button.icon_after(icons::DOWN).small().compact().flush();
         let stop = kit::focus::own_handle(&host.id("world-add-field"), window, cx);
         let button = button.track(&stop);
         let mut menu = kit::MenuButton::new(host.id("world-fields"), button)
@@ -432,6 +432,16 @@ pub(super) fn link_suffix(words: gpui::Div, end: &str) -> gpui::Div {
         .when(end.is_empty(), |words| words.pr(theme::XS))
 }
 
+/// A link warning has the same size and spacing as a status, including in a relationship.
+pub(super) fn link_warning(why: &str, end: &str) -> gpui::Div {
+    let warning = kit::text(
+        theme::Type::Small,
+        theme::colors().result.warning,
+        format!("{why}{end}"),
+    );
+    link_suffix(warning, end)
+}
+
 /// The status qualifies the linked note. The comma separates it from the next note.
 pub(super) fn named_link(link: kit::Link, item: &Item, end: &'static str) -> AnyElement {
     let status = crate::world::status_beside_name(&item.entry);
@@ -515,7 +525,7 @@ fn shown(
                 }
                 (None, None) => words(ty, c.result.warning, format!("{} {name}", icons::WARN)),
             };
-            let lost = link_suffix(words(Small, c.result.warning, format!("{why}{end}")), end);
+            let lost = link_warning(why, end);
             let row = kit::wrapping_row().min_w_0().items_baseline();
             return row.child(name).child(lost).into_any_element();
         };

@@ -859,13 +859,16 @@ pub(super) fn render(
         && open.as_ref().is_some_and(|id| rows.row_of(id).is_none());
     let filter_bar = if outside {
         let name = "Show open note in list";
-        let label = if filter.is_empty() {
+        // Beside Lookup the list can give some of its width to the note. Keep
+        // the action on the chip line, with its full name on hover and focus.
+        let label = if filter.is_empty() || width < px(super::LIST_WIDTH) {
             "Show in list"
         } else {
             name
         };
         let show = kit::Link::new("world-show-in-list", label)
             .name(name)
+            .when(!filter.is_empty(), |link| link.small().hint(name))
             .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list()));
         filter_bar.below(
             kit::flex_row()

@@ -1,7 +1,7 @@
 //! The relationships of a note, the form that makes the note that a value names, and the picker of
 //! a new member.
 use super::choices::ValueChoices;
-use super::values::{NOT_FOUND, SEVERAL, link_key, link_suffix};
+use super::values::{NOT_FOUND, SEVERAL, link_key, link_suffix, link_warning};
 use super::{Host, SplatRoot, kit, link_press, new_place_choices, on_note, theme};
 use crate::gui::icons;
 use crate::gui::pages::world::Handler;
@@ -171,7 +171,7 @@ pub(super) fn links(
         if let Some(at) = one.to {
             return row.child(super::values::named_link(link, &index.items[at], end));
         }
-        let many = link_suffix(words(c.result.warning, format!("{SEVERAL}{end}")), end);
+        let many = link_warning(SEVERAL, end);
         row.child(kit::h_flex().min_w_0().child(link).child(many))
     });
     let row = kit::wrapping_row().min_w_0().gap_x(theme::S);
