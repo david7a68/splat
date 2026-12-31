@@ -129,6 +129,12 @@ enum RepairTarget {
     Campaign(FileId),
 }
 
+/// The passage to show once the requested file is open.
+pub enum LookupTarget {
+    Match(ReaderMatch),
+    Heading(Uuid, String),
+}
+
 /// An entry to show beside the open draft.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Peek {
@@ -217,7 +223,7 @@ pub struct Library {
     pub focus_package: Option<PackageFocus>,
 
     wanted: Option<Wanted>,
-    pub lookup_match: Option<(FileId, ReaderMatch)>,
+    pub lookup_target: Option<(FileId, LookupTarget)>,
     forms_editor: Editor,
     draft_slot: recovery::Slot,
     draft_origin: entry::DraftOrigin,
@@ -1105,9 +1111,14 @@ impl Library {
                 let same = |body: &SharedText| {
                     note.entry.as_ref().is_some_and(|entry| entry.body == *body)
                 };
-                self.lookup_match = find
+                let target = find
                     .filter(|(body, _)| same(body))
-                    .map(|(_, found)| (note.file(), found));
+                    .map(|(_, found)| LookupTarget::Match(found))
+                    .or_else(|| {
+                        file.heading
+                            .map(|words| LookupTarget::Heading(file.id, words))
+                    });
+                self.lookup_target = target.map(|target| (note.file(), target));
                 self.open_beside_search(at);
             }
             Some(Wanted::Edit {

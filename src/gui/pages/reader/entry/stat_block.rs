@@ -689,7 +689,6 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
                 let id = out.next_id("skills");
                 let skills = out
                     .entry_markdown(kit::Markdown::new(id, words).skills().full_width())
-                    .when_some(out.view.jump.as_ref(), kit::Markdown::jump_in)
                     .when_some(out.view.landing.as_ref(), kit::Markdown::lands);
                 detail_row(label, skills, out.window)
             }

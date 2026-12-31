@@ -68,7 +68,7 @@ fn held(shell: &mut Shell) -> splat_content_ui::npc_generator::Generated {
     held.expect("the held NPC")
 }
 
-fn choose_other_campaign(shell: &mut Shell) {
+pub(crate) fn choose_other_campaign(shell: &mut Shell) {
     let other = shell.read_app(|app| {
         let home = app.campaigns.active_campaign().unwrap().id;
         let mut all = app.campaigns.all().iter().map(|campaign| campaign.id);
@@ -575,6 +575,52 @@ press alt-right              | [storm notes] Acid Arrow, no row, entry",
     assert_eq!(shown(&mut shell), seen("Rook Ambry"));
     shell.update_and_notify(|root| root.app.lookup.go(crate::history::Step::Back));
     assert_eq!(shown(&mut shell), seen("Cinder Wolf"));
+
+    // Two searches can land in different parts of the same note.
+    shell.click("Close Lookup");
+    shell.show_page(Page::Timeline);
+    let filler = "The river winds through the town.\n\n".repeat(48);
+    let watch = shell.flat_note(
+        "NPCs/Watchkeeper.md",
+        "splat_type: npc",
+        &format!("{filler}## Silverford\n\n{filler}## Bronzegate\n\n{filler}"),
+    );
+    shell.reload_index(Some(watch));
+    let passage = |shell: &mut Shell| {
+        shell.settle();
+        shell.update(|root, _, _| {
+            let lookup = &root.app.lookup;
+            let section = lookup.reading_section().expect("a unique heading");
+            assert_eq!(section.id, watch);
+            assert_eq!(section.heading.as_deref(), Some(lookup.query()));
+            let row = lookup.here.highlight.expect("the row for this heading");
+            assert_eq!(lookup.result_row(row).unwrap().title, lookup.query());
+            let offset = root.pages.lookup.jump.scroll(watch).offset().y;
+            (lookup.query().to_owned(), row, offset)
+        })
+    };
+    let choose = |shell: &mut Shell, heading: &str| {
+        shell.press("ctrl-k");
+        shell.insert_text(heading);
+        shell.press("enter");
+        shell.expect_words(heading);
+        passage(shell)
+    };
+    let first = choose(&mut shell, "Silverford");
+    shell.click("id:lookup-open");
+    assert_eq!(shell.page(), Page::World);
+    let second = choose(&mut shell, "Bronzegate");
+    assert!(second.2 < first.2 && first.2 < gpui::px(0.));
+    shell.click("Close Lookup");
+    shell.click("id:nav-back");
+    assert_eq!((shell.page(), shell.lookup_open()), (Page::Timeline, true));
+    assert_eq!(passage(&mut shell), first, "rail Back restores Silverford");
+    shell.click("id:lookup-back");
+    assert_eq!(
+        passage(&mut shell),
+        second,
+        "Lookup Back restores Bronzegate"
+    );
 }
 
 /// Take each step of a table, and compare what the DM sees after it.
@@ -1369,11 +1415,10 @@ fn npc_in_lookup() {
         if choices {
             // A link to several notes shows its choices over the fields.
             shell.update_and_notify(|root| {
-                root.app.lookup.reader.many = Some(crate::world::reader::LinkChoice {
-                    positions: vec![0, 1],
-                    words: "Rook".into(),
-                    heading: None,
-                });
+                let lookup = &mut root.app.lookup;
+                let index = lookup.index().unwrap();
+                let files = [0, 1].map(|at| crate::lookup::NoteFile::of(&index.items[at].entry));
+                lookup.reader.choose_link(&index, &files, "Rook", None);
             });
             shell.expect_contains("Choose one.");
         }

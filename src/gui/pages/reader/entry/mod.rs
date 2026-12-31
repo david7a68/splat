@@ -625,6 +625,7 @@ impl Out<'_> {
             Some(_) => kit::markdown::Rules::Printed,
         });
         markdown
+            .when_some(self.view.jump.as_ref(), kit::Markdown::jump_in)
             .rules(rules)
             .document(self.text.document.clone())
             .entry(self.text.name.clone())
@@ -635,7 +636,6 @@ impl Out<'_> {
         let view = &self.view;
         let markdown = self
             .linked(markdown)
-            .when_some(view.jump.as_ref(), kit::Markdown::jump_in)
             .when_some(view.landing.as_ref(), kit::Markdown::lands);
         match view.layout {
             Layout::Tile(size) => kit::TileProse::show(markdown, self.prose_size(size)),

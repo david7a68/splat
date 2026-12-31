@@ -567,13 +567,17 @@ fn entry(
 ) -> AnyElement {
     let campaign = root.app.campaigns.active_id();
     let library = &mut root.app.library;
-    if let Some((_, found)) = library.lookup_match.take_if(|(at, _)| *at == file) {
-        library.jump(&file, None);
-        root.pages.library.find.restore_match(found, window, cx);
+    if let Some((_, target)) = library.lookup_target.take().filter(|(at, _)| *at == file) {
+        match target {
+            library::LookupTarget::Match(found) => {
+                library.jump(&file, None);
+                root.pages.library.find.restore_match(found, window, cx);
+            }
+            library::LookupTarget::Heading(id, words) => land_link(root, id, Some(words)),
+        }
     }
-    root.pages
-        .library
-        .show_file(campaign, &file, library.passage(&file).id);
+    let passage = root.app.library.passage(&file);
+    root.pages.library.show_file(campaign, &file, passage.id);
     let head = head(root, width, window, cx);
     let library = &mut root.app.library;
     let (source, editable) = (library.source, library.editable());
