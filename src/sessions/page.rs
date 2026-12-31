@@ -3030,7 +3030,13 @@ mod tests {
                     "event" | "synced" | "continued fight" => "Timeline",
                     "parked draft" => "draft",
                     "summary" => "recording",
-                    "changed files" => "files changed",
+                    "changed files" => {
+                        assert_eq!(
+                            fs::read(note.path.with_file_name("Third.md")).unwrap(),
+                            expected
+                        );
+                        "Second.md and Third.md share a session ID. Move Third.md out of the session folder, then try Undo again."
+                    }
                     _ => work,
                 };
                 assert!(
