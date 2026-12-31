@@ -65,8 +65,9 @@ pub(crate) fn render(
                 let words = format!(
                     "{path} is missing. Choose the campaign folder or write the copy that Splat last read."
                 );
-                let write = Button::secondary("content-write-campaign", format!("Write {path} again"))
-                    .hint("Writes the copy that Splat last read");
+                let write =
+                    Button::secondary("content-write-campaign", format!("Write {path} again"))
+                        .hint("Writes the copy that Splat last read");
                 (words, Some(write))
             }
             RestorePath::New if restore => {
