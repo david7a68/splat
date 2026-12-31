@@ -1972,7 +1972,7 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     let fight = crate::world::StartFight {
         name: "Scout".into(),
         creature: Some(scout),
-        npc: false,
+        npc: None,
         count: 1,
     };
     let start = |desk: &mut Desk| {
@@ -2026,7 +2026,7 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     let npc = crate::world::StartFight {
         name: "Stella".into(),
         creature: None,
-        npc: true,
+        npc: Some(Uuid::new_v4()),
         count: 1,
     };
     desk.page.start_fight_with(&npc, &active);
@@ -3080,6 +3080,273 @@ fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
     desk.page.set_owner(id, Some(arena));
     assert!(desk.page.save());
     assert_eq!(desk.plan_asks(), (None, None));
+}
+
+fn rook(id: Uuid) -> String {
+    format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_stat_block: '[[Scout]]'\n---\n\nKeeps watch.\n"
+    )
+}
+
+#[test]
+fn a_named_scout_is_not_either_of_two_world_notes_with_the_same_name() {
+    let mut desk = Desk::new();
+    let [first, second] = [Uuid::new_v4(), Uuid::new_v4()];
+    for (path, id) in [("Rook.md", first), ("Other.md", second)] {
+        desk.write(path, &rook(id));
+    }
+    desk.read();
+    desk.page.new_encounter();
+    desk.draft().name = "Arena".into();
+    desk.page.add_creature(Roster::Encounter, desk.scout, true);
+    desk.draft().rows[0].change(|values| values.name = Some("Rook".into()));
+    desk.saves();
+    desk.read();
+    desk.open(ARENA);
+    desk.page.search = "Rook".into();
+    let find = |desk: &mut Desk, id| {
+        let found = desk.page.results(Roster::Encounter, &Filter::default());
+        found.rows.iter().find(|row| row.id == id).unwrap()
+    };
+    assert!(!find(&mut desk, first).in_roster);
+    assert_eq!(desk.page.replacement_rows("Rook", 0, 10).2, 0);
+    let (stats, _, _) = desk.page.replacement_rows("Scout", 0, 10);
+    assert!(stats.iter().any(|row| row.id == desk.scout));
+    desk.page.add_from_reader(first, 1).unwrap();
+    assert!(find(&mut desk, first).in_roster);
+    let other = find(&mut desk, second);
+    assert!(!other.in_roster);
+    assert_eq!(desk.page.copies(Roster::Encounter, &other).0, 0);
+    desk.saves();
+    desk.read();
+    let read = desk.page.snapshot.as_ref().unwrap();
+    let entry = |id| &read.catalogue.entries[&id].entry;
+    let encounter = entry(desk.page.open_encounter().unwrap());
+    assert!(crate::library::encounter_uses_entry(
+        encounter,
+        entry(first)
+    ));
+    assert!(!crate::library::encounter_uses_entry(
+        encounter,
+        entry(second)
+    ));
+    desk.page.add_from_reader(second, 1).unwrap();
+    desk.saves();
+    desk.read();
+    desk.page.run_path(ARENA, &desk.active).unwrap();
+    desk.page.run_reads(Default::default());
+    let run = desk.page.run_mut().unwrap();
+    assert_eq!(run.rows().len(), 3);
+    assert!(run.one_more(0).is_ok());
+    for (row, id) in [(1, first), (2, second)] {
+        assert_eq!(run.arrivals_in_run()[&id].0, row);
+        assert!(run.one_more(row).is_err());
+        run.show_arrivals();
+        run.pick_creature(id);
+        assert_eq!(run.page.selected, row);
+        assert!(!run.ad_hoc.has_input());
+    }
+}
+
+#[test]
+fn a_saved_direct_join_recovers_the_note_id_but_a_group_keeps_its_own_id() {
+    let mut desk = Desk::arena();
+    let id = Uuid::new_v4();
+    desk.write("Rook.md", &rook(id));
+    desk.read();
+    let group_id = desk.group().id;
+    let snapshot = desk.page.snapshot.as_ref().unwrap();
+    let scout = snapshot.catalogue.entries[&desk.scout].entry.clone();
+    let rook = snapshot.catalogue.entries[&id].entry.clone();
+    let group = snapshot.groups.by_id(group_id).unwrap().clone();
+    desk.page.run_path(ARENA, &desk.active).unwrap();
+    let run = desk.page.run_mut().unwrap();
+    run.add_group(group.clone(), Some(8)).unwrap();
+    run.add_entry_to_fight(Arc::new(scout), Some(&rook))
+        .unwrap();
+    // Older files marked named stat blocks, but only a direct join had the note's ID.
+    for row in &mut run.fixture_state().participants[2..] {
+        let fields = &mut Arc::make_mut(&mut row.definition).fields;
+        fields.remove("splat_run_npc_id");
+        fields.insert("splat_run_npc_name".into(), "Rook".into());
+    }
+    run.changed();
+    run.save().unwrap();
+    let path = run.path().unwrap().to_path_buf();
+    let bytes = fs::read(&path).unwrap();
+    desk.page = Encounters::default();
+    desk.read();
+    desk.page.open_saved_run(&path, &desk.active);
+    desk.page.run_reads(Default::default());
+    let run = desk.page.run_mut().unwrap();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        bytes,
+        "reading alone writes nothing"
+    );
+    assert_eq!(run.arrivals_in_run()[&group.id].0, 2);
+    assert!(run.one_more(2).is_ok());
+    assert!(run.one_more(3).is_err());
+    run.apply(Command::Remove(2)).unwrap();
+    run.undo();
+    let reopened = crate::encounter_run::Run::open(&path, desk.active.id).unwrap();
+    let fields = |at: usize| &reopened.rows()[at].definition.fields;
+    assert_eq!(fields(3)["splat_run_npc_id"], id.to_string());
+    assert!(!fields(2).contains_key("splat_run_npc_id"));
+
+    // Sync restores the World note after the DM has edited this older Setup.
+    desk.page = Encounters::default();
+    fs::write(&path, bytes).unwrap();
+    let note = desk.text("Rook.md");
+    desk.remove("Rook.md");
+    desk.read();
+    desk.page.open_saved_run(&path, &desk.active);
+    desk.page.run_reads(Default::default());
+    let run = desk.page.run_mut().unwrap();
+    let total = run.rows()[3].initiative;
+    run.apply(Command::Initiative(3, Some(42))).unwrap();
+    desk.write("Rook.md", &note);
+    desk.read();
+    desk.page.run_reads(Default::default());
+    let run = desk.page.run_mut().unwrap();
+    assert!(
+        run.one_more(3).is_err(),
+        "the note is back in the catalogue"
+    );
+    run.undo();
+    assert_eq!(run.rows()[3].initiative, total);
+    run.add_one_more(3);
+    assert_eq!(run.rows().len(), 4, "Undo must keep the link");
+    let reopened = crate::encounter_run::Run::open(&path, desk.active.id).unwrap();
+    assert_eq!(
+        crate::world::run_npc_id(&reopened.rows()[3].definition),
+        Some(id)
+    );
+}
+
+#[test]
+fn a_group_member_keeps_the_world_note_even_after_a_rename() {
+    let mut desk = Desk::patrol();
+    let id = Uuid::new_v4();
+    let npc = rook(id);
+    desk.write("Rook.md", &npc);
+    desk.read();
+    assert_eq!(desk.page.add_creature(Roster::Group, id, true), None);
+    let member = desk.alone().rows[1].key.clone();
+    desk.page.duplicate_row(&member);
+    assert_eq!(
+        desk.alone().rows.len(),
+        2,
+        "Duplicate uses the member, not its Scout"
+    );
+    desk.page.set_count(&member, &Ok(3));
+    assert_eq!(desk.alone().rows[1].number(), 1);
+    assert!(desk.page.add_creature(Roster::Group, id, true).is_some());
+    desk.alone().rows[1].change(|values| values.note = Some("Keep the gate".into()));
+    desk.saves();
+    desk.write(
+        "Rook.md",
+        &npc.replace("splat_name: Rook", "splat_name: Rook Ambry"),
+    );
+    desk.read();
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
+    desk.page.new_encounter();
+    desk.draft().name = "Arena".into();
+    desk.page.add_saved_group(&group);
+    let keys = desk.keys();
+    desk.page.add_saved_group(&group);
+    assert_eq!(
+        desk.keys(),
+        keys,
+        "the second Add must also leave the ordinary Scout out"
+    );
+    let key = &keys[1];
+    desk.page.duplicate_row(key);
+    desk.page.set_count(key, &Ok(2));
+    assert_eq!(desk.keys(), keys);
+    assert_eq!(desk.draft().rows[1].number(), 1);
+    desk.page.remove_row(key);
+    desk.page.rename_row(&keys[0], "Watchman");
+    assert_eq!(desk.undo("Undo remove Rook"), None);
+    assert_eq!(desk.keys(), keys);
+    assert_eq!(desk.draft().rows[0].overrides["name"], "Watchman");
+    assert_eq!(desk.draft().rows[1].overrides["note"], "Keep the gate");
+    assert!(desk.page.add_from_reader(id, 1).is_err());
+    desk.saves();
+    desk.read();
+    desk.page.run_path(ARENA, &desk.active).unwrap();
+    let run = desk.page.run_mut().unwrap();
+    let here = run.arrivals_in_run();
+    assert_eq!(here.get(&id).map(|at| at.0), Some(1));
+    assert_eq!(run.rows()[1].name, "Rook");
+    assert!(run.add_group(group, Some(12)).is_err());
+    assert_eq!(run.rows().len(), 2, "the other Scout did not join alone");
+}
+
+#[test]
+fn an_npc_count_or_copy_in_markdown_can_be_repaired_before_the_fight() {
+    let mut desk = Desk::patrol();
+    let id = Uuid::new_v4();
+    desk.write("Rook.md", &rook(id));
+    desk.read();
+    desk.page.add_from_reader(id, 1).unwrap();
+    desk.saves();
+    let path = desk.alone().path.clone();
+    let saved = desk.text(&path);
+    let row = saved.lines().find(|line| line.contains("npc=")).unwrap();
+    let bad = row.replace("| 1 |", "| 3 |");
+    desk.write(&path, &saved.replace(row, &bad));
+    desk.page = Encounters::default();
+    desk.read();
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
+    assert!(group.problem.as_deref().unwrap().contains("Rook"));
+    desk.page
+        .list_act(ListAction::OpenGroup(path.clone()), &desk.active);
+    let key = desk.alone().rows[1].key.clone();
+    assert_eq!(desk.page.fault().unwrap().at, At::Row(key.clone()));
+    assert!(desk.page.change_one(&key).is_none());
+    desk.page.set_count(&key, &Ok(1));
+    desk.saves();
+    assert_eq!(desk.text(&path), saved);
+    desk.read();
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
+    desk.page.new_encounter();
+    desk.draft().name = "Arena".into();
+    desk.page.add_saved_group(&group);
+    desk.saves();
+    let saved = desk.text(ARENA);
+    let row = saved
+        .lines()
+        .find(|line| line.contains("| Rook |"))
+        .unwrap();
+    for edit in [row.replace("| 1 |", "| 2 |"), format!("{row}\n{row}")] {
+        let bad = saved.replace(row, &edit);
+        desk.write(ARENA, &bad);
+        desk.page = Encounters::default();
+        desk.read();
+        let why = desk.page.run_path(ARENA, &desk.active).unwrap_err();
+        assert!(why.contains("Rook"), "{why}");
+        assert_eq!(desk.text(ARENA), bad);
+        desk.open(ARENA);
+        let keys = desk.keys();
+        if keys.len() == 3 {
+            desk.page.remove_row(&keys[2]);
+            assert_eq!(desk.back(), None);
+            assert_eq!(desk.keys(), keys);
+            assert!(desk.page.fault().is_some());
+            desk.page.remove_row(&keys[2]);
+        } else {
+            assert_eq!(desk.draft().rows[1].number(), 2);
+            desk.page.set_count(&keys[1], &Ok(1));
+        }
+        desk.saves();
+        assert_eq!(desk.text(ARENA), saved);
+    }
+    let key = desk.keys()[1].clone();
+    desk.page.remove_row(&key);
+    desk.page.add_from_reader(id, 1).unwrap();
+    assert!(desk.undo("Undo remove Rook").is_some());
+    assert_eq!(desk.keys().len(), 2);
 }
 
 #[test]

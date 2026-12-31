@@ -810,7 +810,7 @@ pub fn fights(entry: &Entry) -> bool {
 pub struct StartFight {
     pub name: String,
     pub creature: Option<Uuid>,
-    pub npc: bool,
+    pub npc: Option<Uuid>,
     pub count: u64,
 }
 
@@ -819,7 +819,7 @@ impl StartFight {
         Some(AddToFight {
             entry,
             stat_block: self.creature?,
-            npc: self.npc,
+            npc: self.npc.is_some(),
         })
     }
 
@@ -844,7 +844,7 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
             creature: index
                 .world_target(entry, "creature")
                 .map(|at| index.items[at].entry.id),
-            npc: true,
+            npc: Some(entry.id),
             count: 1,
         });
     }
@@ -855,7 +855,7 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
         .then(|| StartFight {
             name: entry.name.clone(),
             creature: Some(entry.id),
-            npc: false,
+            npc: None,
             count: 1,
         })
 }
@@ -2102,13 +2102,24 @@ fn change_words(label: &str, before: &str, after: &str) -> String {
     }
 }
 
-pub fn npc_definition(mut stat: Entry, name: &str) -> Entry {
+/// Keep the person separate from the creature that provides the numbers.
+pub fn npc_definition(mut stat: Entry, name: &str, id: Uuid) -> Entry {
     // An NPC with the numbers of a player character is still an NPC, and no second player.
     for player in ["splat_external", "splat_party"] {
         stat.fields.remove(player);
     }
     stat.fields.insert("splat_run_npc_name".into(), name.into());
+    set_run_npc_id(&mut stat, id);
     stat
+}
+
+pub fn set_run_npc_id(stat: &mut Entry, id: Uuid) {
+    stat.fields
+        .insert("splat_run_npc_id".into(), id.to_string().into());
+}
+
+pub fn run_npc_id(stat: &Entry) -> Option<Uuid> {
+    stat.fields.get("splat_run_npc_id")?.as_str()?.parse().ok()
 }
 
 pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
@@ -2124,7 +2135,7 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
         )),
         Ok(_) => None,
     };
-    let frozen = npc_definition(stat_block.clone(), &npc.name);
+    let frozen = npc_definition(stat_block.clone(), &npc.name, npc.id);
     let group = RunGroup::empty(npc.id, npc.path.clone(), npc.name.clone());
     Arc::new(RunGroup {
         side: side.to_owned(),
