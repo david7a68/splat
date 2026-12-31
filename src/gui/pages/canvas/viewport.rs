@@ -3,7 +3,7 @@ mod arrows;
 mod geometry;
 
 use super::{AutoPan, Mode, Placement, Site};
-use crate::canvas::{Board, Card, Content, Edge, Side};
+use crate::canvas::{Board, Card, Content, Edge, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
@@ -49,7 +49,16 @@ pub(super) struct State {
     /// A drop on a title shows no hint until the pointer leaves.
     quiet: Option<String>,
     menu_at: Point<Pixels>,
+    several: Several,
     hand: Rc<Cell<Option<Hand>>>,
+}
+
+/// What the menu of a card says about all the selected cards. A menu closes when they change.
+#[derive(Default)]
+struct Several {
+    blocked: Option<&'static str>,
+    /// The colour, if they all have the same one.
+    color: Option<Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -508,13 +517,28 @@ struct Grip {
     axes: (bool, bool),
 }
 
-fn resized(card: &Card, dx: i32, dy: i32) -> (i32, i32) {
+fn resized(card: &Card, dx: i32, dy: i32) -> Frame {
     let change = |old: i32, by, min| old.saturating_add(by).max(old.min(min));
-    (change(card.width, dx, 120), change(card.height, dy, 60))
+    Frame {
+        width: change(card.width, dx, 120),
+        height: change(card.height, dy, 60),
+        ..card.frame()
+    }
+}
+
+/// The selected cards that this card is one of, or the card alone, each changed by as much.
+fn all_resized(tab: &super::Tab, id: &str, dx: i32, dy: i32) -> BTreeMap<String, Frame> {
+    let ids = tab.with_selected(id);
+    let cards = tab.board.cards().iter();
+    cards
+        .filter(|card| ids.contains(&card.id))
+        .map(|card| (card.id.clone(), resized(card, dx, dy)))
+        .collect()
 }
 
 impl Grip {
-    fn size<'a>(
+    /// The card of this handle, and how far it moves.
+    fn moved<'a>(
         &self,
         tab: &'a super::Tab,
         mouse: Point<Pixels>,
@@ -528,7 +552,7 @@ impl Grip {
             if self.axes.0 { delta.x } else { 0 },
             if self.axes.1 { delta.y } else { 0 },
         );
-        Some((card, resized(card, dx, dy)))
+        Some((card, (dx, dy)))
     }
 }
 
@@ -616,12 +640,12 @@ fn grips(
 key_table::actions! {
     CardKey, CARD_KEYS {
         Menu [Chord::Shift("f10"), Chord::Plain("menu")] => "Show card actions",
-        Remove [Chord::Plain("delete")] => "Remove the card from the canvas",
-        Move [Chord::Arrows] => "Move the card",
-        Resize [Chord::CtrlShift("left"), Chord::CtrlShift("right"), Chord::CtrlShift("up"), Chord::CtrlShift("down")] => "Resize the card",
+        Remove [Chord::Plain("delete")] => "Remove the selected cards from the canvas",
+        Move [Chord::Arrows] => "Move the selected cards",
+        Resize [Chord::CtrlShift("left"), Chord::CtrlShift("right"), Chord::CtrlShift("up"), Chord::CtrlShift("down")] => "Resize the selected cards",
         Far [Chord::ShiftArrows] => "Move the card five steps",
         Neighbour [Chord::CtrlAltArrows] => "Go to the next card in that direction",
-        Duplicate [Chord::Ctrl("d")] => "Duplicate the text card",
+        Duplicate [Chord::Ctrl("d")] => "Duplicate the selected text cards",
         Arrow [Chord::Plain("a")] => "Draw an arrow to another card",
     }
 }
@@ -809,11 +833,11 @@ fn card_key_down(
     let card = super::board(root).and_then(|board| board.card(id));
     if action == CardKey::Resize {
         if !event.is_held
-            && let Some(card) = card
-            && super::at_revision(root, drag.revision)
+            && let Some(tab) = root.pages.canvas.tab()
+            && tab.board.revision() == drag.revision
         {
-            let size = resized(card, dx, dy);
-            root.pages.canvas.change(|board| board.resize(id, size));
+            let sizes = all_resized(tab, id, dx, dy);
+            root.pages.canvas.change(|board| board.resize(&sizes));
         }
         return true;
     }
@@ -1285,25 +1309,63 @@ fn group_named_at(
 }
 
 fn colors_menu(
+    root: &SplatRoot,
     menu: ElementId,
     card: &Card,
     revision: Revision,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
+    let color = root
+        .pages
+        .canvas
+        .tab()
+        .and_then(|tab| tab.view.several.color.as_ref());
     let choices = crate::canvas::COLORS.map(|(code, name, _)| (Some(code), name));
     for (code, name) in [(None, "No colour")].into_iter().chain(choices) {
         let id = card.id.clone();
         let click = seen(cx, revision, move |root| {
-            root.pages.canvas.change(|board| board.set_color(&id, code));
+            let chosen = super::group(root, &id);
+            root.pages
+                .canvas
+                .change(|board| board.set_color(&chosen, code));
         });
-        layer = layer.item(
-            kit::MenuItem::new(name)
-                .checked(card.color.as_deref() == code)
-                .on_click(click),
-        );
+        let checked = color.is_some_and(|color| color.as_deref() == code);
+        layer = layer.item(kit::MenuItem::new(name).checked(checked).on_click(click));
     }
     layer
+}
+
+fn duplicate_item(id: &str, revision: Revision, cx: &Context<SplatRoot>) -> kit::MenuItem {
+    let id = id.to_owned();
+    let item = kit::MenuItem::new("Duplicate").key("Ctrl+D");
+    item.on_click(kit::clicked(cx, move |root| {
+        super::controls::duplicate(root, &id, revision);
+    }))
+}
+
+fn open_card_menu(
+    root: &mut SplatRoot,
+    id: &str,
+    at: Point<Pixels>,
+    menu: ElementId,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let Some(tab) = root.pages.canvas.tab_mut() else {
+        return;
+    };
+    let ids = tab.with_selected(id);
+    let mut colors = ids.iter().filter_map(|id| Some(&tab.board.card(id)?.color));
+    let color = colors
+        .next()
+        .filter(|first| colors.all(|other| other == *first));
+    tab.view.several = Several {
+        color: color.cloned(),
+        blocked: tab.board.duplicate_blocked(&ids),
+    };
+    tab.view.menu_at = at;
+    kit::menu::open_popup(menu, window, cx);
 }
 
 fn with_menu(
@@ -1325,7 +1387,7 @@ fn with_menu(
         palette.clone()
     };
     let keys = pointer.clone();
-    let target = id.clone();
+    let (target, card) = (id.clone(), id.clone());
     let editable = drawn.card.editable();
     let focus = kit::focus::own_stop(&handle_id(drawn.card), window, cx);
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -1342,14 +1404,13 @@ fn with_menu(
             super::choose_card(root, &target);
         }
         window.focus(&focus, cx);
-        root.pages.canvas.viewport().menu_at = at - rect.origin;
-        kit::menu::open_popup(pointer.clone(), window, cx);
+        open_card_menu(root, &target, at - rect.origin, pointer.clone(), window, cx);
         cx.stop_propagation();
     });
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
         if matches!(card_key(event, cx), Some(CardKey::Menu)) {
-            root.pages.canvas.viewport().menu_at = point(S, Density::Read.control() + XS);
-            kit::menu::open_popup(keys.clone(), window, cx);
+            let at = point(S, Density::Read.control() + XS);
+            open_card_menu(root, &card, at, keys.clone(), window, cx);
             cx.stop_propagation();
         }
     });
@@ -1358,13 +1419,26 @@ fn with_menu(
         .on_key_down(key);
     let revision = layout.revision;
     if kit::menu::is_open(&palette, window, cx) {
-        let layer = colors_menu(palette, drawn.card, revision, cx);
+        let layer = colors_menu(root, palette, drawn.card, revision, cx);
         return frame.child(layer.at(root.pages.canvas.viewport().menu_at));
     }
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         if group {
             return group_menu(menu, palette, id, revision, cx).at(at);
+        }
+        let color = kit::MenuItem::new("Card colour…").on_click(move |_, window, cx| {
+            kit::menu::open_popup(palette.clone(), window, cx);
+        });
+        // With several cards selected, each action is one for all of them.
+        if super::selection(root).is_some_and(|s| s.contains(id) && !s.single()) {
+            let blocked = root.pages.canvas.viewport().several.blocked;
+            let actions = vec![duplicate_item(id, revision, cx).blocked(blocked), color];
+            let links = std::iter::empty();
+            return super::controls::card_menu(
+                root, menu, drawn.card, revision, actions, links, cx,
+            )
+            .at(at);
         }
         let mut actions: Vec<kit::MenuItem> = if drawn.card.note() {
             note_actions(root, drawn, revision, cx)
@@ -1373,7 +1447,7 @@ fn with_menu(
                 .collect()
         } else {
             let card = id.clone();
-            let (source, copied) = (id.clone(), id.clone());
+            let source = id.clone();
             vec![
                 kit::MenuItem::new("Edit text").key("Enter").on_click(seen(
                     cx,
@@ -1385,11 +1459,7 @@ fn with_menu(
                     revision,
                     move |root| root.pages.canvas.make_note(&source),
                 )),
-                kit::MenuItem::new("Duplicate")
-                    .key("Ctrl+D")
-                    .on_click(kit::clicked(cx, move |root| {
-                        super::controls::duplicate(root, &copied, revision);
-                    })),
+                duplicate_item(id, revision, cx),
             ]
         };
         let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
@@ -1415,9 +1485,6 @@ fn with_menu(
                 }
                 pull.search(root, None);
             }));
-        let color = kit::MenuItem::new("Card colour…").on_click(move |_, window, cx| {
-            kit::menu::open_popup(palette.clone(), window, cx);
-        });
         if !drawn.compact && !drawn.editing && drawn.note.is_some() {
             let card = id.clone();
             actions.insert(
@@ -1923,9 +1990,9 @@ fn background(
             Some(Hand::Box(start)) => start,
             Some(Hand::Resize(grip)) => {
                 if tab.view.scroll.bounds().contains(&event.position) {
-                    if let Some((card, size)) = grip.size(tab, event.position) {
-                        let id = card.id.clone();
-                        root.pages.canvas.change(|board| board.resize(&id, size));
+                    if let Some((card, (dx, dy))) = grip.moved(tab, event.position) {
+                        let sizes = all_resized(tab, &card.id, dx, dy);
+                        root.pages.canvas.change(|board| board.resize(&sizes));
                     } else {
                         super::error(
                             root,
@@ -2147,20 +2214,29 @@ pub(super) fn render(
     let mut arrows = Some(arrows::paint(visible.clone(), source.is_some()));
     let start = "Type or double-click to add text, or choose Add note.";
     let selection = match hand.get() {
-        Some(Hand::Box(start)) => Some(state.box_at(start, window.mouse_position())),
-        Some(Hand::Resize(grip)) => root.pages.canvas.tab().and_then(|tab| {
-            let (card, (width, height)) = grip.size(tab, window.mouse_position())?;
-            let size = gpui::size(px(width as f32), px(height as f32))
-                .map(|v| (v * layout.scale).max(geometry::minimum()));
-            Some(Bounds::new(layout.rect(card).origin, size))
-        }),
-        _ => None,
+        Some(Hand::Box(start)) => vec![state.box_at(start, window.mouse_position())],
+        Some(Hand::Resize(grip)) => {
+            let tab = root.pages.canvas.tab();
+            let moved = tab.and_then(|tab| grip.moved(tab, window.mouse_position()));
+            // The other cards are out of view. They change on release.
+            let all = moved.into_iter().flat_map(|(lead, (dx, dy))| {
+                let seen = cards.iter();
+                let seen = seen.filter(|card| card.id == lead.id || super::chosen(root, &card.id));
+                seen.map(move |card| resized(card, dx, dy))
+            });
+            all.map(|frame| layout.frame(frame)).collect()
+        }
+        _ => Vec::new(),
     }
+    .into_iter()
     .map(|rect| {
-        kit::placed(div(), rect)
+        let rect = kit::placed(div(), rect)
             .bg(colors().accent.alpha(0.12))
             .border(theme::HAIRLINE_WIDTH)
-            .border_color(colors().accent)
+            .border_color(colors().accent);
+        #[cfg(test)]
+        let rect = kit::target(rect, "Selection preview");
+        rect
     });
     // Leave room for the full offset when layout snaps the plane to pixels.
     let mut plane = div()

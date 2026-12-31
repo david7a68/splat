@@ -2848,7 +2848,8 @@ the note before doing either. A change of campaign folder ends the canvas histor
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
-**Duplicate** (Ctrl+D) puts a second text card in the next free space, with every field of the first.
+**Duplicate** (Ctrl+D) puts copies of the selected text cards in the next free space, with every field of the
+first ones, the same places to each other and the arrows between them.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view
@@ -2910,7 +2911,8 @@ Drag a note or text card to move it. While editing a note, drag its title. Pan p
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click or Ctrl+click adds or removes a card
 from the selection. Shift+drag on empty space adds the note and text cards the box touches to the
 selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all note and text cards. A drag,
-an arrow key or Delete acts on the whole selection with one Undo. Save a move on
+an arrow key, a resize, **Card colour…**, **Duplicate** or Delete acts on the whole selection with one Undo. With
+several cards selected, the menu has only actions for all of them. Save a move on
 release and cancel on Escape or a release outside the canvas.
 Give the board its canvas name for a screen reader. When the board has the keyboard, leave its edge
 plain. Keep the focus ring on individual cards and arrows. Name each card as in **Find a card**,
@@ -2973,7 +2975,8 @@ the displayed words. A further outside change needs a fresh decision.
 
 Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
 Save both sides of a new arrow. Use the edge the DM dragged from and choose facing sides otherwise.
-Omit the arrowhead for `toEnd: "none"`. Use the
+Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
+`→`, `←`, `↔` or, without a head, `–`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
 a card, look along the curve for a gap that fits the label. If none fits, keep it near the middle,
