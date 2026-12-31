@@ -655,6 +655,11 @@ impl Run {
         self.apply(on_each(commands))
     }
 
+    pub fn effect_refusal(&self, key: &str) -> Option<&str> {
+        let (typed, why) = self.page.effect_refused.as_ref()?;
+        (typed == self.typed(key, Field::Effect)?.trim()).then_some(why)
+    }
+
     pub fn submit_effect(&mut self, key: &str) {
         let Some(index) = self.row_of(key) else {
             return;
@@ -664,7 +669,7 @@ impl Run {
         if !typed.is_empty()
             && let Err(why) = self.give_effect(&typed)
         {
-            self.effect_refused = Some((typed, why));
+            self.page.effect_refused = Some((typed, why));
             return;
         }
         self.take_typed(key, Field::Effect);
@@ -1052,7 +1057,7 @@ mod tests {
         ] {
             run.type_in(&key, Field::Effect, typed);
             run.submit_effect(&key);
-            let why = run.effect_refused.take();
+            let why = run.page.effect_refused.take();
             assert_eq!(why.is_some(), refused, "{typed}: {why:?}");
             let conditions = run.row(0).conditions.iter();
             let mut sent = conditions.filter_map(|c| super::super::recognized_condition(c.name()));

@@ -630,9 +630,7 @@ pub(super) fn effect_field(
         .unwrap_or_default()
         .to_owned();
     let empty = words.is_empty();
-    let refused = run.effect_refused.as_ref();
-    let refused = refused.filter(|(typed, _)| typed == words.trim());
-    let refused = refused.map(|(_, why)| why.clone());
+    let refused = run.effect_refusal(&key).map(str::to_owned);
     let focus = if inline {
         RowFocus::InlineEffect
     } else {

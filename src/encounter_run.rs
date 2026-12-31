@@ -344,7 +344,6 @@ pub struct Run {
     /// Each number that is not applied: the one in Amount and those that wait.
     numbers: Vec<dock::Number>,
     next_number: u64,
-    pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
     /// Successful uses of the free dice since opening this fight.

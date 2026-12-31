@@ -73,6 +73,7 @@ pub struct RunPage {
     pub also: BTreeSet<usize>,
     pub panel: Panel,
     pub effect_open: Option<String>,
+    pub(super) effect_refused: Option<(String, String)>,
     pub scroll: bool,
     pub live_initiative: Option<usize>,
     pub hide_panel: bool,
