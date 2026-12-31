@@ -5240,7 +5240,9 @@ names the most used headings.
 
 **Scenes** are task lines of the note. The DM ticks, changes, orders and removes them in the note. A done task
 that links a World entry has **Add to Log** at the end of its line. It opens that entry's Log field with the
-scene's words and the names that they link, and asks which entry when there are several. A name that only opens
+scene's words and the names that they link, and asks which entry when there are several.
+List each entry once, in link order. Put the scene’s link text before the entry name when
+they differ. Include the file path for entries with the same name. A name that only opens
 the line (`[[Rowan]]: …`) stays out. The stamp is the session of that note, so a note
 whose file is gone has no **Add to Log**. A task to do keeps the room for it, so a tick moves no words. A linked
 creature or NPC opens in Lookup, which has **Start fight** as a button or in `⋯`.

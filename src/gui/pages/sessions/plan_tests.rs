@@ -4241,7 +4241,7 @@ fn a_tick_of_a_scene_is_an_edit_of_the_note() {
 fn a_scene_with_two_entries_asks_for_one() {
     const PATHS: [&str; 2] = ["North/Rowan.md", "South/Rowan.md"];
     const ADD: &str = "Add to Log: Scout Smith";
-    let name = "Rowan · South/Rowan.md";
+    let name = "Smith · Rowan · South/Rowan.md";
     let layout = crate::gui::harness::layout(
         "session-namesakes",
         Seed::Campaign,
@@ -4260,6 +4260,7 @@ fn a_scene_with_two_entries_asks_for_one() {
             shell.click(ADD);
         },
         |shell| {
+            shell.expect_unclipped(Query::menu("Scout · Rowan · North/Rowan.md"));
             shell.expect_unclipped(Query::menu(name));
             let editor = shell.expect_unclipped("Note text");
             shell.press("escape");
@@ -4304,10 +4305,21 @@ fn a_scene_with_two_entries_asks_for_one() {
                 sync(shell, "../South/Rowan|", &format!("{VARRA}|"));
                 for (from, to) in [("../North/", "../South/"), ("|Scout", "|Guide")] {
                     shell.click_at(probe::find_all(ADD)[1].center());
-                    shell.expect_unclipped(Query::menu("Rowan"));
+                    shell.expect_unclipped(Query::menu("Scout · Rowan"));
+                    shell.expect_unclipped(Query::menu(&format!("Smith · {VARRA}")));
                     sync(shell, from, to);
-                    shell.expect_no_target("Rowan", "the task of the menu is gone");
+                    shell.expect_no_target("Scout · Rowan", "the task of the menu is gone");
                 }
+                set_note(
+                    shell,
+                    &format!("- [x] [[../South/Rowan|Guide]] [Scout](../South/Rowan.md) [[../South/Rowan|Guide]] [[{VARRA}]]\n"),
+                );
+                let add = format!("Add to Log: Guide Scout Guide {VARRA}");
+                shell.settle();
+                shell.click_at(probe::find_all(&add)[1].center());
+                shell.expect_unclipped(Query::menu("Guide, Scout · Rowan"));
+                shell.expect_unclipped(Query::menu(VARRA));
+                shell.press("escape");
             }
             editor
         },

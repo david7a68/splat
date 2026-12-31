@@ -608,7 +608,7 @@ fn log_ends(
         if logs.is_empty() {
             return None;
         }
-        let to = logs.iter().map(|log| log.entry.to_string());
+        let to = logs.iter().map(|(_, log)| log.entry.to_string());
         let to = to.collect::<Vec<_>>().join("-");
         let id = format!("{editor}-log-{}-{}-{to}", task.start, task.words);
         let button = kit::Button::quiet(ElementId::Name(id.clone().into()), "Add to Log")
@@ -629,12 +629,12 @@ fn log_ends(
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| log(&to, window, cx)
         };
         if one {
-            let button = button.on_click(press(logs.remove(0)));
+            let button = button.on_click(press(logs.remove(0).1));
             return Some(AtEnd::Control(button.into_any_element()));
         }
         let menu = kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
-        let menu = logs.into_iter().fold(menu, |menu, log| {
-            menu.item(kit::MenuItem::new(log.name.clone()).on_click(press(log)))
+        let menu = logs.into_iter().fold(menu, |menu, (choice, log)| {
+            menu.item(kit::MenuItem::keyed(log.name.clone(), choice).on_click(press(log)))
         });
         Some(AtEnd::Control(menu.into_any_element()))
     }))

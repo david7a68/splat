@@ -289,14 +289,18 @@ impl timeline::page::PlanNames {
 }
 
 /// The Logs that a task of the note can go to: one for each World entry that its `words` link.
+/// Pair each choice with its Log. The scene's aliases belong to the menu, not the Log draft.
 /// Its words start the line, without the names of a label (`[[Rowan]]: ...`).
 pub fn scene_logs(
     words: &str,
     links: &[(Range<usize>, Destination)],
     session: &SceneSession,
     index: &ContentIndex,
-) -> Vec<SceneLog> {
+) -> Vec<(String, SceneLog)> {
     let (mut found, mut line, mut end) = (Vec::new(), String::new(), 0);
+    let mut labels = HashMap::<usize, Vec<&str>>::new();
+    let mut aliases = HashSet::new();
+    let mut names = HashMap::new();
     let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
     let mut own = String::new();
     // Links at the start with nothing but marks between them, up to a colon.
@@ -316,10 +320,18 @@ pub fn scene_logs(
         end = range.end;
         if let Destination::Object { id, path, .. } = to
             && let Some(at) = index.at_file(*id, path)
-            && !found.contains(&at)
             && crate::world::edit::editable(&index.items[at], index)
         {
-            found.push(at);
+            let name = index.items[at].entry.name.as_str();
+            let labels = labels.entry(at).or_insert_with(|| {
+                found.push(at);
+                *names.entry(name).or_insert(0) += 1;
+                Vec::new()
+            });
+            let shown = words[range.clone()].trim();
+            if !shown.is_empty() && shown != name && aliases.insert((at, shown)) {
+                labels.push(shown);
+            }
         }
     }
     own += &words[end..];
@@ -328,20 +340,24 @@ pub fn scene_logs(
         line.clear();
     }
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let log = |at: &usize| {
-        let entry = &index.items[*at].entry;
-        let same = |other: &&usize| index.items[**other].entry.name == entry.name;
-        SceneLog {
+    let log = |at: usize| {
+        let entry = &index.items[at].entry;
+        let log = SceneLog {
             entry: entry.id,
-            name: match found.iter().filter(same).count() {
+            name: match names[entry.name.as_str()] {
                 1 => entry.name.clone(),
                 _ => format!("{} · {}", entry.name, entry.path),
             },
             words: line.trim_matches(ends).to_owned(),
             session: session.clone(),
-        }
+        };
+        let choice = match labels[&at].as_slice() {
+            [] => log.name.clone(),
+            labels => format!("{} · {}", labels.join(", "), log.name),
+        };
+        (choice, log)
     };
-    found.iter().map(log).collect()
+    found.into_iter().map(log).collect()
 }
 
 impl crate::sessions::PlanEntry {
