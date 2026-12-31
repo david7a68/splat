@@ -521,7 +521,7 @@ impl NameIndex {
     }
 }
 
-pub(crate) fn matching_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+pub fn matching_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     let base = base.trim();
     let numbered = (2..).map(|number| format!("{base} {number}"));
     std::iter::once(base.to_owned())

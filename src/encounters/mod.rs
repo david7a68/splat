@@ -76,9 +76,10 @@ pub use crate::difficulty::{Rating, Word};
 pub use add_to::AddPlace;
 pub use changes::*;
 pub use check::{
-    At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
+    At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, matching_name, member_fault,
+    roster_faults,
 };
-pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK, matching_name};
+pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
 pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team, shown_name};
