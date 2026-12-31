@@ -5205,6 +5205,7 @@ ask them to clear the results first. Let the dice and interval wrap below the ch
 Keep the dot before the dice only when they fit beside the table.
 Put **Roll all** or **Roll empty rows** after the table and dice, before the individual checks.
 Tab from the table reaches it first. Size it to its words. Explain that earlier rolls stay only once there is a roll.
+While several checks await a result, keep the button in place. Disable it when every field has a number.
 The form and the **Events** row show each check on one line when it fits. Wrap the controls below
 the day when space is short. Keep the input in place when **Roll** becomes **Use roll**.
 Before the first day, use

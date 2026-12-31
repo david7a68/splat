@@ -1900,6 +1900,16 @@ fn a_journeys_checks() {
         edit(&mut shell, &journey, |e| e.duration = "3 days".into());
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
+        let last = "Enter a roll for Day 3";
+        shell.click(last);
+        let position = shell.expect_unclipped(last);
+        shell.type_text("1");
+        shell.expect_focus(last);
+        assert_eq!(shell.expect_unclipped(last), position, "{host}: last digit");
+        shell.expect_unclipped("Roll empty rows (0)");
+        shell.capture(&format!("travel-checks__{host}-filled__1200x800"));
+        shell.press("backspace");
+        assert_eq!(shell.expect_unclipped(last), position, "{host}: cleared");
         shell.click("Roll empty rows (1)");
         assert_eq!(
             checks(&mut shell),
