@@ -661,7 +661,10 @@ fn review_is_the_only_button_to_open_a_pending_roll() {
     assert!(sizes.compact.1 > sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.1 > sizes.full_4k.1, "{sizes:?}");
     for (_, height, words, _) in [sizes.desktop, sizes.tall, sizes.full_4k] {
-        assert_eq!(height, words + Type::Small.line_px() + crate::gui::theme::S);
+        assert_eq!(
+            height + crate::gui::theme::FOCUS_WIDTH * 2.,
+            words + Type::Small.line_px() + crate::gui::theme::S
+        );
     }
 }
 
@@ -1502,7 +1505,7 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         let end = shell
             .update(|_, window, _| souls.left() + width(window, Type::Strong, "Souls in the jar"));
         assert!(
-            (count.left() - end - XS).abs() <= px(1.),
+            (count.left() - end - XS - crate::gui::theme::FOCUS_WIDTH).abs() <= px(1.),
             "{souls:?} to {count:?}"
         );
         for label in [

@@ -2438,6 +2438,7 @@ fn history_names_the_session_before_a_single_delete() {
             press("c-00000003", south.id),
         ],
     );
+    shell.click("DM screen");
     shell.resize(960., 640.);
     shell.press("ctrl-t");
     press_in_view(&mut shell, "History of Crowd Favor");
@@ -2758,7 +2759,7 @@ fn tracker_panel_layout() {
             });
             assert_eq!(party.left(), keyring.left());
             assert!(
-                (keyring.left() - end - super::XS).abs() <= px(1.),
+                (keyring.left() - end - super::XS - crate::gui::theme::FOCUS_WIDTH).abs() <= px(1.),
                 "{name:?} to {keyring:?}"
             );
             // The number stands beside its buttons, as in a tracker with several lines.
