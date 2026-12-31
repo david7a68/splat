@@ -310,8 +310,13 @@ fn offers(
         block = block.child(line.child(words).child(button));
     }
     if !repairs.is_empty() {
-        let choices = kit::scroll_column(name_id("copy-choices"), block).fit().on_page();
-        block = kit::v_flex().min_h_0().max_h(gpui::relative(0.5)).child(choices);
+        let choices = kit::scroll_column(name_id("copy-choices"), block)
+            .fit()
+            .on_page();
+        block = kit::v_flex()
+            .min_h_0()
+            .max_h(gpui::relative(0.5))
+            .child(choices);
     }
     (block, offered)
 }

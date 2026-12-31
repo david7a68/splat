@@ -5608,10 +5608,15 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
                 let key = host.id(("world-separate", at));
                 shell.expect_unclipped(Query::under(key, "label:Separate"));
                 assert_eq!(shell.drawn_in(button), "Separate");
-                assert!(shell.drawn_words().iter().any(|(words, bounds)| {
-                    words == changed && bounds.left() >= button.right()
-                        && bounds.top() < button.bottom() && bounds.bottom() > button.top()
-                }), "show the whole path beside {action}");
+                assert!(
+                    shell.drawn_words().iter().any(|(words, bounds)| {
+                        words == changed
+                            && bounds.left() >= button.right()
+                            && bounds.top() < button.bottom()
+                            && bounds.bottom() > button.top()
+                    }),
+                    "show the whole path beside {action}"
+                );
                 shell.expect_contains(&format!("{kept} keeps the ID. Save the Log draft there."));
             }
             // The message follows the content, even when no note is open. Measure the
@@ -5637,8 +5642,10 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
                 shell.accessible("Button", &action);
                 assert_eq!(shell.drawn_in(button), "Separate");
                 assert!(shell.drawn_words().iter().any(|(words, bounds)| {
-                    words == path && bounds.left() >= button.right()
-                        && bounds.top() < button.bottom() && bounds.bottom() > button.top()
+                    words == path
+                        && bounds.left() >= button.right()
+                        && bounds.top() < button.bottom()
+                        && bounds.bottom() > button.top()
                 }));
             }
             shell.capture_layout(&format!("{name}-three"));

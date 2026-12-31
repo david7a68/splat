@@ -446,7 +446,9 @@ impl Snapshot {
             Gone {
                 words: match note {
                     Some(note) if note.copies == 1 => note.word.clone(),
-                    Some(note) if world.is_some() => crate::world::IdentityNoun::Note.warning(note.copies),
+                    Some(note) if world.is_some() => {
+                        crate::world::IdentityNoun::Note.warning(note.copies)
+                    }
                     Some(note) => crate::world::IdentityNoun::Entry.warning(note.copies),
                     None if deleted => check::NOT_FOUND.into(),
                     None => "Not in this campaign’s packages.".into(),

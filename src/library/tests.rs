@@ -3161,9 +3161,15 @@ fn two_files_with_one_id_become_two_entries() {
     let repairs = bench.library.repairs();
     assert_eq!(repairs.len(), 3);
     for repair in repairs.iter() {
-        assert_eq!(repair.help.as_deref(), Some("2 files will still share the ID."));
+        assert_eq!(
+            repair.help.as_deref(),
+            Some("2 files will still share the ID.")
+        );
     }
-    let repair = repairs.iter().find(|r| r.label == "Make North/Wolf.md a separate entry").unwrap();
+    let repair = repairs
+        .iter()
+        .find(|r| r.label == "Make North/Wolf.md a separate entry")
+        .unwrap();
     bench.library.separate(repair, &bench.campaigns);
     bench.frame();
     assert_eq!(bench.library.repairs().len(), 2);

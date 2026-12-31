@@ -471,7 +471,11 @@ fn duplicates(
         };
         let id = format!("library-separate-{}", repair.label);
         let button = quiet_choice(id, "Separate", locked, press, cx).name(repair.label.clone());
-        section = section.child(kit::button::file_choice(button, repair.target.clone(), repair.help.clone()));
+        section = section.child(kit::button::file_choice(
+            button,
+            repair.target.clone(),
+            repair.help.clone(),
+        ));
     }
     Some(section)
 }

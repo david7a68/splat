@@ -6535,7 +6535,11 @@ fn creature_copies_keep_their_paths_and_the_next_choice_in_the_finder() {
         );
         for folder in ["North", "South", "East"] {
             let path = format!("{folder}/Watch Hound.md");
-            let name = if folder == "East" { "East Watch" } else { "Watch Hound" };
+            let name = if folder == "East" {
+                "East Watch"
+            } else {
+                "Watch Hound"
+            };
             let fields = fields.replace("Watch Hound", name);
             let text = splat::content::formats::fixture(&path, &fields, "").unwrap();
             crate::test_support::write_note_fixture(&campaign, &path, None, &text).unwrap();
@@ -6572,7 +6576,9 @@ fn creature_copies_keep_their_paths_and_the_next_choice_in_the_finder() {
     });
     assert!(views.minimum.height < views.narrow.height);
     assert!(views.desktop.height < views.tall.height);
-    assert!(views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width);
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
 }
 
 #[test]

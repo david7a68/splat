@@ -3781,7 +3781,12 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
         panic!("a relative path still opens the copy");
     };
     assert_eq!(desk.index.items[at].entry.id, entry.id);
-    assert_eq!(desk.index.items[desk.index.one_file(Uuid::from_u128(1)).unwrap()].entry.path, HOB);
+    assert_eq!(
+        desk.index.items[desk.index.one_file(Uuid::from_u128(1)).unwrap()]
+            .entry
+            .path,
+        HOB
+    );
 
     // A link to the new id keeps it.
     desk.put("Canvases/Map.canvas", &format!(r#"{{"nodes":[{{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"{copy}","splatNoteId":"{}"}}],"edges":[]}}"#, entry.id));
@@ -3815,7 +3820,8 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     assert!(desk.read(HOB).contains("Arrived at dusk."));
 
     // A rule counts in the review even though only Library can separate it.
-    let rule = typed(1, "Watch", "splat_rule: {}", "").replace("splat_kind: world", "splat_kind: rule");
+    let rule =
+        typed(1, "Watch", "splat_rule: {}", "").replace("splat_kind: world", "splat_kind: rule");
     let mut desk = Desk::hob(&[]);
     desk.reader.add_to_log();
     desk.reader.set_log_words("Keep the gate open.");
@@ -3831,7 +3837,10 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     assert!(desk.reader.acts.refusal().unwrap().contains("A rule.md"));
     desk.put("A rule.md", &rule);
     desk.reader.separate(note);
-    assert_ne!(Entry::parse(HOB, &desk.read(HOB)).unwrap().id, Uuid::from_u128(1));
+    assert_ne!(
+        Entry::parse(HOB, &desk.read(HOB)).unwrap().id,
+        Uuid::from_u128(1)
+    );
     assert_eq!(desk.read("A rule.md"), rule);
     desk.load();
     assert!(desk.index.duplicate_world.is_empty());

@@ -476,14 +476,20 @@ impl Encounters {
         let continuing = &mut self.finder.continuing;
         if let Some((owner, id, query)) = continuing
             && (index.campaign.as_ref().map(|c| c.id) != Some(*owner)
-                || query.as_str() != words || index.world_copies(*id).is_none())
+                || query.as_str() != words
+                || index.world_copies(*id).is_none())
         {
             *continuing = None;
         }
-        let key = (index.generation(), words, continuing.as_ref().map(|(_, id, _)| *id));
+        let key = (
+            index.generation(),
+            words,
+            continuing.as_ref().map(|(_, id, _)| *id),
+        );
         kept(&mut self.finder.repairs, key, |(_, words, id)| {
             Arc::new(duplicate_repairs(&index, words, *id))
-        }).clone()
+        })
+        .clone()
     }
 
     /// Give one file its own ID.
@@ -498,8 +504,8 @@ impl Encounters {
             Ok(made) => made,
             Err(error) => return self.fail(error),
         };
-        self.finder.continuing = (copy.count() > 2)
-            .then(|| (active.id, copy.id(), self.search.trim().to_lowercase()));
+        self.finder.continuing =
+            (copy.count() > 2).then(|| (active.id, copy.id(), self.search.trim().to_lowercase()));
         self.acts.done(
             format!("identity:{id}"),
             change.word.clone(),
@@ -520,7 +526,11 @@ thread_local! {
     pub(super) static REPAIR_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn duplicate_repairs(index: &ContentIndex, words: &str, continuing: Option<Uuid>) -> Vec<DuplicateRepair> {
+fn duplicate_repairs(
+    index: &ContentIndex,
+    words: &str,
+    continuing: Option<Uuid>,
+) -> Vec<DuplicateRepair> {
     let mut seen = BTreeSet::new();
     let mut repairs = Vec::new();
     let files = index.duplicate_world.keys();
@@ -546,22 +556,30 @@ fn duplicate_repairs(index: &ContentIndex, words: &str, continuing: Option<Uuid>
         }
         let count = copies.len();
         let users = index.repair_users(id);
-        let files = copies.iter().enumerate().filter(|(_, copy)| matches!(copy.kind(), "world" | "creature")).map(|(at, copy)| {
-            let help = match copies {
-                [a, b] => {
-                    let kept = if a.path() == copy.path() { b } else { a };
-                    if users.is_empty() || kept.kind() != copy.kind() {
-                        format!("{} keeps the ID.", kept.path())
-                    } else {
-                        crate::world::duplicate_consequence(&users, kept.short_path(), at == 0)
+        let files = copies
+            .iter()
+            .enumerate()
+            .filter(|(_, copy)| matches!(copy.kind(), "world" | "creature"))
+            .map(|(at, copy)| {
+                let help = match copies {
+                    [a, b] => {
+                        let kept = if a.path() == copy.path() { b } else { a };
+                        if users.is_empty() || kept.kind() != copy.kind() {
+                            format!("{} keeps the ID.", kept.path())
+                        } else {
+                            crate::world::duplicate_consequence(&users, kept.short_path(), at == 0)
+                        }
                     }
-                }
-                _ => crate::world::remaining_copies(count),
-            };
-            let kind = if copy.kind() == "world" { "note" } else { "entry" };
-            let label = format!("Make {} a separate {kind}", copy.short_path());
-            (copy.clone(), label, Some(help))
-        });
+                    _ => crate::world::remaining_copies(count),
+                };
+                let kind = if copy.kind() == "world" {
+                    "note"
+                } else {
+                    "entry"
+                };
+                let label = format!("Make {} a separate {kind}", copy.short_path());
+                (copy.clone(), label, Some(help))
+            });
         repairs.push(DuplicateRepair {
             warning: format!("{count} files share this ID."),
             files: files.collect(),

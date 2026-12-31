@@ -1839,7 +1839,10 @@ impl Catalogue {
     /// Review every campaign claim on an ID, including kinds repaired only in Library.
     pub(crate) fn world_claims(&self) -> impl Iterator<Item = &Entry> {
         let ids: HashSet<_> = self.duplicate_world().map(|item| item.entry.id).collect();
-        self.claimed.iter().map(|item| &item.entry).filter(move |entry| ids.contains(&entry.id))
+        self.claimed
+            .iter()
+            .map(|item| &item.entry)
+            .filter(move |entry| ids.contains(&entry.id))
     }
 
     /// Only a duplicate World note uses its path in place of its shared ID.
@@ -1904,7 +1907,10 @@ impl Catalogue {
             self.entries.remove(&entry.id);
             self.files.remove(&entry.id);
             self.keys.retain(|_, id| *id != entry.id);
-            let copies = self.unreadable.get(&entry.id).map_or(2, |note| note.copies + 1);
+            let copies = self
+                .unreadable
+                .get(&entry.id)
+                .map_or(2, |note| note.copies + 1);
             let word = match copies {
                 2 => format!("These two files claim to be the same entry: {words}."),
                 _ => format!("{copies} files share this ID, including {words}."),

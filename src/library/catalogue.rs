@@ -184,10 +184,13 @@ fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
 
 /// The IDs of required entries and NPCs named by the roster.
 pub(crate) fn encounter_targets(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
-    let ids = needs(encounter).into_iter().flatten().filter_map(|reference| match reference {
-        content::Reference::Id(id) => Some(id),
-        _ => None,
-    });
+    let ids = needs(encounter)
+        .into_iter()
+        .flatten()
+        .filter_map(|reference| match reference {
+            content::Reference::Id(id) => Some(id),
+            _ => None,
+        });
     ids.chain(roster_npcs(encounter))
 }
 
@@ -1109,11 +1112,16 @@ impl Loaded {
         };
         let first = crate::content_workspace::duplicate_repair_path(files.iter().filter_map(path));
         files.sort_by_key(|at| (path(at) != first, *at));
-        let paths: Vec<_> = files.iter().map(|&at| self.notes[at].path.as_str()).collect();
+        let paths: Vec<_> = files
+            .iter()
+            .map(|&at| self.notes[at].path.as_str())
+            .collect();
         let ends = crate::lookup::PathEnds::new(&paths);
         let name = |at: usize| {
             let note = &self.notes[at];
-            ends.own(&note.path).map(str::to_owned).unwrap_or_else(|| self.file_label(note))
+            ends.own(&note.path)
+                .map(str::to_owned)
+                .unwrap_or_else(|| self.file_label(note))
         };
         let group = self.copy_group(&files);
         let repair = |set: &[usize], what: String, target: String, help: String| {
@@ -1135,9 +1143,14 @@ impl Loaded {
             }
         };
         let entry = |at: usize| self.notes[at].entry.as_ref();
-        let same_id = files.iter().all(|&file| entry(file).map(|e| e.id) == entry(at).map(|e| e.id));
+        let same_id = files
+            .iter()
+            .all(|&file| entry(file).map(|e| e.id) == entry(at).map(|e| e.id));
         let key = entry(at).and_then(|e| e.key.as_ref());
-        let same_key = key.is_some() && files.iter().all(|&file| entry(file).and_then(|e| e.key.as_ref()) == key);
+        let same_key = key.is_some()
+            && files
+                .iter()
+                .all(|&file| entry(file).and_then(|e| e.key.as_ref()) == key);
         let one = |(position, &file): (usize, &usize)| {
             let help = match files.as_slice() {
                 [a, b] => {
@@ -1191,8 +1204,15 @@ impl Loaded {
         }
         let entry = open.entry.as_ref()?;
         for name in own_names(entry) {
-            let mut left = self.at(What::Is, &name).iter().map(|&at| &self.notes[at])
-                .filter(|note| note.owner.root().is_some_and(|root| !changing.contains(&root.join(&note.path))));
+            let mut left = self
+                .at(What::Is, &name)
+                .iter()
+                .map(|&at| &self.notes[at])
+                .filter(|note| {
+                    note.owner
+                        .root()
+                        .is_some_and(|root| !changing.contains(&root.join(&note.path)))
+                });
             if let (Some(first), Some(_)) = (left.next(), left.next()) {
                 return Some(first);
             }

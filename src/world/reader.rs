@@ -751,7 +751,9 @@ impl Reader {
             Waiting {
                 note,
                 part,
-                repair: copies.filter(|copies| copies.iter().any(|copy| copy.kind() == "world")).map(|_| format!("Check copies of {name}")),
+                repair: copies
+                    .filter(|copies| copies.iter().any(|copy| copy.kind() == "world"))
+                    .map(|_| format!("Check copies of {name}")),
                 message,
                 words,
             }
@@ -777,7 +779,10 @@ impl Reader {
                 return None;
             }
             let path = &item.entry.path;
-            let message = format!("{path} now has the ID for “{}”. Copy the Log draft to a World note.", log.name);
+            let message = format!(
+                "{path} now has the ID for “{}”. Copy the Log draft to a World note.",
+                log.name
+            );
             Some(wait(log.note, part, &log.name, log.words.clone(), message))
         });
         let mut waiting: Vec<_> = fields.chain(logs).collect();
@@ -1089,10 +1094,16 @@ impl Reader {
         match new_identity(&self.texts, &campaign, copy) {
             Ok((change, id)) => {
                 let object = self.record(&campaign, id, change);
-                let next = self.index.as_ref()
+                let next = self
+                    .index
+                    .as_ref()
                     .and_then(|index| index.world_copies(copy.id()))
                     .filter(|copies| copies.len() > 2)
-                    .and_then(|copies| copies.iter().find(|other| other.kind() == "world" && other.path() != copy.path()));
+                    .and_then(|copies| {
+                        copies
+                            .iter()
+                            .find(|other| other.kind() == "world" && other.path() != copy.path())
+                    });
                 let show = next.map_or(id, |other| note_id(other.path()));
                 if show != id {
                     self.elsewhere.push((object, show));

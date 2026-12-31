@@ -387,8 +387,11 @@ impl ContentIndex {
                 duplicate_world.insert(item.entry.path.clone(), group.clone());
             }
         }
-        let copies: HashMap<_, _> = claimed.values().flat_map(|group| group.iter())
-            .map(|copy| (copy.path(), copy)).collect();
+        let copies: HashMap<_, _> = claimed
+            .values()
+            .flat_map(|group| group.iter())
+            .map(|copy| (copy.path(), copy))
+            .collect();
         let mut items: Vec<Item> = catalogue
             .entries
             .values()
@@ -396,7 +399,10 @@ impl ContentIndex {
             .filter(|e| is_content(&e.entry))
             .map(|e| {
                 let mut entry = e.entry.clone();
-                let duplicate = copies.get(entry.path.as_str()).copied().filter(|_| e.private);
+                let duplicate = copies
+                    .get(entry.path.as_str())
+                    .copied()
+                    .filter(|_| e.private);
                 if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
                     entry.id = world::note_id(&entry.path);
                 }
@@ -1251,8 +1257,10 @@ impl ContentIndex {
                     return None;
                 }
                 // Roster NPCs can change without changing the requirements.
-                if kind == "encounter" && !self.duplicate_world.is_empty()
-                    && !crate::library::encounter_targets(&old.entry).eq(crate::library::encounter_targets(&entry))
+                if kind == "encounter"
+                    && !self.duplicate_world.is_empty()
+                    && !crate::library::encounter_targets(&old.entry)
+                        .eq(crate::library::encounter_targets(&entry))
                 {
                     return None;
                 }

@@ -2189,8 +2189,13 @@ impl ContentIndex {
     }
 
     pub fn repair_users(&self, id: Uuid) -> Vec<String> {
-        self.tables.repair_users.get(&id).into_iter().flatten()
-            .map(|&at| self.items[at].entry.name.clone()).collect()
+        self.tables
+            .repair_users
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.items[at].entry.name.clone())
+            .collect()
     }
 
     pub fn world_copies(&self, id: Uuid) -> Option<&[DuplicateCopy]> {

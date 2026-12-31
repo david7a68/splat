@@ -1606,13 +1606,19 @@ fn faults(
     if let Some(group) = index.duplicate_copies(item) {
         let count = group.len();
         let shared = group[0].id();
-        let log = root.app.world_page.reader.waiting_log(shared) || root.app.lookup.reader.waiting_log(shared);
-        let mut words = format!("{count} files share this ID. Path links still open the same files. A name can match several notes.");
+        let log = root.app.world_page.reader.waiting_log(shared)
+            || root.app.lookup.reader.waiting_log(shared);
+        let mut words = format!(
+            "{count} files share this ID. Path links still open the same files. A name can match several notes."
+        );
         if group.iter().any(|copy| copy.kind() != "world") {
             words.push_str(" Repair other kinds of entries in Library.");
         }
         column = column.child(warning(words));
-        for (at, (copy, label, mut consequence)) in crate::world::reader::separations(item, index).into_iter().enumerate() {
+        for (at, (copy, label, mut consequence)) in crate::world::reader::separations(item, index)
+            .into_iter()
+            .enumerate()
+        {
             if log {
                 if count > 2 {
                     consequence.push_str(" The Log draft waits.");
@@ -1623,10 +1629,15 @@ fn faults(
                 }
             }
             let path = copy.path().to_owned();
-            let separate = button(("world-separate", at).into(), "Separate".to_owned()).name(label)
-                .on_click(on_note(cx, host, id, move |reader, _| reader.separate(&copy)));
-            column = column.child(kit::button::file_choice(separate, path, Some(consequence))
-                .pl(theme::S + theme::ICON_SLOT));
+            let separate = button(("world-separate", at).into(), "Separate".to_owned())
+                .name(label)
+                .on_click(on_note(cx, host, id, move |reader, _| {
+                    reader.separate(&copy)
+                }));
+            column = column.child(
+                kit::button::file_choice(separate, path, Some(consequence))
+                    .pl(theme::S + theme::ICON_SLOT),
+            );
         }
     }
     column.children(warnings.into_iter().map(warning))
