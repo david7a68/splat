@@ -485,7 +485,7 @@ pub(in crate::gui::kit) enum CutHint {
     /// Keep the identifying parts of a path before the other detail.
     File(usize),
     /// Show the full name while the keyboard is here, clear of the rest of the row.
-    Keyboard(ElementId, Pixels),
+    Keyboard(ElementId, Pixels, kit::layer::Side),
     Silent,
 }
 
@@ -751,7 +751,7 @@ impl Element for Label {
         }
         if self.links.is_empty() {
             let keyboard = match &self.cut_hint {
-                CutHint::Keyboard(id, gap) => Some((id, *gap)),
+                CutHint::Keyboard(id, gap, side) => Some((id, *gap, *side)),
                 _ => None,
             };
             let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds, keyboard);

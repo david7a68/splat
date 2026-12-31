@@ -111,6 +111,17 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
                 None,
             )
         }
+        // In Add fight, search for “Toll House”. Both banks stay visible under the keyboard.
+        32 | 33 => {
+            let bank = if key == 32 { "North" } else { "South" };
+            (
+                "Toll House".to_owned(),
+                Some(Detail::PathThen(
+                    format!("Encounters/The Emberfall Marches/Roads and rivers/{bank} bank/Toll House.md").into(),
+                    "XP 600 · Low · 2 × Cinder Wolf, 1 × Ember Cultist".into(),
+                )),
+            )
+        }
         // Search for “night watch”. The middle of each key tells the two apart.
         34 | 35 => {
             let side = if key == 34 { "north" } else { "south" };
