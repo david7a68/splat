@@ -3046,11 +3046,13 @@ space so the other actions stay still. Show a newly added
 card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
 change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
 
-Drag empty space to pan. Ctrl+wheel and pinch zoom at the pointer or the centre of the gesture.
+Drag empty space to pan, or drag with the middle button anywhere, also over a card. A middle click on a link
+still opens Lookup. Ctrl+wheel and pinch zoom at the pointer or the centre of the gesture.
 Zoom keys work anywhere while the board is visible, except in a text field, menu or dialog.
 When a control disappears, the board takes its keyboard. A restored card takes it if its title is visible.
 Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
-**Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Keep card actions available at every zoom.
+**Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Shift+2 does the same
+for the selected cards or the group that has the keyboard, and puts them in the middle, with room for their actions or handles around them. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
 An Undo of an added card keeps the note. Redo first checks that its file still exists and a typed note

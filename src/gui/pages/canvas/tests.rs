@@ -126,6 +126,20 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.wait(SECOND);
 }
 
+fn middle_drag(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    let half = from + point(px(60.), px(40.)) * 0.5;
+    for (input, at) in [
+        (MouseInput::Down, from),
+        (MouseInput::Move, half),
+        (MouseInput::Move, to),
+        (MouseInput::Up, to),
+    ] {
+        let event = input.event(at, Default::default(), gpui::MouseButton::Middle);
+        shell.pointer_batch(vec![event]);
+        shell.settle();
+    }
+}
+
 fn pan(shell: &mut Shell, x: f32, y: f32) {
     let at = shell.expect_unclipped("Canvas area").center();
     let alt = gpui::Modifiers::alt();
@@ -2244,11 +2258,11 @@ fn a_double_click_places_a_card() {
     shell.expect_no_target("Text card editor", "the key acts");
     assert_eq!(read(&mut shell, BOARD), moved);
     shell.press("escape");
-    shell.type_text("A second idea");
+    shell.type_text("@ dusk, a second idea");
     let typed = shell.read(|root| root.pages.canvas.unsaved_text().map(|c| c.words.clone()));
     assert_eq!(
         typed.as_deref(),
-        Some("A second idea"),
+        Some("@ dusk, a second idea"),
         "every letter counts"
     );
     shell.advance_clock(SECOND * 2);
@@ -3572,6 +3586,28 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     // The link opens its note.
     shell.click(Query::link("Mara Venn"));
     assert!(shell.read_app(|app| app.lookup.drawn()));
+
+    // The middle button pans from a link too. Only a click of it opens the note in Lookup.
+    let mut shell = world("canvas-middle-link", 1200., 800.);
+    write(&mut shell, BOARD, &file.to_string());
+    shell.focus_window_again();
+    let link = shell.expect_unclipped(Query::link("Mara Venn")).center();
+    let shown = |shell: &mut Shell| {
+        use crate::lookup::panel_view::Showing;
+        shell.read_app(|app| matches!(app.lookup.showing(), Showing::Entry(_)))
+    };
+    let by = point(px(60.), px(40.));
+    middle_drag(&mut shell, link, link + by);
+    let moved = shell.expect_unclipped(Query::link("Mara Venn")).center();
+    assert_eq!(moved, link + by);
+    assert!(!shown(&mut shell), "a drag only pans");
+    middle_drag(&mut shell, moved, moved);
+    assert!(
+        !shown(&mut shell),
+        "also a drag that comes back to the link"
+    );
+    shell.button_at(moved, gpui::MouseButton::Middle, Default::default());
+    assert!(shown(&mut shell), "a click opens the note");
 }
 
 #[test]
@@ -3881,6 +3917,13 @@ fn selected_cards_move_and_leave_together() {
     assert_eq!(added.len(), 10);
     shell.expect_focus("Canvas item Far bank");
     shell.expect_target("Resize Far bank", "ready to resize");
+    // Shift+2 shows the group that has the keyboard, and leaves the keyboard there.
+    let ends = ["Resize the top left of Far bank", "Resize Far bank"];
+    shell.press("shift-2");
+    let [start, end] = ends.map(|name| shell.expect_unclipped(name).center());
+    let middle = shell.expect_unclipped("Canvas area").center();
+    assert!(((start + end) * 0.5 - middle).magnitude() <= 8.);
+    shell.expect_focus("Canvas item Far bank");
     shell.press("ctrl-z ctrl-z");
     assert_eq!(read(&mut shell, BOARD), before);
 
@@ -3921,6 +3964,15 @@ fn selected_cards_move_and_leave_together() {
         shell.click_at_with(empty, held);
         shell.expect_unclipped("Remove 3 cards");
     }
+    // The selected cards, not the group, and clear of their actions.
+    shell.right_click("Canvas item over");
+    shell.click(Query::menu("Fit these cards"));
+    let actions = shell.expect_unclipped("Canvas actions");
+    for id in ["one", "two", "over"] {
+        let card = shell.expect_unclipped(format!("Canvas item {id}").as_str());
+        assert!(!card.intersects(&actions), "{id}");
+    }
+    shell.click("Fit");
     let line = shell.expect_unclipped("Canvas item one").center().x;
     shell.click_at(point(line, name.center().y));
     shell.expect_target("Remove arrow", "the arrow takes the click on the name");
@@ -3985,6 +4037,32 @@ fn selected_cards_move_and_leave_together() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), groups.to_string(), "{way}");
     }
+    // Shift+2 straight after a step of the keyboard shows the group that has it now, with whole
+    // handles. They stay at the frame while it moves.
+    let far = json!({"nodes": [group("west", "West bank", 0, 3000), group("east", "East bank", 9000, 3000)]});
+    write(&mut shell, BOARD, &far.to_string());
+    shell.focus_window_again();
+    shell.press("shift-1");
+    pick_card(&mut shell, "West bank");
+    shell.press("shift-1");
+    shell.hurry(|shell| shell.press("ctrl-alt-right shift-2"));
+    shell.expect_focus("Canvas item East bank");
+    let ends = |shell: &mut Shell| {
+        ["Resize the top left of East bank", "Resize East bank"]
+            .map(|name| shell.expect_unclipped(name).center())
+    };
+    let [start, end] = ends(&mut shell);
+    let name = shell.text_bounds(|text| text == "East bank").unwrap();
+    let by = point(px(0.), px(48.));
+    shell.hold_and_move(name.center(), name.center() + by);
+    for (now, was) in ends(&mut shell).into_iter().zip([start, end]) {
+        assert!((now - was - by).magnitude() <= 1.5, "{was:?} to {now:?}");
+    }
+    shell.press("escape");
+    shell.release(name.center() + by);
+    write(&mut shell, BOARD, &groups.to_string());
+    shell.focus_window_again();
+    shell.click("Fit");
     // A new group takes in no card, so a move of it moves nothing else.
     let one = shell.expect_unclipped("Canvas item one").origin - point(px(20.), px(20.));
     shell.button_at(one, gpui::MouseButton::Right, Default::default());
@@ -4771,6 +4849,57 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     let fit = quay(&mut shell);
     shell.press("ctrl-0 !");
     assert_eq!(quay(&mut shell), fit, "Linux sends ! for Shift+1");
+    // Shift+2 puts the selected card in the middle at 100%. The scroll bars take some room.
+    shell.press("shift-2");
+    let area = shell.expect_unclipped("Canvas area");
+    let part = quay(&mut shell);
+    assert_eq!(part.size, original_card.size);
+    assert!(
+        (part.center() - area.center()).magnitude() <= 8.,
+        "{part:?} in {area:?}"
+    );
+    // The middle button pans over a card.
+    let by = point(px(60.), px(40.));
+    middle_drag(&mut shell, part.center(), part.center() + by);
+    assert_eq!(quay(&mut shell).origin, part.origin + by);
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "the card stays in its place"
+    );
+    shell.press("@");
+    assert_eq!(quay(&mut shell), part, "some layouts send @ for Shift+2");
+    shell.press("shift-1");
+    assert_eq!(quay(&mut shell), fit);
+    // At a low zoom the cards keep their least size, and the furthest one stays whole.
+    let card = |id: &str, x: i32, y: i32| json!({"id":id,"type":"text","text":id,"x":x,"y":y,"width":200,"height":120});
+    let far =
+        json!({"nodes": [card("near", 0, 0), card("east", 20000, 0), card("south", 0, 20000)]});
+    write(&mut shell, BOARD, &far.to_string());
+    shell.focus_window_again();
+    shell.press("ctrl-a shift-2");
+    for id in ["near", "east", "south"] {
+        shell.expect_unclipped(format!("Canvas item {id}").as_str());
+    }
+    // A card with the shape of the board leaves no side free. Its actions stay above it.
+    let (width, height) = (
+        area.size.width.as_f32() * 2.,
+        area.size.height.as_f32() * 2.,
+    );
+    let mut large = card("large", 0, 0);
+    (large["width"], large["height"]) = (json!(width as i32), json!(height as i32));
+    write(&mut shell, BOARD, &json!({"nodes": [large]}).to_string());
+    shell.focus_window_again();
+    shell.press("ctrl-a shift-1 ctrl-- ctrl-- ctrl-- shift-2");
+    let large = shell.expect_unclipped("Canvas item large");
+    let actions = shell.expect_unclipped("Canvas actions");
+    assert!(actions.bottom() <= large.top() && large.top() > area.top());
+    assert!(large.size.height > area.size.height * 0.8);
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    shell.click("Card Old quay");
+    shell.press("shift-1");
+    assert_eq!(quay(&mut shell), fit);
     shell.expect_unclipped("Canvas card Nell");
     shell.expect_unclipped("Canvas card Bridge toll");
     shell.capture("world-canvas__zoom__1200x800");
