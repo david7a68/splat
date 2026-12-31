@@ -10,6 +10,7 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
+use align::Neighbours;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
@@ -571,18 +572,24 @@ fn snaps(window: &Window, cx: &gpui::App) -> bool {
     !(held.control || held.secondary(cx))
 }
 
-/// The frames of the other visible cards, or groups for a group, and how near is near.
-fn neighbours(tab: &super::Tab, group: bool, moves: impl Fn(&Card) -> bool) -> (Vec<Frame>, i32) {
-    let Some(layout) = &tab.view.layout else {
-        return (Vec::new(), 0);
+/// The other visible cards, or groups for a group. A sync can change the file during the drag, and
+/// the last layout is for the cards before it.
+fn neighbours(tab: &super::Tab, group: bool, moves: impl Fn(&Card) -> bool) -> Neighbours {
+    let layout = tab.view.layout.as_ref();
+    let Some(layout) = layout.filter(|layout| layout.revision == tab.board.revision()) else {
+        return Neighbours::default();
     };
     let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
     let cards = layout.visible(&tab.board, view, None, None);
     let others = cards
         .iter()
         .filter(|card| card.is_group() == group && !moves(card));
-    let reach = f32::from(theme::FOCUS_WIDTH * 3.) / layout.scale;
-    (others.map(Card::frame).collect(), reach.round() as i32)
+    let in_file = |shown: Pixels| f32::from(shown) / layout.scale;
+    Neighbours {
+        frames: others.map(Card::frame).collect(),
+        reach: in_file(theme::FOCUS_WIDTH * 3.).round() as i32,
+        least: in_file(geometry::minimum()).ceil() as i32,
+    }
 }
 
 /// Where the card that the pointer holds lands, and the lines that it snaps to. Shift keeps the
@@ -610,7 +617,7 @@ fn landing(
     let Some(slide) = slide else {
         return Some((to, Vec::new()));
     };
-    let (others, reach) = neighbours(tab, card.is_group(), |card| slide.position(card).is_some());
+    let near = neighbours(tab, card.is_group(), |card| slide.position(card).is_some());
     let frame = |to: (i32, i32)| Frame {
         x: to.0,
         y: to.1,
@@ -618,18 +625,16 @@ fn landing(
     };
     let start = frame(to);
     if free[0] {
-        to.0 =
-            to.0.saturating_add(align::snap_all(start, &others, false, reach));
+        to.0 = to.0.saturating_add(near.snap_all(start, false));
     }
     if free[1] {
-        to.1 =
-            to.1.saturating_add(align::snap_all(start, &others, true, reach));
+        to.1 = to.1.saturating_add(near.snap_all(start, true));
     }
     let axes = [false, true]
         .into_iter()
         .zip(free)
         .filter(|(_, free)| *free);
-    let guides = axes.flat_map(|(down, _)| align::guides(frame(to), &others, down));
+    let guides = axes.flat_map(|(down, _)| near.guides(frame(to), down));
     Some((to, guides.collect()))
 }
 
@@ -726,35 +731,27 @@ impl Grip {
             return None;
         }
         let card = tab.board.cards().get(self.index)?;
-        let by = (mouse - self.start).map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
+        let moved = mouse - self.start;
+        // A click of the handle changes nothing.
+        if moved.magnitude() <= DRAG_THRESHOLD {
+            return Some((card, (0, 0), Vec::new()));
+        }
+        let by = moved.map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
         let mut by = (by.x, by.y);
         let mut guides = Vec::new();
         if snaps {
-            let (others, reach) = neighbours(tab, card.is_group(), |other| {
+            let near = neighbours(tab, card.is_group(), |other| {
                 tab.moves_with(&card.id, &other.id)
             });
-            // The place of the edge that moves, across or down.
-            let edge = |by: (i32, i32), down: bool| {
-                let frame = resized(card, self.axes, by.0, by.1);
-                match (if down { self.axes.1 } else { self.axes.0 }, down) {
-                    (0, _) => None,
-                    (-1, false) => Some(frame.x),
-                    (_, false) => Some(frame.right()),
-                    (-1, true) => Some(frame.y),
-                    (_, true) => Some(frame.bottom()),
-                }
-            };
-            let snap = |down| {
-                let edge = edge(by, down).map(|at| [(false, at)]);
-                edge.map_or(0, |edge| align::snap(&edge, &others, down, reach))
-            };
+            let axis = |down| if down { self.axes.1 } else { self.axes.0 };
+            let frame = |by: (i32, i32)| resized(card, self.axes, by.0, by.1);
+            let snap = |down| near.snap(near.edge(frame(by), down, axis(down)), down);
             let (dx, dy) = (snap(false), snap(true));
             by = (by.0.saturating_add(dx), by.1.saturating_add(dy));
-            let frame = resized(card, self.axes, by.0, by.1);
+            let frame = frame(by);
             for down in [false, true] {
-                if let Some(at) = edge(by, down) {
-                    guides.extend(align::guide(frame, &others, down, (false, at)));
-                }
+                let edge = near.edge(frame, down, axis(down));
+                guides.extend(edge.and_then(|edge| near.guide(frame, down, edge)));
             }
         }
         Some((card, by, guides))
@@ -1065,6 +1062,22 @@ pub(crate) fn zoom_key(
     zoom(root, act, Some(window.mouse_position()), window);
     cx.stop_propagation();
     cx.notify();
+}
+
+/// Ctrl and Shift change where a drag lands, also while the pointer is still. The keyboard can be
+/// outside the board during a drag.
+pub(crate) fn drag_modifiers(
+    root: &mut SplatRoot,
+    _: &gpui::ModifiersChangedEvent,
+    _: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(tab) = root.pages.canvas.tab() else {
+        return;
+    };
+    if tab.view.motion.is_some() || matches!(tab.view.hand.get(), Some(Hand::Resize(_))) {
+        cx.notify();
+    }
 }
 
 fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
@@ -2960,13 +2973,6 @@ pub(super) fn render(
             }),
         )
         .capture_key_up(cx.listener(key_release))
-        // Ctrl and Shift change where a drag lands, also while the pointer is still.
-        .on_modifiers_changed(cx.listener(|root, _, _, cx| {
-            let state = root.pages.canvas.viewport();
-            if state.motion.is_some() || matches!(state.hand.get(), Some(Hand::Resize(_))) {
-                cx.notify();
-            }
-        }))
         .w_full()
         .flex_1()
         .min_h_0()

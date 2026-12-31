@@ -3,63 +3,98 @@ use super::GAP;
 use crate::canvas::{Card, Frame};
 use std::collections::BTreeMap;
 
-/// The start, the middle and the end of a frame on one axis. A middle snaps to a middle only.
-fn lines(frame: Frame, down: bool) -> [(bool, i32); 3] {
-    let (at, end) = match down {
-        true => (frame.y, frame.bottom()),
-        false => (frame.x, frame.right()),
-    };
-    let middle = at.saturating_add(end.saturating_sub(at) / 2);
-    [(false, at), (true, middle), (false, end)]
+/// A line of a frame on one axis. A middle snaps to a middle only.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Line {
+    pub at: i32,
+    pub middle: bool,
 }
 
-/// The least move that puts one of these lines on a line of another frame.
-pub(super) fn snap(own: &[(bool, i32)], others: &[Frame], down: bool, reach: i32) -> i32 {
-    let others = others.iter().flat_map(|other| lines(*other, down));
-    let moves = others.flat_map(|(middle, to)| {
-        let same = own.iter().filter(move |(own, _)| *own == middle);
-        same.map(move |(_, at)| to.saturating_sub(*at))
-    });
-    let near = moves.filter(|by| by.saturating_abs() <= reach);
-    near.min_by_key(|by| by.abs()).unwrap_or(0)
+/// The frames that a card can line up with, in file units at the zoom of the view.
+#[derive(Default)]
+pub(super) struct Neighbours {
+    pub frames: Vec<Frame>,
+    /// How near is near.
+    pub reach: i32,
+    /// A smaller card is drawn larger than it is, from its left and top edges. Its other lines
+    /// are not where the DM sees them.
+    pub least: i32,
 }
 
-pub(super) fn snap_all(frame: Frame, others: &[Frame], down: bool, reach: i32) -> i32 {
-    snap(&lines(frame, down), others, down, reach)
-}
+impl Neighbours {
+    /// The start, the middle and the end of a frame.
+    fn lines(&self, frame: Frame, down: bool) -> impl Iterator<Item = Line> + use<> {
+        let (at, size) = match down {
+            true => (frame.y, frame.height),
+            false => (frame.x, frame.width),
+        };
+        let line = |by, middle| Line {
+            at: at.saturating_add(by),
+            middle,
+        };
+        let all = [line(0, false), line(size / 2, true), line(size, false)];
+        let shown = if size < self.least { 1 } else { 3 };
+        all.into_iter().take(shown)
+    }
 
-/// A line without a width through this frame and each other one that has a line there.
-pub(super) fn guide(
-    frame: Frame,
-    others: &[Frame],
-    down: bool,
-    (middle, at): (bool, i32),
-) -> Option<Frame> {
-    let on = |other: &&Frame| lines(**other, down).contains(&(middle, at));
-    let with = Frame::around(others.iter().filter(on).copied())?;
-    let around = Frame::around([frame, with])?;
-    Some(match down {
-        true => Frame {
-            y: at,
-            height: 0,
-            ..around
-        },
-        false => Frame {
-            x: at,
-            width: 0,
-            ..around
-        },
-    })
-}
+    /// The edge that a resize moves.
+    pub(super) fn edge(&self, frame: Frame, down: bool, axis: i32) -> Option<Line> {
+        let mut lines = self.lines(frame, down);
+        match axis {
+            0 => None,
+            -1 => lines.next(),
+            _ => lines.nth(2),
+        }
+    }
 
-/// The guides of a frame that moves. The middles show only if no edges line up.
-pub(super) fn guides(frame: Frame, others: &[Frame], down: bool) -> Vec<Frame> {
-    let guide = |line| guide(frame, others, down, line);
-    let [start, middle, end] = lines(frame, down);
-    let edges: Vec<_> = [start, end].into_iter().filter_map(guide).collect();
-    match edges.is_empty() {
-        true => guide(middle).into_iter().collect(),
-        false => edges,
+    /// The least move that puts one of these lines on a line of another frame.
+    pub(super) fn snap(&self, own: impl IntoIterator<Item = Line>, down: bool) -> i32 {
+        let moves = own.into_iter().flat_map(|own| {
+            let others = self
+                .frames
+                .iter()
+                .flat_map(|frame| self.lines(*frame, down));
+            let others = others.filter(move |line| line.middle == own.middle);
+            others.map(move |line| line.at.saturating_sub(own.at))
+        });
+        let near = moves.filter(|by| by.saturating_abs() <= self.reach);
+        near.min_by_key(|by| by.abs()).unwrap_or(0)
+    }
+
+    pub(super) fn snap_all(&self, frame: Frame, down: bool) -> i32 {
+        self.snap(self.lines(frame, down), down)
+    }
+
+    /// A line without a width through this frame and each other one that has a line there.
+    pub(super) fn guide(&self, frame: Frame, down: bool, line: Line) -> Option<Frame> {
+        let on = |other: &&Frame| self.lines(**other, down).any(|other| other == line);
+        let with = Frame::around(self.frames.iter().filter(on).copied())?;
+        let around = Frame::around([frame, with])?;
+        Some(match down {
+            true => Frame {
+                y: line.at,
+                height: 0,
+                ..around
+            },
+            false => Frame {
+                x: line.at,
+                width: 0,
+                ..around
+            },
+        })
+    }
+
+    /// The guides of a frame that moves. The middles show only if no edges line up.
+    pub(super) fn guides(&self, frame: Frame, down: bool) -> Vec<Frame> {
+        let of = |middle| {
+            let lines = self.lines(frame, down);
+            let lines = lines.filter(move |line| line.middle == middle);
+            lines
+                .filter_map(|line| self.guide(frame, down, line))
+                .collect()
+        };
+        let edges: Vec<_> = of(false);
+        if edges.is_empty() { of(true) } else { edges }
     }
 }
 
