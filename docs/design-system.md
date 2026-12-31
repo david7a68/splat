@@ -6161,7 +6161,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
   or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
   With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
-  Before giving up AC, put the conditions under the name or scores if all the players still fit. Reserve
+  In a three-line row, use the space beside the full first name for conditions before dropping a score.
+  Before giving up AC in a table, put the conditions under the name or scores if all the players still fit. Reserve
   this height for every row so a new condition moves no other player.
   Passive Perception goes after them, before the last name of a condition. Where no name has room, a mark in
   the conditions' colour stands beside the player's name. Hover names them all.
@@ -6246,7 +6247,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   to `+5` before moving HP under the name. Give conditions a line when they would crowd the name.
   As on Run, a star marks the current turn and a chevron marks the next. When one creature has both turns,
   keep the star. Show as many whole rows as fit. A short list starts at the current turn and ends with
-  `N more`. When the next row has no room, name it on that last line before counting the others. Enter or a
+  `N more`. When the next row has no room, name it on that last line. Count only participants that the
+  heading, rows and last line have yet to name. Omit a zero count. Hover over a shortened name in the
+  heading, a row or the last line to see it in full. Enter or a
   press opens the Run page. Without a fight, offer `Open Encounters`.
 
 ### Quick-action, Trackers and Due tiles

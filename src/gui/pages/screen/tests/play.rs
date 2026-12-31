@@ -210,7 +210,33 @@ fn fight_tile_keeps_the_copy_number_and_the_condition() {
         let short = NO_LOOKUP.replace(r#""cols": 3"#, r#""cols": 2"#);
         write_screen(shell, &short);
         shell.capture_layout("screen-fight-short");
-        (drawn.contains("Kestrel Dunmoor"), turns(shell).len())
+        let rows = turns(shell).len();
+        if shell.size().width == px(960.) {
+            let one = short.replace(r#""rows": 2"#, r#""rows": 1"#);
+            write_screen(shell, &one);
+            shell.update_app(|app| app.screen_kept.row_height = Some(112));
+            shell.settle();
+            let tile = tile_box(shell, "fight");
+            let labels = shell.drawn_words();
+            for (prefix, whole) in [
+                ("Round 2 · ", "Round 2 · Cinder Wolf 2’s turn"),
+                ("Next: ", "Next: Iselle Marrowind"),
+            ] {
+                let (short, at) = labels.iter().find(|(text, at)| {
+                    tile.contains(&at.center()) && text.starts_with(prefix)
+                }).unwrap();
+                assert!(short.contains('…'), "{short}");
+                if prefix.starts_with("Round") {
+                    assert!(short.ends_with(" 2"), "{short}");
+                }
+                // The strip can already have the full Next line.
+                let count = |shell: &mut Shell| shell.visible_words().filter(|s| s == whole).count();
+                let before = count(shell);
+                shell.hint_at(at.center(), whole);
+                assert_eq!(count(shell), before + 1, "hint for {short}");
+            }
+        }
+        (drawn.contains("Kestrel Dunmoor"), rows)
     });
     assert!(
         !views.narrow.0 && views.desktop.0,
@@ -251,12 +277,35 @@ fn the_next_turn_stays_in_the_tile_as_it_grows() {
                 "{step} {height}: missing {next} in {drawn}"
             );
             assert_eq!(turns(&mut shell).len(), rows);
-            if rows == 1 {
-                assert!(drawn.contains("6 more"), "{drawn}");
-            }
+            assert!(drawn.contains("6 more"), "{step} {height}: {drawn}");
             shell.capture_step(&format!("screen-next-turn__{step}-{height}"));
         }
     }
+    // Only two left. When one sits out, the same participant has both turns.
+    shell.update_app(|app| {
+        app.screen_kept.row_height = Some(112);
+        let run = app.encounters.run_mut().unwrap();
+        let keep = [run.current().unwrap(), run.next_up().unwrap()];
+        for at in run.state().listed() {
+            if !keep.contains(&at) {
+                run.run_command(Command::Remove(at));
+            }
+        }
+    });
+    shell.settle();
+    let tile = tile_box(&mut shell, "fight");
+    let next = shell.read_run(|run| run.next_words().unwrap());
+    let drawn = shell.drawn_in(tile);
+    assert!(drawn.contains(&next) && !drawn.contains("more"), "{drawn}");
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.run_command(Command::Presence(run.next_up().unwrap(), false));
+        assert_eq!(run.current(), run.next_up());
+    });
+    shell.settle();
+    let next = shell.read_run(|run| run.next_words().unwrap());
+    let drawn = shell.drawn_in(tile);
+    assert!(drawn.contains(&format!("{next} · 1 more")), "{drawn}");
 }
 
 /// A hit and three conditions on one player change only that player's row. The conditions have
@@ -1203,6 +1252,20 @@ fn starter_grid_layout() {
 
         write_screen(shell, NARROW);
         shell.capture_layout("screen-party-source");
+        if shell.size().width == px(1200.) {
+            let row = row_press(shell, "table", "party", 2);
+            let row = shell.expect_unclipped(&row);
+            let drawn = shell.drawn_in(row);
+            for part in ["Kestrel", "11/41", "Poisoned", "PP 11", "AC 15"] {
+                assert!(drawn.contains(part), "missing {part} in {drawn}");
+            }
+            let name = shell.expect_text("Kestrel".into());
+            let condition = shell.expect_unclipped("conditions Poisoned");
+            assert!(name.right() <= condition.left() && condition.top() < name.bottom());
+            for part in ["Kestrel Dunmoor AC", "Kestrel Dunmoor PP"] {
+                assert!(row.contains(&shell.expect_unclipped(part).center()));
+            }
+        }
         let title = shell.expect_unclipped("tab Party");
         let source = shell.text_bounds(|text| text.ends_with(" ago"));
         let source = source.expect("where the HP is from");

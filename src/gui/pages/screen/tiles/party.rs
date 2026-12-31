@@ -89,6 +89,7 @@ struct Layout {
 enum ConditionPlace {
     AfterScores,
     BesideHp,
+    BesideName,
     UnderName,
     UnderScores,
 }
@@ -409,15 +410,26 @@ impl Layout {
         let by_hp = |(_, width): &Form, words: bool| {
             !table && hp + state_width(health, words) + S_F + width <= self.line
         };
+        let by_name = |(_, width): &Form| {
+            let icon = health.icon_word.filter(|_| plain.state_by_name);
+            let name = row.first.unwrap_or_default() + icon.map_or(0., |w| XS_F + w);
+            self.lines == 3 && name + S_F + width <= self.line
+        };
         if by_hp(full, words) {
             return live(shown, words, full, ConditionPlace::BesideHp);
         }
         if by_scores(full, shown, 1.0) {
             return live(shown, words, full, ConditionPlace::AfterScores);
         }
+        if by_name(full) {
+            return live(shown, words, full, ConditionPlace::BesideName);
+        }
         for form in names {
             if let Some(words) = [words, false].into_iter().find(|words| by_hp(form, *words)) {
                 return live(shown, words, form, ConditionPlace::BesideHp);
+            }
+            if by_name(form) {
+                return live(shown, words, form, ConditionPlace::BesideName);
             }
             // Before losing AC, use the space below the name or the scores.
             if self.second && shown >= 2 && !by_scores(form, 2, 1.) {
@@ -840,7 +852,8 @@ fn item(
             live.hp,
             lines == 3,
             &target,
-            (conditions, live.place == ConditionPlace::BesideHp),
+            conditions,
+            live.place,
         ),
     };
     let one = Who::One(glance.id.clone());
@@ -925,13 +938,15 @@ fn wrapped(
     hp_width: f32,
     third: bool,
     target: &str,
-    (conditions, beside_hp): (Option<AnyElement>, bool),
+    conditions: Option<AnyElement>,
+    place: ConditionPlace,
 ) -> AnyElement {
     let state = state(&mut parts);
     let hp = kit::h_flex().w_full().child(cell(hp_width).child(parts.hp));
-    let (by_hp, by_scores) = match beside_hp {
-        true => (conditions, None),
-        false => (None, conditions),
+    let (by_hp, by_name, by_scores) = match place {
+        ConditionPlace::BesideHp => (conditions, None, None),
+        ConditionPlace::BesideName => (None, conditions, None),
+        _ => (None, None, conditions),
     };
     let hp = kit::target(hp.children(state).children(by_hp), format!("{target} HP"));
     let has_scores = !parts.stats.is_empty() || by_scores.is_some();
@@ -942,7 +957,7 @@ fn wrapped(
         .gap(S)
         .children(parts.stats)
         .children(by_scores.map(|words| div().flex_1().min_w_0().ml(-S).child(words)));
-    let name = kit::h_flex().w_full().min_w_0().children(parts.name);
+    let name = kit::h_flex().w_full().min_w_0().children(parts.name).children(by_name);
     let column = kit::v_flex().w_full().gap(XS);
     let column = match third {
         true => column
