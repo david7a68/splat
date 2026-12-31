@@ -4850,7 +4850,10 @@ mod tests {
                 assert!(offer(&sessions).is_none());
                 assert_eq!(fs::read_to_string(&renamed).unwrap(), words);
                 assert_eq!(fs::read_to_string(&bell).unwrap(), first);
-                assert_eq!(undo_identity(&mut sessions, &mut book, "Undo use as sessions"), None);
+                assert_eq!(
+                    undo_identity(&mut sessions, &mut book, "Undo use as sessions"),
+                    None
+                );
                 assert!(sessions.gv_none_yet());
                 assert_eq!(sessions.old_notes().count(), 2);
                 continue;
