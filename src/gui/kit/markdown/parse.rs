@@ -382,6 +382,8 @@ pub(crate) enum Mode {
     #[default]
     Reader,
     Tile,
+    /// A section editor keeps the editor's line spacing and the tile's top edge.
+    TileEditor,
     Compact,
     Card,
     Dense,
@@ -442,7 +444,7 @@ impl Inputs<'_> {
         match self.mode {
             Mode::Dense => Type::Stat,
             Mode::Compact | Mode::Card => Type::ProseCompact,
-            Mode::Reader | Mode::Tile => Type::Prose,
+            Mode::Reader | Mode::Tile | Mode::TileEditor => Type::Prose,
         }
     }
 }
@@ -559,13 +561,20 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let rows = rows::rows(&blocks, &sources);
     // A section tile hides the parent heading. Its first visible heading has no
     // paragraph above it to separate, just like a heading at the top of a note.
-    if inputs.mode == Mode::Tile
-        && inputs.source == Source::Note
+    if matches!(inputs.mode, Mode::Tile | Mode::TileEditor)
+        && matches!(inputs.source, Source::Note | Source::Visual)
         && inputs.start > 0
         && let Some(first) = rows.get(rows::first_from(&rows, inputs.start))
-        && let Block::Gap(space) = &mut blocks[first.blocks.start]
     {
-        *space = Pixels::ZERO;
+        // A reader has a gap block. In an editor the heading owns its space,
+        // including when the caret opens that row. A real blank keeps its row.
+        for block in &mut blocks[first.blocks.clone()] {
+            match block {
+                Block::Gap(space) => *space = Pixels::ZERO,
+                Block::Paragraph(p) if p.heading.is_some() => p.before = Pixels::ZERO,
+                _ => {}
+            }
+        }
     }
     PreparedBlocks {
         blocks,

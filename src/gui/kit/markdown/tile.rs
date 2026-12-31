@@ -58,6 +58,11 @@ impl ProseSize {
 pub(crate) struct TileProse(Markdown);
 
 impl Markdown {
+    pub(in crate::gui::kit) fn tile_editor(mut self) -> Self {
+        self.mode = Mode::TileEditor;
+        self
+    }
+
     pub(super) fn in_tile(mut self, size: ProseSize) -> Self {
         self.mode = Mode::Tile;
         self.sized(size).wide_tables()
@@ -143,7 +148,7 @@ impl TileProse {
         if !edits {
             return Self::show(words.read_note(), size);
         }
-        words.written().wide_tables().into_any_element()
+        words.written().tile_editor().wide_tables().into_any_element()
     }
 
     pub(crate) fn editor(

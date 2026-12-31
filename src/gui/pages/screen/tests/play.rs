@@ -1339,10 +1339,8 @@ fn starter_grid_layout() {
 
         shell.press("escape");
         let words = note_words(shell).replace("The tide is turning.", "- [ ] Ring the bell.");
-        load_note(
-            shell,
-            &format!("{words}\n\n## Open threads\n\nWhere is the ferry?\n"),
-        );
+        let words = format!("{words}\n\n## Open threads\n### At the quay\n\nWhere is the ferry?\n");
+        load_note(shell, &words);
         write_screen(shell, SECTIONS);
         shell.click_through(&["End play", "DM screen"]);
         shell.capture_layout("screen-section-locks");
@@ -1368,8 +1366,41 @@ fn starter_grid_layout() {
                 shell.expect_unclipped(in_table("live", button));
             }
         }
+        // A pinned section starts with a subheading immediately under the hidden parent.
+        click_in(shell, "log", "tab Open threads");
+        let positions = |shell: &mut Shell| {
+            let tile = tile_box(shell, "log");
+            ["At the quay", "Where is the ferry?"].map(|text| {
+                let at = shell.expect_text(in_table("log", text));
+                assert!(tile.contains(&at.center()));
+                at.top() - tile.top()
+            })
+        };
+        shell.capture_layout("screen-section-reading");
+        let reading = positions(shell);
         shell.click("Play session");
         shell.expect_no_target("Tasks locked", "the task can change");
+        shell.capture_layout("screen-section-writing");
+        assert_eq!(positions(shell), reading, "play keeps the first two lines in place");
+        let section = tile_box(shell, "log").size;
+        let prose = shell.expect_text(in_table("log", "Where is the ferry?")).size.height;
+        shell.click("Arrange");
+        shell.capture_layout("screen-section-arranging");
+        assert_eq!(positions(shell), reading, "Arrange shows the same editor");
+        shell.click("Done");
+        let handle = editor(shell, "log").unwrap();
+        let blank = words.find("\nWhere is the ferry?").unwrap();
+        shell.update(|_, window, cx| {
+            handle.focus(window, cx);
+            handle.set_caret(blank, window, cx);
+        });
+        shell.type_text("Ask Hobb.");
+        let mut typed = words.clone();
+        typed.insert_str(blank, "Ask Hobb.");
+        shell.expect_note(&typed, "the real blank below the heading is editable");
+        shell.press("ctrl-z escape");
+        shell.expect_note(&words, "Undo puts back the blank line");
+        click_in(shell, "log", "tab What happened");
         shell.press("ctrl-j");
         shell.type_text("Storm.");
         let edited = section_strip(shell, "log", "Open threads", "Edited");
@@ -1377,8 +1408,12 @@ fn starter_grid_layout() {
         assert_eq!(edited, section_strip(shell, "log", "Open threads", "Saved"));
 
         let (scene, lookup) = (scene.size.width, scene.size.height);
-        (scene, lookup, whole, below, rests, type_sizes, insight)
+        (scene, lookup, whole, below, rests, type_sizes, insight, section, prose)
     });
+    assert!(views.minimum.7.height < views.narrow.7.height);
+    assert!(views.compact.7.width < views.desktop.7.width);
+    assert!(views.desktop.7.height < views.full_4k.7.height);
+    assert!(views.compact.8 < views.full_4k.8, "a wide section has larger words");
     let [small, medium, large] =
         [&views.compact, &views.desktop, &views.full_4k].map(|view| view.5);
     assert!(

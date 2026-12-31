@@ -842,11 +842,13 @@ fn controls<V: Host>(
     let (bar, reason) = kit::SaveBar::new("g-draft", "Save encounter", &save)
         .on_discard(press(cx, "Discard"))
         .reason_line(Some(review));
-    let title = "# The crossing\n\n";
+    let title = "# The crossing\n";
     let words = format!("{title}## At the pier\n\n- [ ] Check the ferry toll.");
     let section = title.len()..words.len();
     let hint = "Play this session to change tasks.";
     let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
+    let still = kit::TileProse::new("g-section-editor".into(), words.clone(), Default::default())
+        .still(section.clone(), true);
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
@@ -968,6 +970,8 @@ fn controls<V: Host>(
                     .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
                     .child(task)
                     .child(receipt)
+                    .child(kit::help("The same section in Arrange while the session is in play"))
+                    .child(still)
                     .child(passage),
             )
             .child(controls.flex_1().min_w_0()),
