@@ -1441,6 +1441,12 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         write_screen(shell, tile);
         shell.press("ctrl-t");
         shell.capture_layout("tracker-tile-actions");
+        let party = shell.expect_text(Query::under("trackers-scroll", "Party"));
+        let take = shell.expect_bounds("Take seal: Party", "the team action");
+        let seals = shell.expect_bounds("Set value: Seals · Party", "the team value");
+        assert!(seals.right() - party.left() <= crate::gui::theme::LIST_MEASURE);
+        assert_eq!(take.center().y, seals.center().y);
+        let team_height = seals.bottom() - party.top();
         let souls = shell.expect_text(Query::under("trackers-scroll", "Souls in the jar"));
         let count = shell.expect_unclipped("Set value: Souls in the jar");
         assert!(
@@ -1521,13 +1527,15 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         shell.expect_words("Next Keyring · 1 of 3 rolled");
         let pending =
             crate::gui::pages::trackers::tests::pending_team_value(shell, "tracker-tile-pending");
-        (span, visible, pending)
+        (span, visible, pending, team_height)
     });
     assert!(sizes.minimum.1 < sizes.narrow.1, "{sizes:?}");
     assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
     assert!(sizes.compact.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.0 > sizes.full_4k.0, "{sizes:?}");
     assert!(sizes.minimum.2 > sizes.desktop.2, "{sizes:?}");
+    assert!(sizes.narrow.3 > sizes.compact.3, "{sizes:?}");
+    assert_eq!(sizes.desktop.3, sizes.full_4k.3);
 }
 
 #[test]
@@ -1554,6 +1562,11 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
     shell.expect_text(Query::under("trackers-sign", "Bell is due"));
     shell.expect_unclipped("id:trackers-show-due");
+    let party = shell.expect_text(Query::under("trackers-scroll", "Party"));
+    let take = shell.expect_unclipped(Query::under("trackers-scroll", "Take seal: Party"));
+    let seals = shell.expect_unclipped("Set value: Seals · Party");
+    assert!(party.center().y >= take.top() && party.center().y <= take.bottom());
+    assert!(seals.right() - party.left() <= crate::gui::theme::LIST_MEASURE);
     shell.capture("screen-trackers-lookup__hidden__1920x1080");
     let narrow = lookup.replace("\"cols\": 8", "\"cols\": 4");
     shell.resize(960., 640.);

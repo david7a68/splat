@@ -2422,6 +2422,7 @@ the notice that can act.
 **Values and actions.** The value button has `NumeralLarge`, `/ goal` and the edit icon. Enter, Space or a
 press opens its field with the number selected, at the same width and height. A tracker with `per` has a line
 for each name, `XS` under its heading. Fit its actions between the name and the value, wrapping when necessary.
+Keep the heading and its lines within `LIST_MEASURE` in Lookup, so the actions stay near each team.
 Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.

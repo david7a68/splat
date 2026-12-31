@@ -9,7 +9,7 @@ pub(crate) mod tests;
 use crate::design::Tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
-    CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, M, PANEL_MIN_WIDTH, RADIUS_CONTROL, S,
+    CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, RADIUS_CONTROL, S,
     SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
@@ -1053,7 +1053,8 @@ impl View<'_> {
         let mut block = kit::v_flex().pb(S);
         let grouped = !def.per.is_empty();
         let (room, aside, gap) = if grouped {
-            (self.room - XS, None, XS)
+            block = block.max_w(LIST_MEASURE);
+            (self.room.min(LIST_MEASURE) - XS, None, XS)
         } else {
             (self.room, Some(history_width + kit::IconButton::SIZE), S)
         };
