@@ -780,11 +780,13 @@ pub(super) fn reader(
         let id = item.entry.id;
         let name = row.map_or(&item.entry.name, |row| &row.name);
         let title = kit::v_flex().flex_1().min_w_0();
-        let title = title.child(entry::name_line(name, stat.and_then(|(_, file)| file)));
+        let file = stat.and_then(|(_, file)| file);
+        let subtitle = entry::lookup_subtitle(item, None, file.as_deref());
+        let title = title.child(entry::name_line(name, file));
         let title = kit::flex_row()
             .items_start()
             .max_w(READER_MEASURE)
-            .child(title.child(entry::lookup_subtitle(item, None)))
+            .child(title.child(subtitle))
             .children(entry::art_beside(&item.entry, cx));
         let title = kit::target(div().child(title), format!("Stat block for {name}"));
         let file = crate::lookup::NoteFile::of(&item.entry);

@@ -1176,7 +1176,7 @@ fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyEl
     let member = party::member_line(root, item.entry.id);
     // As in the header: another object opens in Library, where its title is not the same.
     let find = member.as_ref().map(|_| find);
-    let words = entry::lookup_subtitle(item, member);
+    let words = entry::lookup_subtitle(item, member, item.creature_file.as_deref());
     Some(kit::find::searched(find, words))
 }
 

@@ -7939,6 +7939,26 @@ fn an_npc_is_found_and_added_by_its_name() {
     shell.click("Add Rook Ambry");
     assert_eq!(shell.roster_names(), before);
     shell.expect_target("Open in World", "the note to repair");
+
+    // The title names the NPC. The subtitle must still identify its stat block's package.
+    let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+    let rook = text.replace(&guard(&campaign).to_string(), &wolf.to_string());
+    std::fs::write(campaign.path.join("NPCs/Rook Ambry.md"), rook).unwrap();
+    let fields = format!(
+        "splat_id: {}\nsplat_kind: creature\nsplat_name: Cinder Wolf\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n",
+        crate::hermetic::new_uuid()
+    );
+    let copy = splat::content::formats::fixture("Wolf.md", &fields, "").unwrap();
+    crate::test_support::write_note_fixture(&campaign.path, "Wolf.md", None, &copy).unwrap();
+    shell.reload_index(None);
+    reload(&mut shell);
+    shell.resize(1920., 1080.);
+    shell.replace_in("Find a creature or party member", "Rook Ambry");
+    reads_done(&mut shell);
+    let title = shell.expect_unclipped("Stat block for Rook Ambry");
+    let shown = shell.drawn_in(title);
+    assert!(shown.contains("Creature · CR 1 · Ashen Marches"), "{shown}");
+    shell.capture_step("encounter-npc__stat-source");
 }
 
 /// The search offers a creature of a package that the campaign does not use, with Undo.
