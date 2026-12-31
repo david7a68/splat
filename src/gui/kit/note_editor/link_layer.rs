@@ -55,7 +55,7 @@ pub(super) fn layer(
     }
     match open.stage.clone() {
         Stage::Npc(Ok(npc)) => {
-            let shortcut = if editor.owns_keys(window, cx) {
+            let shortcut = if state.read(cx).owns_keys(window, cx) {
                 npc_card::SaveKey::Note
             } else {
                 npc_card::SaveKey::on_card(picker.focus.contains_focused(window, cx))
