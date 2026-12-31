@@ -1847,8 +1847,9 @@ fn group_menu(
     let fit = fit_item("Fit group", cx, move |_, _, _| part);
     let [copy, cut] = super::controls::clip_items(&card.id, "group", revision, cx);
     let layer = layer.item(rename).item(color).item(fit);
+    let layer = layer.item(copy.rule_before()).item(cut);
     let layer = arrows.into_iter().fold(layer, kit::LayerMenu::item);
-    layer.item(copy.rule_before()).item(cut).item(remove)
+    layer.item(remove)
 }
 
 /// The type of a group's name, and its room at the sides.

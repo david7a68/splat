@@ -3368,7 +3368,7 @@ fn cards_and_arrows_by_key_and_menu() {
     shell.click(Query::menu("Draw arrow"));
     shell.expect_unclipped(Query::menu("Add linked note…"));
     shell.press("escape");
-    shell.press("shift-f10 end up up up enter");
+    shell.press("shift-f10 end up enter");
     shell.expect_unclipped("Find or create a note");
     shell.type_text("Fallow Reach");
     shell.press("enter");

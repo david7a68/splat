@@ -610,6 +610,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   letter or digit goes to the next enabled item that starts with it. Enter or Space acts and closes the
   menu, also when the item is out of view. These keys come before the page's own keys.
 - The item with the keyboard comes into view as the menu opens and after each key.
+- A menu of a control opens below or above it. A menu at the pointer that fits on neither side moves up until it fits in
+  the window, and scrolls only when it is taller than the window.
 - When a sync removes the item with the keyboard, the menu stays open and keeps the keyboard with no
   item active, so a key never acts on the choice that took its place.
 

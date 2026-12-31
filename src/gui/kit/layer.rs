@@ -314,6 +314,12 @@ fn placed_layer(
             let width = room.size.width;
             let below = (room.bottom() - trigger.bottom() - XS).max(px(0.));
             let above = (trigger.top() - room.top() - XS).max(px(0.));
+            // A menu at a point has no control to keep in view, so it can use the whole height.
+            let at_point = origin == Origin::Control && trigger.size.height <= px(0.);
+            let tallest = match at_point {
+                true => room.size.height,
+                false => below.max(above),
+            };
             let min = if match_width {
                 trigger.size.width
             } else {
@@ -322,7 +328,7 @@ fn placed_layer(
             let mut child = gpui::div()
                 .min_w(min.min(width))
                 .max_w(width)
-                .child(layer(width, below.max(above)))
+                .child(layer(width, tallest))
                 .into_any_element();
             let parent = std::mem::replace(&mut of(window, cx).placing_layer, true);
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
@@ -339,6 +345,9 @@ fn placed_layer(
                     ..
                 }) if before + size.height <= above => up - before,
                 Origin::Passive(Side::Above) if size.height <= above => up,
+                _ if at_point && size.height > below.max(above) => {
+                    (room.bottom() - size.height).max(room.top())
+                }
                 _ if size.height <= below || below >= above => down,
                 _ => up,
             };

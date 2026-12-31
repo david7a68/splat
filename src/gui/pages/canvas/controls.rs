@@ -663,7 +663,8 @@ pub(super) fn card_menu(
     let id = &card.id;
     let several = removal(root, id);
     let owner = Subject::current(root, id);
-    if card.note() && several.is_none() {
+    let copies_note = card.note() && several.is_none();
+    if copies_note {
         for (what, label, icon) in [
             (CopyNote::Words, "Copy note", icons::COPY),
             (CopyNote::File, "Copy note file", icons::DOCUMENT),
@@ -687,12 +688,16 @@ pub(super) fn card_menu(
             });
         }
     }
+    let what = if several.is_some() { "cards" } else { "card" };
+    let [copy, cut] = clip_items(id, what, revision, cx);
+    let copy = match copies_note {
+        true => copy,
+        false => copy.rule_before(),
+    };
+    layer = layer.item(copy).item(cut);
     for link in links {
         layer = layer.item(link);
     }
-    let what = if several.is_some() { "cards" } else { "card" };
-    let [copy, cut] = clip_items(id, what, revision, cx);
-    layer = layer.item(copy.rule_before()).item(cut);
     if several.is_some() {
         let id = id.to_owned();
         let click = kit::clicked(cx, move |root| group(root, &id, revision));
