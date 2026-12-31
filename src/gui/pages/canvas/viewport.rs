@@ -42,8 +42,8 @@ pub(super) struct State {
     pointed: Option<String>,
     layout: Option<Rc<geometry::Layout>>,
     reveal: Option<Reveal>,
-    /// The group that had the keyboard when the board was last drawn. Only drawing can find it.
-    group: Option<String>,
+    /// The drawn groups. A group is never selected, so its focus says which one an act is for.
+    groups: Vec<(String, gpui::WeakFocusHandle)>,
     keyboard: Option<Focus>,
     /// Where the DM holds the card or the group. A press on an arrow holds neither.
     grab: Option<Point<Pixels>>,
@@ -494,6 +494,14 @@ impl State {
         Bounds::from_corners(self.point(start.min(&end)), self.point(start.max(&end)))
     }
 
+    /// The group that has the keyboard.
+    fn group(&self, window: &Window, cx: &gpui::App) -> Option<&str> {
+        let focus = window.focused(cx)?;
+        let mut groups = self.groups.iter();
+        let group = groups.find(|(_, group)| *group == focus)?;
+        Some(&group.0)
+    }
+
     fn destination(&self, window: &Window) -> (i32, i32) {
         let at = self.point(window.mouse_position()) - self.grab.unwrap_or_default();
         self.layout.as_ref().expect("a drawn card").position(at)
@@ -742,34 +750,21 @@ fn grips(
     ])
 }
 
-fn focused_group<'a>(
-    cards: &'a [Card],
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<&'a Card> {
-    cards.iter().filter(|card| card.is_group()).find(|card| {
-        let focus = kit::focus::own_stop(&handle_id(card), window, cx);
-        focus.is_focused(window)
-    })
-}
-
 /// All edges and corners of the group that has the keyboard. They lie outside the frame, clear of
 /// its name, and under the cards.
 fn group_grips(
     root: &SplatRoot,
     layout: &geometry::Layout,
+    card: &Card,
     arrows: &Rc<arrows::Visible>,
     cx: &Context<SplatRoot>,
 ) -> Vec<Div> {
     if !root.pages.canvas.free() {
         return Vec::new();
     }
-    let tab = root.pages.canvas.tab().expect("the open canvas");
-    let index = tab.view.group.as_deref();
-    let Some(index) = index.and_then(|id| tab.board.card_index(id)) else {
+    let Some(index) = super::board(root).and_then(|board| board.card_index(&card.id)) else {
         return Vec::new();
     };
-    let card = &tab.board.cards()[index];
     let rect = layout.rect(card);
     let target = theme::MIN_TARGET;
     let span = |axis: i32, from: Pixels, to: Pixels| {
@@ -919,7 +914,7 @@ pub(crate) fn takes_zoom_keys(root: &SplatRoot, window: &Window, cx: &gpui::App)
 
 /// Shift+1 fits the board and Shift+2 the selected cards or the group that has the keyboard. Some
 /// layouts call these keys `!` and `@`.
-fn fits(root: &SplatRoot, key: &gpui::Keystroke, cx: &gpui::App) -> Option<Zoom> {
+fn fits(root: &SplatRoot, key: &gpui::Keystroke, window: &Window, cx: &gpui::App) -> Option<Zoom> {
     let held = key.modifiers;
     if held.control || held.secondary(cx) || held.alt {
         return None;
@@ -927,15 +922,16 @@ fn fits(root: &SplatRoot, key: &gpui::Keystroke, cx: &gpui::App) -> Option<Zoom>
     match key.key.as_str() {
         "!" => Some(Zoom::Fit),
         "1" if held.shift => Some(Zoom::Fit),
-        "@" => chosen_part(root),
-        "2" if held.shift => chosen_part(root),
+        "@" => chosen_part(root, window, cx),
+        "2" if held.shift => chosen_part(root, window, cx),
         _ => None,
     }
 }
 
-fn chosen_part(root: &SplatRoot) -> Option<Zoom> {
+fn chosen_part(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Option<Zoom> {
     let tab = root.pages.canvas.tab()?;
-    let group = tab.view.group.as_deref().and_then(|id| tab.board.card(id));
+    let group = tab.view.group(window, cx);
+    let group = group.and_then(|id| tab.board.card(id));
     let part = geometry::Part::of(group).or_else(|| {
         let cards = tab.board.cards().iter();
         geometry::Part::of(cards.filter(|card| super::chosen(root, &card.id)))
@@ -957,7 +953,7 @@ pub(crate) fn zoom_key(
         return;
     }
     let ctrl = held.control || held.secondary(cx);
-    let fit = fits(root, key, cx);
+    let fit = fits(root, key, window, cx);
     let act = match key.key.as_str() {
         _ if let Some(fit) = fit => fit,
         _ if !ctrl || held.alt => return,
@@ -1203,9 +1199,12 @@ fn handle_focus(
 ) -> gpui::FocusHandle {
     let focus = kit::focus::own_stop(&handle_id(card), window, cx);
     let asked = |at: &mut Focus| matches!(at, Focus::Card(id) if *id == card.id);
-    let keyboard = &mut root.pages.canvas.viewport().keyboard;
-    if keyboard.take_if(asked).is_some() {
+    let state = root.pages.canvas.viewport();
+    if state.keyboard.take_if(asked).is_some() {
         window.focus(&focus, cx);
+    }
+    if card.is_group() {
+        state.groups.push((card.id.clone(), focus.downgrade()));
     }
     focus
 }
@@ -1519,7 +1518,7 @@ fn group_menu(
     }));
     let layer = kit::LayerMenu::new(menu);
     let part = geometry::Part::of([card]).map(Zoom::Part);
-    let fit = fit_item("Fit group", cx, move |_| part);
+    let fit = fit_item("Fit group", cx, move |_, _, _| part);
     layer.item(rename).item(color).item(fit).item(remove)
 }
 
@@ -1589,11 +1588,11 @@ fn colors_menu(
 fn fit_item(
     name: &'static str,
     cx: &Context<SplatRoot>,
-    part: impl Fn(&SplatRoot) -> Option<Zoom> + 'static,
+    part: impl Fn(&SplatRoot, &Window, &gpui::App) -> Option<Zoom> + 'static,
 ) -> kit::MenuItem {
     let item = kit::MenuItem::new(name).key("Shift+2");
     item.on_click(cx.listener(move |root, _, window, cx| {
-        if let Some(part) = part(root) {
+        if let Some(part) = part(root, window, cx) {
             zoom(root, part, None, window);
         }
         cx.notify();
@@ -2621,12 +2620,13 @@ pub(super) fn render(
                 .p(theme::L)
                 .child(kit::body_text(start))
         }));
-    let group = focused_group(&cards, window, cx).map(|card| card.id.clone());
-    root.pages.canvas.viewport().group = group;
-    let mut frame = Some(group_grips(root, &layout, &visible, cx));
+    root.pages.canvas.viewport().groups.clear();
     for groups in [true, false] {
         if !groups {
-            plane = plane.children(frame.take().into_iter().flatten());
+            let group = root.pages.canvas.viewport().group(window, cx);
+            let group = cards.iter().find(|card| Some(card.id.as_str()) == group);
+            let grips = group.map(|card| group_grips(root, &layout, card, &visible, cx));
+            plane = plane.children(grips.into_iter().flatten());
             plane = plane.children(arrows.take());
         }
         for card in cards.iter().filter(|c| c.is_group() == groups) {
@@ -2762,7 +2762,7 @@ pub(super) fn render(
                         first.is_some_and(|c| !c.is_whitespace() && !c.is_control())
                             && board_focus.is_focused(window)
                             && !(held.control || held.alt || held.platform || held.function)
-                            && fits(root, key, cx).is_none()
+                            && fits(root, key, window, cx).is_none()
                     });
                     if menu || paste || typed.is_some() {
                         if menu {
