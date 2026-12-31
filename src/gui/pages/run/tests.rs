@@ -803,6 +803,26 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.press("enter");
     assert_eq!(hp(&mut shell, CASTER), before - 9);
     shell.expect_unclipped(&*ready);
+
+    // The hero still needs a save. Correcting the wolf's amount must lead to the wolf.
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click(WOLF);
+    shell.replace_in("Amount", "5-");
+    shell.click("Stop action");
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Correct “5-”"));
+    shell.replace_in("Amount", "8");
+    shell.expect_unclipped("Review");
+    let wolf = hp(&mut shell, WOLF);
+    shell.capture("encounter-run__15c-review-correction__1200x800");
+    shell.click("Review");
+    assert_eq!(hp(&mut shell, WOLF), wolf);
+    shell.click(&format!("Review {WOLF}’s save"));
+    shell.expect_words("Save needed for 8 damage · Ember Cultist, Ember Burst");
+    shell.click(Query::menu("Half: apply 4 damage"));
+    assert_eq!(hp(&mut shell, WOLF), wolf - 4);
+    assert_eq!(shell.read_run(|run| run.unruled(index_in(run, HERO))), left);
 }
 
 #[test]

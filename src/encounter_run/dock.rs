@@ -463,8 +463,12 @@ impl Run {
     }
 
     pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
-        let mut saves = self.waits().filter(|it| it.waiting_for() == Wait::Save);
-        let row = saves.find_map(|it| self.row_of(it.row.as_deref()?))?;
+        // Review the selected creature's correction before another pending save.
+        let row = self
+            .waits()
+            .filter(|it| it.waiting_for() == Wait::Save)
+            .filter_map(|it| self.row_of(it.row.as_deref()?))
+            .min_by_key(|row| *row != self.page.selected)?;
         Some(&self.rows()[row])
     }
 

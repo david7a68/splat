@@ -1287,6 +1287,10 @@ impl Run {
     }
 
     pub fn row_choice(&mut self, row: usize, choice: RowChoice) {
+        // A correction can resume another action with its own history of choices.
+        if matches!(choice, RowChoice::Correct(_)) {
+            return self.rule(row, choice);
+        }
         self.choose_targets(|run| run.rule(row, choice));
     }
 
@@ -2970,13 +2974,14 @@ mod tests {
         // An action put aside still has both targets and their different rulings.
         let mut aside = started();
         aside.use_link(breath());
-        for row in [1, 2] {
-            aside.add_save_target(row);
-            aside.set_save(row, Save::Manual(row == 1));
-        }
         aside.edit_amount("5-".into());
+        for row in [1, 2] {
+            aside.row_choice(row, RowChoice::Save(row == 1));
+        }
+        let ruling = aside.last_choice().unwrap().id;
         aside.put_action_aside();
         aside.choose(1, "Correct “5-”");
+        assert_eq!(aside.last_choice().map(|step| step.id), Some(ruling));
         aside.edit_amount("10".into());
         aside.enter();
         let life = |run: &Run| (run.row(1).hp(), run.row(1).temporary_hp);
