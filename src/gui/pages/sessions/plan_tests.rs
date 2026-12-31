@@ -1555,14 +1555,22 @@ fn plan_scene_entry_layout() {
             shell.click("id:plan-scene-add");
             shell.expect_in_note(&format!("- [ ] {draft}"), "Add keeps the chosen link");
             shell.expect_focus(field);
-            (bounds.right() <= note.left(), note.size.height, cut, stacked)
+            (
+                bounds.right() <= note.left(),
+                note.size.height,
+                cut,
+                stacked,
+            )
         },
     );
     assert!(!views.minimum.0 && !views.compact.0);
     assert!(views.desktop.0 && views.full_4k.0);
     assert!(views.narrow.1 > views.minimum.1);
     assert!(views.tall.1 > views.desktop.1);
-    assert!(views.narrow.3 && !views.desktop.3, "a wider plan fits both fields in one row");
+    assert!(
+        views.narrow.3 && !views.desktop.3,
+        "a wider plan fits both fields in one row"
+    );
     assert_eq!(
         views.minimum.2, 2,
         "both endings need the hint in the small window"

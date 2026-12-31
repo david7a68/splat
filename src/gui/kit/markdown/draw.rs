@@ -737,12 +737,16 @@ impl Draw {
         let end = self.task_end(at, paragraph, window, cx);
         // Fit the formatted line to its words, including any link styles. The open
         // text area needs the full writing width for the source and the caret.
-        let body = div().flex_1().min_w_0().when(recorded && end.is_some(), |body| {
-            let text = &paragraph.words;
-            let width = measure::runs_width(window, paragraph.size, &text.text, &runs(&text.looks));
-            // A one-letter link still takes a whole target.
-            body.max_w(width.ceil().max(MIN_TARGET))
-        });
+        let body = div()
+            .flex_1()
+            .min_w_0()
+            .when(recorded && end.is_some(), |body| {
+                let text = &paragraph.words;
+                let width =
+                    measure::runs_width(window, paragraph.size, &text.text, &runs(&text.looks));
+                // A one-letter link still takes a whole target.
+                body.max_w(width.ceil().max(MIN_TARGET))
+            });
         flex_row()
             .child(lead.children(mark))
             .child(body.child(words))

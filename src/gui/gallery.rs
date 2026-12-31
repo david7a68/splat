@@ -862,7 +862,9 @@ fn controls<V: Host>(
             let add = kit::Button::quiet("g-toll-log", "Add to Log");
             Some(task.action(add, window, |button| {
                 let log = log.clone();
-                button.on_click(move |event, window, cx| log(event, window, cx)).into_any_element()
+                button
+                    .on_click(move |event, window, cx| log(event, window, cx))
+                    .into_any_element()
             }))
         })));
     let warning = gallery

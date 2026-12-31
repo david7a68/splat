@@ -1159,11 +1159,15 @@ fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
 fn expect_log_beside_task(shell: &mut Shell, words: &str) {
     use crate::gui::theme::{S, Type};
     let line = shell.expect_text(words.into());
-    let width = shell.read_window(|window, _| crate::gui::kit::measure::width(window, Type::Prose, words));
+    let width =
+        shell.read_window(|window, _| crate::gui::kit::measure::width(window, Type::Prose, words));
     let add = shell.expect_unclipped(&format!("Add to Log: {words}"));
     assert!((add.center().y - line.center().y).abs() <= px(1.));
     let gap = add.left() - line.left() - width;
-    assert!((gap - S).abs() <= px(2.), "{words} has {gap:?} before Add to Log");
+    assert!(
+        (gap - S).abs() <= px(2.),
+        "{words} has {gap:?} before Add to Log"
+    );
 }
 
 /// The first words or mark of each draft row use the note's text edge.

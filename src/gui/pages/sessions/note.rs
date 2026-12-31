@@ -626,7 +626,8 @@ fn log_ends(
             if one {
                 return button.on_click(press(logs.remove(0).1)).into_any_element();
             }
-            let menu = kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
+            let menu =
+                kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
             let menu = logs.into_iter().fold(menu, |menu, (choice, log)| {
                 menu.item(kit::MenuItem::keyed(log.name.clone(), choice).on_click(press(log)))
             });
