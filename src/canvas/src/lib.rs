@@ -259,6 +259,7 @@ struct Layout {
     positions: HashMap<String, usize>,
     placements: HashMap<String, Vec<usize>>,
     edges: Vec<Edge>,
+    edge_positions: HashMap<String, usize>,
 }
 
 impl Layout {
@@ -330,6 +331,8 @@ impl Layout {
                 .into_iter()
                 .all(|id| layout.positions.contains_key(id))
             {
+                let at = layout.edges.len();
+                layout.edge_positions.insert(edge.id.clone(), at);
                 layout.edges.push(edge);
             }
         }
@@ -625,7 +628,7 @@ impl Board {
     }
 
     pub fn edge(&self, id: &str) -> Option<&Edge> {
-        self.layout.edges.iter().find(|edge| edge.id == id)
+        Some(&self.layout.edges[*self.layout.edge_positions.get(id)?])
     }
 
     /// A file card with no ID follows its path. A typed card also has to match the note there.
@@ -1229,8 +1232,10 @@ mod tests {
         let arrow =
             r#"{ "id":"ab","fromNode":"a","toNode":"b","label":"\u0054ide","plugin":PLUGIN }"#
                 .replace("PLUGIN", plugin);
+        // Splat keeps an arrow that lost a card, and does not show it.
+        let cut = r#"{ "id":"cut","fromNode":"gone","toNode":"b" }"#;
         let original =
-            format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{arrow}],"extra":{plugin}}}"#);
+            format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{cut},{arrow}],"extra":{plugin}}}"#);
         for (act, keep_a, keep_b) in [
             ("move", false, true),
             ("new note", true, true),
@@ -1247,6 +1252,7 @@ mod tests {
             let mut board = Board::create(campaign.place(), "Map").unwrap();
             outside::write(&board.path, &original).unwrap();
             board.refresh().unwrap();
+            assert!(board.edge("ab").unwrap().from == "a" && board.edge("cut").is_none());
             let rename = || {
                 let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
                 let mut files = Files::default();
@@ -1287,6 +1293,7 @@ mod tests {
             let removed = act == "remove and rename";
             assert!(
                 saved.contains(text)
+                    && saved.contains(cut)
                     && saved.contains(&arrow) != removed
                     && saved.contains(&a) == keep_a
                     && saved.contains(&b) == keep_b
