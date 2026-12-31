@@ -482,11 +482,11 @@ impl Encounters {
         };
         let (texts, path) = (self.world_texts.clone(), copy.path().to_owned());
         let made = crate::world::new_identity(&texts, &active, copy);
+        self.asks.push(Ask::ReadFiles);
         let (change, id) = match made {
             Ok(made) => made,
             Err(error) => return self.fail(error),
         };
-        self.asks.push(Ask::ReadFiles);
         self.acts.done(
             format!("identity:{id}"),
             change.word.clone(),

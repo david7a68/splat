@@ -1790,7 +1790,9 @@ impl Library {
             .collect();
         self.may_change(&changing)?;
         self.check_file_owners(&changing)?;
-        let notes = NewIdentities::separate(&repair.copies)?;
+        let notes = NewIdentities::separate(&repair.copies, campaigns).inspect_err(|_| {
+            self.stale = true;
+        })?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());
         let usual = kind.map_or("", copy_folder);

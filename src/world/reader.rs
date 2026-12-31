@@ -1047,7 +1047,9 @@ impl Reader {
         };
         let word = format!("Name changed to {stem}.{rest}");
         let labels = (word, "Undo change to Name".to_owned());
-        self.write((&campaign, item), labels, |before| {
+        let seen = crate::content_workspace::ReviewedName::shown(item);
+        let written = self.write((&campaign, item), labels, |before| {
+            seen.check_unique(&campaign, &item.entry.path, before)?;
             let name = [("splat_name", Some(stem.to_owned().into()))];
             let after = crate::content_workspace::patch_fields(before, &name)?;
             let after = crate::content_workspace::rename_first_heading(after, old, stem);
@@ -1056,6 +1058,9 @@ impl Reader {
                 false => Ok(after),
             }
         });
+        if written.is_none() {
+            self.reload.add(Changed::Everything);
+        }
     }
 
     /// Gives one of two files with one id its own id.
@@ -1068,7 +1073,10 @@ impl Reader {
                 self.record(&campaign, id, change);
                 self.nav = Some(Nav::Show(id));
             }
-            Err(why) => self.acts.refuse(why),
+            Err(why) => {
+                self.reload.add(Changed::Everything);
+                self.acts.refuse(why);
+            }
         }
     }
 
