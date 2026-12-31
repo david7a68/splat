@@ -284,7 +284,7 @@ pub(crate) fn render(
         keys.suggest(root, Some(first), false);
     }
     let last = rows.len() - 1;
-    let active_end = keys.active(root) == Some(last) && shows_whole(&scroll, last) == Some(true);
+    let active_end = keys.active(root) == Some(last);
     let id = &root.app.timeline.events()[rows[last]].id;
     let held = active_end.then(|| (id.clone(), scroll.viewport_bounds().size));
     let reveal_last =
@@ -308,10 +308,11 @@ pub(crate) fn render(
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
     let follow = kit::on_prepaint(move |_, window, cx| {
-        // Opening Lookup or closing the form can remeasure the last row. Give it
-        // another reveal above the result only if it was still in view.
+        // A refreshed list starts without a viewport. Also check after resizing
+        // beside Lookup. Do not pull the DM back from a different part of the list.
         if let Some((id, size)) = held
             && scroll.viewport_bounds().size != size
+            && shows_whole(&scroll, last) == Some(true)
         {
             kit::results::follow_row(crate::Page::Timeline, &id, true, window, cx);
             kit::refresh_next_frame(window);
