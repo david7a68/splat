@@ -4654,6 +4654,8 @@ fn undo_of_a_split_keeps_the_recording() {
     shell.settle();
     assert_eq!(shell.selected_session(), Some(new));
     shell.expect_contains("Undo would leave a recording without its session.");
+    shell.expect_contains(&format!("Second.md has recordings in Recordings/{new}."));
+    shell.expect_contains("Session 1 - Ford.md keeps the recordings");
     shell.capture("session-copy-recording__saved__1200x800");
 }
 
@@ -6758,7 +6760,7 @@ fn hidden_recordings_keep_recovery_in_reach() {
         );
         row.top()
     };
-    let visible = crate::gui::harness::layouts("recording-away", Seed::Campaign, |shell| {
+    let views = crate::gui::harness::layouts("recording-away", Seed::Campaign, |shell| {
         let menu = start(shell);
         let top = scroll_away(shell, &menu);
         recorder_health(shell, Health::Stalled);
@@ -6790,8 +6792,32 @@ fn hidden_recordings_keep_recovery_in_reach() {
         shell.click("Open in Session");
         shell.expect_unclipped(&menu);
         shell.expect_no_target("Open in Session", "the failed row is back in view");
-        rows
+        // On a retry, only the question discloses the destination and offers Preview.
+        let (clip, _) = first_recording(shell);
+        std::fs::write(crate::processing::summary_path(&clip), "The first recap.").unwrap();
+        fail_recording_review(shell, crate::processing::CANCELLED);
+        shell.click_starting("Continue processing:");
+        shell.settle();
+        let preview = format!("id:preview-{}", clip.display());
+        assert_eq!(crate::gui::kit::probe::find_all(&preview).len(), 1);
+        shell.expect_unclipped(&preview);
+        let name = crate::sessions::file_stem(&clip);
+        shell.expect_no_target(&format!("Processing details: {name}"), "the question gives the destination");
+        let disclosure = shell.target_starting("This sends the raw transcript");
+        let text = shell.expect_unclipped(&disclosure);
+        shell.expect_contains("for two passes. The audio is not sent again.");
+        shell.expect_focus("Not now");
+        let keep = shell.expect_unclipped("Not now");
+        let replace = shell.expect_unclipped("Replace the results");
+        assert!(keep.bottom() <= replace.top() || keep.right() < replace.left());
+        shell.capture_layout("recording-replace-question");
+        let count = shell.whole_rows("recording-menu-button-");
+        shell.press("enter");
+        shell.expect_no_target("Replace the results", "Enter leaves the saved results alone");
+        shell.expect_target(&format!("Processing details: {name}"), "the row gives the destination again");
+        (rows, text.size.height, count)
     });
+    let visible = views.map(|view| view.0);
     assert!(
         visible.minimum > 0 && visible.minimum < visible.narrow,
         "{visible:?}"
@@ -6800,6 +6826,11 @@ fn hidden_recordings_keep_recovery_in_reach() {
         visible.compact < visible.desktop && visible.desktop < visible.full_4k,
         "{visible:?}"
     );
+    let height = views.map(|view| view.1);
+    assert!(height.minimum > height.compact && height.compact > height.desktop, "{height:?}");
+    let neighbours = views.map(|view| view.2);
+    assert!(neighbours.minimum < neighbours.narrow, "{neighbours:?}");
+    assert!(neighbours.compact < neighbours.desktop && neighbours.desktop < neighbours.full_4k, "{neighbours:?}");
 
     // At fractional display scales a whole row can have a fractional height.
     let partly_hide = |shell: &mut Shell, menu: &str, control: &str| {
@@ -6963,6 +6994,7 @@ fn a_live_recording_survives_outside_changes() {
     assert!(!folder.exists(), "Stop makes no folder at the old place");
 
     let (mut shell, _, wav, _) = live("recording-renamed", false);
+    let title = shell.read_app(|app| app.sessions.recordings[0].title.clone());
     let renamed = wav.with_file_name("table.wav");
     let bytes = std::fs::read(&wav).unwrap();
     std::fs::rename(&wav, &renamed).unwrap();
@@ -6975,6 +7007,16 @@ fn a_live_recording_survives_outside_changes() {
     shell.click("World");
     shell.press("ctrl-shift-r");
     shell.expect_contains("could not verify the recording");
+    shell.expect_contains(&title);
+    shell.expect_contains(&wav.display().to_string());
+    shell.click_through(&["Session", "Record", "Start recording"]);
+    assert!(is_recording(&mut shell));
+    shell.click("World");
+    shell.expect_contains("could not verify the recording");
+    shell.expect_contains(&wav.display().to_string());
+    shell.click("id:banner-0-Dismiss this message");
+    assert!(!shell.has_text(|text| text.contains("could not verify the recording")));
+    shell.press("ctrl-shift-r");
     assert_eq!(std::fs::read(renamed).unwrap(), bytes);
 
     // After Stop, an incomplete listing proves nothing. A complete listing
@@ -7138,6 +7180,18 @@ fn process_read_and_add_markers() {
         shell.expect_contains(&text);
         if parts == 3 {
             shell.expect_contains(&format!("api.openai.com gets audio parts 2 to 3.\n{text}"));
+            shell.click("Raw transcript");
+            shell.expect_contains("1 of 3 parts. Continue processing adds the rest.");
+            shell.click("Back to recordings");
+            let away = recording.with_extension("away");
+            std::fs::rename(&recording, &away).unwrap();
+            refresh(&mut shell);
+            shell.click("Raw transcript");
+            shell.expect_contains("1 of 3 parts. Audio removed. Restore the WAV file to process it.");
+            assert!(!shell.has_text(|words| words.contains("Continue processing adds the rest.")));
+            shell.capture_step("recording-partial__no-audio");
+            shell.click("Back to recordings");
+            std::fs::rename(&away, &recording).unwrap();
         } else {
             assert!(!shell.has_text(|words| words.contains("api.openai.com")));
         }
@@ -7178,6 +7232,19 @@ fn process_read_and_add_markers() {
     let marked = crate::processing::marked_path(&recording);
     let ford = r#"<!-- splat:event kind="short_rest" at="00:12:00" title="Camp" place="Ford" duration="1 hour" -->"#;
     let mill = ford.replace("Ford", "Mill");
+    let summary = crate::processing::summary_path(&recording);
+    let original = std::fs::read(&summary).unwrap();
+    std::fs::write(&summary, format!("The recap.\n\n{ford}\nA quiet camp.")).unwrap();
+    refresh(&mut shell);
+    let source = format!("id:marker-at-{}-2", recording.display());
+    let at = shell.scroll_into_view(&source);
+    shell.hint_at(at, "Read the summary here");
+    shell.expect_words("Read the summary here");
+    shell.click(&source);
+    shell.expect_contains("A quiet camp.");
+    assert_eq!(shell.read_app(|app| app.sessions.reading.as_ref().unwrap().made), crate::sessions::Made::Summary);
+    shell.click("Back to recordings");
+    std::fs::write(&summary, original).unwrap();
     let long = "Along the river.\n\n".repeat(65);
     let write = |one: &str, two: &str| {
         let text = format!(
@@ -7312,9 +7379,13 @@ fn closing_during_replacement_leads_to_process_again() {
     let (clip, menu) = first_recording(&mut shell);
     let summary = crate::processing::summary_path(&clip);
     let before = std::fs::read(&summary).unwrap();
+    let checked = crate::processing::marked_path(&clip);
+    let transcript = std::fs::read(&checked).unwrap();
     shell.update_and_notify(|root| review_job(root, 5));
     shell.expect_contains("Pass 2 of 2");
     shell.press("ctrl-q");
+    shell.expect_contains("The saved summary and checked transcript stay.");
+    shell.expect_contains("The first pass may have changed.");
     shell.expect_contains("Choose Process again… in the recording’s menu");
     shell.expect_contains("repeat both text passes from the raw transcript");
     assert!(!shell.has_text(|line| line.contains("Continue processing")));
@@ -7332,8 +7403,10 @@ fn closing_during_replacement_leads_to_process_again() {
     assert!(Query::from("Continue processing:").starting().is_none());
     shell.click_through(&[&menu, "Process again…"]);
     shell.expect_contains("for two passes. The audio is not sent again.");
+    shell.expect_focus("Not now");
     shell.click("Not now");
     assert_eq!(std::fs::read(summary).unwrap(), before);
+    assert_eq!(std::fs::read(checked).unwrap(), transcript);
 }
 
 /// Process again and Delete take only the files that the DM saw.
@@ -7445,6 +7518,20 @@ fn a_failed_transcript_save_stays_on_its_recording() {
     shell.expect_no_target("Open in Session", "the reason is on the row");
     shell.capture_step("recording-write-denied__row");
     folder_mode(folder, 0o755);
+    shell.click("World");
+    let moved = clip.with_extension("away");
+    std::fs::rename(&clip, &moved).unwrap();
+    shell.click("Open in Session");
+    shell.expect_contains(&reason);
+    shell.expect_contains(&clip.display().to_string());
+    shell.expect_words("No recordings found");
+    shell.expect_unclipped("Check again");
+    let rail = shell.expect_unclipped("id:rail-recording");
+    shell.hint_at(rail.center(), "Check again in Session.");
+    std::fs::rename(&moved, &clip).unwrap();
+    shell.click("Check again");
+    shell.expect_contains(&reason);
+    shell.expect_no_target("Check again", "the row shows the original failure");
     shell.click_starting("Continue processing:");
     shell.expect_contains("is processed.");
     assert!(transcript.exists());
@@ -7461,23 +7548,41 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.update_app(|app| app.processing.simulate_keys());
     let record = ["Record", "Start recording", "Stop recording"];
     shell.click_through(&record);
+    let (earlier, _) = first_recording(&mut shell);
+    let busy = "The service is busy. Wait, then choose Continue processing.";
+    fail_recording_review(&mut shell, busy);
     shell.click_through(&record);
     shell.update_and_notify(|root| review_job(root, 9));
     shell.press("ctrl-q");
     shell.expect_contains("Splat keeps the finished parts.");
     assert!(!shell.has_text(|line| line.contains("Process again…")));
     shell.press("escape");
-    let busy = "The service is busy. Wait, then choose Continue processing.";
     shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Err(busy.into())));
     shell.expect_contains("(2)");
     let (clip, menu) = first_recording(&mut shell);
     new_session(&mut shell, "Another evening");
     shell.click("World");
+    shell.screen_reader();
+    assert_ne!(earlier, clip);
+    let subject = |path: &std::path::Path| {
+        format!("“Session 1: Failed processing” · {}", crate::sessions::recording_title(path))
+    };
+    for path in [&earlier, &clip] {
+        shell.expect_contains(&format!("completed work for {}.", crate::sessions::recording_title(path)));
+        for action in ["Open in Session", "Dismiss this message"] {
+            shell.accessible("Button", &format!("{action}: {}", subject(path)));
+        }
+    }
+    shell.capture_step("recording-failed__two-failures");
+    shell.click(&format!("Dismiss this message: {}", subject(&earlier)));
+    shell.expect_no_target(&format!("Open in Session: {}", subject(&earlier)), "only the earlier failure was dismissed");
+    shell.expect_unclipped(&format!("Open in Session: {}", subject(&clip)));
     shell.expect_contains("Processing “Session 1: Failed processing” failed.");
     shell.capture("recording__06-failed-elsewhere__1200x800");
     shell.click("Open in Session");
     assert_eq!(shell.selected_session(), Some(first));
-    shell.click("Raw transcript");
+    let raw = crate::sessions::Made::Transcript as usize;
+    shell.click(&format!("id:recording-read-{}-{raw}", clip.display()));
     shell.expect_contains("Processing “Session 1: Failed processing” failed.");
     shell.click("Back to recordings");
     // The DM wrote a summary while the job waited. It stays.
@@ -7486,24 +7591,33 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     let read = || std::fs::read_to_string(&summary).unwrap();
     std::fs::write(&summary, own).unwrap();
     shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
-    shell.click_starting("Continue processing:");
+    let retry = format!("Continue processing: {}", crate::sessions::file_stem(&clip));
+    shell.click(&retry);
     assert_eq!(read(), own);
     shell.expect_contains("It replaces the summary");
     // The question about its results approves nothing for another button.
     shell.click_through(&[&menu, "Process again…"]);
-    shell.click_starting("Continue processing:");
+    shell.click(&retry);
     assert_eq!(read(), own);
     shell.click("Not now");
 
+    let again = "Continue processing asks before repeating both text passes";
+    let error = "Codex stopped with exit status 1. Service unavailable.";
+    fail_recording_review(&mut shell, error);
+    shell.click("World");
+    shell.expect_contains(&format!("{error} {again}"));
+    shell.capture_step("recording-failed__replacement");
+    shell.click("Open in Session");
+    shell.expect_contains(&format!("{error} {again}"));
+    assert_eq!(read(), own);
     fail_recording_review(&mut shell, crate::processing::CANCELLED);
     shell.expect_contains("cancelled");
-    let again = "Continue processing asks before repeating both text passes";
     shell.expect_contains(again);
     shell.expect_contains("for two passes. The audio is not sent again.");
     shell.click("World");
     shell.expect_contains(again);
     shell.click("Open in Session");
-    shell.click_starting("Continue processing:");
+    shell.click(&retry);
     shell.expect_contains("It replaces the summary");
     shell.click("Not now");
     assert_eq!(read(), own);
@@ -7536,8 +7650,37 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.click("id:banner-0-Dismiss this message");
     assert!(!shell.has_text(|text| text.contains(&cancelled(&clip))));
     shell.expect_contains(&cancelled(&later));
+    // A partial read keeps Retry. A complete list without the clip must name it
+    // even though a different recording still has a row here.
+    let folder = later.parent().unwrap();
+    let archived = folder.with_file_name("Archived");
+    std::fs::create_dir(&archived).unwrap();
+    let files = [
+        later.clone(),
+        crate::processing::transcript_path(&later),
+        later.with_extension("state.txt"),
+    ];
+    let away = |path: &std::path::Path| archived.join(path.file_name().unwrap());
+    for path in &files {
+        std::fs::rename(path, away(path)).unwrap();
+    }
+    folder_mode(folder, 0o111);
     shell.click("Open in Session");
+    shell.expect_contains("could not list all recordings");
+    shell.expect_contains(&cancelled(&later));
+    shell.expect_no_target("Check again", "the read is incomplete");
+    folder_mode(folder, 0o755);
+    shell.click("id:retry-recordings");
+    shell.expect_contains(&cancelled(&later));
+    shell.expect_contains(&later.display().to_string());
+    shell.expect_unclipped("Check again");
+    shell.capture_step("recording-failed__missing");
+    for path in &files {
+        std::fs::rename(away(path), path).unwrap();
+    }
+    shell.click("Check again");
     shell.expect_unclipped(&later_menu);
+    shell.expect_no_target("Check again", "the restored row owns the cancellation");
     // A job outlives its note: closing Splat still asks to stop it.
     shell.update(|root, _, cx| {
         review_job(root, 9);

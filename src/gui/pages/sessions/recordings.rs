@@ -141,12 +141,16 @@ fn action_width(width: gpui::Pixels, window: &Window) -> gpui::Pixels {
 
 fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     let sessions = &root.app.sessions;
+    let missing = sessions.notices_elsewhere().any(|notice| {
+        notice.missing && Some(notice.session) == sessions.gv_selected()
+    });
     let (words, settings) = match &sessions.live {
         Some(live) if Some(live.session) == sessions.gv_selected() => {
             let words = "The recorder is starting. Its file appears here in a moment.";
             (words.to_owned(), false)
         }
         Some(live) => (format!("Recording “{}” now.", live.label), false),
+        None if missing => ("Check the Recordings folder for moved files.".to_owned(), false),
         None => {
             let (blocked, settings) = sessions.record_status(&root.app.processing);
             let words = blocked.unwrap_or_else(|| "Choose Record to start.".to_owned());
@@ -157,7 +161,8 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
         kit::Button::quiet("recordings-open-settings", "Open Settings")
             .on_click(kit::clicked(cx, open_settings))
     });
-    let state = kit::empty_state(icons::RECORD, "No audio yet", words, action);
+    let title = if missing { "No recordings found" } else { "No audio yet" };
+    let state = kit::empty_state(icons::RECORD, title, words, action);
     div().pt(theme::M).child(state).into_any_element()
 }
 
@@ -312,6 +317,7 @@ fn row(
             });
         }
     }
+    let question = sessions.confirm_again.as_ref().filter(|replace| replace.recording() == path);
     let mut details = None;
     if finished && recording.can_continue() {
         let words = match recording.clip {
@@ -326,7 +332,7 @@ fn row(
         let process = process.blocked(blocked.clone()).on_click(press);
         line.push(process.into_any_element());
         why = why.or(blocked);
-        if block.is_none() {
+        if block.is_none() && question.is_none() {
             let to = recording_destination(&root.app.processing, recording);
             let words = format!("{to}\nAllow several minutes. You can keep working.");
             let name = format!("Processing details: {}", recording.name);
@@ -381,10 +387,13 @@ fn row(
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Top)))
         .child(column.relative().child(watch))
         .children(details);
-    let replace = sessions.confirm_again.as_ref();
-    if let Some(shown) = replace.filter(|replace| replace.recording() == path) {
+    if let Some(shown) = question {
         let words = sessions.replace_question(shown, &root.app.processing);
-        let not_now = kit::Button::secondary(id(format!("recording-not-now-{key}")), "Not now")
+        let safe = not_now_id(path);
+        let focus = kit::focus::own_handle(&safe, window, cx);
+        let not_now = kit::Button::secondary(safe, "Not now")
+            .track(&focus)
+            .always_show_focus()
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
                 root.app.sessions.confirm_again = None;
@@ -397,7 +406,25 @@ fn row(
             .detail(preview_button(&key, cx))
             .action(not_now)
             .action(replace);
-        column = column.child(div().max_w(READER_MEASURE).child(message));
+        let reveal = kit::on_prepaint(move |bounds, window, cx| {
+            if kit::focus::due(&focus, window, cx) {
+                // Scrolling the row out of view can bring its banner back below the list.
+                let align = if kit::fully_visible(bounds, window) {
+                    kit::reveal::Align::Least
+                } else {
+                    kit::reveal::Align::Top
+                };
+                kit::reveal::ask(bounds, align, window, cx);
+            }
+        });
+        column = column.child(
+            div()
+                .relative()
+                .max_w(READER_MEASURE)
+                .child(message)
+                .child(kit::results::keep_clear())
+                .child(reveal),
+        );
     }
     let marked = !recording.markers.is_empty();
     if marked {
@@ -413,15 +440,23 @@ fn row(
         .into_any_element()
 }
 
+fn not_now_id(path: &Path) -> ElementId {
+    id(format!("recording-not-now-{}", path.display()))
+}
+
 fn process_press(
     shown: Recording,
     replace: Option<Replace>,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    kit::clicked(cx, move |root| {
+    cx.listener(move |root, _, window, cx| {
         let (app, replace) = (&mut root.app, replace.clone());
         let (sessions, book) = (&mut app.sessions, &app.timeline);
         sessions.process_recording(&root.ctx, &shown, replace, &app.processing, book);
+        if sessions.confirm_again.as_ref().is_some_and(|question| question.recording() == shown.path) {
+            kit::pane_step::request(not_now_id(&shown.path), window, cx);
+        }
+        cx.notify();
     })
 }
 
@@ -449,11 +484,14 @@ fn menu(
     }
     if recording.has(Made::Summary) {
         let blocked = sessions.processing_blocked(recording, &root.app.processing);
+        let path = path.clone();
         menu = menu.item(
             kit::MenuItem::new("Process again…")
                 .blocked(blocked.map(|(words, _)| words))
-                .on_click(on(cx, path, |root, path| {
-                    root.app.sessions.confirm_again = Some(Replace::of(path));
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    root.app.sessions.confirm_again = Some(Replace::of(&path));
+                    kit::pane_step::request(not_now_id(&path), window, cx);
+                    cx.notify();
                 })),
         );
     }
@@ -481,7 +519,7 @@ fn markers(
         .child(kit::gap(S))
         .child(kit::group_heading("Events marked in this recording", count, true))
         .child(kit::secondary_text(
-            "These events were suggested from the transcript. Only events you add go on the Timeline.",
+            "Processing suggested these events. Only events you add go on the Timeline.",
         ))
         .children(repair_timeline(root, path, &recording.markers, cx))
         .children(rows.map(|found| marked_event(root, path, found, true, action_width, cx)))
@@ -523,8 +561,10 @@ fn marked_event(
     let mut facts = kit::wrapping_row().gap(S);
     if listed && !marker.at.is_empty() {
         let found = suggestion.clone();
+        let hint = format!("Read the {} here", found.made.word().to_lowercase());
         let at = kit::Link::new(id(format!("marker-at-{key}-{index}")), marker.at.clone())
-            .hint("Read the transcript here")
+            .name(format!("{} · {hint}", marker.at))
+            .hint(hint)
             .on_click(on(cx, path, move |root, path| {
                 root.app.sessions.read_marked(path, &found)
             }));
@@ -708,9 +748,12 @@ fn reading(
         kit::Message::new(kit::Tone::Error, words).action(retry)
     });
     let short = reading.short_of.map(|(done, parts)| {
-        let words = format!(
-            "Transcribed so far: {done} of {parts} parts. Continue processing adds the rest."
-        );
+        let next = match row {
+            None => "Go back to Recordings and check the recording files.".to_owned(),
+            Some(row) => sessions.processing_blocked(row, &root.app.processing)
+                .map_or_else(|| "Continue processing adds the rest.".to_owned(), |(why, _)| why),
+        };
+        let words = format!("Transcribed so far: {done} of {parts} parts. {next}");
         kit::Message::new(kit::Tone::Warning, words)
     });
     let draft = (made != Made::Transcript).then(|| {

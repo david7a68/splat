@@ -68,6 +68,8 @@ pub enum Clip {
     Saved,
     /// The recorder ended, and there is no file to show for it.
     Check,
+    /// A requested restart failed before there was a new file.
+    StartFailed,
     Recording,
     Silent,
     NotSaving,
@@ -80,7 +82,7 @@ impl Clip {
     pub fn needs_dm(self) -> bool {
         matches!(
             self,
-            Self::Cancelled | Self::Failed | Self::Stopped | Self::Check
+            Self::Cancelled | Self::Failed | Self::Stopped | Self::Check | Self::StartFailed
         )
     }
 
@@ -99,6 +101,7 @@ impl Clip {
             Self::FilesKept => (icons::WARN, "Files kept", check),
             Self::Saved => (icons::OK, "Recording saved", c.document.saved),
             Self::Check => (icons::ERROR, "Check recording", bad),
+            Self::StartFailed => (icons::ERROR, "Recording did not start", bad),
             Self::Recording => (icons::RECORD, "Recording", c.text),
             Self::Silent => (icons::WARN, "Recording silence", check),
             Self::NotSaving => (icons::ERROR, "Not saving audio", bad),

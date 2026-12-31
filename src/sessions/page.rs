@@ -1656,6 +1656,34 @@ mod tests {
         wait(&mut sessions, Sessions::recording);
         assert_eq!(list_recordings(dir.path(), session).len(), 2);
         assert!(list_recordings(dir.path(), other).is_empty());
+
+        // A sync takes the folder while the restart waits. The old WAV needs
+        // a check, even after the DM fixes the folder and starts successfully.
+        let input = settings.in_use().input.as_deref();
+        sessions.begin_recording(session, tool, input).unwrap();
+        let recorder = &mut sessions.live.as_mut().unwrap().recorder;
+        let private = recorder.path().to_owned();
+        let release = recorder.delay_stop();
+        again(&mut sessions, &settings);
+        let folder = private.parent().unwrap();
+        let moved = dir.path().join("Moved");
+        fs::rename(folder, &moved).unwrap();
+        fs::write(folder, "Occupied.").unwrap();
+        release.send(()).unwrap();
+        wait(&mut sessions, Sessions::recording);
+        let warned = |page: &Sessions, words: &str| {
+            page.notices_elsewhere().any(|notice| notice.words.contains(words))
+        };
+        assert!(warned(&sessions, "did not start again"));
+        assert!(warned(&sessions, "could not verify the recording"));
+        fs::remove_file(folder).unwrap();
+        fs::rename(&moved, folder).unwrap();
+        sessions.begin_recording(session, tool, input).unwrap();
+        assert!(!warned(&sessions, "did not start again"));
+        assert!(warned(&sessions, &private.display().to_string()));
+        sessions.open_recording(session, private.clone());
+        assert!(!warned(&sessions, "could not verify the recording"));
+        assert!(private.exists());
     }
 
     #[test]

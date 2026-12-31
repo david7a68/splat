@@ -4928,7 +4928,8 @@ folder for now and press F5 before using the Undo.
 Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
 a processing job, a scene draft, a tracker change or a Timeline event still needs it. A fight started from
 the plan needs that session’s ID until the fight ends, even if the DM pauses during setup. Apply the same
-check to Undo of a separation and Undo of the numbered note import.
+check to Undo of a separation and Undo of the numbered note import. When saved recordings
+block Undo, name their session file and the recordings folder for that session.
 
 **Last time.** One line above the draft, beside **Events** where there is room, links the previous session and
 shows its recap: the words under **What happened**, else the recap of its newest processed recording, else the
@@ -6506,7 +6507,9 @@ the banner, the rail and the session list draw their icon and words from it.
   not on screen, says how much is kept and offers `Record again` in a new file. When the input is gone, offer
   `Choose an input`; when the session folder or the file is gone, only `Stop recording`.
 - When a recorder stops by itself, keep the reason with the file in plain words, say what was kept and give the
-  next step. When Splat cannot check the file, say so on every page and tell the DM where to look.
+  next step. When Splat cannot check the file, give the recording time and the actual WAV path on every page.
+  Starting another recording ends the offer to record again and clears a failed start for that session.
+  Keep the warning about the earlier WAV until the DM acts on that file or dismisses it.
 - `Recording saved` and `Processed` leave the rail once their row is on screen. If opening that link
   finds no such recording in a complete list, retire the link and name the missing file and folder.
   A failure, a stop and a cancel
@@ -6515,8 +6518,10 @@ the banner, the rail and the session list draw their icon and words from it.
   row while the alert lasts. Opening a text or a marked event hides that recording’s temporary
   success. It stays in **Recent actions**.
 - Below every page, one banner holds what cannot wait: a stopped recorder or job whose row is not on screen, and
-  drafts that need a choice. A cancellation names the session and recording time. A recording alert
-  stays until the row shows its status and recovery controls.
+  drafts that need a choice. A cancellation or failure names the session and recording time in the
+  message and the accessible names of both actions. A recording alert stays until the row shows
+  its status and recovery controls. If a complete list has no such row, keep the reason, name
+  the missing path and offer `Check again`. An incomplete list still offers `Retry`.
   The banner leaves the list where the DM put it. It takes at most a third of the window and then scrolls.
 
 ### Processing and results
@@ -6533,18 +6538,23 @@ the banner, the rail and the session list draw their icon and words from it.
   address blocks the button. Its link opens the service details as needed and focuses the field in view.
   When the draft uses another service, focus the service choice and keep the draft.
 - Processing shows one line with its step and `Cancel`. One recording is processed at a time.
-  On the first run, `Continue processing` adds the missing parts. During a replacement, closing stops
-  the job. With the summary still in place, the close prompt points to `Process again…` in the menu.
-  After Cancel, `Continue processing` asks before repeating both text passes from the raw transcript.
+  On the first run, `Continue processing` adds the missing parts. In a partial raw transcript, give the
+  part count and the same reason as the row when processing must wait.
+  During a replacement, closing stops the job. The prompt says the saved summary and checked transcript
+  stay, the first pass may have changed and `Process again…` is in the menu.
+  If the replacement fails or the DM cancels it, explain even away from Session that `Continue processing` asks
+  before repeating both text passes from the raw transcript.
 - `Process again…` asks first, starts from the raw transcript, and says what it replaces and where the old files
-  go. `Not now` comes first. A result file that changed on disk stays and is named.
+  go. Show the destination and `Preview notes and events` once. Bring the question and both choices
+  into view with the keyboard on `Not now`. A result file that changed on disk stays and is named.
 - **Delete.** Name the audio and texts that go, and say that the Timeline stays as it is. With no Trash on the
   disk, say that the files go for good. Delete only files that still hold what the DM saw, and name each file
   that stays.
 - When the list cannot be read whole, name the folder, offer `Retry` and show the rows that Splat could read.
 - **Marked events.** `Events marked in this recording` lists the events that the transcript suggests. The add
   button puts one on the Timeline of the recorded session, with Undo; the row then says `On the Timeline` and
-  where. Its time opens the text at that place. When the Timeline or the text changed since, say so and add
+  where. The time link names and opens the summary or transcript that supplied the marker.
+  When the Timeline or the text changed since, say so and add
   nothing.
 - **Results.** The row links the summary and the best transcript so far. `Working files` holds the others: what the
   check changed, the first pass and the raw transcript.

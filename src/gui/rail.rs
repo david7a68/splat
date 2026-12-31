@@ -181,11 +181,19 @@ fn statuses(
     let mut live = None;
     if let Some((clip, state)) = app.sessions.clip_line() {
         let recording = app.sessions.recording_label();
-        let hint = match recording {
-            Some(session) => format!(
+        let hint = match (recording, app.sessions.rail_notice()) {
+            (Some(session), _) => format!(
                 "{session} · {state} · Ctrl+Shift+R to stop recording. Open the recording in Session."
             ),
-            None => format!("{state} · Open the recording in Session."),
+            (_, Some(notice)) => {
+                let action = if notice.missing {
+                    "Check again in Session."
+                } else {
+                    "Open Recordings in Session."
+                };
+                format!("{} · {state} · {action}", notice.subject)
+            }
+            _ => format!("{state} · Open the recording in Session."),
         };
         let mut shown = pages::sessions::clip_status(clip);
         if clip == Clip::Recording {
