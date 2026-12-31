@@ -49,7 +49,7 @@ fn shelf(creatures: &[Arc<Creature>]) -> Shelf {
     }
 }
 
-type RosterEntries = Vec<(Uuid, Option<String>)>;
+type RosterEntries = HashSet<Uuid>;
 
 #[derive(PartialEq)]
 struct Asked {
@@ -151,21 +151,21 @@ impl Snapshot {
     }
 }
 
+impl Row {
+    /// The people who can join only once. A creature's display name is free text.
+    pub(super) fn roster_identity(&self, snapshot: &Snapshot) -> Option<Uuid> {
+        self.npc_id().or_else(|| {
+            let id = self.id_in(&snapshot.catalogue)?;
+            snapshot.creature(id)?.linked.then_some(id)
+        })
+    }
+}
+
 impl Encounters {
     pub fn results(&mut self, roster: Roster, filter: &Filter) -> Arc<Found> {
         let table = self.add_table(roster);
         let (Some(snapshot), Some(table)) = (&self.snapshot, table) else {
             return Arc::default();
-        };
-        let rows: &[Row] = match table {
-            Table::Roster => self.rows(table),
-            Table::Group(_) => &[],
-        };
-        // A linked sheet joins once. A named row may be an NPC using the same stat block.
-        let once = |row: &Row| {
-            let id = row.id_in(&snapshot.catalogue)?;
-            let name = row.overrides.get("name").and_then(Value::as_str);
-            (name.is_some() || snapshot.creature(id)?.linked).then(|| (id, name.map(str::to_owned)))
         };
         let recent = self.sort == ResultSort::Recent;
         let asked = Asked {
@@ -174,7 +174,11 @@ impl Encounters {
             words: self.search.trim().to_lowercase(),
             filter: filter.clone(),
             sort: self.sort,
-            here: rows.iter().filter_map(once).collect(),
+            here: self
+                .rows(table)
+                .iter()
+                .filter_map(|row| row.roster_identity(snapshot))
+                .collect(),
             recent: if recent {
                 self.recent.clone()
             } else {
@@ -290,12 +294,7 @@ impl Encounters {
             return (0, "");
         };
         let rows = self.rows(table).iter().filter(|row| {
-            let Some(entry) = row.entry(&snapshot.catalogue) else {
-                return false;
-            };
-            entry.id == creature.stat_id()
-                && snapshot.npc_name_for(entry, &row.overrides)
-                    == creature.stat.map(|_| creature.name.as_str())
+            row.npc_id().or_else(|| row.id_in(&snapshot.catalogue)) == Some(creature.id)
         });
         let place = if table == Table::Roster {
             "roster"
@@ -351,17 +350,13 @@ impl Encounters {
         };
         let words = words.trim().to_lowercase();
         let rows = self.rows(Table::Roster);
-        let here = |id| {
-            rows.iter()
-                .any(|row| row.id_in(&snapshot.catalogue) == Some(id))
-        };
         let party = snapshot.run_party().iter();
         party
             .filter(|member| member.lower.contains(&words))
             .filter_map(|member| snapshot.creature(member.entry.id))
             .map(|creature| ResultRow {
                 creature: Arc::clone(creature),
-                in_roster: here(creature.id),
+                in_roster: creature.in_rows(rows, snapshot),
             })
             .collect()
     }
@@ -400,9 +395,6 @@ impl Encounters {
         let (Some(draft), Some(snapshot)) = (&self.open.draft, &self.snapshot) else {
             return words;
         };
-        if group.problem.is_some() {
-            return words;
-        }
         let new = edit::group_rows(group);
         let mut plan = draft.more.clone();
         plan.include_sides(&new, &group.sides);

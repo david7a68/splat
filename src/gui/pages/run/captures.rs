@@ -1498,6 +1498,24 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     start(&mut shell, &path);
     index(&mut shell, "Rook Ambry");
     shell.capture("npc-in-encounter__03-npc-in-setup__1200x800");
+    open_ambry(&mut shell);
+    shell.expect_no_target(
+        "id:lookup-world-add-to-fight",
+        "Rook already has a row in Setup",
+    );
+    shell.expect_unclipped("id:lookup-world-in-run");
+    shell.capture_step("npc-in-encounter__04-lookup-in-setup");
+    shell.click("id:lookup-world-in-run");
+    assert_eq!(selected(&mut shell), "Rook Ambry");
+    if shell.lookup_open() {
+        shell.click("Close Lookup");
+    }
+    on_run(&mut shell, |run| run.page.select_setup(0));
+    shell.press("ctrl-g");
+    shell.type_text("Rook Ambry");
+    shell.expect_contains("Show Rook Ambry");
+    shell.press("enter");
+    assert_eq!(selected(&mut shell), "Rook Ambry");
     shell.click("Prep");
     shell.expect_words("No prep notes yet");
     shell.click_through(&["Open in Encounters", "Read-aloud and notes"]);

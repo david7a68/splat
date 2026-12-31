@@ -34,7 +34,11 @@ impl RunCreature {
 
     pub fn definition(&self) -> Arc<Entry> {
         match &self.npc_stat {
-            Some(stat) => Arc::new(crate::world::npc_definition(stat.clone(), &self.entry.name)),
+            Some(stat) => Arc::new(crate::world::npc_definition(
+                stat.clone(),
+                &self.entry.name,
+                self.entry.id,
+            )),
             None => Arc::clone(&self.entry),
         }
     }
@@ -49,6 +53,7 @@ pub enum ArrivalFocus {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct AdHoc {
     pub(crate) arrival: Option<uuid::Uuid>,
+    pub(crate) npc: Option<Uuid>,
     pub query: String,
     pub picked: Option<Arc<RunCreature>>,
     pub count: String,
@@ -216,6 +221,7 @@ impl AdHoc {
     pub fn reset_overrides(&mut self) {
         *self = Self {
             arrival: self.arrival,
+            npc: self.npc,
             query: std::mem::take(&mut self.query),
             picked: self.picked.take(),
             ..Self::default()
@@ -268,7 +274,13 @@ impl AdHoc {
         let name = self.name().to_owned();
         let entry = match &self.picked {
             Some(creature) => creature.definition(),
-            None => Arc::new(made_up_entry(&name, checked.hp.unwrap_or(1), checked.ac)),
+            None => {
+                let entry = made_up_entry(&name, checked.hp.unwrap_or(1), checked.ac);
+                Arc::new(match self.npc {
+                    Some(id) => crate::world::npc_definition(entry, &name, id),
+                    None => entry,
+                })
+            }
         };
         let id = self.arrival.unwrap_or_else(crate::hermetic::new_uuid);
         let member = (entry, checked.count, checked.overrides);
@@ -282,6 +294,10 @@ impl AdHoc {
 pub(crate) struct Npcs(HashSet<Uuid>);
 
 impl Npcs {
+    pub(crate) fn here(ids: impl Iterator<Item = Uuid>) -> Self {
+        Self(ids.collect())
+    }
+
     pub(crate) fn add(&mut self, id: Uuid, name: &str, count: u64) -> Result<(), String> {
         if count != 1 {
             return Err(format!(
@@ -290,6 +306,16 @@ impl Npcs {
         }
         if !self.0.insert(id) {
             return Err(format!("{name} is already in this fight."));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn add_group(&mut self, group: &RunGroup) -> Result<(), String> {
+        for member in &group.members {
+            if let Some(id) = crate::world::run_npc_id(&member.entry) {
+                let name = member.overrides.name.as_ref().unwrap_or(&member.entry.name);
+                self.add(id, name, member.count)?;
+            }
         }
         Ok(())
     }
@@ -307,6 +333,11 @@ impl Run {
     }
 
     pub fn pick_creature(&mut self, id: uuid::Uuid) {
+        if let Some((index, _)) = self.arrivals_in_run().get(&id) {
+            self.select_arrival(*index);
+            return;
+        }
+        self.ad_hoc.npc = None;
         self.ad_hoc.picked = self.creatures.get(id).cloned();
         self.ad_hoc.query.clear();
         self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Hp));
@@ -318,9 +349,18 @@ impl Run {
     }
 
     pub fn made_up(&mut self, name: &str) {
+        self.ad_hoc.npc = None;
         self.ad_hoc.picked = None;
         self.ad_hoc.query = name.to_owned();
         self.show_arrivals();
+    }
+
+    fn npcs(&self) -> Npcs {
+        Npcs::here(self.arrivals_in_run().into_keys())
+    }
+
+    pub(super) fn check_people(&self, group: &RunGroup) -> Result<(), String> {
+        self.npcs().add_group(group)
     }
 
     pub fn add_to_fight_reason(&self, stat_block: &Entry) -> Option<String> {
@@ -361,6 +401,9 @@ impl Run {
             return Err(ENDED.to_owned());
         }
         let row = self.rows().get(index).ok_or("This creature is gone.")?;
+        if let Some(id) = crate::world::run_npc_id(&row.definition) {
+            self.npcs().add(id, &row.name, 1)?;
+        }
         let changes = row.changes.as_ref();
         let mut changes = changes.map_or_else(Overrides::default, |it| it.overrides.clone());
         let base = Base::of(&row.definition, &row.side);
@@ -431,8 +474,13 @@ impl Run {
         let bonus = base.as_ref().map_or(Some(0), |base| base.initiative_bonus);
         let blank = self.blank_initiative(form.side(), bonus);
         let ready = if self.takes_arrivals() {
-            form.checked(base.as_ref())
-                .and_then(|checked| Ok((checked, blank.total(&form.total)?)))
+            form.checked(base.as_ref()).and_then(|checked| {
+                let person = form.picked.as_ref().filter(|row| row.npc_stat.is_some());
+                if let Some(id) = person.map(|row| row.entry.id).or(form.npc) {
+                    self.npcs().add(id, form.name(), checked.count)?;
+                }
+                Ok((checked, blank.total(&form.total)?))
+            })
         } else {
             Err(ENDED.into())
         };

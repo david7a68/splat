@@ -21,7 +21,9 @@ and difficulty before you choose where to add a creature.
    **Add** to see how the creature would change the starting XP and difficulty.
    Type a count before the name, such as `6 goblin minion`. Enter and **Add** in the
    result or stat block add that many.
+   Each World NPC can join once. Two NPCs can share a name and a stat block.
    In **Groups**, **Add** puts available members in the starting roster.
+   If a member would repeat a World NPC, the whole group stays out.
    **Keep as a later wave** copies the complete group into this encounter as reinforcements.
    You can edit the copy without changing the original or the starting XP.
 3. Add participants and choose their sides. **Party** and **Enemies** are
@@ -307,6 +309,8 @@ creature that exists only in this run. You can select a participant, then reopen
 **Add to fight** to finish the entry. A made-up name can have up to 120 characters.
 When you change creatures, the fields keep your edits. Choose **Reset to defaults**
 to clear those edits and keep the selected creature.
+For a World NPC already in the fight, choose **Show** followed by the name to
+go to that participant in Setup or during play.
 
 **Encounter groups** shows how many of the available groups are on the page.
 To find another, type its name in **Find a creature or a group**. A group that

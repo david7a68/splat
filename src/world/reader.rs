@@ -2473,7 +2473,7 @@ impl Reader {
             title: index.reader_title(item).to_owned(),
             kind_line: format!("{kind} · {}{}", item.owner, path.unwrap_or_default()),
             add_log: self.can_log(item, index),
-            fight: fight.filter(|fight| self.sides.is_none() || !fight.npc || !here),
+            fight: fight.filter(|fight| self.sides.is_none() || fight.npc.is_none() || !here),
         }
     }
 
