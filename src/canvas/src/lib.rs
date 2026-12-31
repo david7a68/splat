@@ -360,6 +360,9 @@ pub struct TextCard {
     /// The card and the side that an arrow to this new card starts from.
     #[serde(default)]
     pub from: Option<(String, Side)>,
+    /// Only this unchanged arrow may go with an emptied card. Older drafts have no such proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_arrow: Option<Value>,
     /// This draft made the card. It stays true after the first save.
     #[serde(default)]
     pub made: bool,
@@ -376,6 +379,7 @@ impl TextCard {
             at: Some(at),
             words,
             from: None,
+            original_arrow: None,
             made: true,
             base: Print::of(&board.bytes),
             wrote: None,
@@ -392,25 +396,31 @@ impl TextCard {
             at: None,
             words: words.clone(),
             from: None,
+            original_arrow: None,
             made: false,
             base: Print::of(&board.bytes),
             wrote: None,
         })
     }
 
-    /// This draft made the card and has no words now, and the card has no arrow but the one that came
-    /// with it. An arrow or a label from another program keeps the card.
+    /// Take the reviewed board as the new base, keeping what this draft created.
+    pub fn on_board(&self, board: &Board) -> Option<Self> {
+        let mut fresh = Self::open(board, &self.id)
+            .or_else(|| Some(Self::new(board, self.at?, String::new())))?;
+        fresh.words.clone_from(&self.words);
+        fresh.made = self.made;
+        fresh.from.clone_from(&self.from);
+        fresh.original_arrow.clone_from(&self.original_arrow);
+        Some(fresh)
+    }
+
     pub fn emptied(&self, board: &Board) -> bool {
-        let from = self.from.as_ref().map(|(from, _)| from.as_str());
-        let mut edges = board.layout.document.edges.iter();
         self.made
             && self.words.is_empty()
             && board.card(&self.id).is_some()
-            && edges.all(|edge| {
-                let ends = [&edge["fromNode"], &edge["toNode"]].map(Value::as_str);
-                let label = edge["label"].as_str().unwrap_or_default();
-                !ends.contains(&Some(&self.id))
-                    || label.is_empty() && from.is_some() && ends == [from, Some(&self.id)]
+            && board.layout.document.edges.iter().all(|edge| {
+                let touches = edge["fromNode"] == self.id || edge["toNode"] == self.id;
+                !touches || self.original_arrow.as_ref() == Some(edge)
             })
     }
 
@@ -444,6 +454,7 @@ impl TextCard {
                     let to = (x, y, width, height);
                     board.arrow(from, id, "", Some(*side), to).ok()
                 });
+                let original = arrow.as_deref().cloned();
                 let object = match arrow {
                     Some(_) => "text card and arrow",
                     None => "text card",
@@ -455,6 +466,7 @@ impl TextCard {
                     })));
                     doc.edges.extend(arrow);
                 })?;
+                self.original_arrow = original;
             }
             (
                 Some(Card {
@@ -1610,6 +1622,19 @@ mod tests {
         recovered.words.push_str("More");
         assert!(recovered.save(&mut board, (276, 180)).is_err());
         assert_eq!(fs::read_to_string(&board.path).unwrap(), edit);
+
+        // Only a draft with the original arrow can remove a linked card on review.
+        let first = board.add("Bell.md", None, 0, 0, 200, 180).unwrap();
+        let mut linked = TextCard::new(&board, (300, 0), "At dawn".into());
+        linked.from = Some((first, Side::Right));
+        linked.save(&mut board, (276, 100)).unwrap();
+        linked.words.clear();
+        let mut saved = serde_json::to_value(linked).unwrap();
+        let current: TextCard = serde_json::from_value(saved.clone()).unwrap();
+        assert!(current.emptied(&board));
+        saved.as_object_mut().unwrap().remove("original_arrow");
+        let earlier: TextCard = serde_json::from_value(saved).unwrap();
+        assert!(!earlier.emptied(&board), "keep an arrow of unknown origin");
     }
 
     #[test]

@@ -3501,7 +3501,9 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     // its arrow, also after a later review. A label or an arrow from the other program keeps it.
     let mut expected = file.clone();
     expected["nodes"][0]["color"] = json!("4");
-    for way in ["now", "later", "label", "arrow"] {
+    for way in [
+        "now", "later", "label", "arrow", "parallel", "replaced", "colour",
+    ] {
         pull(&mut shell);
         shell.click("Text card");
         shell.type_text("Never mind");
@@ -3513,6 +3515,14 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         outside["nodes"][0]["color"] = json!("4");
         match way {
             "label" => outside["edges"][0]["label"] = json!("Heard at dawn"),
+            "parallel" => {
+                let mut extra = outside["edges"][0].clone();
+                extra["id"] = json!("another");
+                extra["color"] = json!("3");
+                outside["edges"].as_array_mut().unwrap().push(extra);
+            }
+            "replaced" => outside["edges"][0]["id"] = json!("another"),
+            "colour" => outside["edges"][0]["color"] = json!("3"),
             "arrow" => {
                 let mut back = outside["edges"][0].clone();
                 back["id"] = json!("back");

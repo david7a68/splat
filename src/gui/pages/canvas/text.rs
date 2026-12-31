@@ -452,13 +452,9 @@ impl State {
             }
             return;
         }
-        let new = || Some(TextCard::new(board, v.card.at?, String::new()));
-        let Some(mut fresh) = TextCard::open(board, &v.card.id).or_else(new) else {
+        let Some(fresh) = v.card.on_board(board) else {
             return;
         };
-        fresh.words.clone_from(&v.card.words);
-        fresh.made = v.card.made;
-        fresh.from.clone_from(&v.card.from);
         let mut visit = Visit::new(fresh, Save::Dirty(SaveDeadline::edited_now(None)));
         visit.measure(board.card(&visit.card.id), window);
         let made = made.map(|_| visit.card.id.clone());
