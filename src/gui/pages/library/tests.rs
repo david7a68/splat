@@ -6746,7 +6746,7 @@ fn share_to_package() {
 
     // Two requirements have the same name. Only the selected ID moves, even
     // when a sync takes the destination between the warning and the press.
-    let [east, west] = guard_requirements(&mut shell);
+    let [east, west] = guard_requirements(&mut shell, "");
     let file = package.join("Gate duty.md");
     let both = read(&file);
     reload(&mut shell);
@@ -6783,12 +6783,20 @@ fn share_to_package() {
         read(&file),
         one.replace(&east.to_string(), &replacement.to_string())
     );
+    // West cannot undo the shared rule while it still points to East's copy.
+    let linked = read(&file);
+    let undo_west = "Undo copy West/Guard.md to Ashen Marches/Guard 2.md";
+    shell.click(undo_west);
+    shell.expect_contains("Gate duty.md changed on disk");
+    assert_eq!(read(&file), linked);
+    assert_eq!(read(&second), western);
+    assert_eq!(read(&third), eastern);
     shell.click("Undo copy East/Guard.md to Ashen Marches/Guard 3.md");
     loaded(&mut shell);
     assert!(!third.exists());
     assert_eq!(read(&second), western);
     assert_eq!(read(&file), one);
-    shell.click("Undo copy West/Guard.md to Ashen Marches/Guard 2.md");
+    shell.click(undo_west);
     loaded(&mut shell);
     assert!(!second.exists());
     assert_eq!(read(&file), both);
@@ -6885,7 +6893,7 @@ fn share_to_package() {
     shell.expect_contains("a link by name asks which one to open.");
 }
 
-fn guard_requirements(shell: &mut Shell) -> [uuid::Uuid; 2] {
+fn guard_requirements(shell: &mut Shell, orders: &str) -> [uuid::Uuid; 2] {
     let root = shell.campaign().path;
     let guards = ["East", "West"].map(|side| {
         let text = crate::library::note_text("Guard", "rule", None) + &format!("\n{side} gate.\n");
@@ -6896,15 +6904,19 @@ fn guard_requirements(shell: &mut Shell) -> [uuid::Uuid; 2] {
         &crate::library::note_text("Gate duty", "rule", None),
         &guards.map(crate::content_workspace::EntryRef::id),
     );
-    std::fs::write(package_folder(shell).join("Gate duty.md"), rule).unwrap();
+    std::fs::write(package_folder(shell).join("Gate duty.md"), rule + orders).unwrap();
     shell.reload_index(Some(guards[0]));
     guards
 }
 
 #[test]
 fn package_dependency_layout() {
+    // A pane puts repairs directly below a short rule. Give it enough orders to fill the reader.
+    let orders: String = (1..=80)
+        .map(|post| format!("\nPost {post} checks the gate at the change of watch.\n"))
+        .collect();
     let views = crate::gui::harness::layouts("library-package-links", Seed::Campaign, |shell| {
-        guard_requirements(shell);
+        guard_requirements(shell, &orders);
         library(shell);
         scope(shell, "Ashen Marches");
         search(shell, "Gate duty");

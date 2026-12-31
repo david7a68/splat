@@ -462,8 +462,16 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     /// A later write of Splat ends the Undo of words. A removed file can come back as long as its
     /// path is free: the act holds the only copy of its words.
     pub fn check_receipts(&self) -> Result<(), String> {
+        self.check_receipts_except(None)
+    }
+
+    fn check_receipts_except(&self, restored: Option<&Path>) -> Result<(), String> {
         let mut files = self.files.iter().zip(&self.receipts);
-        let again = files.find(|(file, at)| file.after.bytes().is_some() && at.ended());
+        let again = files.find(|(file, at)| {
+            file.after.bytes().is_some()
+                && at.ended()
+                && !(Some(file.path.as_path()) == restored && file.before.bytes().is_some())
+        });
         if let Some((file, _)) = again {
             return Err(Refusal::Changed.words(&file.path));
         }
@@ -727,6 +735,13 @@ impl FileAct<String, String> {
 }
 
 impl FileAct<Option<String>, String> {
+    /// Several copies can update links in the same host. Undoing the later one
+    /// restores the earlier host words. A new file still needs its own receipt.
+    pub fn undo_linked_copy(&self, host: &Path) -> Result<(), String> {
+        self.check_receipts_except(Some(host))?;
+        self.write_back(None)
+    }
+
     /// The same action, when it replaced one file that was there.
     pub fn replacement(&self) -> Option<FileAct<String, String>> {
         let [change] = self.files.as_slice() else {

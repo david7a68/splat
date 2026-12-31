@@ -4178,7 +4178,7 @@ impl LinkedCopy {
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
         match self.act.changed_file() {
             Some(file) if file != link => Err(COPY_CHANGED.into()),
-            _ => self.act.undo(),
+            _ => self.act.undo_linked_copy(&link),
         }
     }
 }
