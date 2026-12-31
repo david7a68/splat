@@ -2430,6 +2430,13 @@ fn journey_table_choices_draw_only_the_visible_rows() {
                 shell.expect_unclipped("id:older-results");
                 shell.expect_unclipped(Query::under("current-result", "Dismiss this message"));
                 let next = if host == "plan" { "Title" } else { NOTES };
+                if host == "plan" {
+                    let length = shell.expect_unclipped("How long");
+                    assert!(
+                        !bar.intersects(&length),
+                        "{bar:?} over duration at {length:?}"
+                    );
+                }
                 for control in [
                     "Table for new rolls",
                     "Roll all 3",
@@ -4080,16 +4087,21 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
             let edges = [list + FOCUS_WIDTH, filter + HAIRLINE_WIDTH];
             assert_eq!(edges[0], edges[1], "one right edge");
         };
+        let above_result = |shell: &mut Shell| {
+            let events = ids(shell);
+            assert!(events.len() >= 3);
+            let bar = shell.expect_unclipped("Window results");
+            for id in events.iter().rev().take(3) {
+                let line = shell.expect_unclipped(&row(id));
+                assert!(line.bottom() <= bar.top(), "{line:?} behind {bar:?}");
+            }
+        };
+        above_result(shell);
         shell.capture_step("timeline-head__alone");
         one_edge(shell);
         shell.press("ctrl-k");
         assert!(shell.lookup_open());
-        let events = ids(shell);
-        let bar = shell.expect_unclipped("Window results");
-        for id in events.iter().rev().take(3) {
-            let line = shell.expect_unclipped(&row(id));
-            assert!(line.bottom() <= bar.top(), "{line:?} behind {bar:?}");
-        }
+        above_result(shell);
         shell.capture_step("timeline-head__lookup");
         let search = shell.expect_unclipped("Search the timeline");
         // The tabs are a menu only where they do not fit.
