@@ -2424,7 +2424,8 @@ for each name, `XS` under its heading. Fit its actions between the name and the 
 Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
-Keep the value beside the name when there are no actions. Leave no gap for absent buttons.
+With no actions, keep the value beside the name. Align a group's values after the longest
+visible name. Leave spare width after the value, before History and the menu.
 Put the value with the name and give the actions the full width below when that saves height
 or keeps a button label whole. Count all the rows and include any extra lines of the name.
 Include the tracker in the spoken names of repeated actions in the panel and tiles.

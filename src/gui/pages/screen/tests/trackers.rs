@@ -1425,6 +1425,10 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
             souls.top() < count.center().y && count.center().y < souls.bottom(),
             "no actions between {souls:?} and {count:?}"
         );
+        let end = shell.update(|_, window, _| {
+            souls.left() + width(window, Type::Strong, "Souls in the jar")
+        });
+        assert!((count.left() - end - XS).abs() <= px(1.), "{souls:?} to {count:?}");
         for label in [
             "Enter room",
             "Cistern or Sands",

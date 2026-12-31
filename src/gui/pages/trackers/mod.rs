@@ -1062,6 +1062,12 @@ impl View<'_> {
             let name = title(&def.name).flex_1().min_w_0();
             block = block.child(row().child(name).children(history.take()));
         }
+        // With no actions, line up the counts just beyond the longest visible name.
+        let name_width = (grouped && def.quick.is_empty()).then(|| {
+            lines.iter().flatten()
+                .map(|line| kit::measure::width(window, Type::Strong, line))
+                .fold(px(0.), Pixels::max)
+        });
         for line in lines {
             let (value, width, problem) = self.value(key, def, *line, window, cx);
             let (buttons, widths, focused) = self.actions(key, *line, window, cx);
@@ -1075,11 +1081,16 @@ impl View<'_> {
             let words = line.unwrap_or(&def.name);
             let name = title(words).min_w_0();
             if measure::value_in_heading(window, words, &widths, gap, room, aside, width) {
+                let name = if actions.is_none() {
+                    name.when_some(name_width, |name, width| name.w(width))
+                } else {
+                    name.flex_1()
+                };
                 let head = row()
                     .gap(XS)
-                    .child(name.flex_1())
+                    .child(name)
                     .child(value)
-                    .children(history.take());
+                    .children(history.take().map(|tools| tools.ml_auto()));
                 let line = kit::v_flex()
                     .gap(XS)
                     .child(head)

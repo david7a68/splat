@@ -2735,6 +2735,16 @@ fn tracker_panel_layout() {
             shell.expect_no_target("Check rules", "Gold has no marks");
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
+            let [party, keyring] = ["Party", "Keyring"].map(|team| {
+                shell.expect_unclipped(&format!("Set value: Seals · {team}"))
+            });
+            let name = shell.expect_text(Query::under("trackers-scroll", "Keyring"));
+            let end = shell.update(|_, window, _| {
+                use crate::gui::{kit::measure::width, theme::Type};
+                name.left() + width(window, Type::Strong, "Keyring")
+            });
+            assert_eq!(party.left(), keyring.left());
+            assert!((keyring.left() - end - super::XS).abs() <= px(1.), "{name:?} to {keyring:?}");
             // The number stands beside its buttons, as in a tracker with several lines.
             let [number, buy] =
                 ["Set value: Rations", "Buy"].map(|part| shell.expect_unclipped(part));
