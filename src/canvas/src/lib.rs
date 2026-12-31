@@ -222,7 +222,7 @@ impl Edge {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
@@ -601,6 +601,16 @@ impl Board {
         } else {
             Ok(false)
         }
+    }
+
+    /// Show this version of the file, which a write just checked. The board on screen can be older
+    /// or newer than it.
+    pub fn show_checked(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes != self.bytes {
+            self.layout = Revised::new(Layout::read(&self.name, bytes)?);
+            self.bytes = bytes.to_vec();
+        }
+        Ok(())
     }
 
     pub fn put_back(&mut self, path: &Path) -> Result<bool, String> {
@@ -1194,6 +1204,33 @@ impl Board {
         })
     }
 
+    /// Move the start or the end of an arrow to this side of a card. The other end stays.
+    pub fn move_end(&mut self, id: &str, start: bool, to: &str, side: Side) -> Result<(), String> {
+        let edge = self.edge(id).ok_or("Choose an arrow on this canvas.")?;
+        self.card(to).ok_or("Choose a card on this canvas.")?;
+        let (now, other, node, field) = match start {
+            true => (
+                (&edge.from, edge.from_side),
+                &edge.to,
+                "fromNode",
+                "fromSide",
+            ),
+            false => ((&edge.to, edge.to_side), &edge.from, "toNode", "toSide"),
+        };
+        if other == to {
+            return Err("Choose another card for this arrow.".into());
+        }
+        if now.0 == to && now.1 == Some(side) {
+            return Ok(());
+        }
+        self.change(("Moved", "move"), "arrow end", |document| {
+            item(&mut document.edges, id).edit(|edge| {
+                edge[node] = to.into();
+                edge[field] = json!(side);
+            });
+        })
+    }
+
     pub fn remove_edge(&mut self, id: &str) -> Result<(), String> {
         self.edge(id).ok_or("Choose an arrow on this canvas.")?;
         self.change(("Removed", "remove"), "arrow", |document| {
@@ -1445,6 +1482,40 @@ mod tests {
             );
             drop(act);
             assert!(held.upgrade().is_none(), "a placement keeps no board");
+        }
+    }
+
+    #[test]
+    fn moving_an_arrow_end_keeps_the_rest_of_the_arrow() {
+        let root = tempfile::tempdir().unwrap();
+        let mut board = Board::create((Uuid::nil(), root.path()), "Ferry").unwrap();
+        let card = |id: &str, x: i32| json!({"id": id, "type": "text", "text": id, "x": x, "y": 0, "width": 90, "height": 60});
+        let arrow = json!({"id": "ab", "fromNode": "a", "fromSide": "right", "toNode": "b",
+            "toEnd": "none", "label": "Six hours", "plugin": [1, 2]});
+        let original = json!({"nodes": [card("a", 0), card("b", 200), card("c", 400)],
+            "edges": [arrow]});
+        outside::write(&board.path, original.to_string()).unwrap();
+        board.refresh().unwrap();
+        for (start, to, side, node, field) in [
+            (false, "c", Side::Top, "toNode", "toSide"),
+            (false, "b", Side::Bottom, "toNode", "toSide"),
+            (true, "c", Side::Left, "fromNode", "fromSide"),
+            (true, "a", Side::Top, "fromNode", "fromSide"),
+        ] {
+            board.move_end("ab", start, to, side).unwrap();
+            let mut expected = original.clone();
+            expected["edges"][0][node] = to.into();
+            expected["edges"][0][field] = json!(side);
+            let saved = fs::read(&board.path).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&saved).unwrap(), expected);
+            let act = board.wrote.take().unwrap().act;
+            board.move_end("ab", start, to, side).unwrap();
+            assert!(board.wrote.is_none(), "the same place writes nothing");
+            let other = if start { "b" } else { "a" };
+            assert!(board.move_end("ab", start, other, side).is_err());
+            assert_eq!(fs::read(&board.path).unwrap(), saved);
+            act.undo().unwrap();
+            board.refresh().unwrap();
         }
     }
 

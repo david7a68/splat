@@ -6,6 +6,9 @@ use std::collections::HashMap;
 type Rect = Bounds<Pixels>;
 type P = Point<Pixels>;
 
+/// The dot at an end that moves.
+const DOT: Pixels = px(12.);
+
 #[derive(Clone)]
 struct Route {
     edge: usize,
@@ -36,6 +39,11 @@ fn end(rect: Rect, side: Option<Side>, other: Rect) -> (P, P) {
     }
 }
 
+/// How far a curve goes straight out of a card.
+fn reach(d: P) -> f32 {
+    (d.magnitude() as f32 * 0.4).clamp(12., 180.)
+}
+
 impl Route {
     fn shape(&mut self, board: &Board, layout: &geometry::Layout, slide: Option<Slide>) {
         let edge = &board.edges()[self.edge];
@@ -51,7 +59,7 @@ impl Route {
         let (a, da) = end(from, edge.from_side, to);
         let (b, db) = end(to, edge.to_side, from);
         let d = b - a;
-        let reach = (d.magnitude() as f32 * 0.4).clamp(12., 180.);
+        let reach = reach(d);
         let push = if d.x.abs() >= d.y.abs() {
             point(px(0.), self.lane.y)
         } else {
@@ -59,17 +67,8 @@ impl Route {
         } * (4. / 3.);
         let (p, q) = (a + da * reach + push, b + db * reach + push);
         self.controls = [p, q];
-        self.points = std::array::from_fn(|i| {
-            let t = i as f32 / 16.;
-            let u = 1. - t;
-            a * (u * u * u) + p * (3. * u * u * t) + q * (3. * u * t * t) + b * (t * t * t)
-        });
-        self.fits = self
-            .points
-            .windows(2)
-            .map(|p| (p[0] - p[1]).magnitude())
-            .sum::<f64>()
-            >= f64::from(f32::from(self.width + S));
+        self.points = std::array::from_fn(|i| on_curve([a, p, q, b], i as f32 / 16.));
+        self.fits = self.length() >= f64::from(f32::from(self.width + S));
         let first = self.points[0];
         let (lo, hi) = self
             .points
@@ -83,6 +82,28 @@ impl Route {
                 self.points[8] + half,
             ));
         }
+    }
+
+    fn length(&self) -> f64 {
+        let steps = self.points.windows(2);
+        steps.map(|p| (p[0] - p[1]).magnitude()).sum()
+    }
+
+    /// The point on the curve at this distance from its start or its end.
+    fn along(&self, start: bool, mut distance: f64) -> P {
+        let mut points = self.points;
+        if !start {
+            points.reverse();
+        }
+        for p in points.windows(2) {
+            let step = p[1] - p[0];
+            let length = step.magnitude();
+            if length >= distance {
+                return p[0] + step * (distance / length.max(0.01)) as f32;
+            }
+            distance -= length;
+        }
+        points[16]
     }
 
     fn distance(&self, at: P) -> f64 {
@@ -193,12 +214,17 @@ pub(super) struct Line {
 pub(super) struct Visible {
     pub(super) lines: Vec<Line>,
     revealed: Option<usize>,
+    /// The line that the pointer lights up.
+    hot: Option<usize>,
 }
 
 impl Line {
     fn seen(&self, revision: Revision) -> Seen {
         let index = self.route.edge;
         Seen { revision, index }
+    }
+    pub(super) fn index(&self) -> usize {
+        self.route.edge
     }
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
@@ -376,7 +402,11 @@ pub(super) fn visible(
         .hovered_arrow
         .take()
         .and_then(|edge| lines.binary_search_by_key(&edge, |l| l.route.edge).ok());
-    let mut arrows = Visible { lines, revealed };
+    let mut arrows = Visible {
+        lines,
+        revealed,
+        hot: None,
+    };
     let hover = view.contains(&mouse).then(|| arrows.hover(mouse)).flatten();
     arrows.revealed = None;
     if let Some(i) = hover {
@@ -387,6 +417,7 @@ pub(super) fn visible(
                 .iter()
                 .any(|c| !c.is_group() && layout.rect(c).contains(&mouse))
         {
+            arrows.hot = Some(i);
             line.tint = colors().accent;
             line.show = !line.edge(board).label.is_empty();
             if line.show && !line.route.fits {
@@ -465,6 +496,17 @@ pub(super) fn landing(
             }),
         );
     }
+    let drop = {
+        let (layout, cards) = (layout.clone(), cards.clone());
+        kit::drag::target_with_feedback(
+            drop,
+            |_: &EndDrag, _| None,
+            cx.listener(move |root, drag: &EndDrag, window, cx| {
+                drag.land(root, &layout, &cards, window);
+                cx.notify();
+            }),
+        )
+    };
     kit::drag::target_with_feedback(
         drop,
         |_: &Pull, _| None,
@@ -495,6 +537,191 @@ pub(super) fn landing(
             cx.notify();
         }),
     )
+}
+
+/// One end of an arrow on its way to a card. The card of the other end stays.
+#[derive(Clone)]
+struct EndDrag {
+    other: Drag,
+    end: End,
+}
+
+impl EndDrag {
+    fn land(
+        &self,
+        root: &mut SplatRoot,
+        layout: &geometry::Layout,
+        cards: &[Card],
+        window: &Window,
+    ) {
+        let mouse = window.mouse_position();
+        let state = root.pages.canvas.viewport();
+        let (inside, at) = (state.scroll.bounds().contains(&mouse), state.point(mouse));
+        if !inside || !matches!(root.pages.canvas.mode, Mode::Browse) {
+            return;
+        }
+        if let Err(why) = unchanged(root, self.other.revision, "Move the arrow again.") {
+            return page::error(root, why);
+        }
+        // On empty space and on the card of its other end, the arrow goes back.
+        let Some(card) = card_at(layout, cards, at, window).filter(|card| card.id != self.other.id)
+        else {
+            return;
+        };
+        let side = side_at(layout.rect(card), at);
+        let End { index, start } = self.end;
+        let state = &mut root.pages.canvas;
+        let moved = state.change(|board| {
+            let id = board.edges()[index].id.clone();
+            board.move_end(&id, start, &card.id, side)
+        });
+        if moved.is_some() {
+            state.resume();
+        }
+    }
+}
+
+/// The side of a card nearest to a point in it.
+fn side_at(rect: Rect, at: P) -> Side {
+    let sides = [
+        (at.x - rect.left(), Side::Left),
+        (rect.right() - at.x, Side::Right),
+        (at.y - rect.top(), Side::Top),
+        (rect.bottom() - at.y, Side::Bottom),
+    ];
+    let nearest = sides.into_iter().min_by_key(|(distance, _)| *distance);
+    nearest.expect("four sides").1
+}
+
+/// The whole targets at the start and the end of an arrow, inside the board and apart from each
+/// other. Beside the card, the arrowhead and the title of the card stay clear. On a short arrow a
+/// target goes nearer to its card.
+fn end_targets(
+    route: &Route,
+    view: Rect,
+    blocked: impl Fn(&Rect) -> bool,
+    words: Option<Rect>,
+) -> [Option<Rect>; 2] {
+    let square = |at, side| Rect::centered_at(at, size(side, side));
+    let spots = |start| {
+        let mut spots = Vec::new();
+        for (step, by) in [12., 10., 8., 6., 4., 2., 0.].into_iter().enumerate() {
+            let at = square(route.along(start, by), theme::MIN_TARGET);
+            if !at.intersects(&view) {
+                continue;
+            }
+            let at = inside(at, view);
+            let dot = square(at.center(), DOT);
+            let covers = words.is_some_and(|words| words.intersects(&dot));
+            spots.push((step + if covers { 7 } else { 0 }, at));
+        }
+        spots
+    };
+    let apart = |a: &(usize, Rect), b: &(usize, Rect)| !a.1.inset(px(0.5)).intersects(&b.1);
+    let [mut starts, mut ends] = [true, false].map(spots);
+    let both = !starts.is_empty() && !ends.is_empty();
+    if both && !starts.iter().any(|a| ends.iter().any(|b| apart(a, b))) {
+        // Too short for two, also when something else is in the way of one.
+        return [None; 2];
+    }
+    for spots in [&mut starts, &mut ends] {
+        spots.retain(|(_, at)| !blocked(at));
+    }
+    if starts.is_empty() || ends.is_empty() {
+        let best = |spots: Vec<(usize, Rect)>| spots.into_iter().min_by_key(|s| s.0).map(|s| s.1);
+        return [best(starts), best(ends)];
+    }
+    let pairs = starts.iter().flat_map(|a| ends.iter().map(move |b| (a, b)));
+    pairs
+        .filter(|(a, b)| apart(a, b))
+        .min_by_key(|(a, b)| (a.0.max(b.0), a.0 + b.0))
+        .map_or([None; 2], |(a, b)| [Some(a.1), Some(b.1)])
+}
+
+/// The handles that move the ends of the selected arrow and of the one under the pointer.
+pub(super) fn ends(
+    root: &SplatRoot,
+    arrows: &Visible,
+    revision: Revision,
+    view: Rect,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let state = &root.pages.canvas;
+    let tab = state.tab().unwrap();
+    if !state.free() || tab.view.motion.is_some() {
+        return Vec::new();
+    }
+    let selected = tab.arrow();
+    let chosen = |line: &Line| selected == Some(&line.edge(&tab.board).id);
+    // Where two arrows share an end, the selected one takes its place first.
+    let hot = arrows.hot.map(|i| &arrows.lines[i]);
+    let hot = hot.filter(|line| !chosen(line));
+    let lines = arrows
+        .lines
+        .iter()
+        .find(|l| chosen(l))
+        .into_iter()
+        .chain(hot);
+    let mut handles = Vec::new();
+    let mut taken = Vec::new();
+    for line in lines {
+        // The visible words of another arrow keep the press.
+        let blocked = |hit: &Rect| {
+            let mut others = arrows.lines.iter().filter(|l| l.index() != line.index());
+            others.any(|other| other.show && other.words().intersects(hit))
+                || taken.iter().any(|other: &Rect| other.intersects(hit))
+        };
+        let words = line.show.then(|| line.words());
+        let targets = end_targets(&line.route, view, blocked, words);
+        taken.extend(targets.into_iter().flatten());
+        let edge = line.edge(&tab.board);
+        for (start, at) in [true, false].into_iter().zip(targets) {
+            let Some(at) = at else { continue };
+            let other = if start { &edge.to } else { &edge.from };
+            let drag = EndDrag {
+                other: Drag {
+                    revision,
+                    id: other.clone(),
+                },
+                end: End {
+                    index: line.index(),
+                    start,
+                },
+            };
+            let arrow = line.seen(revision);
+            let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+                let action = match event.button {
+                    MouseButton::Left => Action::press(event),
+                    MouseButton::Right => Action::Menu(Some(event.position)),
+                    _ => return,
+                };
+                arrow.act(root, action, cx);
+            });
+            let part = if start { "start" } else { "end" };
+            let handle = kit::placed(kit::h_flex(), at)
+                .id(named(&format!("edge-{part}"), &edge.id))
+                .occlude()
+                .items_center()
+                .justify_center()
+                .cursor_grab()
+                .on_any_mouse_down(press)
+                .child(end_dot());
+            #[cfg(test)]
+            let handle = kit::target(
+                handle,
+                format!(
+                    "Move the {part} of {} → {}",
+                    page::title(root, &edge.from),
+                    page::title(root, &edge.to)
+                ),
+            );
+            let begin = cx.listener(|root, drag: &EndDrag, window, cx| {
+                begin(root, &drag.other, Some(Pulled::Moved(drag.end)), window, cx);
+            });
+            handles.push(kit::drag::in_place(handle, drag, begin).into_any_element());
+        }
+    }
+    handles
 }
 
 fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
@@ -607,7 +834,8 @@ pub(super) fn handles(
                     dot,
                     pull,
                     cx.listener(|root, pull: &Pull, window, cx| {
-                        begin(root, &pull.source, Some(pull.side), window, cx)
+                        let pulled = Pulled::New(pull.side);
+                        begin(root, &pull.source, Some(pulled), window, cx)
                     }),
                 )
                 .into_any_element(),
@@ -631,9 +859,13 @@ pub(super) fn handles(
     dots
 }
 
-pub(super) fn paint(arrows: Rc<Visible>, drawing: bool) -> impl IntoElement {
+/// The preview takes the place of an arrow whose end moves.
+pub(super) fn paint(arrows: Rc<Visible>, drawing: bool, moved: Option<usize>) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
         for line in &arrows.lines {
+            if moved == Some(line.index()) {
+                continue;
+            }
             let [p, q] = line.route.controls;
             let points = &line.route.points;
             stroke(
@@ -654,26 +886,167 @@ pub(super) fn paint(arrows: Rc<Visible>, drawing: bool) -> impl IntoElement {
     })
 }
 
-pub(super) fn preview((source, side): (Rect, Option<Side>)) -> impl IntoElement {
-    kit::on_paint(move |bounds, window, _| {
+/// The line from a card to the pointer, or to the side where a moved end would land.
+pub(super) struct Preview {
+    from: Rect,
+    side: Option<Side>,
+    landing: Option<(Rect, Side)>,
+    /// The end that moves, of an arrow on the board.
+    moved: Option<End>,
+    /// At the start and at the end of the arrow.
+    heads: [bool; 2],
+    label: String,
+}
+
+impl Preview {
+    pub(super) fn new(
+        board: &Board,
+        from: Rect,
+        pulled: Option<Pulled>,
+        over: Option<Rect>,
+        at: P,
+    ) -> Self {
+        let mut preview = Self {
+            from,
+            side: None,
+            landing: None,
+            moved: None,
+            heads: [false, true],
+            label: String::new(),
+        };
+        match pulled {
+            None => {}
+            Some(Pulled::New(side)) => preview.side = Some(side),
+            Some(Pulled::Moved(end)) => {
+                let edge = &board.edges()[end.index];
+                preview.side = if end.start {
+                    edge.to_side
+                } else {
+                    edge.from_side
+                };
+                preview.landing = over.map(|rect| (rect, side_at(rect, at)));
+                preview.moved = Some(end);
+                preview.heads = edge.heads();
+                preview.label.clone_from(&edge.label);
+            }
+        }
+        preview
+    }
+
+    /// From the fixed card to the moving end.
+    fn curve(&self, mouse: P) -> [P; 4] {
+        let to = self.landing.map(|(rect, _)| rect);
+        let to = to.unwrap_or(Rect::new(mouse, Default::default()));
+        let (start, dir) = end(self.from, self.side, to);
+        if let Some((rect, side)) = self.landing {
+            let (stop, back) = end(rect, Some(side), self.from);
+            let reach = reach(stop - start);
+            return [start, start + dir * reach, stop + back * reach, stop];
+        }
+        let mut stop = mouse;
+        if self.moved.is_some() {
+            // The dot is under the pointer, and the arrowhead points at it.
+            let by = mouse - start;
+            let length = by.magnitude() as f32;
+            stop = start + by * (1. - f32::from(DOT) / 2. / length.max(f32::from(DOT)));
+        }
+        [
+            start,
+            start + dir * f32::from(theme::MIN_TARGET),
+            start,
+            stop,
+        ]
+    }
+}
+
+/// The place of the words while an end moves: near the middle of the curve or else above or below
+/// it, inside the board and clear of the dot.
+fn label_place(curve: [P; 4], size: gpui::Size<Pixels>, dot: Rect, view: Rect) -> Rect {
+    let near = [8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14];
+    let on_curve = near.map(|i| Rect::centered_at(on_curve(curve, i as f32 / 16.), size));
+    let middle = inside(on_curve[0], view);
+    let rows = [0., -1., 1., -2., 2., -3., 3.];
+    let rows = rows.map(|n| inside(middle + point(px(0.), (size.height + XS) * n), view));
+    let mut places = on_curve.into_iter().chain(rows);
+    places
+        .find(|at| inside(*at, view) == *at && !at.intersects(&dot))
+        .unwrap_or(middle)
+}
+
+/// Over a card, the dot stands beside it as after the drop.
+fn landing_dot([_, _, q, b]: [P; 4]) -> P {
+    b + unit(q - b) * f32::from(theme::MIN_TARGET / 2.)
+}
+
+/// Move a part that the edge of the board would cut.
+fn inside(rect: Rect, view: Rect) -> Rect {
+    let last = (view.bottom_right() - rect.size.into()).max(&view.origin);
+    Rect::new(rect.origin.clamp(&view.origin, &last), rect.size)
+}
+
+fn unit(d: P) -> P {
+    d * (1. / (d.magnitude() as f32).max(0.01))
+}
+
+fn on_curve([a, p, q, b]: [P; 4], t: f32) -> P {
+    let u = 1. - t;
+    a * (u * u * u) + p * (3. * u * u * t) + q * (3. * u * t * t) + b * (t * t * t)
+}
+
+/// The end of an arrow that the DM can hold.
+fn end_dot() -> Div {
+    div()
+        .size(DOT)
+        .rounded_full()
+        .bg(colors().raised)
+        .border(theme::FOCUS_WIDTH)
+        .border_color(colors().accent)
+}
+
+fn label_words(words: String, tint: gpui::Hsla) -> Div {
+    kit::text::one_line(Type::Small, tint, words)
+        .bg(colors().well)
+        .px(XS)
+        .rounded(theme::RADIUS_CONTROL)
+}
+
+pub(super) fn preview(line: Preview, mouse: P, view: Rect, window: &Window) -> Vec<AnyElement> {
+    let mut parts = Vec::new();
+    if line.moved.is_some() {
+        let curve = line.curve(mouse);
+        let at = match line.landing {
+            Some(_) => landing_dot(curve),
+            None => mouse,
+        };
+        let dot = inside(Rect::centered_at(at, size(DOT, DOT)), view);
+        if !line.label.is_empty() {
+            let width = kit::measure::width(window, Type::Small, &line.label) + XS * 2.;
+            let width = width.min(view.size.width - S * 2.);
+            let at = label_place(curve, size(width, Type::Small.line_px()), dot, view);
+            let words = label_words(line.label.clone(), colors().accent);
+            let words = kit::placed(div(), at).child(words);
+            #[cfg(test)]
+            let words = kit::target(words, "Moving label");
+            parts.push(words.into_any_element());
+        }
+        let dot = kit::placed(div(), dot).child(end_dot());
+        #[cfg(test)]
+        let dot = kit::target(dot, "Moving end");
+        parts.push(dot.into_any_element());
+    }
+    let stroke = kit::on_paint(move |bounds, window, _| {
         let mouse = window.mouse_position() - bounds.origin;
-        if source.contains(&mouse) {
+        if line.moved.is_none() && line.from.contains(&mouse) {
             return;
         }
-        let (start, dir) = end(source, side, Rect::new(mouse, Default::default()));
-        stroke(
-            [
-                start,
-                start + dir * f32::from(theme::MIN_TARGET),
-                start,
-                mouse,
-            ],
-            bounds.origin,
-            colors().accent,
-            [false, true],
-            window,
-        );
-    })
+        let mut curve = line.curve(mouse);
+        if line.moved.is_some_and(|end| end.start) {
+            curve.reverse();
+        }
+        stroke(curve, bounds.origin, colors().accent, line.heads, window);
+    });
+    parts.insert(0, stroke.into_any_element());
+    parts
 }
 
 #[derive(Clone, Copy)]
@@ -759,10 +1132,7 @@ impl Seen {
         };
         let edge = board.edges()[self.index].clone();
         let id = &edge.id;
-        let ends = page::Ends {
-            from: edge.from,
-            to: edge.to,
-        };
+        let ends = page::Ends::of(&edge);
         let state = &mut root.pages.canvas;
         if matches!(action, Action::Select | Action::Menu(_)) {
             state.tab_mut().unwrap().selection = Some(page::Selection {
@@ -948,12 +1318,7 @@ pub(super) fn target(
         .justify_center()
         .cursor_pointer()
         .on_any_mouse_down(click)
-        .child(
-            kit::text::one_line(Type::Small, line.tint, words)
-                .bg(colors().well)
-                .px(XS)
-                .rounded(theme::RADIUS_CONTROL),
-        );
+        .child(label_words(words, line.tint));
     (stop.into_any_element(), Some(label.into_any_element()))
 }
 
@@ -1093,4 +1458,93 @@ pub(super) fn bar(
     let origin = best.origin - view.origin;
     let bar = bar.absolute().left(origin.x).top(origin.y);
     Some(Bar::Floating(bar.into_any_element(), best))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        let [x, y, width, height] = [x, y, width, height].map(|v| px(v as f32));
+        Rect::new(point(x, y), size(width, height))
+    }
+
+    fn route(curve: [P; 4]) -> Route {
+        Route {
+            edge: 0,
+            lane: P::default(),
+            width: px(0.),
+            controls: [curve[1], curve[2]],
+            points: std::array::from_fn(|i| on_curve(curve, i as f32 / 16.)),
+            fits: false,
+            bounds: Rect::default(),
+        }
+    }
+
+    /// Two cards at every distance, on all their sides, on an open board and at its edges.
+    #[test]
+    fn moving_ends_and_words_stay_whole_and_apart() {
+        let from = rect(0, 0, 220, 100);
+        let open = rect(-2000, -2000, 5000, 5000);
+        let views = [open, rect(-8, -8, 700, 500), rect(100, 30, 180, 90)];
+        let within = |part: Rect, view: Rect| {
+            let part = part.inset(px(0.05));
+            part.left() >= view.left()
+                && part.top() >= view.top()
+                && part.right() <= view.right()
+                && part.bottom() <= view.bottom()
+        };
+        let mut hidden = 0;
+        for (gap, dy) in (-40..=80)
+            .step_by(3)
+            .flat_map(|gap| (-120..=120).step_by(5).map(move |dy| (gap, dy)))
+        {
+            let to = rect(220 + gap, dy, 220, 100);
+            for (side, other) in SIDES.into_iter().flat_map(|a| SIDES.map(|b| (a, b))) {
+                let line = Preview {
+                    from,
+                    side: Some(side),
+                    landing: Some((to, other)),
+                    moved: None,
+                    heads: [false, true],
+                    label: String::new(),
+                };
+                let curve = line.curve(P::default());
+                let route = route(curve);
+                let words = Rect::centered_at(route.points[8], size(px(30.), px(16.)));
+                for view in views {
+                    let at = format!("{gap} {dy} {side:?} {other:?} {view:?}");
+                    for blocks in [false, true] {
+                        let blocked = |hit: &Rect| blocks && words.intersects(hit);
+                        let targets = end_targets(&route, view, blocked, None);
+                        for target in targets.into_iter().flatten() {
+                            let least = theme::MIN_TARGET - px(0.1);
+                            assert!(target.size.width >= least && target.size.height >= least);
+                            assert!(within(target, view) && !blocked(&target), "{at}");
+                        }
+                        if let [Some(a), Some(b)] = targets {
+                            assert!(!a.inset(px(1.)).intersects(&b), "{at}: {a:?} {b:?}");
+                        }
+                        let apart = (curve[3] - curve[0]).map(|v| v.abs());
+                        if !blocks && view == open {
+                            let room = apart.x.max(apart.y) >= theme::MIN_TARGET;
+                            assert!(!room || targets.iter().all(Option::is_some), "{at}");
+                            hidden += usize::from(targets.iter().all(Option::is_none));
+                        }
+                    }
+                    let dot = Rect::centered_at(landing_dot(curve), size(DOT, DOT));
+                    let dot = inside(dot, view);
+                    assert!(within(dot, view), "{at}: {dot:?}");
+                    for width in [8., 57., 160.] {
+                        let label = label_place(curve, size(px(width), px(16.)), dot, view);
+                        assert!(within(label, view), "{at}: {label:?}");
+                        assert!(!label.inset(px(0.1)).intersects(&dot), "{at}: {label:?}");
+                    }
+                }
+            }
+        }
+        assert!(hidden > 0, "ends that touch have no room for two targets");
+    }
 }
