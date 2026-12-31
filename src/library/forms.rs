@@ -292,7 +292,10 @@ impl Library {
             return Err(format!("{path} is already there."));
         }
         let destinations = splat_content_ui::copy_dialog::destinations(campaigns);
-        let to = destinations.iter().find(|to| to.owner() == owner.key()).ok_or(missing)?;
+        let to = destinations
+            .iter()
+            .find(|to| to.owner() == owner.key())
+            .ok_or(missing)?;
         Ok((owner, to.place(&destinations, &path)))
     }
 

@@ -965,7 +965,9 @@ impl CampaignContent {
     }
 
     pub fn toggle_entry(&mut self, package: Uuid, id: Uuid, checked: bool) {
-        let Some(row) = self.entry_row(id) else { return };
+        let Some(row) = self.entry_row(id) else {
+            return;
+        };
         let Some(snapshot) = &mut self.snapshot else {
             return;
         };

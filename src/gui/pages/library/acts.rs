@@ -426,7 +426,10 @@ pub(super) struct NpcName {
 }
 
 impl NpcName {
-    fn destination(&mut self, index: Option<&crate::lookup::ContentIndex>) -> Result<String, String> {
+    fn destination(
+        &mut self,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> Result<String, String> {
         if let Some((why, seen)) = &self.error
             && crate::world::entry_name_error(why)
         {
@@ -487,7 +490,9 @@ pub(super) fn npc_dialog(
     let title = format!("Make an NPC note for “{}”", form.creature);
     let destination = form.destination(root.app.lookup.index().as_deref());
     let blocked = destination.as_ref().err().cloned();
-    let error = blocked.clone().or_else(|| form.error.as_ref().map(|(why, _)| why.clone()));
+    let error = blocked
+        .clone()
+        .or_else(|| form.error.as_ref().map(|(why, _)| why.clone()));
     let help = destination
         .ok()
         .filter(|_| error.is_none())
@@ -582,7 +587,9 @@ pub(super) fn commands(
         };
         let command = match act {
             Act::Rename => kit::RowCommand::rename(press),
-            Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press).destructive(),
+            Act::Delete => {
+                kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press).destructive()
+            }
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
             Act::Pin => placement::pin_item(placement::PIN_MENU, press),
             _ => kit::RowCommand::menu(

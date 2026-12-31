@@ -1248,7 +1248,9 @@ fn a_required_rule_keeps_its_source_and_its_reason_in_both_lists() {
                 assert!(free_boxes(shell)[&id]);
                 shell.click("Rules and runs");
                 shell.press("ctrl-z");
-                shell.expect_contains(&format!("Campaign → Packages · {result} Press again to undo."));
+                shell.expect_contains(&format!(
+                    "Campaign → Packages · {result} Press again to undo."
+                ));
                 assert_ne!(fs::read(&campaign).unwrap(), before);
                 shell.press("ctrl-z");
                 assert_eq!(fs::read(&campaign).unwrap(), before);

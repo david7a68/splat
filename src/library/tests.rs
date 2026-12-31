@@ -2465,9 +2465,13 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     for folder in ["House", "Court"] {
         let words = format!("Created “Oath” in Marches/{folder}.");
         let undo = format!("Undo create Oath in Marches/{folder}");
-        assert!(bench.library.acts.newest_first().any(|act| {
-            act.words == words && act.undo.as_deref() == Some(undo.as_str())
-        }));
+        assert!(
+            bench
+                .library
+                .acts
+                .newest_first()
+                .any(|act| { act.words == words && act.undo.as_deref() == Some(undo.as_str()) })
+        );
     }
     assert_eq!(bench.undo("Undo create Oath in Marches/Court"), None);
     assert!(!other.exists());
@@ -2475,9 +2479,14 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     bench.open("House/Oath.md");
     bench.library.set_source(true);
     bench.library.edit_draft("Unsent words.");
-    assert!(bench.undo("Undo create Oath in Marches/House").is_some(), "a draft is open");
+    assert!(
+        bench.undo("Undo create Oath in Marches/House").is_some(),
+        "a draft is open"
+    );
     bench.open("Ash.md");
-    let why = bench.undo("Undo create Oath in Marches/House").expect("a draft waits");
+    let why = bench
+        .undo("Undo create Oath in Marches/House")
+        .expect("a draft waits");
     assert!(why.contains("“Oath”") && file.exists(), "{why}");
     bench.open("House/Oath.md");
     assert_eq!(bench.library.draft_text(), "Unsent words.");

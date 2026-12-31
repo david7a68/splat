@@ -1108,7 +1108,10 @@ impl Library {
             self.stale = true;
             self.refocus_draft();
             if let Some(parsed) = self.parsed()
-                && let Some(field) = parsed.fields.iter().find(|field| self.fields.refused.contains_key(field.label))
+                && let Some(field) = parsed
+                    .fields
+                    .iter()
+                    .find(|field| self.fields.refused.contains_key(field.label))
             {
                 self.show_as(Mode::Form);
                 self.focus = Some(Focus::Gap(field.label));

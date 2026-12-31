@@ -853,7 +853,9 @@ fn disk_body(library: &mut Library, file: &FileId, cx: &mut Context<SplatRoot>) 
     let choose = cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
         let library = &mut root.app.library;
         // The file changed again after this was drawn.
-        if library.disk.as_ref() == Some(&seen) && library.edit_before_save().is_some() == edit.is_some() {
+        if library.disk.as_ref() == Some(&seen)
+            && library.edit_before_save().is_some() == edit.is_some()
+        {
             match choice {
                 crate::design::DraftChoice::Keep => library.keep_draft(),
                 crate::design::DraftChoice::Discard => library.lose_draft(),

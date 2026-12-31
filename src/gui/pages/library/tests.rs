@@ -8303,7 +8303,10 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.expect_words(gear);
     shell.click("Discard words in Immunities");
     shell.click("Copy my draft");
-    shell.expect_clipboard(&format!("{draft}\n\n{gear}"), "only Immunities was discarded");
+    shell.expect_clipboard(
+        &format!("{draft}\n\n{gear}"),
+        "only Immunities was discarded",
+    );
     shell.click("Undo discard of Immunities");
     shell.expect_words(immunities);
     assert_eq!(read(&file), disk);
@@ -8315,13 +8318,19 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.click("Copy my draft");
     shell.expect_clipboard(&whole, "Undo restores both fields with their Markdown");
     assert_eq!(read(&file), disk);
-    shell.expect_no_target("Overwrite with my draft", "fix both fields before replacing the file");
+    shell.expect_no_target(
+        "Overwrite with my draft",
+        "fix both fields before replacing the file",
+    );
     shell.expect_contains("Resume editing leaves the file unchanged.");
     shell.click("Resume editing");
     assert_eq!(mode(&mut shell), Mode::Form);
     assert_eq!(read(&file), disk);
     assert_eq!(shell.library_draft(), draft);
-    for (label, words) in [("Gear", "A map to [[Cinder]]"), ("Immunities", "Cold from [[Winter]]")] {
+    for (label, words) in [
+        ("Gear", "A map to [[Cinder]]"),
+        ("Immunities", "Cold from [[Winter]]"),
+    ] {
         shell.scroll_into_view(field(label).as_str());
         shell.replace_in(field(label).as_str(), words);
         assert!(shell.library_draft().contains(words));
