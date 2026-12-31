@@ -214,7 +214,6 @@ pub struct Sessions {
     no_plans: design::memo::Revised<PlannedIn>,
     notes: design::memo::Revised<Vec<Note>>,
     notes_revision: u64,
-    ids: design::memo::Memo<design::memo::Revision, Arc<HashMap<Uuid, usize>>>,
     disk_checks: u64,
     last_check: Option<f64>,
     last_scan: Option<f64>,
@@ -231,7 +230,6 @@ pub struct Sessions {
 
     pub list_search: String,
     list_model: Option<(list::Key, std::rc::Rc<ListModel>)>,
-    list_twins: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashSet<Uuid>>>,
 
     selected: Option<Uuid>,
     draft: Option<Draft>,
@@ -259,8 +257,7 @@ pub struct Sessions {
 
     /// The first note of each day.
     days: HashMap<String, Uuid>,
-    /// Unlike the session list, threads and recaps show no date beside the label.
-    same_label: HashSet<Uuid>,
+    same_label: Arc<HashSet<Uuid>>,
     pub running: Option<Uuid>,
     pub play: play::Play,
     /// The start of play that the DM can take back.
@@ -605,14 +602,10 @@ impl Sessions {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         self.days.clear();
-        self.same_label.clear();
-        let mut first = HashMap::with_capacity(notes.len());
         for note in &notes {
             self.days.entry(note.date.clone()).or_insert(note.id);
-            if let Some(other) = first.insert(note.label(), note.id) {
-                self.same_label.extend([other, note.id]);
-            }
         }
+        self.same_label = Arc::new(super::repeated_labels(&notes));
         let named =
             |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
         if notes.len() != self.notes.len() || !notes.iter().zip(self.notes.iter()).all(named) {
@@ -785,13 +778,8 @@ impl Sessions {
         self.same_label.contains(&id)
     }
 
-    fn distinct_label(&self, note: &Note) -> String {
-        let label = note.label();
-        if self.shares_label(note.id) {
-            format!("{label} ({})", self.relative_file(&note.path))
-        } else {
-            label
-        }
+    pub fn distinct_label(&self, note: &Note) -> String {
+        note.label_in(self.folder.as_deref(), self.shares_label(note.id))
     }
 
     pub fn gv_labeled_note(&mut self, id: Uuid) -> Option<(&Note, String)> {
@@ -804,7 +792,7 @@ impl Sessions {
     /// gone.
     pub fn gv_name_of(&self, id: Uuid) -> Option<String> {
         let place = self.place().filter(|place| place.session == id);
-        self.label_of(id)
+        self.distinct_name(id)
             .or_else(|| place.map(|place| place.label.clone()))
     }
 
@@ -812,7 +800,6 @@ impl Sessions {
     pub fn distinct_name(&self, id: Uuid) -> Option<String> {
         self.place_of(id)
             .map(|at| self.distinct_label(&self.notes[at]))
-            .or_else(|| self.gv_name_of(id))
     }
 
     /// The campaign has no session, and none that is gone is open: each place offers the first one.
@@ -843,7 +830,9 @@ impl Sessions {
     pub fn note_name(&self) -> Option<String> {
         let draft = self.draft.as_ref()?;
         let name = || draft.path.file_stem().unwrap_or_default().to_string_lossy();
-        let label = self.gv_selected_note().map(Note::label);
+        let label = self
+            .gv_selected_note()
+            .map(|note| self.distinct_label(note));
         Some(label.unwrap_or_else(|| name().into_owned()))
     }
 
@@ -1008,7 +997,7 @@ impl Sessions {
                 let to = self.relative_file(&played.path);
                 format!("You are editing {open}. Events from play go to {to}.")
             }
-            false => format!("Events from play go to {}.", played.label()),
+            false => format!("Events from play go to {}.", self.distinct_label(played)),
         })
     }
 
@@ -1035,13 +1024,18 @@ impl Sessions {
         self.play.next_event = None;
     }
 
-    fn label_of(&self, session: Uuid) -> Option<String> {
-        Some(self.notes[self.place_of(session)?].label())
+    /// Keep the number alone only when it identifies the session.
+    pub fn short_label(&self, note: &Note) -> String {
+        if self.folder_read.shared_number(note.number) {
+            self.distinct_label(note)
+        } else {
+            format!("Session {}", note.number)
+        }
     }
 
     pub fn added_to_name(&self, session: Option<Uuid>) -> Option<String> {
         let note = &self.notes[self.place_of(session?)?];
-        Some(format!("Session {}", note.number))
+        Some(self.short_label(note))
     }
 
     pub fn gv_menu_choose(
@@ -1371,7 +1365,7 @@ mod tests {
         assert!(book.undo(act));
         assert_eq!(fought(&sessions, &book), [true, false]);
         let ended = |sessions: &Sessions, id: Uuid| {
-            let words = format!("Play of “{}” ended.", sessions.label_of(id).unwrap());
+            let words = format!("Play of “{}” ended.", sessions.distinct_name(id).unwrap());
             sessions.acts_here().any(|act| act.words == words)
         };
         sessions.select(Some(newest));
@@ -3728,28 +3722,31 @@ mod tests {
 
     #[test]
     fn the_session_being_played_is_one_test_for_the_log_stamp_and_the_party_bar() {
-        let dir = tempfile::tempdir().unwrap();
         for (date, fight, recording) in [
             (Some("2026-05-10"), false, false),
             (Some("2026-05-09"), true, false),
             (Some("2026-05-09"), false, true),
             (None, true, false),
         ] {
-            let note = date.map(|date| Note {
-                id: Uuid::new_v4(),
-                number: 3,
-                title: String::new(),
-                date: date.to_owned(),
-                path: dir.path().join("Session 3.md"),
-                also: Vec::new(),
+            let dir = tempfile::tempdir().unwrap();
+            let created = date.map(|date| {
+                let new = NewNote {
+                    number: 3,
+                    title: "",
+                    date,
+                    campaign: "Test",
+                    template: "",
+                };
+                create_note(dir.path(), &new).unwrap().id
             });
             let mut sessions = Sessions {
-                notes: crate::design::memo::Revised::new(note.into_iter().collect()),
                 running: fight.then(Uuid::new_v4),
                 folder: Some(dir.path().to_owned()),
                 ..Sessions::default()
             };
+            sessions.refresh();
             let current = sessions.current();
+            assert_eq!(current, created);
             sessions.follow_fight(&Book::default());
             if recording {
                 let tool = crate::recording::Tool::Simulated;

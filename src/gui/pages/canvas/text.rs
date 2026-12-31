@@ -1,6 +1,6 @@
 //! The visit owns the words until they reach the board or return to a local draft.
 use super::{Mode, Selection, SplatRoot, State, kit, theme, viewport};
-use crate::canvas::{Card, Content, TextCard};
+use crate::canvas::{Card, Content, Side, TextCard};
 use crate::design::memo::Revision;
 use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::theme::{Type, TypeFace};
@@ -69,8 +69,6 @@ pub(super) struct Visit {
     focus: bool,
     /// Typing or a paste on the board began this visit.
     typed: bool,
-    /// This visit makes the card.
-    new: bool,
 }
 
 pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
@@ -97,7 +95,6 @@ impl Visit {
     }
 
     fn new(card: TextCard, save: Save) -> Self {
-        let new = card.at.is_some();
         Self {
             card,
             pan: None,
@@ -106,7 +103,6 @@ impl Visit {
             fit: true,
             focus: true,
             typed: false,
-            new,
         }
     }
 
@@ -219,6 +215,20 @@ impl State {
             visit.save = Save::Dirty(SaveDeadline::edited_now(None));
         }
         self.mode = Mode::Text(Box::new(visit));
+    }
+
+    /// The first save of this card also writes the arrow to it.
+    pub(super) fn link_text(
+        &mut self,
+        site: super::Site,
+        (from, side): (&str, Side),
+        words: String,
+        window: &Window,
+    ) {
+        self.add_text(site, words, window);
+        if let Mode::Text(visit) = &mut self.mode {
+            visit.card.from = Some((from.to_owned(), side));
+        }
     }
 
     fn resume_text(&mut self, name: &str, id: &str) {
@@ -405,7 +415,7 @@ impl State {
     /// The card that this visit makes.
     pub(super) fn new_text(&self) -> Option<String> {
         match &self.mode {
-            Mode::Text(v) if v.new => Some(v.card.id.clone()),
+            Mode::Text(v) if v.card.made => Some(v.card.id.clone()),
             _ => None,
         }
     }
@@ -429,16 +439,29 @@ impl State {
         let Some(tab) = self.tab() else { return };
         let board = &tab.board;
         let Mode::Text(v) = &self.mode else { return };
-        let Some(mut fresh) = TextCard::open(board, &v.card.id)
-            .or_else(|| Some(TextCard::new(board, v.card.at?, String::new())))
-        else {
+        let made = self.new_text();
+        if v.card.emptied(board) {
+            let ids = [v.card.id.clone()].into();
+            let draft = self.take_text();
+            if self.change(|board| board.remove_cards(&ids)).is_some() {
+                self.leave(made);
+            } else if let Some(draft) = draft {
+                // The card is still there, so the choice is too.
+                let why = self.error.take().unwrap_or_default();
+                self.mode = Mode::Text(Box::new(Visit::new(draft, Save::Review(why))));
+            }
+            return;
+        }
+        let new = || Some(TextCard::new(board, v.card.at?, String::new()));
+        let Some(mut fresh) = TextCard::open(board, &v.card.id).or_else(new) else {
             return;
         };
         fresh.words.clone_from(&v.card.words);
+        fresh.made = v.card.made;
+        fresh.from.clone_from(&v.card.from);
         let mut visit = Visit::new(fresh, Save::Dirty(SaveDeadline::edited_now(None)));
         visit.measure(board.card(&visit.card.id), window);
-        let made = self.new_text();
-        visit.new = made.is_some();
+        let made = made.map(|_| visit.card.id.clone());
         self.take_text();
         self.mode = Mode::Text(Box::new(visit));
         self.save_text();

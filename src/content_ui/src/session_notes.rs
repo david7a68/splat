@@ -12,7 +12,7 @@ use splat_campaign::campaign::StorageFolder;
 pub use splat_campaign::campaign::{CampaignFiles, CampaignFolders};
 pub use splat_content::{properties_yaml, split_note};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -109,7 +109,33 @@ pub struct Note {
     pub also: Vec<PathBuf>,
 }
 
+/// Dates do not appear beside every name, so they cannot distinguish the files.
+pub fn repeated_labels(notes: &[Note]) -> HashSet<Uuid> {
+    let mut first = HashMap::with_capacity(notes.len());
+    let mut shared = HashSet::new();
+    for note in notes {
+        if let Some(other) = first.insert(note.label(), note.id) {
+            shared.extend([other, note.id]);
+        }
+    }
+    shared
+}
+
+pub fn relative_note_path(path: &Path, root: Option<&Path>) -> String {
+    let short = root.and_then(|root| path.strip_prefix(root).ok());
+    short.unwrap_or(path).display().to_string()
+}
+
 impl Note {
+    pub fn label_in(&self, folder: Option<&Path>, shared: bool) -> String {
+        let label = self.label();
+        if shared {
+            format!("{label} ({})", relative_note_path(&self.path, folder))
+        } else {
+            label
+        }
+    }
+
     pub fn label(&self) -> String {
         match self.title.trim() {
             "" => format!("Session {}", self.number),

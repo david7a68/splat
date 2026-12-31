@@ -290,11 +290,18 @@ pub(crate) fn reward_row(
                 "rewards-sessions",
                 "Session for rewards",
                 choices.iter().cloned(),
-                None,
+                shown.as_ref().map(|row| row.offer.note()),
             )
             .placeholder("Choose session")
             .on_select(choose),
         );
+    } else if let Some(shown) = &shown {
+        let label = if history.map(|(label, _, _)| label) == Some(shown.session.as_str()) {
+            "Rewards".into()
+        } else {
+            shown.session.clone()
+        };
+        row = row.child(kit::secondary_text(label).min_w_0());
     }
     let Some(mut shown) = shown else {
         return Some(
@@ -305,12 +312,6 @@ pub(crate) fn reward_row(
     shown.offer.file = history
         .map(|(_, _, file)| file.clone())
         .or_else(|| run?.live_info().map(|row| row.target()));
-    let label = if history.map(|(label, _, _)| label) == Some(shown.session.as_str()) {
-        "Rewards".into()
-    } else {
-        shown.session.clone()
-    };
-    row = row.child(kit::secondary_text(label).min_w_0());
     let add = shown.status == RewardStatus::Available;
     let ready = |run: &Run| !run.needs_save() && run.ended();
     let expected = history

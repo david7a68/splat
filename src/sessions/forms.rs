@@ -98,8 +98,11 @@ impl Form {
         self.editing.as_ref().map(|note| note.id)
     }
 
-    fn label(&self) -> String {
-        let label = self.editing.as_ref().map(Note::label);
+    fn label(&self, sessions: &Sessions) -> String {
+        let label = self
+            .editing
+            .as_ref()
+            .map(|note| sessions.distinct_label(note));
         label.unwrap_or_else(|| "New session".to_owned())
     }
 
@@ -280,7 +283,7 @@ impl Sessions {
         };
         let owner = form.owner();
         let (name, words) = if let Some(note) = &form.editing {
-            let name = format!("details for {}", note.label());
+            let name = format!("details for {}", self.distinct_label(note));
             let words = format!("Discarded {name}.");
             (name, words)
         } else {
@@ -406,16 +409,26 @@ impl Sessions {
         }
         let campaign = self.campaign.clone();
         let title = form.title.trim();
+        let old = self.distinct_label(note);
         let mut act = self
             .with_note(id, |draft| {
                 draft.change_details(note, title, day, number, Names::of(campaign.as_ref()))
             })
             .map_err(|fault| fault.words().to_owned())?;
-        let old = note.label();
         let mut now = note.clone();
         (now.number, now.title) = (number, title.to_owned());
-        let new = now.label();
-        let (words, undo) = if old != new {
+        let renamed = note.label() != now.label();
+        let new = if renamed {
+            let label = now.label();
+            let shared = self
+                .notes
+                .iter()
+                .any(|other| other.id != id && other.label() == label);
+            now.label_in(self.folder.as_deref(), shared)
+        } else {
+            old.clone()
+        };
+        let (words, undo) = if renamed {
             let mut words = format!("Renamed “{old}” to “{new}”.");
             if note.date != day {
                 words.push_str(&format!(" Changed the date to {day}."));
@@ -481,9 +494,9 @@ impl Sessions {
     pub(super) fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
         if let Some(fight) = &book.open_fight
             && let Some(session) = book.run_session(fight.id).filter(|session| *session != new)
-            && let Some(note) = self.gv_note_of(session)
+            && let Some(label) = self.distinct_name(session)
         {
-            let words = format!("{} stays in {}.", fight.name, note.label());
+            let words = format!("{} stays in {label}.", fight.name);
             let run = fight.id;
             self.stays = Some((run, session));
             self.acts.ask(RUN_STAYS, words);
@@ -576,7 +589,7 @@ impl Sessions {
             let owner = form.owner();
             // The words wait for the DM, so the line stays until the form opens.
             self.acts
-                .ask(form_key(owner), form.close_line(&form.label()));
+                .ask(form_key(owner), form.close_line(&form.label(self)));
             self.leave_form();
             self.acts.owned_by(super::files::EACH_PAGE);
             self.acts.offer("Continue editing", move |sessions| {
@@ -650,14 +663,14 @@ impl Sessions {
     fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
         let mut counts = HashMap::new();
         for form in self.unsent_forms() {
-            *counts.entry(form.label()).or_insert(0) += 1;
+            *counts.entry(form.label(self)).or_insert(0) += 1;
         }
         self.unsent_forms().map(move |form| {
-            let mut label = form.label();
+            let mut label = form.label(self);
             if let Some(note) = &form.editing
                 && counts[&label] > 1
             {
-                label.push_str(&format!(" · {}", note.link()));
+                label.push_str(&format!(" · {}", self.relative_file(&note.path)));
             }
             (form, label)
         })
@@ -684,6 +697,11 @@ impl Sessions {
             let (label, line) = if item == CloseWork::Note {
                 let title = self.note_name().unwrap_or_else(|| name.clone());
                 let line = format!("Notes in “{title}” are not saved.");
+                let name = if self.selected.is_some_and(|id| self.shares_label(id)) {
+                    title
+                } else {
+                    name
+                };
                 (name, line)
             } else {
                 let line = format!("Template “{name}” is not saved.");
@@ -704,14 +722,54 @@ impl Sessions {
             };
             items.push((item, label, line, advice));
         }
-        items.extend(self.scene_drafts.texts().map(|(id, words)| {
+        items.extend(self.scene_work());
+        items
+    }
+
+    fn scene_work(&self) -> impl Iterator<Item = (CloseWork, String, String, String)> {
+        // A repeated opening can fill the entire preview. Keep the owner and the first
+        // words after the common start, even when it runs past the end of the preview.
+        let mut starts: HashMap<String, (&str, Option<usize>)> = HashMap::new();
+        let scenes = self
+            .scene_drafts
+            .texts()
+            .map(|(id, words)| {
+                let name = design::short_name(words, "New scene");
+                starts
+                    .entry(name.clone())
+                    .and_modify(|(first, shared)| {
+                        let common = first
+                            .split_whitespace()
+                            .zip(words.split_whitespace())
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        *shared = Some(shared.unwrap_or(common).min(common));
+                    })
+                    .or_insert((words, None));
+                (id, words, name)
+            })
+            .collect::<Vec<_>>();
+        scenes.into_iter().map(move |(id, words, scene)| {
             let session = self.gv_name_of(id);
             let session = session.unwrap_or_else(|| format!("Missing session {id}"));
             let line = format!("The new scene for “{session}” is not added to the plan yet.");
-            let scene = crate::design::short_name(words, "New scene");
+            let scene = if let Some(skip) = starts[&scene].1 {
+                let rest = words
+                    .split_whitespace()
+                    .skip(skip.saturating_sub(2))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let preview = if skip <= 2 || rest.is_empty() {
+                    scene
+                } else {
+                    format!("…{}", design::short_name(&rest, "New scene"))
+                };
+                format!("{session} · {preview}")
+            } else {
+                scene
+            };
             (CloseWork::Scene(id), scene, line, String::new())
-        }));
-        items
+        })
     }
 
     pub fn can_save_on_close(&self, item: CloseWork) -> bool {

@@ -2095,6 +2095,32 @@ fn each_kind_of_result_has_a_second_line() {
     assert_eq!(one_left, [2], "one session still has this title");
 }
 
+#[test]
+fn session_links_show_the_relative_file_only_for_namesakes() {
+    let harbor = || session(Uuid::new_v4(), "Harbor", "Boats.");
+    let (_dir, campaign) = campaign_with(&[
+        ("Sessions/Harbor.md", &harbor()),
+        ("Sessions/South/Harbor.md", &harbor()),
+        (
+            "Sessions/Watch.md",
+            &session(Uuid::new_v4(), "Watch", "Dusk."),
+        ),
+    ]);
+    let index = load(&campaign);
+    for (file, label) in [
+        ("Harbor.md", "Session 1: Harbor (Harbor.md)"),
+        ("South/Harbor.md", "Session 1: Harbor (South/Harbor.md)"),
+        ("Watch.md", "Session 1: Watch"),
+    ] {
+        let target = format!("Sessions/{file}");
+        let WikiLink::Link { words, .. } = index.wiki_link(&target, false, None) else {
+            panic!("missing link to {target}");
+        };
+        assert_eq!(words, label);
+        assert_eq!(leads(&index, &target, None), target);
+    }
+}
+
 /// Where a link leads, in words: a path with its heading, or what else it is.
 fn leads(index: &ContentIndex, words: &str, from: Option<&NoteFile>) -> String {
     let at = |heading: Option<String>| heading.map_or(String::new(), |words| format!("#{words}"));

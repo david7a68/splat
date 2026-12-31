@@ -39,9 +39,18 @@ fn end(rect: Rect, side: Option<Side>, other: Rect) -> (P, P) {
     }
 }
 
-/// How far a curve goes straight out of a card.
-fn reach(d: P) -> f32 {
-    (d.magnitude() as f32 * 0.4).clamp(12., 180.)
+/// The ends of an arrow and its two control points.
+fn curve(from: (Rect, Option<Side>), to: (Rect, Option<Side>), lane: P) -> [P; 4] {
+    let (a, da) = end(from.0, from.1, to.0);
+    let (b, db) = end(to.0, to.1, from.0);
+    let d = b - a;
+    let reach = (d.magnitude() as f32 * 0.4).clamp(12., 180.);
+    let push = if d.x.abs() >= d.y.abs() {
+        point(px(0.), lane.y)
+    } else {
+        point(lane.x, px(0.))
+    } * (4. / 3.);
+    [a, a + da * reach + push, b + db * reach + push, b]
 }
 
 impl Route {
@@ -55,17 +64,9 @@ impl Route {
             }
             r
         };
-        let (from, to) = (card(&edge.from), card(&edge.to));
-        let (a, da) = end(from, edge.from_side, to);
-        let (b, db) = end(to, edge.to_side, from);
-        let d = b - a;
-        let reach = reach(d);
-        let push = if d.x.abs() >= d.y.abs() {
-            point(px(0.), self.lane.y)
-        } else {
-            point(self.lane.x, px(0.))
-        } * (4. / 3.);
-        let (p, q) = (a + da * reach + push, b + db * reach + push);
+        let from = (card(&edge.from), edge.from_side);
+        let to = (card(&edge.to), edge.to_side);
+        let [a, p, q, b] = curve(from, to, self.lane);
         self.controls = [p, q];
         self.points = std::array::from_fn(|i| on_curve([a, p, q, b], i as f32 / 16.));
         self.fits = self.length() >= f64::from(f32::from(self.width + S));
@@ -886,6 +887,14 @@ pub(super) fn paint(arrows: Rc<Visible>, drawing: bool, moved: Option<usize>) ->
     })
 }
 
+/// An arrow that is not on the board yet, to its new card.
+pub(super) fn to_new_card(from: (Rect, Option<Side>), to: Rect) -> impl IntoElement {
+    kit::on_paint(move |bounds, window, _| {
+        let line = curve(from, (to, None), P::default());
+        stroke(line, bounds.origin, colors().accent, [false, true], window);
+    })
+}
+
 /// The line from a card to the pointer, or to the side where a moved end would land.
 pub(super) struct Preview {
     from: Rect,
@@ -935,14 +944,11 @@ impl Preview {
 
     /// From the fixed card to the moving end.
     fn curve(&self, mouse: P) -> [P; 4] {
-        let to = self.landing.map(|(rect, _)| rect);
-        let to = to.unwrap_or(Rect::new(mouse, Default::default()));
-        let (start, dir) = end(self.from, self.side, to);
+        let from = (self.from, self.side);
         if let Some((rect, side)) = self.landing {
-            let (stop, back) = end(rect, Some(side), self.from);
-            let reach = reach(stop - start);
-            return [start, start + dir * reach, stop + back * reach, stop];
+            return curve(from, (rect, Some(side)), P::default());
         }
+        let (start, dir) = end(self.from, self.side, Rect::new(mouse, Default::default()));
         let mut stop = mouse;
         if self.moved.is_some() {
             // The dot is under the pointer, and the arrowhead points at it.

@@ -1461,7 +1461,8 @@ fn rewards_take_back_their_own_bytes_in_any_order() {
             }
             fights.add(0);
             let act = fights.page.it.acts.newest_first().next().unwrap();
-            let said = "Rewards for “Bridge” added under Loot and rewards. XP 200.";
+            let said =
+                "Session 1: Road · Rewards for “Bridge” added under Loot and rewards. XP 200.";
             assert_eq!(act.words, said);
             fights.add(1);
             let xp = "XP this session: 200 for 2 fights.";
