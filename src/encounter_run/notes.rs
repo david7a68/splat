@@ -103,11 +103,19 @@ impl Run {
     pub fn notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
         let problem = self.save_problem();
-        // The close dialog already shows the failed copy above the action to retry it.
-        if let Some(words) = &self.copy_failure
-            && !(self.closing() && problem.is_some())
-        {
-            notes.push(self.file_note(Tone::Error, format!("{} · {words}", self.name)));
+        // The dialog shows a failed copy itself. On the roster, give the
+        // folder link to the choice so all three actions share one line.
+        let copy_error = self
+            .copy_failure
+            .as_ref()
+            .filter(|_| !self.closing() || problem.is_none());
+        if let Some(words) = copy_error {
+            let message = format!("{} · {words}", self.name);
+            notes.push(if problem.is_some() {
+                Note::new(Tone::Error, message)
+            } else {
+                self.file_note(Tone::Error, message)
+            });
         }
         if self.ended()
             && self.show_continue_reason()
@@ -127,13 +135,20 @@ impl Run {
         let refused = self.error.as_ref().filter(says);
         if let Some(problem) = &problem {
             let words = refused.unwrap_or(problem);
-            let keep = |note: Note| note.choice(self.save_fix(), Fix::SaveAsNew);
+            let keep = |tone| {
+                let note = if copy_error.is_some() {
+                    self.file_note(tone, words.clone())
+                } else {
+                    Note::new(tone, words)
+                };
+                note.choice(self.save_fix(), Fix::SaveAsNew)
+            };
             notes.push(match &self.fault {
-                Some(Fault::Changed { file, .. }) => keep(Note::new(Tone::Warning, words)).choice(
+                Some(Fault::Changed { file, .. }) => keep(Tone::Warning).choice(
                     "Replace the file with this fight",
                     Fix::Replace(file.clone()),
                 ),
-                Some(Fault::Gone) => keep(Note::new(Tone::Error, words)),
+                Some(Fault::Gone) => keep(Tone::Error),
                 _ => {
                     let name = &self.name;
                     let words = format!(
