@@ -158,7 +158,10 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     };
     let field = &mut root.pages.run.side_field;
     let in_fight = kit::field::in_context(kit::pane_step::RUN_PAGE, window);
-    if side_open && (!run.page.lookup_open || in_fight) {
+    // With no session, Notes has no editor. The page holds focus when the
+    // compact head hides Dice. Only a real fight control replaces the opener.
+    let control = in_fight && !root.focus.is_focused(window);
+    if side_open && (!run.page.lookup_open || control) {
         // A deliberate move back into the fight changes the opener, also in
         // the compact head. A button must never take Enter from an attack.
         *field = kit::pane_step::Origin::fight_field(window, cx).map(|here| (run.id(), here));
