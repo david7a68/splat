@@ -314,7 +314,6 @@ impl Run {
         self.numbers.push(Number {
             row: self.aimed().cloned(),
             words: number.whole.clone(),
-            open: None,
             ..number
         });
     }
@@ -326,7 +325,11 @@ impl Run {
         let Some(share) = left.first() else {
             return;
         };
-        self.hold(share.clone());
+        // The resumed action owns all rulings again, including any still open.
+        self.hold(Number {
+            open: None,
+            ..share.clone()
+        });
         let shares = self.shares_to_leave();
         if shares.len() != left.len() || !left.iter().all(|share| shares.contains(share)) {
             self.end_number(id);
@@ -358,20 +361,24 @@ impl Run {
             return Vec::new();
         };
         let act = Amount::read(&number.words).and_then(|amount| amount.act(press));
-        let damage = act.ok().filter(|(act, _)| *act == Act::Damage);
         let share = |row: usize| {
             let key = Some(self.rows()[row].key.clone());
             let number = Number {
                 row: key,
                 ..number.clone()
             };
-            match damage {
-                Some((_, amount)) => Number {
+            let open = number.open.or_else(|| self.open_save(row, act.is_err()));
+            match act {
+                Ok((Act::Damage, amount)) => Number {
                     words: self.damage_share(row, amount).to_string(),
-                    open: self.open_save(row),
+                    open,
                     ..number
                 },
-                None => number,
+                Err(_) => Number { open, ..number },
+                Ok(_) => Number {
+                    open: None,
+                    ..number
+                },
             }
         };
         self.targets().into_iter().map(share).collect()
@@ -382,7 +389,7 @@ impl Run {
         let free = self.leaving();
         let free = free.filter(|it| it.row.is_none() && it.typed());
         let mut shares = free.map_or_else(|| self.amount_shares(None), |it| vec![it]);
-        shares.retain(|number| number.words != "0");
+        shares.retain(|number| !number.words.trim().is_empty() && number.words != "0");
         shares
     }
 
@@ -618,14 +625,28 @@ impl Run {
         {
             return;
         }
-        // Escape can leave the action armed. Put its number back with its targets
-        // and rulings if all the shares still wait, just as Resume does.
-        if self.armed().is_some_and(|armed| armed.id == number.id) {
-            self.take_back(number.id);
-            if self.held().is_some_and(|held| held.id == number.id) {
-                self.page.focus = Some(FocusTarget::Amount);
+        // Correct the whole action when it still owns this number.
+        if self
+            .waiting
+            .as_ref()
+            .is_some_and(|cast| cast.is_of(number.id))
+        {
+            if self.armed().is_some() {
+                self.error = Some("Finish the current action before resuming this one.".into());
                 return;
             }
+            self.resume_action();
+        }
+        if self.armed().is_some_and(|armed| armed.id == number.id) {
+            if self.dock.held != Some(number.id) {
+                self.take_back(number.id);
+            }
+            if self.held().is_some_and(|held| held.id == number.id) {
+                self.page.focus = Some(FocusTarget::Amount);
+            } else {
+                self.error = Some("Stop the action before correcting this amount.".into());
+            }
+            return;
         }
         if self.armed().is_some() {
             self.put_action_aside();
@@ -857,12 +878,13 @@ impl Run {
         let mut numbers = self.numbers.iter_mut();
         let number = numbers.find(|number| Some(number.id) == held);
         match (number, words.trim().is_empty()) {
-            (Some(number), true) => {
+            (Some(number), true) if number.open.is_none() => {
                 let id = number.id;
                 self.page.keyboard.for_words = number.by == By::Words;
                 self.end_number(id);
             }
-            (Some(number), false) => {
+            // Replacing the last digit of a correction must not detach its save.
+            (Some(number), _) => {
                 (number.whole, number.words) = (words.clone(), words);
                 if number.by != By::Words {
                     number.by = By::Typing;
@@ -879,7 +901,22 @@ impl Run {
         }
     }
 
+    pub(super) fn correcting_save(&self) -> bool {
+        self.held().is_some_and(|number| number.open.is_some())
+    }
+
+    /// A stopped or recovered save is ruled on its row, outside the live action.
+    pub fn review_damage(&self) -> bool {
+        self.correcting_save() && self.amount_action() == Some(Act::Damage)
+    }
+
     pub fn use_amount(&mut self, press: Option<Act>) {
+        if matches!(press, None | Some(Act::Damage)) && self.review_damage() {
+            self.leave_amount();
+            self.dock.refused = None;
+            self.error = self.blocking_save().map(|_| SAVE_FIRST.into());
+            return self.follow_with_keyboard();
+        }
         let Some(number) = self.leaving() else {
             return;
         };
@@ -948,6 +985,7 @@ impl Run {
             // Healing is not the damage of the action, so the action can still have a number.
             (number.id, number.spell) = (self.next_id(), None);
             number.from = None;
+            number.open = None;
         }
         // Enter does the act again after Undo. No sign gives temporary HP, so that number is over.
         if act == Act::Heal {

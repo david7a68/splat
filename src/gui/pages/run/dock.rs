@@ -79,6 +79,11 @@ pub(super) fn render(
     let saves = run.save_caster().is_some();
     let player = run.player(run.panel_row());
     let (words, hint, goes_on) = match run.enter_does() {
+        Some(Enter::Apply) if run.review_damage() => (
+            "Review",
+            "Return this damage to the row to decide the save.",
+            true,
+        ),
         Some(Enter::Pass) => ("Go on", "The attack deals nothing.", true),
         Some(Enter::MarkSave) => ("Mark", "Mark the result of the death save.", true),
         Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),

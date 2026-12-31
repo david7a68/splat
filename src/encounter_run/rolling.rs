@@ -1837,16 +1837,17 @@ impl Run {
         })
     }
 
-    pub(super) fn open_save(&self, row: usize) -> Option<OpenSave> {
-        self.save_question(row)?;
-        let half = !matches!(
-            self.armed()?.link,
-            RollLink::SaveDc {
-                success: OnSave::NoDamage,
-                ..
-            }
-        );
-        Some(OpenSave { half })
+    pub(super) fn open_save(&self, row: usize, unfinished: bool) -> Option<OpenSave> {
+        let RollLink::SaveDc { success, .. } = &self.armed()?.link else {
+            return None;
+        };
+        // A row cannot keep a computed share until the amount is readable.
+        if !unfinished {
+            self.save_question(row)?;
+        }
+        Some(OpenSave {
+            half: !matches!(success, OnSave::NoDamage),
+        })
     }
 
     pub fn conc_save_bonus(&self, row: usize) -> Option<i64> {
@@ -2936,6 +2937,65 @@ mod tests {
         run.enter();
         assert!(run.amount_refusal().unwrap().contains("Save needed"));
         assert_eq!(run.hps()[1], Some(16));
+
+        // Stop leaves only the row. A correction needs a fresh ruling, even after recovery.
+        let stopped = |reopen: bool, ruled: bool| {
+            let mut run = started();
+            run.use_link(breath());
+            run.add_save_target(1);
+            if ruled {
+                run.set_save(1, Save::Manual(true));
+            }
+            run.edit_amount("5-".into());
+            run.disarm();
+            if reopen {
+                let key = run.row(1).key.clone();
+                let draft = serde_json::to_string(&run.numbers_to_keep(Some(&key))).unwrap();
+                run = started();
+                run.recover_numbers(Some(&key), serde_json::from_str(&draft).unwrap());
+            }
+            run.choose(1, "Correct “5-”");
+            if reopen {
+                run.edit_amount(String::new());
+            }
+            run.edit_amount("5".into());
+            run.enter();
+            run
+        };
+        let mut cases = [
+            stopped(false, false),
+            stopped(true, false),
+            stopped(false, true),
+        ];
+        // An action put aside still has both targets and their different rulings.
+        let mut aside = started();
+        aside.use_link(breath());
+        for row in [1, 2] {
+            aside.add_save_target(row);
+            aside.set_save(row, Save::Manual(row == 1));
+        }
+        aside.edit_amount("5-".into());
+        aside.put_action_aside();
+        aside.choose(1, "Correct “5-”");
+        aside.edit_amount("10".into());
+        aside.enter();
+        let life = |run: &Run| (run.row(1).hp(), run.row(1).temporary_hp);
+        assert_eq!(
+            (cases.each_ref().map(life), aside.hps()),
+            ([(Some(17), 3); 3], vec![Some(17), Some(15), Some(10)]),
+            "stopped, recovered, previously ruled and put aside"
+        );
+        for run in &mut cases {
+            assert_eq!(run.unruled(1).as_deref(), Some("5 damage"));
+            run.choose(1, "Half: apply 2 damage");
+            assert_eq!(life(run), (Some(17), 1));
+            assert!(run.last_log().contains("Guard 1, Fire Breath"));
+            run.undo();
+            assert_eq!(run.unruled(1).as_deref(), Some("5 damage"));
+            run.redo();
+            assert_eq!(life(run), (Some(17), 1));
+            assert_eq!(run.unapplied_note(), None);
+        }
 
         let mut run = started();
         // Same target and amount, different casters. The chosen save owns the Log line.

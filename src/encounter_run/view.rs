@@ -363,6 +363,10 @@ impl Run {
     }
 
     pub fn toggle_target(&mut self, index: usize) {
+        // A correction of a stopped save belongs only to its original target.
+        if self.correcting_save() {
+            self.leave_amount();
+        }
         self.choose_targets(|run| run.put_or_take_target(index));
     }
 
