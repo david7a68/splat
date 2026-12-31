@@ -6148,7 +6148,8 @@ preview do not count.
   the sheet confirms that Inspiration is gone. A character made by hand keeps the saved fields in
   the form and shows any different fight values above them. Outside a fight follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
   for each player, including newer corrections on Party. The header names the source of most members once,
-  when it is not the sheets. When one sheet or form replaces the list, the header uses that member’s source.
+  when it is not the sheets. When one sheet replaces the list, the header uses that member’s source.
+  When a form replaces the list, show the source under the member’s HP so a short header cannot hide it.
   A known starting maximum for a character made by hand counts as its own source. An unread sheet has none.
   A card names a different source (`Glance::mark_sources`). When temporary HP comes from another place,
   name it separately in the card hint, the accessible name and the member reader. The party bar and the

@@ -1284,6 +1284,19 @@ fn a_new_character_form_stands_still() {
             shell.replace_in(Query::under("party-hand-scroll:new", field), words);
         }
         shell.press("ctrl-s");
+        shell.press("ctrl-k");
+        shell.capture_step("party-by-hand__source");
+        let alone = shell.size().width <= px(1200.);
+        assert_eq!(shell.has_target("Back to the party"), alone);
+        if alone {
+            let heading = shell.expect_unclipped("party-hand-heading");
+            let words = shell.drawn_in(heading);
+            assert!(words.contains("HP is the maximum"), "{words}");
+        } else {
+            let card = shell.target_starting("Ana Brightwater · ");
+            shell.expect_unclipped(&card);
+        }
+        shell.press("escape");
         // Beside the fields, the open conditions are whole where the window has the room.
         shell.scroll_into_view("Conditions");
         shell.click("Conditions");
@@ -3943,10 +3956,12 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
     shell.press("enter");
     assert!(shows_hp(&mut shell, "32"));
     shell.target_starting("Nim Tansy · ");
-    // With no ribbon, the header speaks for Nim alone, not the linked majority.
+    // With no ribbon, the form must show Nim’s own source even if the page status is cut.
     shell.press("ctrl-k");
     shell.expect_unclipped("Change HP");
-    shell.expect_contains("HP from the Party page");
+    let heading = shell.expect_unclipped("party-hand-heading");
+    let words = shell.drawn_in(heading);
+    assert!(words.contains("HP from the Party page"), "{words}");
     shell.capture("party-own-hp__02a-narrow-form__1200x800");
     shell.press("escape");
     let hp = |shell: &mut Shell| {

@@ -479,15 +479,13 @@ pub(crate) fn render(
         && (root.app.party_sheet_open || party.by_hand.form.is_some());
     let showing_sheet = !reviewing && (!narrow(room) || single);
     let (members, sources) = read(root);
-    // A sheet or form that replaced the list has no card to name its own source.
+    // A lone sheet has no card. A manual form names the source beside its HP.
     let from = if single && showing_sheet {
-        let note = match party.current() {
-            Some(PartyMember::ByHand(id)) => Some(id),
-            Some(PartyMember::Sheet(id)) => party.sheet(id).map(|sheet| sheet.definition.splat_id),
-            None => None,
-        };
-        let current = note.and_then(|id| party.member_of(id));
-        current.and_then(|(at, _)| members.get(at)?.source_label(true))
+        party
+            .selected_sheet()
+            .and_then(|id| party.sheet(id))
+            .and_then(|sheet| party.member_of(sheet.definition.splat_id))
+            .and_then(|(at, _)| members.get(at)?.source_label(true))
     } else {
         sources.common.label()
     };
