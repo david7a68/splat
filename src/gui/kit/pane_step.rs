@@ -610,6 +610,28 @@ fn found(
     Some(target)
 }
 
+/// The closing button can stay on screen, as it does in the rail. Give the
+/// opener the keyboard after layout, or its page if the opener is gone.
+pub(crate) fn return_from_panel(
+    from: Option<Origin>,
+    page: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let owner = window.focused(cx).unwrap_or_else(|| page.clone());
+    if let Some(here) = from {
+        here.resume(&owner, window, cx);
+    }
+    Origin::control(page).resume(&owner, window, cx);
+    window.defer(cx, move |window, cx| {
+        if owner.is_focused(window)
+            && let Some(target) = back(window, cx)
+        {
+            window.focus(&target, cx);
+        }
+    });
+}
+
 /// The act's own rendered control wins. Otherwise a closing form or a
 /// returning visit can give the keyboard back. A missing opener is skipped.
 pub(crate) fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
@@ -746,13 +768,15 @@ pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx
         });
     }
     if !super::menu::any_open(window, cx) {
-        let writing = Origin::here(window, cx).filter(Origin::writing).map(|here| {
-            if super::field::in_context(RUN_PAGE, window) {
-                Writing::Fight(here)
-            } else {
-                Writing::Elsewhere
-            }
-        });
+        let writing = Origin::here(window, cx)
+            .filter(Origin::writing)
+            .map(|here| {
+                if super::field::in_context(RUN_PAGE, window) {
+                    Writing::Fight(here)
+                } else {
+                    Writing::Elsewhere
+                }
+            });
         // Opening a spell and following its link are two presses in one visit.
         let reference = super::field::in_context(RUN_REFERENCE, window);
         drawn(window, cx, |d| {

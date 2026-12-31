@@ -23,7 +23,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 pub(crate) mod tests_open;
 
-use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounter_run::{Command, NotesBeside, Panel, Phase, Run};
 use crate::encounters::Reveal;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, design};
@@ -160,28 +160,17 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     let in_fight = kit::field::in_context(kit::pane_step::RUN_PAGE, window);
     // With no session, Notes has no editor. The page holds focus when the
     // compact head hides Dice. Only a real fight control replaces the opener.
-    let control = in_fight && !root.focus.is_focused(window);
+    let empty_notes = run.page.notes == NotesBeside::NoNote && root.focus.is_focused(window);
+    let control = in_fight && !empty_notes;
     if side_open && (!run.page.lookup_open || control) {
         // A deliberate move back into the fight changes the opener, also in
         // the compact head. A button must never take Enter from an attack.
         *field = kit::pane_step::Origin::fight_field(window, cx).map(|here| (run.id(), here));
     } else if !side_open {
         let from = field.take();
-        if run.page.lookup_open && !in_fight {
-            let owner = window.focused(cx).unwrap_or_else(|| root.focus.clone());
-            if let Some((_, here)) = from.filter(|(id, _)| *id == run.id()) {
-                here.resume(&owner, window, cx);
-            }
-            // A new target can have replaced the field while the DM read.
-            kit::pane_step::Origin::control(&root.focus).resume(&owner, window, cx);
-            // A rail button is still on screen, so focus loss alone cannot restore the field.
-            window.defer(cx, move |window, cx| {
-                if owner.is_focused(window)
-                    && let Some(target) = kit::pane_step::back(window, cx)
-                {
-                    window.focus(&target, cx);
-                }
-            });
+        if run.page.lookup_open && !control {
+            let here = from.filter(|(id, _)| *id == run.id()).map(|(_, here)| here);
+            kit::pane_step::return_from_panel(here, &root.focus, window, cx);
         }
     }
     run.refresh_portraits();
