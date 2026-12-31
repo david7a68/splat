@@ -793,6 +793,15 @@ fn lookup_returns_to_the_edit_in_amount() {
         assert_eq!(amount(shell), "723");
         shell.press("enter");
         assert_eq!(hp(shell, CASTER), 77);
+        shell.type_text("7");
+        shell.click("id:nav-lookup");
+        assert!(shell.lookup_open());
+        shell.press("escape backspace 2 enter");
+        assert_eq!(
+            hp(shell, CASTER),
+            75,
+            "correct the amount after a rail click"
+        );
         moved
     });
     assert!(moved.minimum && moved.narrow && moved.compact);
@@ -805,6 +814,7 @@ fn a_correction_after_lookup_never_targets_the_roster() {
     for (field, words, keys) in [
         ("Dice", "1d6", "ctrl-k escape backspace 8 enter"),
         ("Dice", "1d6", "left ctrl-k escape delete"),
+        ("Dice", "1d6", "left click escape delete"),
         (
             "Effect",
             "Bless 3 rounds",
@@ -831,7 +841,14 @@ fn a_correction_after_lookup_never_targets_the_roster() {
         };
         let before = roster(&mut shell);
         let lines = shell.read_run(Run::log_len);
-        shell.press(keys);
+        if let Some((before, after)) = keys.split_once(" click ") {
+            shell.press(before);
+            shell.click("id:nav-lookup");
+            assert!(shell.lookup_open());
+            shell.press(after);
+        } else {
+            shell.press(keys);
+        }
         shell.settle();
         let unchanged = roster(&mut shell) == before;
         let corrected = if field == "Effect" {
@@ -848,7 +865,7 @@ fn a_correction_after_lookup_never_targets_the_roster() {
     }
     assert_eq!(
         answers,
-        [(true, true); 3],
+        [(true, true); 4],
         "roster and edit for Dice, Delete and Effect"
     );
 }
@@ -882,6 +899,15 @@ fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
     assert_eq!(shell.read_run(|run| run.dice.clone()), "2d4");
     shell.resize(1200., 800.);
 
+    for (open, rail) in [("ctrl-j", "id:nav-notes"), ("ctrl-t", "id:nav-trackers")] {
+        shell.replace_in("Dice", "2d8");
+        shell.press(open);
+        assert!(shell.notes_open() || shell.lookup_open());
+        shell.click(rail);
+        assert!(!shell.notes_open() && !shell.lookup_open());
+        shell.expect_focus("Dice");
+    }
+
     // Search again from the compact head. Its new opener is Effect.
     shell.click(CASTER);
     shell.press("ctrl-k");
@@ -914,6 +940,22 @@ fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
     shell.expect_focus("Amount");
     shell.press("2");
     assert_eq!(selected(&mut shell), WOLF);
+    assert_eq!(amount(&mut shell), "723");
+}
+
+#[test]
+fn a_spell_card_lends_lookup_the_amount_field() {
+    let mut shell = Shell::new("run-spell-return", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    shell.click(CASTER);
+    shell.replace_in("Amount", "73");
+    shell.press("left");
+    shell.click_starting("Ashfall");
+    shell.click("Open Ashfall in Lookup");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
+    shell.click("Close Lookup");
+    shell.expect_focus("Amount");
+    shell.press("2");
     assert_eq!(amount(&mut shell), "723");
 }
 
