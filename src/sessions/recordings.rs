@@ -37,9 +37,38 @@ pub struct Notice {
     pub clip: Clip,
     pub words: String,
     pub session: Uuid,
-    pub recording: PathBuf,
+    pub subject: String,
+    /// A failed start belongs to the session. It has no recording to dismiss or replace.
+    pub recording: Option<PathBuf>,
+    /// Only a complete listing can establish that the recording is gone.
+    pub missing: bool,
     /// Keep the reason until the row can read it from its status file.
     pending_status: Option<String>,
+}
+
+impl Notice {
+    fn on_row(&self, page: &Sessions) -> bool {
+        self.recording
+            .as_deref()
+            .is_some_and(|path| page.row_here(self.session, path))
+    }
+
+    pub fn banner(&self) -> (&'static str, String) {
+        let Some(path) = self.recording.as_ref().filter(|_| self.missing) else {
+            return ("Open in Session", self.words.clone());
+        };
+        let words = if self.clip == Clip::Check {
+            // The verification warning already gives the path to the private WAV.
+            self.words.clone()
+        } else {
+            let reason = processing::without_retry_advice(&self.words);
+            format!(
+                "{reason} Splat could not find {}. Restore the recording and check again.",
+                path.display()
+            )
+        };
+        ("Check again", words)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,9 +291,7 @@ impl Sessions {
 
     pub(super) fn follow_recordings(&mut self) {
         let mut notices = std::mem::take(&mut self.notices);
-        notices.retain(|notice| {
-            notice.clip.needs_dm() || !self.row_here(notice.session, &notice.recording)
-        });
+        notices.retain(|notice| notice.clip.needs_dm() || !notice.on_row(self));
         self.notices = notices;
         let live = self.live.as_ref().map(|live| live.session);
         if let Some(session) = self.selected
@@ -281,18 +308,24 @@ impl Sessions {
             }
             _ => Default::default(),
         };
-        let mut pending: HashMap<_, _> = self
+        let mut notices: HashMap<_, _> = self
             .notices
             .iter_mut()
-            .filter(|notice| notice.pending_status.is_some())
-            .map(|notice| (&notice.recording, (notice.clip, &mut notice.pending_status)))
+            .filter(|notice| Some(notice.session) == self.selected)
+            .filter_map(|notice| {
+                let path = notice.recording.clone()?;
+                notice.missing = self.recordings_error.is_none();
+                Some((path, notice))
+            })
             .collect();
         for row in &mut self.recordings {
-            if let Some((clip, status)) = pending.remove(&row.path) {
+            if let Some(notice) = notices.remove(&row.path) {
+                notice.missing = false;
+                let status = &mut notice.pending_status;
                 if row.status == *status {
                     *status = None;
-                } else {
-                    row.clip = clip;
+                } else if status.is_some() {
+                    row.clip = notice.clip;
                     row.status.clone_from(status);
                 }
             }
@@ -339,16 +372,20 @@ impl Sessions {
 
     pub fn notices_elsewhere(&self) -> impl Iterator<Item = &Notice> {
         self.notices.iter().filter(|notice| {
-            let on_row = || self.row_here(notice.session, &notice.recording);
-            notice.clip.needs_dm() && (notice.clip == Clip::Check || !on_row())
+            notice.clip.needs_dm() && (notice.clip == Clip::Check || !notice.on_row(self))
         })
+    }
+
+    pub fn dismiss_start(&mut self, session: Uuid) {
+        self.notices
+            .retain(|notice| notice.session != session || notice.recording.is_some());
     }
 
     pub fn dismiss_notice(&mut self, recording: &Path) {
         if let Some(at) = self
             .notices
             .iter()
-            .position(|notice| notice.recording == recording)
+            .position(|notice| notice.recording.as_deref() == Some(recording))
         {
             let removed = self.notices.remove(at);
             if removed.pending_status.is_some() && self.selected == Some(removed.session) {
@@ -361,6 +398,7 @@ impl Sessions {
         &mut self,
         clip: Clip,
         session: Uuid,
+        subject: String,
         words: String,
         recording: &Path,
         pending_status: Option<String>,
@@ -375,14 +413,19 @@ impl Sessions {
                 clip,
                 words,
                 session,
-                recording: recording.to_owned(),
+                subject,
+                recording: Some(recording.to_owned()),
+                missing: false,
                 pending_status,
             });
         }
     }
 
     /// The notice for the rail: first what needs the DM.
-    fn notice(&self) -> Option<&Notice> {
+    pub fn rail_notice(&self) -> Option<&Notice> {
+        if self.recording() || self.processing() {
+            return None;
+        }
         let mut last = self.notices.iter().rev();
         last.find(|notice| notice.clip.needs_dm())
             .or(self.notices.last())
@@ -391,8 +434,9 @@ impl Sessions {
     pub fn recovers(&self, path: &Path) -> bool {
         match &self.live {
             Some(live) => live.recorder.stalled() && live.recorder.path() == path,
-            None => (self.notices.iter())
-                .any(|notice| notice.clip == Clip::Stopped && notice.recording == path),
+            None => (self.notices.iter()).any(|notice| {
+                notice.clip == Clip::Stopped && notice.recording.as_deref() == Some(path)
+            }),
         }
     }
 
@@ -437,7 +481,7 @@ impl Sessions {
             let words = format!("Processing · {}", job.progress.words());
             Some((Clip::Processing, words))
         } else {
-            let clip = self.notice()?.clip;
+            let clip = self.rail_notice()?.clip;
             Some((clip, clip.status().word.to_owned()))
         }
     }
@@ -468,25 +512,26 @@ impl Sessions {
 
     pub fn open_live_recording(&mut self) {
         let target = if let Some(live) = &self.live {
-            Some((live.session, live.recorder.path()))
+            Some((live.session, Some(live.recorder.path().to_owned())))
         } else if let Some((job, session)) = &self.job {
-            Some((*session, &*job.recording))
+            Some((*session, Some(job.recording.clone())))
         } else {
-            (self.notice()).map(|notice| (notice.session, &*notice.recording))
+            self.rail_notice()
+                .map(|notice| (notice.session, notice.recording.clone()))
         };
-        if let Some((session, path)) = target.map(|(session, path)| (session, path.to_owned())) {
+        if let Some((session, path)) = target {
             self.open_recording(session, path);
         }
     }
 
-    pub fn open_recording(&mut self, session: Uuid, path: PathBuf) {
+    pub fn open_recording(&mut self, session: Uuid, path: impl Into<Option<PathBuf>>) {
         self.asks.push(Ask::SessionsPage);
         let already_open = self.selected == Some(session);
         self.open(session);
         if self.selected == Some(session) {
             self.reading = None;
             self.gv_choose_panel(Panel::Recordings);
-            self.reveal_recording = Some(path);
+            self.reveal_recording = path.into();
             if already_open {
                 self.refresh_recordings();
             } else {
@@ -497,16 +542,32 @@ impl Sessions {
     }
 
     fn check_recording_target(&mut self) {
-        let missing = self.reveal_recording.take_if(|path| {
-            self.recordings_error.is_none()
-                && !self.recordings.iter().any(|row| row.path == *path)
-                && self.notices.iter().any(|notice| {
-                    Some(notice.session) == self.selected
-                        && notice.recording == *path
-                        && !notice.clip.needs_dm()
-                })
-        });
-        if let Some(path) = missing {
+        let Some(target) = self.reveal_recording.as_ref() else {
+            return;
+        };
+        let Some(notice) = self.notices.iter().find(|notice| {
+            Some(notice.session) == self.selected && notice.recording.as_ref() == Some(target)
+        }) else {
+            return;
+        };
+        if !notice.missing {
+            // Only a requested check of this WAV can retire its warning. The list
+            // has a duration only when the WAV header and data could be read.
+            if notice.clip == Clip::Check
+                && self
+                    .recordings
+                    .iter()
+                    .any(|row| row.path == *target && row.seconds.is_some())
+            {
+                let path = target.clone();
+                self.dismiss_notice(&path);
+            }
+            return;
+        }
+        // A problem stays in the banner with its original reason and a way to check again.
+        if let Some(path) = self.reveal_recording.take()
+            && !notice.clip.needs_dm()
+        {
             self.forget_notices_of(&path);
             self.acts.refuse(format!(
                 "Splat could not find {}. Check whether the recording moved or was deleted.",
@@ -622,13 +683,27 @@ impl Sessions {
         } else {
             settings.ready_recorder().map(drop)
         };
-        let result = ready.map_err(str::to_owned).and_then(|()| {
-            self.stop_recording(ctx);
-            self.start_recording(settings, session)
-        });
-        if let Err(why) = result {
-            self.acts.refuse(why);
+        if let Err(why) = ready {
+            return self.acts.refuse(why);
         }
+        let label = live.label.clone();
+        self.stop_recording(ctx);
+        if let Err(error) = self.start_recording(settings, session) {
+            self.restart_failed(session, &label, &error);
+        }
+    }
+
+    fn restart_failed(&mut self, session: Uuid, label: &str, error: &str) {
+        self.dismiss_start(session);
+        self.notices.push(Notice {
+            clip: Clip::StartFailed,
+            words: format!("The recording of “{label}” did not start again. {error}"),
+            subject: format!("“{label}”"),
+            session,
+            recording: None,
+            pending_status: None,
+            missing: false,
+        });
     }
 
     pub fn stop_recording(&mut self, ctx: &StateContext) {
@@ -648,6 +723,12 @@ impl Sessions {
             return;
         };
         let (session, label, path) = (live.session, live.label, finished.path);
+        let title = if path == live.recorder.path() {
+            recording_title(live.recorder.destination())
+        } else {
+            recording_title(&path)
+        };
+        let subject = format!("“{label}” · {title}");
         use crate::recording::{Empty, Layout};
         let empty = Empty::check(&path).is_some_and(Empty::remove);
         let held = Layout::read(&path).map(|layout| layout.data_length > 0);
@@ -656,7 +737,8 @@ impl Sessions {
         let (clip, words) = match (held, live.recorder.health()) {
             (None, _) => {
                 let words = format!(
-                    "Splat could not verify the recording of “{label}”. Please check the Recordings folder for moved or hidden WAV files."
+                    "Splat could not verify the recording of {subject}. Please check the Recordings folder for moved or hidden WAV files. Look for {}.",
+                    path.display()
                 );
                 (Clip::Check, words)
             }
@@ -676,7 +758,7 @@ impl Sessions {
                     _ => "Check the microphone, then record again.",
                 };
                 let words = format!(
-                    "The recording of “{label}” stopped by itself: {reason}. {kept} {next}"
+                    "The recording of {subject} stopped by itself: {reason}. {kept} {next}"
                 );
                 (Clip::Stopped, words)
             }
@@ -686,14 +768,13 @@ impl Sessions {
             }
             (Some(false), _) => (Clip::New, format!("Nothing was recorded for “{label}”.")),
         };
-        self.raise(clip, session, words, &path, pending_status);
+        self.raise(clip, session, subject, words, &path, pending_status);
         self.refresh_recordings();
         if let Some(restart) = finished.restart
             && let Err(error) =
                 self.begin_recording(session, restart.tool, restart.input.as_deref())
         {
-            let words = format!("The recording did not start again. {error}");
-            self.raise(Clip::Check, session, words, &path, None);
+            self.restart_failed(session, &label, &error);
         }
     }
 
@@ -747,7 +828,7 @@ impl Sessions {
             start.recorded = true;
         }
         self.notices.retain(|notice| {
-            let recorder = matches!(notice.clip, Clip::Saved | Clip::Stopped | Clip::Check);
+            let recorder = matches!(notice.clip, Clip::Saved | Clip::Stopped | Clip::StartFailed);
             notice.session != session || !recorder
         });
         self.live = Some(Live {
@@ -905,6 +986,8 @@ impl Sessions {
         };
         let path = job.recording.clone();
         let label = self.recording_session_label(session);
+        let title = recording_title(&path);
+        let subject = format!("“{label}” · {title}");
         let step = format!("It stopped at “{}”.", job.progress.words());
         let (clip, status, words) = match result {
             Ok(warning) => {
@@ -915,12 +998,14 @@ impl Sessions {
             Err(error) if error == processing::CANCELLED => {
                 let advice = job.cancellation_advice();
                 let status = Some(format!("{CANCELLED}: {step} {advice}"));
-                let title = recording_title(&path);
-                let words = format!("{CANCELLED} for “{label}” · {title}. {advice}");
+                let words = format!("{CANCELLED} for {subject}. {advice}");
                 (Clip::Cancelled, status, words)
             }
             Err(error) => {
-                let words = format!("Processing “{label}” failed. What is done is kept. {error}");
+                let error = job.failure_advice(error);
+                let words = format!(
+                    "Processing “{label}” failed. Splat kept the completed work for {title}. {error}"
+                );
                 let status = Some(format!("{FAILED}: {step} {error}"));
                 (Clip::Failed, status, words)
             }
@@ -936,7 +1021,7 @@ impl Sessions {
                 None => owned::remove(state).ok(),
             };
         }
-        self.raise(clip, session, words, &path, status);
+        self.raise(clip, session, subject, words, &path, status);
         if self.selected == Some(session) {
             self.refresh_recordings();
             // Even a failed or cancelled job can have written some files.

@@ -633,11 +633,13 @@ impl Sessions {
         }
         let mut folders = crate::sessions::CampaignFolders::new(self.file_owner());
         for id in removing {
-            if runs.unfinished_from_plan(*id).next().is_some() {
-                let file = self
-                    .place_of(*id)
+            let owner = || {
+                self.place_of(*id)
                     .map(|at| self.relative_file(&self.notes[at].path))
-                    .unwrap_or_else(|| "This session".into());
+                    .unwrap_or_else(|| "This session".into())
+            };
+            if runs.unfinished_from_plan(*id).next().is_some() {
+                let file = owner();
                 return Err(format!(
                     "{file} has an unfinished fight. Keep the session to resume it from the plan."
                 ));
@@ -648,7 +650,12 @@ impl Sessions {
                 return Err(why);
             }
             if !clips.is_empty() {
-                return Err("Undo would leave a recording without its session. Keep the session, or move its recording files first.".into());
+                let file = owner();
+                let directory = crate::sessions::recordings_folder(folder, *id);
+                let location = self.relative_file(&directory);
+                return Err(format!(
+                    "Undo would leave a recording without its session. {file} has recordings in {location}. Keep the session, or move those files first."
+                ));
             }
         }
         Ok(())

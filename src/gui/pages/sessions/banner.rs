@@ -128,22 +128,28 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
     rows.push(message.into_any_element());
 }
 
-/// The recording's row has every way to go on.
+/// A missing recording keeps its reason here until a complete row can take over.
 fn notice(notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
     let tone = match notice.clip {
         Clip::Cancelled => Tone::Warning,
         _ => Tone::Error,
     };
     let (session, path) = (notice.session, notice.recording.clone());
-    let open = button(at, "Open in Session", at == 0, cx, move |root| {
+    let subject = &notice.subject;
+    let (label, words) = notice.banner();
+    let open = button(at, label, at == 0, cx, move |root| {
         root.app.sessions.open_recording(session, path.clone());
-    });
+    })
+    .name(format!("{label}: {subject}"))
+    .of_line(subject.clone());
     let (name, path) = ("Dismiss this message", notice.recording.clone());
-    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name)
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.dismiss_notice(&path)
+    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, format!("{name}: {subject}"))
+        .of_line(subject.clone())
+        .on_click(kit::clicked(cx, move |root| match path.as_deref() {
+            Some(path) => root.app.sessions.dismiss_notice(path),
+            None => root.app.sessions.dismiss_start(session),
         }));
-    let message = kit::Message::new(tone, notice.words.clone()).action(open);
+    let message = kit::Message::new(tone, words).action(open);
     message.dismiss(dismiss).into_any_element()
 }
 

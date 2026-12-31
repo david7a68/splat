@@ -1106,6 +1106,8 @@ impl Run<'_> {
             "<raw_transcript>\n{raw}\n</raw_transcript>\n\n<first_reader>\n{cleaned}\n</first_reader>"
         );
         let (reply, cut_off) = self.ask(Pass::Review, &config.review_prompt, &words)?;
+        // Closing or cancelling during review keeps the previous summary and checked transcript.
+        self.go_on()?;
         warning = warning.or(cut_off);
 
         let reviewed = split_reply(&reply);
@@ -1184,7 +1186,7 @@ impl Job {
 
     pub(crate) fn close_advice(&self) -> &'static str {
         if self.replacing {
-            "Closing stops processing. The saved results stay. Choose Process again… in the recording’s menu to repeat both text passes from the raw transcript."
+            "Closing stops processing. The saved summary and checked transcript stay. The first pass may have changed. Choose Process again… in the recording’s menu to repeat both text passes from the raw transcript."
         } else {
             "Closing stops processing. Splat keeps the finished parts. Open the recording to finish processing."
         }
@@ -1195,6 +1197,15 @@ impl Job {
             REPEAT_ADVICE
         } else {
             CONTINUE_ADVICE
+        }
+    }
+
+    /// Some service errors already carry this advice. Local errors and Codex do not.
+    pub(crate) fn failure_advice(&self, error: String) -> String {
+        if self.replacing && !error.contains(REPEAT_ADVICE) {
+            format!("{error} {REPEAT_ADVICE}")
+        } else {
+            error
         }
     }
 
@@ -1550,6 +1561,18 @@ mod tests {
         assert_eq!(
             read(at("data/Trash/files/night.review.md")),
             "My own review."
+        );
+
+        // Reaching review can change the working file. An unsuccessful
+        // review must leave both readable results at their last saved version.
+        let saved = [summary_path, marked_path].map(|path| read(of(path)));
+        request.replace = Some(Replace::of(&request.recording));
+        fake_codex(dir.path(), &["The new first pass.", ""], 0);
+        assert!(go(&request).unwrap_err().contains("returned no text"));
+        assert!(read(of(cleaned_path)).contains("The new first pass."));
+        assert_eq!(
+            [summary_path, marked_path].map(|path| read(of(path))),
+            saved
         );
     }
 
