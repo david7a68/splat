@@ -77,7 +77,7 @@ pub enum FightStatus<'a> {
 }
 
 impl FightStatus<'_> {
-    pub fn summary(self, continues: bool) -> String {
+    pub fn summary(self) -> String {
         let (round, outcome) = match self {
             Self::Live(fact) => match &fact.state {
                 RunState::Ended(outcome) => (fact.round, outcome),
@@ -90,7 +90,7 @@ impl FightStatus<'_> {
             Self::History(words) => return words.to_owned(),
         };
         if outcome.trim().is_empty() {
-            state_words(round, false, !continues)
+            state_words(round, false, true)
         } else {
             format!("{outcome} · {}", state_words(round, false, false))
         }
@@ -4524,17 +4524,17 @@ mod tests {
                 ..saved(Standing::Unfinished, 9)
             };
             let twice = SavedRuns::new(vec![of(4), saved(standing, round)]);
-            assert_eq!(book.fight_status(&fight, &twice).summary(false), "Round 1");
+            assert_eq!(book.fight_status(&fight, &twice).summary(), "Round 1");
             let runs = SavedRuns::new(vec![of(5), saved(standing, round)]);
             for (session, there) in [(1, true), (2, true), (3, false)] {
                 let session = Some(Uuid::from_u128(session));
                 let names = fights_that_keep_hp(std::slice::from_ref(&fight), session, &runs);
                 assert_eq!(names.len(), usize::from(keeps && there), "{summary}");
             }
-            assert_eq!(book.fight_status(&fight, &runs).summary(false), summary);
+            assert_eq!(book.fight_status(&fight, &runs).summary(), summary);
         }
         let none = SavedRuns::none();
-        assert_eq!(book.fight_status(&fight, none).summary(false), "Round 1");
+        assert_eq!(book.fight_status(&fight, none).summary(), "Round 1");
     }
 
     #[test]

@@ -7,7 +7,6 @@ use splat_campaign::loot::Tables;
 use std::collections::{BTreeMap, HashMap};
 
 const MOST_CHECKS: usize = 31;
-pub const MOST_OFFERS: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -22,8 +21,29 @@ pub enum Act {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     pub name: String,
+    pub picked: Option<Picked>,
     pub check: Check,
     pub session: Option<uuid::Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picked {
+    pub group: bool,
+    pub file: crate::encounters::AddFile,
+}
+
+impl Planned {
+    pub fn target(&self) -> &str {
+        self.picked
+            .as_ref()
+            .map_or(self.name.as_str(), |picked| picked.file.path.as_ref())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Offer {
+    One(bool),
+    Choose(Vec<(Picked, bool)>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -332,8 +352,8 @@ pub struct View<'a> {
     pub event: &'a Event,
     pub start: Option<Moment>,
     pub tables: &'a Tables,
-    /// Whether the plan has this result. Only a name that resolves to one file has an offer.
-    pub planned: &'a dyn Fn(&str, &RoadMark) -> Option<bool>,
+    /// Whether the plan has the result, by file when several match.
+    pub planned: &'a dyn Fn(&str, &RoadMark) -> Option<Offer>,
 }
 
 /// The numbers typed for the checks of one journey, and why the last act did nothing.
@@ -515,14 +535,14 @@ pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
 }
 
 /// The encounters that a result names, and whether the plan has each.
-pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
+pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, Offer)> {
     let Some(mark) = RoadMark::new(&view.event.id, check) else {
         return Vec::new();
     };
     let names = crate::sessions::linked_names(&check.words).into_iter();
     let known =
         names.filter_map(|name| (view.planned)(&name, &mark).map(|planned| (name, planned)));
-    known.take(MOST_OFFERS).collect()
+    known.collect()
 }
 
 pub fn span(start: Option<Moment>, length: &str) -> Option<String> {
@@ -867,7 +887,7 @@ mod tests {
         book.reload();
         assert_eq!(book.events()[0].checks.len(), 2, "results stay");
         assert!(act(&mut book, third).is_err(), "outside the journey now");
-        let planned = |name: &str, _: &RoadMark| (name == "Wolf Pack").then_some(false);
+        let planned = |name: &str, _: &RoadMark| (name == "Wolf Pack").then_some(Offer::One(false));
         let view = View {
             event: &book.events()[0],
             start: Some(Moment::Day(1)),
@@ -876,7 +896,18 @@ mod tests {
         };
         let block = block(&view);
         assert_eq!((block.rows.len(), block.outside.len()), (1, 1));
-        assert_eq!(offers(&check, &view), [("Wolf Pack".to_owned(), false)]);
+        assert_eq!(
+            offers(&check, &view),
+            [("Wolf Pack".to_owned(), Offer::One(false))]
+        );
+        let many = Check::new(0, "[[A]] [[B]] [[C]] [[D]] [[A]]".into());
+        let all = View {
+            planned: &|name, _| Some(Offer::One(name != "D")),
+            ..view
+        };
+        let choices = offers(&many, &all);
+        assert_eq!(choices.len(), 4);
+        assert_eq!(choices[3], ("D".to_owned(), Offer::One(false)));
         let dice = Some("1d20 each day".to_owned());
         assert_eq!(table_words(&view), ("Road".to_owned(), dice));
 

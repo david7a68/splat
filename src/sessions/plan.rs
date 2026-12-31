@@ -54,12 +54,7 @@ pub enum PlanAct {
     OpenEventOnTimeline(String),
 }
 
-/// The file of a fight or a group: a pick names the file the DM saw, not its id or its name.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AddFile {
-    pub id: Uuid,
-    pub path: Arc<str>,
-}
+pub use splat_session_records::encounters::AddFile;
 
 /// The fights and the groups that the Add menus list, and what the DM chooses each by.
 pub struct AddNames {
@@ -110,6 +105,18 @@ pub(super) fn plan_link_to(
         format!("{path} is no longer in the campaign, or it changed. Look at the list again.")
     })?;
     let name = targets.file(picked).0;
+    let others = targets
+        .copies(group, file.id)
+        .filter(|&other| other != picked);
+    let copies = others
+        .map(|other| targets.file(other).1)
+        .collect::<Vec<_>>();
+    if !copies.is_empty() {
+        return Err(format!(
+            "Another file has the id of {path}, so the plan cannot link this one. Compare it with {}. Move the extra copy outside the campaign, then add it.",
+            copies.join(", ")
+        ));
+    }
     let link = splat_session_records::encounters::file_link(path, name)?;
     let read = crate::sessions::each_link(&format!("- {link}"));
     let found = read.first().map(|(linked, _)| targets.resolve(linked));
@@ -124,9 +131,6 @@ pub(super) fn plan_link_to(
                 "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
             ))
         }
-        Some(Resolved::Many(_)) => Err(format!(
-            "Another file has the id of {path}, so the plan cannot link it. Remove the copy, then add it."
-        )),
         _ => Err(format!(
             "A link to {name} would not lead to {path}, so the plan cannot link it. Rename it without # | [ ] ^, then add it."
         )),
@@ -233,6 +237,8 @@ pub struct Rows {
     pub(super) started: HashSet<Uuid>,
     /// The first pending row for a file, and the row for each travel check.
     pub(super) planned: HashMap<(Target, Option<checks::RoadMark>), usize>,
+    /// The same pending numbers the plan shows, indexed by saved setup.
+    pub setup_numbers: HashMap<Uuid, usize>,
     pub changes: Vec<LogLine>,
     /// The Timeline events that the note has: it links them, or What happened has a line for them.
     pub in_note: HashSet<String>,
@@ -741,11 +747,15 @@ impl Rows {
         }
 
         let mut planned = HashMap::new();
+        let mut setup_numbers = HashMap::new();
         for (slot, row) in list.iter_mut().enumerate() {
             let target = match row.what {
                 What::Fight(at, _) => {
                     if fights[&at] == 1 {
                         row.ordinal = 0;
+                    }
+                    if let Some(run) = row.paused() {
+                        setup_numbers.insert(run, row.ordinal);
                     }
                     Target::Fight(at)
                 }
@@ -772,6 +782,7 @@ impl Rows {
                 .map(|(played, _)| played.started)
                 .unwrap_or_default(),
             planned,
+            setup_numbers,
             changes,
             in_note: note.linked.iter().cloned().collect(),
             continues,
@@ -804,8 +815,30 @@ impl Rows {
         self.list.get(slot)
     }
 
+    pub fn offer(&self, name: &str, mark: &checks::RoadMark) -> Option<checks::Offer> {
+        match self.targets.resolve(name) {
+            Resolved::None => None,
+            Resolved::One(found) => self.in_plan(found, Some(mark)).map(checks::Offer::One),
+            Resolved::Many(all) => {
+                let choices = all
+                    .into_iter()
+                    .filter_map(|found| {
+                        let in_plan = self.in_plan(found, Some(mark))?;
+                        let group = matches!(found, Target::Group(_));
+                        let file = self.targets.add_file(found);
+                        Some((checks::Picked { group, file }, in_plan))
+                    })
+                    .collect::<Vec<_>>();
+                (!choices.is_empty()).then_some(checks::Offer::Choose(choices))
+            }
+        }
+    }
+
     pub fn plans(&self, name: &str, mark: Option<&checks::RoadMark>) -> Option<bool> {
-        let found = *self.targets.resolve(name).one()?;
+        self.in_plan(*self.targets.resolve(name).one()?, mark)
+    }
+
+    fn in_plan(&self, found: Target, mark: Option<&checks::RoadMark>) -> Option<bool> {
         if self.fight_problem().is_some() && matches!(found, Target::Fight(_)) {
             return None;
         }

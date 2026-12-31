@@ -1,7 +1,7 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
 use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::checks::{self as logic, Act, Planned, View};
+use crate::timeline::checks::{self as logic, Act, Offer, Planned, View};
 use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
@@ -45,6 +45,9 @@ fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act) {
     let app = &mut root.app;
     match host {
         Host::Timeline => {
+            if matches!(&act, Act::Plan(_)) {
+                super::refresh_plan_names(app);
+            }
             let (book, notes) = (&mut app.timeline, &mut app.sessions);
             app.timeline_page.act_on_checks(book, notes, id, act);
         }
@@ -121,7 +124,7 @@ pub(crate) fn render_in(
         event: &event,
         start,
         tables,
-        planned: &|name, mark| rows.plans(name, Some(mark)),
+        planned: &|name, mark| rows.offer(name, mark),
     };
     let block = logic::block(&view);
     let mut column = kit::v_flex()
@@ -398,30 +401,88 @@ fn result(
     let id = &view.event.id;
     let words = kit::body_text(crate::sessions::plain_links(&check.words));
     let mut column = kit::v_flex().flex_1().min_w_0().pt(XS).child(words);
-    for (name, in_plan) in logic::offers(check, view) {
-        if host == Host::Timeline && view.event.session.is_none() {
-            column = column.child(assign(root, id, &check.label, cx));
-            break;
-        }
-        column = if in_plan {
-            let color = colors().document.saved;
-            let status = kit::status(&kit::Status::new(icons::OK, "In the plan", color));
-            let line = kit::h_flex().min_h(Density::Read.control());
-            column.child(line.child(status))
-        } else {
-            let key = part(host, id, &format!("plan-{name}-{}", check.label));
-            let button = kit::Button::quiet(key, format!("Plan “{name}”"))
-                .name(format!("Plan “{name}” for {label}"))
-                .density(Density::Read);
-            let check = check.clone();
+    let mut offers = logic::offers(check, view);
+    if host == Host::Timeline && view.event.session.is_none() && !offers.is_empty() {
+        column = column.child(assign(root, id, &check.label, cx));
+        offers.clear();
+    }
+    let result = std::rc::Rc::new(check.clone());
+    let session = view.event.session;
+    let choose = |name: String, picked: Option<logic::Picked>| {
+        let owner = id.clone();
+        let check = result.clone();
+        kit::clicked(cx, move |root| {
             let planned = Planned {
-                name,
-                check,
-                session: view.event.session,
+                name: name.clone(),
+                picked: picked.clone(),
+                check: (*check).clone(),
+                session,
             };
-            let button = button.on_click(press(host, id, Act::Plan(planned), cx));
-            column.child(kit::button::line([button]))
+            act(root, host, &owner, Act::Plan(planned));
+        })
+    };
+    let files = |mut menu: kit::MenuButton, name: String, choices: Vec<(logic::Picked, bool)>| {
+        for (at, (pick, planned)) in choices.into_iter().enumerate() {
+            let path = pick.file.path.to_string();
+            let key = format!("{name}-{}-{path}", pick.file.id);
+            let mut item = kit::MenuItem::keyed(key, path.clone())
+                .accessible_name(format!("Plan “{path}” for {label}"))
+                .blocked(planned.then_some("In the plan"));
+            if at == 0 {
+                item = item.heading_before(format!("Choose a file for “{name}”"));
+            }
+            menu = menu.item(item.on_click(choose(name.clone(), Some(pick))));
+        }
+        menu
+    };
+    let key = |what: &str| part(host, id, &format!("{what}-{}", check.label));
+    let mut offers = offers.into_iter().peekable();
+    for (name, offer) in offers.by_ref().take(3) {
+        column = match offer {
+            Offer::One(true) => {
+                let color = colors().document.saved;
+                let status = kit::status(&kit::Status::new(icons::OK, "In the plan", color));
+                let line = kit::h_flex().min_h(Density::Read.control());
+                column.child(line.child(status))
+            }
+            Offer::One(false) => {
+                let key = key(&format!("plan-{name}"));
+                let button = kit::Button::quiet(key, format!("Plan “{name}”"))
+                    .density(Density::Read)
+                    .name(format!("Plan “{name}” for {label}"))
+                    .on_click(choose(name, None));
+                column.child(kit::button::line([button]))
+            }
+            Offer::Choose(choices) => {
+                let words = format!("Choose a file for “{name}”");
+                let trigger = kit::Button::quiet(key(&format!("pick-{name}")), words.clone())
+                    .density(Density::Read)
+                    .name(format!("{label} · {words}"))
+                    .icon_after(icons::DOWN)
+                    .fit();
+                let menu = kit::MenuButton::new(key(&format!("files-{name}")), trigger);
+                column.child(kit::button::toolbar(files(menu, name, choices)))
+            }
         };
+    }
+    if offers.peek().is_some() {
+        let more = kit::Button::quiet(key("more"), "More")
+            .density(Density::Read)
+            .icon_after(icons::DOWN)
+            .name(format!("More to plan for {label}"));
+        let mut menu = kit::MenuButton::new(key("choices"), more);
+        for (name, offer) in offers {
+            menu = match offer {
+                Offer::One(in_plan) => {
+                    let item = kit::MenuItem::new(format!("Plan “{name}”"))
+                        .accessible_name(format!("Plan “{name}” for {label}"))
+                        .blocked(in_plan.then_some("In the plan"));
+                    menu.item(item.on_click(choose(name, None)))
+                }
+                Offer::Choose(choices) => files(menu, name, choices),
+            };
+        }
+        column = column.child(kit::button::toolbar(menu));
     }
     let clear = kit::Button::quiet(part(host, id, &format!("clear-{}", check.label)), "Clear")
         .name(format!("Clear the check for {label}"))

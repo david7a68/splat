@@ -743,7 +743,7 @@ pub fn row_words(
     let (event, shape) = (&book.events()[at], book.shape());
     let day = shape.days[at];
     let status = book.fight_status(event, saved_runs);
-    let summary = status.summary(false);
+    let summary = status.summary();
     let open = matches!(status, FightStatus::Live(_)).then(|| summary.clone());
     let c = colors();
     let mut detail = Vec::new();

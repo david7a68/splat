@@ -529,7 +529,7 @@ impl Sessions {
         }
         let at = wrote.map_err(|why| fail(&why))?;
         let mut words = result_words(&fight, &found, offer.include_xp);
-        let mut undo = "Undo add rewards".to_owned();
+        let mut undo = format!("Undo add rewards for “{fight}”");
         if let Some(session) = self.distinct_name(note) {
             words = format!("{session} · {words}");
             undo.push_str(&format!(" to {session}"));

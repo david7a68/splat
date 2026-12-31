@@ -14,6 +14,13 @@ use uuid::Uuid;
 
 pub type PlannedGroups = Revised<Arc<HashSet<Uuid>>>;
 
+/// The file of a fight or a group: a pick names the file the DM saw, not its id or its name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AddFile {
+    pub id: Uuid,
+    pub path: Arc<str>,
+}
+
 pub fn file_link(path: &str, name: &str) -> Result<String, String> {
     if path.contains(['#', '|', '[', ']', '\n', '\r']) {
         return Err(format!(
@@ -191,23 +198,49 @@ impl PlanNames {
         found.flatten().flat_map(copies).collect()
     }
 
-    pub fn file(&self, target: PlanTarget) -> (&str, &str) {
-        let file = match target {
+    fn entry(&self, target: PlanTarget) -> &(PlanTarget, String, String, Uuid) {
+        match target {
             PlanTarget::Fight(at) => &self.files[at],
             PlanTarget::Group(at) => &self.files[self.fights + at],
-        };
+        }
+    }
+
+    pub fn file(&self, target: PlanTarget) -> (&str, &str) {
+        let file = self.entry(target);
         (&file.1, &file.2)
     }
 
+    pub fn add_file(&self, target: PlanTarget) -> AddFile {
+        let file = self.entry(target);
+        AddFile {
+            id: file.3,
+            path: file.2.as_str().into(),
+        }
+    }
+
+    pub fn copies(&self, group: bool, id: Uuid) -> impl Iterator<Item = PlanTarget> + '_ {
+        self.by_id
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.files[at].0)
+            .filter(move |target| target.is_group() == group)
+    }
+
     pub fn picked(&self, group: bool, id: Uuid, path: &str) -> Option<PlanTarget> {
-        let mut copies = self.by_id.get(&id)?.iter().map(|&at| &self.files[at]);
-        let own = copies.find(|file| file.0.is_group() == group && file.2 == path)?;
-        Some(own.0)
+        self.copies(group, id)
+            .find(|&target| self.file(target).1 == path)
     }
 
     pub fn has_fight(&self, name: &str) -> bool {
         let named = self.named(name);
         named.iter().any(|&at| !self.files[at].0.is_group())
+    }
+
+    pub fn matches_path(&self, name: &str, path: &str) -> bool {
+        self.named(name)
+            .into_iter()
+            .any(|at| self.files[at].2 == path)
     }
 
     pub fn knows(&self, name: &str) -> bool {

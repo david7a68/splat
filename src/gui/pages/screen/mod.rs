@@ -847,7 +847,7 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         let press = kit::on_act(cx, planner::start_new_session);
         kit::new_key::claim("New session", press, window, cx);
     }
-    let bar = planner::play_bar(root, on, page, cx);
+    let bar = planner::play_bar(root, on, page, window, cx);
     let height = root.pages.screen.play_height.clone();
     let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
     let bar = div().relative().flex_none().child(bar);
@@ -933,6 +933,60 @@ impl Paused {
         runs.collect()
     }
 
+    /// Only an open menu needs to read plans. A carried setup uses its number in
+    /// the plan on screen first. If neither plan has the line, never guess a number.
+    pub(super) fn distinguish(root: &mut SplatRoot, on: OnScreen, fights: &mut [Self]) {
+        let names = |fights: &[Self]| {
+            let mut counts = HashMap::new();
+            for fight in fights {
+                *counts.entry(fight.name.clone()).or_insert(0) += 1;
+            }
+            counts
+        };
+        let counts = names(fights);
+        if counts.len() == fights.len() {
+            return;
+        }
+        let index = root.app.lookup.index();
+        super::sessions::with_plan(root, |sessions, _, book, plan| {
+            for fight in fights.iter_mut() {
+                if counts[&fight.name] == 1 {
+                    continue;
+                }
+                let id = fight.target.id;
+                let file = plan.saved_runs.at(&fight.target.path);
+                let place = file.and_then(SavedRunInfo::planned_line);
+                let setup = id.zip(place).and_then(|(id, place)| {
+                    let candidates = [on.session(), Some(place.session)];
+                    candidates.into_iter().flatten().find_map(|session| {
+                        let rows = sessions
+                            .plan_rows(session, book, plan.files(), index.as_deref())
+                            .ok()?;
+                        Some((session, *rows.setup_numbers.get(&id)?))
+                    })
+                });
+                if let Some((_, n)) = setup.filter(|&(_, n)| n > 0) {
+                    fight.name = format!("{n} · {}", fight.name);
+                }
+                let session = setup
+                    .map(|(session, _)| session)
+                    .or_else(|| id.and_then(|id| book.run_session(id)))
+                    .or_else(|| place.map(|place| place.session));
+                if let Some(label) = session.and_then(|id| sessions.gv_name_of(id)) {
+                    fight.name.push_str(&format!(" · {label}"));
+                }
+            }
+        });
+        let counts = names(fights);
+        let files = root.app.encounters.saved_files();
+        for fight in fights {
+            if counts[&fight.name] > 1 {
+                let file = files.display_path(&fight.target.path);
+                fight.name.push_str(&format!(" · {file}"));
+            }
+        }
+    }
+
     /// In a menu: with the act where the menu has other acts too.
     pub(super) fn item(self, words: String, cx: &Context<SplatRoot>) -> kit::MenuItem {
         let id = format!("resume-{}", self.target.path.display());
@@ -961,8 +1015,9 @@ const FIGHT_WIDTH: Pixels = px(240.);
 
 /// One paused fight as a button, and more of them as a menu.
 pub(super) fn resume_part(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     on: OnScreen,
+    window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let mut paused = Paused::all(root, on);
@@ -973,6 +1028,9 @@ pub(super) fn resume_part(
     let words = format!("Paused fights {}", paused.len());
     let button = kit::Button::secondary("play-paused", words).icon(icons::RUN);
     let menu = kit::MenuButton::new("play-paused-menu", button.density(Density::Read));
+    if menu.is_open(window, cx) {
+        Paused::distinguish(root, on, &mut paused);
+    }
     let items = paused.into_iter().map(|fight| {
         let name = fight.name.clone();
         fight.item(name, cx)

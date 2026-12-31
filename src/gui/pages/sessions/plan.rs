@@ -713,15 +713,16 @@ impl Draw<'_> {
                 .blocked((self.plan.fight_blocked)(saved.source, None))
                 .on_click(go(cx, Self::start(path, place)))
         });
-        let delete = saved.id.map(|_| {
+        let delete = saved.id.map(|id| {
             let run = saved.target();
+            let runs = self.plan.saved_runs;
+            let blocked = self.plan.blocked.map(str::to_owned).or_else(|| {
+                let why = run.duplicate_reason(runs)?;
+                let paths = runs.with_id(id).map(|file| runs.display_path(&file.path));
+                Some(format!("{why} {}", paths.collect::<Vec<_>>().join(", ")))
+            });
             kit::MenuItem::new(crate::encounters::DELETE_FIGHT)
-                .blocked(
-                    self.plan
-                        .blocked
-                        .or_else(|| run.duplicate_reason(self.plan.saved_runs))
-                        .map(str::to_owned),
-                )
+                .blocked(blocked)
                 .removal()
                 .on_click(on(cx, move |sessions, book, plan| {
                     sessions.delete_run(&run, book, plan)
@@ -760,7 +761,7 @@ impl Draw<'_> {
             second.extend(crate::timeline::time_warning(event).map(warning));
         }
         let summary = match event.run {
-            Some(_) => status.summary(self.rows.continues == Some(at)),
+            Some(_) => status.summary(),
             None => event.result.trim().to_owned(),
         };
         if !summary.is_empty() {

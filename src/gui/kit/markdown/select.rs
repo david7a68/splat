@@ -482,6 +482,8 @@ pub(crate) struct Label {
 /// What a label does when its last words do not fit.
 pub(in crate::gui::kit) enum CutHint {
     Hover,
+    /// One part of a line that needs the other part to identify it.
+    Together(SharedString),
     /// Keep the identifying parts of a path before the other detail.
     File(usize),
     /// Show the full name while the keyboard is here, clear of the rest of the row.
@@ -754,7 +756,12 @@ impl Element for Label {
                 CutHint::Keyboard(id, gap, side) => Some((id, *gap, *side)),
                 _ => None,
             };
-            let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds, keyboard);
+            let cut = self.cut(window)?;
+            let words = match &self.cut_hint {
+                CutHint::Together(line) => line.clone(),
+                _ => cut,
+            };
+            let mut hint = kit::tooltip::whole_words(words, bounds, keyboard);
             let room = bounds.size.map(AvailableSpace::Definite);
             hint.prepaint_as_root(bounds.origin, room, window, cx);
             return Some(hint);

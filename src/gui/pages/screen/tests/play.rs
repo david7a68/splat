@@ -565,6 +565,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.click("DM screen");
     let menu = "More actions for this session";
     let names = [RUN, RUN_12, RUN_20].map(|name| format!("Resume fight · {name}"));
+    shell.expect_unclipped("label:Paused 3");
     shell.click(menu);
     for name in &names {
         shell.expect_unclipped(Query::menu(name));
@@ -1063,6 +1064,9 @@ fn starter_grid_layout() {
         shell.click("DM screen");
         for name in ["Prep", "Play session", "More actions for this session"] {
             shell.expect_unclipped(name);
+        }
+        if shell.size().width == px(960.) {
+            shell.expect_unclipped("label:Paused 1");
         }
         shell.capture_layout("screen-planned");
         let mark = section_strip(shell, "what-happened", "Rolls", "Play to edit");
