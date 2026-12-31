@@ -1,6 +1,6 @@
 //! A fight that ended: its final state and the loot, with sync, Prep and the Log beside them.
 use super::{header, named, on_run, panel, roster};
-use crate::encounter_run::loot::{Holder, LootLine, found_values, plain_roll};
+use crate::encounter_run::loot::{Holder, LootLine, PendingLoot, found_values, plain_roll};
 use crate::encounter_run::{Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -54,13 +54,44 @@ pub(super) fn render(
     let plan = roster::Plan::new(run, &order, line, height - 160.0, window);
     let handle = root.pages.run.final_scroll.clone();
     let rows = plan.rows(root, run, &order, &handle, height, false, window, cx);
+    let holders = run.holders();
+    let pending = run.unrolled(&holders);
+    let ready = pending.ready.len();
+    let id = run.id();
+    let words = if holders.is_empty() {
+        "Show rewards"
+    } else {
+        "Show loot and rewards"
+    };
+    let jump = kit::Link::new("run-show-rewards", words).on_click(kit::clicked(cx, move |root| {
+        root.pages.run.show_rewards = Some(id);
+    }));
+    let heading = kit::wrapping_row()
+        .gap_x(theme::S)
+        .child(kit::text::group_label("Final state", 0))
+        .child(jump)
+        .children((ready > 0).then(|| {
+            kit::secondary_text(crate::design::count(
+                ready,
+                "loot line ready",
+                "loot lines ready",
+            ))
+        }));
+    let jump = root.pages.run.show_rewards.take() == Some(id);
+    if jump {
+        kit::pane_step::request("run-rewards-copy".into(), window, cx);
+    }
+    let loot = loot_section(&root.pages.run, run, holders, pending, rewards, cx);
     let state = kit::v_flex()
         .max_w(px(theme::RUN_LARGE.max_width))
-        .child(kit::text::group_label("Final state", 0))
+        .child(heading)
         .child(plan.labels(order.len()))
         .child(rows)
-        .child(kit::gap(theme::L))
-        .child(loot_section(&root.pages.run, run, rewards, cx));
+        .child(kit::gap(theme::M))
+        .child(kit::reveal::revealed(
+            loot,
+            jump.then_some(kit::reveal::Align::Top),
+        ));
     let state = kit::scroll_column("run-final-state", state).tracked(&handle);
     // The head has the width that it had in Setup and in the fight, beside the place of the panel.
     let head = super::list_width(run, side, room, window, cx);
@@ -159,10 +190,14 @@ pub(crate) fn loot_line(
         .children(source.map(kit::secondary_text))
 }
 
-fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn loot_list<'a>(
+    holder: &Holder,
+    lines: impl IntoIterator<Item = (usize, LootLine<'a>)>,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
-    for (at, line) in run.loot_lines(holder).enumerate() {
+    for (at, line) in lines {
         let id = |n: usize| named(format!("run-loot-{}-{at}-{n}", holder.key));
         match line {
             LootLine::Text(words) => {
@@ -226,7 +261,8 @@ pub(super) fn card_loot(run: &Run, index: usize, cx: &mut Context<SplatRoot>) ->
     };
     let heading = kit::text::group_label("Loot", 0);
     let column = kit::v_flex().gap(theme::XS).pb(theme::S).child(heading);
-    (!holder.lines.is_empty()).then(|| column.child(loot_list(run, &holder, cx)))
+    (!holder.lines.is_empty())
+        .then(|| column.child(loot_list(&holder, run.loot_lines(&holder).enumerate(), cx)))
 }
 
 pub(crate) fn xp_choice(
@@ -280,6 +316,7 @@ pub(crate) fn reward_row(
         Err(why) => return Some(kit::secondary_text(why).into_any_element()),
     };
     let mut row = kit::h_flex().flex_wrap().gap(theme::S);
+    let several = choices.is_some();
     if let Some(choices) = choices {
         let choose = kit::on_edit(cx, move |root: &mut SplatRoot, note: &uuid::Uuid| {
             root.app.sessions.gv_choose_reward_session(id, *note);
@@ -326,6 +363,7 @@ pub(crate) fn reward_row(
     let pending = expected.as_ref().map_or(0, |rewards| rewards.not_rolled);
     let note = shown.offer.note();
     let scope = kit::PaneStop::new("run-rewards");
+    let action = shown.offer.action();
     let review = shown.offer.review();
     let recorded = shown.recorded.as_deref().map(|record| {
         let xp = record.xp.as_deref().unwrap_or("No XP");
@@ -337,14 +375,16 @@ pub(crate) fn reward_row(
             .filter(|_| add)
             .map(|words| words.to_string()),
         recorded,
+        shown.offer.xp_warning().filter(|_| add).map(str::to_owned),
         differs.then(|| "The session note differs from the fight.".to_owned()),
         (add && pending > 0).then(|| {
             let lines = crate::design::count(pending, "loot line", "loot lines");
-            format!("Add rewards will mark {lines} as not rolled.")
+            format!("{action} will mark {lines} as not rolled.")
         }),
         shown.notice.clone(),
     ];
-    let opens_note = history.is_some() || differs || review.is_some();
+    let opens_note = history.is_some() || differs || review.is_some() || (several && !add);
+    let other_notes = crate::gui::pages::sessions::other_reward_notes(&shown.offer, cx);
     row = match shown.status {
         RewardStatus::InNotes => row.child(crate::gui::pages::sessions::in_notes()),
         RewardStatus::InDraft => row.child(kit::secondary_text("In draft")),
@@ -372,7 +412,7 @@ pub(crate) fn reward_row(
         });
         row = if add {
             row.child(
-                kit::Button::secondary("run-reward-add", "Add rewards")
+                kit::Button::secondary("run-reward-add", action)
                     .density(Density::Read)
                     .blocked(
                         (!run.is_none_or(ready)).then_some("Save the fight before adding rewards."),
@@ -399,24 +439,27 @@ pub(crate) fn reward_row(
         );
     }
     let facts = facts.into_iter().flatten().map(kit::secondary_text);
-    let column = scope.column().gap(theme::XS).child(row).children(facts);
+    let column = scope
+        .column()
+        .gap(theme::XS)
+        .child(row)
+        .children(other_notes)
+        .children(facts);
     Some(column.into_any_element())
 }
 
 fn loot_section(
     page: &super::State,
     run: &Run,
+    mut holders: Vec<Holder>,
+    pending: PendingLoot,
     rewards: impl IntoElement,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let holders = run.holders();
     let column = kit::v_flex().gap(theme::XS);
     if holders.is_empty() {
         return column.child(rewards);
     }
-    let (open, standing): (Vec<Holder>, Vec<Holder>) =
-        holders.into_iter().partition(|holder| holder.open);
-    let pending = run.unrolled(&open);
     let ready = pending.ready.len();
     let mut counts = Vec::new();
     if ready > 0 {
@@ -445,22 +488,35 @@ fn loot_section(
             heading.child(roll)
         })
         .child(copy);
-    let mut lists = |mut column: gpui::Div, holders: &[Holder]| {
-        for holder in holders {
-            column = column
+    let mut column = column.child(heading).child(rewards);
+    let mut kept = Vec::new();
+    holders.sort_by_key(|holder| !holder.open);
+    for holder in &holders {
+        // Keep the original line numbers: each Roll and its Undo belong to one place.
+        let (awarded, carried): (Vec<_>, Vec<_>) = run
+            .loot_lines(holder)
+            .enumerate()
+            .partition(|(at, _)| holder.awards(run.state(), *at));
+        let mut list = |lines| {
+            kit::v_flex()
+                .gap(theme::XS)
                 .child(kit::text(Type::Strong, colors().text, holder.name.clone()))
-                .child(loot_list(run, holder, cx))
-                .child(kit::gap(theme::S));
+                .child(loot_list(holder, lines, cx))
+                .child(kit::gap(theme::S))
+        };
+        if !awarded.is_empty() {
+            column = column.child(list(awarded));
         }
-        column
-    };
-    let column = lists(column.child(heading).child(rewards), &open);
-    let standing = (!standing.is_empty()).then(|| {
+        if !carried.is_empty() {
+            kept.push(list(carried));
+        }
+    }
+    let standing = (!kept.is_empty()).then(|| {
         let (one, many) = ("creature still carries loot", "creatures still carry loot");
-        let title = crate::design::count(standing.len(), one, many);
+        let title = crate::design::count(kept.len(), one, many);
         let words = "Only rolled items go into Copy loot and Add rewards. Standing creatures keep the rest.";
         let inner = kit::v_flex().gap(theme::XS).child(kit::secondary_text(words));
-        kit::Section::new("run-loot-standing", title, false).child(lists(inner, &standing))
+        kit::Section::new("run-loot-standing", title, false).child(inner.children(kept))
     });
     column.children(standing).child(kit::gap(theme::M))
 }
