@@ -1296,12 +1296,14 @@ fn a_refused_fight_write_keeps_the_named_retry_for_each_direction() {
         let label = format!("{act}: 4 damage to {CASTER}");
         shell.expect_words(&format!("Use “{label}” to try again."));
         shell.expect_contains(refused);
+        expect_file_retry(&mut shell, &path, refused);
         shell.capture_step(&format!("run-history-retry__{}", act.to_lowercase()));
         assert_eq!(state(&mut shell), before);
         assert_eq!(fs::read(&path).unwrap(), saved);
         shell.click(&label);
         assert_eq!(hp(&mut shell, CASTER), after);
         assert!(!shell.has_text(|text| text.contains(refused)));
+        shell.expect_no_target("Open folder", "the manual retry succeeded");
         let written = fs::read(&path).unwrap();
         assert_ne!(written, saved);
         assert_eq!(
@@ -1309,6 +1311,17 @@ fn a_refused_fight_write_keeps_the_named_retry_for_each_direction() {
             serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
         );
     }
+}
+
+fn expect_file_retry(shell: &mut Shell, path: &std::path::Path, cause: &str) {
+    assert!(shell.has_text(|text| text.contains(RUN) && text.contains(cause)));
+    shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    assert!(!shell.has_text(|text| text.contains("Splat will try to save again.")));
+    shell.expect_unclipped("Open folder");
+    let before = shell.read(|root| root.opened_files.len());
+    shell.click("Open folder");
+    let url = crate::gui::kit::file::file_url(path.parent().unwrap()).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files[before..].to_vec()), [url]);
 }
 
 #[test]
@@ -1474,6 +1487,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.expect_contains("Fix the run folder");
     shell.expect_focus(REPLACE_FIGHT);
     shell.expect_unclipped("Save as a new file");
+    expect_file_retry(&mut shell, &path, "Fix the run folder");
     shell.capture("run-edge-states__07-replace-failed__1200x800");
     assert!(shell.read_run(Run::has_disk_conflict));
     assert_eq!(
@@ -1484,6 +1498,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.choose_menu(REPLACE_FIGHT, "Replace file");
     shell.expect_focus("Amount");
     assert!(!shell.read_run(Run::has_disk_conflict));
+    shell.expect_no_target("Open folder", "the replacement succeeded");
 
     let first = change_run_file(&mut shell, &path);
     shell.click("Save as a new file");

@@ -102,7 +102,8 @@ fn render_notes(
             let mut message = kit::Message::new(note.tone, reason.clone());
             match note.link {
                 Some(Link::Folder(path)) => {
-                    message = message.action(kit::OpenFile::Folder(path).link("run-open-folder"));
+                    let link = named(format!("{id}-folder-{at}"));
+                    message = message.action(kit::OpenFile::Folder(path).link(link));
                 }
                 Some(Link::ReviewSave { key, name }) => {
                     let label = format!("Review {name}’s save");

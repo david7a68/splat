@@ -64,10 +64,17 @@ impl Note {
 }
 
 impl Run {
+    pub(crate) fn file_note(&self, tone: Tone, words: String) -> Note {
+        let mut note = Note::new(tone, words);
+        note.link = self.path().and_then(|path| path.parent())
+            .map(|dir| Link::Folder(dir.to_owned()));
+        note
+    }
+
     pub fn notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
         if let Some(words) = &self.copy_failure {
-            notes.push(Note::new(Tone::Error, words));
+            notes.push(self.file_note(Tone::Error, format!("{} · {words}", self.name)));
         }
         if let Some((tone, why)) = &self.continue_refusal {
             notes.push(Note::new(*tone, why).dismiss());
@@ -90,17 +97,19 @@ impl Run {
                     let words = format!(
                         "Splat could not save {name}. {words} Splat will try to save again."
                     );
-                    let mut note = Note::new(Tone::Error, words);
-                    note.link = self
-                        .path()
-                        .and_then(|path| path.parent())
-                        .map(|dir| Link::Folder(dir.to_owned()));
-                    note
+                    self.file_note(Tone::Error, words)
                 }
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
-            let mut note = Note::new(Tone::Error, error);
+            let file_retry = [false, true].into_iter().any(|redo| {
+                self.next_step(redo).and_then(|step| step.refused.as_ref()) == Some(error)
+            });
+            let mut note = if file_retry {
+                self.file_note(Tone::Error, format!("{} · {error}", self.name))
+            } else {
+                Note::new(Tone::Error, error)
+            };
             if error == super::dock::SAVE_FIRST
                 && let Some(p) = self.blocking_save()
             {
