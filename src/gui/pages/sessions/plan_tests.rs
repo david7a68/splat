@@ -1571,6 +1571,8 @@ fn every_link_in_a_check_keeps_its_travel_day() {
         );
         shell.expect_focus("Start fight: Patrol 4");
         shell.click(more);
+        shell.expect_words("Already in the plan.");
+        shell.capture_layout("plan-more-links-remaining");
         shell.press("home enter");
         shell.expect_in_note(&format!("[[Patrol 5]] {mark}"), "skip the one in the plan");
         assert_eq!(note_words(shell).matches(&mark).count(), 5);
@@ -1636,7 +1638,7 @@ fn a_check_with_two_files_plans_only_the_chosen_fight() {
             shell.expect_focus("Start fight: Toll House");
         }
         shell.click(pick);
-        shell.expect_words("In the plan");
+        shell.expect_words("Already in the plan.");
         shell.press("home enter");
         let note = fs::read_to_string(&path).unwrap();
         assert_eq!(note.matches(&mark).count(), 2, "{note}");

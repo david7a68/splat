@@ -421,13 +421,15 @@ fn result(
             act(root, host, &owner, Act::Plan(planned));
         })
     };
+    let plan_item = |item: kit::MenuItem, name: &str, planned: bool| {
+        item.accessible_name(format!("Plan “{name}” for {label}"))
+            .blocked(planned.then_some("Already in the plan."))
+    };
     let files = |mut menu: kit::MenuButton, name: String, choices: Vec<(logic::Picked, bool)>| {
         for (at, (pick, planned)) in choices.into_iter().enumerate() {
             let path = pick.file.path.to_string();
             let key = format!("{name}-{}-{path}", pick.file.id);
-            let mut item = kit::MenuItem::keyed(key, path.clone())
-                .accessible_name(format!("Plan “{path}” for {label}"))
-                .blocked(planned.then_some("In the plan"));
+            let mut item = plan_item(kit::MenuItem::keyed(key, path.clone()), &path, planned);
             if at == 0 {
                 item = item.heading_before(format!("Choose a file for “{name}”"));
             }
@@ -474,9 +476,8 @@ fn result(
         for (name, offer) in offers {
             menu = match offer {
                 Offer::One(in_plan) => {
-                    let item = kit::MenuItem::new(format!("Plan “{name}”"))
-                        .accessible_name(format!("Plan “{name}” for {label}"))
-                        .blocked(in_plan.then_some("In the plan"));
+                    let item = kit::MenuItem::new(format!("Plan “{name}”"));
+                    let item = plan_item(item, &name, in_plan);
                     menu.item(item.on_click(choose(name, None)))
                 }
                 Offer::Choose(choices) => files(menu, name, choices),
