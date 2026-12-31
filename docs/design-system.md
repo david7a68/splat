@@ -4887,6 +4887,8 @@ and offers to make any one a separate session.
 Name the file that keeps the recordings, fights and Timeline events beside each choice
 and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).
 Use paths from the session folder in the choices, result, Undo and deletion question.
+If a new copy blocks Undo of a separation, name the files that share the new ID.
+Say which file to keep and where to move the others before retrying Undo.
 If a Session link in Timeline.md would move an event to another session or lose its session, keep both
 files as they are. Name the file to rename. Show which file each affected Session link must name
 before the DM tries again. When two sessions would have that link name, give both paths and ask

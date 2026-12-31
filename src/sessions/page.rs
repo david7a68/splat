@@ -3434,6 +3434,15 @@ mod tests {
         assert_ne!(after, before);
         let own = sessions.notes.iter().find(|note| note.path == path);
         let own = own.expect("its own session").id;
+        // The extra copy can sort ahead of the file that Undo would change.
+        fs::write(&third, &after).unwrap();
+        let refused = undo_identity(&mut sessions, &mut book, label).unwrap();
+        assert!(refused.contains("Session 1 - Copy.md and A.md share a session ID"), "{refused}");
+        assert!(refused.contains("Move A.md out of the session folder"), "{refused}");
+        assert_eq!(read(&third), after);
+        assert_eq!(read(&path), after);
+        fs::remove_file(&third).unwrap();
+        sessions.refresh();
         // Undo waits while the new session has a form or typed words.
         sessions.select(Some(own));
         sessions.gv_edit_details();

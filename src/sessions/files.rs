@@ -53,6 +53,10 @@ pub enum DraftAct {
 
 pub type SeenFile = (PathBuf, Option<Print>);
 
+fn note_paths(note: &Note) -> impl Iterator<Item = &PathBuf> {
+    std::iter::once(&note.path).chain(&note.also)
+}
+
 /// The files in the warning, with the one Splat opened first.
 #[derive(PartialEq)]
 pub struct SessionCopies {
@@ -370,8 +374,7 @@ impl Sessions {
     }
 
     fn note_files(&self, note: &Note) -> Vec<SeenFile> {
-        std::iter::once(&note.path)
-            .chain(&note.also)
+        note_paths(note)
             .map(|path| (path.clone(), self.folder_read.note_print(path)))
             .collect()
     }
@@ -673,12 +676,22 @@ impl Sessions {
         let undo = move |sessions: &mut Sessions, book: &mut Book, runs: &SavedRuns| {
             let path = write.path();
             sessions.check_owners([path, kept.as_path()])?;
-            if sessions
-                .gv_note_of(id)
-                .is_none_or(|note| note.path != path || !note.also.is_empty())
-                || sessions
-                    .gv_note_of(session)
-                    .is_none_or(|note| note.path != kept)
+            let split = sessions.place_of(id).map(|at| &sessions.notes[at]);
+            if let Some(note) = split.filter(|note| !note.also.is_empty())
+                && note_paths(note).any(|file| file == path)
+            {
+                let others = note_paths(note)
+                    .filter(|file| file.as_path() != path)
+                    .map(|file| sessions.relative_file(file))
+                    .collect::<Vec<_>>();
+                let others = splat_campaign::and_list(&others);
+                let keep = sessions.relative_file(path);
+                return Err(format!(
+                    "{keep} and {others} share a session ID. Move {others} out of the session folder, then try Undo again."
+                ));
+            }
+            if split.is_none_or(|note| note.path != path)
+                || sessions.gv_note_of(session).is_none_or(|note| note.path != kept)
             {
                 return Err("The session files changed. Check the files and try again.".into());
             }
