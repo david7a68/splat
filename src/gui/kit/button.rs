@@ -546,31 +546,38 @@ impl RenderOnce for Button {
                 .w(width + before)
                 .when(middle, |button| button.justify_center());
         }
-        button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
-        button = if self.start == Start::AfterLink {
+        // GPUI insets an overflow mask by the logical border width, but lays
+        // out the ring on device pixels. Clip the contents apart from the
+        // press target and ring so a fractional scale cannot cut either.
+        let flush = self.start == Start::Flush;
+        let mut content = super::h_flex()
+            .min_w_0()
+            .when(!flush && !self.glyph, |row| {
+                row.max_h(self.height).overflow_hidden()
+            })
+            .children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
+        if self.start == Start::AfterLink {
             // The wrapping link already has XS at its right edge, just like icon_after.
-            button
-                .w(IconButton::SIZE)
-                .icon_font(Type::Body)
-                .child(self.label.clone())
+            button = button.w(IconButton::SIZE).icon_font(Type::Body);
+            content = content.child(self.label.clone());
         } else if self.glyph {
-            let button = button.w(IconButton::SIZE).justify_center();
-            button.icon_font(Type::Heading).child(self.label.clone())
+            button = button
+                .w(IconButton::SIZE)
+                .justify_center()
+                .icon_font(Type::Heading);
+            content = content.child(self.label.clone());
         } else {
             let label = super::markdown::select::label(self.label.clone());
-            let flush = self.start == Start::Flush;
-            let button = button.pl(if flush { before } else { padding }).pr(padding);
-            // The ring of a flush button starts outside it. Its words cut themselves.
-            let button = button.when(!flush, |button| button.overflow_hidden());
+            button = button.pl(if flush { before } else { padding }).pr(padding);
             let words = div().min_w_0().when(!value, |words| words.truncate());
             #[cfg(test)]
             let words = match value {
                 true => super::shown_text(words, &self.label),
                 false => target(words, format!("label:{}", self.label)),
             };
-            button.child(words.child(label))
-        };
-        button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
+            content = content.child(words.child(label));
+        }
+        content = content.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
         let suffix = self.suffix.take().map(|words| (words, XS, true));
         let key = self
             .key
@@ -585,14 +592,15 @@ impl RenderOnce for Button {
             };
             let shown = div().pl(gap).ty(Type::Small).text_color(ink);
             if !visible {
-                button = button.child(shown.invisible().child(key));
+                content = content.child(shown.invisible().child(key));
                 continue;
             }
             #[cfg(test)]
             let shown = super::shown_text(shown, &key);
             // The hint is no part of a text that the DM selects.
-            button = button.child(shown.child(key));
+            content = content.child(shown.child(key));
         }
+        button = button.child(content);
         if enabled {
             let (hover, pressed) = if primary {
                 (c.accent_hover, c.accent_hover)

@@ -1425,10 +1425,20 @@ impl Shell {
                     .map(|y| point(x, y))
                     .collect()
             };
+            // Move the far edge of a control into the pane when it fits.
+            // For a taller target keep aiming for its middle.
+            let mut aim = middle;
+            if seen && bounds.size.height + px(2.) <= view.size.height {
+                if middle.y < view.top() {
+                    aim.y = bounds.top();
+                } else if middle.y > view.bottom() {
+                    aim.y = bounds.bottom();
+                }
+            }
             // The app multiplies a touchpad's scroll by the DM's speed.
             let factor = self.read(|root| root.app.touchpad_speed.factor());
             for at in places {
-                let by = point((at.x - middle.x) / factor, (at.y - middle.y) / factor);
+                let by = point((at.x - aim.x) / factor, (at.y - aim.y) / factor);
                 self.scroll(at, ScrollDelta::Pixels(by), Modifiers::default());
                 let (moved, now) = name.control();
                 if moved != bounds {
