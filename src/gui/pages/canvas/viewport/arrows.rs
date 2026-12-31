@@ -314,11 +314,17 @@ fn place_labels(
         }
     }
     let free = |taken: &HashMap<_, Rect>, r| clear(taken, r) && clear(&bodies, r);
-    // Preserve parallel labels that already clear the cards.
+    // A label can fit between two cards but leave no room for a handle, even at
+    // the very end of the curve. Keep other parallel labels in place.
     let (to_move, fixed): (Vec<_>, Vec<_>) = lines
         .iter_mut()
         .filter(|line| !line.edge(board).label.is_empty() && line.label.intersects(&view))
-        .partition(|line| !free(&taken, line.label));
+        .partition(|line| {
+            let margin = line.words().dilate(theme::MIN_TARGET / 2.);
+            !free(&taken, line.label)
+                || margin.contains(&line.route.points[0])
+                || margin.contains(&line.route.points[16])
+        });
     if to_move.is_empty() {
         return;
     }
@@ -337,6 +343,11 @@ fn place_labels(
         let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
         let ends = [3, 13, 2, 14, 1, 15].map(|i| line.route.points[i]);
         let by = [-1., 1., -2., 2.].map(|n| near[0] + point(px(0.), (size.height + XS) * n));
+        // Keep a long label centred instead of sending its far end across the next card.
+        let beside = [-1., 1.]
+            .into_iter()
+            .filter(|_| size.width <= px(ARROW_GAP as f32))
+            .map(|n| near[0] + point(((size.width + theme::MIN_TARGET) / 2. + XS) * n, px(0.)));
         let place = |point| {
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
@@ -344,6 +355,7 @@ fn place_labels(
         let on_curve = || near.into_iter().chain(ends).map(place);
         let nearby = || near.into_iter().chain(by).map(place);
         if let Some(at) = on_curve()
+            .chain(by.into_iter().take(2).chain(beside).map(place))
             .filter(clear_ends)
             .find(|r| free(&taken, *r))
             .or_else(|| on_curve().find(|r| free(&taken, *r)))
@@ -651,9 +663,10 @@ fn end_targets(
     words: Option<Rect>,
 ) -> [Option<Rect>; 2] {
     let square = |at, side| Rect::centered_at(at, size(side, side));
+    let distances = [12., 10., 8., 6., 4., 2., 0.];
     let spots = |start| {
         let mut spots = Vec::new();
-        for (step, by) in [12., 10., 8., 6., 4., 2., 0.].into_iter().enumerate() {
+        for (step, by) in distances.into_iter().enumerate() {
             let at = square(route.along(start, by), theme::MIN_TARGET);
             if !at.intersects(&view) {
                 continue;
@@ -670,8 +683,18 @@ fn end_targets(
         return [None; 2];
     }
     for spots in [&mut starts, &mut ends] {
-        // If there was no better place for the words, they keep the press.
-        spots.retain(|(_, at)| !blocked(at) && !words.is_some_and(|r| r.intersects(at)));
+        // Prefer a whole target clear of the label. In a tight gap the transparent
+        // margin may reach this arrow’s words, but the ring must never do so.
+        spots.retain_mut(|(step, at)| {
+            if blocked(at) {
+                return false;
+            }
+            if let Some(words) = words.filter(|r| r.intersects(at)) {
+                *step += distances.len();
+                return !words.intersects(&square(at.center(), DOT));
+            }
+            true
+        });
     }
     if starts.is_empty() || ends.is_empty() {
         let best = |spots: Vec<(usize, Rect)>| spots.into_iter().min_by_key(|s| s.0).map(|s| s.1);

@@ -3177,6 +3177,8 @@ Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
 Click the line or press Space to select it.
 Show a ring near each end of the selected arrow and of the one under the pointer. Show the direction
 inside each ring at an arrowhead, also during a drag. Leave room for both targets when placing a short label.
+Try the space beside a vertical line when the cards are close together. If a long label has to stay
+between the cards, keep both rings clear of the words even when a target’s margin reaches them.
 Drag a ring to another card,
 or to another side of the same card, to move that end. The line goes to the side nearest the pointer, and the drop
 saves that side. During the drag the dot and the label stay with the line, inside the board.

@@ -3443,6 +3443,14 @@ fn cards_and_arrows_by_key_and_menu() {
         if !label.is_empty() {
             hover(&mut shell, point(mara.center().x, mara.bottom() + px(18.)));
             assert!(shell.shows_text(label));
+            shell.capture("world-canvas__stacked-long-label__1200x800");
+            let words = shell.expect_text(label.into());
+            for part in ["start", "end"] {
+                let hit =
+                    shell.expect_unclipped(&format!("Move the {part} of Mara Venn → Fallow Reach"));
+                let ring = gpui::Bounds::centered_at(hit.center(), gpui::size(px(12.), px(12.)));
+                assert!(!ring.intersects(&words), "{part}: {ring:?} over {words:?}");
+            }
         }
     }
 
@@ -8867,6 +8875,53 @@ fn the_ends_of_an_arrow_move_by_drag() {
             "{x}"
         );
         shell.press("escape escape");
+    }
+
+    // The label fits between the cards, but leaves too little room for the handles.
+    for (stacked, gap) in [(true, 36), (true, 26), (false, 76)] {
+        let mut short = original.clone();
+        if stacked {
+            short["nodes"][2] = text("High", 0, 100 + gap);
+            short["edges"][0]["fromSide"] = json!("bottom");
+            short["edges"][0]["toSide"] = json!("top");
+        } else {
+            short["nodes"][2]["x"] = json!(220 + gap);
+        }
+        write(&mut shell, BOARD, &short.to_string());
+        shell.focus_window_again();
+        let low = at(&mut shell, "Low");
+        let high = at(&mut shell, "High");
+        let middle = (low.center() + high.center()) * 0.5;
+        hover(&mut shell, middle);
+        for selected in [false, true] {
+            if selected {
+                shell.click_at(middle);
+                shell.expect_unclipped("Remove arrow");
+            }
+            let label = shell.expect_text("Six hours".into());
+            let start = shell.expect_unclipped("Move the start of Low → High");
+            let finish = shell.expect_unclipped(end);
+            for hit in [start, finish] {
+                assert!(hit.size.width >= px(24.) && hit.size.height >= px(24.));
+                assert!(!hit.intersects(&label), "{gap}: {hit:?} over {label:?}");
+            }
+            assert!(!start.inset(px(0.5)).intersects(&finish));
+        }
+        if stacked && gap == 36 {
+            shell.capture("world-canvas__stacked-ends__1200x800");
+        }
+        for (handle, field) in [
+            ("Move the start of Low → High", "fromNode"),
+            (end, "toNode"),
+        ] {
+            let from = shell.expect_unclipped(handle).center();
+            let moon = at(&mut shell, "Moon").center();
+            shell.drag(from, moon);
+            assert_eq!(edge(&mut shell)[field], "Moon");
+            shell.press("ctrl-z");
+            assert_eq!(edge(&mut shell), short["edges"][0]);
+        }
+        shell.press("escape");
     }
 
     // Each dot of a short arrow keeps its whole target, or does not show.
