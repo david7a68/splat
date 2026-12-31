@@ -210,7 +210,10 @@ impl Glance {
         if self.temp <= 0 || self.temp_from == self.hp_from {
             return None;
         }
-        let source = self.temp_from.phrase().unwrap_or_else(|| "from the sheet".into());
+        let source = self
+            .temp_from
+            .phrase()
+            .unwrap_or_else(|| "from the sheet".into());
         Some(format!("Temp HP {} {source}", self.temp))
     }
 
@@ -236,7 +239,10 @@ impl Glance {
         hp.extend(design::hp_word(self.hp, self.max_hp).map(|(_, word, _)| word.to_owned()));
         let separate = self.separate_temp();
         hp.extend((self.temp > 0 && separate.is_none()).then(|| format!("Temp HP {}", self.temp)));
-        hp.extend(self.hp_source().or_else(|| self.hp.map(|_| "at maximum".into())));
+        hp.extend(
+            self.hp_source()
+                .or_else(|| self.hp.map(|_| "at maximum".into())),
+        );
         hp.extend(separate);
         hp.join(" · ")
     }
@@ -390,10 +396,7 @@ mod tests {
                 .glance_source(&Sources::of(party))
                 .word
         };
-        assert_eq!(
-            words(&[member(read, true, HpFrom::Sheet)]),
-            "At maximum HP"
-        );
+        assert_eq!(words(&[member(read, true, HpFrom::Sheet)]), "At maximum HP");
         let mut party = vec![
             member(None, false, HpFrom::Sheet),
             member(read, true, HpFrom::Sheet),

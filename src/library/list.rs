@@ -656,7 +656,8 @@ impl Library {
         let note = &loaded.notes[at];
         let place = found.group(row).unwrap_or(self.view.place());
         let armor = armor(note);
-        let mut line = loaded.row_line_with_armor(at, (place, self.sort().by), index, armor.as_deref());
+        let mut line =
+            loaded.row_line_with_armor(at, (place, self.sort().by), index, armor.as_deref());
         if note.error.is_some() && self.open == Some(at) && self.dirty() {
             line.facts = format!("On disk · {}", line.facts);
         }

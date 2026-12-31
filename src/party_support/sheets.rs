@@ -1702,21 +1702,35 @@ mod tests {
         let record = crate::test_support::sheets::sample_sheet();
         let member = record.definition.splat_id;
         party.reader.members.push((&record).into());
-        party.reader.sheets.insert(record.source.character_id.clone(), Arc::new(record));
+        party
+            .reader
+            .sheets
+            .insert(record.source.character_id.clone(), Arc::new(record));
         let fight = Told::fight(10, 1, "Bridge", &[(member, (40, 3))]);
         party.set_story(told(&[fight], true));
         let line = |party: &Party| party.glances(&BTreeMap::new())[0].facts().remove(0);
         let original = "HP 40/62 · Temp HP 3 · after Bridge";
         assert_eq!(line(&party), original);
         for (value, to, expected) in [
-            (Health::Temp, 5, "HP 40/62 · after Bridge · Temp HP 5 from the Party page"),
-            (Health::Hp, 36, "HP 36/62 · from the Party page · Temp HP 3 after Bridge"),
+            (
+                Health::Temp,
+                5,
+                "HP 40/62 · after Bridge · Temp HP 5 from the Party page",
+            ),
+            (
+                Health::Hp,
+                36,
+                "HP 36/62 · from the Party page · Temp HP 3 after Bridge",
+            ),
         ] {
             party.set_own(member, value, to);
             party.end_edit();
             assert_eq!(line(&party), expected);
             let last = party.acts.next(false).unwrap().id;
-            assert_eq!(design::acts::undo(&mut party, |party| &mut party.acts, last), None);
+            assert_eq!(
+                design::acts::undo(&mut party, |party| &mut party.acts, last),
+                None
+            );
             assert_eq!(line(&party), original);
         }
     }

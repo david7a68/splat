@@ -774,7 +774,9 @@ fn read_body(
         .filter(|_| member.is_none())
         .and_then(sheet_read)
         .unwrap_or_else(|| library.kind_line());
-    if member.is_some() && let Some(armor) = party::member_armor(root, note) {
+    if member.is_some()
+        && let Some(armor) = party::member_armor(root, note)
+    {
         subtitle.push_str(" · ");
         subtitle.push_str(&armor);
     }

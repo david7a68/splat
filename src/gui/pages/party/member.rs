@@ -31,7 +31,11 @@ pub(crate) fn armor(root: &SplatRoot, note: &crate::library::Note) -> Option<Str
     if row.armor_class == saved || root.app.party.member_of(entry.id).is_none() {
         return None;
     }
-    Some(format!("Fight AC {} · Saved AC {}", known(row.armor_class), known(saved)))
+    Some(format!(
+        "Fight AC {} · Saved AC {}",
+        known(row.armor_class),
+        known(saved)
+    ))
 }
 
 /// The summary of a name match follows play, even while the query stays the same.

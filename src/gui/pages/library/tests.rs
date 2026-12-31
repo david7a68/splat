@@ -585,7 +585,10 @@ fn library_uses_the_party_members_current_numbers() {
             assert!(row.contains(armor), "{row}");
             let row = shell.expect_unclipped(&row);
             let iselle = shell.target_starting("Iselle Marrowind · ");
-            assert!(row.top() > shell.expect_unclipped(&iselle).top(), "19 sorts after 13");
+            assert!(
+                row.top() > shell.expect_unclipped(&iselle).top(),
+                "19 sorts after 13"
+            );
             let table = shell.has_target("Reverse the order of Saved AC");
             if table {
                 shell.expect_unclipped("Reverse the order of Saved AC");
@@ -597,8 +600,14 @@ fn library_uses_the_party_members_current_numbers() {
         },
     );
     let facts = views.map(|(_, facts, _)| *facts);
-    assert!(facts.desktop >= facts.compact && facts.full_4k > facts.minimum, "{facts:?}");
-    assert!(views.full_4k.2, "the widest list shows saved AC in a column");
+    assert!(
+        facts.desktop >= facts.compact && facts.full_4k > facts.minimum,
+        "{facts:?}"
+    );
+    assert!(
+        views.full_4k.2,
+        "the widest list shows saved AC in a column"
+    );
     let views = views.map(|(skills, ..)| *skills);
     assert!(
         views.minimum < views.narrow && views.compact <= views.desktop,

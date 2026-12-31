@@ -340,7 +340,11 @@ impl Columns {
     }
 
     fn label(fact: Fact, saved_ac: bool) -> &'static str {
-        if saved_ac && fact == Fact::Armor { "Saved AC" } else { fact.label() }
+        if saved_ac && fact == Fact::Armor {
+            "Saved AC"
+        } else {
+            fact.label()
+        }
     }
 
     fn new(root: &SplatRoot, gutters: Pixels, width: Pixels, window: &Window) -> Self {
@@ -384,7 +388,12 @@ impl Columns {
         let columns = fit(true);
         let table = !all.is_empty() && columns.len() >= all.len().min(facts::IN_LINE);
         let facts = if table { columns } else { fit(false) };
-        Self { sort, facts, table, saved_ac }
+        Self {
+            sort,
+            facts,
+            table,
+            saved_ac,
+        }
     }
 
     fn row_height(&self, compact: bool) -> Pixels {
@@ -399,7 +408,9 @@ impl Columns {
     fn headings(&self, cx: &mut Context<SplatRoot>) -> Div {
         let sort = self.sort;
         let heading = |by: Option<Fact>| {
-            let label = by.map_or("Name", |fact| Self::label(fact, self.table && self.saved_ac));
+            let label = by.map_or("Name", |fact| {
+                Self::label(fact, self.table && self.saved_ac)
+            });
             let sorted = sort.by == by;
             let act = if sorted {
                 "Reverse the order of"

@@ -4725,11 +4725,14 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     // A later correction in Party can replace just the temporary HP in the open reader.
     shell.update_app(|app| {
         let member = app.party.sheet("9100002").unwrap().definition.splat_id;
-        app.party.set_own(member, splat_party::party::Health::Temp, 5);
+        app.party
+            .set_own(member, splat_party::party::Health::Temp, 5);
         app.party.end_edit();
     });
     shell.settle();
-    shell.expect_words("HP from the sheet · Temp HP 5 from the Party page · Sheet last read 3 h ago");
+    shell.expect_words(
+        "HP from the sheet · Temp HP 5 from the Party page · Sheet last read 3 h ago",
+    );
     shell.capture("party-guest__lookup-split-hp__1200x800");
 }
 /// Asks Find in Lookup for these words. The first match is the current one.
