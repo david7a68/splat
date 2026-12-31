@@ -297,7 +297,7 @@ impl Source {
             campaign.files_in(folder).check_note(&note.path)?;
         }
         let name = match sessions {
-            Some(page) if page.folder_read.shared_number(note.number) => page.distinct_label(note),
+            Some(page) => page.short_label(note),
             _ => format!("Session {}", note.number),
         };
         let text = fs::read_to_string(&note.path).map_err(|_| {
@@ -1165,8 +1165,9 @@ impl Sessions {
                     (Some(None), _) => return Some(fault(EmbedFault::NoSection(heading?))),
                 };
                 let entry = (EmbedFrom::Note(item.entry.id), item.entry.name.clone());
-                let (from, label) =
-                    session.map_or(entry, |note| (EmbedFrom::Session(note.id), note.label()));
+                let (from, label) = session.map_or(entry, |note| {
+                    (EmbedFrom::Session(note.id), self.distinct_label(note))
+                });
                 PreviewContent::Embed {
                     from,
                     file: NoteFile::of(&item.entry),

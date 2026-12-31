@@ -201,7 +201,7 @@ impl Host {
     /// The host's own name, while the host exists.
     pub(crate) fn name(&self, app: &mut Splat) -> Option<String> {
         Some(match self {
-            Self::Session(Some(id)) => app.sessions.gv_note_of(*id)?.label(),
+            Self::Session(Some(id)) => app.sessions.distinct_name(*id)?,
             Self::Session(None) => return app.sessions.gv_selected().is_none().then(String::new),
             Self::Template(path) => {
                 let mut templates = app.sessions.templates().iter();

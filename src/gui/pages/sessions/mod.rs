@@ -640,7 +640,7 @@ fn notes_view(
         let beside = comparison::available(root) && width >= TWO_COLUMNS_FROM;
         let previous = sessions.gv_selected_note().filter(|_| !beside);
         let previous = previous.map(|note| {
-            let mut words = format!("Previously selected · {}", note.label());
+            let mut words = format!("Previously selected · {}", sessions.distinct_label(note));
             if !note.date.is_empty() {
                 words.push_str(&format!(" · {}", note.date));
             }

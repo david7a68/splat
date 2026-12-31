@@ -255,13 +255,13 @@ impl Sessions {
             if let Some(id) = owner
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
-                let label = self.label_of(id).unwrap_or_else(|| "Session".into());
+                let label = self.distinct_name(id).unwrap_or_else(|| "Session".into());
                 self.remember(Some(self.start_of(id, label)));
             }
             self.target(EventTarget::Interrupted(owner));
         } else if let Some(id) = self.current()
             && self.session_use_blocked(id).is_none()
-            && let Some(label) = self.label_of(id)
+            && let Some(label) = self.distinct_name(id)
         {
             self.play_for_activity(id, label);
         } else {
@@ -327,7 +327,6 @@ impl Sessions {
     }
 
     pub fn on_screen(&mut self) -> OnScreen {
-        self.note_places();
         match self.explicit_play() {
             Some(id) => OnScreen::Playing(id),
             None => self.opens_with().map_or(OnScreen::Nothing, OnScreen::Next),
@@ -336,7 +335,6 @@ impl Sessions {
 
     /// The session of today, or the newest, while the play of another one waits.
     pub fn gv_instead(&mut self) -> Option<Uuid> {
-        self.note_places();
         self.resume_offer()?;
         self.latest_destination()
     }
@@ -497,7 +495,9 @@ impl Sessions {
     fn can_play(&mut self, session: Uuid) -> Result<String, String> {
         match self.resume_blocked(session) {
             Some(why) => Err(why),
-            None => self.label_of(session).ok_or_else(|| NO_FILE.to_owned()),
+            None => self
+                .distinct_name(session)
+                .ok_or_else(|| NO_FILE.to_owned()),
         }
     }
 
@@ -533,7 +533,7 @@ impl Sessions {
             recorded: false,
             written: None,
         });
-        let label = self.label_of(session).unwrap_or_default();
+        let label = self.distinct_name(session).unwrap_or_default();
         let words = format!("Play of “{label}” started.");
         self.acts
             .done(PLAY, words, "Undo start of play", Self::undo_start);
@@ -704,7 +704,9 @@ impl Sessions {
         self.choose(None);
         if let Some(place) = place {
             let id = place.session;
-            let label = self.label_of(id).unwrap_or_else(|| place.label.clone());
+            let label = self
+                .distinct_name(id)
+                .unwrap_or_else(|| place.label.clone());
             if self.place_of(id).is_some() {
                 self.open(id);
             } else if self.draft.is_none() {

@@ -530,8 +530,7 @@ pub(crate) fn play_item(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> Option
     {
         return None;
     }
-    let name = sessions.gv_name_of(id)?;
-    let words = format!("Play {}", crate::timeline::page::short_session(&name));
+    let words = format!("Play {}", sessions.added_to_name(Some(id))?);
     let item = kit::MenuItem::new(words).icon(icons::RUN);
     Some(item.on_click(cx.listener(move |root, _, _, cx| {
         if root.app.page == crate::Page::Screen {
@@ -1366,10 +1365,9 @@ fn more_menu(
         items.push(new.on_click(kit::clicked(cx, start_new_session)));
     }
     let instead = root.app.sessions.gv_instead();
-    if let Some((id, label)) = instead.and_then(|id| {
-        let note = root.app.sessions.gv_note_of(id)?;
-        Some((id, note.label()))
-    }) {
+    if let Some((id, label)) =
+        instead.and_then(|id| Some((id, root.app.sessions.distinct_name(id)?)))
+    {
         let blocked = root.app.sessions.resume_blocked(id);
         let play = kit::MenuItem::new(format!("Play “{label}” instead")).blocked(blocked);
         items.push(play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))));

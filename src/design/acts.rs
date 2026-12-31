@@ -267,7 +267,14 @@ impl<W: ?Sized> Acts<W> {
 
     pub fn warn(&mut self, object: impl ToString, why: impl Into<String>) {
         self.say(object, why);
-        self.here.last_mut().unwrap().attention = Some(super::Tone::Warning);
+        self.warn_last();
+    }
+
+    /// Keep the reason a batch stopped beside the Undo for the part that succeeded.
+    pub fn warn_last(&mut self) {
+        if let Some(newest) = self.here.last_mut() {
+            newest.attention = Some(super::Tone::Warning);
+        }
     }
 
     pub fn ask(&mut self, object: impl ToString, words: impl Into<String>) {

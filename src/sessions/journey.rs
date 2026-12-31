@@ -130,7 +130,6 @@ impl Sessions {
         if let Some(near) = self.near.kept.get(key) {
             return Arc::clone(near);
         }
-        self.note_places();
         let near = self.read_next(book);
         Arc::clone(self.near.kept.get_or(key, || near))
     }
@@ -144,11 +143,7 @@ impl Sessions {
         let near = playing.into_iter().chain(planned.take(2));
         let root = self.campaign.as_ref().map(|campaign| &*campaign.path);
         near.map(|note| {
-            let same = self
-                .notes
-                .iter()
-                .filter(|other| other.number == note.number);
-            let file = root.filter(|_| same.count() > 1);
+            let file = root.filter(|_| self.folder_read.shared_number(note.number));
             let file = file.map(|root| crate::world::indexed_path(root, &note.path));
             let file = file.map(|file| format!(" · {file}"));
             NextSession {
@@ -169,7 +164,7 @@ impl Sessions {
         plan: &Plan<'_>,
     ) -> Result<(), String> {
         let line = format!("- {}", plan_link_to(&plan.targets, false, file)?);
-        let to = self.label_of(session).unwrap_or_default();
+        let to = self.distinct_name(session).unwrap_or_default();
         let written = self.write_note(session, |body| {
             let mut words = body.to_owned();
             insert_in_plan(&mut words, &line)?;

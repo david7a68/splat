@@ -64,7 +64,12 @@ fn question(app: &mut Splat, asked: Option<Uuid>) -> Option<Question> {
         });
     };
     let short = |id| sessions.added_to_name(Some(id));
-    let same = short(session) == short(other);
+    let number = |id| {
+        sessions
+            .place_of(id)
+            .map(|at| sessions.gv_notes()[at].number)
+    };
+    let same = number(session) == number(other);
     let option = |id, role: &str| {
         let resume = waiting.is_some_and(|offer| offer.session == id);
         let role = if resume { "Resume session" } else { role };

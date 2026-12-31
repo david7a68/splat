@@ -50,10 +50,7 @@ pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> S
         .session
         .and_then(|id| sessions.get(&Session::Named(id)))
     {
-        label.push_str(&format!(
-            " · {}",
-            super::page::short_session(&session.words)
-        ));
+        label.push_str(&format!(" · {}", session.words));
     }
     label
 }

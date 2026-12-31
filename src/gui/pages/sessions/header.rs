@@ -138,7 +138,7 @@ pub(super) fn render(
         !templates && !folder_missing && (form.is_none() || editing) && !sessions.gv_none_yet();
     let selected = sessions.gv_selected_note();
     let date = selected.map(|note| note.date.clone());
-    let selected = selected.map(|note| (note.id, note.label()));
+    let selected = selected.map(|note| (note.id, sessions.distinct_label(note)));
     let open = selected.as_ref().map(|(id, _)| *id).filter(|_| browsing);
     let can_play = sessions.gv_has_draft();
     let compact = page < if live { px(1200.) } else { px(760.) };
