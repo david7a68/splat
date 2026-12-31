@@ -4319,7 +4319,8 @@ typed by the DM. One Undo step has the uses and the concentration that the roll 
 or a legendary action spends its use one time, also when the DM arms it again. An attack with uses per day
 (`Spear (2/Day)`) spends one for each attack. A spell that its caster still holds spends no more, but a legendary
 action that casts it does.
-The card shows `Ready` or `Spent` on the line of the action's name. At the start of the turn the header's reminder says the
+The card shows `Ready` or `Spent` on the line of the action's name. Undo names both the action and the
+creature when the DM marks it spent or rolls its recharge. At the start of the turn the header's reminder says the
 roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` (`spent` in a narrow row) in place of
 `ready` or `spent`, and the card says `Recharged` or `Still spent` (`effect::rolled_now`). After damage to a row that concentrates, each hit adds one save,
 saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end
