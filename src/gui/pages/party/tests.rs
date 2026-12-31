@@ -2403,6 +2403,40 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.replace_in("Level", "1");
     shell = reopened(shell, "signed-in-hand");
     shell.expect_bounds("Delete Cid Hand", "the member of the Undo is open again");
+
+    // A new form can have the very same name as the member the DM is editing.
+    shell.block_campaign_drafts();
+    shell.type_in("New character…", "Cid Hand");
+    shell.replace_in("Class", "Bard");
+    let new = typed_form(&mut shell);
+    shell.press("escape");
+    shell.replace_in("Level", "5");
+    let edit = typed_form(&mut shell);
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.screen_reader();
+    shell.click("id:rail-saved-drafts-trigger");
+    let held = "New character · Cid Hand · Party";
+    let advice = "Finish editing the saved character first.";
+    shell.expect_unclipped(Query::menu("Cid Hand · Party"));
+    shell.expect_unclipped(Query::menu(held));
+    shell.accessible("MenuItem", &format!("{held}. {advice}"));
+    shell.capture_step("party-same-name__drafts");
+    shell.click(Query::menu(held));
+    shell.expect_words(splat_party::members::SAVE_OR_DISCARD);
+    assert_eq!(typed_form(&mut shell), edit);
+    shell.press("ctrl-q");
+    let saved = "“Cid Hand” in Party has unsaved changes.";
+    let waiting = format!("“New character · Cid Hand” in Party has unsaved changes. {advice}");
+    for line in [saved, waiting.as_str()] {
+        shell.expect_unclipped(Query::link(line));
+        shell.accessible("Link", line);
+    }
+    shell.capture_step("party-same-name__close");
+    shell.click(Query::link(&waiting));
+    assert_eq!(typed_form(&mut shell), edit);
+    shell.click("Discard");
+    shell.open_draft(held);
+    assert_eq!(typed_form(&mut shell), new);
 }
 
 #[test]

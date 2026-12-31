@@ -6440,7 +6440,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
 - The form of a saved character with changes keeps its place: opening another member or New character says
   `Save or discard this character first.` If the file changes, the file choices replace that reminder.
   The form of a new character gives way, as on Escape. `New character`
-  opens it again with its words. The words of both survive a close or crash.
+  opens it again with its words. In the drafts menu, the locked campaign switcher and the close
+  prompt, start the waiting form’s name with `New character`, even if both names match. If the
+  saved character has changes, say to finish that edit first. The words of both survive a close or crash.
 - A save changes only the values that the DM changed and keeps every other word of the note. When Splat cannot
   write a value back without loss (a comment in it), Save refuses and says why. A note with two classes shows
   its class and level read-only.

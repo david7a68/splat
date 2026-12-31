@@ -596,7 +596,8 @@ impl Splat {
 
     fn party_work(&self, rows: &mut Vec<Work>) {
         let (party, place) = (&self.party, Page::Party.name());
-        if party.by_hand.dirty() {
+        let editing = party.by_hand.dirty();
+        if editing {
             rows.push(Work::form(
                 "character",
                 party.by_hand.shown_name(),
@@ -609,21 +610,25 @@ impl Splat {
             ));
         }
         if let Some(name) = party.by_hand.held_name() {
-            let name = if name.trim().is_empty() {
-                splat_party::members::NEW_CHARACTER
-            } else {
-                name
+            let new = splat_party::members::NEW_CHARACTER;
+            let label = match name.trim() {
+                "" => new.to_owned(),
+                name => format!("{new} · {name}"),
             };
-            rows.push(Work::form(
+            let mut held = Work::form(
                 "held-character",
-                name,
+                &label,
                 place,
                 key::PARTY_HELD,
                 |root| {
                     root.app.page = Page::Party;
                     pages::party::show_held(root);
                 },
-            ));
+            );
+            if editing {
+                held.advice = "Finish editing the saved character first.".to_owned();
+            }
+            rows.push(held);
         }
         let mut waits = |line: String, open: fn(&mut SplatRoot)| {
             rows.push(Work {
