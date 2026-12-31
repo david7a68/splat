@@ -3215,7 +3215,23 @@ fn plan_taken_name_layout() {
             plan_open(shell, TITLE);
             more_fights(shell, &[(&long, 60)]);
             shell.choose_menu("Left panel view", "Editor");
-            shell.type_in("id:plan-add-fight-button", group);
+            // The partial name has many matches but no refusal above them.
+            shell.type_in("id:plan-add-fight-button", "Watch D");
+            let field = "Find or name a fight";
+            shell.expect_focus(field);
+            let search = shell.expect_unclipped(field);
+            let first = format!("{long} 1");
+            let drawn = shell.drawn_words();
+            let (_, title) = drawn
+                .iter()
+                .find(|(words, _)| words == &first)
+                .expect("the first title in full, in its row or in a hint");
+            shell.capture_layout("session-plan-add-menu__typing");
+            assert!(
+                title.top() >= search.bottom(),
+                "keep the typed search clear"
+            );
+            shell.type_text(group.strip_prefix("Watch D").unwrap());
             shell.press("tab tab home");
         },
         |shell| {

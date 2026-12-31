@@ -1118,6 +1118,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let (state, view) = (self.state.read(cx), choices.view.read(cx));
         let layout = state.layout;
         let active = state.list.active(layout.count());
+        let whole_list = range == (0..layout.count());
         let words = state.words.trim();
         let bound = |row| (layout.choice(row).saturating_sub(layout.lead)).min(layout.matches);
         let matched = bound(range.start)..bound(range.end);
@@ -1183,15 +1184,18 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
-                let active = (active == Some(row)).then(|| super::layer::Side::List {
-                    // A refusal sits directly above the list.
-                    before: (state.refused.is_none()
-                        && state
-                            .found
-                            .as_ref()
-                            .is_none_or(|found| found.unusable.is_none()))
-                    .then(|| choices.row_height() * row as f32),
-                    after: choices.row_height() * (layout.count() - row - 1) as f32,
+                let active = (active == Some(row)).then(|| {
+                    // Never count rows outside the viewport as space beside the active row.
+                    if !whole_list {
+                        return super::layer::Side::Below;
+                    }
+                    let clear_above = state.list.focused(window)
+                        && state.refused.is_none()
+                        && state.found.as_ref().is_none_or(|f| f.unusable.is_none());
+                    super::layer::Side::List {
+                        before: clear_above.then(|| choices.row_height() * row as f32),
+                        after: choices.row_height() * (layout.count() - row - 1) as f32,
+                    }
                 });
                 let keyboard = active.is_some() && window.last_input_was_keyboard();
                 let hint = if matches!(drawn.detail, Some(Detail::FileKey { .. })) {
