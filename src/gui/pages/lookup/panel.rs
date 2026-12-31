@@ -632,13 +632,15 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
         (kit::drag::WholeNote(note), ghost)
     });
     let drag = row.file.map(|file| {
+        let clue = placement::file_clue(root, file.id);
+        let name = crate::library::presentation::list_subtitle(&row.title, clue.as_deref());
         let count = add_to::count(root, add_to::From::Lookup, file.id);
         let label = match (add_target(root, &file), count) {
-            (Some((_, (_, name))), Ok(n)) => {
+            (Some((_, (_, destination))), Ok(n)) => {
                 let copies = crate::encounters::times(n);
-                format!("{copies}{} → {name}", row.title)
+                format!("{copies}{name} → {destination}")
             }
-            _ => row.title.clone(),
+            _ => name,
         };
         (file, kit::drag::Ghost::new(icons::LIBRARY, label))
     });

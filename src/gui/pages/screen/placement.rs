@@ -565,19 +565,30 @@ fn command(
         Some(_) => PIN_SECTION,
         None => PIN_MENU,
     };
+    let clue = file_clue(root, file.id);
     let file = file.clone();
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         pin_file(root, &file, window, cx);
     };
-    Some(pin_item(label, press).blocked(blocked.or(issue)))
+    Some(pin_item(label, clue, press).blocked(blocked.or(issue)))
+}
+
+pub(crate) fn file_clue(root: &SplatRoot, id: uuid::Uuid) -> Option<String> {
+    let index = root.app.lookup.index()?;
+    index.items[index.position(id)?].creature_file.clone()
 }
 
 /// The command to pin a row, in its place in the menu.
 pub(crate) fn pin_item(
     label: &'static str,
+    clue: Option<String>,
     press: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> kit::RowCommand<SplatRoot> {
-    kit::RowCommand::menu(label, press).at(kit::key_list::Place::Pin)
+    let command = kit::RowCommand::menu(label, press).at(kit::key_list::Place::Pin);
+    match clue {
+        Some(file) => command.detail(file),
+        None => command,
+    }
 }
 
 /// Pin a section of a note, from the menu of its heading.
@@ -588,7 +599,7 @@ pub(crate) fn section_command(
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         open(root, Kind::Section(section.clone()), window, cx);
     };
-    pin_item(PIN_MENU, press).blocked(blocked)
+    pin_item(PIN_MENU, None, press).blocked(blocked)
 }
 
 /// The button and its source to drag. `waits` is the reason of the page.
@@ -602,7 +613,13 @@ pub(crate) fn pin_button(
     let (file, blocked) = pins(root, id)?;
     let blocked = waits.or(blocked.map(Into::into));
     let index = root.app.lookup.index()?;
-    let name = index.items[index.position(id)?].entry.name.clone();
+    let item = &index.items[index.position(id)?];
+    let name = item.name_with_file();
+    let button = if item.creature_file.is_some() {
+        button.name(format!("{PIN_NAME} · {name}"))
+    } else {
+        button
+    };
     let target = file.clone();
     let free = blocked.is_none();
     // Only the screen has tiles to drop it on.
@@ -811,7 +828,10 @@ fn map(
             .when(selected, |target| {
                 target
                     .aria_active_descendant()
-                    .when_some(picker.error.clone(), |target, why| {
+                    .when_some(picker.error.clone().or_else(|| match &picker.kind {
+                        Kind::Entry(pin) => Some(pin.name.clone()),
+                        _ => None,
+                    }), |target, why| {
                         target.aria_description(why)
                     })
             })

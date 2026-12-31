@@ -6049,7 +6049,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Ctrl+K and the rail's `Lookup` select its tab and focus the search with its words selected. Ctrl+T switches to
   Trackers and back. When the grid has no Lookup tile, they open the side panel.
 - A link in another tile opens here and brings the tab into view. Back goes through later passages and then to
-  the source tab. When both tabs share a tile, the linked entry has the keyboard, so Ctrl+F finds in it.
+  the source tab. After Cancel or Escape in a choice of links, Back returns to the source tab even when
+  the choice covered a tracker history. When both tabs share a tile, the linked entry has the keyboard,
+  so Ctrl+F finds in it.
 - From a Ctrl+K search, Escape closes the results first, then returns to the control that opened Lookup.
   A note keeps its caret. Changing the grid or leaving the DM screen ends the return.
 - The tile has no Close. A short tile shows one result above its reader, and `Show all` expands the list.
@@ -6116,6 +6118,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
   again.
 - Keep a creature’s challenge rating beside its name in a narrow result. Speech gives the full details.
+  For creatures with the same name, show Lookup’s source or file on the next line. Keep that clue
+  in the pin map, saved name, tab, hint, spoken name, result and Undo, also for a replacement.
 - In Arrange, mark the short party sheet and creature facts as a summary. Show each creature fact once.
 - The body is the read-only Reader with its dice, roll tables and links. A press on a link opens it in Lookup.
   Ctrl with the press pins it as a new tab here. **Open in Lookup** opens the pin itself, and so does Enter on the

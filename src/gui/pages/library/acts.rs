@@ -591,7 +591,10 @@ pub(super) fn commands(
                 kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press).destructive()
             }
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
-            Act::Pin => placement::pin_item(placement::PIN_MENU, press),
+            Act::Pin => {
+                let clue = note.entry.as_ref().and_then(|entry| placement::file_clue(root, entry.id));
+                placement::pin_item(placement::PIN_MENU, clue, press)
+            }
             _ => kit::RowCommand::menu(
                 offer.menu_label(root, note.entry.as_ref().map(|entry| entry.id)),
                 press,

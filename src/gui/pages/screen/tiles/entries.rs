@@ -2,7 +2,7 @@
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
 use crate::gui::pages::{party, reader::entry, world};
-use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::screen::{ENTRY, Found, Kind, Pin, TabKey, Tile, TileKey};
@@ -306,7 +306,8 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
         if named {
-            let name = kit::text::one_line(Type::Strong, colors().text, card.name.clone());
+            let title = crate::library::presentation::list_subtitle(&card.name, item.creature_file.as_deref());
+            let name = kit::text::one_line(Type::Strong, colors().text, title);
             column = column.child(name);
         }
         if let Some(facts) = party::member_preview(room.root, item.entry.id) {
@@ -453,9 +454,19 @@ fn results(
         let words = words
             .overflow_hidden()
             .child(kit::text::one_line(Type::Body, c.text, entry.name.clone()))
-            .children(rating.map(|cr| kit::secondary_text(cr).flex_none()))
-            .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
-            .children(status.map(|words| kit::secondary_text(words).flex_none()));
+            .children(rating.map(|cr| kit::secondary_text(cr).flex_none()));
+        let status = status.map(|words| kit::secondary_text(words).flex_none());
+        let (words, height) = match &index.items[item].creature_file {
+            Some(file) => (kit::v_flex()
+                .min_w_0()
+                .flex_1()
+                .child(words.children(status))
+                .child(kit::text::file_hint(c.muted, file, "", None)),
+                Type::Body.line_px() + Type::Small.line_px() + XS),
+            None => (words
+                .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
+                .children(status), Density::Scan.row()),
+        };
         let (target, id) = (key.clone(), entry.id);
         let press = on_grid(cx, &key.grid, false, move |root, window, cx| {
             take(root, &target, id, window, cx);
@@ -464,7 +475,7 @@ fn results(
         let selected = chosen == Some(entry.id);
         let row = kit::Row::new(ElementId::Name(id.into()), name)
             .selected(selected)
-            .height(Density::Scan.row())
+            .height(height)
             .on_click(press)
             .children(selected.then(|| search.mark(entry.id)))
             .child(words);
@@ -626,7 +637,7 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let item = &index.items[at];
     let world = item.entry.kind == "world" || item.is_world_note();
     let title = room.compact_entry.then(|| {
-        let name = item.entry.name.clone();
+        let name = item.name_with_file();
         let title = kit::text(Type::Name, colors().text, name).mb(XS);
         kit::find::searched((world || member.is_some()).then_some(&find), title)
     });

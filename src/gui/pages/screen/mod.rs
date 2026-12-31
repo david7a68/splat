@@ -487,7 +487,7 @@ fn pinned_entry(
 /// A pin keeps its old name for when the entry is gone. While it is there, its name shows.
 fn live_title(root: &SplatRoot, kind: &Kind) -> String {
     match pinned_entry(root, kind) {
-        Some((index, at)) => index.items[at].entry.name.clone(),
+        Some((index, at)) => index.items[at].name_with_file(),
         None => kind.title(),
     }
 }
@@ -507,6 +507,10 @@ fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
             screen::Target::ThisSession => "This session".to_owned(),
         }),
         Kind::Entry(pin) => Some(match pinned_entry(root, kind) {
+            // The title already gives the creature's file. Keep its facts in the hint.
+            Some((index, at)) if index.items[at].creature_file.is_some() => {
+                index.items[at].subtitle.clone()
+            }
             Some((index, at)) => index.result_detail(at),
             None => pin.entry.as_str().to_owned(),
         }),

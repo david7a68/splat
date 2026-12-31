@@ -87,7 +87,7 @@ impl Pin {
     pub fn of(index: &ContentIndex, one: Found) -> Self {
         Self {
             entry: PinRef::of(index, one),
-            name: index.items[one.at].entry.name.clone(),
+            name: index.items[one.at].name_with_file(),
             later: Map::new(),
         }
     }
