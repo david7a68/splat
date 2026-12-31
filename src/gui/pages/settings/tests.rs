@@ -1225,6 +1225,39 @@ fn recording_tab() {
 }
 
 #[test]
+fn recording_repair_shows_the_warning_with_the_model() {
+    let widths = crate::gui::harness::layout(
+        "recording-repair-model",
+        Seed::Campaign,
+        |shell| {
+            shell.update_and_notify(|root| {
+                let app = &mut root.app;
+                app.processing
+                    .choose_service(crate::credentials::KeySlot::Speech, "Groq");
+                app.processing.save_settings();
+                let missing = app.processing.problem(crate::processing::AudioPlan::All);
+                app.open_recording_settings(Some(missing.expect("Groq needs a model")));
+            });
+            shell.expect_focus("Speech model");
+        },
+        |shell| {
+            shell.expect_words("Enter the model’s name.");
+            assert!(!shell.shows_text("Enter the speech model’s name."));
+            let width = shell.expect_unclipped("Speech model").size.width;
+            if shell.size().height >= px(1080.) {
+                shell.expect_unclipped("Recording input");
+            }
+            width
+        },
+    );
+    assert!(widths.minimum < widths.compact && widths.compact < widths.desktop);
+    assert_eq!(
+        widths.desktop, widths.full_4k,
+        "the service fields stop at the form measure"
+    );
+}
+
+#[test]
 fn process_opens_the_missing_service_field() {
     let mut shell = Shell::small("recording-repair", Seed::Campaign);
     crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The ferry");
@@ -1236,8 +1269,15 @@ fn process_opens_the_missing_service_field() {
     shell.click_through(&["Speech service", "Groq", "Address and model"]);
     shell.expect_no_target("Speech model", "the DM closed the section");
     shell.press("ctrl-s");
+    let speech = "Enter the speech model’s name.";
+    shell.expect_words(speech);
     shell.click_through(&["Session", "Enter the speech model’s name in Settings."]);
     shell.expect_focus("Speech model");
+    shell.expect_words("Enter the model’s name.");
+    assert!(
+        !shell.shows_text(speech),
+        "the field already explains the repair"
+    );
     shell.capture("recording-repair__01-speech__960x640");
     shell.type_text("example");
     shell.click_through(&["Transcript and summary service", "Another service"]);
@@ -1248,6 +1288,8 @@ fn process_opens_the_missing_service_field() {
         "Enter the transcript and summary service’s address in Settings.",
     ]);
     shell.expect_focus("Transcript and summary address");
+    shell.expect_words("Enter the address.");
+    assert!(!shell.shows_text("Enter the transcript and summary service’s address."));
     shell.capture("recording-repair__02-address__960x640");
     // A draft can hide the saved service's field. Keep the draft and let the DM decide.
     shell.click("Transcript and summary service");

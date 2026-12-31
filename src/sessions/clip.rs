@@ -281,8 +281,8 @@ pub(super) fn read_recordings_in(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
         Err(error) => return recording_entries(&directory, session, std::iter::once(Err(error))),
     };
-    if !folders.owns_folder(&directory) {
-        return Default::default();
+    if let Err(why) = folders.check_folder(&directory) {
+        return (Vec::new(), Some(why));
     }
     let entries = entries.map(|entry| entry.map(|file| file.path()));
     recording_entries(&directory, session, entries)

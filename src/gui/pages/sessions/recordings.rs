@@ -87,7 +87,10 @@ pub(super) fn render(
     if sessions.recordings.is_empty() && error.is_none() {
         return empty(root, cx);
     }
-    let reveal = sessions.reveal_recording.take();
+    // A partial list may not include the requested recording yet. Keep it for Retry.
+    let reveal = sessions
+        .reveal_recording
+        .take_if(|path| error.is_none() || sessions.recordings.iter().any(|row| row.path == *path));
     let rows = sessions.recordings.clone();
     let settings = &root.app.processing;
     let quiet = sessions.stalled_elsewhere().is_some()
@@ -116,7 +119,15 @@ pub(super) fn render(
     for (at, recording) in rows.iter().enumerate() {
         let reveal = reveal.as_ref() == Some(&recording.path);
         let primary = primary == Some(at);
-        column = column.child(row(root, recording, primary, reveal, action_width, cx));
+        column = column.child(row(
+            root,
+            recording,
+            primary,
+            reveal,
+            action_width,
+            window,
+            cx,
+        ));
     }
     kit::scroll_column("session-recordings", column).into_any_element()
 }
@@ -169,6 +180,7 @@ fn row(
     primary: bool,
     reveal: bool,
     action_width: gpui::Pixels,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -265,8 +277,9 @@ fn row(
         let views = kit::wrapping_row().gap_x(S).children(views).children(menu);
         column = column.child(views);
     }
+    let button_id = |words: &str| id(format!("recording-{words}-{key}"));
     let button = |words: &'static str, primary| {
-        kit::Button::primary_when(primary, id(format!("recording-{words}-{key}")), words)
+        kit::Button::primary_when(primary, button_id(words), words)
             .name(format!("{words}: {}", recording.name))
             .fit()
             .density(Density::Read)
@@ -307,22 +320,28 @@ fn row(
             _ => "Process",
         };
         let blocked = block.as_ref().map(|(words, _)| words.clone());
-        let process = button(words, primary && !recovers && block.is_none());
+        let focus = kit::focus::own_handle(&button_id(words), window, cx);
+        let process = button(words, primary && !recovers && block.is_none()).track(&focus);
         let press = process_press(recording.clone(), None, cx);
         let process = process.blocked(blocked.clone()).on_click(press);
         line.push(process.into_any_element());
         why = why.or(blocked);
         if block.is_none() {
             let to = recording_destination(&root.app.processing, recording);
-            let words = format!("{to}\nThis can take several minutes. You can keep working.");
+            let words = format!("{to}\nAllow several minutes. You can keep working.");
             let name = format!("Processing details: {}", recording.name);
+            let show = kit::focus::due(&focus, window, cx);
+            let disclosure = kit::target(kit::help(words), name).children(show.then(|| {
+                kit::on_prepaint(|mut bounds, window, cx| {
+                    // Keep Process above its disclosure, also when tabbing backwards.
+                    let above = Density::Read.control() + XS;
+                    bounds.origin.y -= above;
+                    bounds.size.height += above;
+                    kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+                })
+            }));
             let preview = preview_button(&key, cx);
-            details = Some(
-                kit::v_flex()
-                    .gap(XS)
-                    .child(kit::target(kit::help(words), name))
-                    .child(preview),
-            );
+            details = Some(kit::v_flex().gap(XS).child(disclosure).child(preview));
         }
     }
     if let Some(link) = block.and_then(|(_, link)| link) {

@@ -7,7 +7,6 @@ use crate::sessions::{Made, RecordingShown, Suggestion};
 const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
 const SILENCE_ADVICE: &str = "Check mute. Speak into the mic.";
 const NO_FOLDER: &str = "Session folder is gone. Edit the session folder before recording.";
-const DRAFT_WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
 
 pub struct Live {
     pub session: Uuid,
@@ -39,6 +38,8 @@ pub struct Notice {
     pub words: String,
     pub session: Uuid,
     pub recording: PathBuf,
+    /// Keep the reason until the row can read it from its status file.
+    pending_status: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,12 +104,12 @@ impl Reading {
 
     fn show(&mut self, part: usize, scroll: ReadingScroll) {
         let (time, text) = &self.parts[part];
-        let mut body = text.replace(DRAFT_WARNING, "");
+        let mut body = text.as_str();
         if self.parts.len() > 1
             && let Some(rest) = body.trim_start().strip_prefix(&format!("## {time}"))
             && rest.starts_with('\n')
         {
-            body = rest.trim_start().to_owned();
+            body = rest.trim_start();
         }
         (self.part, self.body) = (part, body.into());
         (self.passage, self.marked, self.opening) = (None, None, Some(scroll));
@@ -122,8 +123,7 @@ impl Reading {
         };
         self.show(part, ReadingScroll::Reset);
         let rest = &self.parts[part].1[offset..];
-        let hidden = rest.matches(DRAFT_WARNING).count() * DRAFT_WARNING.len();
-        let at = self.body.len().saturating_sub(rest.len() - hidden);
+        let at = self.body.len().saturating_sub(rest.len());
         let first = self.body.get(at..).and_then(|rest| rest.chars().next());
         self.passage = first.map(|first| at..at + first.len_utf8());
         self.marked = nth.and_then(|nth| {
@@ -216,28 +216,28 @@ pub fn recording_destination(settings: &ProcessingSettings, recording: &Recordin
     if recording.has(Made::Summary) {
         return replacement_destination(settings);
     }
+    let service = processing_llm(settings);
     let review = format!(
-        "{} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the current draft).",
-        processing_llm(settings),
+        "{service} gets the raw transcript.\nIt also gets any saved first pass (unchecked), the session name, current draft notes and events."
     );
     let audio = match recording.audio {
-        AudioPlan::TranscriptOnly => return format!("{review} The audio is not sent again."),
+        AudioPlan::TranscriptOnly => return format!("{review}\nThe audio is not sent again."),
         AudioPlan::Remaining { first, total } => {
-            format!("The rest of the audio (parts {first} to {total})")
+            format!("audio parts {first} to {total}")
         }
-        AudioPlan::All => "The audio".to_owned(),
+        AudioPlan::All => "all audio".to_owned(),
     };
     let config = settings.in_use();
     let prompt = if processing::accepts_prompt(&config.speech_model) {
         format!(
-            " Each part includes the session and campaign names and up to {} characters of earlier transcript text.",
+            "\nEach audio part includes session and campaign names and up to {} characters of earlier transcript text.",
             processing::SPEECH_PROMPT_CHARACTERS
         )
     } else {
         String::new()
     };
     let speech = processing::host(&config.speech_url);
-    format!("{audio} goes to {speech} for a transcript.{prompt}\n{review}")
+    format!("{speech} gets {audio}.\n{review}{prompt}")
 }
 
 impl Sessions {
@@ -281,6 +281,23 @@ impl Sessions {
             }
             _ => Default::default(),
         };
+        let mut pending: HashMap<_, _> = self
+            .notices
+            .iter_mut()
+            .filter(|notice| notice.pending_status.is_some())
+            .map(|notice| (&notice.recording, (notice.clip, &mut notice.pending_status)))
+            .collect();
+        for row in &mut self.recordings {
+            if let Some((clip, status)) = pending.remove(&row.path) {
+                if row.status == *status {
+                    *status = None;
+                } else {
+                    row.clip = clip;
+                    row.status.clone_from(status);
+                }
+            }
+        }
+        self.check_recording_target();
         let Some(live) = &self.live else { return };
         let path = live.recorder.path();
         if let Some(row) = self.recordings.iter_mut().find(|row| row.path == path) {
@@ -328,10 +345,26 @@ impl Sessions {
     }
 
     pub fn dismiss_notice(&mut self, recording: &Path) {
-        self.notices.retain(|notice| notice.recording != recording);
+        if let Some(at) = self
+            .notices
+            .iter()
+            .position(|notice| notice.recording == recording)
+        {
+            let removed = self.notices.remove(at);
+            if removed.pending_status.is_some() && self.selected == Some(removed.session) {
+                self.refresh_recordings();
+            }
+        }
     }
 
-    fn raise(&mut self, clip: Clip, session: Uuid, words: String, recording: &Path) {
+    fn raise(
+        &mut self,
+        clip: Clip,
+        session: Uuid,
+        words: String,
+        recording: &Path,
+        pending_status: Option<String>,
+    ) {
         self.dismiss_notice(recording);
         if !clip.needs_dm() {
             self.acts.say(recording.display(), words.clone());
@@ -343,6 +376,7 @@ impl Sessions {
                 words,
                 session,
                 recording: recording.to_owned(),
+                pending_status,
             });
         }
     }
@@ -447,11 +481,37 @@ impl Sessions {
 
     pub fn open_recording(&mut self, session: Uuid, path: PathBuf) {
         self.asks.push(Ask::SessionsPage);
+        let already_open = self.selected == Some(session);
         self.open(session);
         if self.selected == Some(session) {
             self.reading = None;
             self.gv_choose_panel(Panel::Recordings);
             self.reveal_recording = Some(path);
+            if already_open {
+                self.refresh_recordings();
+            } else {
+                // Selecting a different session just read its recordings.
+                self.check_recording_target();
+            }
+        }
+    }
+
+    fn check_recording_target(&mut self) {
+        let missing = self.reveal_recording.take_if(|path| {
+            self.recordings_error.is_none()
+                && !self.recordings.iter().any(|row| row.path == *path)
+                && self.notices.iter().any(|notice| {
+                    Some(notice.session) == self.selected
+                        && notice.recording == *path
+                        && !notice.clip.needs_dm()
+                })
+        });
+        if let Some(path) = missing {
+            self.forget_notices_of(&path);
+            self.acts.refuse(format!(
+                "Splat could not find {}. Check whether the recording moved or was deleted.",
+                path.display()
+            ));
         }
     }
 
@@ -592,6 +652,7 @@ impl Sessions {
         let empty = Empty::check(&path).is_some_and(Empty::remove);
         let held = Layout::read(&path).map(|layout| layout.data_length > 0);
         let held = held.ok().or(empty.then_some(false));
+        let mut pending_status = None;
         let (clip, words) = match (held, live.recorder.health()) {
             (None, _) => {
                 let words = format!(
@@ -604,6 +665,7 @@ impl Sessions {
                 let state = Owned::RecordingState { recording: &path };
                 let status = format!("Stopped by itself: Reason: {reason}.");
                 owned::write(state, status.as_bytes()).ok();
+                pending_status = Some(status);
                 let kept = match held {
                     true => "What it captured is kept.",
                     false => "Nothing was captured.",
@@ -624,14 +686,14 @@ impl Sessions {
             }
             (Some(false), _) => (Clip::New, format!("Nothing was recorded for “{label}”.")),
         };
-        self.raise(clip, session, words, &path);
+        self.raise(clip, session, words, &path, pending_status);
         self.refresh_recordings();
         if let Some(restart) = finished.restart
             && let Err(error) =
                 self.begin_recording(session, restart.tool, restart.input.as_deref())
         {
             let words = format!("The recording did not start again. {error}");
-            self.raise(Clip::Check, session, words, &path);
+            self.raise(Clip::Check, session, words, &path, None);
         }
     }
 
@@ -853,7 +915,9 @@ impl Sessions {
             Err(error) if error == processing::CANCELLED => {
                 let advice = job.cancellation_advice();
                 let status = Some(format!("{CANCELLED}: {step} {advice}"));
-                (Clip::Cancelled, status, format!("{CANCELLED}. {advice}"))
+                let title = recording_title(&path);
+                let words = format!("{CANCELLED} for “{label}” · {title}. {advice}");
+                (Clip::Cancelled, status, words)
             }
             Err(error) => {
                 let words = format!("Processing “{label}” failed. What is done is kept. {error}");
@@ -867,12 +931,12 @@ impl Sessions {
             .is_none_or(|campaign| campaign.check_note(&path).is_ok())
         {
             let state = Owned::RecordingState { recording: &path };
-            match status {
+            match &status {
                 Some(status) => owned::write(state, status.as_bytes()).ok(),
                 None => owned::remove(state).ok(),
             };
         }
-        self.raise(clip, session, words, &path);
+        self.raise(clip, session, words, &path, status);
         if self.selected == Some(session) {
             self.refresh_recordings();
             // Even a failed or cancelled job can have written some files.
@@ -951,7 +1015,11 @@ impl Sessions {
             return;
         }
         let mut new = Self::load_reading(path, old.made);
-        if old.full_text == new.full_text && old.markers == new.markers && old.error == new.error {
+        if old.full_text == new.full_text
+            && old.markers == new.markers
+            && old.error == new.error
+            && old.summary == new.summary
+        {
             old.short_of = new.short_of;
         } else {
             new.places = old.places;
@@ -965,7 +1033,18 @@ impl Sessions {
             Ok(text) => (text, None),
             Err(error) => (String::new(), Some(error)),
         };
-        let (body, markers) = timeline::markers_for_reading(body_of(&text));
+        // The reader supplies its own warning. Find, parts and marker offsets all
+        // use the same text. Keep the original preface for Add to notes.
+        let source = splat_content::normalise_line_endings(body_of(&text));
+        let visible = match made {
+            Made::Summary => source
+                .trim_start_matches('\n')
+                .strip_prefix(processing::SUMMARY_WARNING)
+                .unwrap_or(&source),
+            _ => &source,
+        };
+        let preface = &source[..source.len() - visible.len()];
+        let (body, markers) = timeline::markers_for_reading(visible);
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", made.path(path).display()));
         }
@@ -974,7 +1053,7 @@ impl Sessions {
             title: recording_title(path),
             made,
             summary: (made == Made::Summary && error.is_none())
-                .then(|| crate::sessions::nested_in_note(body.trim())),
+                .then(|| crate::sessions::nested_in_note(format!("{preface}{body}").trim())),
             error,
             short_of: (made == Made::Transcript)
                 .then(|| processing::transcript_short_of(path))
