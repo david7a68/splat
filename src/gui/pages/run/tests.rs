@@ -2142,6 +2142,51 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
 }
 
 #[test]
+fn a_restart_checks_the_fight_even_when_its_old_filename_is_in_use() {
+    crate::hermetic::closed::repeatable_uuids(1);
+    let (home, world) = crate::gui::harness::open_fixture("run-reused-path", Seed::Campaign);
+    let mut previous = world.app();
+    super::tests_open::resume_saved(&mut previous, RUN);
+    let state = previous.ui_state_now(Default::default(), None, Default::default());
+    assert!(previous.ui_store.save(&state));
+    drop(previous);
+    let open = state.open_run.unwrap();
+    let path = open.path;
+    let id = open.owner.0;
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    file["name"] = "Second crossing".into();
+    let edited = serde_json::to_vec(&file).unwrap();
+    outside::write(&path, &edited).unwrap();
+    let mut same = world.app();
+    same.restore();
+    let run = same.encounters.run().unwrap();
+    assert_eq!(run.id(), id);
+    assert_eq!(run.name, "Second crossing", "an edit keeps the owner");
+    drop(same);
+
+    let moved = path.with_file_name("Renamed.json");
+    sessions::move_run_outside(&path, &moved);
+    file["id"] = crate::hermetic::new_uuid().to_string().into();
+    let other = serde_json::to_vec(&file).unwrap();
+    outside::write(&path, &other).unwrap();
+    let mut shell = Shell::over(world.app(), home, gpui::size(px(1200.), px(800.)));
+    assert!(!shell.read_app(|app| app.encounters.has_run()), "wrong fight reopened");
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    shell.expect_contains("now holds a different fight");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.listed.clone()),
+        Some(crate::encounters::Listed::Fight(moved.clone(), Some(id)))
+    );
+    assert_eq!(fs::read(&path).unwrap(), other);
+    assert_eq!(fs::read(&moved).unwrap(), edited);
+    shell.capture_step("run-reused-path__original-selected");
+    shell.press("enter");
+    assert_eq!(shell.read_run(Run::id), id);
+    assert_eq!(run_path(&mut shell), moved);
+}
+
+#[test]
 fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     // Reopen a real result from the saved window, before the first campaign read returns.
     crate::hermetic::closed::repeatable_uuids(1);

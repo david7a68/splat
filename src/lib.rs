@@ -445,8 +445,10 @@ impl Splat {
         if let (Some(open), Some(active)) = (&saved.open_run, &active)
             && open.campaign == active.id
         {
-            self.encounters.restore_run(&open.path, active);
-            if let Some(run) = self.running_fight() {
+            self.encounters.restore_owned_run(&open.path, open.owner.0, active);
+            if !self.encounters.has_run() {
+                self.page = Page::Encounters;
+            } else if let Some(run) = self.running_fight() {
                 self.sessions.restore_run(run, open.owner);
             } else if let Some(run) = self.encounters.run_mut()
                 && run.id() == open.owner.0

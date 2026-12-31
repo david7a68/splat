@@ -346,14 +346,34 @@ impl Encounters {
         self.asks.len() < asks
     }
 
-    pub fn restore_run(&mut self, path: &Path, campaign: &Campaign) {
+    /// A saved window names a fight as well as its last path. A sync or rename can
+    /// leave a different fight there, even with the same encounter and title.
+    pub fn restore_owned_run(&mut self, path: &Path, owner: Uuid, campaign: &Campaign) {
         if self.run.is_some() {
             return;
         }
-        match Run::open(path, campaign.id) {
-            Ok(run) => self.install_run(run, RunEntry::Open),
-            Err(error) => self.fail(format!("The last open fight did not reopen: {error}")),
+        let error = match Run::open(path, campaign.id) {
+            Ok(run) if run.id() == owner => return self.install_run(run, RunEntry::Open),
+            Ok(_) => {
+                let name = splat_content::file_fault::shown(path);
+                format!("{name} now holds a different fight.")
+            }
+            Err(error) => error,
+        };
+        // The first campaign read must keep this warning and find the row by ID.
+        if self.active.is_none() {
+            self.change_campaign(Some(campaign.clone()));
         }
+        self.missed_fight = Some(owner);
+        self.fail(format!(
+            "The last open fight did not reopen. {error} Check the saved fights in Encounters."
+        ));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restore_run(&mut self, path: &Path, campaign: &Campaign) {
+        let owner = splat_combat::encounter_run::read_saved(path, campaign.id).unwrap().id;
+        self.restore_owned_run(path, owner, campaign);
     }
 
     /// Whether the open fight and the one shown in History can go on, by the timeline.

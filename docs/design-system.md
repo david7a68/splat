@@ -3553,6 +3553,9 @@ with the same fight ID blocks Resume. Use the draft’s roster even from History
 The plan and DM screen mark a draft with `Draft` and show its name, difficulty and roster. A paused
 fight keeps its own state. The selected draft says why a start is blocked. Below its actions, show
 the draft’s own read-aloud text and notes. Resume opens the editor for repairs.
+On restart, reopen a fight only when the saved path still holds its campaign and fight ID.
+Accept edits to that fight. If the file now holds another fight, name it in Encounters.
+Select the original fight by ID when exactly one save matches. Let the DM resume it.
 A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 
