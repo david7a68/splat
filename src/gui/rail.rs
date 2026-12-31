@@ -55,6 +55,10 @@ pub fn render(
         .gap(XS)
         .child(kit::text(Type::Title, c.text, "Splat"))
         .child(super::places::history(root, window, cx));
+    // Make room for the longest microphone warning, a package review and Recent actions
+    // together. Keep the page targets still as sound comes and goes or a result arrives.
+    let compact =
+        root.app.sessions.live.is_some() && window.viewport_size().height < px(super::WINDOW_SIZE.1);
     let nav = keys::PAGE_KEYS.iter().map(|row| {
         let page = row.action;
         let id = match page {
@@ -62,6 +66,7 @@ pub fn render(
             _ => format!("nav-{}", page.name()),
         };
         NavItem::new(id, page.icon(), page.name())
+            .when(compact, NavItem::compact)
             .when_some(keys::page_hint(page), NavItem::hint)
             .selected(page == shown)
             .on_click(go(cx, move |root| root.asked(page)))
@@ -79,7 +84,7 @@ pub fn render(
     let switcher = switcher(root, window, cx);
     let (live, slot) = statuses(root, window, cx);
     let top = v_flex()
-        .gap(RAIL_ITEM_GAP)
+        .when(!compact, |top| top.gap(RAIL_ITEM_GAP))
         .child(title)
         .child(kit::gap(XS))
         .child(switcher)
@@ -87,7 +92,11 @@ pub fn render(
         .children(nav)
         .children(review);
     // The statuses stand together at the foot, over the panels.
-    let statuses = v_flex().flex_1().min_h_0().justify_end().py(S);
+    let statuses = v_flex()
+        .flex_1()
+        .min_h_0()
+        .justify_end()
+        .py(if compact { XS } else { S });
     let statuses = statuses.children(live.map(|live| div().flex_none().child(live)));
     div()
         .id("rail")
