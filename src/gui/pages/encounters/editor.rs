@@ -1073,11 +1073,19 @@ fn members(
             .child(kit::text::group_label("Members", count))
             .child(kit::secondary_text(cost))
     };
-    column = column.child(title).child(kit::rule());
     let faults = root.app.encounters.unread_rows(table);
-    if lines.is_empty() && faults.is_empty() {
-        column = column.child(kit::secondary_text("Add a creature from the search."));
-    }
+    let empty = lines.is_empty() && faults.is_empty();
+    let hint = || kit::secondary_text("Add a creature from the search.");
+    // Empty cards can share the Members line with the instruction, even in a stack of groups.
+    let title = if empty && !alone {
+        kit::wrapping_row().gap_x(L).child(title).child(hint())
+    } else {
+        title
+    };
+    column = column
+        .child(title)
+        .child(kit::rule())
+        .children((empty && alone).then(hint));
     let active = root.app.campaigns.active_campaign();
     let file = active.map(|active| (active.path.clone(), path));
     column = column.children(unread_rows(&id.to_string(), &faults, file.as_ref()));
