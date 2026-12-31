@@ -1672,7 +1672,8 @@ mod tests {
         release.send(()).unwrap();
         wait(&mut sessions, Sessions::recording);
         let warned = |page: &Sessions, words: &str| {
-            page.notices_elsewhere().any(|notice| notice.words.contains(words))
+            page.notices_elsewhere()
+                .any(|notice| notice.words.contains(words))
         };
         assert!(warned(&sessions, "did not start again"));
         assert!(warned(&sessions, "could not verify the recording"));

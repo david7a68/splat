@@ -634,8 +634,7 @@ impl Sessions {
         let mut folders = crate::sessions::CampaignFolders::new(self.file_owner());
         for id in removing {
             let owner = || {
-                self
-                    .place_of(*id)
+                self.place_of(*id)
                     .map(|at| self.relative_file(&self.notes[at].path))
                     .unwrap_or_else(|| "This session".into())
             };

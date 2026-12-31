@@ -141,16 +141,19 @@ fn action_width(width: gpui::Pixels, window: &Window) -> gpui::Pixels {
 
 fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     let sessions = &root.app.sessions;
-    let missing = sessions.notices_elsewhere().any(|notice| {
-        notice.missing && Some(notice.session) == sessions.gv_selected()
-    });
+    let missing = sessions
+        .notices_elsewhere()
+        .any(|notice| notice.missing && Some(notice.session) == sessions.gv_selected());
     let (words, settings) = match &sessions.live {
         Some(live) if Some(live.session) == sessions.gv_selected() => {
             let words = "The recorder is starting. Its file appears here in a moment.";
             (words.to_owned(), false)
         }
         Some(live) => (format!("Recording “{}” now.", live.label), false),
-        None if missing => ("Check the Recordings folder for moved files.".to_owned(), false),
+        None if missing => (
+            "Check the Recordings folder for moved files.".to_owned(),
+            false,
+        ),
         None => {
             let (blocked, settings) = sessions.record_status(&root.app.processing);
             let words = blocked.unwrap_or_else(|| "Choose Record to start.".to_owned());
@@ -161,7 +164,11 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
         kit::Button::quiet("recordings-open-settings", "Open Settings")
             .on_click(kit::clicked(cx, open_settings))
     });
-    let title = if missing { "No recordings found" } else { "No audio yet" };
+    let title = if missing {
+        "No recordings found"
+    } else {
+        "No audio yet"
+    };
     let state = kit::empty_state(icons::RECORD, title, words, action);
     div().pt(theme::M).child(state).into_any_element()
 }
@@ -317,7 +324,10 @@ fn row(
             });
         }
     }
-    let question = sessions.confirm_again.as_ref().filter(|replace| replace.recording() == path);
+    let question = sessions
+        .confirm_again
+        .as_ref()
+        .filter(|replace| replace.recording() == path);
     let mut details = None;
     if finished && recording.can_continue() {
         let words = match recording.clip {
@@ -453,7 +463,11 @@ fn process_press(
         let (app, replace) = (&mut root.app, replace.clone());
         let (sessions, book) = (&mut app.sessions, &app.timeline);
         sessions.process_recording(&root.ctx, &shown, replace, &app.processing, book);
-        if sessions.confirm_again.as_ref().is_some_and(|question| question.recording() == shown.path) {
+        if sessions
+            .confirm_again
+            .as_ref()
+            .is_some_and(|question| question.recording() == shown.path)
+        {
             kit::pane_step::request(not_now_id(&shown.path), window, cx);
         }
         cx.notify();
@@ -517,7 +531,11 @@ fn markers(
     let (path, rows) = (&recording.path, recording.markers.iter());
     column
         .child(kit::gap(S))
-        .child(kit::group_heading("Events marked in this recording", count, true))
+        .child(kit::group_heading(
+            "Events marked in this recording",
+            count,
+            true,
+        ))
         .child(kit::secondary_text(
             "Processing suggested these events. Only events you add go on the Timeline.",
         ))
@@ -750,8 +768,12 @@ fn reading(
     let short = reading.short_of.map(|(done, parts)| {
         let next = match row {
             None => "Go back to Recordings and check the recording files.".to_owned(),
-            Some(row) => sessions.processing_blocked(row, &root.app.processing)
-                .map_or_else(|| "Continue processing adds the rest.".to_owned(), |(why, _)| why),
+            Some(row) => sessions
+                .processing_blocked(row, &root.app.processing)
+                .map_or_else(
+                    || "Continue processing adds the rest.".to_owned(),
+                    |(why, _)| why,
+                ),
         };
         let words = format!("Transcribed so far: {done} of {parts} parts. {next}");
         kit::Message::new(kit::Tone::Warning, words)

@@ -62,7 +62,10 @@ impl Notice {
             self.words.clone()
         } else {
             let reason = processing::without_retry_advice(&self.words);
-            format!("{reason} Splat could not find {}. Restore the recording and check again.", path.display())
+            format!(
+                "{reason} Splat could not find {}. Restore the recording and check again.",
+                path.display()
+            )
         };
         ("Check again", words)
     }
@@ -431,8 +434,9 @@ impl Sessions {
     pub fn recovers(&self, path: &Path) -> bool {
         match &self.live {
             Some(live) => live.recorder.stalled() && live.recorder.path() == path,
-            None => (self.notices.iter())
-                .any(|notice| notice.clip == Clip::Stopped && notice.recording.as_deref() == Some(path)),
+            None => (self.notices.iter()).any(|notice| {
+                notice.clip == Clip::Stopped && notice.recording.as_deref() == Some(path)
+            }),
         }
     }
 
@@ -512,7 +516,8 @@ impl Sessions {
         } else if let Some((job, session)) = &self.job {
             Some((*session, Some(job.recording.clone())))
         } else {
-            self.rail_notice().map(|notice| (notice.session, notice.recording.clone()))
+            self.rail_notice()
+                .map(|notice| (notice.session, notice.recording.clone()))
         };
         if let Some((session, path)) = target {
             self.open_recording(session, path);
@@ -549,7 +554,10 @@ impl Sessions {
             // Only a requested check of this WAV can retire its warning. The list
             // has a duration only when the WAV header and data could be read.
             if notice.clip == Clip::Check
-                && self.recordings.iter().any(|row| row.path == *target && row.seconds.is_some())
+                && self
+                    .recordings
+                    .iter()
+                    .any(|row| row.path == *target && row.seconds.is_some())
             {
                 let path = target.clone();
                 self.dismiss_notice(&path);
@@ -995,7 +1003,9 @@ impl Sessions {
             }
             Err(error) => {
                 let error = job.failure_advice(error);
-                let words = format!("Processing “{label}” failed. Splat kept the completed work for {title}. {error}");
+                let words = format!(
+                    "Processing “{label}” failed. Splat kept the completed work for {title}. {error}"
+                );
                 let status = Some(format!("{FAILED}: {step} {error}"));
                 (Clip::Failed, status, words)
             }

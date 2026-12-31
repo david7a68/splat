@@ -6802,7 +6802,10 @@ fn hidden_recordings_keep_recovery_in_reach() {
         assert_eq!(crate::gui::kit::probe::find_all(&preview).len(), 1);
         shell.expect_unclipped(&preview);
         let name = crate::sessions::file_stem(&clip);
-        shell.expect_no_target(&format!("Processing details: {name}"), "the question gives the destination");
+        shell.expect_no_target(
+            &format!("Processing details: {name}"),
+            "the question gives the destination",
+        );
         let disclosure = shell.target_starting("This sends the raw transcript");
         let text = shell.expect_unclipped(&disclosure);
         shell.expect_contains("for two passes. The audio is not sent again.");
@@ -6813,8 +6816,14 @@ fn hidden_recordings_keep_recovery_in_reach() {
         shell.capture_layout("recording-replace-question");
         let count = shell.whole_rows("recording-menu-button-");
         shell.press("enter");
-        shell.expect_no_target("Replace the results", "Enter leaves the saved results alone");
-        shell.expect_target(&format!("Processing details: {name}"), "the row gives the destination again");
+        shell.expect_no_target(
+            "Replace the results",
+            "Enter leaves the saved results alone",
+        );
+        shell.expect_target(
+            &format!("Processing details: {name}"),
+            "the row gives the destination again",
+        );
         (rows, text.size.height, count)
     });
     let visible = views.map(|view| view.0);
@@ -6827,10 +6836,16 @@ fn hidden_recordings_keep_recovery_in_reach() {
         "{visible:?}"
     );
     let height = views.map(|view| view.1);
-    assert!(height.minimum > height.compact && height.compact > height.desktop, "{height:?}");
+    assert!(
+        height.minimum > height.compact && height.compact > height.desktop,
+        "{height:?}"
+    );
     let neighbours = views.map(|view| view.2);
     assert!(neighbours.minimum < neighbours.narrow, "{neighbours:?}");
-    assert!(neighbours.compact < neighbours.desktop && neighbours.desktop < neighbours.full_4k, "{neighbours:?}");
+    assert!(
+        neighbours.compact < neighbours.desktop && neighbours.desktop < neighbours.full_4k,
+        "{neighbours:?}"
+    );
 
     // At fractional display scales a whole row can have a fractional height.
     let partly_hide = |shell: &mut Shell, menu: &str, control: &str| {
@@ -7187,7 +7202,9 @@ fn process_read_and_add_markers() {
             std::fs::rename(&recording, &away).unwrap();
             refresh(&mut shell);
             shell.click("Raw transcript");
-            shell.expect_contains("1 of 3 parts. Audio removed. Restore the WAV file to process it.");
+            shell.expect_contains(
+                "1 of 3 parts. Audio removed. Restore the WAV file to process it.",
+            );
             assert!(!shell.has_text(|words| words.contains("Continue processing adds the rest.")));
             shell.capture_step("recording-partial__no-audio");
             shell.click("Back to recordings");
@@ -7242,7 +7259,10 @@ fn process_read_and_add_markers() {
     shell.expect_words("Read the summary here");
     shell.click(&source);
     shell.expect_contains("A quiet camp.");
-    assert_eq!(shell.read_app(|app| app.sessions.reading.as_ref().unwrap().made), crate::sessions::Made::Summary);
+    assert_eq!(
+        shell.read_app(|app| app.sessions.reading.as_ref().unwrap().made),
+        crate::sessions::Made::Summary
+    );
     shell.click("Back to recordings");
     std::fs::write(&summary, original).unwrap();
     let long = "Along the river.\n\n".repeat(65);
@@ -7565,17 +7585,26 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.screen_reader();
     assert_ne!(earlier, clip);
     let subject = |path: &std::path::Path| {
-        format!("“Session 1: Failed processing” · {}", crate::sessions::recording_title(path))
+        format!(
+            "“Session 1: Failed processing” · {}",
+            crate::sessions::recording_title(path)
+        )
     };
     for path in [&earlier, &clip] {
-        shell.expect_contains(&format!("completed work for {}.", crate::sessions::recording_title(path)));
+        shell.expect_contains(&format!(
+            "completed work for {}.",
+            crate::sessions::recording_title(path)
+        ));
         for action in ["Open in Session", "Dismiss this message"] {
             shell.accessible("Button", &format!("{action}: {}", subject(path)));
         }
     }
     shell.capture_step("recording-failed__two-failures");
     shell.click(&format!("Dismiss this message: {}", subject(&earlier)));
-    shell.expect_no_target(&format!("Open in Session: {}", subject(&earlier)), "only the earlier failure was dismissed");
+    shell.expect_no_target(
+        &format!("Open in Session: {}", subject(&earlier)),
+        "only the earlier failure was dismissed",
+    );
     shell.expect_unclipped(&format!("Open in Session: {}", subject(&clip)));
     shell.expect_contains("Processing “Session 1: Failed processing” failed.");
     shell.capture("recording__06-failed-elsewhere__1200x800");

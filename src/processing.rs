@@ -1570,7 +1570,10 @@ mod tests {
         fake_codex(dir.path(), &["The new first pass.", ""], 0);
         assert!(go(&request).unwrap_err().contains("returned no text"));
         assert!(read(of(cleaned_path)).contains("The new first pass."));
-        assert_eq!([summary_path, marked_path].map(|path| read(of(path))), saved);
+        assert_eq!(
+            [summary_path, marked_path].map(|path| read(of(path))),
+            saved
+        );
     }
 
     fn silent(recording: &Path, data: u64) {
