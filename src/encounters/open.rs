@@ -283,12 +283,13 @@ impl Open {
         result
     }
 
-    /// Whether a row uses this creature. `new` does not count while it is as Splat made it.
-    pub(super) fn uses(&self, id: Uuid, new: Option<&Row>) -> bool {
-        fn uses<M>(doc: &Doc<M>, id: Uuid, new: Option<&Row>) -> bool {
-            let made = |row: &Row| Some(row) == new && !edit::half_typed(&doc.typed, &row.key);
-            let mut rows = doc.rows.iter().filter(|row| !made(row));
-            rows.any(|row| row.creature.as_ref().is_some_and(|c| c.id == Some(id)))
+    /// Whether a row uses this creature, apart from the one Undo will remove.
+    pub(super) fn uses(&self, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
+        fn uses<M>(doc: &Doc<M>, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
+            doc.rows.iter().enumerate().any(|(at, row)| {
+                !new.is_some_and(|added| added.is_at(doc.key, at))
+                    && row.creature.as_ref().is_some_and(|c| c.id == Some(id))
+            })
         }
         let groups = self.draft.iter().flat_map(|draft| &draft.groups);
         let mut gone = self.draft.iter().flat_map(|draft| &draft.deleted);
