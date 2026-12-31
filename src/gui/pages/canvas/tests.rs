@@ -5978,6 +5978,75 @@ fn a_drop_on_the_board_keeps_all_words() {
     assert!(!shell.read(super::connect_mode));
     shell.press("ctrl-z");
 
+    // Two sections with one heading have no link. Each row still brings the whole note.
+    let slack = "Notes/Slack water.md";
+    let words = "## Harbour watch\n\nAt dawn.\n\n## Harbour watch\n\nAt dusk.\n";
+    write(&mut shell, slack, words);
+    shell.reload_index(None);
+    let mara = read(&mut shell, MARA);
+    for at in 0..2 {
+        let row = format!("id:lookup-result-{at}");
+        find_in_lookup(&mut shell, "Harbour watch");
+        let title = shell.read_app(|app| app.lookup.result_row(at).unwrap().title);
+        assert_eq!(title, "Harbour watch");
+        shell.right_click(&row);
+        shell.click(Query::menu("Add to canvas"));
+        assert_eq!(last_card(&mut shell).0, slack, "the menu of row {at}");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
+        shell.click("Edit Mara Venn");
+        shell.press("enter");
+        find_in_lookup(&mut shell, "Harbour watch");
+        let from = shell.expect_unclipped(&*row).center();
+        let editor = shell.expect_unclipped("Canvas note text").center();
+        shell.hold_and_move(from, editor);
+        assert!(marked(&mut shell), "row {at}");
+        shell.release(editor);
+        assert_eq!(last_card(&mut shell).0, slack, "the drag of row {at}");
+        shell.wait(SECOND * 3);
+        assert_eq!(read(&mut shell, MARA), mara, "no link in the open note");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
+    }
+
+    // Another note can take the file before Lookup reads it again. A note with an ID can change.
+    let eel = "Notes/Eel market.md";
+    let typed = |id: &str, words: &str| {
+        let id = stable_id(id);
+        let front = "splat_schema: 2\nsplat_kind: world\nsplat_type: lore";
+        format!("---\n{front}\nsplat_id: {id}\nsplat_name: Eel market\n---\n\n{words}\n")
+    };
+    write(&mut shell, eel, &typed(eel, "Closed."));
+    shell.reload_index(None);
+    let refused = "changed or moved. Choose the note again.";
+    hold(&mut shell, "Tide bell");
+    write(
+        &mut shell,
+        BELL,
+        &typed("Notes/Another.md", "Another note."),
+    );
+    shell.release(empty);
+    assert_eq!(read(&mut shell, BOARD), original, "another note is there");
+    shell.expect_contains(refused);
+    tide_bell(&mut shell);
+    find_in_lookup(&mut shell, "Tide bell");
+    shell.right_click(row);
+    write(
+        &mut shell,
+        BELL,
+        &typed("Notes/Another.md", "Another note."),
+    );
+    shell.click(Query::menu("Add to canvas"));
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.expect_contains(refused);
+    tide_bell(&mut shell);
+    hold(&mut shell, "Eel market");
+    write(&mut shell, eel, &typed(eel, "Open at dusk."));
+    shell.release(empty);
+    assert_eq!(last_card(&mut shell).0, eel, "an edit keeps the ID");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+
     // The file and the index can change under the drag.
     let other = original.replace("Goes home?", "Safe passage");
     hold(&mut shell, "Tide bell");
@@ -5990,6 +6059,14 @@ fn a_drop_on_the_board_keeps_all_words() {
     assert_eq!(read(&mut shell, BOARD), other);
     hold(&mut shell, "Tide bell");
     write(&mut shell, BOARD, "{");
+    shell.release(empty);
+    shell.expect_contains("Cannot read");
+    assert_eq!(read(&mut shell, BOARD), "{");
+    hold(&mut shell, "Tide bell");
+    assert!(
+        !marked(&mut shell),
+        "no card can go on an unreadable canvas"
+    );
     shell.release(empty);
     shell.expect_contains("Cannot read");
     assert_eq!(read(&mut shell, BOARD), "{");

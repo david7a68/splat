@@ -170,6 +170,8 @@ pub struct ResultRow {
     pub terms: Vec<String>,
     pub selected: bool,
     pub file: Option<EntryFile>,
+    /// The containing note, only for a heading that two sections share. It is not a link.
+    pub note: Option<EntryFile>,
     pub event: Option<String>,
 }
 
@@ -1842,6 +1844,7 @@ impl Lookup {
             terms: found.terms(row),
             selected: Some(row) == self.here.highlight,
             file: None,
+            note: None,
             event: None,
         };
         match hit {
@@ -1873,6 +1876,8 @@ impl Lookup {
                     shown.detail = format!("Heading in {path}");
                     shown.file = index.entry_file(at);
                     shown.file.as_mut()?.heading = Some(heading);
+                } else {
+                    shown.note = index.entry_file(at);
                 }
             }
             Hit::Written(at) => {

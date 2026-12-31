@@ -3157,20 +3157,33 @@ pub(super) fn render(
 /// there also adds the card. An open note takes the release first, as a link.
 fn note_drop(layout: Rc<geometry::Layout>, cx: &Context<SplatRoot>) -> impl IntoElement + use<> {
     let entity = cx.weak_entity();
-    kit::drag::target_with_feedback(
+    let mark = move |file: &kit::drag::Entry, cx: &gpui::App| {
+        let root = entity.upgrade()?;
+        let root = root.read(cx);
+        let canvas = &root.pages.canvas;
+        let free = canvas.read_error.is_none() && !canvas.name_waits() && !canvas.takes_link(cx);
+        let lands = free && super::placeable(root, file).is_ok();
+        lands.then_some(kit::drag::Mark::Into)
+    };
+    let land = move |root: &mut SplatRoot,
+                     file: &kit::drag::Entry,
+                     window: &Window,
+                     cx: &mut Context<SplatRoot>| {
+        let at = root.pages.canvas.viewport().point(window.mouse_position());
+        super::drop_note(root, file, layout.position(at), window);
+        cx.notify();
+    };
+    let (mark_whole, land_whole) = (mark.clone(), land.clone());
+    let area = kit::drag::target_with_feedback(
         div().id("canvas-note-drop").absolute().inset_0(),
-        move |file: &kit::drag::Entry, cx| {
-            let root = entity.upgrade()?;
-            let root = root.read(cx);
-            let canvas = &root.pages.canvas;
-            let free = !canvas.name_waits() && !canvas.takes_link(cx);
-            let lands = free && super::placeable(root, file).is_ok();
-            lands.then_some(kit::drag::Mark::Into)
-        },
-        cx.listener(move |root, file: &kit::drag::Entry, window, cx| {
-            let at = root.pages.canvas.viewport().point(window.mouse_position());
-            super::drop_note(root, file, layout.position(at), window);
-            cx.notify();
+        mark,
+        cx.listener(move |root, file, window, cx| land(root, file, window, cx)),
+    );
+    kit::drag::target_with_feedback(
+        area,
+        move |note: &kit::drag::WholeNote, cx| mark_whole(&note.0, cx),
+        cx.listener(move |root, note: &kit::drag::WholeNote, window, cx| {
+            land_whole(root, &note.0, window, cx);
         }),
     )
 }

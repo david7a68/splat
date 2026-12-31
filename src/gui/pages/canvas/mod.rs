@@ -1558,6 +1558,11 @@ fn from_world(root: &mut SplatRoot, note: &Note, window: &Window) {
     }
 }
 
+/// A board is on screen, and this note can go on it.
+pub(super) fn takes(root: &SplatRoot, file: &kit::drag::Entry) -> bool {
+    shown(root) && board(root).is_some() && placeable(root, file).is_ok()
+}
+
 /// The World note of this entry, or why it cannot go on a canvas.
 fn placeable(
     root: &SplatRoot,
@@ -1586,6 +1591,17 @@ fn placeable(
         return Err(ONLY_WORLD.into());
     }
     Ok((index, at))
+}
+
+/// The file on disk still holds the note that Lookup read.
+fn same_note(root: &SplatRoot, item: &Item) -> bool {
+    root.app
+        .campaigns
+        .active_campaign()
+        .is_some_and(|campaign| {
+            crate::world::file_fault::read_campaign_note(&campaign, &item.entry.path)
+                .is_ok_and(|text| item.is_still(&text))
+        })
 }
 
 fn changed_note(path: &str) -> String {
@@ -1626,6 +1642,9 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         }
         root.pages.canvas.search().placed();
         return go_to(root, &id);
+    }
+    if !same_note(root, item) {
+        return error(root, changed_note(&entry.path));
     }
     let height = note::fitted(root, item, window);
     let Some(tab) = root.pages.canvas.tab_mut() else {

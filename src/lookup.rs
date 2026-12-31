@@ -618,6 +618,14 @@ impl Item {
         self.source_text
     }
 
+    /// A file with this text still holds this World note. After an edit its ID shows that. A plain
+    /// note has no ID, so only the same words do.
+    pub fn is_still(&self, text: &str) -> bool {
+        self.source_text == Some(text_hash(text))
+            || self.entry.kind == "world"
+                && splat::content::file_id(text).whole() == Some(self.entry.id)
+    }
+
     pub fn is_world_note(&self) -> bool {
         self.note_role() == Some(Role::World)
     }
