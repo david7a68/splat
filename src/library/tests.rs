@@ -3034,6 +3034,11 @@ fn two_files_with_one_id_become_two_entries() {
     let ours =
         |repair: &&Repair| repair.copies.len() == 1 && repair.copies[0].0.path() == "Den/Wolf.md";
     let repair = repairs.iter().find(ours).unwrap();
+    fs::remove_file(bench.file("Wolf.md")).unwrap();
+    bench.library.separate(repair, &bench.campaigns);
+    assert_eq!(bench.read("Den/Wolf.md"), copy, "this file now owns the ID");
+    assert!(bench.refusal().unwrap().contains("Wolf.md"));
+    bench.write("Wolf.md", &draft);
     let newer = copy.clone() + "Outside.\n";
     bench.write("Den/Wolf.md", &newer);
     bench.library.separate(repair, &bench.campaigns);
@@ -3057,6 +3062,16 @@ fn two_files_with_one_id_become_two_entries() {
     assert_eq!(bench.read("Wolf.md"), draft);
     assert_eq!(bench.undo("Undo separate entry"), None);
     assert_eq!(bench.read("Den/Wolf.md"), copy);
+    let commented = copy.replace("splat_kind: rule", "splat_kind: rule # Check at dusk.");
+    assert_ne!(commented, copy);
+    bench.write("Den/Wolf.md", &commented);
+    bench.library.separate(repair, &bench.campaigns);
+    let separated = bench.read("Den/Wolf.md");
+    assert_ne!(note_id(&separated).unwrap(), id);
+    assert!(separated.contains("rule # Check at dusk."));
+    assert_eq!(bench.undo("Undo separate entry"), None);
+    assert_eq!(bench.read("Den/Wolf.md"), commented);
+    bench.write("Den/Wolf.md", &copy);
     bench.library.separate(repair, &bench.campaigns);
     bench.write("Den/Wolf.md", &newer);
     assert!(bench.undo("Undo separate entry").is_some());
@@ -3078,6 +3093,13 @@ fn two_files_with_one_id_become_two_entries() {
     let repairs = bench.library.repairs();
     let all = "Make all 2 files in den/ separate entries";
     let repair = repairs.iter().find(|repair| repair.label == all).unwrap();
+    let original = bench.read("Ash.md");
+    bench.write("Ash.md", rule("Another entry"));
+    let changed = bench.files();
+    bench.library.separate(repair, &bench.campaigns);
+    assert_eq!(bench.files(), changed, "the whole folder waits for the new choice");
+    assert!(bench.refusal().unwrap().contains("Ash.md"));
+    bench.write("Ash.md", &original);
     bench.library.separate(repair, &bench.campaigns);
     let read = |name: &str| fs::read_to_string(den.path.join(name)).unwrap();
     let wolf = note_id(&read("Wolf.md")).unwrap().to_string();
@@ -3123,6 +3145,28 @@ fn two_files_with_one_id_become_two_entries() {
     }
     assert_eq!(bench.undo("Undo separate entry"), None);
     assert_eq!(bench.files(), files);
+
+    // A key alone can put two different IDs in the same question.
+    let mut bench = Bench::new(&["Wolf", "Bear"]);
+    let keyed = |text: &str| patch_fields(text, &[("splat_key", Some("test:beast".into()))]).unwrap();
+    let wolf = keyed(&bench.read("Wolf.md"));
+    let bear = keyed(&bench.read("Bear.md"));
+    bench.write("Wolf.md", &wolf);
+    bench.write("Bear.md", &bear);
+    bench.watch();
+    bench.open("Wolf.md");
+    let choices = bench.library.repairs();
+    let repair = choices.iter().find(|repair| repair.label == "Make Wolf.md a separate entry").unwrap();
+    bench.write("Bear.md", bear.replace("test:beast", "test:bear"));
+    bench.library.separate(repair, &bench.campaigns);
+    assert_eq!(bench.read("Wolf.md"), wolf);
+    assert!(bench.refusal().unwrap().contains("Bear.md"));
+    bench.write("Bear.md", &bear);
+    bench.library.separate(repair, &bench.campaigns);
+    let changed = Entry::parse("Wolf.md", &bench.read("Wolf.md")).unwrap();
+    assert_eq!(changed.key, None);
+    assert_ne!(Some(changed.id), note_id(&wolf));
+    assert_eq!(bench.read("Bear.md"), bear);
 }
 
 #[test]

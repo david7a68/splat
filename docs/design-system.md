@@ -2512,8 +2512,11 @@ section under the reader, open at first, so the DM can fold it while they compar
 folder it also offers `Make all <N> files in <folder>/ separate entries`.
 
 A repair writes only a file that still holds what Splat read, and only while its campaign or package is the
-one that the DM saw. It gives the file a new id and the name of the file. Each result names its file and has
-its own Undo. An Undo that is refused keeps the result and says why.
+one that the DM saw. Before separating notes or entries, check that the same files still claim the ID or
+key. If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
+ID and first heading against the ones shown. Keep unrelated comments. A confirmed repair gives the file
+a new id and the name of the file. Each result names its file and has its own Undo. An Undo that is
+refused keeps the result and says why.
 
 ## Campaign
 
@@ -3259,6 +3262,8 @@ not offer.
 
 - When the file and the note have different names, offer `Rename the note to <file name>` and
   `Rename the file to <name>.md`. A rename never replaces a file, not even one that arrives during the move.
+  Before renaming the note, check the same values as for a copy. If they changed or a second file now
+  has the ID, keep both the file and the note name as they are and show the current choice.
   When notes use the old name of the note without a link, that name stays as an alias, and the result says so.
 - Two files with one ID are both readable and neither is editable. `Make <file> a separate note` gives one of
   them a new ID. Put the consequence for existing links under each choice.

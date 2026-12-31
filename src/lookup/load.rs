@@ -359,17 +359,16 @@ impl ContentIndex {
                 .flat_map(|scan| scan.notes.iter().map(|note| note.path.as_str()))
                 .chain(own().map(|entry| entry.entry.path.as_str())),
         );
-        let mut claimed: HashMap<Uuid, Vec<DuplicateCopy>> = HashMap::new();
-        for entry in catalogue.duplicate_world() {
-            if let Some(campaign) = campaign {
-                let copies = claimed.entry(entry.entry.id).or_default();
-                copies.push(DuplicateCopy::campaign(campaign, &entry.entry));
+        let mut claimed = HashMap::new();
+        if let Some(campaign) = campaign {
+            let mut groups: HashMap<Uuid, Vec<&Entry>> = HashMap::new();
+            for entry in catalogue.duplicate_world() {
+                groups.entry(entry.entry.id).or_default().push(&entry.entry);
+            }
+            for (id, entries) in groups {
+                claimed.insert(id, DuplicateCopy::campaign(campaign, &entries));
             }
         }
-        let claimed: HashMap<_, Arc<[DuplicateCopy]>> = claimed
-            .into_iter()
-            .map(|(id, group)| (id, group.into()))
-            .collect();
         let mut duplicate_world = BTreeMap::new();
         for group in claimed.values() {
             for copy in group.iter() {

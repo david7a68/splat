@@ -5306,12 +5306,25 @@ fn world_note_renamed_takes_the_file_name() {
         "# Quay\n\n[[Rook]] waits.\n"
     );
     shell.open_note(rook);
+    let file = root_path.join("NPCs/Rook Vale.md");
+    let before = read_note(&file);
+    let outside = before.replace("Rook Ambry", "Corin");
+    assert_ne!(outside, before);
+    std::fs::write(&file, &outside).unwrap();
     shell.click("Rename the note to Rook Vale");
-    let text = read_note(root_path.join("NPCs/Rook Vale.md"));
+    expect_disk(&file, &outside, "the old question cannot replace Corin");
+    shell.wait_until("the question now refers to Corin", |root| {
+        let Some(index) = root.app.lookup.index() else { return false };
+        index.position(rook).is_some_and(|at| index.items[at].entry.name == "Corin")
+    });
+    shell.expect_target("Rename the file to Corin.md", "the choice follows the new name");
+    std::fs::write(&file, &before).unwrap();
+    shell.open_note(rook);
+    shell.click("Rename the note to Rook Vale");
+    let text = read_note(&file);
     assert!(text.contains("splat_name: Rook Vale"), "{text}");
     // Tower uses the old name without a link.
     shell.expect_words("Name changed to Rook Vale. “Rook Ambry” stays as an alias.");
-    let file = root_path.join("NPCs/Rook Vale.md");
     std::fs::write(
         &file,
         text.replace("splat_name: Rook Vale", "splat_name: Rooke"),

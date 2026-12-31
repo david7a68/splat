@@ -21,7 +21,7 @@ pub mod spells;
 pub mod view;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{CampaignDocument, Catalogue, CatalogueSource, DuplicateCopy, OpenAt},
+    content_workspace::{CampaignDocument, Catalogue, CatalogueSource, CopyGroup, DuplicateCopy, OpenAt},
     design::{self, icons},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
@@ -1073,6 +1073,13 @@ impl Loaded {
         Some(&self.notes[*notes.find(|&&other| other != at)?])
     }
 
+    fn copy_group(&self, files: &[usize]) -> Arc<CopyGroup> {
+        let entries = files.iter().filter_map(|&at| self.notes[at].entry.as_ref());
+        let names: HashSet<_> = entries.clone().flat_map(own_names).collect();
+        let related = names.iter().flat_map(|name| self.at(What::Is, name));
+        CopyGroup::library(entries, related.map(|&at| &self.notes[at]))
+    }
+
     /// The ways to end the note's double, or nothing when it has none.
     pub fn repairs(&self, at: usize) -> Vec<Repair> {
         let mut files = self.duplicates(at);
@@ -1098,11 +1105,17 @@ impl Loaded {
                 _ => format!("{shown} in {}/", self.notes[at].owner.folder()),
             }
         };
+        let group = self.copy_group(&files);
         let repair = |set: Vec<usize>, what: String, remaining: String, keeps: bool| {
+            let group = if set.len() == 1 {
+                group.clone()
+            } else {
+                self.copy_group(&set)
+            };
             let users = self.encounters_of(&set);
             let copies = set.iter().filter_map(|&at| {
                 let note = &self.notes[at];
-                Some((DuplicateCopy::library(note)?, note.text.clone()))
+                Some((DuplicateCopy::library(note, &group)?, note.text.clone()))
             });
             Repair {
                 label: format!("Make {what}"),
