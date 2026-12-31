@@ -41,14 +41,15 @@ pub(super) struct Cards {
 fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     let index = root.app.lookup.index();
     let mut names = Vec::with_capacity(cards.len());
-    let mut folders = HashMap::<&str, Vec<&str>>::new();
+    let mut folder_of = index.as_ref().map(|index| index.shared_folders());
+    let mut common = HashMap::<&str, (&str, Option<usize>)>::new();
     for card in cards {
         let note = index.as_ref().zip(super::resolve(&root.app, card));
         let title = note.map_or_else(
             || card.caption(),
             |(index, at)| index.items[at].entry.name.as_str(),
         );
-        let folder = note.and_then(|(index, at)| index.shared_folder(at));
+        let folder = note.and_then(|(_, at)| folder_of.as_mut()?(at));
         let name = match (&card.content, title.trim()) {
             (Content::Group { .. }, "") => "Unnamed group",
             (Content::Text(words), _) if words.trim().is_empty() => "Empty card",
@@ -56,7 +57,13 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
             (_, name) => name,
         };
         if let Some(folder) = folder {
-            folders.entry(name).or_default().push(folder);
+            // The suffix shared by every folder is the shortest match with the first.
+            let (first, length) = common.entry(name).or_insert((folder, None));
+            if *first != folder {
+                let pairs = folder.rsplit('/').zip(first.rsplit('/'));
+                let count = pairs.take_while(|(a, b)| a == b).count();
+                *length = Some(length.unwrap_or(count).min(count));
+            }
         }
         names.push((name, folder));
     }
@@ -65,12 +72,7 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     for (at, (name, folder)) in names.into_iter().enumerate() {
         let end = folder.map_or_else(String::new, |folder| {
             // Leave out the end that these folders share. What tells them apart stays.
-            let same = folders[name].iter().filter(|other| **other != folder);
-            let same = same.map(|other| {
-                let pairs = folder.rsplit('/').zip(other.rsplit('/'));
-                pairs.take_while(|(a, b)| a == b).count()
-            });
-            let end = same.min().unwrap_or(0).max(1);
+            let end = common[name].1.unwrap_or(0).max(1);
             match folder.rmatch_indices('/').nth(end - 1) {
                 Some((at, _)) if folder[at + 1..].contains('/') => {
                     format!("({}/…)", &folder[..at])
