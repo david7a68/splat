@@ -37,6 +37,12 @@ impl Follow {
         due
     }
 
+    /// No check by the clock until something else asks for one.
+    #[cfg(test)]
+    pub(crate) fn hold(&mut self) {
+        self.0 = Some(Instant::now() + Duration::from_secs(3600));
+    }
+
     #[cfg(test)]
     pub(crate) fn go_to_its_wake(&mut self) -> bool {
         self.0.take().is_some()

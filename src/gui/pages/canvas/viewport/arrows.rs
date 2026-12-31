@@ -1,5 +1,6 @@
 //! Paths in zoomed board coordinates. A pan moves the view, never the paths.
 use super::*;
+use crate::canvas::Heads;
 use crate::gui::pages::canvas as page;
 use gpui::size;
 use std::collections::HashMap;
@@ -1062,6 +1063,8 @@ pub(super) enum Action {
     Follow,
     Reverse,
     Remove,
+    Color(Option<&'static str>),
+    Heads(Heads),
     Menu(Option<P>),
 }
 
@@ -1081,44 +1084,86 @@ const ACTIONS: [(&str, &str, Action); 3] = [
     ("Remove arrow", icons::REMOVE, Action::Remove),
 ];
 
-/// The menu of one arrow: its own actions, their keys and **Reverse**.
-fn own_items(arrow: Seen, id: &str, cx: &Context<SplatRoot>) -> [kit::MenuItem; 4] {
-    let [edit, follow, remove] = items(arrow, id, None, cx);
-    let reverse = cx.listener(move |root, _, _, cx| {
-        arrow.act(root, Action::Reverse, cx);
-    });
-    let reverse = kit::MenuItem::new("Reverse").on_click(reverse);
-    [edit.key("Enter"), follow, reverse, remove.key("Delete")]
-}
-
-pub(super) fn items(
+/// The open menu of one arrow: its actions, or the colours or the heads that it opens.
+fn open_menu(
     arrow: Seen,
-    id: &str,
-    detail: Option<String>,
+    edge: &Edge,
+    menu: ElementId,
+    window: &Window,
     cx: &Context<SplatRoot>,
-) -> [kit::MenuItem; 3] {
-    ACTIONS.map(|(label, _, action)| {
-        let mut item = match &detail {
-            None => kit::MenuItem::new(label),
-            Some(words) => {
-                kit::MenuItem::keyed(format!("{label}-{id}"), format!("{label} · {words}"))
-            }
-        };
-        if matches!(action, Action::Remove) {
-            item = item.removal();
-        }
-        if matches!(
-            (action, detail.is_some()),
-            (Action::Edit, true) | (Action::Remove, false)
-        ) {
-            item = item.rule_before();
-        }
-        item.on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
-    })
+) -> Option<kit::LayerMenu> {
+    let act =
+        |action| cx.listener(move |root, _: &gpui::ClickEvent, _, cx| arrow.act(root, action, cx));
+    let part = |part: &str| named(&format!("edge-{part}-{:?}", arrow.revision), &edge.id);
+    let [colors, heads] = ["colour", "heads"].map(part);
+    if kit::menu::is_open(&colors, window, cx) {
+        let choose = |code| act(Action::Color(code));
+        return Some(colors_menu(colors, Some(edge.color.as_deref()), choose));
+    }
+    if kit::menu::is_open(&heads, window, cx) {
+        let choices = [
+            ("One end", Heads::One),
+            ("Both ends", Heads::Both),
+            ("No heads", Heads::No),
+        ];
+        let items = choices.map(|(name, heads)| {
+            let item = kit::MenuItem::new(name).checked(Heads::of(edge) == heads);
+            item.on_click(act(Action::Heads(heads)))
+        });
+        let layer = kit::LayerMenu::new(heads);
+        return Some(items.into_iter().fold(layer, kit::LayerMenu::item));
+    }
+    if !kit::menu::is_open(&menu, window, cx) {
+        return None;
+    }
+    let [edit, follow, remove] =
+        ACTIONS.map(|(label, _, action)| kit::MenuItem::new(label).on_click(act(action)));
+    let next = |label, menu: ElementId| {
+        kit::MenuItem::new(label).on_click(move |_, window, cx| {
+            kit::menu::open_popup(menu.clone(), window, cx);
+        })
+    };
+    let items = [
+        edit.key("Enter"),
+        follow,
+        kit::MenuItem::new("Reverse").on_click(act(Action::Reverse)),
+        next("Arrow colour…", colors),
+        next("Heads…", heads),
+        remove.key("Delete").removal().rule_before(),
+    ];
+    let layer = kit::LayerMenu::new(menu);
+    Some(items.into_iter().fold(layer, kit::LayerMenu::item))
 }
 
-fn menu(id: &str, rev: Revision) -> ElementId {
-    named(&format!("edge-menu-{rev:?}"), id)
+/// A row of a card's menu that opens the menu of one arrow.
+pub(super) fn menu_item(
+    arrow: Seen,
+    edge: &Edge,
+    words: String,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuItem {
+    let open = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
+        arrow.act(root, Action::Menu(None), cx);
+    });
+    kit::MenuItem::keyed(format!("arrow-{}", edge.id), words).on_click(open)
+}
+
+/// The least move of the board that brings a point of this arrow into `room`. `None`: one is there.
+pub(super) fn out_of_view(layout: &geometry::Layout, index: usize, room: Rect) -> Option<P> {
+    let tree = layout.routes.get()?;
+    let mut nearest: Option<P> = None;
+    tree.visit(tree.bounds, &mut |route| {
+        if route.edge == index {
+            let moves = route.points.map(|p| {
+                let p = p + layout.shift;
+                p.clamp(&room.origin, &room.bottom_right()) - p
+            });
+            nearest = moves
+                .into_iter()
+                .min_by(|a, b| a.magnitude().total_cmp(&b.magnitude()));
+        }
+    });
+    nearest.filter(|by| *by != P::default())
 }
 
 /// An arrow by its place in the layout that the DM saw.
@@ -1150,16 +1195,27 @@ impl Seen {
             Action::Select => state.resume(),
             Action::Menu(at) => {
                 state.reset();
-                state.viewport().keyboard = Some(Focus::ArrowMenu(id.clone(), at));
+                let view = state.viewport();
+                if at.is_none() {
+                    view.show_arrow(self.index);
+                }
+                view.keyboard = Some(Focus::ArrowMenu(id.clone(), at));
             }
             Action::Follow => page::jump(root, Some(&ends.from), &ends.to),
             Action::Remove => {
                 state.select(None);
                 state.change(|board| board.remove_edge(id));
             }
-            Action::Reverse => {
-                state.change(|board| board.reverse_edge(id));
-                state.resume();
+            Action::Reverse | Action::Color(_) | Action::Heads(_) => {
+                let changed = state.change(|board| match action {
+                    Action::Color(code) => board.set_edge_color(id, code),
+                    Action::Heads(heads) => board.set_heads(id, heads),
+                    _ => board.reverse_edge(id),
+                });
+                // `resume` takes the reason of a refusal off the page.
+                if changed.is_some() {
+                    state.resume();
+                }
             }
             Action::Edit => {
                 let field = page::Field::Arrow {
@@ -1253,7 +1309,7 @@ pub(super) fn target(
     let selected = root.pages.canvas.tab().unwrap().arrow() == Some(id);
     let words = line.show.then(|| edge.label.clone());
     let id = id.clone();
-    let menu = menu(&id, revision);
+    let menu = named(&format!("edge-menu-{revision:?}"), &id);
     let state = root.pages.canvas.viewport();
     let asked = state
         .keyboard
@@ -1277,14 +1333,14 @@ pub(super) fn target(
         }
     }
     let at = state.menu_at;
-    let open = kit::menu::is_open(&menu, window, cx).then(|| {
-        let mut list = kit::LayerMenu::new(menu);
-        for item in own_items(arrow, &id, cx) {
-            list = list.item(item);
+    let edge = arrows.lines[index].edge(page::board(root).unwrap());
+    let open = open_menu(arrow, edge, menu, window, cx).map(|menu| menu.at(at));
+    let stop = focus.clone();
+    let press = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+        // The menu is inside this stop. A key on one of its rows is for that row.
+        if !stop.is_focused(window) {
+            return;
         }
-        list.at(at)
-    });
-    let press = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
         let action = match card_key(event, cx) {
             Some(CardKey::Menu) => Action::Menu(None),
             _ if !event.keystroke.modifiers.modified() && event.keystroke.key == "enter" => {

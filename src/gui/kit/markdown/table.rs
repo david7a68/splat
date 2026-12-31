@@ -397,6 +397,8 @@ pub(super) fn draw(
             let line = *block.rows.get(row)?;
             let (recorder, layout) = (recorder.clone(), styled.layout().clone());
             let words = words.clone();
+            let caret = content.and_then(|cell| cell.caret);
+            let caret = caret.or(table.ends.get(row).copied());
             Some(kit::on_prepaint(move |bounds, window, _| {
                 recorder.read_only(ReadCell {
                     line,
@@ -404,6 +406,7 @@ pub(super) fn draw(
                     layout,
                     words,
                     map,
+                    caret,
                 });
             }))
         });
