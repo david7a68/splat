@@ -669,7 +669,7 @@ impl Library {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
             line.rest.clear();
-            if in_body {
+            if in_body && !line.shared {
                 line.source.clear();
             }
         }

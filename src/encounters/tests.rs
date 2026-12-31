@@ -1270,7 +1270,7 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         }
         assert_eq!(desk.draft().notes.as_str(), "At dusk.");
         assert_eq!(desk.group().notes.as_str(), "On the roof.");
-        assert_eq!(desk.undo("Undo remove Scout"), None);
+        assert_eq!(desk.undo("Undo remove Scout · Campaign"), None);
         assert_eq!(desk.page.typed(&scout, "effect"), Some("Hidden by fog"));
     }
 
@@ -1296,7 +1296,7 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         desk.rename(path, "Moved.md");
         desk.read();
         assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
-        assert_eq!(desk.undo("Undo remove Scout"), None);
+        assert_eq!(desk.undo("Undo remove Scout · Campaign"), None);
         let row = desk.page.row(&key).unwrap();
         assert_eq!(
             Overrides::parse(&row.overrides).unwrap().note.as_deref(),
@@ -1401,7 +1401,7 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         assert!(!desk.page.save());
         let rows = editor.rows(&mut desk);
         desk.page.remove_row(&rows[0]);
-        let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
+        let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout · Campaign");
         let removed = desk.page.row_results().find(|act| old(act)).unwrap().id;
         desk.write(path, &theirs);
         desk.page.disk_choice(id, false);
@@ -1455,7 +1455,11 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         if editor == Editor::Encounter {
             assert_eq!(desk.group().notes.as_str(), "Watch the road.");
         }
-        assert_eq!(desk.undo("Undo remove Scout"), None, "{editor:?}");
+        assert_eq!(
+            desk.undo("Undo remove Scout · Campaign"),
+            None,
+            "{editor:?}"
+        );
         assert_eq!(editor.rows(&mut desk), rows, "{editor:?}");
         assert_eq!(desk.text(path), theirs, "nothing was written");
         assert!(!desk.page.save(), "{editor:?}: still a conflict");
@@ -2375,7 +2379,7 @@ fn undo_puts_back_only_what_its_act_left() {
     assert_eq!(desk.page.row(&added).unwrap().number(), 3);
     desk.page.set_count(&guard, &Ok(7));
     desk.page.back();
-    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
     assert!(desk.page.resume_draft(id));
     assert_eq!(desk.keys(), [scout.clone(), guard.clone()]);
     assert_eq!(desk.page.row(&guard).unwrap().number(), 7);
@@ -2384,23 +2388,23 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
     let added = desk.keys()[2].clone();
     desk.page.set_count(&added, &Err("3d".into()));
-    assert!(desk.undo("Undo add Scout").is_some());
+    assert!(desk.undo("Undo add Scout · Campaign").is_some());
     assert_eq!(desk.page.typed(&added, "count"), Some("3d"));
     desk.page.set_count(&added, &Ok(2));
-    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
     assert_eq!(desk.draft().rows, start);
 
     // Two rows: each Undo stands alone.
     desk.page.remove_row(&guard);
     desk.page.remove_row(&scout);
-    assert_eq!(desk.undo("Undo remove Guard"), None);
-    assert_eq!(desk.undo("Undo remove Scout"), None);
+    assert_eq!(desk.undo("Undo remove Guard · Campaign"), None);
+    assert_eq!(desk.undo("Undo remove Scout · Campaign"), None);
     assert_eq!(names(&desk), ["Scout", "Guard"]);
     // One result for one object: a second act on the row takes the place of the first.
     desk.page.move_row(&scout, &RowMove::Down);
     desk.page.move_row(&scout, &RowMove::Up);
     assert_eq!(desk.page.open.row_acts.newest_first().count(), 1);
-    assert_eq!(desk.undo("Undo move Scout"), None);
+    assert_eq!(desk.undo("Undo move Scout · Campaign"), None);
     assert_eq!(names(&desk), ["Guard", "Scout"]);
     desk.page.move_row(&scout, &RowMove::Up);
     desk.page.set_count(&scout, &Ok(4));
@@ -2415,7 +2419,7 @@ fn undo_puts_back_only_what_its_act_left() {
     let made = desk.page.change_one(&scout).expect("one of four");
     assert_eq!(desk.keys(), [scout.clone(), made, guard.clone()]);
     desk.page.set_initiative_group(&guard, "A");
-    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.undo("Undo split Scout · Campaign"), None);
     assert_eq!(desk.page.row(&scout).unwrap().number(), 4);
     assert_eq!(
         desk.page.row(&guard).unwrap().extra["initiative_group"],
@@ -2426,19 +2430,19 @@ fn undo_puts_back_only_what_its_act_left() {
     let last = desk.keys()[2].clone();
     desk.page.change_one(&scout).unwrap();
     desk.page.move_row(&guard, &RowMove::Down);
-    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.undo("Undo split Scout · Campaign"), None);
     assert_eq!(desk.keys(), [scout.clone(), last.clone(), guard.clone()]);
     assert_eq!(desk.page.row(&scout).unwrap().number(), 4);
-    assert_eq!(desk.undo("Undo move Guard"), None);
+    assert_eq!(desk.undo("Undo move Guard · Campaign"), None);
     desk.page.duplicate_row(&scout);
     let copy = desk.keys()[1].clone();
     let duplicate = desk.page.open.row_acts.next(false).unwrap().id;
     desk.page.change_one(&copy).unwrap();
-    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.undo("Undo split Scout · Campaign"), None);
     assert_eq!(desk.page.open.row_acts.next(false).unwrap().id, duplicate);
-    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
     assert_eq!(desk.keys(), [scout.clone(), guard.clone(), last]);
-    assert_eq!(desk.undo("Undo add Guard"), None);
+    assert_eq!(desk.undo("Undo add Guard · Campaign"), None);
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.draft().rows, start);
 
@@ -2484,10 +2488,14 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&made, &Ok(2));
     let left = desk.page.open.row_acts.newest_first();
     let left: Vec<_> = left.map(|act| act.words.as_str()).collect();
-    assert_eq!(left, ["Added “Guard”."], "an edit ends both results");
+    assert_eq!(
+        left,
+        ["Added “Guard · Campaign”."],
+        "an edit ends both results"
+    );
     desk.page.remove_row(&made);
     desk.page.set_count(&scout, &Ok(1));
-    assert_eq!(desk.undo("Undo add Guard"), None);
+    assert_eq!(desk.undo("Undo add Guard · Campaign"), None);
     assert_eq!(desk.draft().rows, start);
 
     // An act over several rows refuses as a whole when one of them changed.
@@ -2509,11 +2517,11 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.replace_creature(&offer, spare, true);
     let replaced = desk.draft().rows.clone();
     desk.page.set_count(&copy, &Ok(2));
-    let why = desk.undo("Undo replace Scout").unwrap();
+    let why = desk.undo("Undo replace Scout · Campaign").unwrap();
     assert_eq!(why, "This changed since. Nothing was undone.");
     assert_eq!(desk.draft().rows[0], replaced[0]);
     desk.page.set_count(&copy, &Ok(1));
-    assert_eq!(desk.undo("Undo replace Scout"), None);
+    assert_eq!(desk.undo("Undo replace Scout · Campaign"), None);
     assert_eq!(
         names(&desk),
         ["Scout", "Scout", "Guard"],
@@ -2543,16 +2551,16 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&guard, &Err("2d".into()));
     desk.page.remove_row(&guard);
     assert_eq!(desk.page.typed(&guard, "count"), None);
-    assert_eq!(desk.undo("Undo remove Guard"), None);
+    assert_eq!(desk.undo("Undo remove Guard · Campaign"), None);
     assert_eq!(desk.page.typed(&guard, "count"), Some("2d"));
     // One more of the same creature leaves the unfinished row alone.
     desk.page.add_creature(Roster::Encounter, spare, false);
     assert_eq!(desk.keys().len(), 4);
-    assert_eq!(desk.undo("Undo add Guard"), None);
+    assert_eq!(desk.undo("Undo add Guard · Campaign"), None);
     desk.page.duplicate_row(&guard);
     let copy = desk.keys()[3].clone();
     desk.page.set_count(&copy, &Err("3d".into()));
-    assert!(desk.undo("Undo add Guard").is_some());
+    assert!(desk.undo("Undo add Guard · Campaign").is_some());
     assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
 
     // A slot can contain the separator between a row key and its field.
@@ -2566,7 +2574,7 @@ fn undo_puts_back_only_what_its_act_left() {
         desk.page.typed("guard:captain", "effect"),
         Some("A silver mark")
     );
-    assert_eq!(desk.undo("Undo remove Scout"), None);
+    assert_eq!(desk.undo("Undo remove Scout · Campaign"), None);
     assert_eq!(
         desk.page.typed("guard:captain", "effect"),
         Some("A silver mark")
@@ -2590,7 +2598,7 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&scout, &Ok(4));
     let made = desk.page.change_one(&scout).unwrap();
     desk.page.move_row(&made, &RowMove::Down);
-    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.undo("Undo split Scout · Campaign"), None);
     assert_eq!(
         (desk.keys(), desk.page.row(&scout).unwrap().number()),
         (before, 4)
@@ -2651,7 +2659,7 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.add_creature(Roster::Encounter, id, false);
     let (rows, added) = (desk.keys(), desk.keys()[2].clone());
     desk.page.move_row(&added, &RowMove::Up);
-    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
     assert_eq!((desk.back(), desk.keys()), (None, rows));
     assert_eq!(desk.page.row(&added).unwrap().number(), 1);
     // A reader counts the row up: the editor's button for it could only refuse.
@@ -2672,7 +2680,7 @@ fn undo_puts_back_only_what_its_act_left() {
         assert_eq!(desk.page.row(&desk.keys()[2]).unwrap().number(), number);
     }
     let added = desk.keys()[2].clone();
-    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
     assert_eq!(desk.page.row(&added).unwrap().number(), 3);
     desk.page.toggle_condition(&added, "Prone");
     desk.page.add_to_encounter(Some(id), desk.scout, 1).unwrap();
@@ -2817,7 +2825,11 @@ fn a_discarded_draft_comes_back_beside_another_edit() {
         assert_eq!(editor.words(&mut desk), "My words");
         assert!(!desk.text(path).contains("My words"));
         // The removed row still has its Undo, with what was typed in it.
-        assert_eq!(desk.undo("Undo remove Scout"), None, "{editor:?}");
+        assert_eq!(
+            desk.undo("Undo remove Scout · Campaign"),
+            None,
+            "{editor:?}"
+        );
         assert_eq!(desk.page.typed(&row, "effect"), Some("Half typed"));
         // The next change of the note ends it, also after that change was saved.
         desk.page.discard();
@@ -3655,7 +3667,12 @@ fn a_group_with_unread_members_says_so_and_keeps_the_others() {
 fn a_reader_shows_the_roster_that_a_fight_starts_with() {
     let mut desk = Desk::new();
     let scout = desk.scout;
-    let file = desk.text("Guard.md");
+    // Start with two unique names. The SRD also has a Guard and a Scout.
+    desk.write(
+        "Scout.md",
+        &desk.text("Scout.md").replace("Scout", "Vale Scout"),
+    );
+    let file = desk.text("Guard.md").replace("Guard", "Fen Guard");
     let keyed = file.replacen(
         "splat_kind:",
         "splat_key: table:creatures/guard\nsplat_kind:",
@@ -3710,11 +3727,11 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
         words.expect("a roster that Splat can read").0.to_string()
     };
     let table = "| Enemies | AC | HP |\n| --- | --- | --- |\n\
-         | [[Guard\\|Fang]] | 15 | 20 |\n\
-         | [[Scout\\|Old]] | 15 | 10 |\n\
-         | [[Scout]] | 15 | 3/10 |\n\
-         | 4 × [[Scout]] | 15 | 10 |\n\n\
-         **Party:** 2 × [[Guard]]\n\n";
+         | [[Fen Guard\\|Fang]] | 15 | 20 |\n\
+         | [[Vale Scout\\|Old]] | 15 | 10 |\n\
+         | [[Vale Scout]] | 15 | 3/10 |\n\
+         | 4 × [[Vale Scout]] | 15 | 10 |\n\n\
+         **Party:** 2 × [[Fen Guard]]\n\n";
     assert_eq!(words(&encounter(20)), format!("{table}The ice is thin."));
     let limit = "**Round limit:** 12\n\n";
     assert_eq!(
@@ -3732,8 +3749,8 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
     );
     assert_eq!(
         words(&group),
-        "| Enemies | AC | HP |\n| --- | --- | --- |\n| 2 × [[Scout]] | 15 | 10 |\n\n\
-         | Watch | AC | HP |\n| --- | --- | --- |\n| [[Scout]] | 15 | 10 |\n\n\
+        "| Enemies | AC | HP |\n| --- | --- | --- |\n| 2 × [[Vale Scout]] | 15 | 10 |\n\n\
+         | Watch | AC | HP |\n| --- | --- | --- |\n| [[Vale Scout]] | 15 | 10 |\n\n\
          The ice is thin."
     );
 
@@ -3748,10 +3765,25 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
     let (entry, revision) = encounter(20);
     let words = desk.page.roster_words(&entry, revision).unwrap().0;
     assert!(
-        words.contains("4 × [[Scout]] | 15 | 4/10") && words.contains("[[Scout]] | 15 | 3/10"),
+        words.contains("4 × [[Vale Scout]] | 15 | 4/10")
+            && words.contains("[[Vale Scout]] | 15 | 3/10"),
         "{words}"
     );
     assert!(words.contains("Old]] | 15 | 10 |"), "{words}");
+
+    // A namesake makes a link by name unsafe, even for a row with a display name.
+    let other = desk
+        .text("Scout.md")
+        .replace(&scout.to_string(), &Uuid::new_v4().to_string());
+    desk.write("Other Scout.md", &other);
+    desk.read();
+    for ((entry, revision), name) in [(encounter(20), "Old"), (group, "Vale Scout")] {
+        let words = desk.page.roster_words(&entry, revision).unwrap().0;
+        assert!(
+            words.contains(&format!(r"[[{scout}\|{name}]] · Scout.md")),
+            "{words}"
+        );
+    }
 }
 
 #[test]

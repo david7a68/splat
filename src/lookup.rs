@@ -189,6 +189,8 @@ pub struct Item {
     pub section: presentation::Section,
     /// Another entry has the name of this built-in one.
     name_shared: bool,
+    /// The source or path that distinguishes this creature from its namesakes.
+    pub creature_file: Option<String>,
     origin: Origin,
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
@@ -657,14 +659,19 @@ impl Item {
         self.duplicate_identity.as_deref()
     }
 
+    pub fn name_with_file(&self) -> String {
+        presentation::list_subtitle(&self.entry.name, self.creature_file.as_deref())
+    }
+
     pub fn result_detail(&self, fault: Option<&str>) -> String {
-        let source = self.source_label();
-        let subtitle = if self.duplicate_identity.is_some() {
-            format!("{} · {}", self.entry.path, self.subtitle)
+        let mut detail = if self.duplicate_identity.is_some() {
+            let subtitle = presentation::list_subtitle(&self.subtitle, self.source_label());
+            format!("{} · {subtitle}", self.entry.path)
+        } else if let Some(file) = &self.creature_file {
+            format!("{file} · {}", self.subtitle)
         } else {
-            self.subtitle.clone()
+            presentation::list_subtitle(&self.subtitle, self.source_label())
         };
-        let mut detail = presentation::list_subtitle(&subtitle, source);
         if let Some(fault) = fault {
             detail = format!("{detail} · {} {fault}", design::icons::WARN);
         }
@@ -1173,6 +1180,7 @@ impl Item {
             folder: Folder::Campaign,
             section: presentation::Section::World,
             name_shared: false,
+            creature_file: None,
             origin: Origin::Own,
             note: None,
             session_links: None,
@@ -2443,7 +2451,11 @@ impl WorldLists {
             let rows = rows.map(|at| {
                 let item = &index.items[at];
                 let world = item.entry.kind == "world";
-                let file = if world { &item.entry.path } else { &item.owner };
+                let file = if world {
+                    &item.entry.path
+                } else {
+                    item.creature_file.as_ref().unwrap_or(&item.owner)
+                };
                 (item.entry.id, item.entry.name.clone(), Some(file.clone()))
             });
             Arc::new(ChoiceList::follow(before, rows.collect()))

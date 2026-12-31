@@ -85,7 +85,7 @@ fn without_campaign(
         .child(top)
         .child(reader)
         .child(kit::markdown::select::end());
-    let name = entry::name_line(&item.entry.name, None);
+    let name = entry::name_line(&item.entry.name, item.creature_file.clone());
     pane(root, id, &item.entry.name)
         .header(name)
         .child(body)

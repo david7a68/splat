@@ -444,7 +444,9 @@ impl Encounters {
 
     fn row_title(&self, key: &str) -> String {
         let row = self.row(key).zip(self.snapshot.as_ref());
-        row.map_or_else(String::new, |(row, snapshot)| row.name(snapshot))
+        row.map_or_else(String::new, |(row, snapshot)| {
+            crate::library::presentation::list_subtitle(&row.name(snapshot), row.file(snapshot))
+        })
     }
 
     /// Edit the rows of a table and leave one result. Undo puts back each row that changed; it
@@ -712,12 +714,13 @@ impl Encounters {
             .all_rows()
             .filter(|_| all)
             .unwrap_or_else(|| format!("“{name}”"));
-        let words = format!("Replaced {target} with {}.", chosen.name);
+        let words = format!("Replaced {target} with {}.", chosen.choice_name());
         let undo = if targets.iter().any(|row| row.name != *name) {
             format!("Undo replace {target}")
         } else {
             format!("Undo replace {name}")
         };
+        let undo = crate::library::presentation::list_subtitle(&undo, chosen.file.as_deref());
         self.open.expanded = None;
         self.row_act(
             table,
@@ -819,7 +822,7 @@ impl Encounters {
         if let Some(why) = self.cannot_add(table, creature) {
             return Err(why);
         }
-        let (name, party) = (creature.name.clone(), creature.party);
+        let (name, party) = (creature.choice_name(), creature.party);
         let more = creature.can_repeat() && !separate;
         let mut row = creature.new_row(table);
         if creature.can_repeat() {
@@ -847,7 +850,8 @@ impl Encounters {
         let mut row = new_row(table, id, party);
         row.count = RowCount::new(count);
         let key = row.key.clone();
-        self.put(table, row, name, true);
+        let choice = read.map(|creature| creature.choice_name());
+        self.put(table, row, choice.as_deref().unwrap_or(name), true);
         // A count on an existing row never gives the caller ownership of that row.
         let row = self.rows(table).last().filter(|row| row.key == key)?;
         Some(AddedRow {
@@ -909,7 +913,7 @@ impl Encounters {
         match (include, row.map(|row| row.key.clone())) {
             (false, Some(key)) => self.remove_row(&key),
             (true, None) => {
-                let name = snapshot.creature(id).map(|c| c.name.clone());
+                let name = snapshot.creature(id).map(|c| c.choice_name());
                 let Some(name) = name else { return };
                 let said = (format!("Added “{name}”."), format!("Undo add {name}"));
                 let rows = vec![Row::slot(id, "party")];

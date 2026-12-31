@@ -3710,10 +3710,14 @@ fn note(shell: &mut Shell, relative: &str, fields: &str) {
 pub(crate) const HOUND_ATTACKS: [&str; 2] = ["Frost Bite", "Ember Bite"];
 
 pub(crate) fn twin_hounds(shell: &mut Shell) -> [uuid::Uuid; 2] {
+    hounds(shell, "")
+}
+
+pub(crate) fn hounds(shell: &mut Shell, initiative: &str) -> [uuid::Uuid; 2] {
     let ids = [1, 2].map(|n| splat::character::stable_id(&format!("visual:note:twin-hound-{n}")));
     for (at, id) in ids.iter().enumerate() {
         let fields = format!(
-            "splat_id: {id}\nsplat_kind: creature\nsplat_name: Twin Hound\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n"
+            "splat_id: {id}\nsplat_kind: creature\nsplat_name: Twin Hound\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n{initiative}"
         );
         let relative = format!("Notes/Twin Hound {at}.md");
         let body = format!(

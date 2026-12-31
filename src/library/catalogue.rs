@@ -162,6 +162,59 @@ pub fn path_ends<'a>(paths: &[&'a str]) -> Vec<String> {
     paths.iter().zip(&folders).map(end).collect()
 }
 
+/// A filter or a page break may hide a namesake. Give both choices their
+/// file clue once, from the complete set of creatures in the campaign.
+pub fn creature_files<'a>(
+    catalogue: &Catalogue,
+    rows: impl Iterator<Item = (usize, &'a str, Uuid)>,
+) -> Vec<(usize, String)> {
+    let mut shared = HashMap::<_, Vec<_>>::new();
+    for (at, lower, id) in rows {
+        // Lookup also shows files with a disputed ID. Those rows already give the full path.
+        if let Some(entry) = catalogue.entries.get(&id) {
+            shared.entry(lower).or_default().push((at, entry));
+        }
+    }
+    let mut files = Vec::new();
+    for places in shared.into_values().filter(|places| places.len() > 1) {
+        let mut sources = HashMap::<_, Vec<_>>::new();
+        for (at, entry) in places {
+            sources.entry(entry.owner).or_default().push((at, entry));
+        }
+        let several = sources.len() > 1;
+        for (owner, places) in sources {
+            let paths: Vec<_> = places
+                .iter()
+                .map(|(_, entry)| entry.entry.path.as_str())
+                .collect();
+            let source = || {
+                if places[0].1.private {
+                    "Campaign".to_owned()
+                } else {
+                    catalogue.package_label(owner)
+                }
+            };
+            if paths.len() == 1 {
+                files.push((places[0].0, source()));
+            } else {
+                let ends = path_ends(&paths);
+                let prefix = if several {
+                    format!("{} · ", source())
+                } else {
+                    String::new()
+                };
+                files.extend(
+                    places
+                        .into_iter()
+                        .map(|(at, _)| at)
+                        .zip(ends.into_iter().map(|file| format!("{prefix}{file}"))),
+                );
+            }
+        }
+    }
+    files
+}
+
 /// What the rows of one name need to know of each other. One read of the notes serves every draw.
 #[derive(Default)]
 struct SameName {
@@ -862,6 +915,34 @@ impl Loaded {
         Arc::clone(known.entry(name).or_insert(Arc::new(same)))
     }
 
+    fn distinguishing_folder(&self, at: usize, same: &SameName) -> Option<String> {
+        let note = &self.notes[at];
+        let end = same.ends.get(&at);
+        match &note.owner {
+            Owner::Package(module)
+                if self
+                    .owners
+                    .iter()
+                    .any(|other| other.source() == module.name && *other != note.owner) =>
+            {
+                Some(format!(
+                    "{}/{}",
+                    note.owner.folder(),
+                    end.map_or("", String::as_str)
+                ))
+            }
+            _ => end.cloned(),
+        }
+    }
+
+    /// A result already names its source. Keep the folder when that source has two namesakes.
+    pub fn name_with_folder(&self, at: usize) -> String {
+        let name = self.notes[at].name();
+        let same = self.same_name(name);
+        let folder = self.distinguishing_folder(at, &same);
+        presentation::list_subtitle(name, folder.as_deref())
+    }
+
     /// Tell an open entry apart from another one of the same name, even across scopes.
     pub fn name_with_source(&self, at: usize) -> String {
         let note = &self.notes[at];
@@ -870,7 +951,7 @@ impl Loaded {
             return note.name().to_owned();
         }
         let source = note.owner.source();
-        match same.ends.get(&at) {
+        match self.distinguishing_folder(at, &same) {
             Some(folder) => format!("{source} · {folder} · {}", note.name()),
             None => format!("{source} · {}", note.name()),
         }
@@ -947,15 +1028,9 @@ impl Loaded {
                 )
             }
         };
-        let folder = match &note.owner {
-            Owner::Campaign(_) => same.ends.get(&at).cloned(),
-            Owner::Package(module) => {
-                let mut owners = self.owners.iter();
-                owners
-                    .any(|other| other.source() == module.name && *other != note.owner)
-                    .then(|| format!("{}/", note.owner.folder()))
-            }
+        let folder = match note.owner {
             Owner::Builtin => None,
+            _ => self.distinguishing_folder(at, &same),
         };
         // Rules of one chapter can have one name: the heading near each tells them apart. A note
         // under no heading reads no other note here.

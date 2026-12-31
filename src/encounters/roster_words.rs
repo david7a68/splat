@@ -53,10 +53,13 @@ fn words(snapshot: &Snapshot, entry: &Entry, carry: &Carry) -> Option<String> {
         let creature = member
             .creature
             .and_then(|id| snapshot.catalogue.entries.get(&id));
-        let link = match creature.map(|creature| &creature.entry.name) {
-            Some(name) if *name == member.name => format!("[[{name}]]"),
-            Some(name) => format!("[[{name}|{}]]", member.name),
-            None => member.name.clone(),
+        let link = match (creature.map(|c| &c.entry), &member.file) {
+            (Some(entry), Some(file)) => {
+                format!("[[{}|{}]] · {file}", entry.id, member.name)
+            }
+            (Some(entry), None) if entry.name == member.name => format!("[[{}]]", entry.name),
+            (Some(entry), None) => format!("[[{}|{}]]", entry.name, member.name),
+            (None, _) => member.name.clone(),
         };
         match count {
             1 => link,

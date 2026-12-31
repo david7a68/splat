@@ -153,7 +153,7 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
 fn add_to_draft(
     root: &mut SplatRoot,
     key: Uuid,
-    (id, name): (Uuid, &str),
+    (id, name, choice): (Uuid, &str, String),
     place: &str,
     count: u64,
 ) {
@@ -171,7 +171,7 @@ fn add_to_draft(
     let words = format!("Added {many}“{name}” from {place} to “{draft}”.");
     state
         .added
-        .done("", words, format!("Undo add {name}"), move |root| {
+        .done("", words, format!("Undo add {choice}"), move |root| {
             let page = &mut root.app.encounters;
             crate::design::acts::undo(page, |page| &mut page.open.row_acts, row).map_or(Ok(()), Err)
         });

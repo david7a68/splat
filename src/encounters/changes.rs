@@ -363,6 +363,7 @@ pub struct RowLine {
     /// The displayed owner of an edit, including the row for repeated names.
     pub owner: String,
     pub base: String,
+    pub file: Option<String>,
     pub creature: Option<Uuid>,
     pub level: Option<u64>,
     pub count: u64,
@@ -385,14 +386,20 @@ impl RowLine {
         let mut lines: Vec<_> = lines.collect();
         let mut counts = HashMap::new();
         for line in &lines {
-            *counts.entry(line.name.clone()).or_insert(0) += 1;
+            *counts
+                .entry((line.name.clone(), line.file.clone()))
+                .or_insert(0) += 1;
         }
         for (at, line) in lines.iter_mut().enumerate() {
-            if counts[&line.name] > 1 {
+            if counts[&(line.name.clone(), line.file.clone())] > 1 {
                 line.owner = format!("{} (row {})", line.name, at + 1);
             }
         }
         lines
+    }
+
+    pub fn choice_name(&self) -> String {
+        crate::library::presentation::list_subtitle(&self.owner, self.file.as_deref())
     }
 
     pub fn title(&self) -> String {
@@ -448,12 +455,10 @@ impl Snapshot {
             facts.extend(stats.iter().map(|words| fact(words)));
         }
         let name = row.name(self);
-        if let Some(entry) = entry {
+        let file = row.file(self);
+        if entry.is_some() && file.is_none() {
             let source = creature.and_then(|creature| creature.source.as_deref());
             facts.extend(source.map(fact));
-            if !open && row.overrides.contains_key("name") {
-                facts.push(fact(&format!("as {}", entry.name)));
-            }
         }
         let gone = row.missing_creature(catalogue).map(|reference| {
             let note = catalogue.unreadable_ref(reference);
@@ -489,13 +494,20 @@ impl Snapshot {
                 row.more_changes(values, entry, initial, fault.as_ref(), typed, ctx)
             })
             .unwrap_or_default();
-        let changed = if !more.is_empty() {
-            Some(more)
-        } else {
-            entry
-                .filter(|_| !open && !row.overrides.is_empty() && !npc_name)
-                .map(|_| "Changed".into())
-        };
+        let mut changed = (!more.is_empty()).then_some(more);
+        if let Some(entry) = entry.filter(|_| !open && !row.overrides.is_empty()) {
+            if row.overrides.contains_key("name") {
+                let original = format!("as {}", entry.name);
+                if !npc_name && row.overrides.len() == 1 && changed.is_none() {
+                    changed = Some(original);
+                } else {
+                    facts.push(fact(&original));
+                }
+            }
+            if !npc_name && changed.is_none() {
+                changed = Some("Changed".into());
+            }
+        }
         let indexed = entry.and_then(|entry| catalogue.entries.get(&entry.id));
         let own = creature
             .filter(|creature| !creature.party)
@@ -519,6 +531,7 @@ impl Snapshot {
             base: row.base_name(self),
             owner: name.clone(),
             name,
+            file: file.map(str::to_owned),
             creature: entry.map(|entry| entry.id),
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
             count: row.number(),

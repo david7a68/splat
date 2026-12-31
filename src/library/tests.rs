@@ -4534,6 +4534,24 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         );
         assert_ne!(folder(&loaded, 0), end);
     }
+
+    let packages = ["Book One", "Book Two"].map(|folder| {
+        Owner::Package(Module {
+            id: Uuid::new_v4(),
+            name: "Bestiary".into(),
+            path: folder.into(),
+        })
+    });
+    let notes = ["East/Ada.md", "West/Ada.md"]
+        .map(|path| Note::read(packages[0].clone(), path, rule("Ada")));
+    let mut loaded = Loaded::fixture(notes.into());
+    loaded.owners = packages.into();
+    for (at, folder) in ["Book One/East/", "Book One/West/"].into_iter().enumerate() {
+        let place = (Scope::Uses, Section::Rules);
+        let line = loaded.row_line(at, (place, None), None);
+        assert_eq!(line.folder.as_deref(), Some(folder));
+        assert!(loaded.name_with_source(at).contains(folder));
+    }
 }
 
 #[test]

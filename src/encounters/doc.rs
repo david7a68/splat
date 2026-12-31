@@ -158,6 +158,13 @@ impl Row {
             .map_or_else(|| self.base_name(snapshot), |name| name.trim().to_owned())
     }
 
+    /// The row may have a name of its own. Its file still identifies the original choice.
+    pub(super) fn file<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a str> {
+        snapshot
+            .creatures
+            .member_file(self.npc_id(), self.id_in(&snapshot.catalogue)?)
+    }
+
     fn plain(&self) -> bool {
         self.overrides.is_empty()
             && self.extra.is_empty()

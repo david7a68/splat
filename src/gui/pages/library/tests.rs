@@ -2096,6 +2096,72 @@ fn library_file_fault() {
 }
 
 #[test]
+fn a_package_distinguishes_its_creatures_before_adding_to_a_draft() {
+    let mut shell = Shell::small("library-package-hounds", Seed::Campaign);
+    let root = package_folder(&mut shell);
+    // Keep the two chosen IDs and keys, with the same name, numbers and different attacks.
+    let wolf = root.join("Creatures/Cinder Wolf.md");
+    let cultist = root.join("Creatures/Ember Cultist.md");
+    let east = read(&wolf).replace("Cinder Wolf", "Twin Hound");
+    let east_id = crate::content_workspace::note_id(&east).unwrap();
+    let west_id = crate::content_workspace::note_id(&read(&cultist)).unwrap();
+    let west = east
+        .replace(&east_id.to_string(), &west_id.to_string())
+        .replace("creatures/cinder_wolf", "creatures/ember_cultist")
+        .replace("Bite.", "Ember Bite.");
+    std::fs::remove_file(wolf).unwrap();
+    std::fs::remove_file(cultist).unwrap();
+    outside::create(root.join("East/Twin Hound.md"), east).unwrap();
+    outside::create(root.join("West/Twin Hound.md"), west).unwrap();
+    shell.focus_window_again();
+    shell.expect_index();
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Deep Ford");
+    library(&mut shell);
+    shell.screen_reader();
+    scope(&mut shell, "Ashen Marches");
+    shell.update_and_notify(|root| {
+        root.app
+            .library
+            .choose_section(crate::library::Section::Creatures)
+    });
+    search(&mut shell, "Twin Hound");
+    for table in [false, true] {
+        if table {
+            shell.resize(1920., 1080.);
+            shell.click("id:library-search-clear");
+            shell.expect_unclipped("Sort by CR");
+        }
+        for folder in ["East/", "West/"] {
+            let row = names_starting("Twin Hound · ")
+                .into_iter()
+                .find(|row| row.ends_with(folder))
+                .expect("the package row names the folder");
+            shell.accessible("ListBoxOption", &row);
+            let area = shell.expect_unclipped(&row);
+            assert!(shell.drawn_in(area).contains(folder));
+        }
+        shell.capture_step("library-package-hounds");
+    }
+    let row = names_starting("Twin Hound · ")
+        .into_iter()
+        .find(|row| row.ends_with("West/"))
+        .unwrap();
+    shell.right_click(&row);
+    shell.click(Query::menu("Add to Deep Ford"));
+    let added = shell.read(|root| {
+        root.app
+            .encounters
+            .roster_lines(&root.ctx, None)
+            .last()
+            .unwrap()
+            .creature
+    });
+    assert_eq!(added, Some(west_id));
+    shell.expect_unclipped("Undo add Twin Hound · West/");
+}
+
+#[test]
 fn library_to_encounter_copy() {
     let mut shell = Shell::new("library-to-encounter", Seed::Campaign);
     shell.show_page(Page::Encounters);
@@ -7621,6 +7687,22 @@ fn copy_to_two_folders() {
     let open = shell.read_app(|app| app.library.reading().map(|open| open.file.1.clone()));
     assert_eq!(open.as_deref(), Some("South/Aboleth.md"), "it was open");
     shell.expect_unclipped("Undo copy Aboleth to The Emberfall Marches/South");
+
+    // Only the prose matches. The copy and the original still need their sources.
+    search(&mut shell, "probing");
+    shell.screen_reader();
+    for source in ["Campaign", "SRD"] {
+        let row = names_starting("Aboleth · Creature")
+            .into_iter()
+            .find(|row| row.ends_with(source))
+            .expect("the excerpt keeps its source");
+        assert!(row.to_lowercase().contains("probing telepathy"), "{row}");
+        shell.accessible("ListBoxOption", &row);
+        let area = shell.expect_unclipped(&row);
+        assert!(shell.drawn_in(area).contains(source));
+    }
+    shell.capture_step("library-copy-prose");
+    search(&mut shell, "Aboleth");
 
     let path = "South/Aboleth.md";
     let creature =

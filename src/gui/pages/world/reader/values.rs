@@ -652,8 +652,8 @@ fn picker_of(
         .search_name(search)
         .initial_search(lost);
     if let Some(at) = now {
-        let entry = &index.items[at].entry;
-        part = part.chosen(entry.name.clone(), Some(entry.id));
+        let item = &index.items[at];
+        part = part.chosen(item.name_with_file(), Some(item.entry.id));
     }
     part = part.removal((set && !is_link_list(key)).then_some("Clear value"));
     if let Some(definition) = crate::world::field_creation(key) {
@@ -886,7 +886,8 @@ fn join_form(
         .search_name("Find a stat block");
     if let Some(at) = stat_block {
         let chosen = &index.items[at];
-        let words = format!("{} · {}", chosen.entry.name, chosen.owner);
+        let source = chosen.creature_file.as_ref().unwrap_or(&chosen.owner);
+        let words = format!("{} · {source}", chosen.entry.name);
         picker = picker.chosen(words, Some(chosen.entry.id));
     }
     let picker = picker.on_pick(move |root, pick, _, cx| {
