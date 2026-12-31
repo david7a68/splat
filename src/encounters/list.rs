@@ -5,7 +5,7 @@ use crate::encounter_run::{
     DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo, Standing, UnreadRunFile,
     WordsClock, grouped_number, saved_time,
 };
-use crate::file_batch::{FileAct, NoteDeletion, Print, Refusal};
+use crate::file_batch::{DeletedNote, FileAct, NoteDeletion, Print, Refusal};
 use crate::timeline::{Book, SessionLink};
 pub use splat_session_records::encounters::NextSession;
 use splat_session_records::encounters::{PlanNames, PlannedIn};
@@ -1066,9 +1066,36 @@ impl Encounters {
         Ok(())
     }
 
+    /// Only this group comes back. The file gets its original bytes and the
+    /// editor gets the exact draft, including inputs that cannot be saved yet.
+    pub(super) fn deleted_group(&mut self, owner: Uuid, group: Doc<Team>, note: DeletedNote) {
+        let id = group.id;
+        let name = shown_name(&group.name);
+        let words = format!("Deleted group “{name}”.");
+        let label = format!("Undo delete group {name}");
+        let mut held = Some(group);
+        self.acts
+            .done(format!("note:{id}"), words, label, move |world| {
+                let group = held.as_ref().expect("a deletion can be undone once");
+                world.can_come_back(id, &group.path, note.act())?;
+                if world.has_draft(id) || world.editors().flat_map(Open::groups).any(|g| g.id == id)
+                {
+                    return Err(format!("{} already has an open group.", group.path));
+                }
+                note.undo()?;
+                let mut group = held.take().unwrap();
+                group.disk = Default::default();
+                world.read_after_write();
+                world.restore_deleted_group(owner, group);
+                Ok(())
+            });
+        self.acts.owned_by(format!("note:{owner}"));
+    }
+
     /// Reads the campaign, and names the file that has the id or the path of a deleted note now.
     fn can_come_back(&mut self, id: Uuid, path: &str, act: &FileAct) -> Result<(), String> {
         let campaign = self.read_for_undo(act)?;
+        note_path(&campaign.path, path)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let files = disk::Files::new(&campaign.path, snapshot)?;
         if let Some(file) = files.claiming(id).first() {

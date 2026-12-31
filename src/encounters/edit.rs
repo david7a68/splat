@@ -993,6 +993,42 @@ impl Encounters {
         );
     }
 
+    /// Keep the named file and put its edits back, just like the row Undo.
+    pub(super) fn keep_group(&mut self, path: &Path) {
+        let (Some(active), Some(draft)) = (&self.active, &self.open.draft) else {
+            return;
+        };
+        let Some(group) = draft
+            .deleted
+            .iter()
+            .find(|g| active.path.join(&g.path) == path)
+        else {
+            return;
+        };
+        let id = group.id;
+        let object = format!("{}:group:{id}", draft.id);
+        let step = self
+            .open
+            .row_acts
+            .newest_first()
+            .find(|act| act.object == object)
+            .map(|act| act.id);
+        if let Some(step) = step {
+            design::acts::undo(self, |world| &mut world.open.row_acts, step);
+        } else {
+            // A long edit can outlive the row history.
+            self.restore_group(id, usize::MAX);
+        }
+    }
+
+    fn restore_group(&mut self, id: Uuid, at: usize) -> Option<()> {
+        let draft = self.open.draft.as_mut()?;
+        let gone = draft.deleted.iter().position(|group| group.id == id)?;
+        let group = draft.deleted.remove(gone);
+        draft.groups.insert(at.min(draft.groups.len()), group);
+        Some(())
+    }
+
     /// The group's file goes with the next save.
     pub fn delete_owned(&mut self, id: Uuid) {
         let Some(draft) = &mut self.open.draft else {
@@ -1011,11 +1047,7 @@ impl Encounters {
         let object = format!("group:{id}");
         let label = "Undo delete group".into();
         self.row_done(Owner::Groups, &object, words, label, move |world| {
-            let draft = world.open.draft.as_mut()?;
-            let gone = draft.deleted.iter().position(|group| group.id == id)?;
-            let group = draft.deleted.remove(gone);
-            draft.groups.insert(at.min(draft.groups.len()), group);
-            Some(())
+            world.restore_group(id, at)
         });
     }
 

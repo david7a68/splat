@@ -87,6 +87,7 @@ pub use edit::{Replacement, Roster, RowMove, Table};
 pub use list::*;
 pub use open::{EditorFocus, Open};
 pub use runs::*;
+pub use save::PendingSave;
 pub use search::{DuplicateRepair, Found, ResultRow, ResultSort, UnusedCreature};
 pub use settings::*;
 #[cfg(any(test, feature = "test-support"))]
@@ -128,6 +129,7 @@ pub struct Encounters {
 
     // The editors.
     pub open: Open,
+    pending_save: Option<save::PendingSave>,
     waiting: BTreeMap<Uuid, Open>,
     drafts: list::DraftIndex,
     pub reveal: Option<Reveal>,
@@ -220,6 +222,7 @@ impl Encounters {
         // Recovery reopens the campaign's local drafts, also after a folder change.
         self.reveal = None;
         self.open = Open::default();
+        self.pending_save = None;
         self.waiting.clear();
         self.drafts = Default::default();
         if !same {
