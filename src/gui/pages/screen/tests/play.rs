@@ -721,12 +721,16 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         shell.expect_lookup(Place::Closed, "the sibling tab gave way");
         assert_eq!(offset(&mut shell), end);
     }
-    // A tracker history is a different visit from reading the same note directly.
+    // Ctrl+T uses the side panel when the Lookup tab is hidden.
+    shell.click("tab Lookup");
     shell.press("ctrl-t");
     shell.click("History of Elapsed race time");
+    shell.expect_lookup(Place::Tile, "the history opens in the sibling tab");
+    assert!(shell.read_app(|app| app.lookup.reading_tracker_history()));
     let history = shell.read_app(|app| app.lookup.entry_visit());
     assert!(history.is_some());
     shell.click("tab Current section");
+    shell.expect_lookup(Place::Closed, "the history stays behind Pier");
     for finish in ["Cancel", "escape", "Old/Twin.md"] {
         let link = link_named(&mut shell, "book", "Twin");
         shell.click_at(link);
@@ -743,6 +747,7 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
             assert_eq!(shell.read_app(|app| app.lookup.entry_visit()), history);
         }
         shell.press("alt-left");
+        shell.expect_bounds("Tab actions for Pier", "Back reopens the source tab");
         shell.expect_lookup(Place::Closed, "Back returns to Pier before Trackers");
         assert_eq!(offset(&mut shell), end);
     }
