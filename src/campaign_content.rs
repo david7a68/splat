@@ -130,6 +130,15 @@ pub struct EntryRow {
     pub checked: bool,
 }
 
+impl EntryRow {
+    pub fn subject(&self) -> String {
+        match &self.distinction {
+            Some(which) => format!("{} · {which}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
 pub struct Issue {
     pub words: String,
     pub choose_rules: bool,
@@ -956,11 +965,14 @@ impl CampaignContent {
     }
 
     pub fn toggle_entry(&mut self, package: Uuid, id: Uuid, checked: bool) {
+        let Some(row) = self.entry_row(id) else {
+            return;
+        };
         let Some(snapshot) = &mut self.snapshot else {
             return;
         };
         let direct = snapshot.closure.direct.contains(&id);
-        let name = snapshot.catalogue.entries[&id].entry.name.clone();
+        let name = row.subject();
         if !checked && let Some(need) = snapshot.needed_without(id) {
             return self.acts.refuse(format!("{name} stays: {need} it."));
         }

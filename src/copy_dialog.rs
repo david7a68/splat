@@ -651,17 +651,7 @@ impl CopyDialog {
         };
         let opens = !to.campaign || !matches!(usage, EntryUse::Elsewhere);
         let made = Made::new(act, &plan.root, to.owner(), campaigns, usage);
-        let two_kinds = destinations
-            .iter()
-            .any(|other| other.campaign != to.campaign && other.label == to.label);
-        let mut place = if two_kinds {
-            to.words()
-        } else {
-            to.label.clone()
-        };
-        if let Some((folder, _)) = plan.relative.rsplit_once('/') {
-            place = format!("{place}/{folder}");
-        }
+        let place = to.place(&destinations, &plan.relative);
         let names: Vec<_> = std::iter::once(&entry.name)
             .chain(plan.shared.iter().map(|copy| &copy.name))
             .map(|name| format!("“{name}”"))
@@ -760,7 +750,7 @@ pub struct Destination {
 }
 
 impl Destination {
-    fn owner(&self) -> OwnerKey {
+    pub fn owner(&self) -> OwnerKey {
         match self.campaign {
             true => OwnerKey::Campaign(self.id),
             false => OwnerKey::Package(self.id),
@@ -774,6 +764,22 @@ impl Destination {
     pub fn words(&self) -> String {
         let kind = if self.campaign { "Campaign" } else { "Package" };
         format!("{kind} · {}", self.label)
+    }
+
+    /// The destination of a new entry or copy, including its folder.
+    pub fn place(&self, destinations: &[Self], relative: &str) -> String {
+        let two_kinds = destinations
+            .iter()
+            .any(|other| other.campaign != self.campaign && other.label == self.label);
+        let mut place = if two_kinds {
+            self.words()
+        } else {
+            self.label.clone()
+        };
+        if let Some((folder, _)) = relative.rsplit_once('/') {
+            place = format!("{place}/{folder}");
+        }
+        place
     }
 }
 

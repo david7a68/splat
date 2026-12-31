@@ -1680,7 +1680,7 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
                 new_cedar(b);
                 b.library.create_entry(&b.campaigns);
             },
-            Some("Created “Cedar”."),
+            Some("Created “Cedar” in Marches/Spells."),
         ),
         (
             "Copy",
@@ -2422,12 +2422,12 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     let mut bench = Bench::new(&["Ash"]);
     let before = bench.files();
     let campaign = OwnerKey::Campaign(bench.campaign.id);
-    let create = |bench: &mut Bench, name: &str| {
+    let create = |bench: &mut Bench, folder: &str| {
         bench.library.open_new_entry();
         bench.library.edit_new_entry(|form| {
             form.set_kind("rule");
-            form.set_folder("House");
-            form.name = name.into();
+            form.set_folder(folder);
+            form.name = "Oath".into();
             form.destination = Some(campaign);
         });
         bench.library.create_entry(&bench.campaigns);
@@ -2435,7 +2435,7 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     let file = bench.campaign.path.join("House/Oath.md");
     fs::create_dir(file.parent().unwrap()).unwrap();
     fs::write(&file, "Words that Splat did not write.").unwrap();
-    create(&mut bench, "Oath");
+    create(&mut bench, "House");
     assert!(bench.refusal().is_some());
     assert_eq!(bench.library.new_entry.name, "Oath", "the form stays");
     assert_eq!(fs::read(&file).unwrap(), b"Words that Splat did not write.");
@@ -2443,7 +2443,7 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
 
     let other = file.with_file_name("Campaign.md");
     fs::write(&other, note_text("Other", "campaign", Some("other"))).unwrap();
-    create(&mut bench, "Oath");
+    create(&mut bench, "House");
     assert!(!file.exists(), "do not put Oath into the other campaign");
     assert!(
         bench
@@ -2453,13 +2453,40 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(bench.library.new_entry.name, "Oath");
     fs::remove_file(other).unwrap();
 
-    create(&mut bench, "Oath");
+    create(&mut bench, "House");
     let created = fs::read(&file).unwrap();
     assert_eq!(bench.library.open_name(), Some("Oath"));
+    // Two unedited entries have the same name. Undo the second without touching the first.
+    bench.frame();
+    create(&mut bench, "Court");
+    bench.frame();
+    let other = bench.campaign.path.join("Court/Oath.md");
+    assert!(other.is_file());
+    for folder in ["House", "Court"] {
+        let words = format!("Created “Oath” in Marches/{folder}.");
+        let undo = format!("Undo create Oath in Marches/{folder}");
+        assert!(
+            bench
+                .library
+                .acts
+                .newest_first()
+                .any(|act| { act.words == words && act.undo.as_deref() == Some(undo.as_str()) })
+        );
+    }
+    assert_eq!(bench.undo("Undo create Oath in Marches/Court"), None);
+    assert!(!other.exists());
+    assert_eq!(fs::read(&file).unwrap(), created);
+    bench.open("House/Oath.md");
+    bench.library.set_source(true);
     bench.library.edit_draft("Unsent words.");
-    assert!(bench.undo("Undo create Oath").is_some(), "a draft is open");
+    assert!(
+        bench.undo("Undo create Oath in Marches/House").is_some(),
+        "a draft is open"
+    );
     bench.open("Ash.md");
-    let why = bench.undo("Undo create Oath").expect("a draft waits");
+    let why = bench
+        .undo("Undo create Oath in Marches/House")
+        .expect("a draft waits");
     assert!(why.contains("“Oath”") && file.exists(), "{why}");
     bench.open("House/Oath.md");
     assert_eq!(bench.library.draft_text(), "Unsent words.");
@@ -2469,7 +2496,7 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     let foreign = note_text("Other", "campaign", Some("other"));
     fs::write(&game, &foreign).unwrap();
     let files = bench.files();
-    let refused = bench.undo("Undo create Oath");
+    let refused = bench.undo("Undo create Oath in Marches/House");
     assert!(
         file.exists(),
         "Undo must not remove another campaign’s entry"
@@ -2477,12 +2504,12 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert!(refused.is_some_and(|why| why.contains("House/Oath.md")));
     assert_eq!(bench.files(), files);
     fs::remove_file(&game).unwrap();
-    assert_eq!(bench.undo("Undo create Oath"), None);
+    assert_eq!(bench.undo("Undo create Oath in Marches/House"), None);
     assert_eq!(bench.files(), before);
 
-    create(&mut bench, "Oath");
+    create(&mut bench, "House");
     fs::write(&file, "Outside.").unwrap();
-    assert!(bench.undo("Undo create Oath").is_some());
+    assert!(bench.undo("Undo create Oath in Marches/House").is_some());
     assert_eq!(fs::read(&file).unwrap(), b"Outside.");
     let crlf = text.replace('\n', "\r\n");
     fs::write(&file, &crlf).unwrap();
@@ -2519,8 +2546,8 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     // Another entry at the path comes and goes before the Undo.
     assert_eq!(bench.library.delete(bench.at("House/Oath.md")), Ok(()));
     bench.frame();
-    create(&mut bench, "Oath");
-    assert_eq!(bench.undo("Undo create Oath"), None);
+    create(&mut bench, "House");
+    assert_eq!(bench.undo("Undo create Oath in Marches/House"), None);
     assert!(!file.exists());
     let next = bench.library.acts.next(false).expect("the delete").id;
     let why = design::acts::undo(
@@ -2611,7 +2638,7 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
             .any(|act| act.attention == Some(design::Tone::Warning) && act.words.contains("Oath"))
     };
     assert!(warning(&bench.library));
-    assert_eq!(bench.undos(), ["Undo create Oath"]);
+    assert_eq!(bench.undos(), ["Undo create Oath in Test/House"]);
     fs::write(&manifest, &campaign).unwrap();
     bench.frame();
     bench.open("Ash.md");
@@ -2624,7 +2651,7 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
     // The named Undo can run while the Library still shows the previous choice.
     bench.library.begin(&bench.ctx, &mut bench.campaigns, None);
     assert!(bench.library.loading());
-    let waiting = bench.undo("Undo create Oath");
+    let waiting = bench.undo("Undo create Oath in Test/House");
     assert!(
         bench.file(file).exists(),
         "Undo deleted Oath while the campaign still chose it"
@@ -2634,7 +2661,7 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
     assert!(!warning(&bench.library));
     assert_eq!(bench.read(file), saved);
     let reason = bench
-        .undo("Undo create Oath")
+        .undo("Undo create Oath in Test/House")
         .expect("the campaign still chooses Oath");
     assert!(reason.contains("Undo the package choice"));
     assert_eq!(bench.read(file), saved);
@@ -2642,7 +2669,7 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
     assert_eq!(bench.undo("Undo package choice"), None);
     assert_eq!(fs::read(&manifest).unwrap(), campaign);
     assert!(!warning(&bench.library));
-    assert_eq!(bench.undo("Undo create Oath"), None);
+    assert_eq!(bench.undo("Undo create Oath in Test/House"), None);
     assert!(!bench.file(file).exists());
 }
 
@@ -2667,7 +2694,7 @@ fn a_package_entry_and_its_undo_stay_out_of_a_synced_campaign() {
     fs::remove_file(game).unwrap();
     bench.library.create_entry(&bench.campaigns);
     assert!(bench.file(path).exists());
-    bench.undo_package_after_sync("Undo create Oath", path);
+    bench.undo_package_after_sync("Undo create Oath in Test/House/Rules", path);
     assert!(!bench.file(path).exists());
 }
 

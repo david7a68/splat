@@ -1192,7 +1192,7 @@ fn a_required_rule_keeps_its_source_and_its_reason_in_both_lists() {
         let old = fs::read_to_string(&wolf).unwrap();
         let needs = twins.map(|(id, _)| crate::content_workspace::EntryRef::id(id));
         let new = crate::gui::pages::library::tests::requires(&old, &needs);
-        fs::write(wolf, new).unwrap();
+        fs::write(&wolf, new).unwrap();
         shell.click("Campaign");
         shell.expect_campaign_content();
         shell.focus_window_again();
@@ -1225,6 +1225,37 @@ fn a_required_rule_keeps_its_source_and_its_reason_in_both_lists() {
                     words.contains(*file) && words.contains("Needed by Cinder Wolf"),
                     "locked {locked:?}, automatic {automatic:?}"
                 );
+            }
+        }
+        if shell.size().width == gpui::px(1200.) {
+            shell.click(&format!("id:content-package-{}", package.id));
+            shell.replace_in("Find an entry in this package", "Ward");
+            shell.click("Ward · Dawn.md stays");
+            shell.expect_contains("Ward · Dawn.md stays: Cinder Wolf needs it.");
+
+            // Without the dependency the two rules can be chosen independently.
+            fs::write(wolf, old).unwrap();
+            shell.focus_window_again();
+            shell.expect_campaign_content();
+            let campaign = shell.campaign().path.join("Campaign.md");
+            let before = fs::read(&campaign).unwrap();
+            for (id, file) in twins {
+                let subject = format!("Ward · {file}");
+                shell.click(&format!("Use {subject}"));
+                let result = format!("Using “{subject}”.");
+                shell.expect_contains(&result);
+                shell.expect_unclipped(&format!("Undo use {subject}"));
+                assert!(free_boxes(shell)[&id]);
+                shell.click("Rules and runs");
+                shell.press("ctrl-z");
+                shell.expect_contains(&format!(
+                    "Campaign → Packages · {result} Press again to undo."
+                ));
+                assert_ne!(fs::read(&campaign).unwrap(), before);
+                shell.press("ctrl-z");
+                assert_eq!(fs::read(&campaign).unwrap(), before);
+                shell.click("Packages");
+                shell.expect_campaign_content();
             }
         }
         list

@@ -1925,7 +1925,8 @@ entry to both places (`library/acts.rs`). `Rename…` (F2) is for an entry of th
 the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. When the
 file has another name, `Rename…` goes to the name of the entry in `Edit`. When another program gives the file
 of the open entry another name, the list and the reader stay on that entry. `Delete entry` is for the campaign
-and the packages of the DM. A draft of that file on another page also stops deletion. Its result names who used the entry, and its Undo puts the file back while the
+and the packages of the DM. It is last and red when available, as in the reader. A draft of that file on
+another page also stops deletion. Its result names who used the entry, and its Undo puts the file back while the
 package is still in Splat. After it the next row opens, or the one before it at the end of the list, and the
 list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent` until the DM reads it.
 When no row is left, the search has it.
@@ -2181,7 +2182,9 @@ A creature that the campaign uses offers `Start fight`, or `Add to fight` while 
 <name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one
 World note with a link to the campaign's creature, and opens it in World. If the name is taken,
 select it in `NPC name` for replacement. Show the destination as the DM types. `Create NPC note`
-or Enter uses the new name and links to the same creature. Cancel leaves both files alone.
+or Enter uses the new name and links to the same creature. Check the name again when Lookup refreshes.
+If the file moved away, the DM can use the same name. Check the path again before writing.
+Cancel leaves both files alone.
 For either name, check the creature’s file against the version the DM chose before leaving another
 draft. If the file changed, disappeared or now belongs to a nested campaign, name the file and
 create nothing. Keep the name the DM typed. Show the reason in place of the destination until
@@ -2230,9 +2233,12 @@ proficiency bonus). Else they stay. Below the scores, name each fixed modifier o
 long as the draft contains it. Splat changes only what it read and understood: a
 name with marks that only YAML reads is not for the form, and its field says to use the Markdown. Words that a
 table cannot hold (an open `[[`) stay in their field and in the kept draft. Save waits and names the field,
-and outside the form the words stand in a message with `Discard these words`. If the file changes, **Your draft**
-and **Copy my draft** include the Markdown followed by each unfinished field with its name. These extra
-lines stay out of the file. A size, a type, a school or a
+and outside the form the words stand in a message with `Discard these words`. Give each button the
+accessible name `Discard words in <field>`. If the file changes, **Your draft** and **Copy my draft**
+include the Markdown followed by each unfinished field with its name. These extra lines stay out of
+the file. When the draft cannot be saved, offer `Resume editing` and explain how to correct it.
+Resume leaves the file unchanged. Save checks the original version again and asks before replacing
+changed text. A size, a type, a school or a
 rarity has suggestions and accepts other words. A spell has `Ritual` and `Concentration` with `Yes` and `No`,
 because these rows win over the words of its casting time and its duration. Give Duration a full line
 so its time fits after the concentration rule. If Duration says `Concentration` alone or starts with
@@ -2255,8 +2261,10 @@ Create waits while the name is wrong or its file is there: `<path> is already th
 the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes
 to the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter
 adds no line to the page. When a changed file blocks the form, give that reason and offer `Return to editor`.
-Discard names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the
-entry's reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor
+Discard names the new entry and leaves an Undo. The preview, result and Undo use the same destination,
+including the folder that tells packages with one name apart. Show `Created “<name>” in <place>.` with
+`Undo create <name> in <place>` in the entry's reader. A new creature starts in its empty Armor Class.
+While a creature of the DM lacks its Armor
 Class, its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`),
 and `Add Armor Class` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown).
 Check the Actions section itself. A later Notes section leaves the reminder in place.
@@ -2688,7 +2696,8 @@ press that clears a chosen entry that others need. A larger clear says how many 
 In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To clear one
 entry of a whole package turns it into a list of entries and says that entries added later are not included.
 For entries with one name, show the heading, fact or file that tells them apart. Give the same words to the
-row and its box or lock. Below one reading measure put the detail on the next line. For a locked row
+row, its box or lock, the result or refusal and Undo, including the question on another tab.
+Below one reading measure put the detail on the next line. For a locked row
 with a shared name, keep the distinction with the name and the reason below it. Keep the full path in the hint.
 The F1 list instructions on every Campaign tab name the Packages tab.
 

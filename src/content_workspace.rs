@@ -2902,13 +2902,13 @@ impl From<CampaignReadError> for String {
 }
 
 impl CampaignReadError {
-    const MISSING: &str = "Campaign.md is missing. Use Packages to restore the campaign file, or restore it from a backup.";
+    const MISSING: &str = "Campaign.md is missing. Use Campaign → Packages to restore the campaign file, or restore it from a backup.";
 
     pub fn message(&self) -> &str {
         match self {
             Self::Absent => Self::MISSING,
             Self::Occupied => {
-                "Campaign.md is missing its campaign settings. Open Packages to check where to restore the campaign file."
+                "Campaign.md is missing its campaign settings. Open Campaign → Packages to check where to restore the campaign file."
             }
             Self::Replaced(why) | Self::Unreadable(why) | Self::OtherNotes(why) => why,
             Self::Repair(error) => &error.message,

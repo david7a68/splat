@@ -52,11 +52,15 @@ impl NewEntry {
         self.folder_changed = true;
     }
 
+    fn file_name(&self) -> String {
+        format!("{}.md", self.name.trim())
+    }
+
     pub fn path(&self) -> String {
-        let name = self.name.trim();
+        let file = self.file_name();
         match self.folder.trim().trim_end_matches('/') {
-            "" => format!("{name}.md"),
-            folder => format!("{folder}/{name}.md"),
+            "" => file,
+            folder => format!("{folder}/{file}"),
         }
     }
 }
@@ -259,25 +263,40 @@ impl Library {
     }
 
     pub fn create_blocked(&self, campaigns: &Campaigns) -> Option<String> {
+        self.new_target(campaigns).err()
+    }
+
+    pub fn new_preview(&self, campaigns: &Campaigns) -> Result<String, String> {
+        let (_, place) = self.new_target(campaigns)?;
+        Ok(format!("{place}/{}", self.new_entry.file_name()))
+    }
+
+    /// The checked owner and the label that Copy uses for this folder.
+    fn new_target(&self, campaigns: &Campaigns) -> Result<(Owner, String), String> {
         if let Some(why) = self.page_locked() {
-            return Some(why.into());
+            return Err(why.into());
         }
-        let Some(owner) = self.new_owner(campaigns) else {
-            return Some("Choose a destination first.".into());
-        };
-        let file = owner.root().map(|root| root.join(self.new_entry.path()));
+        let missing = "Choose a destination first.";
+        let owner = self.new_owner(campaigns).ok_or(missing)?;
         let name = self.new_entry.name.trim();
         if name.is_empty() {
-            return Some(NO_NAME.into());
+            return Err(NO_NAME.into());
         }
         if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
-            return Some("Use a name without path separators or line breaks.".into());
+            return Err("Use a name without path separators or line breaks.".into());
         }
+        let path = self.new_entry.path();
+        let file = owner.root().map(|root| root.join(&path));
         let there = |(path, there): &(PathBuf, bool)| *there && Some(path) == file.as_ref();
         if self.name_taken(campaigns) || self.new_file.as_ref().is_some_and(there) {
-            return Some(format!("{} is already there.", self.new_entry.path()));
+            return Err(format!("{path} is already there."));
         }
-        None
+        let destinations = splat_content_ui::copy_dialog::destinations(campaigns);
+        let to = destinations
+            .iter()
+            .find(|to| to.owner() == owner.key())
+            .ok_or(missing)?;
+        Ok((owner, to.place(&destinations, &path)))
     }
 
     /// A plain note can take the path in New entry without adding a Library row.
@@ -339,15 +358,15 @@ impl Library {
 
     /// Make the entry of the form. The form itself says why it waits.
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
-        if self.create_blocked(campaigns).is_none()
-            && let Err(why) = self.create(campaigns)
+        if let Ok((owner, place)) = self.new_target(campaigns)
+            && let Err(why) = self.create(campaigns, owner, &place)
         {
             self.acts.refuse(why);
         }
     }
 
-    fn create(&mut self, campaigns: &Campaigns) -> Result<(), String> {
-        let (Some(owner), Some(loaded)) = (self.new_owner(campaigns), &self.loaded) else {
+    fn create(&mut self, campaigns: &Campaigns, owner: Owner, place: &str) -> Result<(), String> {
+        let Some(loaded) = &self.loaded else {
             return Ok(());
         };
         let Some(root) = owner.root().map(Path::to_owned) else {
@@ -372,8 +391,9 @@ impl Library {
         };
         let active = matches!(usage, EntryUse::Active(..));
         let made = Made::new(wrote.into_act(), &root, owner.key(), campaigns, usage);
-        let words = format!("Created “{}”.", entry.name);
-        let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
+        let words = format!("Created “{}” in {place}.", entry.name);
+        let label = format!("Undo create {} in {place}", entry.name);
+        let file = root.join(&path);
         self.made(
             entry::file_object(&file),
             (entry.id, &entry.name),
