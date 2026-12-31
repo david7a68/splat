@@ -1263,6 +1263,99 @@ fn deleting_an_encounter_without_trash_waits_for_a_choice() {
     assert_eq!(views.desktop, views.tall);
 }
 
+#[test]
+fn a_group_without_trash_waits_for_save_and_checks_the_answer_again() {
+    use splat_campaign::file_batch::trash::set_test_trash;
+    let mut shell = Shell::new("owned-group-delete", Seed::OwnedGroups);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let group = shell.note("Encounter Groups/Shrine Reserve.md");
+    let parent = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&group).unwrap();
+    let before = std::fs::read(&parent).unwrap();
+    set_test_trash(Default::default());
+    let remove = |shell: &mut Shell| {
+        shell.scroll_into_view("More actions for Shrine Reserve");
+        shell.click_through(&["More actions for Shrine Reserve", "Delete group"]);
+        assert!(group.exists() && shell.own_groups().is_empty());
+    };
+    remove(&mut shell);
+    shell.replace_in("Encounter name", "Pit");
+    shell.press("ctrl-s");
+    shell.settle();
+    assert!(group.exists(), "Ctrl+S must ask before deleting for good");
+    assert_eq!(std::fs::read(&parent).unwrap(), before);
+    shell.expect_unclipped("Keep the file");
+    shell.expect_unclipped("Delete for good");
+    shell.capture("owned-group-delete__confirm__1200x800");
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(shell.own_groups(), [("Shrine Reserve".into(), 1)]);
+    remove(&mut shell);
+    shell.click("Save encounter");
+    let outside = saved.clone() + "\nBy hand.\n";
+    std::fs::write(&group, &outside).unwrap();
+    shell.click("Delete for good");
+    shell.settle();
+    assert_eq!(std::fs::read_to_string(&group).unwrap(), outside);
+    assert_eq!(std::fs::read(&parent).unwrap(), before);
+    std::fs::write(&group, &saved).unwrap();
+    shell.click("Save encounter");
+    shell.expect_unclipped("Delete for good");
+    shell.click("Delete for good");
+    shell.settle();
+    assert!(!group.exists());
+    assert!(std::fs::read_to_string(&parent).unwrap().contains("Pit"));
+    undo_recent(&mut shell, "Undo delete group Shrine Reserve");
+    shell.settle();
+    assert_eq!(std::fs::read_to_string(&group).unwrap(), saved);
+    assert_eq!(shell.own_groups(), [("Shrine Reserve".into(), 1)]);
+}
+
+#[test]
+fn save_and_start_needs_a_fresh_answer_for_each_group() {
+    let mut shell = Shell::new("owned-group-start", Seed::OwnedGroups);
+    let first = shell.note("Encounter Groups/Shrine Reserve.md");
+    let second = shell.note("Encounter Groups/Watch.md");
+    let text = std::fs::read_to_string(&first).unwrap();
+    let id = splat::content::file_id(&text).whole().unwrap();
+    let other = text
+        .replace(&id.to_string(), &uuid::Uuid::from_u128(77).to_string())
+        .replace("Shrine Reserve", "Watch");
+    std::fs::write(&second, &other).unwrap();
+    ready(&mut shell);
+    reload(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    splat_campaign::file_batch::trash::set_test_trash(Default::default());
+    for name in ["Shrine Reserve", "Watch"] {
+        let menu = format!("More actions for {name}");
+        shell.scroll_into_view(&menu);
+        shell.click_through(&[&menu, "Delete group"]);
+    }
+    shell.click("Save and start");
+    assert!(
+        first.exists() && second.exists(),
+        "no deletion before the answers"
+    );
+    shell.click("Delete for good");
+    shell.settle();
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), text);
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), other);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.expect_unclipped("Keep the file");
+    shell.capture("owned-group-start__second__1200x800");
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(shell.own_groups(), [("Watch".into(), 1)]);
+    shell.click("Save and start");
+    shell.expect_unclipped("Delete for good");
+    shell.click("Delete for good");
+    shell.settle();
+    assert_eq!(shell.page(), Page::Run);
+    assert!(!first.exists());
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), other);
+}
+
 /// The acts of a row: what takes the place of a deleted one, its name and its plan.
 #[test]
 fn a_row_is_deleted_renamed_and_planned() {
@@ -6320,6 +6413,9 @@ fn encounter_comparison_layout() {
             std::fs::write(file, outside).unwrap();
             shell.click_through(&["Save encounter", "Use disk version", "Undo discard of Pit"]);
             shell.expect_unclipped("Overwrite with my draft");
+            shell.expect_contains(
+                "Saving also deletes the group file Encounter Groups/Shrine Reserve.md.",
+            );
             // The Undo of the draft is newer than the delete of the group.
             shell.click("Recent actions");
             shell.expect_words("Save to delete the group file.");

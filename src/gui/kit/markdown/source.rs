@@ -626,9 +626,7 @@ impl Presses {
                     let at = map.at(shown, left).unwrap_or(hit.range.start);
                     return Some(at.clamp(hit.range.start, hit.range.end));
                 }
-                Kind::Row(row, _) => {
-                    return Some(self.in_read_only_row(row, position).unwrap_or(row.start));
-                }
+                Kind::Row(row, _) => return Some(row.start),
                 Kind::Mark { .. } => {}
             }
         }
@@ -636,14 +634,19 @@ impl Presses {
         above.map(|hit| hit.range.end).or(first).or(Some(0))
     }
 
-    /// The byte in the nearest cell of a table row that has no editor.
-    fn in_read_only_row(&self, row: &Range<usize>, position: Point<Pixels>) -> Option<usize> {
+    /// The place for a caret. In a table row that has no editor, it is in the nearest cell.
+    pub fn caret_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let at = self.source_at_point(position)?;
+        Some(self.in_read_only_row(at, position).unwrap_or(at))
+    }
+
+    fn in_read_only_row(&self, line: usize, position: Point<Pixels>) -> Option<usize> {
         let cells = self.read_only.borrow();
         let away = |cell: &&ReadCell| {
             let (left, right) = (cell.visible.left(), cell.visible.right());
             f32::from((left - position.x).max(position.x - right).max(px(0.0)))
         };
-        let shown = cells.iter().filter(|cell| cell.line == row.start);
+        let shown = cells.iter().filter(|cell| cell.line == line);
         let shown = shown.filter(|cell| !cell.visible.is_empty());
         let cell = shown.min_by(|a, b| away(a).total_cmp(&away(b)))?;
         let (byte, left) = Line::closest(&cell.layout, &cell.words, position);

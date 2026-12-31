@@ -1325,7 +1325,7 @@ impl Words {
     fn at(&self, point: Point<Pixels>) -> Option<usize> {
         match self {
             Self::Note(hits) => Some(hits.at(point)),
-            Self::Text(probe) => probe.at(point),
+            Self::Text(probe) => probe.caret(point),
         }
     }
 
