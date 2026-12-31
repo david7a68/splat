@@ -563,6 +563,54 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
 }
 
 #[test]
+fn review_the_new_session_folder_before_moving_its_files() {
+    let mut shell = Shell::sized("session-folder-review", Seed::Campaign, 960., 640.);
+    let campaign = shell.campaign();
+    shell.click_through(&["Campaign", "Link and folder"]);
+    run_settings_read(&mut shell);
+    shell.replace_in("id:session_folder", "Nights");
+    let archive = crate::sessions::save_folder(&campaign, "Archive").unwrap();
+    let mine = archive.join("Templates/Mine.md");
+    std::fs::create_dir(archive.join("Templates")).unwrap();
+    std::fs::write(&mine, "My words").unwrap();
+    shell.press("ctrl-s");
+    assert_eq!(crate::sessions::folder(&campaign).unwrap(), archive);
+    assert!(shell.read_app(|app| app.sessions.typed_folder() == "Nights"));
+    shell.scroll_into_view("Review saved folder");
+    shell.expect_unclipped("Review saved folder");
+    shell.expect_unclipped("id:session-folder-discard");
+    shell.expect_contains("It now says “Archive”");
+    shell.capture_step("session-folder-review__01-choice");
+    // The review names one choice. A later sync must be shown before we adopt it.
+    let changed = crate::sessions::save_folder(&campaign, "Earlier").unwrap();
+    shell.click("Review saved folder");
+    shell.expect_contains("It now says “Earlier”");
+    assert_eq!(crate::sessions::folder(&campaign).unwrap(), changed);
+    assert!(shell.read_app(|app| app.sessions.saved_folder() == "Sessions"));
+    crate::sessions::save_folder(&campaign, "Archive").unwrap();
+    shell.click("Review saved folder");
+    shell.expect_contains("It now says “Archive”");
+    shell.click("Review saved folder");
+    assert!(shell.read_app(|app| app.sessions.note_folder() == Some(archive.as_path())));
+    assert!(shell.read_app(
+        |app| app.timeline.path().and_then(std::path::Path::parent) == Some(archive.as_path())
+    ));
+    assert!(shell.read_app(|app| app.sessions.typed_folder() == "Nights"));
+    assert!(mine.exists() && !campaign.path.join("Nights").exists());
+    shell.scroll_into_view("Move files and save");
+    shell.expect_contains("The folder “Archive” keeps 1 file.");
+    shell.expect_unclipped("Save without moving");
+    shell.capture_step("session-folder-review__02-files");
+    shell.click("Move files and save");
+    shell.expect_contains("Moved 1 file to Nights.");
+    assert_eq!(
+        std::fs::read(campaign.path.join("Nights/Templates/Mine.md")).unwrap(),
+        b"My words"
+    );
+    assert!(!mine.exists());
+}
+
+#[test]
 fn a_linked_session_folder_needs_a_choice() {
     let mut shell = Shell::sized("session-folder-link", Seed::Campaign, 960., 640.);
     let campaign = shell.campaign();
@@ -577,7 +625,7 @@ fn a_linked_session_folder_needs_a_choice() {
     shell.replace_in("id:session_folder", "Nights");
     shell.press("ctrl-s");
     assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
-    let question = "The current folder keeps 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand.";
+    let question = "The folder “Sessions” keeps 1 symbolic link. If you save without moving, Splat only shows files from “Nights”. The session list skips linked files and folders. Archive is a link to another file or folder. Move it by hand first.";
     shell.scroll_into_view("Save without moving");
     shell.expect_words(question);
     for name in [
@@ -588,7 +636,10 @@ fn a_linked_session_folder_needs_a_choice() {
     ] {
         shell.expect_unclipped(name);
     }
+    shell.expect_contains("Archive is a link");
     shell.capture_step("session-folder-link__01-question");
+    let at = shell.expect_unclipped("Move files and save").center();
+    shell.hint_at(at, "Move the links by hand first.");
 
     // A template appears while the question is open. The longer question must fit too.
     let templates = old.join("Templates");
@@ -599,14 +650,16 @@ fn a_linked_session_folder_needs_a_choice() {
     shell.expect_contains("choose again");
     assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
     shell.scroll_into_view("Save without moving");
-    shell.expect_unclipped("The current folder keeps 1 file and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand.");
+    shell.expect_unclipped("The folder “Sessions” keeps 1 file and 1 symbolic link. If you save without moving, Splat only shows files from “Nights”. The session list skips linked files and folders. Archive is a link to another file or folder. Move it by hand first.");
     shell.expect_unclipped("Move files and save");
     shell.expect_unclipped("Save without moving");
     shell.capture_step("session-folder-link__mixed");
     std::fs::remove_file(file).unwrap();
     shell.refresh_sessions();
     shell.expect_words(question);
+    let before = shell.read_app(|app| app.sessions.folder_problem());
     shell.click("Move files and save");
+    assert_eq!(shell.read_app(|app| app.sessions.folder_problem()), before);
     shell.scroll_into_view("Run folder");
     shell.expect_contains("Archive is a link");
     assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
@@ -2643,6 +2696,24 @@ fn data_integrity() {
         shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         before
     );
+    // Browse again and save the new location, with no move from the missing path.
+    let moved = campaign.path.join("Moved sessions");
+    crate::hermetic::closed::next_folder(moved.clone());
+    shell.click("Browse for session folder");
+    shell.click("Save session folder");
+    assert_eq!(
+        crate::sessions::folder_setting(&campaign).unwrap(),
+        "Moved sessions"
+    );
+    assert!(!folder.exists() && moved.is_dir());
+    assert!(shell.read_app(|app| !app.sessions.folder_unsaved()));
+    assert!(shell.read_app(|app| app.sessions.note_folder() == Some(moved.as_path())));
+    assert!(shell.read_app(
+        |app| app.timeline.path().and_then(std::path::Path::parent) == Some(moved.as_path())
+    ));
+    assert!(shell.read_app(|app| app.sessions.gv_selected() == Some(note.id)));
+    shell.click("Session");
+    shell.expect_contains("A long meeting name");
 }
 #[test]
 fn repair_an_npc_at_its_missing_stat_block_in_library() {
