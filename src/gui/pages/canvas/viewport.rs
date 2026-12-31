@@ -875,13 +875,18 @@ impl Grip {
         let edge = self.axes.0 == 0 || self.axes.1 == 0;
         let arrows = arrows.clone();
         let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-            // The name of another group keeps its press. The board under the handle takes it.
+            // Another card and the name of another group keep their press.
             if let Some(tab) = root.pages.canvas.tab()
                 && let Some(layout) = &tab.view.layout
                 && let cards = tab.board.cards()
-                && let Some(own) = cards.get(self.index).filter(|card| card.is_group())
+                && let Some(own) = cards.get(self.index)
                 && let at = tab.view.point(event.position)
-                && group_named_at(cards, layout, at, window).is_some_and(|card| card.id != own.id)
+                && let on = (|card: &Card| !card.is_group() && layout.rect(card).contains(&at))
+                // A card covers what lies under it.
+                && !on(own)
+                && (cards.iter().any(on)
+                    || group_named_at(cards, layout, at, window)
+                        .is_some_and(|card| card.id != own.id))
             {
                 return;
             }
@@ -906,58 +911,19 @@ impl Grip {
     }
 }
 
-/// The right edge, the bottom edge and the corner of the selected card, in this order.
+/// The four edges and the four corners of a card or a group. They lie outside its frame, so that its
+/// title and its words stay clear.
 fn grips(
-    root: &SplatRoot,
-    layout: &geometry::Layout,
-    arrows: &Rc<arrows::Visible>,
-    cx: &Context<SplatRoot>,
-) -> Option<[Div; 3]> {
-    let id = super::selected(root)?;
-    let board = super::board(root)?;
-    let card = board.card(id)?;
-    if !card.editable() || !root.pages.canvas.free() {
-        return None;
-    }
-    let rect = layout.rect(card);
-    let grip = |axes| Grip {
-        revision: layout.revision,
-        index: board.card_index(id).unwrap(),
-        start: Point::default(),
-        axes,
-    };
-    let target = theme::MIN_TARGET;
-    let corner = rect.bottom_right() - point(theme::L, theme::L);
-    // Inside the card an edge stays clear of the scroll bar of the words.
-    let edge = rect.bottom_right() - point(S, S);
-    let title = super::title(root, id);
-    let handle = |axes, at| grip(axes).handle(at, &title, arrows, cx);
-    let right = Bounds::from_corners(point(edge.x, rect.top()), point(edge.x + target, corner.y));
-    let bottom = Bounds::from_corners(point(rect.left(), edge.y), point(corner.x, edge.y + target));
-    let icon = kit::icon(icons::DRAG, Type::Small, colors().accent);
-    Some([
-        handle((1, 0), right),
-        handle((0, 1), bottom),
-        handle((1, 1), Bounds::new(corner, gpui::size(target, target)))
-            .child(icon.bg(colors().raised)),
-    ])
-}
-
-/// All edges and corners of the group that has the keyboard. They lie outside the frame, clear of
-/// its name, and under the cards.
-fn group_grips(
     root: &SplatRoot,
     layout: &geometry::Layout,
     card: &Card,
     arrows: &Rc<arrows::Visible>,
     cx: &Context<SplatRoot>,
-) -> Vec<Div> {
+) -> Option<([Div; 4], [Div; 4])> {
     if !root.pages.canvas.free() {
-        return Vec::new();
+        return None;
     }
-    let Some(index) = super::board(root).and_then(|board| board.card_index(&card.id)) else {
-        return Vec::new();
-    };
+    let index = super::board(root)?.card_index(&card.id)?;
     let rect = layout.rect(card);
     let target = theme::MIN_TARGET;
     let span = |axis: i32, from: Pixels, to: Pixels| {
@@ -970,45 +936,29 @@ fn group_grips(
             _ => (to, to + target),
         }
     };
-    let title = card.caption();
-    let axes = [
-        (0, -1),
-        (0, 1),
-        (-1, 0),
-        (1, 0),
-        (-1, -1),
-        (1, -1),
-        (-1, 1),
-        (1, 1),
-    ];
-    let handles = axes.map(|axes| {
+    let title = super::title(root, &card.id);
+    let handle = |axes: Axes| {
         let (left, right) = span(axes.0, rect.left(), rect.right());
         let (top, bottom) = span(axes.1, rect.top(), rect.bottom());
         let at = Bounds::from_corners(point(left, top), point(right, bottom));
-        let start = Point::default();
         let grip = Grip {
             revision: layout.revision,
             index,
-            start,
+            start: Point::default(),
             axes,
         };
-        let handle = grip.handle(at, title, arrows, cx);
-        if axes.0 == 0 || axes.1 == 0 {
-            return handle;
-        }
-        let corner = point(
-            if axes.0 < 0 {
-                rect.left()
-            } else {
-                rect.right()
-            },
-            if axes.1 < 0 {
-                rect.top()
-            } else {
-                rect.bottom()
-            },
-        );
-        let mark = Bounds::new(corner - at.origin - point(XS, XS), gpui::size(S, S));
+        (grip.handle(at, &title, arrows, cx), at.origin)
+    };
+    let edges = [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|axes| handle(axes).0);
+    let corners = [
+        ((-1, -1), rect.origin),
+        ((1, -1), rect.top_right()),
+        ((-1, 1), rect.bottom_left()),
+        ((1, 1), rect.bottom_right()),
+    ];
+    let corners = corners.map(|(axes, corner)| {
+        let (handle, origin) = handle(axes);
+        let mark = Bounds::new(corner - origin - point(XS, XS), gpui::size(S, S));
         handle.child(
             kit::placed(div(), mark)
                 .bg(colors().raised)
@@ -1016,7 +966,7 @@ fn group_grips(
                 .border_color(colors().accent),
         )
     });
-    handles.into()
+    Some((edges, corners))
 }
 
 key_table::actions! {
@@ -1027,7 +977,7 @@ key_table::actions! {
         Resize [Chord::CtrlShift("left"), Chord::CtrlShift("right"), Chord::CtrlShift("up"), Chord::CtrlShift("down")] => "Resize the selected cards",
         Far [Chord::ShiftArrows] => "Move the card five steps",
         Neighbour [Chord::CtrlAltArrows] => "Go to the next card in that direction",
-        Duplicate [Chord::Ctrl("d")] => "Duplicate the selected text cards",
+        Duplicate [Chord::Ctrl("d")] => "Duplicate the selected cards. A note has one card on each canvas",
         Arrow [Chord::Plain("a")] => "Draw an arrow to another card",
     }
 }
@@ -1061,7 +1011,7 @@ const BOARD_KEYS: &[kit::KeyRow<()>] = &[
         ],
         "Select several cards. Shift+drag does the same",
     ),
-    also(&[Chord::Ctrl("a")], "Select all note cards and text cards"),
+    also(&[Chord::Ctrl("a")], "Select all cards"),
     also(&[Chord::Ctrl("v")], "Paste a text card"),
     also(
         &[Chord::Shift("f10")],
@@ -1231,7 +1181,7 @@ fn card_key_down(
             action,
             CardKey::Move | CardKey::Far | CardKey::Resize | CardKey::Remove
         );
-    if !matches!(action, CardKey::Neighbour) && !group && !card.is_some_and(Card::editable) {
+    if !matches!(action, CardKey::Neighbour) && !group && card.is_none_or(Card::is_group) {
         return false;
     }
     let busy = super::connect_mode(root) || cx.has_active_drag();
@@ -1404,6 +1354,7 @@ fn card_click(
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let click = drawn.card.id.clone();
     let text = matches!(drawn.card.content, Content::Text(_));
+    let editable = drawn.card.editable();
     let open_note = super::Subject::current(root, &click).filter(|_| drawn.compact);
     cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
         let enter = matches!(event, gpui::ClickEvent::Keyboard(key)
@@ -1412,10 +1363,10 @@ fn card_click(
         // A link in the words has its own action. The click selects the card, and does not edit it.
         let taken = mouse && words.as_ref().is_some_and(Words::took_press);
         let before = root.pages.canvas.viewport().before.take();
-        let again = before.as_ref() == Some(&click)
-            && super::selection(root).is_some_and(|selection| selection.only(&click));
+        let again = before.as_ref() == Some(&click) && super::selected_alone(root, &click);
         // The system counts two quick clicks also when a key came between them.
         let edits = enter || !taken && again && (words.is_some() || event.click_count() > 1);
+        let edits = edits && editable;
         if super::connect_mode(root) {
             press_card(root, &click, window, cx);
         } else if keeps_selection(event, cx) {
@@ -1443,11 +1394,6 @@ fn card_click(
     })
 }
 
-/// The part of a card that has its keyboard focus.
-fn handle_id(card: &Card) -> ElementId {
-    named(if card.editable() { "header" } else { "import" }, &card.id)
-}
-
 /// The focus of a card. It takes the keyboard when an act asked for this card.
 fn handle_focus(
     root: &mut SplatRoot,
@@ -1455,7 +1401,7 @@ fn handle_focus(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::FocusHandle {
-    let focus = kit::focus::own_stop(&handle_id(card), window, cx);
+    let focus = kit::focus::own_stop(&named("header", &card.id), window, cx);
     let asked = |at: &mut Focus| matches!(at, Focus::Card(id) if *id == card.id);
     let state = root.pages.canvas.viewport();
     if state.keyboard.take_if(asked).is_some() {
@@ -1515,7 +1461,7 @@ fn header(
         false => kit::text::one_line(ty, c.text, words),
     };
     let handle = kit::h_flex()
-        .id(handle_id(drawn.card))
+        .id(named("header", id))
         .flex_1()
         .min_w_0()
         .relative()
@@ -1932,15 +1878,9 @@ fn with_menu(
     let palette = named(&format!("colour-{:?}", layout.revision), id);
     let rect = drawn.rect;
     let group = drawn.card.is_group();
-    let pointer = if group || drawn.card.editable() {
-        menu.clone()
-    } else {
-        palette.clone()
-    };
-    let keys = pointer.clone();
+    let (pointer, keys) = (menu.clone(), menu.clone());
     let (target, card) = (id.clone(), id.clone());
-    let editable = drawn.card.editable();
-    let focus = kit::focus::own_stop(&handle_id(drawn.card), window, cx);
+    let focus = kit::focus::own_stop(&named("header", id), window, cx);
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         let state = root.pages.canvas.viewport();
         let at = state.point(event.position);
@@ -1954,9 +1894,7 @@ fn with_menu(
             }
         }
         // A pending placement owns the pan that Escape must reverse.
-        if matches!(root.pages.canvas.mode, Mode::Browse)
-            && !super::chosen(root, &target)
-            && editable
+        if matches!(root.pages.canvas.mode, Mode::Browse) && !super::chosen(root, &target) && !group
         {
             super::choose_card(root, &target);
         }
@@ -2012,6 +1950,8 @@ fn with_menu(
                 .into_iter()
                 .map(|(item, _)| item)
                 .collect()
+        } else if !drawn.card.editable() {
+            vec![duplicate_item(id, revision, cx)]
         } else {
             let card = id.clone();
             let source = id.clone();
@@ -2137,12 +2077,14 @@ fn imported(
             return None;
         }
         let path = path.to_owned();
-        Some(if choosing || card.is_group() {
-            kit::markdown::picture(path, gpui::ObjectFit::Contain).into_any_element()
-        } else {
-            kit::markdown::framed_image(named("image", id), path, file.to_owned())
-                .into_any_element()
-        })
+        // The first click selects the card. The picture of the selected card opens at full size.
+        if card.is_group() {
+            let picture = kit::markdown::picture(path, gpui::ObjectFit::Contain);
+            return Some(picture.into_any_element());
+        }
+        let opens = !choosing && super::selected_alone(root, id);
+        let (image, name) = (named("image", id), file.to_owned());
+        Some(kit::markdown::framed_image(image, path, name, opens).into_any_element())
     };
     let frame = match &card.content {
         Content::Group { label, background } => {
@@ -2169,9 +2111,18 @@ fn imported(
             ))),
         },
         Content::Link(url) if !choosing && splat_content_ui::note_editor::web_link(url) => {
-            let url = url.clone();
-            let link = kit::Link::new(named("url", id), url.clone())
-                .on_click(move |_, _, cx| cx.open_url(&url));
+            let (url, to) = (url.clone(), id.clone());
+            let link = kit::Link::new(named("url", id), url.clone());
+            let link = link.on_click(cx.listener(move |root, event, _, cx| {
+                if keeps_selection(event, cx) {
+                    toggle(root, &to);
+                } else {
+                    root.pages.canvas.select(Some(to.clone()));
+                    cx.open_url(&url);
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }));
             if short {
                 frame
                     // The ring of the link takes this room. It holds its own at the right.
@@ -2280,7 +2231,7 @@ fn render_card(
         frame = frame.occlude();
     }
     let shown = || kit::reveal::reveal(kit::reveal::Align::Least);
-    if !connecting && card.editable() && !drawn.editing {
+    if !connecting && !card.is_group() && !drawn.editing {
         frame = draggable(frame, card, layout, cx);
     }
     if !card.note() {
@@ -2288,8 +2239,8 @@ fn render_card(
             frame = with_menu(root, frame, &drawn, layout, window, cx);
         }
         let probe = kit::markdown::SourceProbe::default();
-        if card.editable() && !connecting {
-            let words = Some(Words::Text(probe.clone()));
+        if !card.is_group() && !connecting {
+            let words = card.editable().then(|| Words::Text(probe.clone()));
             frame = frame.on_click(card_click(root, &drawn, words, cx));
         }
         return imported(
@@ -2934,7 +2885,9 @@ pub(super) fn render(
         if !groups {
             let group = root.pages.canvas.viewport().group(window, cx);
             let group = cards.iter().find(|card| Some(card.id.as_str()) == group);
-            let grips = group.map(|card| group_grips(root, &layout, card, &visible, cx));
+            // A card in the group keeps its own targets.
+            let grips = group.and_then(|card| grips(root, &layout, card, &visible, cx));
+            let grips = grips.map(|(edges, corners)| edges.into_iter().chain(corners));
             plane = plane.children(grips.into_iter().flatten());
             plane = plane.children(arrows.take());
         }
@@ -2948,10 +2901,9 @@ pub(super) fn render(
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }
-    let (edges, corner) = match grips(root, &layout, &visible, cx) {
-        Some([right, bottom, corner]) => (Some([right, bottom]), Some(corner)),
-        None => (None, None),
-    };
+    let card = super::selected(root).and_then(|id| super::board(root)?.card(id));
+    let grips = card.and_then(|card| grips(root, &layout, card, &visible, cx));
+    let (edges, corners) = grips.unzip();
     plane = plane
         .children(targets.into_values().flatten())
         .children(edges.into_iter().flatten())
@@ -2960,7 +2912,7 @@ pub(super) fn render(
         .children(ends)
         .children(marked)
         .children(preview)
-        .children(corner)
+        .children(corners.into_iter().flatten())
         .children(selection)
         .children(guides.into_iter().map(|line| {
             let line = kit::placed(div(), layout.line(line)).bg(colors().accent);
