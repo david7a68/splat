@@ -2910,7 +2910,8 @@ The editor has the words as written. Each card, plain or marked, and its editor 
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
 Double-click a text card, press Enter or choose **Edit text**. The pointer puts the caret at the word under it, also in a
-table cell. A card that shows only its caption puts it after the last word. A click on a link in the words follows
+table cell. An empty cell takes the caret in the cell. For a cell that its row does not have, the caret goes to the end of
+the row. A card that shows only its caption puts it after the last word. A click on a link in the words follows
 the link and selects the card.
 **Done** or Escape closes the editor.
 Give **Done** the primary fill. Keep its background opaque so card text cannot show through.
@@ -2988,7 +2989,7 @@ and Back returns to the card. Show **Insert link** only beside the session draft
 **JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
 than four lines for the editor, or a file card is narrow, show its title and type, then as many
 whole lines of the note as fit. Enter opens the note in World.
-Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
+Keep all note actions and a row for each arrow in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. The DM
 selects, moves, resizes, duplicates, joins and removes them as the other cards, and the file on disk stays. They have
@@ -3123,6 +3124,14 @@ after Escape, the arrow goes back. Hide the dots when the arrow is too short for
 that would cover the visible words of another arrow or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
+**Arrow colour…** opens the colours of **Card colour…**. **Heads…** offers **One end**, **Both ends** and **No heads**.
+A tick marks the present choice. An imported RGB colour has no tick and stays until the DM picks another. A single head
+at the start also counts as **One end**, and choosing that leaves it there. From both ends or none, **One end** puts the head
+at the end. Write only the field that changes, and leave out a JSON Canvas default. The arrow stays selected, in the
+accent, so its new colour shows when the selection ends. If the file changed outside Splat, write nothing and say so.
+The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`. Number the
+second of two equal rows: `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
+in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
 When Splat moves an end, also with Undo, the selection and the unfinished words stay with the arrow.
 Escape, a click away or leaving the page closes the field. Keep unfinished words with each arrow on

@@ -162,6 +162,8 @@ pub(crate) struct Link {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
     pub words: Words,
+    /// The place in the source for a caret when no word shows it. `None`: the row has no such cell.
+    pub caret: Option<usize>,
     pub links: Vec<Link>,
 }
 
@@ -258,6 +260,8 @@ pub(crate) struct FoldKey {
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
     pub rows: Vec<Vec<Cell>>,
+    /// The place in the source after the last bar or word of each row.
+    pub ends: Vec<usize>,
     pub columns: usize,
     pub compact: bool,
     pub rolls: Option<Result<Rolls, String>>,
@@ -476,6 +480,7 @@ struct Pending {
 struct OpenTable {
     rows: Vec<Vec<Cell>>,
     starts: Vec<usize>,
+    ends: Vec<usize>,
     head: usize,
 }
 
@@ -1037,11 +1042,14 @@ impl Reader<'_> {
             }
             Tag::TableHead | Tag::TableRow => {
                 if let Some(table) = &mut self.table {
+                    let start = self.lines.start_at(range.start);
+                    let line = self.note[start..].lines().next().unwrap_or_default();
                     table.rows.push(Vec::new());
-                    table.starts.push(self.lines.start_at(range.start));
+                    table.starts.push(start);
+                    table.ends.push(start + line.trim_end().len());
                 }
             }
-            Tag::TableCell => self.cell(),
+            Tag::TableCell => self.cell(range),
             _ => {}
         }
     }
@@ -1113,7 +1121,7 @@ impl Reader<'_> {
                     return;
                 };
                 for cell in excess_cells(&self.note[range.clone()], range.start, head) {
-                    self.cell();
+                    self.cell(cell.clone());
                     let (look, line) = self.look(false);
                     for piece in outside(&cell, &self.comments) {
                         let words = self.note[piece.clone()].replace("\\|", "|");
@@ -1197,10 +1205,21 @@ impl Reader<'_> {
         found
     }
 
-    fn cell(&mut self) {
-        if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
-            row.push(Cell::default());
-        }
+    fn cell(&mut self, range: Range<usize>) {
+        let Some(table) = &mut self.table else { return };
+        let (Some(row), Some(&end)) = (table.rows.last_mut(), table.ends.last()) else {
+            return;
+        };
+        let words = self.note[range.clone()].trim_end();
+        let caret = match words.is_empty() {
+            true => range.start + range.len() / 2,
+            false => range.start + words.len(),
+        };
+        row.push(Cell {
+            // The parser puts a cell that the row does not have after the row.
+            caret: (range.start < end).then_some(caret),
+            ..Cell::default()
+        });
     }
 
     fn embedded(&self, range: &Range<usize>) -> Option<Embedded> {
@@ -1437,6 +1456,7 @@ impl Reader<'_> {
         let Some(OpenTable {
             mut rows,
             starts,
+            ends,
             head,
         }) = self.table.take()
         else {
@@ -1496,7 +1516,7 @@ impl Reader<'_> {
             && let Some(header) = first.filter(|cell| cell.words.text.trim().is_empty())
         {
             let die = dice.strip_prefix('1').filter(|die| die.starts_with('d'));
-            *header = Cell::plain(die.unwrap_or(dice));
+            header.words = Cell::plain(die.unwrap_or(dice)).words;
         }
         let rule = self.note[range.clone()].find('\n').filter(|_| linked);
         let control = marker.is_some().then_some(range.start + rule.unwrap_or(0));
@@ -1506,6 +1526,7 @@ impl Reader<'_> {
         let table = Table {
             columns: rows.iter().map(Vec::len).max().unwrap_or(0),
             rows,
+            ends,
             compact,
             rolls: marker.map(|marker| Rolls::of(marker, &texts, &mut self.rolled)),
             implied: implied.is_some(),

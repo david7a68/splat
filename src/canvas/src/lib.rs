@@ -191,7 +191,25 @@ pub struct Edge {
     #[serde(default, rename = "fromEnd", deserialize_with = "optional")]
     from_end: Option<String>,
     #[serde(default, deserialize_with = "optional")]
-    color: Option<String>,
+    pub color: Option<String>,
+}
+
+/// How many ends of an arrow have a head.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heads {
+    One,
+    Both,
+    No,
+}
+
+impl Heads {
+    pub fn of(edge: &Edge) -> Self {
+        match edge.heads() {
+            [true, true] => Self::Both,
+            [false, false] => Self::No,
+            _ => Self::One,
+        }
+    }
 }
 
 impl Edge {
@@ -978,12 +996,7 @@ impl Board {
         self.change(("Changed", "change"), &object, |file| {
             for node in &mut file.nodes {
                 if node["id"].as_str().is_some_and(|id| ids.contains(id)) {
-                    node.edit(|node| match code {
-                        Some(value) => node["color"] = value.into(),
-                        None => {
-                            node.as_object_mut().unwrap().remove("color");
-                        }
-                    });
+                    node.edit(|node| put(node, "color", code));
                 }
             }
         })
@@ -1289,6 +1302,36 @@ impl Board {
         })
     }
 
+    pub fn set_edge_color(&mut self, id: &str, code: Option<&str>) -> Result<(), String> {
+        let edge = self.edge(id).ok_or("Choose an arrow on this canvas.")?;
+        if edge.color.as_deref() == code {
+            return Ok(());
+        }
+        self.change(("Changed", "change"), "arrow colour", |document| {
+            item(&mut document.edges, id).edit(|edge| put(edge, "color", code));
+        })
+    }
+
+    /// Only an end whose head comes or goes changes in the file. One head can be at either end.
+    pub fn set_heads(&mut self, id: &str, heads: Heads) -> Result<(), String> {
+        let edge = self.edge(id).ok_or("Choose an arrow on this canvas.")?;
+        if Heads::of(edge) == heads {
+            return Ok(());
+        }
+        let now = edge.heads();
+        let next = [heads == Heads::Both, heads != Heads::No];
+        self.change(("Changed", "change"), "arrow heads", |document| {
+            item(&mut document.edges, id).edit(|edge| {
+                if now[0] != next[0] {
+                    put(edge, "fromEnd", next[0].then_some("arrow"));
+                }
+                if now[1] != next[1] {
+                    put(edge, "toEnd", (!next[1]).then_some("none"));
+                }
+            });
+        })
+    }
+
     /// Move the start or the end of an arrow to this side of a card. The other end stays.
     pub fn move_end(&mut self, id: &str, start: bool, to: &str, side: Side) -> Result<(), String> {
         let edge = self.edge(id).ok_or("Choose an arrow on this canvas.")?;
@@ -1333,6 +1376,16 @@ fn check_note(file: &str) -> Result<(), String> {
 fn item<'a>(items: &'a mut [Item], id: &str) -> &'a mut Item {
     let mut items = items.iter_mut();
     items.find(|item| item["id"] == id).expect("a drawn item")
+}
+
+/// `None` takes the field away.
+fn put(item: &mut Value, field: &str, value: Option<&str>) {
+    match value {
+        Some(value) => item[field] = value.into(),
+        None => {
+            item.as_object_mut().unwrap().remove(field);
+        }
+    }
 }
 
 fn link(node: &mut Value, file: &str, note_id: Option<Uuid>) {
@@ -1602,6 +1655,99 @@ mod tests {
             act.undo().unwrap();
             board.refresh().unwrap();
         }
+    }
+
+    #[test]
+    fn a_colour_or_a_head_changes_only_its_field() {
+        let root = tempfile::tempdir().unwrap();
+        let mut board = Board::create((Uuid::nil(), root.path()), "Ferry").unwrap();
+        let card =
+            r#"{ "id":"ID", "type":"text","text":"\u0054ide","x":0,"y":1,"width":90,"height":60 }"#;
+        let [a, b] = ["a", "b"].map(|id| card.replace("ID", id));
+        let other = r#"{ "id":"ba","fromNode":"b","toNode":"a", "color" : "2","fromEnd":"arrow" }"#;
+        let red = "1";
+        type Act<'a> = &'a dyn Fn(&mut Board) -> Result<(), String>;
+        let color: [Act; 2] = [&|board| board.set_edge_color("ab", Some("1")), &|board| {
+            board.set_edge_color("ab", None)
+        }];
+        let heads: [Act; 3] = [
+            &|board| board.set_heads("ab", Heads::One),
+            &|board| board.set_heads("ab", Heads::Both),
+            &|board| board.set_heads("ab", Heads::No),
+        ];
+        // The fields before and after. `None`: nothing to write.
+        for (act, before, after) in [
+            (color[0], json!({}), Some(json!({"color": red}))),
+            (
+                color[0],
+                json!({"color": "#123456"}),
+                Some(json!({"color": red})),
+            ),
+            (color[0], json!({"color": red}), None),
+            (color[1], json!({"color": "#123456"}), Some(json!({}))),
+            (color[1], json!({}), None),
+            (heads[0], json!({}), None),
+            (heads[0], json!({"fromEnd": "arrow", "toEnd": "none"}), None),
+            (heads[0], json!({"fromEnd": "arrow"}), Some(json!({}))),
+            (heads[0], json!({"toEnd": "none"}), Some(json!({}))),
+            (heads[1], json!({}), Some(json!({"fromEnd": "arrow"}))),
+            (
+                heads[1],
+                json!({"fromEnd": "arrow", "toEnd": "none"}),
+                Some(json!({"fromEnd": "arrow"})),
+            ),
+            (
+                heads[1],
+                json!({"toEnd": "none"}),
+                Some(json!({"fromEnd": "arrow"})),
+            ),
+            (heads[2], json!({}), Some(json!({"toEnd": "none"}))),
+            (
+                heads[2],
+                json!({"fromEnd": "arrow"}),
+                Some(json!({"toEnd": "none"})),
+            ),
+            (
+                heads[2],
+                json!({"fromEnd": "arrow", "toEnd": "none"}),
+                Some(json!({"toEnd": "none"})),
+            ),
+        ] {
+            let arrow = |fields: &Value| {
+                let mut arrow = json!({"id": "ab", "fromNode": "a", "toNode": "b",
+                    "label": "Six hours", "plugin": [1, 2]});
+                let fields = fields.as_object().unwrap().clone();
+                arrow.as_object_mut().unwrap().extend(fields);
+                arrow
+            };
+            let original = format!(
+                r#"{{"nodes":[{a}, {b}],"edges":[{other}, {}],"extra":{{ "n" : 1.00 }}}}"#,
+                arrow(&before)
+            );
+            outside::write(&board.path, &original).unwrap();
+            board.refresh().unwrap();
+            act(&mut board).unwrap();
+            let read = |board: &Board| fs::read_to_string(&board.path).unwrap();
+            let saved = read(&board);
+            let Some(after) = after else {
+                assert_eq!(saved, original, "{before}");
+                assert!(board.wrote.is_none(), "no Undo step: {before}");
+                continue;
+            };
+            let kept = [&a, &b, other, r#"{ "n" : 1.00 }"#];
+            assert!(kept.iter().all(|part| saved.contains(*part)), "{saved}");
+            let edges = serde_json::from_str::<Value>(&saved).unwrap()["edges"].clone();
+            assert_eq!(edges[1], arrow(&after), "{before}");
+            board.wrote.take().unwrap().act.undo().unwrap();
+            assert_eq!(read(&board), original);
+            // Without a refresh the board does not know the outside words.
+            board.refresh().unwrap();
+            let outside = original.replace("Six hours", "Seven hours");
+            outside::write(&board.path, &outside).unwrap();
+            assert!(act(&mut board).is_err());
+            assert_eq!(read(&board), outside, "the outside change stays");
+        }
+        assert!(board.set_heads("gone", Heads::One).is_err());
     }
 
     #[test]
