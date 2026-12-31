@@ -132,6 +132,21 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.wait(SECOND);
 }
 
+/// Read the words and the direction together, including where a ring covers the original head.
+fn short_arrow(shell: &mut Shell, pair: &str) {
+    let words = shell.expect_text("Goes home?".into());
+    let target = shell.expect_unclipped(&format!("{pair}, Goes home?"));
+    assert!(target.contains(&words.center()));
+    let picture = shell.screenshot();
+    for (part, head) in [("start", false), ("end", true)] {
+        let hit = shell.expect_unclipped(&format!("Move the {part} of {pair}"));
+        assert!(!hit.intersects(&words), "{part} covers {words:?} at {hit:?}");
+        let inside = gpui::Bounds::centered_at(hit.center(), gpui::size(px(4.), px(4.)));
+        let accent = crate::gui::theme::colors().accent;
+        assert_eq!(shell.paints(&picture, inside, accent), head, "{pair} {part}");
+    }
+}
+
 fn middle_drag(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
     let half = from + point(px(60.), px(40.)) * 0.5;
     for (input, at) in [
@@ -249,6 +264,13 @@ fn canvas_layout() {
             hover(shell, midpoint);
             shell.capture_step("world-canvas__fit-links");
             shell.expect_contains("Goes home?");
+            if shell.size().width >= px(1920.) {
+                short_arrow(shell, "Mara Venn → Fallow Reach");
+                shell.click_at(midpoint);
+                shell.expect_unclipped("Edit label");
+                short_arrow(shell, "Mara Venn → Fallow Reach");
+                shell.press("escape");
+            }
             shell.click("Card Mara Venn");
             shell.click_starting("Actual size");
             shell.right_click("Card Mara Venn");
@@ -8344,6 +8366,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         hover(&mut shell, line.center());
         let label = shell.expect_unclipped(name);
         assert!(line.bottom() < label.top(), "walk through a real gap");
+        short_arrow(&mut shell, "Low tide → High tide");
         let gap = point(line.center().x, (line.bottom() + label.top()) / 2.);
         let end = point(label.left() + S, label.top() + XS);
         assert!(card.contains(&end), "the label extends over the card");
@@ -8380,6 +8403,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         hover(&mut shell, end);
         shell.click_at(end);
         shell.expect_focus(name);
+        short_arrow(&mut shell, "Low tide → High tide");
         shell.press("enter");
         shell.expect_unclipped("Save label");
         shell.press("ctrl-escape shift-escape");
@@ -8700,6 +8724,9 @@ fn the_ends_of_an_arrow_move_by_drag() {
     let line = gpui::Bounds::from_corners(low.top_right(), left);
     let green = crate::gui::theme::color(board(&mut shell).edges()[0].color().unwrap());
     assert!(shell.paints(&picture, line, green), "a green line");
+    let moving = shell.expect_unclipped("Moving end").center();
+    let inside = gpui::Bounds::centered_at(moving, gpui::size(px(4.), px(4.)));
+    assert!(shell.paints(&picture, inside, crate::gui::theme::colors().accent));
     shell.release(left);
     assert_eq!(edge(&mut shell), with(&[("toNode", "Moon")]));
     shell.expect_focus("Low → Moon, Six hours");
@@ -8844,8 +8871,10 @@ fn the_ends_of_an_arrow_move_by_drag() {
         if shows {
             let start = shell.expect_unclipped("Move the start of Low → High");
             let end = shell.expect_unclipped(end);
+            let words = shell.expect_text("Six hours".into());
             for dot in [start, end] {
                 assert!(dot.size.width >= px(24.) && dot.size.height >= px(24.));
+                assert!(!dot.intersects(&words), "{gap}: {dot:?} over {words:?}");
             }
             assert!(
                 !start.inset(px(1.)).intersects(&end),

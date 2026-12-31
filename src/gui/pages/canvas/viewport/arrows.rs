@@ -329,6 +329,9 @@ fn place_labels(
     for line in to_move {
         let size = line.label.size;
         let last = (room.bottom_right() - size.into()).max(&room.origin);
+        // Place the words and their target together, before a hover reveals either handle.
+        let handles = end_targets(&line.route, view, |_| false, None);
+        let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
         // A gap can be near either end of the curve. If no gap can hold the words,
         // keep them near the middle and clear of titles and other labels.
         let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
@@ -338,11 +341,13 @@ fn place_labels(
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
         };
-        let mut on_curve = near.into_iter().chain(ends).map(place);
-        let mut nearby = near.into_iter().chain(by).map(place);
+        let mut on_curve = near.into_iter().chain(ends).map(place).filter(clear_ends);
+        let nearby = || near.into_iter().chain(by).map(place);
         if let Some(at) = on_curve
             .find(|r| free(&taken, *r))
-            .or_else(|| nearby.find(|r| clear(&taken, *r)))
+            .or_else(|| nearby().filter(clear_ends).find(|r| clear(&taken, *r)))
+            // Keep titles clear even if a handle has to give way.
+            .or_else(|| nearby().find(|r| clear(&taken, *r)))
         {
             line.label = at;
             reserve(&mut taken, at);
@@ -651,10 +656,7 @@ fn end_targets(
             if !at.intersects(&view) {
                 continue;
             }
-            let at = inside(at, view);
-            let dot = square(at.center(), DOT);
-            let covers = words.is_some_and(|words| words.intersects(&dot));
-            spots.push((step + if covers { 7 } else { 0 }, at));
+            spots.push((step, inside(at, view)));
         }
         spots
     };
@@ -666,7 +668,8 @@ fn end_targets(
         return [None; 2];
     }
     for spots in [&mut starts, &mut ends] {
-        spots.retain(|(_, at)| !blocked(at));
+        // If there was no better place for the words, they keep the press.
+        spots.retain(|(_, at)| !blocked(at) && !words.is_some_and(|r| r.intersects(at)));
     }
     if starts.is_empty() || ends.is_empty() {
         let best = |spots: Vec<(usize, Rect)>| spots.into_iter().min_by_key(|s| s.0).map(|s| s.1);
@@ -739,6 +742,8 @@ pub(super) fn ends(
                 arrow.act(root, action, cx);
             });
             let part = if start { "start" } else { "end" };
+            let tip = line.route.points[if start { 0 } else { 16 }];
+            let i = usize::from(!start);
             let handle = kit::placed(kit::h_flex(), at)
                 .id(named(&format!("edge-{part}"), &edge.id))
                 .occlude()
@@ -746,7 +751,7 @@ pub(super) fn ends(
                 .justify_center()
                 .cursor_grab()
                 .on_any_mouse_down(press)
-                .child(end_dot());
+                .child(end_dot(line.heads[i], tip - line.route.controls[i]));
             #[cfg(test)]
             let handle = kit::target(
                 handle,
@@ -1040,14 +1045,30 @@ fn on_curve([a, p, q, b]: [P; 4], t: f32) -> P {
     a * (u * u * u) + p * (3. * u * u * t) + q * (3. * u * t * t) + b * (t * t * t)
 }
 
-/// The end of an arrow that the DM can hold.
-fn end_dot() -> Div {
-    div()
+/// A short arrow can put the whole head under a handle. Repeat its direction inside the ring.
+fn end_dot(head: bool, direction: P) -> Div {
+    let ring = div()
         .size(DOT)
         .rounded_full()
         .bg(colors().raised)
         .border(theme::FOCUS_WIDTH)
-        .border_color(colors().accent)
+        .border_color(colors().accent);
+    if !head {
+        return ring;
+    }
+    ring.child(kit::on_paint(move |bounds, window, _| {
+        let centre = bounds.center();
+        let d = unit(direction) * f32::from(DOT / 2. - theme::FOCUS_WIDTH);
+        let wing = point(-d.y, d.x) * 0.8;
+        let mut path = gpui::PathBuilder::fill();
+        path.move_to(centre + d);
+        path.line_to(centre - d * 0.5 + wing);
+        path.line_to(centre - d * 0.5 - wing);
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, colors().accent);
+        }
+    }))
 }
 
 fn label_words(words: String, tint: gpui::Hsla) -> Div {
@@ -1059,7 +1080,7 @@ fn label_words(words: String, tint: gpui::Hsla) -> Div {
 
 pub(super) fn preview(line: Preview, mouse: P, view: Rect, window: &Window) -> Vec<AnyElement> {
     let mut parts = Vec::new();
-    if line.moved.is_some() {
+    if let Some(end) = line.moved {
         let curve = line.curve(mouse);
         let at = match line.landing {
             Some(_) => landing_dot(curve),
@@ -1076,7 +1097,8 @@ pub(super) fn preview(line: Preview, mouse: P, view: Rect, window: &Window) -> V
             let words = kit::target(words, "Moving label");
             parts.push(words.into_any_element());
         }
-        let dot = kit::placed(div(), dot).child(end_dot());
+        let head = line.heads[usize::from(!end.start)];
+        let dot = kit::placed(div(), dot).child(end_dot(head, curve[3] - curve[2]));
         #[cfg(test)]
         let dot = kit::target(dot, "Moving end");
         parts.push(dot.into_any_element());

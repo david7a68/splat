@@ -3175,12 +3175,14 @@ Where only the margins overlap, the revealed label takes priority. A press in th
 the card, arrow or board under the pointer.
 Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
 Click the line or press Space to select it.
-Show a hollow dot near each end of the selected arrow and of the one under the pointer. Drag it to another card,
+Show a ring near each end of the selected arrow and of the one under the pointer. Show the direction
+inside each ring at an arrowhead, also during a drag. Leave room for both targets when placing a short label.
+Drag a ring to another card,
 or to another side of the same card, to move that end. The line goes to the side nearest the pointer, and the drop
 saves that side. During the drag the dot and the label stay with the line, inside the board.
 The other end, the label and the colour stay. On empty space, on the card of the other end or
 after Escape, the arrow goes back. Hide the dots when the arrow is too short for two 24 px targets, and a dot
-that would cover the visible words of another arrow or a dot of the selected one.
+that would cover any arrow’s visible words or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
 **Arrow colour…** opens the colours of **Card colour…**. **Heads…** offers **One end**, **Both ends** and **No heads**.
