@@ -211,12 +211,18 @@ fn cut_card_titles_keep_their_end_and_number_in_both_pickers() {
     let mut shell = Shell::new("canvas-card-names", Seed::Campaign);
     let east = "Reports from the lighthouse on the northern shore — East";
     let west = "Reports from the lighthouse on the northern shore — West";
-    let nodes = [("east", east, 0), ("west", west, 300), ("copy", west, 600)]
-        .map(|(id, text, x)| json!({
-            "id": id, "type": "text", "text": text,
-            "x": x, "y": 0, "width": 260, "height": 160
-        }));
-    write(&mut shell, BOARD, &json!({"nodes": nodes, "edges": []}).to_string());
+    let nodes =
+        [("east", east, 0), ("west", west, 300), ("copy", west, 600)].map(|(id, text, x)| {
+            json!({
+                "id": id, "type": "text", "text": text,
+                "x": x, "y": 0, "width": 260, "height": 160
+            })
+        });
+    write(
+        &mut shell,
+        BOARD,
+        &json!({"nodes": nodes, "edges": []}).to_string(),
+    );
     shell.reload_index(None);
     shell.click_through(&["World", "Canvases"]);
     shell.screen_reader();
@@ -229,8 +235,10 @@ fn cut_card_titles_keep_their_end_and_number_in_both_pickers() {
         let row = shell.expect_unclipped(&name);
         assert!(shell.drawn_in(row).contains('…'));
         let drawn = shell.drawn_words();
-        let hints: Vec<_> = drawn.iter().filter(|(words, _)| words.starts_with(west)
-            && words.len() > west.len()).collect();
+        let hints: Vec<_> = drawn
+            .iter()
+            .filter(|(words, _)| words.starts_with(west) && words.len() > west.len())
+            .collect();
         assert_eq!(hints.len(), 1, "one hint for the numbered card");
         assert_eq!(hints[0].0, name);
         let search = shell.expect_unclipped("Find by name, type or file");
@@ -6060,7 +6068,11 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
 fn a_note_joins_a_canvas_from_world_and_by_filter() {
     let mut shell = Shell::new("world-canvas-find", Seed::Campaign);
     low_water(&mut shell);
-    write(&mut shell, "Canvases/Old Nest.canvas", r#"{"nodes":[],"edges":[]}"#);
+    write(
+        &mut shell,
+        "Canvases/Old Nest.canvas",
+        r#"{"nodes":[],"edges":[]}"#,
+    );
     let named = "splat_type: npc\naliases: [The Factor]";
     let words = read(&mut shell, MARA).replace("splat_type: npc", named);
     write(
@@ -6093,7 +6105,11 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     shell.insert_text("ne");
     shell.press("enter");
     assert_eq!(cards("Old Nest"), 1, "an existing canvas before New canvas");
-    shell.click_through(&["id:world-view-Notes", "More actions for Mara Venn", "Choose canvas…"]);
+    shell.click_through(&[
+        "id:world-view-Notes",
+        "More actions for Mara Venn",
+        "Choose canvas…",
+    ]);
     shell.type_in("New canvas…", "Newt crossing");
     shell.press("enter");
     assert_eq!((cards("Newt crossing"), cards("The ferry")), (1, 1));

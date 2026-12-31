@@ -952,7 +952,11 @@ fn a_matching_session_comes_before_a_partial_command() {
     assert_eq!(event(&mut shell, &day).session, Some(playing));
     shell.type_in(change, "no s");
     shell.press("enter");
-    assert_eq!(event(&mut shell, &day).session, None, "only No session matches");
+    assert_eq!(
+        event(&mut shell, &day).session,
+        None,
+        "only No session matches"
+    );
 
     shell.type_in(ADD_TO, "no");
     shell.press("enter");
@@ -1988,7 +1992,9 @@ fn dismiss(shell: &mut Shell) {
 #[test]
 fn a_journeys_checks() {
     let mut shell = Shell::new("timeline-checks", Seed::Campaign);
-    let north = ROAD.replace("On the road", "Old North Road").replace("key=road", "key=north");
+    let north = ROAD
+        .replace("On the road", "Old North Road")
+        .replace("key=road", "key=north");
     fs::write(shell.campaign().path.join("North.md"), north).unwrap();
     add_road(&mut shell);
     new_session_on_page(&mut shell, "The Crossing");

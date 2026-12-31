@@ -1428,7 +1428,8 @@ fn plan_scene_field() {
 #[test]
 fn plan_scene_entry_layout() {
     let field = SCENE_FIELD;
-    let title = |side| format!("Reports from the lighthouse on the northern shore of the island — {side}");
+    let title =
+        |side| format!("Reports from the lighthouse on the northern shore of the island — {side}");
     let views = crate::gui::harness::layout(
         "session-scene-entry",
         Seed::Campaign,
@@ -1474,7 +1475,10 @@ fn plan_scene_entry_layout() {
                 shell.expect_accessible_focus(name);
                 let shortened = shell.drawn_in(choices[at]).contains('…');
                 let drawn = shell.drawn_words();
-                let tips: Vec<_> = drawn.iter().filter(|(text, _)| names.contains(text)).collect();
+                let tips: Vec<_> = drawn
+                    .iter()
+                    .filter(|(text, _)| names.contains(text))
+                    .collect();
                 if shortened {
                     cut += 1;
                     assert_eq!(tips.len(), 1, "one hint for the current link");
@@ -1499,7 +1503,10 @@ fn plan_scene_entry_layout() {
     assert!(views.desktop.0 && views.full_4k.0);
     assert!(views.narrow.1 > views.minimum.1);
     assert!(views.tall.1 > views.desktop.1);
-    assert_eq!(views.minimum.2, 2, "both endings need the hint in the small window");
+    assert_eq!(
+        views.minimum.2, 2,
+        "both endings need the hint in the small window"
+    );
 }
 
 /// An open Travel row rolls its checks as the Timeline does, and a result plans its fight.

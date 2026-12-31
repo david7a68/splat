@@ -824,7 +824,9 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             }
         }
         let command = choices.clear.as_ref().map(|label| label.to_lowercase());
-        let clear = command.as_ref().is_some_and(|label| label.starts_with(&words));
+        let clear = command
+            .as_ref()
+            .is_some_and(|label| label.starts_with(&words));
         let layout = Layout::new(
             clear,
             creates && unusable.is_none(),
@@ -844,7 +846,8 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             // Prefer a matching name to part of a command, even if the match is
             // inside the name (e.g. “no” in “Session 2: North road”).
             let partial = command.as_deref() != Some(words.as_str());
-            let row = source.starting(view, &matches, &words)
+            let row = source
+                .starting(view, &matches, &words)
                 .or((partial && layout.matches > 0).then_some(0));
             Some(row.map_or(Slot::Clear, Slot::Row))
         } else {
@@ -1189,8 +1192,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
                 let keyed = matches!(drawn.detail, Some(Detail::FileKey { .. }));
-                let ordinary = !keyed && width.is_none()
-                    && matches!(choices.form, RowForm::Line | RowForm::TwoLines | RowForm::Command);
+                let ordinary = !keyed
+                    && width.is_none()
+                    && matches!(
+                        choices.form,
+                        RowForm::Line | RowForm::TwoLines | RowForm::Command
+                    );
                 let active = (active == Some(row)).then(|| {
                     // Never count rows outside the viewport as space beside the active row.
                     if !whole_list && !keyed && !ordinary {
@@ -1222,8 +1229,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 } else if ordinary {
                     // An inline search (including [[ in a note) keeps the keyboard
                     // while the arrows move through the choices.
-                    let focused = keyboard && (state.list.focused(window)
-                        || (!choices.popup && super::field::typing(window)));
+                    let focused = keyboard
+                        && (state.list.focused(window)
+                            || (!choices.popup && super::field::typing(window)));
                     Some(DetailHint::Choice { focused })
                 } else if keyboard {
                     width
@@ -1289,7 +1297,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             let Detail::Suffix(end, _) = detail else {
                 return None;
             };
-            let end = super::text::hinted_line(Type::Body, c.text, end.clone(), hint_for(CutHint::Hover));
+            let end =
+                super::text::hinted_line(Type::Body, c.text, end.clone(), hint_for(CutHint::Hover));
             Some(end.text_ellipsis_start().min_w_0())
         });
         // Keep both halves of a cut second line together for a keyboard reader.
@@ -1329,9 +1338,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     extra = Some(shown.clone());
                 }
             }
-            let text = || super::text::hinted_line(
-                Type::Small, c.muted, shown.clone(), hint_for(CutHint::Hover)
-            );
+            let text = || {
+                super::text::hinted_line(
+                    Type::Small,
+                    c.muted,
+                    shown.clone(),
+                    hint_for(CutHint::Hover),
+                )
+            };
             let line = match detail {
                 Detail::Words(_) | Detail::Suffix(..) => text(),
                 Detail::Path(_) => text().text_ellipsis_start(),

@@ -3045,7 +3045,10 @@ fn the_link_picker() {
     for path in ["Folk/Orsa.md", "Guild/Orsa.md", "Folk/Orsa Vane.md"] {
         bench.world_entry(path, "npc", "");
     }
-    let reports = ["Reports from the watch at East", "Reports from the watch at West"];
+    let reports = [
+        "Reports from the watch at East",
+        "Reports from the watch at West",
+    ];
     for title in reports {
         bench.world_entry(&format!("Folk/{title}.md"), "npc", "");
     }

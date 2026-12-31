@@ -229,7 +229,10 @@ fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
             shell.click("Undo replace “Gate Mechanics”");
             file.expect_bytes(&held, "Undo restores the missing entry");
         } else {
-            file.expect_pins(&["Lost Lantern", "Goblin Boss", "Gate Mechanics"], "the new tab");
+            file.expect_pins(
+                &["Lost Lantern", "Goblin Boss", "Gate Mechanics"],
+                "the new tab",
+            );
         }
     }
 }
