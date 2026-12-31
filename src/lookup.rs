@@ -663,11 +663,16 @@ impl Item {
         presentation::list_subtitle(&self.entry.name, self.creature_file.as_deref())
     }
 
-    pub fn result_detail(&self, fault: Option<&str>) -> String {
+    /// Link offers distinguish matching rows themselves and keep the package name.
+    pub fn source_detail(&self) -> String {
+        self.detail(None, None)
+    }
+
+    fn detail(&self, creature_file: Option<&str>, fault: Option<&str>) -> String {
         let mut detail = if self.duplicate_identity.is_some() {
             let subtitle = presentation::list_subtitle(&self.subtitle, self.source_label());
             format!("{} · {subtitle}", self.entry.path)
-        } else if let Some(file) = &self.creature_file {
+        } else if let Some(file) = creature_file {
             format!("{file} · {}", self.subtitle)
         } else {
             presentation::list_subtitle(&self.subtitle, self.source_label())
@@ -1430,7 +1435,7 @@ impl ContentIndex {
         let item = &self.items[at];
         let world = item.entry.kind == "world";
         let words = world.then(|| world::broken_links(item, self)).flatten();
-        item.result_detail(words.as_deref())
+        item.detail(item.creature_file.as_deref(), words.as_deref())
     }
 
     pub fn loot_sources(&self) -> Arc<splat_campaign::loot::Sources> {
@@ -1466,7 +1471,7 @@ impl ContentIndex {
             path: item.entry.path.clone(),
             lower: item.lower.clone(),
             link,
-            detail: item.result_detail(None),
+            detail: item.source_detail(),
             source: if item.is_private() {
                 "Campaign".into()
             } else {
