@@ -2,7 +2,7 @@ use super::Button;
 use crate::Page::{self, *};
 use crate::design::{
     Acts, ResultOrder,
-    acts::{self, Choice, undo},
+    acts::{self, Choice, undo_result},
 };
 use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
@@ -222,7 +222,7 @@ enum Command<'a> {
     Find(bool, Option<Choice>),
     Refused(bool, Option<Choice>),
     Copies(&'a dyn Fn(ResultOrder, &str, &Arc<str>)),
-    Take(ResultOrder, Option<String>),
+    Take(ResultOrder, Option<(ResultOrder, String)>),
     /// Whether the store has this act, and whether it applies now.
     #[cfg(test)]
     Holds(ResultOrder, Option<bool>),
@@ -239,7 +239,7 @@ impl Command<'_> {
                     show(id, result, text);
                 }
             }
-            Self::Take(id, why) => *why = undo(owner, store, *id),
+            Self::Take(id, why) => *why = undo_result(owner, store, *id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = store(owner).applied(*id),
         }
@@ -259,7 +259,7 @@ impl Command<'_> {
             }
             // A fight stops at its own refused step.
             Self::Refused(..) | Self::Copies(_) => {}
-            Self::Take(id, why) => *why = app.take_run_action(*id),
+            Self::Take(id, why) => *why = app.take_run_action(*id).map(|reason| (*id, reason)),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = run.step_applied(*id),
         }
@@ -676,8 +676,8 @@ impl SplatRoot {
             pages::trackers::show_changed(self, &step.owner);
         }
         // A visible owner already shows the reason.
-        let why = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
-        self.undo.refusal = (!redo).then_some(id);
+        let (order, why) = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
+        self.undo.refusal = Some(order);
         // A refused Undo keeps its button in its own pane, outside Recent actions.
         if !redo
             && matches!(site, Trackers | History)

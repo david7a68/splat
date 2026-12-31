@@ -6214,13 +6214,21 @@ fn world_table_rolls_with_no_marker() {
     let writable = std::fs::metadata(&keepers_path).unwrap().permissions();
     let mut locked = writable.clone();
     locked.set_readonly(true);
-    std::fs::set_permissions(&keepers_path, locked).unwrap();
+    std::fs::set_permissions(&keepers_path, locked.clone()).unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
     assert_eq!(read_note(&keepers_path), unlogged);
     shell.press("ctrl-shift-z");
     assert_eq!(read_note(&keepers_path), unlogged);
     shell.expect_contains("copy the text from Recent actions");
+    let advice = "This file is read only. Make it writable, then try Redo again. You can also copy the text from Recent actions.";
+    let one_refusal = |shell: &mut Shell| {
+        shell.settle();
+        let reasons = shell.visible_words().filter(|text| text.contains("This file is read only."));
+        assert_eq!(reasons.collect::<Vec<_>>(), [advice]);
+    };
+    one_refusal(&mut shell);
+    assert!(shell.read(|root| root.undo.notice.is_none()), "the reader gives the reason");
     shell.capture("world-refused-redo__log-read-only__960x1080");
     shell.clip("other".to_owned());
     shell.click_through(&["Recent actions", "Copy text"]);
@@ -6229,7 +6237,7 @@ fn world_table_rolls_with_no_marker() {
         "the Log line remains available while the file is locked",
     );
     assert_eq!(read_note(&keepers_path), unlogged);
-    std::fs::set_permissions(&keepers_path, writable).unwrap();
+    std::fs::set_permissions(&keepers_path, writable.clone()).unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
     assert_eq!(read_note(&keepers_path), unlogged);
@@ -6240,6 +6248,19 @@ fn world_table_rolls_with_no_marker() {
     assert_eq!(read_note(&keepers_path), logged);
     shell.press("ctrl-z");
     assert_eq!(read_note(&keepers_path), unlogged);
+
+    // The same refusal still needs the keyboard notice when the reader is hidden.
+    std::fs::set_permissions(&keepers_path, locked).unwrap();
+    shell.click("Party");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    shell.press("ctrl-shift-z");
+    one_refusal(&mut shell);
+    assert_eq!(shell.read(|root| root.undo.notice.clone()).as_deref(), Some(advice));
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.click("World");
+    shell.show_note(keepers);
+    std::fs::set_permissions(&keepers_path, writable).unwrap();
     shell.click("Add Gift to roll tables");
     let marked = read_note(&keepers_path);
     assert!(

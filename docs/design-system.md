@@ -1305,6 +1305,8 @@ Check the object, dependencies and drafts before writing. Keep later words. An a
 
 When Undo takes the DM’s words out of a file, keep them with that step. After a refused Redo,
 **Recent actions** offers **Copy text** on any page, even if the file is missing or the DM dismissed the reason.
+Name Redo in the repair advice once and explain where to copy the text. A refusal has its own
+result ID so the window can tell when the page already shows it.
 Give `Acts::keep_redo` the full text. If the words can change after the act, use `keep_redo_at` with
 the original ticket when Undo takes them out. Use `RedoWords::Copy` for a field value whose action
 ends on refusal. Use `RedoWords::Retry` when the same step can check its target again. After all
