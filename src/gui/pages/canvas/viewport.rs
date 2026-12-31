@@ -4,7 +4,7 @@ mod arrows;
 mod geometry;
 
 use super::{AutoPan, Mode, Placement, Site};
-use crate::canvas::{Board, Card, Content, Edge, Frame, Side};
+use crate::canvas::{Board, Card, Clip, Content, Edge, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
@@ -589,6 +589,11 @@ fn snaps(window: &Window, cx: &gpui::App) -> bool {
     !(held.control || held.secondary(cx))
 }
 
+/// Alt leaves the cards where they are, and drops copies of them.
+fn copies(window: &Window) -> bool {
+    window.modifiers().alt
+}
+
 /// The other visible cards, or groups for a group. A sync can change the file during the drag, and
 /// the last layout is for the cards before it.
 fn neighbours(root: &SplatRoot, lead: &Card, moves: impl Fn(&Card) -> bool) -> Neighbours {
@@ -677,7 +682,8 @@ fn landing(
     };
     let mut lead = card.clone();
     (lead.x, lead.y) = to;
-    let near = neighbours(root, &lead, |card| slide.position(card).is_some());
+    let stays = copies(window);
+    let near = neighbours(root, &lead, |card| !stays && slide.position(card).is_some());
     let around = slide.around(&tab.board, |frame| frame);
     let drawn = slide.around(&tab.board, |frame| near.drawn(frame));
     let around = near.held(around, drawn);
@@ -727,7 +733,7 @@ fn landing(
     Some((to, guides.collect()))
 }
 
-fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
+fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32), copies: bool) {
     if !super::at_revision(root, drag.revision) {
         return super::error(
             root,
@@ -744,6 +750,19 @@ fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
     let Some(slide) = Slide::new(root, drag, to) else {
         return;
     };
+    if copies {
+        let cards = super::board(root).expect("a copy has a board").cards();
+        let ids = cards.iter().filter(|card| slide.position(card).is_some());
+        let ids: HashSet<_> = ids.map(|card| card.id.clone()).collect();
+        let by = (slide.dx, slide.dy);
+        // On the first ones, nobody could see the copies.
+        if by != (0, 0)
+            && let Some(copies) = root.pages.canvas.change(|board| board.duplicate(&ids, by))
+        {
+            super::controls::choose_copies(root, &copies, &drag.id);
+        }
+        return;
+    }
     let positions: BTreeMap<_, _> = super::board(root)
         .expect("a move has a board")
         .cards()
@@ -1009,7 +1028,14 @@ const BOARD_KEYS: &[kit::KeyRow<()>] = &[
         "Select several cards. Shift+drag does the same",
     ),
     also(&[Chord::Ctrl("a")], "Select all cards"),
-    also(&[Chord::Ctrl("v")], "Paste a text card"),
+    also(
+        &[Chord::Ctrl("c"), Chord::Ctrl("x")],
+        "Copy or cut the selected cards, or the group that has the keyboard with its cards",
+    ),
+    also(
+        &[Chord::Ctrl("v")],
+        "Paste the cards at the pointer. Other text makes a text card",
+    ),
     also(
         &[Chord::Shift("f10")],
         "Show Add text, Add note here and Add group here",
@@ -1033,7 +1059,7 @@ pub(crate) fn key_sections() -> [key_table::Section; 3] {
         key_table::Section::in_mode("On the canvas", board, BOARD_KEYS)
             .orders(&[Chord::Ctrl("+"), Chord::Ctrl("-"), Chord::Ctrl("0")])
             .note(
-                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space, or drag anywhere with the middle button, to pan. Ctrl+wheel or a pinch zooms. While you drag a card, hold Ctrl to stop it snapping to the others, or Shift to keep it on one axis.",
+                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space, or drag anywhere with the middle button, to pan. Ctrl+wheel or a pinch zooms. While you drag a card, hold Ctrl to stop it snapping to the others, Shift to keep it on one axis, or Alt to leave it there and drop a copy.",
             ),
     ]
 }
@@ -1042,6 +1068,59 @@ pub(super) fn zoom(root: &mut SplatRoot, act: Zoom, at: Option<Point<Pixels>>, w
     if let Some(tab) = root.pages.canvas.tab_mut() {
         tab.view.zoom(act, at, &tab.board, window);
     }
+}
+
+/// Copy, cut and paste, also while a control beside the board has the keyboard.
+pub(super) fn clipboard_key(
+    root: &mut SplatRoot,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    let key = &event.keystroke;
+    let is = |chord: Chord| chord.is(&key.key, key.modifiers, key.modifiers.secondary(cx));
+    let (copy, cut, paste) = (
+        is(Chord::Ctrl("c")),
+        is(Chord::Ctrl("x")),
+        is(Chord::Ctrl("v")),
+    );
+    let free = root.pages.canvas.free()
+        && !root.modal_open(window, cx)
+        && !cx.has_active_drag()
+        && !kit::menu::any_open(window, cx)
+        && !kit::field::typing(window);
+    if !(copy || cut || paste) || !free || event.is_held {
+        return false;
+    }
+    let Some(tab) = root.pages.canvas.tab_mut() else {
+        return false;
+    };
+    if !paste {
+        let id = tab
+            .view
+            .group(window, cx)
+            .or(tab.selected())
+            .map(str::to_owned);
+        if let Some(id) = &id {
+            super::controls::copy_cards(root, id, cut, cx);
+        }
+        return id.is_some();
+    }
+    let Some(words) = copied_words(cx) else {
+        return false;
+    };
+    if let Some(clip) = Clip::read(&words) {
+        let over = tab.view.scroll.bounds().contains(&window.mouse_position());
+        let at = tab.view.point(window.mouse_position());
+        let layout = tab.view.layout.as_ref().filter(|_| over);
+        let at = layout.map(|layout| layout.position(at));
+        super::controls::paste_cards(root, &clip, at);
+        return true;
+    }
+    let height = super::text::height(window, CARD_WIDTH, &words);
+    let site = tab.suggest((CARD_WIDTH, height.max(CARD_HEIGHT)), Default::default());
+    root.pages.canvas.type_text(site, words, window);
+    true
 }
 
 /// The board shows and the keyboard is not in words, so the zoom keys are the board's.
@@ -1293,7 +1372,7 @@ fn key_release(
         via: Via::Keys(.., to),
     }) = released
     {
-        place(root, &drag, to);
+        place(root, &drag, to, false);
         cx.notify();
     }
 }
@@ -1720,7 +1799,10 @@ fn group_menu(
     let layer = kit::LayerMenu::new(menu);
     let part = geometry::Part::of([card]).map(Zoom::Part);
     let fit = fit_item("Fit group", cx, move |_, _, _| part);
-    layer.item(rename).item(color).item(fit).item(remove)
+    let [copy, cut] = super::controls::clip_items(&card.id, "group", revision, cx);
+    let copy = copy.rule_before();
+    let layer = layer.item(rename).item(color).item(fit);
+    layer.item(copy).item(cut).item(remove)
 }
 
 /// The type of a group's name, and its room at the sides.
@@ -2419,10 +2501,13 @@ fn background(
                 if !super::at_revision(root, revision) {
                     return;
                 }
-                if let Some(words) = copied_words(cx) {
+                let words = copied_words(cx);
+                if let Some(clip) = words.as_deref().and_then(Clip::read) {
+                    super::controls::paste_cards(root, &clip, Some(at));
+                } else if let Some(words) = words {
                     root.pages.canvas.add_text(site(), words, window);
                 } else {
-                    super::error(root, "Copy some text first.".into());
+                    super::error(root, "Copy some text or cards first.".into());
                 }
                 cx.notify();
             }));
@@ -2746,7 +2831,22 @@ pub(super) fn render(
     let slide = moving
         .as_ref()
         .and_then(|(drag, to)| Slide::new(root, drag, *to));
+    // The cards stay, and frames show where their copies land.
+    let copied = slide.filter(|_| cx.has_active_drag() && copies(window));
+    let slide = slide.filter(|_| copied.is_none());
     let cards = Rc::new(layout.visible(board, view, front, slide));
+    let copied = copied.into_iter().flat_map(|slide| {
+        let places = cards.iter().filter_map(move |card| {
+            let (x, y) = slide.position(card)?;
+            Some(Frame {
+                x,
+                y,
+                ..card.frame()
+            })
+        });
+        places.map(|frame| layout.frame(frame))
+    });
+    let copied: Vec<_> = copied.collect();
     let visible = arrows::visible(
         root,
         &layout,
@@ -2852,6 +2952,7 @@ pub(super) fn render(
         _ => Vec::new(),
     }
     .into_iter()
+    .chain(copied)
     .map(|rect| {
         let rect = kit::placed(div(), rect)
             .bg(colors().accent.alpha(0.12))
@@ -2942,7 +3043,7 @@ pub(super) fn render(
             let Some((to, _)) = landing(root, drag, window, cx) else {
                 return;
             };
-            place(root, drag, to);
+            place(root, drag, to, copies(window));
             if super::chosen(root, &drag.id) {
                 let state = root.pages.canvas.viewport();
                 state.resume(&drag.id);
@@ -3027,7 +3128,6 @@ pub(super) fn render(
                 if free && !event.is_held && !kit::field::typing(window) {
                     let menu = board_focus.is_focused(window)
                         && matches!(card_key(event, cx), Some(CardKey::Menu));
-                    let paste = Chord::Ctrl("v").is(&key.key, held, ctrl);
                     // With no card selected, typed words start a card.
                     let typed = key.key_char.clone().filter(|typed| {
                         let first = typed.chars().next();
@@ -3036,13 +3136,13 @@ pub(super) fn render(
                             && !(held.control || held.alt || held.platform || held.function)
                             && fits(root, key, window, cx).is_none()
                     });
-                    if menu || paste || typed.is_some() {
+                    if menu || typed.is_some() {
                         if menu {
                             let state = root.pages.canvas.viewport();
                             state.menu_at = state.point(state.scroll.bounds().center());
                             kit::menu::open_popup(ADD_MENU, window, cx);
                         } else {
-                            if let Some(words) = typed.or_else(|| copied_words(cx))
+                            if let Some(words) = typed
                                 && let Some(tab) = root.pages.canvas.tab_mut()
                             {
                                 let words_height = super::text::height(window, CARD_WIDTH, &words);

@@ -111,6 +111,13 @@ impl Frame {
         })
     }
 
+    pub fn meets(self, other: Self) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
+    }
+
     pub fn holds(self, other: Self) -> bool {
         self.x <= other.x
             && self.y <= other.y
@@ -335,6 +342,26 @@ impl Layout {
         }
         layout.document = document;
         Ok(layout)
+    }
+}
+
+/// Some items of a canvas, as JSON Canvas text on the clipboard.
+pub struct Clip(Layout);
+
+impl Clip {
+    /// Other words, also other JSON, are not a clip.
+    pub fn read(words: &str) -> Option<Self> {
+        let layout = Layout::read("Clipboard", words.as_bytes()).ok()?;
+        let all = layout.cards.len() == layout.document.nodes.len();
+        (all && !layout.cards.is_empty()).then_some(Self(layout))
+    }
+
+    pub fn text(&self) -> Result<String, String> {
+        self.0.document.text()
+    }
+
+    pub fn cards(&self) -> &[Card] {
+        &self.0.cards
     }
 }
 
@@ -1018,63 +1045,113 @@ impl Board {
         })
     }
 
-    /// Why these cards cannot be duplicated.
-    pub fn duplicate_blocked(&self, ids: &HashSet<String>) -> Option<&'static str> {
-        let copies = |id: &String| self.require(id).is_ok_and(|card| !card.note());
-        (!ids.iter().all(copies))
-            .then_some("A note has one card on each canvas. Duplicate only the other cards.")
+    /// The items with these IDs, and the arrows between them.
+    pub fn clip(&self, ids: &HashSet<String>) -> Clip {
+        let taken = |id: &Value| id.as_str().is_some_and(|id| ids.contains(id));
+        let mut document = Document::default();
+        let nodes = self.layout.document.nodes.iter();
+        document.nodes = nodes.filter(|node| taken(&node["id"])).cloned().collect();
+        let edges = self.layout.document.edges.iter();
+        let edges = edges.filter(|edge| taken(&edge["fromNode"]) && taken(&edge["toNode"]));
+        document.edges = edges.cloned().collect();
+        Clip(Layout::of(document).expect("items of a canvas"))
     }
 
-    /// Second cards with every field of the first ones, also those that Splat does not read.
-    /// The arrows between them get a copy too. Answers the new ID of each card.
-    pub fn duplicate(
-        &mut self,
-        ids: &HashSet<String>,
-        (dx, dy): (i32, i32),
-    ) -> Result<HashMap<String, String>, String> {
-        if let Some(why) = self.duplicate_blocked(ids) {
-            return Err(why.into());
-        }
-        let new_id = || crate::hermetic::new_uuid().simple().to_string();
-        let mut copies = HashMap::new();
-        let mut document = self.layout.document.clone();
-        let mut nodes = Vec::new();
-        for node in &document.nodes {
-            let Some(id) = node["id"].as_str().filter(|id| ids.contains(*id)) else {
-                continue;
+    /// The cards of the clip whose note has a card on this canvas, each with the ID of that card.
+    pub fn already_here(&self, clip: &Clip) -> HashMap<String, String> {
+        let ids = self.cards().iter();
+        let ids: HashMap<_, _> = ids.filter_map(|card| Some((card.note_id?, card))).collect();
+        let here = |card: &Card| {
+            let mut cards = self.layout.placements.get(&card.file).into_iter().flatten();
+            let same = |other: &&Card| {
+                other.note_id.is_none() || card.note_id.is_none() || other.note_id == card.note_id
             };
-            let card = self.card(id).ok_or("Choose a card on this canvas.")?;
-            let (copy, mut node) = (new_id(), node.clone());
+            // A note that moved after the copy still has its ID.
+            let by_id = card.note_id.and_then(|id| ids.get(&id).copied());
+            by_id.or_else(|| cards.find_map(|at| Some(&self.layout.cards[*at]).filter(same)))
+        };
+        let notes = clip.cards().iter().filter(|card| card.note());
+        notes
+            .filter_map(|card| Some((card.id.clone(), here(card)?.id.clone())))
+            .collect()
+    }
+
+    /// Add the items of the clip with new IDs and with every field, also those that Splat does not
+    /// read. A note has one card on each canvas: the arrows of the clip go to the card that is here.
+    /// Answers the new ID of each added item.
+    pub fn paste(
+        &mut self,
+        clip: &Clip,
+        (dx, dy): (i32, i32),
+        verb: (&str, &str),
+    ) -> Result<HashMap<String, String>, String> {
+        let new_id = || crate::hermetic::new_uuid().simple().to_string();
+        let here = self.already_here(clip);
+        let cards = clip.cards().iter();
+        let added: Vec<_> = cards.filter(|card| !here.contains_key(&card.id)).collect();
+        if added.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let copies: HashMap<_, _> = added.iter().map(|c| (c.id.clone(), new_id())).collect();
+        let nodes = clip.0.document.nodes.iter().filter_map(|node| {
+            let id = node["id"].as_str()?;
+            let (copy, card) = (copies.get(id)?, &clip.0.cards[clip.0.positions[id]]);
+            let mut node = node.clone();
             node.edit(|node| {
                 node["id"] = json!(copy);
                 node["x"] = card.x.saturating_add(dx).into();
                 node["y"] = card.y.saturating_add(dy).into();
             });
-            copies.insert(id.to_owned(), copy);
-            nodes.push(node);
-        }
-        let mut edges = Vec::new();
-        for edge in &document.edges {
-            let copy = |end: &str| copies.get(edge[end].as_str()?);
-            if let (Some(from), Some(to)) = (copy("fromNode"), copy("toNode")) {
+            Some(node)
+        });
+        let edges = clip.0.document.edges.iter().filter_map(|edge| {
+            let end = |end: &str| {
+                let id = edge[end].as_str()?;
+                copies
+                    .get(id)
+                    .map(|id| (id, true))
+                    .or_else(|| here.get(id).map(|id| (id, false)))
+            };
+            let ((from, a), (to, b)) = (end("fromNode")?, end("toNode")?);
+            // Both cards were here before, with their own arrows.
+            (a || b).then(|| {
                 let mut edge = edge.clone();
                 edge.edit(|edge| {
                     edge["id"] = json!(new_id());
                     (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
                 });
-                edges.push(edge);
-            }
-        }
-        document.nodes.extend(nodes);
-        document.edges.extend(edges);
-        let object = match ids.len() {
+                edge
+            })
+        });
+        let object = match added.iter().filter(|card| !card.is_group()).count() {
+            0 => "group".to_owned(),
             1 => "card".to_owned(),
             n => format!("{n} cards"),
         };
-        self.change(("Duplicated", "duplicate"), &object, |file| {
-            *file = document;
+        self.change(verb, &object, |file| {
+            file.nodes.extend(nodes);
+            file.edges.extend(edges);
         })?;
         Ok(copies)
+    }
+
+    /// Why these cards cannot be duplicated.
+    pub fn duplicate_blocked(&self, ids: &HashSet<String>) -> Option<&'static str> {
+        let note = |id: &String| self.card(id).is_none_or(Card::note);
+        ids.iter()
+            .any(note)
+            .then_some("A note has one card on each canvas. Duplicate only the other cards.")
+    }
+
+    pub fn duplicate(
+        &mut self,
+        ids: &HashSet<String>,
+        by: (i32, i32),
+    ) -> Result<HashMap<String, String>, String> {
+        if let Some(why) = self.duplicate_blocked(ids) {
+            return Err(why.into());
+        }
+        self.paste(&self.clip(ids), by, ("Duplicated", "duplicate"))
     }
 
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {
@@ -1117,8 +1194,8 @@ impl Board {
     }
 
     pub fn remove_cards(&mut self, ids: &HashSet<String>) -> Result<usize, String> {
-        for id in ids {
-            self.require(id)?;
+        if ids.iter().any(|id| self.card(id).is_none()) {
+            return Err("Choose a card on this canvas.".into());
         }
         let chosen = |id: &Value| id.as_str().is_some_and(|name| ids.contains(name));
         let before = self.layout.document.edges.len();
@@ -1439,6 +1516,105 @@ mod tests {
                     && saved.matches(plugin).count() == if removed { 2 } else { 4 },
                 "each untouched item keeps its source after {act}: {saved}"
             );
+        }
+    }
+
+    #[test]
+    fn a_paste_keeps_the_source_and_one_card_for_each_note() {
+        let root = tempfile::tempdir().unwrap();
+        let place = (Uuid::nil(), root.path());
+        let [hob, rook] = [1, 2].map(Uuid::from_u128);
+        let note = |id: &str, file: &str, note: Option<Uuid>| {
+            let typed = note.map_or(String::new(), |id| format!(r#","splatNoteId":"{id}""#));
+            format!(
+                r#"{{"id":"{id}","type":"file","file":"{file}","x":0,"y":0,"width":90,"height":80{typed}}}"#
+            )
+        };
+        let edge = |id: &str, from: &str, to: &str| {
+            format!(
+                r#"{{"id":"{id}","fromNode":"{from}","toNode":"{to}","plugin":{{ "n" : 1.00 }}}}"#
+            )
+        };
+        let open = |name: &str, nodes: &[String], edges: &[String]| {
+            let mut board = Board::create(place, name).unwrap();
+            let words = format!(
+                r#"{{"nodes":[{}],"edges":[{}]}}"#,
+                nodes.join(","),
+                edges.join(",")
+            );
+            outside::write(&board.path, &words).unwrap();
+            board.refresh().unwrap();
+            board
+        };
+        let text = r#"{"id":"t","type":"text","text":"\u0054ide","x":2147483000,"y":5,"width":90,"height":60,"plugin":{ "n" : 1.00 }}"#;
+        let from = open(
+            "River",
+            &[
+                note("a", "Hob.md", Some(hob)),
+                // Splat renamed the file on the other canvas after this copy.
+                note("b", "Old/Rook.md", Some(rook)),
+                note("c", "Quay.md", None),
+                note("d", "Bank.md", None),
+                text.to_owned(),
+            ],
+            &[
+                edge("ab", "a", "b"),
+                edge("at", "a", "t"),
+                edge("tc", "t", "c"),
+                edge("td", "t", "d"),
+            ],
+        );
+        let mut to = open(
+            "Vote",
+            &[
+                note("1", "Hob.md", None),
+                note("2", "Rook.md", Some(rook)),
+                note("3", "Quay.md", None),
+                // Another note took the path of a card without an ID. The path decides.
+                note("4", "Gone.md", Some(hob)),
+            ],
+            &[],
+        );
+        let ids: HashSet<_> = from.cards().iter().map(|card| card.id.clone()).collect();
+        let clip = Clip::read(&from.clip(&ids).text().unwrap()).unwrap();
+        let here: BTreeMap<_, _> = to.already_here(&clip).into_iter().collect();
+        let pairs = [("a", "4"), ("b", "2"), ("c", "3")];
+        assert_eq!(
+            here,
+            pairs.map(|(a, b)| (a.to_owned(), b.to_owned())).into()
+        );
+        let copies = to.paste(&clip, (1000, 1), ("Pasted", "paste")).unwrap();
+        let (t, d) = (&copies["t"], &copies["d"]);
+        assert_eq!((copies.len(), to.cards().len()), (2, 6));
+        assert_eq!(
+            to.card(t).unwrap().x,
+            i32::MAX,
+            "no wrap at the end of the plane"
+        );
+        let ends: Vec<_> = to.edges().iter().map(|e| (&*e.from, &*e.to)).collect();
+        assert_eq!(
+            ends,
+            [("4", &**t), (t, "3"), (t, d)],
+            "no second arrow between old cards"
+        );
+        let saved = fs::read_to_string(&to.path).unwrap();
+        assert!(saved.contains(r#""\u0054ide""#));
+        assert_eq!(saved.matches(r#"{ "n" : 1.00 }"#).count(), 4);
+        let before = to.bytes.clone();
+        assert!(
+            to.paste(&from.clip(&["a".to_owned()].into()), (0, 0), ("", ""))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(fs::read(&to.path).unwrap(), before, "nothing to add");
+        for words in [
+            "Tide",
+            "7",
+            "{}",
+            r#"{"nodes":[]}"#,
+            r#"{"nodes":[{"id":"a"}]}"#,
+        ] {
+            assert!(Clip::read(words).is_none(), "{words}");
         }
     }
 
