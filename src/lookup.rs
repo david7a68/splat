@@ -745,7 +745,13 @@ fn world_link<'a, At: Copy>(
 /// notes and the second copies.
 fn beside_catalogue(catalogue: &Catalogue, campaign: &Campaign) -> HashMap<String, Vec<Entry>> {
     let mut named: HashMap<_, Vec<_>> = HashMap::new();
-    let sessions = crate::session_notes::folder(campaign).ok();
+    let sessions = catalogue
+        .campaign_files
+        .as_deref()
+        .and_then(|folder| {
+            crate::content_workspace::CampaignDocument::from_folder(campaign, folder).ok()
+        })
+        .and_then(|document| crate::session_notes::folder_of(&document).ok());
     for entry in other_notes(catalogue, campaign, sessions, |_| true) {
         for name in splat::content::links::names_of(&entry) {
             named.entry(name).or_default().push(entry.clone());
