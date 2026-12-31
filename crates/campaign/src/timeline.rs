@@ -476,12 +476,21 @@ pub fn road_words(
     journey: usize,
     offset: u64,
 ) -> Option<String> {
-    let when = match starts.get(journey)? {
-        Some(start) => format!("Day {}", (start + offset) / DAY + 1),
-        None => journey_elapsed(offset / HOUR),
-    };
+    let when = journey_when(*starts.get(journey)?, offset);
     let road = events[journey].label(0);
     Some(format!("{when} · {road}"))
+}
+
+/// A saved check has an offset, but its original table may no longer exist.
+/// Keep the hour even when an overnight watch lands exactly at midnight.
+pub fn journey_when(start: Option<u64>, offset: u64) -> String {
+    match start {
+        None => journey_elapsed(offset / HOUR),
+        Some(start) if start.is_multiple_of(DAY) && offset.is_multiple_of(DAY) => {
+            format!("Day {}", (start + offset) / DAY + 1)
+        }
+        Some(start) => clock_words(start + offset),
+    }
 }
 
 pub fn journey_elapsed(hours: u64) -> String {

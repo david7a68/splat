@@ -1843,15 +1843,15 @@ fn journey_form_layout() {
         shell.click(&row(id));
         shell.settle();
         assert!(
-            shell.has_target("Plan “Bridge Ambush”"),
+            shell.has_target("Plan “Bridge Ambush” for Day 1"),
             "{:?}",
             crate::gui::kit::probe::names()
         );
-        shell.scroll_into_view("Plan “Bridge Ambush”");
-        shell.expect_unclipped("Plan “Bridge Ambush”");
+        shell.scroll_into_view("Plan “Bridge Ambush” for Day 1");
+        shell.expect_unclipped("Plan “Bridge Ambush” for Day 1");
         change_note_outside(shell, |_, text| bad_fight_links(text));
         shell.scroll_into_view("Clear the check for Day 1");
-        shell.expect_no_target("Plan “Bridge Ambush”", "unreadable fight links");
+        shell.expect_no_target("Plan “Bridge Ambush” for Day 1", "unreadable fight links");
         shell.expect_contains("carried_fights");
         shell.expect_unclipped("Clear the check for Day 1");
         shell.capture_layout("invalid-carry-journey");
@@ -1980,10 +1980,14 @@ fn a_journeys_checks() {
             [Some(48)],
             "{host}: only Day 3 was empty"
         );
+        shell.expect_words("Day 3 · Travel (event 2) · 1 travel check rolled.");
+        shell.expect_unclipped("Undo roll 1 travel check · Day 3 · Travel (event 2)");
         shell.click("Use roll for Day 2");
         assert_eq!(checks(&mut shell).len(), 1, "{host}: a d20 has no 25");
         shell.expect_bounds("Use roll for Day 2", "a refused roll keeps its number");
         shell.click("Use roll for Day 1");
+        shell.expect_words("Day 1 · Travel (event 2) · 1 travel check rolled.");
+        shell.expect_unclipped("Undo roll 1 travel check · Day 1 · Travel (event 2)");
         let first = event(&mut shell, &journey).checks[0].clone();
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
         shell.expect_words("Changing tables keeps earlier rolls.");
@@ -2018,7 +2022,7 @@ fn a_journeys_checks() {
     change_note_outside(&mut shell, |_, text| bad_fight_links(text));
     shell.scroll_into_view("Enter a roll for Day 3");
     shell.expect_no_target(
-        "Plan “Bridge Ambush”",
+        "Plan “Bridge Ambush” for Day 2",
         "the plan has unreadable fight links",
     );
     shell.expect_contains("carried_fights");
@@ -2026,8 +2030,13 @@ fn a_journeys_checks() {
     change_note_outside(&mut shell, |_, text| {
         text.replace("carried_fights: my notes\n", "")
     });
-    shell.click("Plan “Bridge Ambush”");
-    shell.expect_words("Added “Bridge Ambush” to the plan.");
+    // Both checks offer the same fight. Choose the later one by name first.
+    shell.replace_in("Enter a roll for Day 1", "16");
+    shell.press("enter");
+    shell.expect_target("Plan “Bridge Ambush” for Day 1", "the first check");
+    shell.click("Plan “Bridge Ambush” for Day 2");
+    shell.expect_words("Day 2 · Travel (event 2) · Added “Bridge Ambush” to the plan.");
+    shell.expect_unclipped("Undo add Bridge Ambush · Day 2 · Travel (event 2)");
     dismiss(&mut shell);
     shell.scroll_into_view("Enter a roll for Day 3");
     shell.expect_words("In the plan");
@@ -2040,9 +2049,8 @@ fn a_journeys_checks() {
     assert!(planned());
 
     // The same encounter on Day 1 has its own Plan button and Undo.
-    shell.replace_in("Enter a roll for Day 1", "16");
-    shell.press("enter");
-    shell.click("Plan “Bridge Ambush”");
+    shell.click("Plan “Bridge Ambush” for Day 1");
+    shell.expect_words("Day 1 · Travel (event 2) · Added “Bridge Ambush” to the plan.");
     let count = || {
         fs::read_to_string(&note)
             .unwrap()
@@ -2050,8 +2058,14 @@ fn a_journeys_checks() {
             .count()
     };
     assert_eq!(count(), 2);
-    shell.click("Undo add Bridge Ambush");
+    shell.click("Undo add Bridge Ambush · Day 1 · Travel (event 2)");
     assert_eq!(count(), 1);
+    let after = fs::read_to_string(&note).unwrap();
+    assert_eq!(checks(&mut shell), [Some(0), Some(24)]);
+    for check in &event(&mut shell, &journey).checks {
+        let mark = crate::timeline::checks::RoadMark::new(&journey, check).unwrap();
+        assert_eq!(after.contains(&mark.comment()), check.at == Some(24));
+    }
     shell.click("Clear the check for Day 1");
     shell.replace_in("How long", "1 day");
     shell.expect_words("Outside this journey now");

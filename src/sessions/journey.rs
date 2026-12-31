@@ -404,7 +404,8 @@ impl Sessions {
         files: Files<'_>,
     ) -> Result<(), String> {
         let gone = "Plan line not added. This journey’s session note is gone.";
-        let event = &book.events()[book.position(journey).ok_or(gone)?];
+        let index = book.position(journey).ok_or(gone)?;
+        let event = &book.events()[index];
         let note = event.session.ok_or(gone)?;
         let path = self.gv_note_of(note).ok_or(gone)?.path.clone();
         let file = self.relative_file(&path);
@@ -419,6 +420,7 @@ impl Sessions {
             return Err("Plan line not added. Check the journey in Timeline.md first.".into());
         };
         let name = &chosen.name;
+        let source = mark.plan_source(book, index);
         let line = format!("- [[{name}]] {}", mark.comment());
         let mut said = String::new();
         let mut there = false;
@@ -434,7 +436,7 @@ impl Sessions {
                 if there {
                     return Err(ActFault::LineChanged);
                 }
-                said = said_of_plan(body, format!("Added “{name}” to the plan."));
+                said = said_of_plan(body, format!("{source} · Added “{name}” to the plan."));
                 Ok((head.to_owned(), plan_first(body, &line, &rows)?))
             })
         });
@@ -447,7 +449,7 @@ impl Sessions {
         self.acts.swap(
             road_key(journey),
             said,
-            format!("Undo add {name}"),
+            format!("Undo add {name} · {source}"),
             move |sessions| sessions.swap_note(&mut undo),
         );
         self.acts.owned_by(note);

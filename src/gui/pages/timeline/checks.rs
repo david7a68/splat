@@ -387,7 +387,9 @@ fn result(
             column.child(line.child(status))
         } else {
             let key = part(host, id, &format!("plan-{name}-{}", check.label));
-            let button = kit::Button::quiet(key, format!("Plan “{name}”")).density(Density::Read);
+            let button = kit::Button::quiet(key, format!("Plan “{name}”"))
+                .name(format!("Plan “{name}” for {label}"))
+                .density(Density::Read);
             let check = check.clone();
             let planned = Planned {
                 name,

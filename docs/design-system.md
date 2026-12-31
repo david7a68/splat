@@ -5269,6 +5269,8 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   file and direct the DM to resolve the conflict in **Session**.
   A fight started without choosing a line uses the first line for its encounter that has no setup.
   Use that line for its travel day and for completion. In setup, show the day beside the session.
+  In **Events**, on the DM screen and in setup, show the time of a check made during the day,
+  such as `Day 1, 08:00`. Keep the number of the fight in plan order.
   Before the first day, show the time since departure. Include the journey name on hover and
   in speech. Check the plan again at the start of round one. If every line has a setup, take no day
   and complete no line. Keep that decision at round one. Deleting an older setup or
@@ -5453,6 +5455,12 @@ Keep a blank line between the new item and a following paragraph so the paragrap
 In **Events**, keep the journey open and give the new row's main action the keyboard.
 Splat only plans or starts a fight when the DM asks. After a change of the length, a result with no line
 stays under `Outside this journey now` until the DM clears it. Split a journey with more than 31 checks.
+
+After a table change, keep the time on earlier checks between the new intervals. Use the row’s
+day, time or hours since departure in the spoken names of **Plan** and **Clear**.
+Name the journey and its event number in each result and Undo. For a single roll, **Plan** or
+**Clear**, give the check’s day and time or the hours since departure. For several rolls,
+keep the count and give the start of the journey. Name the table when it changes.
 
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. Text that the DM indented below an event in
