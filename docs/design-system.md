@@ -1334,7 +1334,8 @@ For an inventory count or package Apply, the second press also opens the page to
 the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A document and a Find field keep their own
 keys. A note editor keeps them from its first edit on, also when all its edits are taken back. A note with no
-edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
+edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name.
+It uses the page’s order, including a retry after the ordinary steps run out. From there the
 first press always names the action and asks the DM to press again, also when the page shows it. With no action
 left the note says nothing. After **Prep** and **End play** the keys act as on the page until the first edit of
 the note (`note::act_first`). Beside a running fight it keeps both keys always. A text field of one line shares them: the key takes what the DM did

@@ -513,7 +513,7 @@ impl SplatRoot {
             }
             Keyboard::EditedField => Keyboard::around(self, window),
             // With nothing to take back the note keeps the key and says nothing.
-            Keyboard::Note if self.newest(redo, false).is_some() => Keyboard::Note,
+            Keyboard::Note if self.next_or_refused(redo, false).is_some() => Keyboard::Note,
             Keyboard::Page if super::field::in_note(window) => Keyboard::Page,
             _ => return,
         };
@@ -575,6 +575,14 @@ impl SplatRoot {
         self.choose(fight, Command::Find(redo, None))
     }
 
+    /// Both the note's key binding and the page must see the same retry.
+    fn next_or_refused(&mut self, redo: bool, fight: bool) -> Option<(Choice, Site, Visit)> {
+        match self.newest(redo, fight) {
+            None if !fight => self.choose(false, Command::Refused(redo, None)),
+            next => next,
+        }
+    }
+
     fn choose(&mut self, fight: bool, mut command: Command<'_>) -> Option<(Choice, Site, Visit)> {
         let locked = self.undo.locked;
         let retry_redo = matches!(command, Command::Refused(true, _));
@@ -614,11 +622,7 @@ impl SplatRoot {
             self.pages.canvas.finish_text();
         }
         let verb = if redo { "redo" } else { "undo" };
-        let mut next = self.newest(redo, fight);
-        if next.is_none() && !fight {
-            next = self.choose(false, Command::Refused(redo, None));
-        }
-        let Some((step, site, visit)) = next else {
+        let Some((step, site, visit)) = self.next_or_refused(redo, fight) else {
             if fight && let Some(label) = self.app.encounters.run()?.retry_label(redo) {
                 return Some(format!("Use “{label}” to try again."));
             }
