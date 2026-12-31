@@ -87,7 +87,7 @@ pub(super) fn render(
         .child(heading)
         .child(plan.labels(order.len()))
         .child(rows)
-        .child(kit::gap(theme::S))
+        .child(kit::gap(theme::M))
         .child(kit::reveal::revealed(
             loot,
             jump.then_some(kit::reveal::Align::Top),
