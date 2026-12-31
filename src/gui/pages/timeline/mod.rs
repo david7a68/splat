@@ -370,6 +370,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         return page.child(list).into_any_element();
     };
     let footer = detail_footer(root, &id, window, cx);
+    kit::results::beside_editor(content - side, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);
     let pane = kit::Pane::new("timeline-detail-pane").fixed();
     let detail = details

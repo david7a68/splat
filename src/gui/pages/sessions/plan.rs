@@ -1143,8 +1143,14 @@ fn plan_rows(
                 };
                 kit::pane_step::request(id(format!("plan-{part}-{}", line.key)), window, cx);
             }
+            // An open row has its own field to show, sometimes far below its heading.
+            let reveal = if line.open {
+                asked
+            } else {
+                kit::results::follow_row(crate::Page::Sessions, &line.key, asked, window, cx)
+            };
             let row = line.render(place, cx);
-            if asked { wanted(row) } else { row }
+            if reveal { wanted(row) } else { row }
         };
         let mut out = Vec::new();
         // The two parts have orders of their own, so a line between them says which is which.
@@ -1216,7 +1222,8 @@ fn event_details(
         return Some(column.into_any_element());
     }
     let hint = checks::setup_hint(root, &event);
-    let block = travel::shown(&event).then(|| travel_block(root, rows, at, width, cx));
+    let journey = travel::shown(&event);
+    let block = journey.then(|| travel_block(root, rows, at, width, cx));
     let title = detail::event_field(&key, "Title", |event| &mut event.title, event.title, cx);
     let notes = id(format!("plan-event-notes-{key}"));
     let notes = notes::field(root, &key, notes, 2, window, cx);
@@ -1230,6 +1237,7 @@ fn event_details(
     let to = PlanAct::OpenEventOnTimeline(key.clone());
     let link = id(format!("plan-event-timeline-{key}"));
     let column = column
+        .when(journey, |column| column.relative().child(kit::results::keep_clear()))
         .children(hint)
         .children(block)
         .child(kit::field("Title", None, None, title))

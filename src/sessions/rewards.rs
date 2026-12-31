@@ -20,8 +20,12 @@ const NOT_READ: &str = "Splat cannot read the saved fight, so its rewards are no
 type Owner = (Uuid, String);
 
 /// The object of the result, for `Acts`.
+fn reward_prefix(note: Uuid) -> String {
+    format!("rewards:{note}:")
+}
+
 fn object((note, event): &Owner) -> String {
-    format!("rewards:{note}:{event}")
+    format!("{}{event}", reward_prefix(*note))
 }
 
 #[derive(Default)]
@@ -208,6 +212,13 @@ impl Sessions {
         self.rewards.destination = Some((run, note));
     }
 
+    /// Returning to Events puts away the confirmation for this note only.
+    pub fn reward_result(&self) -> Option<design::ResultOrder> {
+        let mine = reward_prefix(self.selected?);
+        let mut acts = self.acts.newest_first();
+        acts.find(|act| act.object.starts_with(&mine)).map(|act| act.id)
+    }
+
     /// What `note` lists for `event`. A result ends when the open note no longer lists its fight.
     fn recorded(&mut self, (note, event): &Owner) -> Option<Arc<RecordedRewards>> {
         let Some(draft) = self.draft.as_ref().filter(|_| self.selected == Some(*note)) else {
@@ -217,7 +228,7 @@ impl Sessions {
         let seen = self.rewards.listed.as_ref();
         if seen.is_none_or(|(of, at, _)| (*of, *at) != (*note, revision)) {
             let listed = listed_loot(&draft.body);
-            let mine = format!("rewards:{note}:");
+            let mine = reward_prefix(*note);
             let gone = |object: &String| {
                 let event = object.strip_prefix(&mine);
                 event.is_some_and(|event| listed.get(event).is_none_or(|record| record.review))

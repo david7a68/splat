@@ -52,6 +52,9 @@ pub(super) struct Results {
     refused: bool,
     /// What the bar stays off in this frame.
     clear: Vec<Bounds<Pixels>>,
+    /// A row can ask for a reveal before the result has its final size.
+    requested: Option<(Page, String)>,
+    follow: Option<(Page, String)>,
     /// Where a pane shows its messages in this frame.
     messages: Vec<Bounds<Pixels>>,
     place: Option<Place>,
@@ -116,6 +119,18 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.results.tiles.clear();
     layers.results.clear.clear();
     layers.results.messages.clear();
+    let results = &mut layers.results;
+    results.follow = results.requested.take().filter(|_| results.place.is_some());
+}
+
+/// Reveal the same row once more after the result and the column's extra room
+/// have been measured. A later wheel turn or key never keeps following the row.
+pub(crate) fn follow_row(page: Page, key: &str, requested: bool, window: &Window, cx: &mut App) -> bool {
+    let results = &mut layer::of(window, cx).results;
+    if requested {
+        results.requested = Some((page, key.to_owned()));
+    }
+    requested || results.follow.as_ref().is_some_and(|(owner, row)| *owner == page && row == key)
 }
 
 /// The spare column to the left of an editor, measured from the page's text edge.
@@ -188,6 +203,7 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
 
 pub(crate) fn input(input: Input, window: &Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
+    results.requested = None;
     results.wheel = matches!(input, Input::Wheel);
     if let Input::Press(at) = input {
         let on_bar = results.place.as_ref().is_some_and(|p| p.bar.contains(&at));

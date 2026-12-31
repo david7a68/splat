@@ -446,6 +446,10 @@ fn plain_evening_states() {
     shell.update_app(|app| app.check_files());
     // `Add rewards` showed its block in the note. The key shows the plan again.
     shell.press("ctrl-shift-e ctrl-shift-e");
+    shell.expect_no_target("Window results", "the DM returned to the task list");
+    shell.resize(SMALL.0, SMALL.1);
+    shell.expect_unclipped("Done task: Meet Hobb the Miller at the mill");
+    shell.expect_unclipped("Add to Log: Meet Hobb the Miller at the mill");
     shell.expect_contains(&format!("Several files use fight ID {id}:"));
     let ink = crate::gui::theme::colors().result;
     let warning = |shell: &mut Shell, step: &str, matches: &dyn Fn(&str) -> bool| {
@@ -462,6 +466,10 @@ fn plain_evening_states() {
             && line.contains("Twin.json")
             && line.ends_with("Keep one file for this fight.")
     });
+    shell.click("Recent actions");
+    let undo = shell.target_starting("Undo add rewards for “The Toll Bridge Brawl” to Session 7");
+    shell.expect_unclipped(&undo);
+    shell.click(Query::under("current-result", "Dismiss this message"));
     shell.expect_no_target("Whole run", "two saves have this ID");
 
     // List one file, then change it between listing and opening the row.

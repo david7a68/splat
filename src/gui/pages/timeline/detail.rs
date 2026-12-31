@@ -189,7 +189,7 @@ fn form(
     id: &str,
     index: usize,
     width: Pixels,
-    notes: Option<gpui::Div>,
+    mut notes: Option<gpui::Div>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
@@ -285,7 +285,12 @@ fn form(
         crate::timeline::checks::offered(&event, &tables.tables)
     };
     if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
-        form = form.child(checks::render(root, id, width, cx));
+        // Choosing a table shows the rolls and the next field. On a long journey
+        // the group can exceed the view, so the table stays at the top.
+        let reveal = &mut root.app.timeline_page.reveal_detail;
+        let show = reveal.take_if(|(of, at)| of == id && *at == DetailReveal::Checks);
+        let checks = kit::v_flex().child(checks::render(root, id, width, cx)).children(notes.take());
+        form = form.child(kit::reveal::revealed(checks, show.map(|_| kit::reveal::Align::Least)));
     } else {
         form = form.children(checks::setup_hint(root, &event));
     }
