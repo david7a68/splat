@@ -366,7 +366,10 @@ fn a_hidden_tracker_undo_asks_first_and_shows_one_refusal_by_the_retry() {
         shell.expect_no_target("Window results", "the reason is beside its retry");
     }
     let scroll = shell.update(|root, _, _| root.pages.screen.result_scroll.clone());
-    assert!(scroll.offset().y < px(0.), "the third refusal was below the fold");
+    assert!(
+        scroll.offset().y < px(0.),
+        "the third refusal was below the fold"
+    );
     shell.capture_step("screen-tracker-refusal__third");
 }
 

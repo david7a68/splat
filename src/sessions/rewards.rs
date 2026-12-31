@@ -216,7 +216,8 @@ impl Sessions {
     pub fn reward_result(&self) -> Option<design::ResultOrder> {
         let mine = reward_prefix(self.selected?);
         let mut acts = self.acts.newest_first();
-        acts.find(|act| act.object.starts_with(&mine)).map(|act| act.id)
+        acts.find(|act| act.object.starts_with(&mine))
+            .map(|act| act.id)
     }
 
     /// What `note` lists for `event`. A result ends when the open note no longer lists its fight.

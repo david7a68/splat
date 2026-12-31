@@ -1237,7 +1237,9 @@ fn event_details(
     let to = PlanAct::OpenEventOnTimeline(key.clone());
     let link = id(format!("plan-event-timeline-{key}"));
     let column = column
-        .when(journey, |column| column.relative().child(kit::results::keep_clear()))
+        .when(journey, |column| {
+            column.relative().child(kit::results::keep_clear())
+        })
         .children(hint)
         .children(block)
         .child(kit::field("Title", None, None, title))

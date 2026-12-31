@@ -349,7 +349,11 @@ fn row(
             let show = kit::focus::due(&focus, window, cx);
             let disclosure = kit::target(kit::help(words), name);
             let preview = preview_button(&key, cx);
-            let destination = kit::v_flex().relative().gap(XS).child(disclosure).child(preview);
+            let destination = kit::v_flex()
+                .relative()
+                .gap(XS)
+                .child(disclosure)
+                .child(preview);
             details = Some(destination.children(show.then(|| {
                 kit::on_prepaint(|mut bounds, window, cx| {
                     // Reveal Process, both recipients and Preview in one move.

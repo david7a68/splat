@@ -125,12 +125,22 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
 
 /// Reveal the same row once more after the result and the column's extra room
 /// have been measured. A later wheel turn or key never keeps following the row.
-pub(crate) fn follow_row(page: Page, key: &str, requested: bool, window: &Window, cx: &mut App) -> bool {
+pub(crate) fn follow_row(
+    page: Page,
+    key: &str,
+    requested: bool,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
     let results = &mut layer::of(window, cx).results;
     if requested {
         results.requested = Some((page, key.to_owned()));
     }
-    requested || results.follow.as_ref().is_some_and(|(owner, row)| *owner == page && row == key)
+    requested
+        || results
+            .follow
+            .as_ref()
+            .is_some_and(|(owner, row)| *owner == page && row == key)
 }
 
 /// The spare column to the left of an editor, measured from the page's text edge.
@@ -152,7 +162,8 @@ pub(crate) fn spare_line() -> impl IntoElement {
 /// Use the foot of this column instead of covering the list beside it.
 pub(crate) fn prefer_column() -> impl IntoElement {
     super::on_prepaint(|column, window, cx| {
-        layer::of(window, cx).results.column = Some(column.intersect(&window.content_mask().bounds));
+        layer::of(window, cx).results.column =
+            Some(column.intersect(&window.content_mask().bounds));
     })
 }
 
@@ -691,31 +702,40 @@ fn settle(
     let measure = |bar: &mut AnyElement, width: Pixels, window: &mut Window, cx: &mut App| {
         bar.layout_as_root(size(width.into(), MaxContent), window, cx)
     };
-    let column = column.filter(|room| {
-        spare.is_none()
-            && room.size.width >= wide.min(MIN_TARGET * 10.)
-    });
+    let column =
+        column.filter(|room| spare.is_none() && room.size.width >= wide.min(MIN_TARGET * 10.));
     let preferred = column.and_then(|room| {
         let width = wide.min(room.size.width);
         let measured = measure(bar, width, window, cx);
         let mut lane = area;
         lane.origin.x = room.left() - M;
         let at = place(measured, lane, &clear, bottom);
-        (at.top() >= room.top() && at.bottom() <= room.bottom()
+        (at.top() >= room.top()
+            && at.bottom() <= room.bottom()
             && (held || !tiles.iter().any(|tile| tile.intersects(&at)))
             && !clear.iter().any(|thing| meets(thing, &at)))
-            .then_some(at)
+        .then_some(at)
     });
     let place = preferred.unwrap_or_else(|| {
         let measured = measure(bar, wide, window, cx);
         if let Some(line) = spare {
-            return Bounds::new(point(line.left(), line.center().y - measured.height / 2.), measured);
+            return Bounds::new(
+                point(line.left(), line.center().y - measured.height / 2.),
+                measured,
+            );
         }
         let usual = place(measured, area, &clear, bottom);
         // Leave room to unfold the older results at the same bottom edge.
-        let full = Bounds::new(point(usual.left(), usual.bottom() - list_height()), size(most, list_height()));
-        if !moved && expands && tiles.iter().any(|tile| tile.intersects(&full))
-            && !tiles.iter().any(|tile| came.pressed && tile.contains(&came.at))
+        let full = Bounds::new(
+            point(usual.left(), usual.bottom() - list_height()),
+            size(most, list_height()),
+        );
+        if !moved
+            && expands
+            && tiles.iter().any(|tile| tile.intersects(&full))
+            && !tiles
+                .iter()
+                .any(|tile| came.pressed && tile.contains(&came.at))
             && let Some(top) = tiles.iter().map(|tile| tile.top()).min()
             && top - S - list_height().max(measured.height) >= grid_top
         {
@@ -767,9 +787,7 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         .flex()
         .flex_col()
         // Four rows. More rows scroll.
-        .when(open, |bar| {
-            bar.max_h(list_height())
-        })
+        .when(open, |bar| bar.max_h(list_height()))
         .px(M)
         .id("window-results")
         .track_focus(&focus)

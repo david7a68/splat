@@ -285,14 +285,23 @@ pub(crate) fn render(
     }
     let last = rows.len() - 1;
     let id = &root.app.timeline.events()[rows[last]].id;
-    let reveal_last = kit::results::follow_row(crate::Page::Timeline, id, target == Some(last), window, cx);
+    let reveal_last =
+        kit::results::follow_row(crate::Page::Timeline, id, target == Some(last), window, cx);
     let row_keys = keys.clone();
     let entity = cx.entity();
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
         entity.update(app, |root, cx| {
             let previous = row.checked_sub(1).map(|before| rows[before]);
             let reveal = reveal_last && row == last;
-            row_element(root, rows[row], previous, (&row_keys, row), &marks, reveal, cx)
+            row_element(
+                root,
+                rows[row],
+                previous,
+                (&row_keys, row),
+                &marks,
+                reveal,
+                cx,
+            )
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
@@ -962,6 +971,8 @@ fn row_element(
         }),
     );
     element.wrap(move |element| {
-        place.child(element).children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+        place
+            .child(element)
+            .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
     })
 }

@@ -97,7 +97,9 @@ fn toggle_events(root: &mut SplatRoot, width: Pixels) {
 
 fn press_events(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     toggle_events(root, root.page_width(window, cx));
-    if root.app.sessions.agenda_open() && let Some(order) = root.app.sessions.reward_result() {
+    if root.app.sessions.agenda_open()
+        && let Some(order) = root.app.sessions.reward_result()
+    {
         kit::results::end(order, window, cx);
     }
 }
@@ -303,7 +305,9 @@ pub(super) fn render(
     let list = aside && panel == Panel::Recordings || beside && !aside;
     let draft = kit::v_flex()
         .size_full()
-        .when(list, |draft| draft.relative().child(kit::results::prefer_column()))
+        .when(list, |draft| {
+            draft.relative().child(kit::results::prefer_column())
+        })
         .children(line.map(|line| {
             kit::flex_row()
                 .flex_none()

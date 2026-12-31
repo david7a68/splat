@@ -2430,18 +2430,38 @@ fn journey_table_choices_draw_only_the_visible_rows() {
                 shell.expect_unclipped("id:older-results");
                 shell.expect_unclipped(Query::under("current-result", "Dismiss this message"));
                 let next = if host == "plan" { "Title" } else { NOTES };
-                for control in ["Table for new rolls", "Roll all 3", "Roll for Day 1",
-                    "Roll for Day 2", "Roll for Day 3", next] {
+                for control in [
+                    "Table for new rolls",
+                    "Roll all 3",
+                    "Roll for Day 1",
+                    "Roll for Day 2",
+                    "Roll for Day 3",
+                    next,
+                ] {
                     let part = shell.expect_unclipped(control);
                     assert!(!bar.intersects(&part), "{bar:?} over {control} at {part:?}");
                 }
                 let label = if host == "plan" { "Title" } else { "Notes" };
-                let (_, caption) = shell.unique_text(|words, at| words == label && at.left() >= field.left() - HAIRLINE_WIDTH)
+                let (_, caption) = shell
+                    .unique_text(|words, at| {
+                        words == label && at.left() >= field.left() - HAIRLINE_WIDTH
+                    })
                     .expect("the next field label");
-                assert!(!bar.intersects(&caption), "{bar:?} over {label} at {caption:?}");
+                assert!(
+                    !bar.intersects(&caption),
+                    "{bar:?} over {label} at {caption:?}"
+                );
                 undo
             };
-            check_result(shell, if host == "plan" { "Ford 254" } else { "Ford 255" }, "Travel");
+            check_result(
+                shell,
+                if host == "plan" {
+                    "Ford 254"
+                } else {
+                    "Ford 255"
+                },
+                "Travel",
+            );
             shell.capture_layout(&format!("journey-{host}-chosen"));
             let name = "Through the drowned forest to the ferry at the old northern crossing";
             let before = event(shell, &journey);

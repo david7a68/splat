@@ -564,11 +564,16 @@ fn plan_add_reveals_its_row() {
     let undo = shell.expect_unclipped("Undo add Long rest");
     let strip = shell.expect_unclipped("Add a fight");
     assert!(strip.bottom() <= row.top() && row.bottom() <= undo.top());
-    let rule = probe::find_all("Plan row rule").into_iter()
+    let rule = probe::find_all("Plan row rule")
+        .into_iter()
         .filter(|rule| rule.top() >= row.bottom())
-        .min_by_key(|rule| rule.top()).expect("the end of the long rest row");
+        .min_by_key(|rule| rule.top())
+        .expect("the end of the long rest row");
     let bar = shell.expect_unclipped("Window results");
-    assert!(rule.bottom() <= bar.top(), "{bar:?} over the second line ending at {rule:?}");
+    assert!(
+        rule.bottom() <= bar.top(),
+        "{bar:?} over the second line ending at {rule:?}"
+    );
     shell.capture("session-plan-reveal__01-added-row-in-view__960x640");
     shell.click("Undo add Long rest");
     assert_eq!(shell.event_count(), before);

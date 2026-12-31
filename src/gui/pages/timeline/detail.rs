@@ -289,8 +289,13 @@ fn form(
         // the group can exceed the view, so the table stays at the top.
         let reveal = &mut root.app.timeline_page.reveal_detail;
         let show = reveal.take_if(|(of, at)| of == id && *at == DetailReveal::Checks);
-        let checks = kit::v_flex().child(checks::render(root, id, width, cx)).children(notes.take());
-        form = form.child(kit::reveal::revealed(checks, show.map(|_| kit::reveal::Align::Least)));
+        let checks = kit::v_flex()
+            .child(checks::render(root, id, width, cx))
+            .children(notes.take());
+        form = form.child(kit::reveal::revealed(
+            checks,
+            show.map(|_| kit::reveal::Align::Least),
+        ));
     } else {
         form = form.children(checks::setup_hint(root, &event));
     }

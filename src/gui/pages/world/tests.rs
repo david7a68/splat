@@ -1207,7 +1207,10 @@ fn a_world_status_change_and_undo_keep_the_scroll_bar_of_a_filtered_list() {
                 shell.expect_unclipped("Show open note in list");
                 let bar = shell.expect_unclipped("Window results");
                 let view = list.viewport_bounds();
-                assert!(bar.left() >= view.right(), "{bar:?} over note names in {view:?}");
+                assert!(
+                    bar.left() >= view.right(),
+                    "{bar:?} over note names in {view:?}"
+                );
                 ("dead", before - removed)
             };
             shell.expect_world_note(id, step);

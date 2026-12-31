@@ -208,13 +208,18 @@ fn folder(
             Some(k) => r.app.encounters.discard_folder(k),
         }));
     let field = kit::v_flex().gap(XS).child(field).child(kit::help(help));
-    let field = kit::v_flex().child(field).child(save).when(reveal, |field| {
-        field.relative().child(kit::on_prepaint(|group, window, cx| {
-            if window.last_input_was_keyboard() {
-                kit::reveal::ask(group, kit::reveal::Align::Least, window, cx);
-            }
-        }))
-    });
+    let field = kit::v_flex()
+        .child(field)
+        .child(save)
+        .when(reveal, |field| {
+            field
+                .relative()
+                .child(kit::on_prepaint(|group, window, cx| {
+                    if window.last_input_was_keyboard() {
+                        kit::reveal::ask(group, kit::reveal::Align::Least, window, cx);
+                    }
+                }))
+        });
     kit::v_flex()
         .id(gpui::ElementId::Name(
             format!("folder-{}-{}", active.id, form.id()).into(),

@@ -1681,7 +1681,14 @@ fn the_results_do_not_cover_the_grid() {
     ];
     let long = "Table and the crossing of the long northern river";
     let mut heights = Vec::new();
-    for (width, height) in [(960., 640.), (960., 1080.), (1200., 800.), (1920., 1080.), (1920., 2160.), (3840., 2160.)] {
+    for (width, height) in [
+        (960., 640.),
+        (960., 1080.),
+        (1200., 800.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ] {
         let size = format!("{width}x{height}");
         let name = format!("screen-results-{size}");
         let file = TWO_GRIDS.replace("Table", long);
@@ -1736,7 +1743,8 @@ fn the_results_do_not_cover_the_grid() {
         heights.push(grid.size.height);
         let party = tile_box(&mut shell, "party");
         let fight = tile_box(&mut shell, "fight");
-        let above = party.top().min(fight.top()) - grid.top() >= results.size.height + crate::gui::theme::S;
+        let above =
+            party.top().min(fight.top()) - grid.top() >= results.size.height + crate::gui::theme::S;
         if (width, height) == (1920., 1080.) {
             assert!(above, "the desktop has space above the two tiles");
             assert_eq!(latest.bottom(), results.bottom(), "open at the same edge");
