@@ -2576,6 +2576,13 @@ fn journey_checks_fit_between_the_panels() {
                     ("99", format!("{dice} rolled 99, and no row has it.")),
                 ] {
                     shell.replace_in(last, typed);
+                    // Leave the whole field at the bottom with no room for the warning.
+                    let (entry, view) = Query::from(last).control();
+                    let speed = shell.read_app(|app| app.touchpad_speed.factor());
+                    let gap = view.bottom() - entry.bottom() - crate::gui::theme::XS;
+                    shell.turn_wheel(entry.center(), f32::from(gap) / speed);
+                    let edge = shell.expect_unclipped(last);
+                    assert!(view.bottom() - edge.bottom() <= crate::gui::theme::S);
                     shell.press("enter");
                     shell.expect_focus(last);
                     let reason = shell.expect_unclipped(&why);
