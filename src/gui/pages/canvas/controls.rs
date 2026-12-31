@@ -1,6 +1,6 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
-use crate::canvas::{Card, Content, Frame};
+use crate::canvas::{Card, Clip, Content, Frame};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -419,12 +419,23 @@ fn removal(root: &SplatRoot, id: &str) -> Option<String> {
 }
 
 pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
-    if !super::at_revision(root, revision) {
-        return;
+    if super::at_revision(root, revision) {
+        let ids = super::group(root, id);
+        take_away(root, id, ids, ("Removed", "remove"));
     }
-    let ids = super::group(root, id);
+}
+
+fn take_away(root: &mut SplatRoot, id: &str, ids: HashSet<String>, (did, verb): (&str, &str)) {
+    let group = board(root)
+        .and_then(|board| board.card(id))
+        .is_some_and(Card::is_group);
     let name = match ids.len() {
         1 => format!("“{}”", title(root, id)),
+        n if group => format!(
+            "“{}” and {} in it",
+            title(root, id),
+            crate::design::count(n - 1, "card", "cards")
+        ),
         n => format!("{n} cards"),
     };
     let state = &mut root.pages.canvas;
@@ -432,17 +443,142 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
         let count = board.remove_cards(&ids)?;
         if let Some(wrote) = &mut board.wrote {
             wrote.words = match count {
-                0 => format!("Removed {name}."),
-                1 => format!("Removed {name} and 1 arrow."),
-                n => format!("Removed {name} and {n} arrows."),
+                0 => format!("{did} {name}."),
+                1 => format!("{did} {name} and 1 arrow."),
+                n => format!("{did} {name} and {n} arrows."),
             };
-            wrote.undo = format!("Undo remove {name}");
+            wrote.undo = format!("Undo {verb} {name}");
         }
         Ok(())
     });
     if removed.is_some() {
         state.select(None);
     }
+}
+
+/// The selected cards, or a group with the cards that move with it.
+fn taken(board: &super::Board, tab: &super::Tab, id: &str) -> HashSet<String> {
+    let Some(group) = board.card(id).filter(|card| card.is_group()) else {
+        return tab.with_selected(id);
+    };
+    let held = board.cards().iter().filter(|card| group.holds(card));
+    held.map(|card| card.id.clone())
+        .chain([id.to_owned()])
+        .collect()
+}
+
+/// Put the cards on the clipboard as JSON Canvas text. A cut then removes them.
+pub(super) fn copy_cards(root: &mut SplatRoot, id: &str, cut: bool, cx: &mut gpui::App) {
+    // The clipboard gets the words that the DM sees, also those of an open card.
+    if !root.pages.canvas.settle_text() {
+        return;
+    }
+    let Some(tab) = root.pages.canvas.tab() else {
+        return;
+    };
+    let ids = taken(&tab.board, tab, id);
+    match tab.board.clip(&ids).text() {
+        Ok(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+        Err(why) => return super::error(root, why),
+    }
+    root.pages.canvas.copied = None;
+    if cut {
+        take_away(root, id, ids, ("Cut", "cut"));
+    }
+}
+
+/// Add the cards of the clipboard at this place, if they cover no card there, or else in free space.
+pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i32)>) {
+    let state = &mut root.pages.canvas;
+    // A paste that an outside change stops must not move the view.
+    state.refresh(true);
+    if state.read_error.is_some() {
+        return;
+    }
+    let Some(tab) = state.tab_mut() else { return };
+    let here = tab.board.already_here(clip);
+    let names: Vec<_> = here.values().map(|id| title(root, id)).collect();
+    let names = match &names[..] {
+        [] => None,
+        [name] => Some(format!("{name} is already on this canvas.")),
+        names => Some(format!("{} notes are already on this canvas.", names.len())),
+    };
+    let added = clip
+        .cards()
+        .iter()
+        .filter(|card| !here.contains_key(&card.id));
+    let state = &mut root.pages.canvas;
+    let Some(around) = Frame::around(added.clone().map(Card::frame)) else {
+        // Their arrows can be missing.
+        let arrows = state.change(|board| {
+            board.paste(clip, (0, 0), ("Pasted", "paste"))?;
+            Ok(board.wrote.is_some())
+        });
+        let Some(arrows) = arrows else { return };
+        let first = here.values().next().cloned();
+        state.mark(here.into_values().collect(), first.as_deref());
+        if let Some(first) = first {
+            state.viewport().return_to(&first);
+        }
+        if !arrows {
+            state.error = names;
+        }
+        return;
+    };
+    let tab = state.tab_mut().expect("the canvas of the paste");
+    let at = at.filter(|&(x, y)| {
+        let place = Frame { x, y, ..around };
+        let mut cards = tab.board.cards().iter().filter(|card| !card.is_group());
+        !cards.any(|card| place.meets(card.frame()))
+    });
+    let size = (around.width, around.height);
+    let at = at.unwrap_or_else(|| tab.suggest(size, Default::default()).at);
+    let by = (at.0.saturating_sub(around.x), at.1.saturating_sub(around.y));
+    let lead = added
+        .clone()
+        .find(|card| !card.is_group())
+        .or(added.clone().next());
+    let lead = lead.map(|card| card.id.clone());
+    let copies = state.change(|board| {
+        let copies = board.paste(clip, by, ("Pasted", "paste"))?;
+        if let (Some(wrote), Some(names)) = (&mut board.wrote, &names) {
+            wrote.words = format!("{} {names}", wrote.words);
+        }
+        Ok(copies)
+    });
+    if let (Some(copies), Some(lead)) = (copies, lead) {
+        choose_copies(root, &copies, &lead);
+    }
+}
+
+/// Select the new cards. The copy of `lead` has the keyboard.
+pub(super) fn choose_copies(root: &mut SplatRoot, copies: &HashMap<String, String>, lead: &str) {
+    let state = &mut root.pages.canvas;
+    let copy = &copies[lead];
+    state.mark(copies.values().cloned().collect(), Some(copy));
+    state.viewport().resume(copy);
+    state.viewport().added(copy);
+}
+
+/// The menu actions that put these cards on the clipboard.
+pub(super) fn clip_items(
+    id: &str,
+    what: &str,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> [kit::MenuItem; 2] {
+    [("Copy", "Ctrl+C", false), ("Cut", "Ctrl+X", true)].map(|(verb, key, cut)| {
+        let id = id.to_owned();
+        let click = cx.listener(move |root, _, _, cx| {
+            if super::at_revision(root, revision) {
+                copy_cards(root, &id, cut, cx);
+            }
+            cx.notify();
+        });
+        kit::MenuItem::new(format!("{verb} {what}"))
+            .key(key)
+            .on_click(click)
+    })
 }
 
 /// Put the selected cards in a new group.
@@ -523,7 +659,8 @@ pub(super) fn card_menu(
     let id = &card.id;
     let several = removal(root, id);
     let owner = Subject::current(root, id);
-    if card.note() && several.is_none() {
+    let copies_note = card.note() && several.is_none();
+    if copies_note {
         for (what, label, icon) in [
             (CopyNote::Words, "Copy note", icons::COPY),
             (CopyNote::File, "Copy note file", icons::DOCUMENT),
@@ -547,13 +684,20 @@ pub(super) fn card_menu(
             });
         }
     }
+    let what = if several.is_some() { "cards" } else { "card" };
+    let [copy, cut] = clip_items(id, what, revision, cx);
+    let copy = match copies_note {
+        true => copy,
+        false => copy.rule_before(),
+    };
+    layer = layer.item(copy).item(cut);
     for link in links {
         layer = layer.item(link);
     }
     if several.is_some() {
         let id = id.to_owned();
         let click = kit::clicked(cx, move |root| group(root, &id, revision));
-        layer = layer.item(kit::MenuItem::new("Group").rule_before().on_click(click));
+        layer = layer.item(kit::MenuItem::new("Group").on_click(click));
     }
     let label = several.unwrap_or_else(|| REMOVE.to_owned());
     let id = id.to_owned();
@@ -596,10 +740,7 @@ pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
         site.at.1.saturating_sub(around.y),
     );
     if let Some(copies) = state.change(|board| board.duplicate(&ids, by)) {
-        let copy = &copies[id];
-        state.mark(copies.values().cloned().collect(), Some(copy));
-        state.viewport().resume(copy);
-        state.viewport().added(copy);
+        choose_copies(root, &copies, id);
     }
 }
 

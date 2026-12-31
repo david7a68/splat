@@ -610,6 +610,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   letter or digit goes to the next enabled item that starts with it. Enter or Space acts and closes the
   menu, also when the item is out of view. These keys come before the page's own keys.
 - The item with the keyboard comes into view as the menu opens and after each key.
+- A menu of a control opens below or above it. A menu at the pointer that fits on neither side moves up until it fits in
+  the window, and scrolls only when it is taller than the window.
 - When a sync removes the item with the keyboard, the menu stays open and keeps the keyboard with no
   item active, so a key never acts on the choice that took its place.
 
@@ -2903,7 +2905,7 @@ Save an open text card first, as for a rename. A draft that cannot be saved stay
 The copy has what the board shows. A change from another program that the board does not show yet stops it.
 Undo removes the copy only while its file is unchanged.
 
-**Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V on the board. When a new card at
+**Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V. When a new card at
 the pointer would cover another card, it goes beside that card. With no card
 selected, the first letter opens the card and is in it. A card shows its Markdown as a page, with links that open.
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
@@ -2940,7 +2942,18 @@ A new text card has the width of a note card. At each visit, fit its height to t
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
 **Duplicate** (Ctrl+D) puts copies of the selected cards in the next free space, with every field of the
 first ones, the same places to each other and the arrows between them. A note has one card on each canvas, so a
-selection with a note card has no copy.
+selection with a note card has no copy. Hold Alt during a drag to drop copies: the cards stay, and frames show where
+the copies land. Alt counts at the release.
+
+**Copy card** (Ctrl+C) and **Cut card** (Ctrl+X) take the selected cards, or a group with the cards that move with
+it, and the arrows between them. The clipboard holds them as JSON Canvas text with every field. **Paste** (Ctrl+V)
+puts the cards on the open canvas, with the lead card selected and one Undo. They go to the pointer if they cover no card there, or else in the next free
+space. A canvas keeps one card for each note: when it has a card of a pasted note, name the note and join the pasted
+arrows to that card. When it has them all, add only the arrows that are missing between them, and select the cards.
+Two cards of one note in the clipboard become one. A cut takes the words of an open card too, and its Undo
+brings the cards and the arrows back. Other text makes a text card. The
+three keys also act while a tab or a tool of the canvas has the keyboard, so the DM can go to another canvas and paste.
+In a text field they act on the words.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view

@@ -651,6 +651,7 @@ pub struct LayerMenu {
     items: Vec<MenuItem>,
     opens_at_first: bool,
     of_row: bool,
+    at_point: bool,
 }
 
 impl LayerMenu {
@@ -667,10 +668,13 @@ impl LayerMenu {
             items: Vec::new(),
             opens_at_first: false,
             of_row: false,
+            at_point: false,
         }
     }
 
-    pub fn at(self, at: Point<Pixels>) -> Div {
+    /// At the pointer. A long menu moves up until it fits in the window.
+    pub fn at(mut self, at: Point<Pixels>) -> Div {
+        self.at_point = true;
         div()
             .absolute()
             .left(at.x)
@@ -715,6 +719,12 @@ impl RenderOnce for LayerMenu {
         ));
         let menu = open_from(self.trigger, &self.id, false, column, window, cx);
         let pressed_at = open(window, cx).and_then(|popup| popup.pressed_at);
+        let id = self.id.clone();
+        let menu = menu.when(self.at_point, |menu| {
+            menu.child(super::on_prepaint(move |_, window, cx| {
+                super::layer::at_point(&id, window, cx);
+            }))
+        });
         menu.when_some(pressed_at.filter(|_| self.of_row), |menu, x| {
             menu.child(super::on_prepaint(move |_, window, cx| {
                 super::layer::start_at(&self.id, x, window, cx);

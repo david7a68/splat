@@ -900,14 +900,22 @@ impl State {
         }
     }
 
-    /// Change the canvas on screen. A file that changed outside refuses, and is read again.
-    fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+    /// Save the words of an open text card. False: they need a choice of the DM first.
+    fn settle_text(&mut self) -> bool {
         self.save_text();
         if self.unsaved_text().is_some() {
             self.error = Some(text::CHOOSE_FIRST.into());
-            return None;
+            return false;
         }
         self.finish_text();
+        true
+    }
+
+    /// Change the canvas on screen. A file that changed outside refuses, and is read again.
+    fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+        if !self.settle_text() {
+            return None;
+        }
         match self.tab_mut()?.follow_arrows(write) {
             Ok(did) => {
                 self.error = None;
@@ -1915,7 +1923,12 @@ pub(super) fn render(
         messages.child(kit::results::keep_messages_clear())
     });
     let panel = panel.children(messages).on_key_down(cx.listener(
-        |root, event: &gpui::KeyDownEvent, _, cx| {
+        |root, event: &gpui::KeyDownEvent, window, cx| {
+            if viewport::clipboard_key(root, event, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if event.keystroke.key == "escape"
                 && !cx.has_active_drag()
                 && !matches!(root.pages.canvas.mode, Mode::Form(_))

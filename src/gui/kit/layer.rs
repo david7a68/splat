@@ -143,6 +143,8 @@ fn room(window: &Window) -> Bounds<Pixels> {
 pub(super) struct Anchor {
     trigger: Bounds<Pixels>,
     room: Bounds<Pixels>,
+    /// The pointer opened the layer here. There is no control to keep in view.
+    at_point: bool,
 }
 
 pub fn attach(
@@ -244,7 +246,11 @@ fn placed(
             let anchor = if hidden {
                 super::menu::stand_in(&placed_id, window, cx)
             } else {
-                Some(Anchor { trigger, room })
+                Some(Anchor {
+                    trigger,
+                    room,
+                    at_point: false,
+                })
             };
             let anchors = &mut of(window, cx).anchors;
             match anchor {
@@ -286,7 +292,14 @@ pub(super) fn at_line(
             let mut room = room(window);
             room.origin.x = view.left();
             room.size.width = view.size.width;
-            of(window, cx).anchors.insert(key, Anchor { trigger, room });
+            of(window, cx).anchors.insert(
+                key,
+                Anchor {
+                    trigger,
+                    room,
+                    at_point: false,
+                },
+            );
         }))
         .child(placed_layer(id, false, Origin::Line, layer))
         .into_any_element()
@@ -310,10 +323,18 @@ fn placed_layer(
             {
                 return None;
             }
-            let Anchor { trigger, room } = trigger_of(&id, window, cx)?;
+            let Anchor {
+                trigger,
+                room,
+                at_point,
+            } = trigger_of(&id, window, cx)?;
             let width = room.size.width;
             let below = (room.bottom() - trigger.bottom() - XS).max(px(0.));
             let above = (trigger.top() - room.top() - XS).max(px(0.));
+            let tallest = match at_point {
+                true => room.size.height,
+                false => below.max(above),
+            };
             let min = if match_width {
                 trigger.size.width
             } else {
@@ -322,7 +343,7 @@ fn placed_layer(
             let mut child = gpui::div()
                 .min_w(min.min(width))
                 .max_w(width)
-                .child(layer(width, below.max(above)))
+                .child(layer(width, tallest))
                 .into_any_element();
             let parent = std::mem::replace(&mut of(window, cx).placing_layer, true);
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
@@ -339,6 +360,9 @@ fn placed_layer(
                     ..
                 }) if before + size.height <= above => up - before,
                 Origin::Passive(Side::Above) if size.height <= above => up,
+                _ if at_point && size.height > below.max(above) => {
+                    (room.bottom() - size.height).max(room.top())
+                }
                 _ if size.height <= below || below >= above => down,
                 _ => up,
             };
@@ -384,6 +408,13 @@ pub(super) fn start_at(id: &ElementId, x: Pixels, window: &Window, cx: &mut App)
     {
         trigger.size.width = trigger.right() - x;
         trigger.origin.x = x;
+    }
+}
+
+/// The layer can use the whole height of the window.
+pub(super) fn at_point(id: &ElementId, window: &Window, cx: &mut App) {
+    if let Some(anchor) = of(window, cx).anchors.get_mut(id) {
+        anchor.at_point = true;
     }
 }
 

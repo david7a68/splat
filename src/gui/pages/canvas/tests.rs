@@ -6859,6 +6859,223 @@ fn a_link_opens_its_canvas() {
 }
 
 /// Each arrow with the ID of the held one, before and after a write of Splat.
+/// Copy, cut, paste and Alt+drag, on one canvas and to another one that has a card of the same note.
+#[test]
+fn cards_go_to_another_canvas_through_the_clipboard() {
+    let mut shell = world("canvas-clipboard", 1200., 800.);
+    const OTHER: &str = "Canvases/Upstream.canvas";
+    let mara = |id: &str, x: i32| {
+        json!({"id":id,"type":"file","file":MARA,"splatNoteId":stable_id(MARA),
+               "x":x,"y":60,"width":276,"height":280})
+    };
+    let words = json!({"id":"tide","type":"text","text":"Low tide","color":"2","x":420,"y":100,
+                       "width":160,"height":80,"plugin":{"slot":7}});
+    let from = json!({
+        "nodes": [
+            {"id":"bank","type":"group","label":"West bank","x":400,"y":40,"width":220,"height":180},
+            mara("mara", 0), words,
+        ],
+        "edges": [{"id":"asks","fromNode":"mara","toNode":"tide","label":"Asks","plugin":1}],
+    });
+    let to = json!({
+        "nodes": [mara("old", 0), {"id":"gate","type":"text","text":"Gate","x":0,"y":420,"width":200,"height":80}],
+        "edges": [], "other": 1,
+    });
+    let (from, to) = (from.to_string(), to.to_string());
+    write(&mut shell, BOARD, &from);
+    write(&mut shell, OTHER, &to);
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    let doc = |shell: &mut Shell, file: &str| -> serde_json::Value {
+        serde_json::from_str(&read(shell, file)).unwrap()
+    };
+    let shift = gpui::Modifiers::shift();
+    let tide = "Canvas item Low tide";
+    let copy_both = |shell: &mut Shell| {
+        shell.click("Low water");
+        shell.click("Card Mara Venn");
+        let at = shell.expect_unclipped(tide).center();
+        shell.click_at_with(at, shift);
+        shell.press("ctrl-c");
+    };
+    copy_both(&mut shell);
+    assert_eq!(read(&mut shell, BOARD), from, "a copy writes nothing");
+    let clip: serde_json::Value = serde_json::from_str(&shell.clipboard_text().unwrap()).unwrap();
+    let source: serde_json::Value = serde_json::from_str(&from).unwrap();
+    assert_eq!(
+        clip["nodes"],
+        json!([source["nodes"][1], source["nodes"][2]])
+    );
+    assert_eq!(clip["edges"], source["edges"]);
+
+    // The tab has the keyboard. The note has a card there, so the arrow goes to that card.
+    shell.click("Upstream");
+    shell.press("ctrl-v");
+    shell.expect_contains("Pasted card. Mara Venn is already on this canvas.");
+    shell.capture("world-canvas-clipboard__pasted__1200x800");
+    let after = doc(&mut shell, OTHER);
+    assert_eq!(after["nodes"].as_array().unwrap().len(), 3);
+    let mut expected = source["nodes"][2].clone();
+    for field in ["id", "x", "y"] {
+        expected[field] = after["nodes"][2][field].clone();
+    }
+    assert_eq!(after["nodes"][2], expected, "every field of the first card");
+    assert_ne!(after["nodes"][2]["id"], "tide");
+    let mut arrow = source["edges"][0].clone();
+    arrow["id"] = after["edges"][0]["id"].clone();
+    (arrow["fromNode"], arrow["toNode"]) = (json!("old"), after["nodes"][2]["id"].clone());
+    assert_eq!(after["edges"], json!([arrow]));
+    assert_eq!(after["other"], 1);
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        after["nodes"][2]["id"].as_str()
+    );
+    shell.expect_focus(tide);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, OTHER), to, "one Undo");
+    assert_eq!(read(&mut shell, BOARD), from);
+
+    // At the pointer when no card is there, else beside the others.
+    shell.click("Low water");
+    shell.click(tide);
+    shell.press("ctrl-c");
+    shell.click("Upstream");
+    let free = shell.expect_unclipped("Canvas area").center() + point(px(60.), px(40.));
+    let gate = shell.expect_unclipped("Canvas item Gate");
+    for (at, exact) in [(free, true), (gate.center(), false)] {
+        hover(&mut shell, at);
+        shell.press("ctrl-v");
+        let card = shell.expect_unclipped(tide);
+        let near = (card.origin - at).magnitude() <= 5.;
+        assert_eq!(near, exact, "{card:?} at {at:?}");
+        assert!(
+            !card.intersects(&gate)
+                && !card.intersects(&shell.expect_unclipped("Canvas card Mara Venn"))
+        );
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, OTHER), to);
+    }
+    shell.press("escape");
+    shell.button_at(free, gpui::MouseButton::Right, Default::default());
+    shell.click(Query::menu("Paste"));
+    assert!((shell.expect_unclipped(tide).origin - free).magnitude() <= 5.);
+    shell.press("ctrl-z");
+
+    // The note is here already: its card is chosen, and nothing is written.
+    shell.click("Low water");
+    shell.click("Card Mara Venn");
+    shell.press("ctrl-c");
+    shell.click("Upstream");
+    shell.press("ctrl-v");
+    shell.expect_contains("Mara Venn is already on this canvas.");
+    assert_eq!(selected(&mut shell).as_deref(), Some("old"));
+    assert_eq!(read(&mut shell, OTHER), to);
+
+    // A cut of a group takes the cards that move with it.
+    shell.click("Low water");
+    let name = shell.text_bounds(|text| text == "West bank").unwrap();
+    shell.click_at(name.center());
+    shell.press("ctrl-x");
+    shell.expect_contains("Cut “West bank” and 1 card in it and 1 arrow.");
+    let rest = doc(&mut shell, BOARD);
+    assert_eq!(rest["nodes"], json!([source["nodes"][1]]));
+    shell.click("Upstream");
+    hover(&mut shell, free);
+    shell.press("ctrl-v");
+    let after = doc(&mut shell, OTHER);
+    let at = |n: usize, axis: &str| after["nodes"][n][axis].as_i64().unwrap();
+    assert_eq!(
+        (
+            after["nodes"][2]["label"].clone(),
+            after["nodes"][3]["text"].clone()
+        ),
+        (json!("West bank"), json!("Low tide"))
+    );
+    assert_eq!((at(3, "x") - at(2, "x"), at(3, "y") - at(2, "y")), (20, 60));
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, OTHER), to);
+    shell.click("Low water");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from, "Undo of the cut");
+
+    // A cut takes the words that the DM just typed.
+    shell.click(tide);
+    shell.press("enter ctrl-end");
+    shell.type_text(" now");
+    let name = shell.text_bounds(|text| text == "West bank").unwrap();
+    shell.button_at(name.center(), gpui::MouseButton::Right, Default::default());
+    shell.click(Query::menu("Cut group"));
+    let clip = shell.clipboard_text().unwrap();
+    assert!(clip.contains("Low tide now"), "{clip}");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"].as_array().unwrap().len(), 1);
+    shell.press("ctrl-z");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"][2]["text"], "Low tide now");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from);
+
+    // One press is one paste, also when X11 sends the key again.
+    shell.click(tide);
+    shell.press("ctrl-c");
+    shell.key_down("ctrl-v");
+    shell.key_down("ctrl-v");
+    shell.key_up("ctrl-v");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"].as_array().unwrap().len(), 4);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from);
+
+    // The menu has both actions. JSON that is no canvas stays text.
+    shell.click("Low water");
+    shell.right_click(tide);
+    shell.capture("world-canvas-clipboard__menu__1200x800");
+    shell.click(Query::menu("Cut card"));
+    assert_eq!(doc(&mut shell, BOARD)["nodes"].as_array().unwrap().len(), 2);
+    shell.press("ctrl-z");
+    shell.press("escape");
+    shell.clip(r#"{"nodes": 7}"#.to_owned());
+    shell.press("ctrl-v escape");
+    assert_eq!(
+        board(&mut shell).cards().last().unwrap().caption(),
+        r#"{"nodes": 7}"#
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from);
+
+    // Alt leaves the card in place and drops a copy. A note has no copy.
+    let alt = gpui::Modifiers {
+        alt: true,
+        control: true,
+        ..Default::default()
+    };
+    for (card, by) in [
+        (tide, point(px(-20.), px(260.))),
+        ("Card Mara Venn", point(px(40.), px(320.))),
+    ] {
+        let before = shell.expect_unclipped(card);
+        let start = before.center();
+        shell.mouse(MouseInput::Down, start, Default::default());
+        shell.mouse(MouseInput::Move, start + by * 0.5, alt);
+        shell.mouse(MouseInput::Move, start + by, alt);
+        assert_eq!(shell.expect_unclipped(card), before, "the card stays");
+        let landing = shell.expect_unclipped("Selection preview");
+        if card == tide {
+            assert!((landing.origin - before.origin - by).magnitude() <= 3.);
+            shell.capture("world-canvas-clipboard__alt-drag__1200x800");
+        }
+        shell.mouse(MouseInput::Up, start + by, alt);
+        let nodes = doc(&mut shell, BOARD)["nodes"].clone();
+        if card == tide {
+            let mut copy = source["nodes"][2].clone();
+            copy["id"] = nodes[3]["id"].clone();
+            (copy["x"], copy["y"]) = (json!(400), json!(360));
+            assert_eq!(nodes[3], copy);
+            assert_eq!(nodes[2], source["nodes"][2]);
+            shell.press("ctrl-z");
+        } else {
+            shell.expect_contains("Duplicate only the other cards.");
+        }
+        assert_eq!(read(&mut shell, BOARD), from);
+    }
+}
+
 #[test]
 fn held_arrows_follow_only_their_own_arrow() {
     use super::{Ends, Field, Form, SavedWords, Selected, Selection, Tab};
