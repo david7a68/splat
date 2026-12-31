@@ -162,6 +162,8 @@ pub(crate) struct Link {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
     pub words: Words,
+    /// The place in the source for a caret when no word shows it.
+    pub caret: Option<usize>,
     pub links: Vec<Link>,
 }
 
@@ -1041,7 +1043,7 @@ impl Reader<'_> {
                     table.starts.push(self.lines.start_at(range.start));
                 }
             }
-            Tag::TableCell => self.cell(),
+            Tag::TableCell => self.cell(range),
             _ => {}
         }
     }
@@ -1113,7 +1115,7 @@ impl Reader<'_> {
                     return;
                 };
                 for cell in excess_cells(&self.note[range.clone()], range.start, head) {
-                    self.cell();
+                    self.cell(cell.clone());
                     let (look, line) = self.look(false);
                     for piece in outside(&cell, &self.comments) {
                         let words = self.note[piece.clone()].replace("\\|", "|");
@@ -1197,10 +1199,22 @@ impl Reader<'_> {
         found
     }
 
-    fn cell(&mut self) {
-        if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
-            row.push(Cell::default());
-        }
+    fn cell(&mut self, range: Range<usize>) {
+        let Some(table) = &mut self.table else { return };
+        let (Some(row), Some(&start)) = (table.rows.last_mut(), table.starts.last()) else {
+            return;
+        };
+        let words = self.note[range.clone()].trim_end();
+        let caret = match words.is_empty() {
+            true => range.start + range.len() / 2,
+            false => range.start + words.len(),
+        };
+        // The parser puts a cell that the row does not have after the row.
+        let line = self.note[start..].lines().next().unwrap_or_default();
+        row.push(Cell {
+            caret: Some(caret.min(start + line.trim_end().len())),
+            ..Cell::default()
+        });
     }
 
     fn embedded(&self, range: &Range<usize>) -> Option<Embedded> {
@@ -1496,7 +1510,7 @@ impl Reader<'_> {
             && let Some(header) = first.filter(|cell| cell.words.text.trim().is_empty())
         {
             let die = dice.strip_prefix('1').filter(|die| die.starts_with('d'));
-            *header = Cell::plain(die.unwrap_or(dice));
+            header.words = Cell::plain(die.unwrap_or(dice)).words;
         }
         let rule = self.note[range.clone()].find('\n').filter(|_| linked);
         let control = marker.is_some().then_some(range.start + rule.unwrap_or(0));

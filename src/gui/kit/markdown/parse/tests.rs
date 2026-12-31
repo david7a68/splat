@@ -20,7 +20,7 @@ fn reader(note: &str) -> Vec<Block> {
 
 /// The blocks in words: `<label>` is a link, `[mark]` a list's mark.
 fn shown(blocks: &[Block]) -> Vec<String> {
-    let linked = |Cell { words, links }: &Cell| {
+    let linked = |Cell { words, links, .. }: &Cell| {
         let mut text = words.text.clone();
         for link in links.iter().rev() {
             text.insert(link.range.end, '>');
@@ -44,7 +44,12 @@ fn shown(blocks: &[Block]) -> Vec<String> {
                 .as_ref()
                 .map(|lead| format!("[{}]", lead.text.trim_end()));
             let (words, links) = (p.words.clone(), p.links.clone());
-            lead.unwrap_or_default() + &linked(&Cell { words, links })
+            lead.unwrap_or_default()
+                + &linked(&Cell {
+                    words,
+                    links,
+                    caret: None,
+                })
         }
         Block::QuoteStart(Quote::Plain) => "quote".to_owned(),
         Block::QuoteStart(kind) => format!("quote {kind:?}"),
