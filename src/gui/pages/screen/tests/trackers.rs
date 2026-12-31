@@ -100,7 +100,7 @@ fn only_a_whole_quick_action_skips_the_undo_and_redo_question() {
 
     // The value can also identify this press, but not when the scroll view cuts it.
     let tiles = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "all", "col": 0, "row": 0, "cols": 4, "rows": 1, "tabs": [{ "id": "view", "kind": "trackers" }] },
+        { "id": "all", "col": 0, "row": 0, "cols": 4, "rows": 2, "tabs": [{ "id": "view", "kind": "trackers" }] },
         { "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "due" }] }
     ] } ] }"#;
     write_screen(&mut shell, tiles);
@@ -1004,6 +1004,11 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.read_app(|app| app.trackers.ledger.changes.len()),
         recorded.changes.len() - 1
     );
+    // Done closed this Bell. The roll no longer has a visible notice of its own.
+    let undone = shell.read_app(|app| app.trackers.ledger.clone());
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), undone);
     shell.press("ctrl-shift-z");
     assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), recorded);
     assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1));
