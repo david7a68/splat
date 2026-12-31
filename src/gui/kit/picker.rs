@@ -822,8 +822,8 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
                 Proposal::Blocked(why) => unusable = Some(why.into()),
             }
         }
-        let clear = choices.clear.as_ref();
-        let clear = clear.is_some_and(|clear| clear.to_lowercase().starts_with(&words));
+        let command = choices.clear.as_ref().map(|label| label.to_lowercase());
+        let clear = command.as_ref().is_some_and(|label| label.starts_with(&words));
         let layout = Layout::new(
             clear,
             creates && unusable.is_none(),
@@ -840,8 +840,11 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         } else if !suggests {
             None
         } else if clear && named {
-            // The words can start a row too, and Clear can be a new object.
-            let row = source.starting(view, &matches, &words);
+            // Prefer a matching name to part of a command, even if the match is
+            // inside the name (e.g. “no” in “Session 2: North road”).
+            let partial = command.as_deref() != Some(words.as_str());
+            let row = source.starting(view, &matches, &words)
+                .or((partial && layout.matches > 0).then_some(0));
             Some(row.map_or(Slot::Clear, Slot::Row))
         } else {
             let best = source.preselect(view, &matches, &words);

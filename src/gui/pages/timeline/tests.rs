@@ -930,6 +930,45 @@ fn repeated_session_numbers_keep_the_destination_and_filter_in_view() {
     assert!(views.minimum.1 < views.full_4k.1 && views.desktop.1 <= views.full_4k.1);
 }
 
+#[test]
+fn a_matching_session_comes_before_a_partial_command() {
+    let mut shell = Shell::new("timeline-session-match", Seed::Campaign);
+    new_session_on_page(&mut shell, "Alpine North road");
+    let road = shell.selected_session().unwrap();
+    new_session(&mut shell, "Watch");
+    let playing = shell.selected_session().unwrap();
+    shell.click_through(&["Play session", "id:nav-Timeline", "Start Day 1"]);
+    let day = events(&mut shell)[0].id.clone();
+    shell.click(&row(&day));
+    let change = "Session of this event";
+    shell.type_in(change, "no");
+    shell.press("enter");
+    assert_eq!(event(&mut shell, &day).session, Some(road));
+    shell.type_in(change, "no");
+    shell.press("up enter");
+    assert_eq!(event(&mut shell, &day).session, None, "explicit No session");
+    shell.type_in(change, "Watch");
+    shell.press("enter");
+    assert_eq!(event(&mut shell, &day).session, Some(playing));
+    shell.type_in(change, "no s");
+    shell.press("enter");
+    assert_eq!(event(&mut shell, &day).session, None, "only No session matches");
+
+    shell.type_in(ADD_TO, "no");
+    shell.press("enter");
+    shell.click_through(&["Add Travel", "Add Major event"]);
+    let all = events(&mut shell);
+    assert_eq!(all.len(), 3);
+    assert_eq!([all[1].session, all[2].session], [Some(road); 2]);
+    assert_eq!(current_session(&mut shell), Some(playing));
+    shell.type_in("Show one session", "al");
+    shell.press("enter");
+    assert_eq!(rows(&mut shell), [1, 2]);
+    shell.type_in("Show one session", "al");
+    shell.press("up enter");
+    assert_eq!(rows(&mut shell), [0, 1, 2], "explicit All sessions");
+}
+
 /// New events go to the chosen session, and play stays in its own.
 #[test]
 fn add_to_keeps_the_live_session() {
@@ -1949,6 +1988,8 @@ fn dismiss(shell: &mut Shell) {
 #[test]
 fn a_journeys_checks() {
     let mut shell = Shell::new("timeline-checks", Seed::Campaign);
+    let north = ROAD.replace("On the road", "Old North Road").replace("key=road", "key=north");
+    fs::write(shell.campaign().path.join("North.md"), north).unwrap();
     add_road(&mut shell);
     new_session_on_page(&mut shell, "The Crossing");
     crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
@@ -1972,6 +2013,13 @@ fn a_journeys_checks() {
         }
         dismiss(&mut shell);
         shell.scroll_into_view(&table);
+        shell.type_in(&table, "no");
+        shell.press("enter");
+        assert_eq!(
+            event(&mut shell, &journey).checks_table.as_deref(),
+            Some("north"),
+            "{host}: the matching table comes before No checks"
+        );
         shell.click_through(&[&table, "On the road"]);
         assert_eq!(
             event(&mut shell, &journey).checks_table.as_deref(),

@@ -6008,6 +6008,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
 fn a_note_joins_a_canvas_from_world_and_by_filter() {
     let mut shell = Shell::new("world-canvas-find", Seed::Campaign);
     low_water(&mut shell);
+    write(&mut shell, "Canvases/Old Nest.canvas", r#"{"nodes":[],"edges":[]}"#);
     let named = "splat_type: npc\naliases: [The Factor]";
     let words = read(&mut shell, MARA).replace("splat_type: npc", named);
     write(
@@ -6037,6 +6038,10 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     assert_eq!(cards("The ferry"), 1, "a note has one card on a canvas");
     shell.click_through(&["More actions for Mara Venn", "Choose canvas…"]);
     shell.capture("world-canvas__destination__1200x800");
+    shell.insert_text("ne");
+    shell.press("enter");
+    assert_eq!(cards("Old Nest"), 1, "an existing canvas before New canvas");
+    shell.click_through(&["id:world-view-Notes", "More actions for Mara Venn", "Choose canvas…"]);
     shell.type_in("New canvas…", "Newt crossing");
     shell.press("enter");
     assert_eq!((cards("Newt crossing"), cards("The ferry")), (1, 1));
