@@ -19,10 +19,9 @@ enum Saved {
 
 impl AdHoc {
     fn draft_name(&self) -> String {
-        self.picked.as_ref().map_or_else(
-            || self.query.clone(),
-            |it| it.choice_name(),
-        )
+        self.picked
+            .as_ref()
+            .map_or_else(|| self.query.clone(), |it| it.choice_name())
     }
 
     pub(super) fn draft_label(&self) -> String {

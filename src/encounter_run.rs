@@ -3208,7 +3208,10 @@ mod tests {
         plan.join_from_plan(groups[1].clone()).unwrap();
         assert_eq!(plan.undo_label(), "Undo: add Reserve · South");
         plan.undo();
-        assert_eq!(plan.redo_label().as_deref(), Some("Redo: add Reserve · South"));
+        assert_eq!(
+            plan.redo_label().as_deref(),
+            Some("Redo: add Reserve · South")
+        );
     }
 
     #[test]

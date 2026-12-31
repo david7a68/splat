@@ -341,7 +341,10 @@ fn group_row(
         Some(reason) => (field.disabled(true), format!("Cannot join now: {reason}")),
         None => {
             let blank = run.group_blank_initiative(group);
-            (field.placeholder(blank.placeholder()), blank.hint().to_owned())
+            (
+                field.placeholder(blank.placeholder()),
+                blank.hint().to_owned(),
+            )
         }
     };
     let words = if group.warnings.is_empty() {

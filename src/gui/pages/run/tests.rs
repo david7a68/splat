@@ -3556,7 +3556,9 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
             ..Default::default()
         })
         .unwrap();
-        let original = crate::content_workspace::note_id(&sheet).unwrap().to_string();
+        let original = crate::content_workspace::note_id(&sheet)
+            .unwrap()
+            .to_string();
         for (file, id) in files.into_iter().zip(ids) {
             let text = sheet.replace(&original, &id.to_string());
             let path = format!("Characters/{file}");
@@ -3594,8 +3596,12 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
         room
     });
     assert!(views.minimum.height < views.narrow.height);
-    assert!(views.compact.height < views.desktop.height && views.desktop.height < views.tall.height);
-    assert!(views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width);
+    assert!(
+        views.compact.height < views.desktop.height && views.desktop.height < views.tall.height
+    );
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
 }
 
 #[test]
@@ -3756,7 +3762,14 @@ fn arrivals_count_only_the_groups_this_encounter_can_find() {
         "splat_id: {lost}\nsplat_kind: encounter_group\nsplat_name: West Scouts\nsplat_encounter_group:\n  side: enemies\n  encounter: {{id: {owner}}}\n  members:\n  - creature: {{id: {gone}}}\n    count: 1\n"
     );
     note(&mut shell, "Encounter Groups/West Scouts.md", &fields);
-    let reason = shell.read_run(|run| run.arrival_offer.get(&lost).unwrap().problem.clone().unwrap());
+    let reason = shell.read_run(|run| {
+        run.arrival_offer
+            .get(&lost)
+            .unwrap()
+            .problem
+            .clone()
+            .unwrap()
+    });
     let total = shell.expect_unclipped("Initiative total for West Scouts");
     shell.hint_at(total.center(), "");
     shell.expect_contains(&format!("Cannot join now: {reason}"));
@@ -3951,10 +3964,16 @@ fn a_creature_is_found_or_made_up_and_joins() {
             run.add_creature_from_form();
         }
     });
-    assert_eq!(shell.read_run(Run::undo_label), format!("Undo: add {long} 2"));
+    assert_eq!(
+        shell.read_run(Run::undo_label),
+        format!("Undo: add {long} 2")
+    );
     let undo = shell.expect_unclipped("id:run-undo");
     let shown = shell.drawn_in(undo);
-    assert!(shown.contains("add Gho") && shown.contains("… 2"), "{shown}");
+    assert!(
+        shown.contains("add Gho") && shown.contains("… 2"),
+        "{shown}"
+    );
     shell.capture_step("run-add-creature__05-numbered-undo");
 }
 

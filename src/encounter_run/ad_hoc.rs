@@ -523,7 +523,8 @@ pub struct MemberToJoin {
 impl MemberToJoin {
     /// A draft for the next Add cannot replace an absent row's existing total.
     pub fn needs_total(&self, run: &Run) -> bool {
-        self.absent.is_none_or(|index| run.rows()[index].initiative.is_none())
+        self.absent
+            .is_none_or(|index| run.rows()[index].initiative.is_none())
     }
 }
 
