@@ -258,7 +258,7 @@ fn gallery_layouts() {
     shell.turn_wheel(shown.center(), 1e5);
     let away = shell.expect_bounds(level, "scrolled out of view");
     assert!(away.top() > gpui::px(800.));
-    shell.resize(1200., 640.);
+    shell.display_frame(std::time::Duration::from_millis(16));
     assert_eq!(shell.expect_bounds(level, "still off screen"), away);
     shell.press("left");
     shell.expect_focus(level);
