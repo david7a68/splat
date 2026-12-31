@@ -1,5 +1,5 @@
 use super::reveal::Align;
-use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, XS, colors};
+use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, S, XS, colors};
 use gpui::{
     App, Bounds, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, Stateful, Styled, WeakFocusHandle, Window,
@@ -122,6 +122,8 @@ pub(super) struct Seen {
     page_ask: Option<(Bounds<Pixels>, Align)>,
     word: Option<Word>,
     in_view: Option<WeakFocusHandle>,
+    /// Last clear bottom edge while the focused one-line field was in view.
+    field_bottom: Option<Pixels>,
     /// The press that goes on now does not move the keyboard.
     pub(super) stays: bool,
 }
@@ -136,6 +138,9 @@ pub fn note_focus(window: &Window, cx: &mut App) {
     };
     let again = std::mem::take(&mut seen.again);
     seen.last = now.as_ref().map(FocusHandle::downgrade);
+    if moved {
+        seen.field_bottom = None;
+    }
     seen.arrived = moved && now.is_some();
     let restored = seen.restored.take() == seen.last;
     seen.due = (seen.arrived && !restored || again) && window.last_input_was_keyboard();
@@ -323,6 +328,26 @@ where
 
 pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl IntoElement> {
     due(focus, window, cx).then(ask_to_be_seen)
+}
+
+/// A footer can shrink the column before the window notice takes its place above it.
+/// Follow both moves, but let the DM scroll away from the field.
+pub(super) fn keep_field_visible() -> impl IntoElement {
+    super::on_prepaint(|mut field, window, cx| {
+        let mut view = window.content_mask().bounds;
+        // A result over the other column leaves this field clear.
+        view.origin.x = field.left();
+        view.size.width = field.size.width;
+        let bottom = view.bottom() - super::results::over(view, window, cx);
+        let seen = &mut super::layer::of(window, cx).focus;
+        let covered = field.bottom() > bottom && seen.field_bottom.is_some_and(|old| bottom < old);
+        let visible = field.top() >= view.top() && field.bottom() <= bottom;
+        seen.field_bottom = (visible || covered).then_some(bottom);
+        if covered {
+            field.size.height += S;
+            super::reveal::ask(field, Align::Least, window, cx);
+        }
+    })
 }
 
 fn ask_to_be_seen() -> impl IntoElement {

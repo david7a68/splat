@@ -872,8 +872,9 @@ impl RenderOnce for TextField {
                 }
             });
         }
-        let frame =
-            super::row_control(frame).children(super::focus::field_ask(&keyboard, window, cx));
+        let frame = super::row_control(frame)
+            .children(super::focus::field_ask(&keyboard, window, cx))
+            .children(focused.then(super::focus::keep_field_visible));
         #[cfg(test)]
         let frame = if value.is_empty() && !set.placeholder.is_empty() {
             let hint = input.read(cx).presentation().placeholder().clone();

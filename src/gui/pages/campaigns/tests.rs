@@ -1125,8 +1125,14 @@ fn failed_refresh_keeps_the_folder_draft_and_names_the_repair() {
             std::fs::write(&file, text.replacen(&campaign.id.to_string(), "broken", 1)).unwrap();
             shell.press("f5");
             shell.wait_until("the failed refresh", |root| !root.app.encounters.busy());
+            shell.settle();
             shell.expect_contains("last settings it could read");
-            shell.expect_unclipped("Check Packages");
+            shell.expect_focus(&field);
+            let input = shell.expect_unclipped(&field);
+            let repair = shell.expect_unclipped("Check Packages");
+            let notice = shell.expect_unclipped("Window results");
+            assert!(!notice.intersects(&input) && !notice.intersects(&repair));
+            assert!(input.bottom() <= repair.top());
             assert_eq!(folder(shell), draft);
             shell.capture_layout("campaign-settings-refresh-link");
             shell.click("Rules and runs");
@@ -1140,10 +1146,12 @@ fn failed_refresh_keeps_the_folder_draft_and_names_the_repair() {
             shell.click_through(&["Try again", "Link and folder"]);
             shell.expect_no_target("Check Packages", "the repair resolved the failure");
             assert_eq!(folder(shell), draft);
-            fallback.left() > rule.right()
+            (fallback.left() > rule.right(), input.size.width)
         });
-    assert!(!sizes.minimum && !sizes.narrow);
-    assert!(sizes.compact && sizes.desktop && sizes.tall && sizes.full_4k);
+    assert!(!sizes.minimum.0 && !sizes.narrow.0);
+    assert!(sizes.compact.0 && sizes.desktop.0 && sizes.tall.0 && sizes.full_4k.0);
+    assert!(sizes.compact.1 < sizes.desktop.1);
+    assert_eq!(sizes.desktop.1, sizes.full_4k.1);
 }
 
 fn run_settings_read(shell: &mut Shell) {

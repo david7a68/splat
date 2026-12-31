@@ -244,4 +244,22 @@ fn gallery_layouts() {
             shell.expect_unclipped(button);
         }
     }
+
+    // The lower field stays in view when the page shrinks, unless the DM scrolled away.
+    let mut shell = harness::Shell::sized("gallery-field", Seed::Campaign, 1200., 2160.);
+    shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
+    let level = "id:g-level";
+    shell.type_in(level, "2");
+    let before = shell.expect_unclipped(level);
+    assert!(before.top() > gpui::px(800.));
+    shell.resize(1200., 800.);
+    shell.expect_focus(level);
+    let shown = shell.expect_unclipped(level);
+    shell.turn_wheel(shown.center(), 1e5);
+    let away = shell.expect_bounds(level, "scrolled out of view");
+    assert!(away.top() > gpui::px(800.));
+    shell.resize(1200., 640.);
+    assert_eq!(shell.expect_bounds(level, "still off screen"), away);
+    shell.press("left");
+    shell.expect_focus(level);
 }
