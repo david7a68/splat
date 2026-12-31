@@ -39,7 +39,7 @@ pub(super) struct Layout {
 
 /// The room that some cards take in the file.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Part {
+pub(in crate::gui::pages::canvas) struct Part {
     spread: Rect,
     /// The furthest left and top edges. At a low zoom a card there keeps its minimum size.
     last: Point<Pixels>,
