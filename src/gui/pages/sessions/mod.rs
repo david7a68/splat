@@ -371,6 +371,13 @@ fn content(sessions: &Sessions) -> Content {
     }
 }
 
+/// The notebook shares what is left after the rail. Keep this split when the DM
+/// shows or hides the left panel, so Lookup and the session title stay put.
+pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
+    (root.app.page == crate::Page::Sessions && root.app.sessions.gv_has_draft())
+        .then(|| px(crate::design::side_panel_width(f32::from(room))))
+}
+
 pub(crate) fn beside_draft(sessions: &Sessions) -> (crate::sessions::page::Panel, bool) {
     let (panel, shown) = sessions.gv_left_panel();
     (
@@ -553,8 +560,13 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .opens_form()
         .hint(kit::new_key::hint("New session"))
         .on_click(kit::clicked(cx, new_item));
+    let scope = crate::design::count(
+        count,
+        "numbered note as a session",
+        "numbered notes as sessions",
+    );
     let use_them =
-        kit::Button::primary("session-use-old", "Use them as sessions")
+        kit::Button::primary("session-use-old", format!("Use {scope}"))
             .on_click(kit::clicked(cx, move |root| {
                 root.app.sessions.use_reviewed(old.clone())
             }));

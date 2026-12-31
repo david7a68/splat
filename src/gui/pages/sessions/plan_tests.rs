@@ -2190,7 +2190,7 @@ fn undo_of_a_conversion_keeps_the_planned_setups() {
     .unwrap();
     shell.refresh_sessions();
     shell.show_page(Page::Sessions);
-    shell.click("Use them as sessions");
+    shell.click("Use 2 numbered notes as sessions");
     let before = fs::read(&other).unwrap();
     undo_with_planned_setups(&mut shell, "Undo use as sessions", "conversion");
     assert_eq!(fs::read(&other).unwrap(), before);

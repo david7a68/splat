@@ -621,6 +621,7 @@ impl SplatRoot {
         let window = f32::from(window.viewport_size().width);
         let natural = pages::encounters::lookup_width(self, room)
             .or_else(|| pages::library::lookup_width(self, room))
+            .or_else(|| pages::sessions::lookup_width(self, room))
             .unwrap_or_else(|| px(crate::design::side_panel_width(window)));
         let range = theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH;
         kit::EdgeColumn::new(key, kit::edge::Side::Right, natural, range)
