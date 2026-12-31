@@ -1223,7 +1223,9 @@ fn event_details(
     }
     let hint = checks::setup_hint(root, &event);
     let journey = travel::shown(&event);
-    let block = journey.then(|| travel_block(root, rows, at, width, cx));
+    let (length, checks) = journey
+        .then(|| travel_block(root, rows, at, width, cx))
+        .unzip();
     let title = detail::event_field(&key, "Title", |event| &mut event.title, event.title, cx);
     let notes = id(format!("plan-event-notes-{key}"));
     let notes = notes::field(root, &key, notes, 2, window, cx);
@@ -1236,12 +1238,13 @@ fn event_details(
     });
     let to = PlanAct::OpenEventOnTimeline(key.clone());
     let link = id(format!("plan-event-timeline-{key}"));
-    let column = column
-        .when(journey, |column| {
-            column.relative().child(kit::results::keep_clear())
+    // The result of choosing a table must leave the rolls and the next fields clear.
+    let fields = kit::v_flex()
+        .gap(XS)
+        .when(journey, |fields| {
+            fields.relative().child(kit::results::keep_clear())
         })
-        .children(hint)
-        .children(block)
+        .children(checks)
         .child(kit::field("Title", None, None, title))
         .child(notes)
         .children(ruling)
@@ -1251,7 +1254,8 @@ fn event_details(
                 .child(kit::Link::new(link, "Timeline").on_click(go(cx, to)))
                 .child(kit::results::keep_clear()),
         );
-    Some(column.into_any_element())
+    let details = kit::v_flex().children(length).child(fields);
+    Some(column.children(hint).child(details).into_any_element())
 }
 
 /// **How long** of the open journey, then its checks.
@@ -1261,7 +1265,7 @@ fn travel_block(
     at: usize,
     width: Pixels,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (Div, AnyElement) {
     let tables = root.app.lookup.index();
     let tables = tables.map(|index| index.loot_sources().tables.clone());
     let tables = tables.unwrap_or_default();
@@ -1273,11 +1277,7 @@ fn travel_block(
         detail::event_field(&key, "How long", |event| &mut event.duration, length, cx).focus(focus);
     let length = detail::length_field(field, &event.duration, travel::span(start, &event.duration));
     let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, rows), width, cx);
-    kit::v_flex()
-        .pt(XS)
-        .child(length)
-        .child(block)
-        .into_any_element()
+    (div().pt(XS).child(length), block)
 }
 
 /// The end of a played fight: its players' HP in the order of the party, and its Log, newest
