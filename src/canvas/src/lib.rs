@@ -1632,9 +1632,26 @@ mod tests {
         let mut saved = serde_json::to_value(linked).unwrap();
         let current: TextCard = serde_json::from_value(saved.clone()).unwrap();
         assert!(current.emptied(&board));
+        let mut prior = saved.clone();
+        prior.as_object_mut().unwrap().remove("written_node");
+        let earlier: TextCard = serde_json::from_value(prior).unwrap();
+        assert!(!earlier.emptied(&board), "keep a card without its original shape");
         saved.as_object_mut().unwrap().remove("original_arrow");
         let earlier: TextCard = serde_json::from_value(saved).unwrap();
         assert!(!earlier.emptied(&board), "keep an arrow of unknown origin");
+
+        let mut plain = TextCard::new(&board, (0, 0), "Sunset".into());
+        plain.save(&mut board, (276, 100)).unwrap();
+        plain.words.push_str(" on the river");
+        plain.save(&mut board, (276, 160)).unwrap();
+        plain.words.clear();
+        assert!(plain.emptied(&board));
+        let mut other: Value = serde_json::from_slice(&board.bytes).unwrap();
+        let node = other["nodes"].as_array_mut().unwrap().last_mut().unwrap();
+        node["custom"] = json!({"notes": "The ford floods at night."});
+        outside::write(&board.path, other.to_string()).unwrap();
+        board.refresh().unwrap();
+        assert!(!plain.emptied(&board), "keep an outside field on an unlinked card");
     }
 
     #[test]

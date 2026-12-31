@@ -3502,7 +3502,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     let mut expected = file.clone();
     expected["nodes"][0]["color"] = json!("4");
     for way in [
-        "now", "later", "label", "arrow", "parallel", "replaced", "colour",
+        "now", "later", "label", "arrow", "parallel", "replaced", "colour", "card",
     ] {
         pull(&mut shell);
         shell.click("Text card");
@@ -3523,6 +3523,13 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
             }
             "replaced" => outside["edges"][0]["id"] = json!("another"),
             "colour" => outside["edges"][0]["color"] = json!("3"),
+            "card" => {
+                let node = outside["nodes"].as_array_mut().unwrap().last_mut().unwrap();
+                node["x"] = json!(711);
+                node["height"] = json!(347);
+                node["color"] = json!("2");
+                node["annotation"] = json!("Watch the east gate");
+            }
             "arrow" => {
                 let mut back = outside["edges"][0].clone();
                 back["id"] = json!("back");
@@ -3550,6 +3557,11 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
             assert_eq!(left["edges"], json!([]), "{way}");
         } else {
             assert_eq!(left["edges"], outside["edges"], "{way}");
+            if way == "card" {
+                let mut kept = outside["nodes"].clone();
+                kept.as_array_mut().unwrap().last_mut().unwrap()["text"] = json!("");
+                assert_eq!(left["nodes"], kept, "overwrite only the words");
+            }
             assert_eq!(
                 left["nodes"].as_array().unwrap().last().unwrap()["text"],
                 ""
