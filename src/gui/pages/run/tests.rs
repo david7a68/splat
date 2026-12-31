@@ -357,9 +357,9 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     });
     assert_eq!(both(&mut shell), partial);
     shell.expect_words("1 of 2 targets at level 4");
-    for (words, label) in [
-        ("Exhaustion 4", "label:Exhaustion 4"),
-        ("Exhaustion 2", "label:Exhaustion"),
+    for (words, label, removal) in [
+        ("Exhaustion 4", "label:Exhaustion 4", "exhaustion 4 → 0"),
+        ("Exhaustion 2", "label:Exhaustion", "remove Exhaustion"),
     ] {
         give(&mut shell, &name, words);
         assert!(both(&mut shell)[0].contains(words));
@@ -368,6 +368,14 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         shell.expect_accessible_toggle("Button", spoken, "True");
         shell.press("left e x");
         shell.expect_accessible_focus(spoken);
+        let levels = both(&mut shell);
+        shell.press("space");
+        let step = format!("{removal} for 2 participants");
+        assert_eq!(shell.read_run(Run::undo_label), format!("Undo: {step}"));
+        assert!(both(&mut shell).iter().all(|words| !words.contains("Exhaustion")));
+        on_run(&mut shell, Run::undo);
+        assert_eq!(both(&mut shell), levels);
+        assert_eq!(shell.read_run(Run::redo_label), Some(format!("Redo: {step}")));
         on_run(&mut shell, |run| {
             run.undo();
         });

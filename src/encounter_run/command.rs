@@ -443,11 +443,15 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     // Two hits on one row are not two participants.
     let rows: HashSet<_> = commands.iter().filter_map(Command::row).collect();
     let many = rows.len() > 1 && rows.len() == commands.len() && commands.windows(2).all(same);
-    // A single amount can describe the step only if every row got that amount.
+    // One amount or level can describe the step only if all rows agree.
     let mut amounts = commands.iter().filter_map(|command| match command {
         Command::Damage(_, n) | Command::Hit(_, n, _) => Some(("damage", *n)),
         Command::Heal(_, n) => Some(("healing", *n)),
         Command::TempHp(_, n) => Some(("temporary HP", *n)),
+        Command::RemoveCondition(row, at) => {
+            let condition = next.participants.get(*row)?.conditions.get(*at)?;
+            Some(("remove Exhaustion", i64::from(view::exhaustion(condition.name())?)))
+        }
         _ => None,
     });
     let summary = match amounts.next() {

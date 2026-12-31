@@ -4150,7 +4150,8 @@ gives it to the others. A target that has it keeps it, with its time. The condit
 encounter or group, and Party show the level beside Exhaustion. Screen readers use the whole button
 or checkbox label, including the level. In a fight, type the condition name to find it. Give the
 button a level when all targets have it and agree. When only some have it, put their common level
-with the count instead.
+with the count instead. Undo and Redo name the level removed when all agree.
+For different levels they say `remove Exhaustion`, and the log keeps each creature’s own level.
 A press adds level 1 to those who have none. Concentrate waits for one creature, also
 by Alt+C. Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
