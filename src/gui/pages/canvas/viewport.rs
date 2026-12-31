@@ -1849,13 +1849,22 @@ fn remove_group(root: &mut SplatRoot, id: &str) {
     }
 }
 
+/// Follow the only head. With two heads or none, keep the file's order.
+fn direction(edge: &Edge) -> (&str, &str) {
+    match edge.heads() {
+        [true, false] => (&edge.to, &edge.from),
+        _ => (&edge.from, &edge.to),
+    }
+}
+
 /// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
 fn arrow_rows(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     layout: &geometry::Layout,
     id: &str,
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::MenuItem> {
+    super::controls::index_cards(root);
     let Some(board) = super::board(root) else {
         return Vec::new();
     };
@@ -1863,11 +1872,12 @@ fn arrow_rows(
     let mut seen = HashMap::new();
     let rows = layout.outgoing(board, id).enumerate();
     let rows = rows.map(|(row, (index, edge))| {
-        let mut words = super::title(root, &edge.to);
+        let (_, to) = direction(edge);
+        let mut words = super::controls::card_name(root, to);
         if !edge.label.is_empty() {
             words = format!("{words} · {}", edge.label);
         }
-        let count = seen.entry(words.clone()).or_insert(0);
+        let count = seen.entry((to, &edge.label)).or_insert(0);
         *count += 1;
         let words = match *count {
             1 => format!("Arrow to {words}…"),
@@ -2982,6 +2992,9 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
+    if !visible.lines.is_empty() {
+        super::controls::index_cards(root);
+    }
     let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
@@ -3001,7 +3014,8 @@ pub(super) fn render(
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
         for (index, line) in visible.lines.iter().enumerate() {
-            let from = line.edge(super::board(root).unwrap()).from.clone();
+            let (from, _) = direction(line.edge(super::board(root).unwrap()));
+            let from = from.to_owned();
             let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
             targets.entry(from).or_default().push(stop);
             labels.extend(label.filter(|_| moved != Some(line.index())));

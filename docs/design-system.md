@@ -3195,14 +3195,18 @@ The other end, the label and the colour stay. On empty space, on the card of the
 after Escape, the arrow goes back. Hide the dots when the arrow is too short for two 24 px targets, and a dot
 that would cover any arrow’s visible words or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
+Name the target in the menu and the bar’s hint. With one head, go to the card it points to.
+With two heads or none, go to the second card in the file. Back returns to the other card.
+Use this same direction for the outgoing arrows of each card and their Tab order.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
 **Arrow colour…** opens the colours of **Card colour…**. **Heads…** offers **One end**, **Both ends** and **No heads**.
 A tick marks the present choice. An imported RGB colour has no tick and stays until the DM picks another. A single head
 at the start also counts as **One end**, and choosing that leaves it there. From both ends or none, **One end** puts the head
 at the end. Write only the field that changes, and leave out a JSON Canvas default. The arrow stays selected
 and shows its new colour at once. If the file changed outside Splat, write nothing and say so.
-The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`. Number the
-second of two equal rows: `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
+The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`.
+Use the names, folders and numbers from **Find a card** for both ends. Number equal arrows to the same card
+separately, as in `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
 in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
 When Splat moves an end, also with Undo, the selection and the unfinished words stay with the arrow.

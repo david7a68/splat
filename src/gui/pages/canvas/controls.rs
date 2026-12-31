@@ -83,7 +83,7 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     shown
 }
 
-fn index_cards(root: &mut SplatRoot) {
+pub(super) fn index_cards(root: &mut SplatRoot) {
     let Some(board) = board(root) else { return };
     let generation = root.app.lookup.index().map(|index| index.generation());
     let source = Some((board.revision(), generation));
@@ -122,16 +122,19 @@ fn index_cards(root: &mut SplatRoot) {
     };
 }
 
-/// Use the same folder or number as Find a card, including for a card outside the view.
-/// Keep the list lazy when no screen reader is connected.
+/// Read the name from Find a card, including for a card outside the view.
+pub(super) fn card_name(root: &SplatRoot, id: &str) -> String {
+    let cards = &root.pages.canvas.cards;
+    cards.choices.place(&id.to_owned())
+        .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
+}
+
 pub(super) fn spoken_name(root: &mut SplatRoot, card: &Card, window: &Window) -> Option<String> {
     if !window.is_a11y_active() {
         return None;
     }
     index_cards(root);
-    let cards = &root.pages.canvas.cards;
-    let at = cards.choices.place(&card.id)?;
-    Some(cards.rows[at].title())
+    Some(card_name(root, &card.id))
 }
 
 fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
@@ -337,7 +340,8 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             let sign = saved.map_or("→", crate::canvas::Edge::sign);
             // Another program can turn the arrow around while the form is open.
             let ends = saved.map_or_else(|| ends.clone(), super::Ends::of);
-            let [from, to] = [&ends.from, &ends.to].map(|id| title(root, id));
+            index_cards(root);
+            let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
             let heading = format!("{from} {sign} {to}");
             (
                 heading,

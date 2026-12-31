@@ -8258,6 +8258,26 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     });
     assert_eq!(heads, [true, false], "the heads at the start and the end");
     shell.expect_target("Low tide ← High tide, Six hours", "its name says the same");
+    shell.screen_reader();
+    shell.click("Low tide ← High tide, Six hours");
+    assert_eq!(
+        shell.accessible("Button", "Go to target")["description"],
+        "Go to Low tide"
+    );
+    shell.click("Go to target");
+    assert_eq!(selected(&mut shell).as_deref(), Some("a"), "follow the head");
+    shell.press("alt-left");
+    assert_eq!(selected(&mut shell).as_deref(), Some("b"), "back to the tail");
+    shell.right_click("Canvas item Low tide");
+    shell.expect_no_target("Arrow to High tide · Six hours…", "no outgoing arrow");
+    shell.press("escape");
+    shell.right_click("Canvas item High tide");
+    shell.expect_unclipped(Query::menu("Arrow to Low tide · Six hours…"));
+    shell.click(Query::menu("Arrow to Low tide · Six hours…"));
+    shell.accessible("MenuItem", "Go to target. Low tide");
+    shell.click(Query::menu("Go to target"));
+    assert_eq!(selected(&mut shell).as_deref(), Some("a"));
+    shell.press("escape");
     for undo in [true, false] {
         shell.button_at(arrow.center(), gpui::MouseButton::Right, Default::default());
         if undo {
@@ -8696,6 +8716,38 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
             assert_eq!(read(&mut shell, BOARD), outside, "{last}");
             shell.expect_accessible_focus(owes);
         }
+
+        // Card numbers follow the board, even if the bottom card was linked first.
+        file["nodes"].as_array_mut().unwrap().truncate(1);
+        file["nodes"].as_array_mut().unwrap().extend([
+            json!({"id":"lower","type":"text","text":"Clue\nTwo","x":440,"y":200,"width":160,"height":80}),
+            json!({"id":"upper","type":"text","text":"Clue\nOne","x":440,"y":0,"width":160,"height":80}),
+            json!({"id":"blank","type":"group","x":0,"y":340,"width":160,"height":80}),
+        ]);
+        file["edges"] = json!([
+            {"id":"first","fromNode":"mara","toNode":"lower"},
+            {"id":"second","fromNode":"mara","toNode":"upper"},
+            {"id":"third","fromNode":"mara","toNode":"lower"},
+            {"id":"group","fromNode":"mara","toNode":"blank"}
+        ]);
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        shell.click("Fit");
+        shell.right_click("Card Mara Venn");
+        for row in ["Arrow to Clue 2…", "Arrow to Clue 1…", "Arrow 2 to Clue 2…", "Arrow to Unnamed group…"] {
+            shell.expect_unclipped(Query::menu(row));
+        }
+        shell.capture(&format!("world-canvas__numbered-arrows__{size}"));
+        shell.click(Query::menu("Arrow to Clue 2…"));
+        shell.accessible("MenuItem", "Go to target. Clue 2");
+        shell.click(Query::menu("Go to target"));
+        assert_eq!(selected(&mut shell).as_deref(), Some("lower"));
+        shell.right_click("Card Mara Venn");
+        shell.click(Query::menu("Arrow 2 to Clue 2…"));
+        shell.click(Query::menu("Remove arrow"));
+        let saved = board(&mut shell);
+        assert!(saved.edge("first").is_some() && saved.edge("second").is_some());
+        assert!(saved.edge("third").is_none());
     }
 }
 

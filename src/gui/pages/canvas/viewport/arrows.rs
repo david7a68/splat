@@ -1173,6 +1173,7 @@ const ACTIONS: [(&str, &str, Action); 3] = [
 
 /// The open menu of one arrow: its actions, or the colours or the heads that it opens.
 fn open_menu(
+    root: &SplatRoot,
     arrow: Seen,
     edge: &Edge,
     menu: ElementId,
@@ -1212,7 +1213,7 @@ fn open_menu(
     };
     let items = [
         edit.key("Enter"),
-        follow,
+        follow.detail(page::controls::card_name(root, direction(edge).1)),
         kit::MenuItem::new("Reverse").on_click(act(Action::Reverse)),
         next("Arrow colour…", colors),
         next("Heads…", heads),
@@ -1288,7 +1289,10 @@ impl Seen {
                 }
                 view.keyboard = Some(Focus::ArrowMenu(id.clone(), at));
             }
-            Action::Follow => page::jump(root, Some(&ends.from), &ends.to),
+            Action::Follow => {
+                let (from, to) = direction(&edge);
+                page::jump(root, Some(from), to);
+            }
             Action::Remove => {
                 state.select(None);
                 state.change(|board| board.remove_edge(id));
@@ -1383,9 +1387,9 @@ pub(super) fn target(
     let id = &edge.id;
     let mut name = format!(
         "{} {} {}",
-        page::title(root, &edge.from),
+        page::controls::card_name(root, &edge.from),
         edge.sign(),
-        page::title(root, &edge.to)
+        page::controls::card_name(root, &edge.to)
     );
     if !edge.label.is_empty() {
         name.push_str(&format!(", {}", edge.label));
@@ -1421,7 +1425,7 @@ pub(super) fn target(
     }
     let at = state.menu_at;
     let edge = arrows.lines[index].edge(page::board(root).unwrap());
-    let open = open_menu(arrow, edge, menu, window, cx).map(|menu| menu.at(at));
+    let open = open_menu(root, arrow, edge, menu, window, cx).map(|menu| menu.at(at));
     let stop = focus.clone();
     let press = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
         // The menu is inside this stop. A key on one of its rows is for that row.
@@ -1500,8 +1504,14 @@ pub(super) fn bar(
     let (at, (slot, buttons)) = if let Some(line) = selected {
         let arrow = line.seen(layout.revision);
         let buttons = ACTIONS.map(|(label, icon, action)| {
-            kit::IconButton::new(label, icon, label)
-                .on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
+            let button = kit::IconButton::new(label, icon, label);
+            let button = if matches!(action, Action::Follow) {
+                let (_, to) = direction(line.edge(&tab.board));
+                button.hint(format!("Go to {}", page::controls::card_name(root, to)))
+            } else {
+                button
+            };
+            button.on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
         });
         (line.target(), (None, Vec::from(buttons)))
     } else {
