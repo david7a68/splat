@@ -571,7 +571,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
                 run.conditions_for(run.page.selected)
             }
         }));
-    let on = p.concentrates();
+    let on = several.is_none() && p.concentrates();
     let action = if on { "Clear" } else { "Mark" };
     let concentration = kit::Button::quiet(
         "run-dock-conc",
@@ -580,7 +580,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .reserve_label("Concentrating")
     .icon(icons::CONCENTRATING)
     .density(Density::Read)
-    .selected(on && several.is_none())
+    .selected(on)
     .blocked(several.map(|_| view::ONE_FIRST))
     .hint(format!(
         "{action} concentration (Alt+C). It records your ruling only."
@@ -589,19 +589,32 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     let effect = kit::Button::quiet("run-dock-effect", "Effect")
         .icon(icons::PIN)
         .density(Density::Read)
-        .name("Effect: words for this row")
-        .hint("Pin words to this row, such as Bless 10 rounds (E)")
+        .map(|button| match several {
+            Some(count) => {
+                let name = effect_name("Effect", count);
+                button
+                    .hint(format!("{name}, such as Bless 10 rounds (E)"))
+                    .name(name)
+            }
+            None => button
+                .name("Effect: words for this row")
+                .hint("Pin words to this row, such as Bless 10 rounds (E)"),
+        })
         .when(keys, |button| button.key("E"))
         .on_click(on_run(cx, |run| run.effect_for(run.page.selected)));
     kit::button::line([conditions, concentration, effect]).pl(theme::ICON_SLOT)
 }
 
+fn effect_name(label: &str, count: usize) -> String {
+    format!("{label} on {count} targets")
+}
+
 fn effect_line(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let name = run.several().map_or_else(
-        || run.rows()[index].shown_name(),
-        |count| format!("{count} targets"),
+        || format!("Effect on {}", run.rows()[index].shown_name()),
+        |count| effect_name("Effect", count),
     );
-    let hint = format!("Effect on {name}, such as Bless 10 rounds");
+    let hint = format!("{name}, such as Bless 10 rounds");
     kit::v_flex()
         .min_h(Density::Read.control())
         .children(effect_field(run, index, ("run-effect", &hint, true), cx))
@@ -619,17 +632,19 @@ pub(super) fn effect_field(
         .unwrap_or_default()
         .to_owned();
     let empty = words.is_empty();
-    let refused = run.effect_refused.as_ref();
-    let refused = refused.filter(|(typed, _)| typed == words.trim());
-    let refused = refused.map(|(_, why)| why.clone());
+    let refused = run.effect_refusal(&key).map(str::to_owned);
     let focus = if inline {
         RowFocus::InlineEffect
     } else {
         RowFocus::OtherEffect
     };
+    let label = if inline { "Effect" } else { "Other effect" };
+    let name = run
+        .several()
+        .map_or_else(|| label.to_owned(), |count| effect_name(label, count));
     let field = kit::TextField::new(named(format!("{id}-{key}")), words)
         .placeholder(hint.to_owned())
-        .name(if inline { "Effect" } else { "Other effect" })
+        .name(name)
         .focus(run.page.wants_row(&key, focus))
         .on_change(on_value(cx, {
             let key = key.clone();

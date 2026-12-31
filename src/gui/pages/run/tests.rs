@@ -333,6 +333,11 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         &["Selected: 2 targets", "Conditions for 2 targets"],
     );
     shell.expect_words("1 of 2 targets");
+    assert_eq!(
+        shell.accessible("Button", "Effect on 2 targets")["description"],
+        "Effect on 2 targets, such as Bless 10 rounds (E)"
+    );
+    shell.expect_unclipped("Other effect on 2 targets");
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
     // Adding the missing condition gives level 1 and leaves the first level alone.
     give(&mut shell, CASTER, "Exhaustion 4");
@@ -357,9 +362,9 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     });
     assert_eq!(both(&mut shell), partial);
     shell.expect_words("1 of 2 targets at level 4");
-    for (words, label) in [
-        ("Exhaustion 4", "label:Exhaustion 4"),
-        ("Exhaustion 2", "label:Exhaustion"),
+    for (words, label, removal) in [
+        ("Exhaustion 4", "label:Exhaustion 4", "exhaustion 4 → 0"),
+        ("Exhaustion 2", "label:Exhaustion", "remove Exhaustion"),
     ] {
         give(&mut shell, &name, words);
         assert!(both(&mut shell)[0].contains(words));
@@ -368,6 +373,21 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         shell.expect_accessible_toggle("Button", spoken, "True");
         shell.press("left e x");
         shell.expect_accessible_focus(spoken);
+        let levels = both(&mut shell);
+        shell.press("space");
+        let step = format!("{removal} for 2 participants");
+        assert_eq!(shell.read_run(Run::undo_label), format!("Undo: {step}"));
+        assert!(
+            both(&mut shell)
+                .iter()
+                .all(|words| !words.contains("Exhaustion"))
+        );
+        on_run(&mut shell, Run::undo);
+        assert_eq!(both(&mut shell), levels);
+        assert_eq!(
+            shell.read_run(Run::redo_label),
+            Some(format!("Redo: {step}"))
+        );
         on_run(&mut shell, |run| {
             run.undo();
         });
@@ -377,6 +397,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     });
     shell.press("f enter e");
     shell.type_text("Bless 10 rounds");
+    shell.expect_accessible_focus("Effect on 2 targets");
     shell.press("enter");
     for states in both(&mut shell) {
         assert!(
@@ -433,9 +454,14 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.click(CASTER);
     shell.press("alt-c");
     assert!(row(&mut shell, CASTER).concentrates());
+    shell.expect_accessible_toggle("Button", "Concentrating", "True");
     shell.click("Edit");
     ctrl_click(&mut shell, WOLF);
     whole(&mut shell, &["Selected: 2 targets"]);
+    assert_eq!(
+        shell.accessible("Button", "Concentrate")["description"],
+        "Choose one creature first."
+    );
     shell.expect_words("Edit Ember Cultist");
     shell.press("e");
     shell.type_text("Bless 10 rounds");
@@ -445,6 +471,35 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     }
     shell.click("id:run-edit");
     assert_eq!(panel(&mut shell), Panel::Reference);
+
+    // The refusal belongs to this draft and these targets, even when the words recur.
+    let why = "Each target has Bless. Choose one creature to change it.";
+    shell.press("e");
+    shell.type_text("Bless");
+    shell.press("enter");
+    shell.expect_words(why);
+    shell.type_text("x");
+    shell.press("backspace");
+    assert!(!shell.shows_text(why));
+    shell.press("enter");
+    shell.expect_words(why);
+    ctrl_click(&mut shell, WOLF);
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Effect).as_deref(),
+        Some("Bless")
+    );
+    assert!(!shell.shows_text(why));
+    ctrl_click(&mut shell, WOLF);
+    assert!(!shell.shows_text(why));
+    shell.press("e enter");
+    shell.expect_words(why);
+    shell.press("escape");
+    shell.click(HERO);
+    shell.press("e");
+    shell.type_text("Bless");
+    assert!(!shell.shows_text(why));
+    shell.press("enter");
+    assert!(states(&mut shell, HERO).contains("Bless"));
 }
 
 /// `Next turn` never gets the keyboard back by itself: Enter goes on with the armed attack.
@@ -1974,10 +2029,13 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(saves(&mut shell), (1, 1), "the die marks nothing");
     let verdict = shell.expect_unclipped("2 failures");
     shell.expect_unclipped("Mark");
+    let roll = format!("{PLAYER} · Rolled 1");
+    shell.expect_unclipped(roll.as_str());
     shell.capture("run-death-saves__01-rolled__1200x800");
     shell.press("enter");
     assert_eq!(saves(&mut shell), (1, 3));
     shell.expect_contains("Dead");
+    shell.expect_unclipped(roll.as_str());
     let out = |shell: &mut Shell| shell.read_run(|run| !run.rows()[hero].takes_turns());
     assert!(out(&mut shell), "the dead have no turn");
     shell.capture("run-death-saves__02-dead__1200x800");
@@ -1989,6 +2047,7 @@ fn correct_makes_one_step_of_one_typed_value() {
     enter(&mut shell, PLAYER, "4");
     let mark = format!("Mark 1 failed death save for {PLAYER}");
     shell.expect_unclipped(&*mark);
+    shell.expect_unclipped(roll.as_str());
     shell.capture("run-death-saves__03-hit-at-0__1200x800");
     shell.click(&*mark);
     assert_eq!(saves(&mut shell), (1, 2));
@@ -3554,9 +3613,20 @@ fn arrivals_count_only_the_groups_this_encounter_can_find() {
     );
     note(&mut shell, "Encounter Groups/Shrine Reserve.md", &fields);
     open_saved(&mut shell, RUN);
+    let hint = "Add an encounter group or a creature (Ctrl+G)";
+    shell.screen_reader();
+    assert_eq!(
+        shell.accessible("Button", "Add to fight")["description"],
+        hint
+    );
     shell.click("Add to fight");
     shell.press("escape");
     shell.expect_words("All groups belong to other encounters.");
+    assert!(!shell.shows_text(hint));
+    assert_eq!(
+        shell.accessible("Button", "Add to fight")["description"],
+        "Add to fight"
+    );
     assert!(!shell.shows_text("Find a group in the search above."));
     shell.capture("run-arrivals-owner__01-other-encounter__1200x800");
 

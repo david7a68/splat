@@ -73,6 +73,8 @@ pub struct RunPage {
     pub also: BTreeSet<usize>,
     pub panel: Panel,
     pub effect_open: Option<String>,
+    /// The draft key and its reason, only for the current selection.
+    pub(super) effect_refused: Option<(String, String)>,
     pub scroll: bool,
     pub live_initiative: Option<usize>,
     pub hide_panel: bool,
@@ -166,6 +168,9 @@ impl RunPage {
     }
 
     pub fn select_row(&mut self, row: usize) {
+        if self.selected != row {
+            self.effect_refused = None;
+        }
         self.selected = row;
         self.follows_turn = false;
     }
@@ -207,25 +212,33 @@ impl RunPage {
         self.wants_side_closed |= self.hide_panel;
     }
 
+    pub(super) fn set_other_targets(&mut self, also: BTreeSet<usize>) {
+        if self.also != also {
+            self.effect_refused = None;
+            self.also = also;
+        }
+    }
+
     pub(super) fn clear_targets(&mut self) {
-        self.also.clear();
+        self.set_other_targets(BTreeSet::new());
         self.keyboard_row = None;
     }
 
     pub(super) fn attack_target(&mut self, row: usize) {
-        self.select_row(row);
-        self.also.clear();
+        self.restore_targets(row, BTreeSet::new());
         self.focus = Some(FocusTarget::Amount);
     }
 
     pub(super) fn restore_targets(&mut self, selected: usize, also: BTreeSet<usize>) {
         self.select_row(selected);
-        self.also = also;
+        self.set_other_targets(also);
     }
 
     pub(super) fn add_target(&mut self, row: usize) {
         self.follows_turn = false;
-        self.also.insert(row);
+        if self.also.insert(row) {
+            self.effect_refused = None;
+        }
     }
 
     pub(super) fn remove_target(&mut self, row: usize) -> bool {
@@ -234,8 +247,8 @@ impl RunPage {
                 return false;
             };
             self.select_row(next);
-        } else {
-            self.also.remove(&row);
+        } else if self.also.remove(&row) {
+            self.effect_refused = None;
         }
         true
     }
