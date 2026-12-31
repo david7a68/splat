@@ -872,6 +872,11 @@ impl State {
                 notes.reverse();
                 Ok(())
             });
+        if let Some(text) = wrote.text {
+            self.active
+                .acts
+                .keep_redo(crate::design::acts::RedoWords::Retry(text));
+        }
         if let Some(why) = renamed {
             kept_links(&mut self.active.acts, beside, why);
         }

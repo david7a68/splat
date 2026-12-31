@@ -6,7 +6,7 @@ use super::{
 };
 use crate::requests::Ask;
 use crate::{
-    design::{Acts, ResultOrder},
+    design::{Acts, ResultOrder, acts::RedoWords},
     file_act::WriteUndo,
     lookup::{Changed, IndexRead},
     note_draft::SaveDeadline,
@@ -1008,7 +1008,11 @@ impl Reader {
             return;
         };
         match self.texts.overwrite(&campaign, id) {
-            Ok(change) => drop(self.record(&campaign, id, change)),
+            Ok(change) => {
+                let text = change.undo.written().into();
+                self.record(&campaign, id, change);
+                self.acts.keep_redo(RedoWords::Retry(text));
+            }
             Err(why) => self.acts.refuse(why),
         }
     }
@@ -1047,7 +1051,9 @@ impl Reader {
         };
         let word = format!("Name changed to {stem}.{rest}");
         let labels = (word, "Undo change to Name".to_owned());
-        self.write((&campaign, item), labels, |before| {
+        let seen = crate::content_workspace::ReviewedName::shown(item);
+        let written = self.write((&campaign, item), labels, |before| {
+            seen.check_unique(&campaign, &item.entry.path, before)?;
             let name = [("splat_name", Some(stem.to_owned().into()))];
             let after = crate::content_workspace::patch_fields(before, &name)?;
             let after = crate::content_workspace::rename_first_heading(after, old, stem);
@@ -1056,6 +1062,9 @@ impl Reader {
                 false => Ok(after),
             }
         });
+        if written.is_none() {
+            self.reload.add(Changed::Everything);
+        }
     }
 
     /// Gives one of two files with one id its own id.
@@ -1068,7 +1077,10 @@ impl Reader {
                 self.record(&campaign, id, change);
                 self.nav = Some(Nav::Show(id));
             }
-            Err(why) => self.acts.refuse(why),
+            Err(why) => {
+                self.reload.add(Changed::Everything);
+                self.acts.refuse(why);
+            }
         }
     }
 
@@ -2052,6 +2064,8 @@ impl Reader {
                         };
                         let undo = change.undo.clone();
                         self.record_field(&campaign, entry.id, change, key, value);
+                        self.acts
+                            .keep_redo(RedoWords::Copy(draft.words.as_str().into()));
                         draft.saved.push(SavedField {
                             acts: vec![ResultOrder::latest()],
                             undo,
@@ -2352,6 +2366,7 @@ impl Reader {
         let Some(object) = object else {
             return;
         };
+        self.acts.keep_redo(RedoWords::Retry(open.words.into()));
         self.logs.retain(|log| log.id != open.id);
         if let Some(from) = open.from {
             self.elsewhere.push((object, from));

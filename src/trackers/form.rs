@@ -522,6 +522,7 @@ impl Splat {
             _ => "Undo edit tracker",
         };
         let object = format!("{note}/{key}");
+        let written = after.as_ref().map(|piece| piece.raw.as_str().into());
         let (mut from, mut to) = (after, before);
         let acts = &mut self.tracker_forms.acts;
         acts.swap(object.clone(), message, undo, move |app| {
@@ -532,6 +533,9 @@ impl Splat {
             app.tracker_changed();
             Ok(())
         });
+        if let Some(text) = written {
+            acts.keep_redo(design::acts::RedoWords::Retry(text));
+        }
         self.tracker_changed();
     }
 

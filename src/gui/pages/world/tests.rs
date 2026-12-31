@@ -5306,12 +5306,32 @@ fn world_note_renamed_takes_the_file_name() {
         "# Quay\n\n[[Rook]] waits.\n"
     );
     shell.open_note(rook);
+    let file = root_path.join("NPCs/Rook Vale.md");
+    let before = read_note(&file);
+    let outside = before.replace("Rook Ambry", "Corin");
+    assert_ne!(outside, before);
+    std::fs::write(&file, &outside).unwrap();
     shell.click("Rename the note to Rook Vale");
-    let text = read_note(root_path.join("NPCs/Rook Vale.md"));
+    expect_disk(&file, &outside, "the old question cannot replace Corin");
+    shell.wait_until("the question now refers to Corin", |root| {
+        let Some(index) = root.app.lookup.index() else {
+            return false;
+        };
+        index
+            .position(rook)
+            .is_some_and(|at| index.items[at].entry.name == "Corin")
+    });
+    shell.expect_target(
+        "Rename the file to Corin.md",
+        "the choice follows the new name",
+    );
+    std::fs::write(&file, &before).unwrap();
+    shell.open_note(rook);
+    shell.click("Rename the note to Rook Vale");
+    let text = read_note(&file);
     assert!(text.contains("splat_name: Rook Vale"), "{text}");
     // Tower uses the old name without a link.
     shell.expect_words("Name changed to Rook Vale. “Rook Ambry” stays as an alias.");
-    let file = root_path.join("NPCs/Rook Vale.md");
     std::fs::write(
         &file,
         text.replace("splat_name: Rook Vale", "splat_name: Rooke"),
@@ -6138,6 +6158,35 @@ fn world_table_rolls_with_no_marker() {
     );
     shell.click("Undo add Log line");
     assert_eq!(read_note(&keepers_path), unlogged);
+    let writable = std::fs::metadata(&keepers_path).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&keepers_path, locked).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.expect_contains("copy the text from Recent actions");
+    shell.capture("world-refused-redo__log-read-only__960x1080");
+    shell.clip("other".to_owned());
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard(
+        &copied,
+        "the Log line remains available while the file is locked",
+    );
+    assert_eq!(read_note(&keepers_path), unlogged);
+    std::fs::set_permissions(&keepers_path, writable).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&keepers_path), logged);
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    assert_eq!(read_note(&keepers_path), logged);
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&keepers_path), unlogged);
     shell.click("Add Gift to roll tables");
     let marked = read_note(&keepers_path);
     assert!(
@@ -6618,6 +6667,9 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     std::fs::write(&file, &guard).unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("Nothing more to redo.");
+    assert_eq!(read_note(&file), guard);
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard("Watching", "the saved field is still available to copy");
     assert_eq!(read_note(&file), guard);
 }
 
