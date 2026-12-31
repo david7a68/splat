@@ -157,16 +157,15 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         return;
     };
     let field = &mut root.pages.run.side_field;
-    if side_open
-        && root.focus.is_rendered(window)
-        && kit::field::in_context(kit::pane_step::RUN_PAGE, window)
-    {
+    let in_fight = kit::field::in_context(kit::pane_step::RUN_PAGE, window);
+    if side_open && (!run.page.lookup_open || in_fight) {
         // A deliberate move back into the fight changes the opener, also in
         // the compact head. A button must never take Enter from an attack.
-        *field = kit::pane_step::Origin::field_here(window, cx).map(|here| (run.id(), here));
+        *field = kit::pane_step::Origin::fight_field(window, cx).map(|here| (run.id(), here));
     } else if !side_open {
         let from = field.take();
-        if run.page.lookup_open && keys::in_side(window) {
+        if run.page.lookup_open && !in_fight {
+            window.focus(&root.focus, cx);
             if let Some((_, here)) = from.filter(|(id, _)| *id == run.id()) {
                 here.resume(&root.focus, window, cx);
             }

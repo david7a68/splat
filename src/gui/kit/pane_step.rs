@@ -9,6 +9,7 @@ const READER: &str = "ListReader";
 const PAGE_FORM: &str = "PageForm";
 /// The fight and its compact controls above the side panel.
 pub(crate) const RUN_PAGE: &str = "RunPage";
+pub(crate) const RUN_REFERENCE: &str = "RunReference";
 /// A link in running words. An editor around it takes no words while the link has the keyboard.
 pub(super) const TEXT_LINK: &str = "TextLink";
 /// `Button::no_return`.
@@ -121,9 +122,15 @@ impl Origin {
         self.writing
     }
 
-    /// Only the input itself, never a button in its frame.
-    pub(crate) fn field_here(window: &Window, cx: &App) -> Option<Self> {
-        Self::here(window, cx).filter(|here| here.writing && here.field.is_some())
+    /// A mouse press can move focus to a panel button before the click opens it.
+    pub(crate) fn fight_field(window: &Window, cx: &App) -> Option<Self> {
+        if super::field::in_context(RUN_PAGE, window) && super::field::typing(window) {
+            return Self::here(window, cx).filter(|here| here.writing && here.field.is_some());
+        }
+        match &super::layer::get(window, cx)?.panes.writing {
+            Some(Writing::Fight(here)) if here.field.is_some() => Some(here.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
@@ -246,7 +253,7 @@ enum Opens {
 }
 
 enum Writing {
-    Fight,
+    Fight(Origin),
     Elsewhere,
 }
 
@@ -530,6 +537,7 @@ pub(crate) fn forget(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| {
         d.trail.clear();
         d.fields.clear();
+        d.writing = None;
         d.waits = None;
     });
 }
@@ -738,14 +746,21 @@ pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx
         });
     }
     if !super::menu::any_open(window, cx) {
-        let writing = Origin::here(window, cx).filter(Origin::writing).map(|_| {
+        let writing = Origin::here(window, cx).filter(Origin::writing).map(|here| {
             if super::field::in_context(RUN_PAGE, window) {
-                Writing::Fight
+                Writing::Fight(here)
             } else {
                 Writing::Elsewhere
             }
         });
-        drawn(window, cx, |d| (d.writing, d.walks) = (writing, true));
+        // Opening a spell and following its link are two presses in one visit.
+        let reference = super::field::in_context(RUN_REFERENCE, window);
+        drawn(window, cx, |d| {
+            if !reference || !matches!(d.writing, Some(Writing::Fight(_))) {
+                d.writing = writing;
+            }
+            d.walks = true;
+        });
     }
 }
 
