@@ -108,15 +108,11 @@ enum LookupVisit {
     Reading(LookupEntry),
 }
 
-fn lookup_visit(root: &SplatRoot) -> Option<LookupVisit> {
+fn lookup_entry(root: &SplatRoot) -> Option<LookupEntry> {
     let lookup = &root.app.lookup;
-    let entry = lookup
+    lookup
         .entry_visit()
-        .map(|at| (at, lookup.reading_tracker_history()));
-    match &lookup.reader.many {
-        Some(choice) => Some(LookupVisit::Choosing(choice.id, entry)),
-        None => entry.map(LookupVisit::Reading),
-    }
+        .map(|at| (at, lookup.reading_tracker_history()))
 }
 
 #[derive(Default)]
@@ -651,18 +647,20 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
-        && matches!(lookup_visit(root), Some(LookupVisit::Reading(now)) if now == entry);
+        && root.app.lookup.reader.many.is_none()
+        && lookup_entry(root) == Some(entry);
     here.then_some(key)
 }
 
 /// Only the choice that switched tabs can complete the trip. A later choice in
 /// Lookup, after Cancel or a search, belongs to its own history.
 pub(crate) fn chose_link(root: &mut SplatRoot, choice: u64) {
-    if let Some(visit @ LookupVisit::Reading(..)) = lookup_visit(root)
+    if root.app.lookup.reader.many.is_none()
+        && let Some(entry) = lookup_entry(root)
         && let Some((_, _, at)) = &mut root.pages.screen.lookup_return
         && matches!(at, LookupVisit::Choosing(id, _) if *id == choice)
     {
-        *at = visit;
+        *at = LookupVisit::Reading(entry);
     }
 }
 
@@ -695,10 +693,15 @@ fn lookup_for_link(
     let row = row.and_then(|tab| tab.row_focus.held_id(window, cx));
     let switched =
         lookup.is_some_and(|key| key.tile == from.tile && tabs::choose(root, &key, window, cx));
+    // A choice hides the reader, including whether it was showing a tracker history.
+    let behind = lookup_entry(root);
     open(root);
     show_link(root);
     if switched {
-        let visit = lookup_visit(root);
+        let visit = match &root.app.lookup.reader.many {
+            Some(choice) => Some(LookupVisit::Choosing(choice.id, behind)),
+            None => lookup_entry(root).map(LookupVisit::Reading),
+        };
         root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), row, visit));
         if let Some(focus) = super::lookup::shown_focus(root) {
             window.focus(&focus, cx);
