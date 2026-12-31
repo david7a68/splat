@@ -3419,6 +3419,16 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         }
         saved(&mut shell, "Y", "\\nYGate shut at dusk");
     }
+    // One click on another card saves the words and selects that card.
+    shell.click_at(gate);
+    shell.click_at(gate);
+    shell.insert_text("W");
+    shell.click("Canvas item The tide turns.");
+    shell.expect_no_target(editor, "the click ends the visit");
+    assert_eq!(selected(&mut shell).as_deref(), Some("plain"));
+    shell.expect_accessible_focus("Canvas item The tide turns.");
+    assert!(read(&mut shell, BOARD).contains("\\nWGate shut at dusk"));
+    shell.press("ctrl-z");
     // A hand that shakes does not move the card. The mark of a task is not in the words.
     let task = start(&mut shell, "Tell the");
     let shaken = |shell: &mut Shell| {
