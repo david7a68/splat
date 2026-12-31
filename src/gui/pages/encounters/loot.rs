@@ -383,6 +383,8 @@ fn row(
     let number = *number;
     let name = format!("{} loot line {}", list.name, at + 1);
     let id = |part: &str| list.id(&format!("{part}:{number}"));
+    // The fields follow the line. After Remove, the keyboard stays at its place.
+    let menu = list.id(&format!("menu:{at}"));
     let parsed = Loot::parse(line);
     let reward = Reward::parse(line);
     let (count, most, label) = match &parsed {
@@ -504,7 +506,7 @@ fn row(
             ];
             return row
                 .child(linked(id("line"), &one, Some(catalogue), Label::Plain, cx))
-                .child(row_menu(id("menu"), &name, items));
+                .child(row_menu(menu, &name, items));
         }
         _ => {
             let active = editing.is_some();
@@ -546,7 +548,7 @@ fn row(
                 .on_blur(kit::on_act(cx, finish.clone()));
             if active {
                 let back = if item {
-                    row_menu_button(id("menu"))
+                    row_menu_button(menu)
                 } else {
                     list.id("items")
                 };
@@ -560,8 +562,8 @@ fn row(
         }
     }
     let label = format!("Remove {name}");
-    let button = kit::IconButton::new(id("remove"), icons::REMOVE, label);
-    let remove = button.of_line(line.to_owned()).on_click(remove);
+    let button = kit::IconButton::new(list.id(&format!("remove:{at}")), icons::REMOVE, label);
+    let remove = button.of_line(number.to_string()).on_click(remove);
     kit::v_flex()
         .child(row.child(remove))
         .children(below.map(kit::secondary_text))

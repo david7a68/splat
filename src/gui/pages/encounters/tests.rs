@@ -4883,6 +4883,27 @@ fn the_encounters_loot_list() {
     shell.press("escape");
     shell.expect_focus(&menu);
     shell.click("Undo add loot");
+    // Remove the first of two linked items, then edit the one that took its place.
+    shell.click("Increase loot quantity");
+    shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.press("enter");
+    shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.press("enter");
+    let two = loot(&mut shell);
+    assert_eq!(two.len(), line + 1);
+    assert_ne!(two[line - 1], two[line]);
+    shell.click(&menu);
+    shell.press("r enter");
+    let mut remaining = two.clone();
+    remaining.remove(line - 1);
+    assert_eq!(loot(&mut shell), remaining);
+    shell.expect_focus(&menu);
+    shell.press("enter e enter");
+    shell.expect_focus(&format!("the encounter loot line {line}"));
+    shell.press("escape");
+    shell.expect_focus(&menu);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(loot(&mut shell), before);
     for replacement in ["", "A brass key"] {
         shell.type_in("Add loot to the encounter", "Veilglass");
         shell.press("enter");
@@ -5115,6 +5136,15 @@ fn the_encounters_loot_list() {
     shell.press("ctrl-z ctrl-z");
     assert_eq!(loot(&mut shell), pair);
     shell.click("Back to participants");
+    // A second click at the same place cannot remove the identical roll that moved up.
+    let point = shell
+        .expect_unclipped("Remove the encounter loot line 2")
+        .center();
+    shell.click_at_count(point, 1);
+    shell.click_at_count(point, 2);
+    assert_eq!(loot(&mut shell), rolled);
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), pair);
     shell.click(&format!("Remove the encounter loot line {at}"));
     assert_eq!(loot(&mut shell), rolled);
     shell.click("Remove the encounter loot line 1");
@@ -5231,6 +5261,19 @@ fn the_encounters_loot_list() {
         !shell.encounter_dirty(),
         "no empty description left to correct"
     );
+    // After removal, another Enter acts at the same place.
+    let three = loot(&mut shell);
+    assert_eq!(three.len(), 3);
+    let remove = "Remove the encounter loot line 2";
+    shell.click("the encounter loot line 1");
+    shell.tab_into(remove, 10);
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), [three[0].clone(), three[2].clone()]);
+    shell.expect_focus(remove);
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), three[..1]);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(loot(&mut shell), three);
     shell.click("All items for the encounter");
     shell.expect_unclipped("Back to participants");
     let prose = std::fs::read_to_string(&path)
