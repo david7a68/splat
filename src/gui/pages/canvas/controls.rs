@@ -12,7 +12,11 @@ pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
 pub(super) const MOVE: &str = "canvas-move-end";
 pub(super) const SIDES: [Option<Side>; 5] = [
-    None, Some(Side::Left), Some(Side::Right), Some(Side::Top), Some(Side::Bottom),
+    None,
+    Some(Side::Left),
+    Some(Side::Right),
+    Some(Side::Top),
+    Some(Side::Bottom),
 ];
 
 pub(super) fn side_name(side: Side) -> &'static str {
@@ -139,7 +143,9 @@ pub(super) fn index_cards(root: &mut SplatRoot) {
 /// Read the name from Find a card, including for a card outside the view.
 pub(super) fn card_name(root: &SplatRoot, id: &str) -> String {
     let cards = &root.pages.canvas.cards;
-    cards.choices.place(&id.to_owned())
+    cards
+        .choices
+        .place(&id.to_owned())
         .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
 }
 
@@ -374,21 +380,31 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         _ => "Canvas name",
     };
     let side = match field {
-        Field::Arrow { edge: super::Arrow::New(side), .. } => {
+        Field::Arrow {
+            edge: super::Arrow::New(side),
+            ..
+        } => {
             let name = |side: Option<Side>| side.map_or("Automatic", side_name);
             let pick = kit::Dropdown::keyed(
                 "canvas-start-side",
                 "Start side",
                 SIDES.map(|side| (side, name(side))),
                 Some(side),
-            ).trigger_label(side, format!("Start side · {}", name(side)));
-            Some(pick.density(Density::Read).on_select(kit::on_edit(cx, |root: &mut SplatRoot, side| {
-                if let Some(form) = root.pages.canvas.form_mut()
-                    && let Field::Arrow { edge: super::Arrow::New(start), .. } = &mut form.field
-                {
-                    *start = *side;
-                }
-            })))
+            )
+            .trigger_label(side, format!("Start side · {}", name(side)));
+            Some(pick.density(Density::Read).on_select(kit::on_edit(
+                cx,
+                |root: &mut SplatRoot, side| {
+                    if let Some(form) = root.pages.canvas.form_mut()
+                        && let Field::Arrow {
+                            edge: super::Arrow::New(start),
+                            ..
+                        } = &mut form.field
+                    {
+                        *start = *side;
+                    }
+                },
+            )))
         }
         _ => None,
     };
@@ -869,18 +885,19 @@ pub(super) fn card_picker(
     let tab = root.pages.canvas.tab().expect("a picker on a canvas");
     let moving = tab.view.move_picker;
     let mut heading = None;
-    let (key, label, value) = if let Some((other, words)) = moving.and_then(|m| m.choices(&tab.board)) {
-        choices = choices.excluding(other.to_owned());
-        heading = Some(words);
-        (MOVE, "Move arrow", "Move arrow")
-    } else if picking {
-        if let Some(id) = selected(root) {
-            choices = choices.excluding(id.to_owned());
-        }
-        (CARDS, "Choose target", "Target")
-    } else {
-        (CARDS, "Find a card", "Find a card")
-    };
+    let (key, label, value) =
+        if let Some((other, words)) = moving.and_then(|m| m.choices(&tab.board)) {
+            choices = choices.excluding(other.to_owned());
+            heading = Some(words);
+            (MOVE, "Move arrow", "Move arrow")
+        } else if picking {
+            if let Some(id) = selected(root) {
+                choices = choices.excluding(id.to_owned());
+            }
+            (CARDS, "Choose target", "Target")
+        } else {
+            (CARDS, "Find a card", "Find a card")
+        };
     let mut picker = kit::Picker::new(key, label, choices, cx)
         .one_line()
         .search_name("Find by name, type or file")

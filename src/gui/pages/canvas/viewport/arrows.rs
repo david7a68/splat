@@ -1173,20 +1173,27 @@ fn open_menu(
     let [colors, heads, start, end] = ["colour", "heads", "start", "end"].map(part);
     for (id, start, side) in [(&start, true, edge.from_side), (&end, false, edge.to_side)] {
         if kit::menu::is_open(id, window, cx) {
-            let tip = kit::secondary_text("Choose a side, then a card.").px(S).py(XS);
+            let tip = kit::secondary_text("Choose a side, then a card.")
+                .px(S)
+                .py(XS);
             let layer = kit::LayerMenu::new(id.clone()).top(tip);
             let items = page::controls::SIDES.into_iter().flatten().map(|choice| {
                 let item = kit::MenuItem::new(page::controls::side_name(choice));
                 let moving = MoveEnd {
                     revision: arrow.revision,
-                    end: End { index: arrow.index, start },
+                    end: End {
+                        index: arrow.index,
+                        start,
+                    },
                     side: choice,
                 };
-                item.checked(side == Some(choice)).on_click(cx.listener(move |root, _, window, cx| {
-                    root.pages.canvas.viewport().move_picker = Some(moving);
-                    kit::picker::open(page::controls::MOVE, window, cx);
-                    cx.notify();
-                }))
+                item.checked(side == Some(choice)).on_click(cx.listener(
+                    move |root, _, window, cx| {
+                        root.pages.canvas.viewport().move_picker = Some(moving);
+                        kit::picker::open(page::controls::MOVE, window, cx);
+                        cx.notify();
+                    },
+                ))
             });
             return Some(items.fold(layer, kit::LayerMenu::item));
         }

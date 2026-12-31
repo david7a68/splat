@@ -74,7 +74,9 @@ impl kit::RowIds for Matches {
     fn row_of(&self, path: &str) -> Option<usize> {
         let campaign = self.index.campaign.as_ref()?.id;
         let at = self.index.campaign_file(campaign, path)?;
-        self.rows.row_of(at).filter(|&row| self.destination(row).is_some())
+        self.rows
+            .row_of(at)
+            .filter(|&row| self.destination(row).is_some())
     }
 }
 
@@ -185,7 +187,8 @@ pub(super) fn render(
             index: index.clone(),
             query,
             origin,
-            unique_first: rows.get(0) != origin && index.unique_first(rows.positions(), name.trim()),
+            unique_first: rows.get(0) != origin
+                && index.unique_first(rows.positions(), name.trim()),
             rows,
         })
     });
@@ -213,7 +216,10 @@ pub(super) fn render(
     let mut field = kit::TextField::search_for(
         SEARCH,
         words.clone(),
-        linked.as_ref().map_or_else(|| prompt.to_owned(), |from| format!("{prompt} to link from {from}")),
+        linked.as_ref().map_or_else(
+            || prompt.to_owned(),
+            |from| format!("{prompt} to link from {from}"),
+        ),
         format!("{prompt}…"),
         cx,
         |root: &mut SplatRoot, words| root.pages.canvas.search().set(words.to_owned()),
@@ -265,11 +271,13 @@ pub(super) fn render(
     };
     let text = linked.map(|from| {
         let text = kit::Button::quiet("canvas-text-card", "Text card").density(Density::Read);
-        let action = kit::button::flush_line([text.on_click(cx.listener(|root, _, window, cx| {
-            write_card(root, window);
-            cx.notify();
-        }))]);
-        let source = kit::text::one_line(Type::Small, colors().muted, format!("From {from}")).min_w_0();
+        let action =
+            kit::button::flush_line([text.on_click(cx.listener(|root, _, window, cx| {
+                write_card(root, window);
+                cx.notify();
+            }))]);
+        let source =
+            kit::text::one_line(Type::Small, colors().muted, format!("From {from}")).min_w_0();
         kit::h_flex().gap(S).child(action.flex_none()).child(source)
     });
     let content = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
@@ -314,13 +322,21 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected: bool, start: bool) -> kit::Row {
+fn found_row(
+    root: &SplatRoot,
+    item: &crate::lookup::Item,
+    name: &str,
+    selected: bool,
+    start: bool,
+) -> kit::Row {
     let entry = &item.entry;
     let placed = super::board(root).filter(|_| root.pages.canvas.adding());
     let status = if start {
         Some("Starting card")
     } else {
-        placed.and_then(|board| board.placement(&entry.path, entry.id)).map(|_| "On canvas")
+        placed
+            .and_then(|board| board.placement(&entry.path, entry.id))
+            .map(|_| "On canvas")
     };
     let kind = super::note::type_name(item);
     let label = match item.matched_alias(name) {
@@ -328,10 +344,7 @@ fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected:
         None => entry.name.clone(),
     };
     let words = [Some(label.clone()), kind.clone(), Some(entry.path.clone())];
-    let words = words
-        .into_iter()
-        .flatten()
-        .chain(status.map(str::to_owned));
+    let words = words.into_iter().flatten().chain(status.map(str::to_owned));
     let words = words.collect::<Vec<_>>().join(" · ");
     let kind = kind.map(|kind| {
         let kind = kit::secondary_text(format!("{kind} ·"));

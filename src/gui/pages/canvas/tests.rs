@@ -403,7 +403,8 @@ fn canvas_layout() {
             assert!(side.top() > label.y && side.size.height >= px(24.));
             let add = shell.expect_unclipped("Add arrow");
             assert!(side.bottom() <= add.top());
-            let beside_label = whole_targets_where("Card ", area, |title| !side.union(&add).intersects(&title));
+            let beside_label =
+                whole_targets_where("Card ", area, |title| !side.union(&add).intersects(&title));
             assert_eq!(shell.expect_unclipped("Canvas area"), area);
             assert_eq!(shell.expect_unclipped("Card Mara Venn").origin, card.origin);
             shell.capture_step("world-canvas__arrow-label");
@@ -2336,7 +2337,11 @@ fn a_double_click_places_a_card() {
             "Card Mara Venn"
         });
         shell.click("Add linked note…");
-        let from = if act == "replace" { "The council vote" } else { "Mara Venn" };
+        let from = if act == "replace" {
+            "The council vote"
+        } else {
+            "Mara Venn"
+        };
         let field = format!("Find or create a note to link from {from}");
         shell.expect_focus(&*field);
         shell.expect_words(&format!("From {from}"));
@@ -6617,7 +6622,10 @@ fn back_and_forward_follow_the_cards() {
         shell.press("enter");
         let changed = board(&mut shell);
         let moved = changed.edges().last().unwrap();
-        assert_eq!((&*moved.from, &*moved.to, &*moved.label), ("mara", "quay", "Paid?"));
+        assert_eq!(
+            (&*moved.from, &*moved.to, &*moved.label),
+            ("mara", "quay", "Paid?")
+        );
         assert_eq!(moved.to_side, Some(crate::canvas::Side::Top));
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), saved);
@@ -8314,9 +8322,17 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         "Go to Low tide"
     );
     shell.click("Go to target");
-    assert_eq!(selected(&mut shell).as_deref(), Some("a"), "follow the head");
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        Some("a"),
+        "follow the head"
+    );
     shell.press("alt-left");
-    assert_eq!(selected(&mut shell).as_deref(), Some("b"), "back to the tail");
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        Some("b"),
+        "back to the tail"
+    );
     shell.right_click("Canvas item Low tide");
     shell.expect_no_target("Arrow to High tide · Six hours…", "no outgoing arrow");
     shell.press("escape");
@@ -8650,7 +8666,14 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 shell.press("shift-f10 end");
                 shell.press(&vec!["up"; rows.len() - n].join(" "));
                 shell.press("enter");
-                for item in ["Edit label", "Reverse", "Heads…", "Move start…", "Move end…", "Remove arrow"] {
+                for item in [
+                    "Edit label",
+                    "Reverse",
+                    "Heads…",
+                    "Move start…",
+                    "Move end…",
+                    "Remove arrow",
+                ] {
                     shell.expect_unclipped(Query::menu(item));
                 }
                 shell.press("escape");
@@ -8783,7 +8806,12 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.focus_window_again();
         shell.click("Fit");
         shell.right_click("Card Mara Venn");
-        for row in ["Arrow to Clue 2…", "Arrow to Clue 1…", "Arrow 2 to Clue 2…", "Arrow to Unnamed group…"] {
+        for row in [
+            "Arrow to Clue 2…",
+            "Arrow to Clue 1…",
+            "Arrow 2 to Clue 2…",
+            "Arrow to Unnamed group…",
+        ] {
             shell.expect_unclipped(Query::menu(row));
         }
         shell.capture(&format!("world-canvas__numbered-arrows__{size}"));
@@ -8991,8 +9019,20 @@ fn the_ends_of_an_arrow_move_by_drag() {
     shell.expect_focus(arrow);
     assert_eq!(read(&mut shell, BOARD), words);
     for (command, side, card, fields, focus) in [
-        ("Move end…", "Top", "Moon", [("toNode", "Moon"), ("toSide", "top")], "Low → Moon, Six hours"),
-        ("Move start…", "Bottom", "Low", [("fromNode", "Low"), ("fromSide", "bottom")], arrow),
+        (
+            "Move end…",
+            "Top",
+            "Moon",
+            [("toNode", "Moon"), ("toSide", "top")],
+            "Low → Moon, Six hours",
+        ),
+        (
+            "Move start…",
+            "Bottom",
+            "Low",
+            [("fromNode", "Low"), ("fromSide", "bottom")],
+            arrow,
+        ),
     ] {
         shell.press("shift-f10");
         shell.click(Query::menu(command));
