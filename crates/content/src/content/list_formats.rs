@@ -114,7 +114,13 @@ fn member_cells(member: &Value, group: bool) -> Vec<String> {
             Column::Creature => show_reference(&member["creature"]),
             Column::Name => words(changes, "name").into(),
             Column::Changes => change_text(changes, hp),
-            Column::Note if group => words(changes, "note").into(),
+            Column::Note if group => {
+                let note = words(changes, "note");
+                match member["npc_id"].as_str() {
+                    Some(id) => format!("{note} %% splat npc={id} %%"),
+                    None => note.into(),
+                }
+            }
             Column::Note => format!(
                 "{} %% splat slot={} %%",
                 words(changes, "note"),
@@ -664,6 +670,9 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         }
                     }
                     let mut member = map([("creature", creature), ("count", count.into())]);
+                    if let Some(id) = machine(at(Column::Note), "npc") {
+                        member["npc_id"] = id.into();
+                    }
                     if !overrides.is_empty() {
                         member["overrides"] = overrides.into();
                     }
@@ -689,7 +698,9 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         return Err("This party member is already in the roster".into());
                     }
                     if slot != original_slot {
-                        extra.clear();
+                        // A copied slot gets its own key. Keep the person so the
+                        // editor can report both rows and the DM can remove either.
+                        extra.retain(|key, _| key.as_str() == Some("npc_id"));
                     }
                     if at(Column::Creature).is_empty() && extra.contains_key("party_slot") {
                         extra.remove("creature");
@@ -745,6 +756,15 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     Ok(extra.into())
                 }
             })();
+            let parsed = parsed.and_then(|value| {
+                if let Some(row) = value.as_mapping()
+                    && row.contains_key("npc_id")
+                    && super::encounter_group::npc_id(row).is_none()
+                {
+                    return Err("Invalid NPC id".into());
+                }
+                Ok(value)
+            });
             match parsed {
                 Ok(value) => rows.push(value),
                 Err(fault) => flags.push(Flag::fault(

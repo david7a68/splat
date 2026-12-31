@@ -10,7 +10,7 @@ use splat::content::{
     encounter_group::MAX_COUNT,
     overrides::{Base, Change, MAX_NAME, Overrides},
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -273,6 +273,25 @@ impl AdHoc {
         let id = self.arrival.unwrap_or_else(crate::hermetic::new_uuid);
         let member = (entry, checked.count, checked.overrides);
         one_group(id, self.side(), name, member)
+    }
+}
+
+/// The World notes already in one roster, group or fight. Check an entire
+/// addition before changing any rows, including other members of the group.
+#[derive(Default)]
+pub(crate) struct Npcs(HashSet<Uuid>);
+
+impl Npcs {
+    pub(crate) fn add(&mut self, id: Uuid, name: &str, count: u64) -> Result<(), String> {
+        if count != 1 {
+            return Err(format!(
+                "Set the count for {name} to 1. An NPC can join only once."
+            ));
+        }
+        if !self.0.insert(id) {
+            return Err(format!("{name} is already in this fight."));
+        }
+        Ok(())
     }
 }
 
