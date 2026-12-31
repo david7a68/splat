@@ -5942,6 +5942,398 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     shell.press("enter");
     shell.expect_no_target("Find or create a note", "the alias finds the card");
     assert_eq!(cards("The ferry"), 1);
+
+    // The menus of Lookup. Another page gives way to the canvas, and Back returns to it.
+    find_in_lookup(&mut shell, "Nell");
+    let title = "id:lookup-world-file-more";
+    let row = "id:lookup-result-0";
+    for (page, menu) in [
+        (crate::Page::World, title),
+        (crate::Page::Timeline, row),
+        (crate::Page::Timeline, title),
+    ] {
+        shell.show_page(page);
+        for _ in 0..2 {
+            match menu == row {
+                true => shell.right_click(menu),
+                false => shell.click(menu),
+            }
+            shell.expect_unclipped(Query::menu("Add to canvas"));
+            shell.click(Query::menu("Add to canvas"));
+            assert_eq!(shell.page(), crate::Page::World);
+            assert_eq!(cards("The ferry"), 2, "{page:?} {menu}");
+            shell.expect_focus("Card Nell");
+            shell.expect_entry("Nell", "Lookup keeps its place");
+        }
+        shell.press("ctrl-z");
+        assert_eq!(cards("The ferry"), 1, "one Undo");
+        assert!(read(&mut shell, "Notes/Nell.md").contains("The tide turned for Nell."));
+        if page != crate::Page::World {
+            shell.press("alt-left");
+            assert_eq!(shell.page(), page, "Back");
+        }
+    }
+    // The open canvas can change while another page is in front.
+    let mut ferry = Board::open(campaign.place(), "The ferry").unwrap();
+    ferry
+        .add(REACH, Some(stable_id(REACH)), 900, 900, 276, 280)
+        .unwrap();
+    shell.click(title);
+    shell.click(Query::menu("Add to canvas"));
+    assert_eq!(cards("The ferry"), 3, "the outside card stays");
+    // A name in a form waits for the DM.
+    shell.choose_menu("More actions for The ferry", "Rename canvas…");
+    shell.type_text("The last ferry");
+    shell.click(title);
+    shell.click(Query::menu("Add to canvas"));
+    shell.expect_contains("Save or cancel the name first.");
+    find_in_lookup(&mut shell, "Guard");
+    shell.right_click(row);
+    shell.expect_unclipped(Query::menu("Copy link"));
+    shell.expect_no_target("Add to canvas", "a creature of the rules");
+}
+
+/// The rows of a search in Lookup, with the best one open.
+fn find_in_lookup(shell: &mut Shell, words: &str) {
+    shell.press("ctrl-k");
+    shell.replace_in(crate::lookup::SEARCH_NAME, words);
+    if shell.has_target("Show the results") {
+        shell.click("Show the results");
+    }
+}
+
+const BELL: &str = "Notes/Tide bell.md";
+
+fn tide_bell(shell: &mut Shell) {
+    write(shell, BELL, "It rings under water.\n");
+    shell.reload_index(None);
+}
+
+fn board_view(shell: &mut Shell) -> crate::places::CanvasTarget {
+    shell.read(|root| root.pages.canvas.tab().unwrap().view.place())
+}
+
+/// The outline of the board says that the note can go there.
+fn marked(shell: &mut Shell) -> bool {
+    let area = shell.expect_unclipped("Canvas area");
+    let picture = shell.screenshot();
+    let scale = picture.width() as f32 / f32::from(shell.size().width);
+    let pixel = |x: gpui::Pixels| (f32::from(x) * scale) as u32;
+    let x = pixel(area.left() + FOCUS_WIDTH * 0.5);
+    let [r, g, b, _] = picture.get_pixel(x, pixel(area.center().y)).0;
+    let accent = gpui::Rgba::from(crate::gui::theme::colors().accent);
+    let near = |a: u8, b: f32| (f32::from(a) / 255. - b).abs() < 0.03;
+    near(r, accent.r) && near(g, accent.g) && near(b, accent.b)
+}
+
+#[test]
+fn a_note_from_lookup_goes_to_the_pointer() {
+    let row = "id:lookup-result-0";
+    for (width, height) in [(1200., 800.), (1920., 1080.)] {
+        let mut shell = Shell::sized("canvas-from-lookup", Seed::Campaign, width, height);
+        low_water(&mut shell);
+        tide_bell(&mut shell);
+        let original = read(&mut shell, BOARD);
+        if width == 1200. {
+            // The menu names the canvas before the DM visits it.
+            shell.resize(960., 640.);
+            find_in_lookup(&mut shell, "Tide bell");
+            shell.right_click(row);
+            shell.expect_unclipped(Query::menu("Add to canvas"));
+            shell.expect_contains("Low water");
+            shell.capture("canvas-from-lookup__row-menu__960x640");
+            shell.press("escape");
+            shell.click("id:lookup-world-file-more");
+            shell.expect_unclipped(Query::menu("Add to canvas"));
+            shell.capture("canvas-from-lookup__title-menu__960x640");
+            shell.press("escape");
+            shell.resize(width, height);
+        }
+        new_session_on_page(&mut shell, "The crossing");
+        shell.update_and_notify(|root| root.app.sessions.gv_note_set(DRAFT));
+        for place in ["session", "world"] {
+            match place {
+                "session" => shell.choose_menu("Left panel view", "Canvas"),
+                _ => shell.click_through(&["World", "Canvases"]),
+            }
+            find_in_lookup(&mut shell, "Tide bell");
+            shell.click("Zoom out");
+            pan(&mut shell, -24., -40.);
+            let scale = shell.read(|root| root.pages.canvas.tab().unwrap().view.scale());
+            assert!(scale < 1., "{scale}");
+            let before = board_view(&mut shell);
+            let area = shell.expect_unclipped("Canvas area");
+            let from = shell.expect_unclipped(row).center();
+            let to = area.origin + point(px(61.), px(97.));
+            assert!(!marked(&mut shell));
+            shell.hold_and_move(from, to);
+            assert!(marked(&mut shell), "{place}");
+            shell.capture_step(&format!("canvas-from-lookup__{place}-drag"));
+            // The edge scrolls for a card of the board only.
+            shell.mouse(
+                MouseInput::Move,
+                area.origin + point(px(9.), px(9.)),
+                Default::default(),
+            );
+            shell.wait(SECOND);
+            shell.mouse(MouseInput::Move, to, Default::default());
+            shell.expect_no_target("Selection preview", "no box");
+            assert_eq!(board_view(&mut shell), before);
+            let mara = shell.expect_bounds("Canvas card Mara Venn", "the card at 0, 0");
+            shell.release(to);
+            shell.capture_step(&format!("canvas-from-lookup__{place}-result"));
+            let (file, at, _) = last_card(&mut shell);
+            assert_eq!(file, BELL);
+            let off = (to - mara.dilate(FOCUS_WIDTH).origin) * (1. / scale);
+            let near = |at: i32, off: gpui::Pixels| (at as f32 - f32::from(off)).abs() < 1.5;
+            assert!(
+                near(at.0, off.x) && near(at.1, off.y),
+                "{place}: {at:?} {off:?}"
+            );
+            let card = shell.expect_bounds("Canvas card Tide bell", "the new card");
+            let gap = card.dilate(FOCUS_WIDTH).origin - to;
+            assert!(gap.magnitude() < 1.5, "{place}: {gap:?}");
+            assert_eq!(board_view(&mut shell), before, "the view stays");
+            shell.expect_focus("Card Tide bell");
+            shell.press("ctrl-z");
+            assert_eq!(read(&mut shell, BOARD), original, "one Undo");
+            assert_eq!(read(&mut shell, BELL), "It rings under water.\n");
+            if place == "session" {
+                assert_eq!(note_words(&mut shell), DRAFT);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_drop_on_the_board_keeps_all_words() {
+    let row = "id:lookup-result-0";
+    let mut shell = world("canvas-drop-states", 1920., 1080.);
+    tide_bell(&mut shell);
+    let twin = stable_id("Notes/Twin lamp.md");
+    for file in ["Notes/Twin lamp.md", "Notes/Twin lamp copy.md"] {
+        let words = format!(
+            "---\nsplat_schema: 2\nsplat_id: {twin}\nsplat_kind: world\nsplat_name: Twin lamp\n---\n"
+        );
+        write(&mut shell, file, &words);
+    }
+    shell.reload_index(None);
+    let original = read(&mut shell, BOARD);
+    let empty = shell.expect_unclipped("Card Mara Venn").origin + point(px(330.), px(700.));
+    let count = |shell: &mut Shell| board(shell).cards().len();
+    let hold = |shell: &mut Shell, words: &str| {
+        find_in_lookup(shell, words);
+        let from = shell.expect_unclipped(row).center();
+        shell.hold_and_move(from, empty);
+    };
+
+    hold(&mut shell, "Tide bell");
+    shell.press("escape");
+    assert!(!marked(&mut shell), "Escape ends the drag");
+    shell.release(empty);
+    assert_eq!(read(&mut shell, BOARD), original);
+    assert!(shell.lookup_open(), "Escape ends only the drag");
+
+    for (words, why) in [
+        (
+            "Guard",
+            "Only a World note of this campaign can go on a canvas.",
+        ),
+        ("Twin lamp", "shares an ID with another file."),
+    ] {
+        hold(&mut shell, words);
+        assert!(!marked(&mut shell), "{words}");
+        shell.release(empty);
+        shell.expect_contains(why);
+        assert_eq!(read(&mut shell, BOARD), original, "{words}");
+    }
+
+    // A note that is there already, outside the view.
+    shell.click("Card Mara Venn");
+    pan(&mut shell, 0., -900.);
+    hold(&mut shell, "Bridge toll");
+    shell.release(empty);
+    assert_eq!(selected(&mut shell).as_deref(), Some("toll"));
+    shell.expect_focus("Card Bridge toll");
+    assert_eq!(read(&mut shell, BOARD), original, "nothing to write");
+    shell.click("Fit");
+    shell.click("Card Mara Venn");
+    let bell = |shell: &mut Shell| {
+        let on = board(shell).cards().iter().any(|card| card.file == BELL);
+        assert!(on, "the note is on the board");
+    };
+
+    // The words of a text card, then those of a note.
+    let empty = shell.expect_unclipped("Canvas area").bottom_right() - point(px(420.), px(320.));
+    let hold = |shell: &mut Shell, words: &str| {
+        find_in_lookup(shell, words);
+        let from = shell.expect_unclipped(row).center();
+        shell.hold_and_move(from, empty);
+    };
+    shell.press("escape");
+    shell.click_at_count(empty, 1);
+    shell.click_at_count(empty, 2);
+    shell.type_text("Low tide at nine");
+    hold(&mut shell, "Tide bell");
+    assert!(marked(&mut shell), "over the open text card too");
+    shell.release(empty);
+    bell(&mut shell);
+    assert!(read(&mut shell, BOARD).contains("Low tide at nine"));
+    assert_eq!(count(&mut shell), 11);
+    shell.press("ctrl-z");
+    assert_eq!(count(&mut shell), 10, "the text card has its own Undo");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+
+    shell.click("id:canvas-actual");
+    shell.click("Edit Mara Venn");
+    shell.press("ctrl-end enter");
+    shell.type_text("Her rope is wet.");
+    hold(&mut shell, "Tide bell");
+    let editor = shell.expect_unclipped("Canvas note text").center();
+    shell.mouse(MouseInput::Move, editor, Default::default());
+    assert!(!marked(&mut shell), "the open note takes a link");
+    shell.mouse(MouseInput::Move, empty, Default::default());
+    assert!(marked(&mut shell));
+    shell.release(empty);
+    bell(&mut shell);
+    shell.wait(SECOND * 3);
+    assert!(read(&mut shell, MARA).contains("Her rope is wet."));
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Edit Mara Venn");
+    shell.press("enter");
+    hold(&mut shell, "Tide bell");
+    shell.mouse(MouseInput::Move, editor, Default::default());
+    shell.release(editor);
+    shell.press("ctrl-s");
+    assert!(read(&mut shell, MARA).contains("[[Tide bell]]"));
+    assert_eq!(read(&mut shell, BOARD), original, "a link and no card");
+    shell.press("escape");
+
+    // A search keeps its words, an unsaved name waits, and an unfinished arrow ends.
+    shell.click("Add note");
+    shell.insert_text("Ferr");
+    hold(&mut shell, "Tide bell");
+    shell.release(empty);
+    bell(&mut shell);
+    shell.press("ctrl-z");
+    shell.click("Add note");
+    assert_eq!(finding(&mut shell), "Ferr");
+    shell.click("Cancel");
+    shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.replace_in("Canvas name", "High water");
+    hold(&mut shell, "Tide bell");
+    assert!(!marked(&mut shell), "the name comes first");
+    shell.release(empty);
+    shell.expect_contains("Save or cancel the name first.");
+    assert_eq!(read(&mut shell, BOARD), original);
+    let kept = shell.read(|root| {
+        matches!(&root.pages.canvas.mode, super::Mode::Form(form) if form.words == "High water")
+    });
+    assert!(kept, "the form keeps its name");
+    shell.click("Canvas name");
+    shell.press("escape");
+    shell.click_through(&["Card Mara Venn", "Draw arrow"]);
+    hold(&mut shell, "Tide bell");
+    shell.release(empty);
+    bell(&mut shell);
+    assert_eq!(board(&mut shell).edges().len(), 1);
+    assert!(!shell.read(super::connect_mode));
+    shell.press("ctrl-z");
+
+    // Two sections with one heading have no link. Each row still brings the whole note.
+    let slack = "Notes/Slack water.md";
+    let words = "## Harbour watch\n\nAt dawn.\n\n## Harbour watch\n\nAt dusk.\n";
+    write(&mut shell, slack, words);
+    shell.reload_index(None);
+    let mara = read(&mut shell, MARA);
+    for at in 0..2 {
+        let row = format!("id:lookup-result-{at}");
+        find_in_lookup(&mut shell, "Harbour watch");
+        let title = shell.read_app(|app| app.lookup.result_row(at).unwrap().title);
+        assert_eq!(title, "Harbour watch");
+        shell.right_click(&row);
+        shell.click(Query::menu("Add to canvas"));
+        assert_eq!(last_card(&mut shell).0, slack, "the menu of row {at}");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
+        shell.click("Edit Mara Venn");
+        shell.press("enter");
+        find_in_lookup(&mut shell, "Harbour watch");
+        let from = shell.expect_unclipped(&*row).center();
+        let editor = shell.expect_unclipped("Canvas note text").center();
+        shell.hold_and_move(from, editor);
+        assert!(marked(&mut shell), "row {at}");
+        shell.release(editor);
+        assert_eq!(last_card(&mut shell).0, slack, "the drag of row {at}");
+        shell.wait(SECOND * 3);
+        assert_eq!(read(&mut shell, MARA), mara, "no link in the open note");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
+    }
+
+    // Another note can take the file before Lookup reads it again. A note with an ID can change.
+    let eel = "Notes/Eel market.md";
+    let typed = |id: &str, words: &str| {
+        let id = stable_id(id);
+        let front = "splat_schema: 2\nsplat_kind: world\nsplat_type: lore";
+        format!("---\n{front}\nsplat_id: {id}\nsplat_name: Eel market\n---\n\n{words}\n")
+    };
+    write(&mut shell, eel, &typed(eel, "Closed."));
+    shell.reload_index(None);
+    let refused = "changed or moved. Choose the note again.";
+    hold(&mut shell, "Tide bell");
+    write(
+        &mut shell,
+        BELL,
+        &typed("Notes/Another.md", "Another note."),
+    );
+    shell.release(empty);
+    assert_eq!(read(&mut shell, BOARD), original, "another note is there");
+    shell.expect_contains(refused);
+    tide_bell(&mut shell);
+    find_in_lookup(&mut shell, "Tide bell");
+    shell.right_click(row);
+    write(
+        &mut shell,
+        BELL,
+        &typed("Notes/Another.md", "Another note."),
+    );
+    shell.click(Query::menu("Add to canvas"));
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.expect_contains(refused);
+    tide_bell(&mut shell);
+    hold(&mut shell, "Eel market");
+    write(&mut shell, eel, &typed(eel, "Open at dusk."));
+    shell.release(empty);
+    assert_eq!(last_card(&mut shell).0, eel, "an edit keeps the ID");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+
+    // The file and the index can change under the drag.
+    let other = original.replace("Goes home?", "Safe passage");
+    hold(&mut shell, "Tide bell");
+    write(&mut shell, BOARD, &other);
+    shell.update_and_notify(|root| root.app.lookup.refresh());
+    shell.release(empty);
+    bell(&mut shell);
+    assert!(read(&mut shell, BOARD).contains("Safe passage"));
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), other);
+    hold(&mut shell, "Tide bell");
+    write(&mut shell, BOARD, "{");
+    shell.release(empty);
+    shell.expect_contains("Cannot read");
+    assert_eq!(read(&mut shell, BOARD), "{");
+    hold(&mut shell, "Tide bell");
+    assert!(
+        !marked(&mut shell),
+        "no card can go on an unreadable canvas"
+    );
+    shell.release(empty);
+    shell.expect_contains("Cannot read");
+    assert_eq!(read(&mut shell, BOARD), "{");
 }
 
 #[test]

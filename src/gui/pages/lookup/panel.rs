@@ -1,7 +1,7 @@
 //! Lookup's panel: its title line, the search field, the results and what the reader shows.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
 use crate::gui::pages::world::{panes::open_note, reader};
-use crate::gui::pages::{encounters::add_to, filters, screen::placement, timeline};
+use crate::gui::pages::{canvas, encounters::add_to, filters, screen::placement, timeline};
 use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
@@ -624,6 +624,11 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
         path: file.path,
         heading: file.heading,
     });
+    let whole = row.note.filter(|note| canvas::takes(root, note));
+    let whole = whole.map(|note| {
+        let ghost = kit::drag::Ghost::new(icons::LIBRARY, row.title.clone());
+        (kit::drag::WholeNote(note), ghost)
+    });
     let drag = row.file.map(|file| {
         let count = add_to::count(root, add_to::From::Lookup, file.id);
         let label = match (add_target(root, &file), count) {
@@ -681,6 +686,7 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
                 window,
             )
             .drags(drag)
+            .drags_note(whole)
             .child(
                 kit::v_flex()
                     .min_w_0()
@@ -908,7 +914,7 @@ fn result_commands(
             commands.push(join.blocked(blocked));
         }
     }
-    let (file, event) = row.map_or((None, None), |row| (row.file, row.event));
+    let (file, note, event) = row.map_or((None, None, None), |row| (row.file, row.note, row.event));
     let link = if let Some((event, kind)) =
         event.and_then(|id| event_kind(root, &id).map(|kind| (id, kind)))
     {
@@ -934,6 +940,16 @@ fn result_commands(
             },
         ),
     });
+    if let Some(note) = file.as_ref().or(note.as_ref())
+        && let Some(add) = canvas::Add::of_entry(root, note)
+    {
+        let destination = add.destination().to_owned();
+        let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
+            add.press(root, window, cx);
+            cx.notify();
+        };
+        commands.push(kit::RowCommand::menu("Add to canvas", press).detail(destination));
+    }
     let Some(file) = file else { return commands };
     let id = file.id;
     let from = add_to::From::Lookup;

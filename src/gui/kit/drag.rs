@@ -69,6 +69,9 @@ where
 
 pub type Entry = crate::lookup::EntryFile;
 
+/// The note of a section that no link can name. Only a target that shows the whole note takes it.
+pub struct WholeNote(pub Entry);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Into,
