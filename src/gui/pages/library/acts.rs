@@ -592,7 +592,10 @@ pub(super) fn commands(
             }
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
             Act::Pin => {
-                let clue = note.entry.as_ref().and_then(|entry| placement::file_clue(root, entry.id));
+                let clue = note
+                    .entry
+                    .as_ref()
+                    .and_then(|entry| placement::file_clue(root, entry.id));
                 placement::pin_item(placement::PIN_MENU, clue, press)
             }
             _ => kit::RowCommand::menu(

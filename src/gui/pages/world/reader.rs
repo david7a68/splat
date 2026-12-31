@@ -1233,7 +1233,11 @@ pub(crate) fn lookup_header(
             placement::pin_file(root, &file, window, cx);
         });
         let action = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
-        let action = item.creature_file.clone().into_iter().fold(action, kit::MenuItem::detail);
+        let action = item
+            .creature_file
+            .clone()
+            .into_iter()
+            .fold(action, kit::MenuItem::detail);
         first.push((Order::Pin, action.on_click(pin)));
     }
     if world {

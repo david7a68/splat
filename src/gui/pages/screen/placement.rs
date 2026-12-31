@@ -669,8 +669,15 @@ fn pin(
     match &kind {
         Kind::Section(section) => super::tiles::section::check_pin(root, section)?,
         Kind::Entry(pin) => {
-            let file = picker.file.as_ref().ok_or("Choose the entry again in Lookup.")?;
-            let index = root.app.lookup.index().ok_or_else(|| format!("Wait for Lookup to read {}.", file.path))?;
+            let file = picker
+                .file
+                .as_ref()
+                .ok_or("Choose the entry again in Lookup.")?;
+            let index = root
+                .app
+                .lookup
+                .index()
+                .ok_or_else(|| format!("Wait for Lookup to read {}.", file.path))?;
             pin.check(&index, file)?;
         }
         _ => {}
@@ -835,14 +842,13 @@ fn map(
         let target = target
             .aria_selected(selected)
             .when(selected, |target| {
-                target
-                    .aria_active_descendant()
-                    .when_some(picker.error.clone().or_else(|| match &picker.kind {
+                target.aria_active_descendant().when_some(
+                    picker.error.clone().or_else(|| match &picker.kind {
                         Kind::Entry(pin) => Some(pin.name.clone()),
                         _ => None,
-                    }), |target, why| {
-                        target.aria_description(why)
-                    })
+                    }),
+                    |target, why| target.aria_description(why),
+                )
             })
             .when(reveal && chosen, |target| {
                 target.child(kit::reveal::reveal(kit::reveal::Align::Least))

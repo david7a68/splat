@@ -285,7 +285,8 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
         let ids = crate::gui::pages::run::tests::twin_hounds(shell);
         shell.reload_index(None);
         playing(shell);
-        let missing = serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" });
+        let missing =
+            serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" });
         show(shell, &[missing], 6, 8);
         let file = shell.screen_file();
         let before = file.read().unwrap();
@@ -296,7 +297,11 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
             let row = shell.target_starting(&format!("{} · ", names[n]));
             shell.accessible("Button", &row);
             let bounds = shell.expect_unclipped(&row);
-            assert!(shell.drawn_in(bounds).contains(&format!("Twin Hound {n}.md")));
+            assert!(
+                shell
+                    .drawn_in(bounds)
+                    .contains(&format!("Twin Hound {n}.md"))
+            );
             row
         });
         let width = shell.expect_unclipped(&choices[0]).size.width;
@@ -322,7 +327,10 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
             assert_eq!(spoken["selected"], n == 1);
         }
         shell.expect_accessible_focus(&format!("{}, tile 1", names[1]));
-        shell.expect_painted(&format!("Pinned “{}”", names[1]), "the receipt names the file");
+        shell.expect_painted(
+            &format!("Pinned “{}”", names[1]),
+            "the receipt names the file",
+        );
         let undo = format!("Undo pin “{}”", names[1]);
         shell.expect_unclipped(&undo);
         shell.capture_layout("screen-pin-hounds-tabs");

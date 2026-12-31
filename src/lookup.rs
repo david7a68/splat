@@ -1302,10 +1302,11 @@ impl ContentIndex {
     pub(crate) fn still_holds(&self, item: &Item) -> bool {
         let path = &item.entry.path;
         self.current_in(item.folder, path)
-            || item.is_private() && self.campaign.as_ref().is_some_and(|campaign| {
-                world::file_fault::read_indexed_note(campaign, path)
-                    .is_ok_and(|text| item.is_still(&text))
-            })
+            || item.is_private()
+                && self.campaign.as_ref().is_some_and(|campaign| {
+                    world::file_fault::read_indexed_note(campaign, path)
+                        .is_ok_and(|text| item.is_still(&text))
+                })
     }
 
     /// The stamp that a file of the campaign or a package had at this read.

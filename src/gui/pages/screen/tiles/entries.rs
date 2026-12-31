@@ -105,7 +105,11 @@ impl Search {
     }
 
     fn row_file(&mut self, index: &ContentIndex, id: Uuid) -> Option<EntryFile> {
-        let at = self.rows(index).iter().copied().find(|&at| index.items[at].entry.id == id)?;
+        let at = self
+            .rows(index)
+            .iter()
+            .copied()
+            .find(|&at| index.items[at].entry.id == id)?;
         index.entry_file(at)
     }
 
@@ -120,8 +124,13 @@ impl Search {
     }
 
     pub(crate) fn refusal(&self, chosen: Option<Uuid>) -> Option<kit::Message> {
-        let why = if chosen.is_none() && let Some(file) = &self.chosen {
-            format!("{} is no longer in these results. Choose another entry.", file.path)
+        let why = if chosen.is_none()
+            && let Some(file) = &self.chosen
+        {
+            format!(
+                "{} is no longer in these results. Choose another entry.",
+                file.path
+            )
         } else {
             match self.refused.as_ref()? {
                 Refusal::Entry(why) | Refusal::Grid(why) => why.clone(),
@@ -147,7 +156,9 @@ impl Search {
     fn step(&mut self, index: &ContentIndex, command: kit::ListCommand) -> bool {
         let chosen = self.chosen(index);
         let rows = self.rows(index);
-        let at = rows.iter().position(|&at| Some(index.items[at].entry.id) == chosen);
+        let at = rows
+            .iter()
+            .position(|&at| Some(index.items[at].entry.id) == chosen);
         if let Some(next) = command.step(at, rows.len(), 1, false) {
             self.chosen = index.entry_file(rows[next]);
             if Some(next) != at {
@@ -337,7 +348,10 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
         if named {
-            let title = crate::library::presentation::list_subtitle(&card.name, item.creature_file.as_deref());
+            let title = crate::library::presentation::list_subtitle(
+                &card.name,
+                item.creature_file.as_deref(),
+            );
             let name = kit::text::one_line(Type::Strong, colors().text, title);
             column = column.child(name);
         }
@@ -453,7 +467,9 @@ fn results(
     }
     let c = colors();
     let chosen = search.chosen(&index);
-    let refused = search.refusal(chosen).map(|message| div().flex_none().child(message));
+    let refused = search
+        .refusal(chosen)
+        .map(|message| div().flex_none().child(message));
     let mut matches = kit::v_flex();
     let rows = search.rows(&index).to_vec();
     if rows.is_empty() {
@@ -484,15 +500,20 @@ fn results(
             .children(rating.map(|cr| kit::secondary_text(cr).flex_none()));
         let status = status.map(|words| kit::secondary_text(words).flex_none());
         let (words, height) = match &index.items[item].creature_file {
-            Some(file) => (kit::v_flex()
-                .min_w_0()
-                .flex_1()
-                .child(words.children(status))
-                .child(kit::text::file_hint(c.muted, file, "", None)),
-                Type::Body.line_px() + Type::Small.line_px() + XS),
-            None => (words
-                .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
-                .children(status), Density::Scan.row()),
+            Some(file) => (
+                kit::v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(words.children(status))
+                    .child(kit::text::file_hint(c.muted, file, "", None)),
+                Type::Body.line_px() + Type::Small.line_px() + XS,
+            ),
+            None => (
+                words
+                    .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
+                    .children(status),
+                Density::Scan.row(),
+            ),
         };
         let (target, id) = (key.clone(), entry.id);
         let press = on_grid(cx, &key.grid, false, move |root, window, cx| {

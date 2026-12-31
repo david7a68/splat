@@ -267,7 +267,9 @@ fn an_entry_can_be_added_a_second_time() {
     shell.expect_unclipped(&row);
     fs::remove_file(shell.campaign().path.join("Watch post.md")).unwrap();
     shell.press("enter");
-    shell.screen_file().expect_bytes(file.as_bytes(), "no empty tile or missing pin");
+    shell
+        .screen_file()
+        .expect_bytes(file.as_bytes(), "no empty tile or missing pin");
     shell.expect_focus("Search entries to pin");
     shell.expect_contains("Watch post.md");
     shell.capture_step("screen-arrange-entry-missing");

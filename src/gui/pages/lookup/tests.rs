@@ -1381,7 +1381,10 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     shell.click(Query::menu("Pin to DM screen…"));
     shell.expect_words(&format!("Pin “{title}” to"));
     shell.click("Add tab to Lookup");
-    assert_eq!(shell.accessible("Button", "Add tab to Lookup")["description"], title);
+    assert_eq!(
+        shell.accessible("Button", "Add tab to Lookup")["description"],
+        title
+    );
     shell.capture_step("lookup-hounds-pin");
     shell.press("enter");
     shell.expect_contains(&format!("Pinned “{title}”"));

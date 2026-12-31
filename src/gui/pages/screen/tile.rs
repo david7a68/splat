@@ -364,7 +364,9 @@ pub(super) fn render(
             None => full.clone(),
         };
         let caption = div().id(part("title-words")).w_full();
-        let caption = caption.child(tab_words(root, kind, &words, c.text)).with_tooltip(tip);
+        let caption = caption
+            .child(tab_words(root, kind, &words, c.text))
+            .with_tooltip(tip);
         let caption = match kind {
             Some(_) => {
                 let tab = caption

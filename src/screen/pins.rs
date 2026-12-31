@@ -114,7 +114,11 @@ impl Pin {
             }
             Resolved::Many(files) => {
                 let paths = files.iter().map(|one| one.path(index)).collect::<Vec<_>>();
-                Err(format!("More than one file has “{}”: {}.", self.name, paths.join(", ")))
+                Err(format!(
+                    "More than one file has “{}”: {}.",
+                    self.name,
+                    paths.join(", ")
+                ))
             }
             _ => Err(changed(&file.path)),
         }
