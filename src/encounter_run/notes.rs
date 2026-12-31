@@ -20,6 +20,28 @@ pub enum Link {
     Folder(std::path::PathBuf),
 }
 
+pub(crate) enum ContinueRefusal {
+    Message(Tone, String),
+    Copies(String),
+}
+
+impl ContinueRefusal {
+    /// The short reason also appears in the header and in Undo away from Run.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Message(_, why) => why,
+            Self::Copies(_) => splat_session_records::encounter_run::KEEP_ONE_SAVE,
+        }
+    }
+
+    pub fn words(&self) -> String {
+        match self {
+            Self::Message(_, why) => why.clone(),
+            Self::Copies(detail) => format!("{} {detail}", self.reason()),
+        }
+    }
+}
+
 /// The file named by the warning and by its confirmation menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
@@ -64,11 +86,16 @@ impl Note {
 }
 
 impl Run {
-    pub(crate) fn file_note(&self, tone: Tone, words: String) -> Note {
+    fn file_note(&self, tone: Tone, words: String) -> Note {
         let mut note = Note::new(tone, words);
         note.link = self.path().and_then(|path| path.parent())
             .map(|dir| Link::Folder(dir.to_owned()));
         note
+    }
+
+    /// Undo of the ending can still work when Redo of Continue has to wait.
+    pub fn show_continue_reason(&self) -> bool {
+        !self.undo_continues() || self.continue_redo().is_some()
     }
 
     pub fn notes(&self) -> Vec<Note> {
@@ -76,8 +103,17 @@ impl Run {
         if let Some(words) = &self.copy_failure {
             notes.push(self.file_note(Tone::Error, format!("{} · {words}", self.name)));
         }
-        if let Some((tone, why)) = &self.continue_refusal {
-            notes.push(Note::new(*tone, why).dismiss());
+        if self.ended() && self.show_continue_reason()
+            && let Some(detail) = &self.listed_copies
+        {
+            notes.push(self.file_note(Tone::Warning, detail.clone()));
+        }
+        if let Some(problem) = &self.continue_refusal {
+            let note = match problem {
+                ContinueRefusal::Message(tone, why) => Note::new(*tone, why),
+                ContinueRefusal::Copies(_) => self.file_note(Tone::Warning, problem.words()),
+            };
+            notes.push(note.dismiss());
         }
         let problem = self.save_problem();
         // A refused act ends with the reason: one note says both.

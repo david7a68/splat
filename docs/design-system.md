@@ -4480,7 +4480,9 @@ Keep the file in place. Only Save changes the folder that Encounters and the DM 
 **The results** have the title, the outcome with the XP, `Continue fight` and `Close fight`. While the
 ending is the newest step, `Undo: end fight` takes the place of Continue. After Continue from History
 and its Undo, show why Redo waits even when the DM can undo the ending. When two saves share the fight ID, show
-`Keep one file for this fight.` under the header in place of `Continue fight`. On Continue and its
+`Keep one file for this fight.` under the header in place of `Continue fight`. Under the results,
+name the file to keep and the copies to move out of the folder. Offer `Open folder`. Give the
+same advice if Continue or its Redo finds the copies before the list loads. On Continue and its
 Redo, check that the original file is the only save for this fight, even while the campaign loads
 after a restart. If the folder is missing or unreadable, ask the DM to put it back or restore
 access to it. An open fight keeps its original path. Give the reason under the results and allow

@@ -383,7 +383,6 @@ impl Encounters {
             }));
         }
         self.snapshot = Some(new);
-        self.share_run_index();
         self.basis = Some(basis);
         self.note_run_folder();
     }

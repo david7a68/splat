@@ -316,6 +316,7 @@ impl Run {
         self.added.clear();
         (self.id, self.recovery, self.storage) = (id, recovery, Some(copy));
         self.continue_refusal = None;
+        self.listed_copies = None;
         (self.fault, self.error) = (None, None);
         self.saved();
         Ok(())

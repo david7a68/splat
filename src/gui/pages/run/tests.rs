@@ -2109,6 +2109,13 @@ fn fight_timeline(
     })
 }
 
+fn expect_copy_advice(shell: &mut Shell, path: &std::path::Path) {
+    let original = path.file_name().unwrap().to_string_lossy();
+    shell.expect_contains(&format!("Keep {original} here."));
+    shell.expect_contains("Move Twin.json out of this folder");
+    shell.expect_unclipped("Open folder");
+}
+
 /// Keep the results open while a second file arrives, both in Run and in History.
 fn continue_waits_for_one_file(shell: &mut Shell) {
     wait_for_fight_save(shell);
@@ -2127,6 +2134,9 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
         splat_campaign::file_batch::remove_read(&copy, &bytes).unwrap();
         refresh(shell);
         shell.expect_unclipped("Continue fight");
+        if shell.page() == Page::Run {
+            shell.expect_no_target("Open folder", "only one save remains");
+        }
     };
     let results = shell.page() == Page::Run;
     if results {
@@ -2135,6 +2145,7 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
         assert!(shell.read_app(|app| app.encounters.saved_files().duplicate_on_disk(id)));
         shell.expect_no_target("Continue fight", "both files are already known");
         shell.expect_words("Keep one file for this fight.");
+        expect_copy_advice(shell, &path);
         shell.capture("run-loot__09-two-saves__960x1080");
         retry(shell);
     }
@@ -2149,6 +2160,7 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
     );
     if results {
         shell.expect_words("Keep one file for this fight.");
+        expect_copy_advice(shell, &path);
     } else {
         shell.expect_contains("Keep one file for this fight.");
         shell.capture("run-continue__03-copy-in-history__1200x800");
@@ -2259,6 +2271,10 @@ fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     shell.capture_message("run-restored__01-two-saves", ink.warning, |line| {
         line.contains("Keep one file for this fight.")
     });
+    expect_copy_advice(&mut shell, &path);
+    shell.click("Open folder");
+    let url = crate::gui::kit::file::file_url(path.parent().unwrap()).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files.clone()), [url]);
     assert_eq!(fs::read(&path).unwrap(), saved);
     // Only the other path still has this ID. Never switch to it.
     splat_campaign::file_batch::remove_read(&path, &saved).unwrap();
@@ -2330,6 +2346,7 @@ fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     assert_eq!(fs::read(&copy).unwrap(), saved);
     assert_eq!(fight_timeline(&mut shell), timeline);
     shell.expect_contains("Keep one file for this fight.");
+    expect_copy_advice(&mut shell, &path);
     shell.capture_step("run-restored__06-redo-before-load");
     splat_campaign::file_batch::remove_read(&copy, &saved).unwrap();
     shell.press("ctrl-shift-z");
@@ -2441,6 +2458,7 @@ fn an_ending_can_be_left_taken_back_and_closed() {
         "only Undo of the ending can go on"
     );
     shell.expect_words("Keep one file for this fight.");
+    expect_copy_advice(&mut shell, &path);
     shell.expect_unclipped("Undo: end fight");
     shell.capture_step("run-continue__04-redo-beside-undo");
     splat_campaign::file_batch::remove_read(&copy, &ended).unwrap();
