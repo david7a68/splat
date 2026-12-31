@@ -5452,7 +5452,9 @@ A session filter sets this destination until the filter clears. A choice in **Ad
 the DM leaves Timeline. Play stays in its own session.
 When there are no choices, **Add to** and the **Session** field of an unassigned event say
 `No sessions yet`. If Splat cannot list the folder, both show the sidebar’s folder warning
-until the next good read.
+until the next good read. Check for a missing folder even between scans. While it is
+unavailable, omit **New session** here and show the same warning on a journey check
+that needs a session. Keep the incomplete-list warning when the folder is accessible.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
 Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of more

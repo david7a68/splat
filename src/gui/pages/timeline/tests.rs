@@ -4528,7 +4528,21 @@ fn a_conflict_whose_file_goes_offers_to_save_it_again() {
     ));
     recovery_layout(&mut shell, "timeline-missing-folder", |shell| {
         shell.expect_unclipped(save);
-        shell.read(|root| root.pages.timeline.form.bounds().size)
+        assert!(!shell.shows_text("No sessions yet"));
+        shell.expect_no_target("New session", "the session folder moved");
+        let form = shell.read(|root| root.pages.timeline.form.bounds());
+        if shell.size() == size(px(1920.), px(2160.)) {
+            let search = shell.expect_unclipped("Search the timeline");
+            let mut shown = [false; 2];
+            for (words, at) in shell.drawn_words() {
+                if words == "Session folder not found" {
+                    shown[0] |= at.bottom() < search.top();
+                    shown[1] |= form.contains(&at.center());
+                }
+            }
+            assert_eq!(shown, [true; 2], "Add to and Session both warn");
+        }
+        form.size
     });
     shell.click("Copy my draft");
     let draft = shell.clipboard_text().unwrap();
@@ -4538,4 +4552,6 @@ fn a_conflict_whose_file_goes_offers_to_save_it_again() {
     fs::rename(moved, folder).unwrap();
     keep_draft_after_repair(&mut shell, &path, &kept, &draft);
     shell.expect_no_target(save, "the repaired folder took the save");
+    shell.expect_words("No sessions yet");
+    shell.expect_unclipped("New session");
 }

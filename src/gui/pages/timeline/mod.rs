@@ -38,6 +38,8 @@ pub struct State {
     notes: notes::State,
     pub(crate) form: ScrollHandle,
     focus_add: bool,
+    /// One directory check per draw, shared by the header, form and journey checks.
+    missing_folder: Option<&'static str>,
     held: Option<Held>,
     gaps: list::Gaps,
     /// The open event, with its place if the row has a time warning. Keep the line steady
@@ -235,6 +237,11 @@ fn follow(root: &mut SplatRoot) {
         &app.timeline,
         &root.ctx,
     );
+    root.pages.timeline.missing_folder = if page.session_choices.is_empty() {
+        sessions.folder_word()
+    } else {
+        None
+    };
 }
 
 fn open_event(root: &SplatRoot) -> Option<String> {
@@ -834,8 +841,9 @@ fn session_width(window: &Window, label: &str, minimum: Pixels, width: Pixels) -
 }
 
 fn no_sessions(root: &SplatRoot) -> &'static str {
-    let sessions = &root.app.sessions;
-    sessions.folder_read_warning().unwrap_or("No sessions yet")
+    root.pages.timeline.missing_folder
+        .or_else(|| root.app.sessions.folder_read_warning())
+        .unwrap_or("No sessions yet")
 }
 
 /// The session of new events, with the way back to the one that plays.
@@ -845,12 +853,13 @@ fn destination(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
-        let new = pickers::new_session("timeline-create-session", root, cx);
+        let new = root.pages.timeline.missing_folder.is_none()
+            .then(|| pickers::new_session("timeline-create-session", root, cx));
         let none = kit::secondary_text(no_sessions(root));
         return kit::h_flex()
             .gap(S)
             .child(none)
-            .child(new)
+            .children(new)
             .into_any_element();
     }
     let current = destination_id(root, None);
@@ -895,6 +904,9 @@ fn destination_width(root: &mut SplatRoot, picker_width: Pixels, window: &Window
     use crate::gui::theme::Type;
     use kit::measure::width;
     if root.app.timeline_page.session_choices.is_empty() {
+        if let Some(warning) = root.pages.timeline.missing_folder {
+            return width(window, Type::Small, warning);
+        }
         let words = format!("{}  New session…", no_sessions(root));
         return width(window, Type::Body, &words) + S * 2.;
     }
