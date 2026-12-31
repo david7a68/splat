@@ -567,24 +567,17 @@ impl Library {
             .copy
             .as_ref()
             .ok_or("Choose the copied folder first.")?;
-        let source = source.path.clone();
         let campaign = campaigns.active_campaign();
         let used = campaign.as_ref().filter(|_| !self.package.copy_not_used);
-        if let Some(open) = used {
-            campaigns.choice_campaign(open.id)?;
-        }
-        self.package._reader = Some(content::keep_campaign_reader(&source, None));
-        let copy = PackageCopy::register(campaigns, &source, &self.package.copy_name)?;
+        self.package._reader = Some(content::keep_campaign_reader(&source.path, None));
+        let (copy, choice) = PackageCopy::register(
+            campaigns,
+            Path::new(self.package.path.trim()),
+            source,
+            &self.package.copy_name,
+            used.map(|open| open.id),
+        )?;
         let module = copy.module.clone();
-        let choice = used.map(|open| campaigns.choose_in_campaign(open.id, module.id, None));
-        let choice = match choice.transpose() {
-            Ok(choice) => choice,
-            Err(why) => {
-                let left = campaigns.unregister_module(&module).err();
-                let left = left.unwrap_or_default();
-                return Err(copy.roll_back(format!("Could not use the copy: {why}. {left}")));
-            }
-        };
         let used = match (&campaign, &choice) {
             (None, _) => "",
             (_, Some(_)) => ", with every entry chosen for this campaign",
@@ -634,7 +627,7 @@ impl Library {
             ));
         }
         package_without_campaign(&module.path)?;
-        let mut files = copied.copy.notes.edits.inverse_files()?;
+        let mut files = Vec::new();
         if let Some(choice) = &copied.choice {
             files.push(choice.undone()?);
         }
@@ -645,13 +638,7 @@ impl Library {
             self.check_file_owners(&paths)?;
             files.extend(rosters.inverse_files()?);
         }
-        let edits = ContentEdits::write(files)?;
-        if let Err(why) = campaigns.unregister_module(module) {
-            return Err(match edits.undo() {
-                Ok(()) => why,
-                Err(left) => format!("{why} Could not restore the copy: {left}"),
-            });
-        }
+        copied.copy.undo_package(campaigns, files)?;
         *rosters = None;
         self.acts.changed(roster_object(module.id));
         self.acts.changed(unread_object(module.id));

@@ -1806,7 +1806,7 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   its skill's name, and so does its fill under the pointer.
 
 **Pressing and selecting.** A control in a reader acts at the release, or on Enter or Space. A press that moves
-more than 3 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
+more than 4 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
 the press, unless the control itself changed. Drag across the text to select it. Ctrl+C copies the words in
 reading order, with a tab between cells. The selection belongs to one entry in one reader, and keeps its
 characters through a scroll or a resize. Another press, other words or a raised layer clears it.
@@ -2641,10 +2641,15 @@ first entry form. Discard in New package has Undo.
 The warning names the original and offers `Add as a new package`. That form takes the use box, the new name
 and `Add package`. Start the use box off when the original is in use. Before Add, explain that only the
 copied folder gets new IDs, keys and updated internal links. The box controls whether the campaign uses the
-copy. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
+copy. Cancel keeps the typed name. `Add package` and Enter check the folder, ID and name of the copy
+that `Add folder` found, also after a restart. If any changed, name the file and keep the form and
+the typed name. A retry checks the same copy. Keep unrelated edits in the files.
+`Add package` writes new package and entry IDs, with one Undo for
 all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
-package refuses while a campaign uses the package, and names that campaign. If a campaign appears inside
+package refuses while a campaign uses the package, and names that campaign. Save the registration, the
+copied files and the campaign’s choice together. If Undo cannot save settings, keep the copy, the choice
+and any encounter changes intact for another attempt. If a campaign appears inside
 the copy, `Add package`, `Use the copy in encounters` and `Undo add` name its file and wait. An empty or
 damaged campaign file still protects its folder until the DM repairs it or moves the campaign out.
 
@@ -6298,7 +6303,9 @@ apply](#how-settings-apply) for saving.
   then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
   campaign`. Before changing any file, check that the copy holds only the campaign the DM chose and that
   the session and run folders stay inside the copy without symbolic links. If a check fails, name the file
-  or setting and keep the form open. If sync empties a second campaign file that Add has seen, protect its
+  or setting and keep the form open. Save the copy’s new IDs and links together with its registration.
+  If `Undo add campaign` cannot save settings, keep the copy open with its new IDs and let the DM retry.
+  If sync empties a second campaign file that Add has seen, protect its
   folder until the other campaign moves out, an ordinary note replaces the file or the window closes.
   Keep that protection when the DM chooses another folder, discards the form or starts a D&D Beyond
   import. An empty file alone does not identify a campaign. `Cancel` closes an empty form. After

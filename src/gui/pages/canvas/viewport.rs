@@ -583,27 +583,53 @@ fn neighbours(root: &SplatRoot, lead: &Card, moves: impl Fn(&Card) -> bool) -> N
     let Some(layout) = layout.filter(|layout| layout.revision == tab.board.revision()) else {
         return Neighbours::default();
     };
-    let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
-    // An open editor can be larger than its card, or beside it. The edges of the card do not show.
-    let writes = writes(root);
-    let hidden = |card: &Card| {
-        writes
-            && super::selected(root) == Some(&card.id)
-            && layout.editor(card, view) != layout.rect(card)
-    };
-    if hidden(lead) {
+    if covered(root, lead) {
         return Neighbours::default();
     }
+    let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
     let cards = layout.visible(&tab.board, view, None, None);
     let others = cards
         .iter()
-        .filter(|card| card.is_group() == lead.is_group() && !moves(card) && !hidden(card));
+        .filter(|card| card.is_group() == lead.is_group() && !moves(card) && !covered(root, card));
     let in_file = |shown: Pixels| f32::from(shown) / layout.scale;
     Neighbours {
         frames: others.map(Card::frame).collect(),
         reach: in_file(theme::FOCUS_WIDTH * 3.).round() as i32,
         least: in_file(geometry::minimum()).ceil() as i32,
     }
+}
+
+/// An open editor can be larger than its card, or beside it. Then the edges of the card do not show.
+fn covered(root: &SplatRoot, card: &Card) -> bool {
+    let Some(tab) = root.pages.canvas.tab() else {
+        return false;
+    };
+    let Some(layout) = &tab.view.layout else {
+        return false;
+    };
+    let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
+    let editor = match &root.pages.canvas.mode {
+        Mode::Text(visit) if visit.card.id == card.id => {
+            text_editor(layout, view, (card.x, card.y), visit.size) + view.origin
+        }
+        _ if super::editing(root, &card.id) => layout.editor(card, view),
+        _ => return false,
+    };
+    let (shown, own) = (editor, layout.rect(card));
+    let apart = |a: Point<Pixels>, b: Point<Pixels>| (a - b).magnitude() >= 1.;
+    apart(shown.origin, own.origin) || apart(shown.bottom_right(), own.bottom_right())
+}
+
+/// Where the editor of a text card floats in the view. **Done** has room below it.
+fn text_editor(
+    layout: &geometry::Layout,
+    view: Bounds<Pixels>,
+    at: (i32, i32),
+    size: (i32, i32),
+) -> Bounds<Pixels> {
+    let mut room = view;
+    room.size.height -= Density::Read.control() + XS;
+    layout.overlay(room, Some(at), size).0
 }
 
 /// Where the card that the pointer holds lands, and the lines that it snaps to. Shift keeps the
@@ -652,11 +678,16 @@ fn landing(
         ..around
     };
     let start = frame(to);
+    let held = to;
     if free[0] {
         to.0 = to.0.saturating_add(near.snap_all(start, false));
     }
     if free[1] {
         to.1 = to.1.saturating_add(near.snap_all(start, true));
+    }
+    (lead.x, lead.y) = to;
+    if covered(root, &lead) {
+        return Some((held, Vec::new()));
     }
     let axes = [false, true]
         .into_iter()
@@ -1353,11 +1384,13 @@ fn card_click(
         let before = root.pages.canvas.viewport().before.take();
         let again = before.as_ref() == Some(&click)
             && super::selection(root).is_some_and(|selection| selection.only(&click));
+        // The system counts two quick clicks also when a key came between them.
+        let edits = enter || !taken && again && (words.is_some() || event.click_count() > 1);
         if super::connect_mode(root) {
             press_card(root, &click, window, cx);
         } else if keeps_selection(event, cx) {
             toggle(root, &click);
-        } else if taken || !(enter || event.click_count() > 1 || words.is_some() && again) {
+        } else if !edits {
             root.pages.canvas.select(Some(click.clone()));
         } else if text {
             let at = words.as_ref().filter(|_| !enter);
@@ -1371,7 +1404,9 @@ fn card_click(
         } else {
             super::reconnect(root, &click);
         }
-        let first = mouse && !taken && event.click_count() < 2 && super::chosen(root, &click);
+        // A slow second click opens the editor. `note_input` drops a quick third press after it.
+        let counts = mouse && !taken && (!edits || event.click_count() < 2);
+        let first = counts && super::chosen(root, &click);
         root.pages.canvas.viewport().clicked = first.then(|| click.clone());
         cx.stop_propagation();
         cx.notify();
@@ -3101,9 +3136,7 @@ fn floating(
     if let Some((at, editor)) = super::text::editor(root, window, cx)
         && let Mode::Text(v) = &root.pages.canvas.mode
     {
-        let mut room = view;
-        room.size.height -= Density::Read.control() + XS;
-        let (rect, _) = layout.overlay(room, Some(at), v.size);
+        let rect = text_editor(layout, view, at, v.size);
         let done = kit::Button::primary("canvas-text-done", "Done")
             .density(Density::Read)
             .on_click(kit::clicked(cx, super::cancel));

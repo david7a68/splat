@@ -819,15 +819,15 @@ impl Campaigns {
         self.data
             .check_folders(Some((path, FolderKind::Campaign)))?;
         self.check_settings(&self.data)?;
-        let copy = PackageCopy::write_campaign(&chosen, source, &self.fields.name, &mut self.seen)?;
-        let campaign = CampaignDocument::discover(path)?.ok_or("Campaign.md is missing.")?;
+        let plan =
+            PackageCopy::prepare_campaign(&chosen, source, &self.fields.name, &mut self.seen)?;
+        let campaign = plan.campaign()?;
         let id = campaign.id;
         let mut data = self.data.clone();
         let before = data.active_campaign_id.replace(id);
         data.campaigns.push(campaign);
-        if let Err(error) = self.persist(data) {
-            return Err(copy.roll_back(error));
-        }
+        self.save_registration(data, plan.changes())?;
+        let copy = plan.completed();
         self.close_form();
         self.form_open = false;
         let name = self.campaign_label(id).unwrap_or_default();
@@ -843,9 +843,8 @@ impl Campaigns {
                 if data.active_campaign_id == Some(id) {
                     data.active_campaign_id = before.filter(|id| page.campaign(*id).is_some());
                 }
-                page.check_settings(&data)?;
-                copy.undo_campaign(page)?;
-                page.save_settings(data)
+                let changes = copy.campaign_undo_changes(page)?;
+                page.save_registration(data, &changes)
             },
         );
         Ok(())
@@ -890,7 +889,7 @@ impl Campaigns {
             if was_open && data.active_campaign_id == next {
                 data.active_campaign_id = Some(id);
             }
-            page.save_settings(data)
+            page.save_registration(data, &[])
         });
     }
 
@@ -1209,18 +1208,21 @@ impl Campaigns {
         if self.data.same_settings(&data) {
             crate::file_batch::apply(&changes)?;
         } else if let Some(store) = &mut self.store {
-            store.save_with(&data, changes)?;
+            store.save_with(&data, &changes)?;
         }
         self.saved(data);
         Ok(())
     }
 
-    /// Write the settings alone: every manifest is as the DM wants it.
-    fn save_settings(&mut self, data: UserData) -> Result<(), String> {
+    /// Registration changes can include the whole copy. Its manifest is already in the batch.
+    fn save_registration<'a>(
+        &mut self,
+        data: UserData,
+        changes: impl IntoIterator<Item = &'a Change<String, String>>,
+    ) -> Result<(), String> {
         self.check_settings(&data)?;
-        if let Some(store) = &mut self.store {
-            store.save_with(&data, Vec::new())?;
-        }
+        let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
+        store.save_with(&data, changes)?;
         self.saved(data);
         Ok(())
     }
@@ -1506,12 +1508,27 @@ impl Campaigns {
                 owner.display()
             ));
         }
+        self.persist(self.with_module(module))
+    }
+
+    pub(crate) fn register_copy_module<'a>(
+        &mut self,
+        module: Module,
+        namespace: Option<&str>,
+        changes: impl IntoIterator<Item = &'a Change<String, String>>,
+    ) -> Result<(), String> {
+        self.check_package(&module.path, namespace)?;
+        self.still_registered(module.id, None)?;
+        self.save_registration(self.with_module(module), changes)
+    }
+
+    fn with_module(&self, module: Module) -> UserData {
         let mut data = self.data.clone();
         data.unregistered_modules
             .retain(|known| known.id != module.id);
         data.modules.retain(|known| known.id != module.id);
         data.modules.push(module);
-        self.persist(data)
+        data
     }
 
     pub fn rename_module(&mut self, id: Uuid, name: String) -> Result<(), String> {
@@ -1526,13 +1543,21 @@ impl Campaigns {
     }
 
     pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
+        self.unregister_module_with(module, &[])
+    }
+
+    pub(crate) fn unregister_module_with(
+        &mut self,
+        module: &Module,
+        changes: &[Change<String, String>],
+    ) -> Result<(), String> {
         let id = module.id;
         self.still_registered(id, Some(module))?;
         let mut data = self.data.clone();
         data.unregistered_modules.retain(|known| known.id != id);
         data.unregistered_modules.push(module.clone());
         data.modules.retain(|m| m.id != id);
-        self.persist(data)
+        self.save_registration(data, changes)
     }
 }
 
@@ -1902,6 +1927,28 @@ mod tests {
         fs::write(&beside, "").unwrap();
         inspect(&mut campaigns);
         campaigns.commit_form();
+        #[cfg(unix)]
+        {
+            // A readable registration can still be impossible to replace. No copy file
+            // should move, even temporarily, as that ends earlier Undos for those files.
+            use std::os::unix::fs::PermissionsExt;
+            let watched = splat_campaign::changes::Receipt::watch(&note);
+            let manifest = copy.join("Campaign.md");
+            let original = fs::read(&manifest).unwrap();
+            let permissions = fs::metadata(temp.path()).unwrap().permissions();
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o555)).unwrap();
+            campaigns.register_copy();
+            fs::set_permissions(temp.path(), permissions).unwrap();
+            assert!(campaigns.error().unwrap().contains("settings.json"));
+            assert!(campaigns.copy_offer());
+            assert_eq!(campaigns.all(), before);
+            assert_eq!(campaigns.active_id(), None);
+            assert_eq!(fs::read(&settings).unwrap(), saved);
+            assert_eq!(fs::read(&manifest).unwrap(), original);
+            assert_eq!(fs::read_to_string(&note).unwrap(), text);
+            assert_eq!(fs::read_to_string(&ward).unwrap(), link);
+            assert!(!watched.ended(), "a failed registration rewrote the copy");
+        }
         campaigns.register_copy();
         assert!(fs::read(&beside).unwrap().is_empty());
         assert_eq!(

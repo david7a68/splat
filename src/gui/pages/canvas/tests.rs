@@ -3451,10 +3451,13 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     shell.click_at(task);
     saved(&mut shell, "Z", "- [ ] ZTell the abbot");
     // Space on the card is a key. It is not the first of two clicks.
-    shell.click_at(task);
-    shell.press("space");
-    shell.click_at(task);
-    shell.expect_no_target(editor, "Space came between the clicks");
+    for count in [1, 2] {
+        shell.click_at(task);
+        shell.press("space");
+        shell.click_at_count(task, count);
+        shell.expect_no_target(editor, "Space came between the clicks");
+        shell.press("ctrl-0");
+    }
     // A table has a caret in each cell.
     let owed = start(&mut shell, "nine crowns");
     shell.click_at(owed);
@@ -4917,6 +4920,37 @@ fn the_pointer_moves_a_card_and_the_view() {
     assert_eq!(quay(&mut shell), (350, 312, 200));
     shell.press("ctrl-z ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
+    // The editor of a text card makes room for Done, so near the bottom it is above its card.
+    let mut shell = world("canvas-snap-text", 1200., 800.);
+    let text = |id: &str, (x, y): (i32, i32)| json!({"id": id, "type": "text", "text": id, "x": x, "y": y, "width": 200, "height": 100});
+    let mut place = |low: i32| {
+        let nodes = [
+            text("top", (700, 0)),
+            text("low", (0, low)),
+            text("held", (450, 160)),
+        ];
+        write(&mut shell, BOARD, &json!({"nodes": nodes}).to_string());
+        shell.focus_window_again();
+        let area = shell.expect_bounds("Canvas area", "the board");
+        (area.bottom() - shell.expect_bounds("Canvas item low", "the card").bottom()).as_f32()
+    };
+    let low = 300 + place(300) as i32 - 20;
+    assert_eq!(place(low).round(), 20.);
+    let card = shell.expect_bounds("Canvas item low", "the card");
+    shell.click_at(card.center());
+    shell.click_at(card.center());
+    let field = shell.expect_bounds("Text card editor", "the editor");
+    assert!(
+        field.bottom() < card.bottom() - px(20.),
+        "{field:?} {card:?}"
+    );
+    let from = shell.expect_unclipped("Canvas item held").center();
+    let end = from + point(px(0.), px((low - 160 + 3) as f32));
+    shell.hold_and_move(from, end);
+    shell.expect_target("Text card editor", "the drag leaves the editor open");
+    shell.expect_no_target("Alignment line", "the edges of the card do not show");
+    shell.release(end);
+    assert_eq!(board(&mut shell).card("held").unwrap().y, low + 3);
 }
 
 #[test]

@@ -3126,6 +3126,85 @@ fn two_files_with_one_id_become_two_entries() {
 }
 
 #[test]
+fn adding_a_copy_checks_the_package_seen_before_naming_it() {
+    for recover in [false, true] {
+        for change in ["prose", "name", "identity", "folder"] {
+            let mut bench = Bench::new(&["Ash"]);
+            let root = bench.dir.path().join("copy");
+            let chosen = bench.dir.path().join("chosen");
+            let file = root.join("Package.md");
+            // The copy already has a different name from the registered original.
+            let original = bench.read("Package.md");
+            let seen = original.replace("Test", "Local");
+            outside::create(&file, &seen).unwrap();
+            fs::copy(bench.file("Ash.md"), root.join("Ash.md")).unwrap();
+            std::os::unix::fs::symlink(&root, &chosen).unwrap();
+            bench.library.open_package_form(PackageFocus::Folder);
+            bench.library.set_package_path(&chosen.to_string_lossy());
+            bench.library.add_package_folder(&mut bench.campaigns);
+            let source = local_module(&root).unwrap();
+            assert_eq!(source.name, "Local");
+            assert_eq!(bench.library.package.copy.as_ref(), Some(&source));
+            bench.library.package.naming = true;
+            bench.library.package.copy_name = "My copy".into();
+            let sync = |_: &Bench| match change {
+                "prose" => fs::write(&file, format!("{seen}\nKeep these words.\n")).unwrap(),
+                "name" => fs::write(&file, &original).unwrap(),
+                "identity" => {
+                    let other = seen.replace(&source.id.to_string(), &Uuid::new_v4().to_string());
+                    fs::write(&file, other).unwrap();
+                }
+                _ => {
+                    let other = root.with_file_name("other");
+                    outside::create(other.join("Package.md"), &seen).unwrap();
+                    fs::remove_file(&chosen).unwrap();
+                    std::os::unix::fs::symlink(other, &chosen).unwrap();
+                }
+            };
+            if recover {
+                let mut drafts = Drafts::new(Some(bench.campaign.id));
+                restart(&mut bench, &mut drafts, sync);
+            } else {
+                sync(&bench);
+            }
+            let before = bench.files();
+            if change == "prose" {
+                bench.library.register_copied_package(&mut bench.campaigns);
+                bench.frame();
+                assert_eq!(local_module(&root).unwrap().name, "My copy");
+                assert!(
+                    fs::read_to_string(&file)
+                        .unwrap()
+                        .ends_with("Keep these words.\n")
+                );
+                assert_eq!(bench.undo("Undo add My copy"), None);
+                assert_eq!(bench.files(), before);
+                continue;
+            }
+            assert_ne!(local_module(&chosen).unwrap(), source);
+            // A refusal must not accept the new owner on a second press.
+            for _ in 0..2 {
+                bench.library.register_copied_package(&mut bench.campaigns);
+                bench.frame();
+                assert!(bench.files() == before, "{change}, recovered {recover}");
+                assert_eq!(
+                    bench.campaigns.modules(),
+                    std::slice::from_ref(&bench.module)
+                );
+                assert!(
+                    bench
+                        .refusal()
+                        .is_some_and(|why| why.contains("Package.md"))
+                );
+                assert!(bench.library.form == Form::Packages && bench.library.package.naming);
+                assert_eq!(bench.library.package.copy_name, "My copy");
+                assert_eq!(bench.library.package.copy.as_ref(), Some(&source));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let mut bench = Bench::new(&["Ash"]);
     bench.write("Wolf.md", note_text("Wolf", "creature", None));
@@ -3300,6 +3379,18 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             b.library.register_copied_package(&mut b.campaigns);
             b.refusal().map(str::to_owned)
         });
+        // A failed choice must not leave a removed package in the local settings.
+        let settings = bench.dir.path().join("settings.json");
+        let saved = fs::read(&settings).unwrap();
+        let registered = bench.campaigns.modules().to_owned();
+        let permissions = fs::metadata(&file).unwrap().permissions();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        bench.library.register_copied_package(&mut bench.campaigns);
+        fs::set_permissions(&file, permissions).unwrap();
+        assert!(bench.refusal().unwrap().contains("Campaign.md"));
+        assert_eq!(bench.campaigns.modules(), registered);
+        assert_eq!(bench.files(), files);
+        assert_eq!(fs::read(&settings).unwrap(), saved);
         bench.library.register_copied_package(&mut bench.campaigns);
         let module = bench.campaigns.modules().last().unwrap();
         let (copied, undo) = (module.id, format!("Undo add {}", module.name));
@@ -3393,7 +3484,25 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             assert_eq!(read(&pack), group);
         }
         fs::write(&file, read(&file) + prose).unwrap();
+        // Refusing the settings write must leave the package, choice and roster Undos live.
+        let saved = fs::read(&settings).unwrap();
+        let registered = bench.campaigns.modules().to_owned();
+        let kept = bench.files();
+        let permissions = fs::metadata(bench.dir.path()).unwrap().permissions();
+        fs::set_permissions(bench.dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let why = bench.undo(&undo);
+        fs::set_permissions(bench.dir.path(), permissions).unwrap();
+        assert!(
+            why.as_deref()
+                .is_some_and(|why| why.contains("settings.json")),
+            "{why:?}"
+        );
+        assert_eq!(bench.files(), kept);
+        assert_eq!(fs::read(&settings).unwrap(), saved);
+        assert_eq!(bench.campaigns.modules(), registered);
+        assert!(chosen(&bench, copied));
         assert_eq!(bench.undo(&undo), None);
+        assert!(bench.campaigns.registered_module(copied).is_none());
         assert!(!chosen(&bench, copied) && read(&file).ends_with(prose));
         assert_eq!(read(&old), ford);
         fs::remove_file(game).unwrap();
