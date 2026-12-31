@@ -333,6 +333,11 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         &["Selected: 2 targets", "Conditions for 2 targets"],
     );
     shell.expect_words("1 of 2 targets");
+    assert_eq!(
+        shell.accessible("Button", "Effect on 2 targets")["description"],
+        "Effect on 2 targets, such as Bless 10 rounds (E)"
+    );
+    shell.expect_unclipped("Other effect on 2 targets");
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
     // Adding the missing condition gives level 1 and leaves the first level alone.
     give(&mut shell, CASTER, "Exhaustion 4");
@@ -385,6 +390,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     });
     shell.press("f enter e");
     shell.type_text("Bless 10 rounds");
+    shell.expect_accessible_focus("Effect on 2 targets");
     shell.press("enter");
     for states in both(&mut shell) {
         assert!(
@@ -441,9 +447,14 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.click(CASTER);
     shell.press("alt-c");
     assert!(row(&mut shell, CASTER).concentrates());
+    shell.expect_accessible_toggle("Button", "Concentrating", "True");
     shell.click("Edit");
     ctrl_click(&mut shell, WOLF);
     whole(&mut shell, &["Selected: 2 targets"]);
+    assert_eq!(
+        shell.accessible("Button", "Concentrate")["description"],
+        "Choose one creature first."
+    );
     shell.expect_words("Edit Ember Cultist");
     shell.press("e");
     shell.type_text("Bless 10 rounds");

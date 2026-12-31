@@ -4152,8 +4152,10 @@ or checkbox label, including the level. In a fight, type the condition name to f
 button a level when all targets have it and agree. When only some have it, put their common level
 with the count instead. Undo and Redo name the level removed when all agree.
 For different levels they say `remove Exhaustion`, and the log keeps each creature’s own level.
-A press adds level 1 to those who have none. Concentrate waits for one creature, also
-by Alt+C. Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
+A press adds level 1 to those who have none. With several targets, the Effect hint and the accessible
+names of the button and both fields include the count (`Effect on 2 targets`). Concentrate waits for one
+creature, also by Alt+C. Only a single creature can show `Concentrating` on the button.
+Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
 
