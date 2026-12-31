@@ -98,22 +98,25 @@ enum Leads {
     Play(uuid::Uuid),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// The entry and passage, and whether Trackers opened it to show a history.
+type LookupEntry = ((Uuid, u64), bool);
+
+#[derive(Clone, Copy)]
 enum LookupVisit {
-    Choosing(u64),
-    /// The entry and passage, and whether Trackers opened it to show a history.
-    Reading((Uuid, u64), bool),
+    /// Cancelling uncovers the entry that was behind the choice.
+    Choosing(u64, Option<LookupEntry>),
+    Reading(LookupEntry),
 }
 
 fn lookup_visit(root: &SplatRoot) -> Option<LookupVisit> {
     let lookup = &root.app.lookup;
-    if let Some(choice) = &lookup.reader.many {
-        return Some(LookupVisit::Choosing(choice.id));
+    let entry = lookup
+        .entry_visit()
+        .map(|at| (at, lookup.reading_tracker_history()));
+    match &lookup.reader.many {
+        Some(choice) => Some(LookupVisit::Choosing(choice.id, entry)),
+        None => entry.map(LookupVisit::Reading),
     }
-    Some(LookupVisit::Reading(
-        lookup.entry_visit()?,
-        lookup.reading_tracker_history(),
-    ))
 }
 
 #[derive(Default)]
@@ -640,12 +643,15 @@ pub(crate) fn leave_lookup(root: &mut SplatRoot, window: &mut Window, cx: &mut g
 
 fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let (key, _, at) = root.pages.screen.lookup_return.as_ref()?;
+    let entry = match *at {
+        LookupVisit::Choosing(_, behind) => behind?,
+        LookupVisit::Reading(entry) => entry,
+    };
     root.app.screen.tab(key)?;
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
-        && matches!(at, LookupVisit::Reading(..))
-        && lookup_visit(root) == Some(*at);
+        && matches!(lookup_visit(root), Some(LookupVisit::Reading(now)) if now == entry);
     here.then_some(key)
 }
 
@@ -654,7 +660,7 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
 pub(crate) fn chose_link(root: &mut SplatRoot, choice: u64) {
     if let Some(visit @ LookupVisit::Reading(..)) = lookup_visit(root)
         && let Some((_, _, at)) = &mut root.pages.screen.lookup_return
-        && *at == LookupVisit::Choosing(choice)
+        && matches!(at, LookupVisit::Choosing(id, _) if *id == choice)
     {
         *at = visit;
     }

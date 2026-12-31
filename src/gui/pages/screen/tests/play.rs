@@ -645,6 +645,22 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         shell.expect_lookup(Place::Closed, "the sibling tab gave way");
         assert_eq!(offset(&mut shell), end, "{back} keeps the reading place");
     }
+    // Cancelling the choice uncovers the old Lookup entry. Back still belongs to Pier.
+    for cancel in ["Cancel", "escape"] {
+        let link = link_named(&mut shell, "book", "Twin");
+        shell.click_at(link);
+        shell.expect_unclipped(Query::link("Campaign · Old/Twin.md"));
+        if cancel == "escape" {
+            shell.press(cancel);
+        } else {
+            shell.click(cancel);
+        }
+        shell.expect_entry("Twin", "the earlier note is back");
+        shell.press("alt-left");
+        shell.expect_bounds("Tab actions for Pier", "Back returns after cancelling");
+        shell.expect_lookup(Place::Closed, "the sibling tab gave way");
+        assert_eq!(offset(&mut shell), end);
+    }
     shell.press("alt-1 home");
     let link = link_named(&mut shell, "book", "Verori");
     shell.click_at(link);
