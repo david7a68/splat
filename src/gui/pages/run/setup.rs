@@ -217,8 +217,16 @@ fn session(root: &mut SplatRoot) -> AnyElement {
     } else {
         "No session"
     };
-    let mut which = sessions
-        .added_to_name(to)
+    let mut which = to
+        .and_then(|id| sessions.place_of(id))
+        .map(|at| {
+            let note = &sessions.gv_notes()[at];
+            if sessions.shares_label(note.id) {
+                sessions.relative_file(&note.path)
+            } else {
+                sessions.short_label(note)
+            }
+        })
         .unwrap_or_else(|| absent.to_owned());
     let mut name = to
         .and_then(|id| sessions.gv_name_of(id))
@@ -230,8 +238,10 @@ fn session(root: &mut SplatRoot) -> AnyElement {
         which = format!("{which} · {when}");
         name = format!("{name} · {day}");
     }
-    let label = kit::secondary_text(which)
+    // Leave room for the initiative message or fight title even for namesakes.
+    let label = kit::text::one_line(Type::Small, colors().muted, which)
         .id("run-setup-session")
+        .max_w(gpui::relative(0.45))
         .flex_none();
     kit::named_target(label.with_tooltip(name.clone()), gpui::Role::Label, name).into_any_element()
 }
