@@ -11,7 +11,7 @@ pub(crate) mod note;
 pub(crate) mod panel;
 mod plan;
 mod selector;
-pub(crate) use plan::in_notes;
+pub(crate) use plan::{in_notes, other_reward_notes};
 pub(crate) mod planner;
 mod recordings;
 pub(crate) use recordings::{clip_status, preview_dialog as recording_preview};

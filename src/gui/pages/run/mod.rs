@@ -71,6 +71,7 @@ pub struct State {
     card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
+    show_rewards: Option<uuid::Uuid>,
     log: std::cell::RefCell<log::Shown>,
     /// The fight field that lent the keyboard to Lookup, Trackers or Notes.
     side_field: Option<(uuid::Uuid, kit::pane_step::Origin)>,

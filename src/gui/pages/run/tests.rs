@@ -2867,12 +2867,45 @@ fn choose_the_session_file_for_rewards_and_undo_from_world() {
     let added = read();
     assert_eq!(added[0], before[0]);
     assert_ne!(added[1], before[1]);
+    let words = shell.read_app(|app| app.sessions.acts.newest_first().next().unwrap().words.clone());
+    assert!(words.contains("2 loot lines were marked as not rolled."), "{words}");
     shell.click("World");
     shell.press("ctrl-z");
     shell.expect_contains(&format!("{target} · Rewards for"));
     assert_eq!(read(), added, "the first press only names the change");
     shell.press("ctrl-z");
     assert_eq!(read(), before);
+
+    shell.show_page(Page::Run);
+    shell.settle();
+    shell.expect_words("2 loot lines ready");
+    shell.click("Add rewards");
+    shell.click("Session for rewards");
+    shell.click(Query::menu(&root));
+    shell.expect_no_target("Add rewards", "the South file already has these rewards");
+    shell.expect_unclipped("Add another copy");
+    let link = format!("Rewards already in {target}");
+    shell.expect_unclipped(&link);
+    shell.capture_step("run-reward-folders__already-recorded");
+    shell.click(&link);
+    assert_eq!(shell.selected_session(), Some(south.id));
+    assert_eq!(read(), added);
+
+    // History finds the award in the note, even after the choice and Undo have expired.
+    let mut shell = shell.restart("run-reward-folders", Exit::Crash);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.click_starting("History ");
+    shell.click_starting("id:history-open:");
+    shell.scroll_into_view("Session for rewards");
+    let value = shell.expect_unclipped("Session for rewards value");
+    assert_eq!(shell.drawn_in(value), target);
+    shell.choose_menu("Session for rewards", &root);
+    shell.scroll_into_view(&link);
+    shell.expect_no_target("Add rewards", "History also knows about the other note");
+    shell.expect_unclipped("Add another copy");
+    shell.expect_unclipped(&link);
+    shell.capture_step("run-reward-folders__history");
+    assert_eq!(read(), added);
 }
 
 #[test]
@@ -3001,6 +3034,14 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.press("ctrl-shift-z");
     assert_eq!(loot(&mut shell), both);
     shell.show_page(Page::Run);
+    shell.settle();
+    shell.expect_words("Included in rewards");
+    let guard = row(&mut shell, "Vault Guard");
+    let place = crate::encounter_run::loot::place(&guard.key, 1);
+    let rolled = both.get(&place).unwrap().first().unwrap();
+    shell.expect_words(&rolled.text);
+    shell.expect_unclipped("1 creature still carries loot");
+    assert!(!shell.shows_text("Vault key"));
     shell.capture("run-loot__08-standing__960x1080");
     shell.click("Copy loot");
     assert!(shell.has_target("Copied"));

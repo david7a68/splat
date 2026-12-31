@@ -80,6 +80,7 @@ pub struct RewardOffer {
     pub include_xp: bool,
     pub file: Option<RunTarget>,
     review: Option<Arc<RecordedRewards>>,
+    elsewhere: Vec<(Uuid, String, Arc<RecordedRewards>)>,
 }
 
 impl RewardOffer {
@@ -87,10 +88,35 @@ impl RewardOffer {
         self.owner.0
     }
 
+    pub fn action(&self) -> &'static str {
+        if self.elsewhere.is_empty() {
+            "Add rewards"
+        } else {
+            "Add another copy"
+        }
+    }
+
+    pub fn other_notes(&self) -> impl Iterator<Item = (Uuid, String)> + '_ {
+        self.elsewhere.iter().map(|(id, label, record)| {
+            let words = if record.review {
+                format!("Check possible rewards in {label}")
+            } else {
+                format!("Rewards already in {label}")
+            };
+            (*id, words)
+        })
+    }
+
+    pub fn xp_warning(&self) -> Option<&'static str> {
+        let counted = self.elsewhere.iter().any(|(_, _, record)| record.xp.is_some());
+        (self.include_xp && counted).then_some("This will count the XP again.")
+    }
+
     pub fn review(&self) -> Option<String> {
         let item = self.review.as_ref()?.loot.first()?;
+        let action = self.action();
         Some(format!(
-            "Check “{item}” in the note. Add rewards only if this list is not an award."
+            "Check “{item}” in the note. {action} only if this list is not an award."
         ))
     }
 }
@@ -157,9 +183,9 @@ fn result_words(fight: &str, found: &Found, include_xp: bool) -> String {
     };
     more(
         found.not_rolled,
-        "loot roll was",
-        "loot rolls were",
-        "not made",
+        "loot line was",
+        "loot lines were",
+        "marked as not rolled",
     );
     if include_xp {
         more(unknown as usize, "award is", "awards are", "not known");
@@ -203,6 +229,33 @@ impl Sessions {
         listed.get(event).cloned()
     }
 
+    /// Sync can bring a block before the open editor picks it up. A draft can also hold an
+    /// award that has not reached disk yet.
+    fn linked_award(&mut self, id: Uuid, event: &str) -> Option<Arc<RecordedRewards>> {
+        let disk = self.folder_read.event_loot(id).and_then(|loot| loot.get(event)).cloned();
+        if self.selected != Some(id) || disk.as_ref().is_some_and(|record| !record.review) {
+            return disk;
+        }
+        self.recorded(&(id, event.to_owned())).or(disk)
+    }
+
+    fn other_awards(
+        &mut self,
+        note: Uuid,
+        event: &timeline::Event,
+    ) -> Vec<(Uuid, String, Arc<RecordedRewards>)> {
+        let mut elsewhere = Vec::new();
+        for id in event.sessions().flatten().filter(|id| *id != note) {
+            let Some((_, label)) = self.gv_labeled_note(id) else {
+                continue;
+            };
+            if let Some(record) = self.linked_award(id, &event.id) {
+                elsewhere.push((id, label, record));
+            }
+        }
+        elsewhere
+    }
+
     fn offer(
         &mut self,
         owner: Owner,
@@ -212,12 +265,16 @@ impl Sessions {
     ) -> RewardOffer {
         let chosen = self.rewards.xp.get(&owner).copied();
         let include_xp = chosen.unwrap_or_else(|| self.usual_xp(owner.0, book));
+        let elsewhere = book.position(&owner.1)
+            .map(|at| self.other_awards(owner.0, &book.events()[at]))
+            .unwrap_or_default();
         RewardOffer {
             owner,
             run,
             include_xp,
             file: None,
             review,
+            elsewhere,
         }
     }
 
@@ -271,7 +328,7 @@ impl Sessions {
                 continue;
             };
             labels.push((id, label));
-            let record = self.recorded(&(id, event.id.clone()));
+            let record = self.linked_award(id, &event.id);
             if record.is_some_and(|record| !record.review) {
                 listed.push(id);
             }
@@ -441,7 +498,11 @@ impl Sessions {
         );
         let end = block.len() - 1;
         let mut listed = false;
-        let wrote = self.write_rewards(note, |draft| {
+        let file = self.reward_file(note).map_err(|why| fail(&why))?;
+        if self.other_awards(note, &book.events()[at]) != offer.elsewhere {
+            return Err(fail("Rewards in another session changed. Check the linked notes."));
+        }
+        let wrote = self.write_rewards(file, |draft| {
             let added = draft.add_rewards(note, |text| {
                 // A sync can have brought them a moment ago.
                 let there = listed_loot(text).get(event).cloned();
@@ -465,8 +526,9 @@ impl Sessions {
         }
         self.acts
             .done(object(&owner), words, undo, move |sessions| {
-                let undone =
-                    sessions.write_rewards(owner.0, |draft| draft.undo_rewards(owner.0, &owner.1));
+                let undone = sessions.reward_file(owner.0).and_then(|file| {
+                    sessions.write_rewards(file, |draft| draft.undo_rewards(owner.0, &owner.1))
+                });
                 let failed = |why| format!("Rewards for “{fight}” not taken back. {why}");
                 undone.map(drop).map_err(failed)
             });
@@ -474,18 +536,8 @@ impl Sessions {
         Ok(Some(at + end))
     }
 
-    /// An act on the rewards of `note`, through its open draft, or through a draft of its own
-    /// that must save. That draft is parked with its record, so its Undo still works later.
-    fn write_rewards<R>(
-        &mut self,
-        note: Uuid,
-        act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
-    ) -> Result<R, String> {
-        let name = self.gv_name_of(note);
-        let why = |fault| match fault {
-            ActFault::LineChanged => "The note changed after they were added.".to_owned(),
-            fault => fault.words_of(name.as_deref()),
-        };
+    /// Refresh all linked notes before checking the offer or undoing the destination's block.
+    fn reward_file(&mut self, note: Uuid) -> Result<Note, String> {
         let folder = self
             .folder
             .clone()
@@ -503,6 +555,22 @@ impl Sessions {
             return Err(
                 "Check the session folder. The note is missing or has more than one copy.".into(),
             );
+        };
+        Ok(file)
+    }
+
+    /// An act on the rewards of `file`, through its open draft, or through a draft of its own
+    /// that must save. That draft is parked with its record, so its Undo still works later.
+    fn write_rewards<R>(
+        &mut self,
+        file: Note,
+        act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
+    ) -> Result<R, String> {
+        let note = file.id;
+        let name = self.gv_name_of(note);
+        let why = |fault| match fault {
+            ActFault::LineChanged => "The note changed after they were added.".to_owned(),
+            fault => fault.words_of(name.as_deref()),
         };
         if let Some(draft) = self.session_draft(note) {
             if draft.path != file.path && !draft.follow_undo(&file) {

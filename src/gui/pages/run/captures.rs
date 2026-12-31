@@ -3332,6 +3332,8 @@ fn fight_layouts() {
             &["Close fight", "Copy log", "Name of Sable Harrowgate"],
         );
         assert_eq!(tools(shell), at_rest);
+        shell.expect_unclipped("Show rewards");
+        let ended = shell.read(|root| root.pages.run.final_scroll.bounds().size);
         shell.capture_step("fight-phases__08-ended");
         // A small list has the views in the menu.
         if shell.has_target("Prep") {
@@ -3343,7 +3345,10 @@ fn fight_layouts() {
             }
             shell.press("escape");
         }
-        (panel, lookup, log, beside, (few.size.height, many, moved))
+        shell.click("Show rewards");
+        shell.expect_focus("Copy rewards");
+        shell.expect_unclipped("Open in Timeline");
+        (panel, lookup, log, beside, (few.size.height, many, moved), ended)
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -3373,6 +3378,53 @@ fn fight_layouts() {
     let moved = views.map(|view| view.4.2);
     let moved = [moved.minimum, moved.compact, moved.desktop, moved.full_4k];
     assert_eq!(moved, [px(0.0); 4], "a state moves no name");
+    let ended = views.map(|view| view.5);
+    assert!(ended.minimum.width < ended.compact.width && ended.compact.width < ended.desktop.width);
+    assert!(ended.compact.height < ended.desktop.height && ended.desktop.height < ended.tall.height);
+}
+
+#[test]
+fn rewards_are_one_press_away_with_eight_or_twelve_rows() {
+    for (name, rows) in [(RUN, 8), (RUN_12, 12)] {
+        for (width, height) in [(960., 640.), (1200., 800.)] {
+            let mut shell = Shell::sized("rewards-jump", Seed::LargeRosters, width, height);
+            open_saved(&mut shell, name);
+            assert_eq!(shell.read_run(|run| run.state().listed().len()), rows);
+            shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+            shell.expect_unclipped("Show rewards");
+            shell.click("Show rewards");
+            shell.expect_focus("Copy rewards");
+            shell.expect_unclipped("Open in Timeline");
+            shell.capture_step(&format!("rewards-jump__{rows}-rows"));
+        }
+    }
+}
+
+#[test]
+fn the_last_roll_moves_out_of_the_standing_creatures_fold() {
+    let views = layouts("standing-loot", Seed::Loot, |shell| {
+        open_saved(shell, crate::fixtures::RUN_VAULT);
+        let guard = index(shell, "Vault Guard");
+        on_run(shell, |run| {
+            let guard = &mut run.fixture_state().participants[guard];
+            guard.changes.as_mut().unwrap().overrides.loot = Some("Roll gems".into());
+        });
+        play(shell, Command::Heal(guard, 1));
+        shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+        shell.expect_unclipped("Show loot and rewards");
+        shell.expect_words("1 loot line ready");
+        shell.click("Show loot and rewards");
+        shell.expect_focus("Copy rewards");
+        shell.click_through(&["1 creature still carries loot", "Roll gems for Vault Guard"]);
+        shell.expect_no_target("1 creature still carries loot", "all of the guard’s loot was rolled");
+        shell.expect_words("Included in rewards");
+        shell.expect_unclipped("Copy loot");
+        shell.expect_unclipped("Roll 2 × gems for Sunken Vault");
+        shell.capture_layout("standing-loot");
+        shell.read(|root| root.pages.run.final_scroll.bounds().size)
+    });
+    assert!(views.minimum.width < views.compact.width && views.compact.width < views.desktop.width);
+    assert!(views.minimum.height < views.narrow.height && views.desktop.height < views.tall.height);
 }
 
 /// The panel's splitter: a drag saves a width, and the panel has a least and a greatest one.
