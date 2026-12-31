@@ -822,6 +822,65 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
 }
 
 #[test]
+fn undo_a_deleted_fight_identifies_each_missing_session() {
+    let mut shell = Shell::new("timeline-missing-links", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    let [north, south] = [71, 72].map(Uuid::from_u128);
+    let write = |place: &str, id: Uuid| {
+        let dir = folder.join(place);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Watch.md");
+        fs::write(
+            &path,
+            format!("---\nsession_id: {id}\nsession_number: 7\nsession_title: Watch\n---\n"),
+        ).unwrap();
+        path
+    };
+    let paths = [write("North", north), write("South", south)];
+    shell.refresh_sessions();
+    shell.click("Timeline");
+    let fight = shell.update_app(|app| {
+        let book = &mut app.timeline;
+        book.add(Kind::Day, None);
+        let id = book.add(Kind::Encounter, Some(north));
+        book.edit_event(&id, |event| {
+            event.title = "First light".into();
+            event.run = Some(Uuid::from_u128(73));
+            event.record_play(Some(south), 1);
+        });
+        assert!(book.remove(&id, &[]));
+        book.save();
+        id
+    });
+    for path in paths {
+        fs::remove_file(path).unwrap();
+    }
+    shell.refresh_sessions();
+    shell.settle();
+    let undo = "Undo delete First light";
+    undo_result(&mut shell, undo);
+    shell.capture_step("timeline-vault__two-missing-sessions");
+    for (number, place, id) in [(1, "North", north), (2, "South", south)] {
+        shell.expect_contains(&format!("{number}. Session 7: Watch ({place}/Watch.md)"));
+        let copy = format!("Copy session ID {number}");
+        shell.expect_unclipped(&copy);
+        shell.click(&copy);
+        shell.expect_clipboard(&id.to_string(), "the ID matches the numbered file");
+    }
+    write("North", north);
+    shell.refresh_sessions();
+    shell.settle();
+    undo_result(&mut shell, undo);
+    shell.expect_no_target("Copy session ID 2", "one link is back");
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&south.to_string(), "only the southern session is missing");
+    shell.click("Restore without missing links");
+    let restored = event(&mut shell, &fight);
+    assert_eq!(restored.session, Some(north));
+    assert!(!restored.is_in(Some(south)));
+}
+
+#[test]
 fn changing_an_events_session_waits_for_session_undo() {
     use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, add_mill, converted_vault};
     let mut shell = converted_vault("timeline-move-during-undo");
@@ -4571,6 +4630,8 @@ fn a_conflict_whose_file_goes_offers_to_save_it_again() {
     fs::rename(moved, folder).unwrap();
     keep_draft_after_repair(&mut shell, &path, &kept, &draft);
     shell.expect_no_target(save, "the repaired folder took the save");
+    shell.refresh_sessions();
+    shell.settle();
     shell.expect_words("No sessions yet");
     shell.expect_unclipped("New session");
 }
