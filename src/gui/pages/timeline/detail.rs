@@ -71,19 +71,22 @@ pub(super) fn render(
     let side = width >= SIDE_NOTES;
     let text = &root.app.timeline.events()[index].notes;
     // Reserve the other fields first. Only extra room in this form can grow a stacked editor.
-    const USUAL: usize = 12;
-    let capacity = (!side).then(|| {
-        window.use_keyed_state(part(id, "notes-space"), cx, |_, _| {
-            std::cell::Cell::new(USUAL)
-        })
-    });
-    let rows = if let Some(capacity) = &capacity {
-        let limit = capacity.read(cx).get();
-        let lines = text.lines().take(limit).map(|line| 1 + line.len() / 60);
-        lines.sum::<usize>().clamp(3, limit)
-    } else {
+    let (rows, fit) = if side {
         let room = window.viewport_size().height - px(300.0);
-        (room / Type::Prose.line_px()).max(6.0) as usize
+        ((room / Type::Prose.line_px()).max(6.0) as usize, None)
+    } else {
+        let (rows, fit) = kit::scroll::prose_rows(
+            part(id, "notes-space"),
+            12,
+            |limit| {
+                let lines = text.lines().take(limit).map(|line| 1 + line.len() / 60);
+                lines.sum::<usize>().clamp(3, limit)
+            },
+            (&root.pages.timeline.form, L),
+            window,
+            cx,
+        );
+        (rows, Some(fit))
     };
     let notes = notes::field(root, id, part(id, "notes"), rows, window, cx);
     let (notes, aside) = match side {
@@ -94,17 +97,6 @@ pub(super) fn render(
     let form = form(root, id, index, field_width, notes, window, cx);
     // The space under the last field is the foot of the column.
     let scroll = &root.pages.timeline.form;
-    let fit = capacity.map(|capacity| {
-        let view = scroll.clone();
-        kit::on_prepaint(move |bounds, window, cx| {
-            let spare = view.bounds().size.height - bounds.size.height - L;
-            let extra = (spare / Type::Prose.line_px()).floor() as isize;
-            let limit = rows.saturating_add_signed(extra).max(USUAL);
-            if capacity.read(cx).replace(limit) != limit {
-                kit::refresh_next_frame(window);
-            }
-        })
-    });
     let inside = div()
         .relative()
         .pr(M)

@@ -94,6 +94,12 @@ struct Writing {
 }
 
 impl Layout {
+    fn writing(self) -> Writing {
+        match self {
+            Self::Tabs(writing) | Self::Stacked(writing) | Self::Beside(writing) => writing,
+        }
+    }
+
     fn new(content: Pixels, add: Pixels, window: &Window) -> Self {
         let lines = (window.viewport_size().height / Type::Prose.line_px()) as usize;
         let most = (lines / 4).max(10);
@@ -136,14 +142,30 @@ impl Writing {
         div().max_w(self.width).child(field)
     }
 
-    /// The rows a note of these words takes, with an empty one after them, inside its limits.
-    fn rows_for(self, words: &str) -> usize {
+    /// Leave one blank line after the words when the rest of the column fits.
+    fn rows_for(
+        self,
+        key: Uuid,
+        words: &str,
+        scroll: &gpui::ScrollHandle,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (usize, gpui::Canvas<()>) {
         let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
-        let lines = words.split('\n').take(self.most);
-        let rows: usize = lines
-            .map(|line| 1 + line.chars().count() / columns.max(1))
-            .sum();
-        (rows + 1).clamp(self.least, self.most)
+        kit::scroll::prose_rows(
+            name_id(format!("roster-notes-space:{key}")),
+            self.most,
+            |limit| {
+                let lines = words.split('\n').take(limit);
+                let rows: usize = lines
+                    .map(|line| 1 + line.chars().count() / columns.max(1))
+                    .sum();
+                (rows + 1).clamp(self.least, limit)
+            },
+            (scroll, Pixels::ZERO),
+            window,
+            cx,
+        )
     }
 }
 
@@ -707,19 +729,25 @@ fn roster(
             .child(kit::secondary_text(why))
     };
     let options = options(root, cx);
+    let scroll = &root.pages.encounters.roster_scroll;
+    let (rows, fit) = layout.writing().rows_for(key, &words, scroll, window, cx);
+    let notes = notes.rows(rows);
     let column = match layout {
         Layout::Beside(writing) => {
-            let notes = notes.rows(writing.rows_for(&words));
             let column = column.child(groups).child(loot.pt(L));
             let column = kit::target(column, "Roster column");
-            writing.columns(kit::v_flex().child(notes).child(options), column)
+            // Measure only the notes and options, even when the roster is taller.
+            let form = kit::v_flex().relative().child(notes).child(options).child(fit);
+            writing.columns(div().child(form), column)
         }
         Layout::Tabs(writing) | Layout::Stacked(writing) => column
+            .relative()
             .child(groups)
             .child(loot.pt(L))
             .child(section_title("Read-aloud and notes"))
-            .child(writing.under(notes.rows(writing.rows_for(&words))))
-            .child(options),
+            .child(writing.under(notes))
+            .child(options)
+            .child(fit),
     };
     (column, pinned)
 }
@@ -1098,25 +1126,31 @@ fn members(
     }
     let placeholder = "When they arrive and what they want.";
     let editor = notes(root, note, "Group notes", placeholder, window, cx);
+    let Some(layout) = layout else {
+        let title = if words.is_empty() {
+            "Add notes"
+        } else {
+            "Notes"
+        };
+        let section = kit::QuietSection::new(name_id(format!("owned-notes:{id}")), title);
+        return column.child(section.open(!words.is_empty()).child(editor.rows(4)));
+    };
+    let scroll = &root.pages.encounters.roster_scroll;
+    let (rows, fit) = layout.writing().rows_for(key, &words, scroll, window, cx);
+    let editor = editor.rows(rows);
     match layout {
-        Some(Layout::Beside(writing)) => {
-            let editor = editor.rows(writing.rows_for(&words));
+        Layout::Beside(writing) => {
             let notes = kit::v_flex()
+                .relative()
                 .child(section_title("Group notes"))
-                .child(editor);
-            writing.columns(notes, kit::target(column, "Roster column"))
+                .child(editor)
+                .child(fit);
+            writing.columns(div().child(notes), kit::target(column, "Roster column"))
         }
-        Some(Layout::Tabs(writing) | Layout::Stacked(writing)) => column
+        Layout::Tabs(writing) | Layout::Stacked(writing) => column
+            .relative()
             .child(section_title("Group notes").mt(S))
-            .child(writing.under(editor.rows(writing.rows_for(&words)))),
-        None => {
-            let title = if words.is_empty() {
-                "Add notes"
-            } else {
-                "Notes"
-            };
-            let section = kit::QuietSection::new(name_id(format!("owned-notes:{id}")), title);
-            column.child(section.open(!words.is_empty()).child(editor.rows(4)))
-        }
+            .child(writing.under(editor))
+            .child(fit),
     }
 }

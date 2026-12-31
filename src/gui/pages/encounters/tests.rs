@@ -7311,6 +7311,23 @@ fn creature_finder_layout() {
         let pinned = shell.expect_unclipped("Pinned difficulty");
         let search = shell.expect_unclipped(SEARCH);
         shell.capture_layout("creature-finder");
+        let notes = "Read-aloud and notes";
+        let height = Query::from(notes).control().0.size.height;
+        if wide {
+            use crate::gui::theme::{S, Type, TypeFace as _};
+            let field = shell.expect_unclipped(notes);
+            let keep = shell.expect_unclipped("Keep in Ready when played");
+            assert!(field.bottom() <= keep.top());
+            assert!(
+                height >= Type::Prose.line_px() * 12. + S,
+                "all twelve lines fit above Fight options: {field:?}, {keep:?}"
+            );
+            let offset = shell.read_root_window(|root, _, cx| {
+                let key = root.app.encounters.open.draft.as_ref().unwrap().key;
+                root.pages.encounters.notes[&key].scroll(cx).offset().y
+            });
+            assert_eq!(offset, px(0.), "the start of the note stays in view");
+        }
         let bar = shell.expect_unclipped("Window results");
         for name in [
             "Encounter name",
@@ -7607,8 +7624,10 @@ fn creature_finder_layout() {
                 }
             }
         }
-        (adds, search.size.width, party)
+        (adds, search.size.width, party, height)
     });
+    assert!(sizes.compact.3 < sizes.desktop.3);
+    assert!(sizes.desktop.3 <= sizes.tall.3 && sizes.tall.3 <= sizes.full_4k.3);
     assert!(
         sizes.minimum.2.height < sizes.narrow.2.height
             && sizes.desktop.2.height < sizes.tall.2.height
