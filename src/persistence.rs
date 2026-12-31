@@ -1,3 +1,4 @@
+use crate::file_batch::{Change, FileBytes};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::PathBuf};
 use uuid::Uuid;
@@ -266,24 +267,33 @@ impl Store {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self, data: &UserData) -> Result<(), String> {
-        self.save_with(data, Vec::new())
+        self.save_with(data, std::iter::empty::<&Change>())
     }
 
-    pub(crate) fn save_with(
+    /// Borrow the notes. A large copy keeps their words for Undo after this save.
+    pub(crate) fn save_with<'a, B: FileBytes + 'a, A: FileBytes + 'a>(
         &mut self,
         data: &UserData,
-        mut changes: Vec<crate::file_batch::Change>,
+        changes: impl IntoIterator<Item = &'a Change<B, A>>,
     ) -> Result<(), String> {
         self.check_save(data)?;
         let mut bytes =
             serde_json::to_vec_pretty(data).map_err(|_| "Could not encode settings.")?;
         bytes.push(b'\n');
-        changes.push(crate::file_batch::Change {
+        let mut batch = Vec::new();
+        for file in changes {
+            batch.push(Change {
+                path: file.path.clone(),
+                before: file.before.bytes(),
+                after: file.after.bytes(),
+            });
+        }
+        batch.push(Change {
             path: self.path.clone(),
-            before: self.baseline.clone(),
-            after: Some(bytes.clone()),
+            before: self.baseline.as_deref(),
+            after: Some(bytes.as_slice()),
         });
-        crate::file_batch::apply(&changes)?;
+        crate::file_batch::apply(&batch)?;
         self.baseline = Some(bytes);
         Ok(())
     }

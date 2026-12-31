@@ -28,9 +28,22 @@ pub struct Unusable {
 
 impl PackageNames {
     pub fn read(registered: Vec<Registered>) -> Self {
+        Self::read_with(registered, None)
+    }
+
+    /// A copied package and the campaign choice that uses it will be saved together.
+    pub fn with_copy(registered: Vec<Registered>, copy: &Entry) -> Self {
+        Self::read_with(registered, Some(copy))
+    }
+
+    fn read_with(registered: Vec<Registered>, copy: Option<&Entry>) -> Self {
         let mut known: Vec<_> = packages(super::builtin::entries()).collect();
         let mut unusable = Vec::new();
         for package in &registered {
+            if let Some(copy) = copy.filter(|entry| entry.id == package.id) {
+                known.push(copy.clone());
+                continue;
+            }
             match manifest(package) {
                 Ok(manifest) => known.push(manifest),
                 Err(repair) => unusable.push(Unusable {
