@@ -899,10 +899,15 @@ pub(crate) fn sheet_read(entry: &Entry) -> Option<String> {
 }
 
 /// `member` is the line of a party member. Another sheet says when Splat read it.
-pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement {
+pub(crate) fn lookup_subtitle(
+    item: &Item,
+    member: Option<String>,
+    title_file: Option<&str>,
+) -> AnyElement {
     let read = sheet_read(&item.entry);
     let mut subtitle = crate::library::rule_kind(&item.subtitle, item.is_builtin());
-    if !item.is_builtin() && !item.owner.is_empty() {
+    // An NPC title can identify a different file from the stat block it uses.
+    if !item.is_builtin() && !item.owner.is_empty() && title_file != Some(item.owner.as_str()) {
         subtitle.push_str(&format!(" · {}", item.owner));
     }
     let subtitle = member.or(read).unwrap_or(subtitle);

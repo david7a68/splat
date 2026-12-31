@@ -1347,6 +1347,65 @@ fn joined(shell: &mut Shell, name: &str) -> Vec<Option<i64>> {
     })
 }
 
+#[test]
+fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
+    use crate::gui::pages::run::tests::{HOUND_ATTACKS, hounds};
+
+    let mut shell = Shell::new("lookup-hounds", Seed::Campaign);
+    let ids = hounds(&mut shell, "  initiative: {value: 2}\n");
+    shell.reload_index(None);
+    open_saved(&mut shell, crate::fixtures::RUN);
+    shell.screen_reader();
+    shell.press("ctrl-k");
+    shell.type_text("Twin Hound");
+    let choices = shell
+        .read_app(|app| [0, 1].map(|row| app.lookup.result_row(row).unwrap().file.unwrap().id));
+    assert_ne!(choices[0], choices[1]);
+    let check = |shell: &mut Shell| {
+        for n in 0..2 {
+            let file = format!("Twin Hound {n}.md");
+            let row = shell.target_starting(&format!("Twin Hound · {file} · "));
+            shell.accessible("ListBoxOption", &row);
+            let area = shell.expect_unclipped(&row);
+            assert!(shell.drawn_in(area).contains(&file));
+        }
+    };
+    check(&mut shell);
+    shell.capture_step("lookup-hounds-results");
+    assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
+    shell.right_click("id:lookup-result-1");
+    assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
+    shell.click(Query::menu("Add to fight"));
+    shell.read_run(|run| {
+        let mut hounds = run
+            .state()
+            .participants
+            .iter()
+            .filter(|p| ids.contains(&p.definition.id));
+        let added = &hounds.next().unwrap().definition;
+        assert_eq!(added.id, choices[1]);
+        let at = ids.iter().position(|id| *id == added.id).unwrap();
+        assert!(added.body.contains(HOUND_ATTACKS[at]));
+        assert!(hounds.next().is_none());
+    });
+    for (at, id) in choices.into_iter().enumerate() {
+        shell.press("ctrl-k");
+        shell.replace_in(SEARCH_NAME, "Twin Hound");
+        shell.click(&format!("id:lookup-result-{at}"));
+        assert_eq!(open_file(&mut shell).unwrap().id, id);
+    }
+    shell.press("ctrl-k backspace down");
+    let first = ids.iter().position(|id| *id == choices[0]).unwrap();
+    let row = shell.target_starting(&format!("Twin Hound · Twin Hound {first}.md · "));
+    shell.accessible("ListBoxOption", &row);
+    shell.press("ctrl-k");
+    shell.type_text("Moonbeam");
+    shell.press("enter ctrl-k backspace down");
+    shell.expect_unclipped("Hide recent");
+    check(&mut shell);
+    shell.capture_step("lookup-hounds-recent");
+}
+
 /// Lookup edits an NPC beside a fight as World does. A field change saves the typed text first,
 /// so its Undo keeps that text.
 #[test]
@@ -1664,6 +1723,66 @@ fn npc_in_lookup() {
     let campaign = shell.campaign().id;
     let texts = shell.read_app(|app| app.world_page.reader.texts().clone());
     assert!(texts.unsaved(campaign) > 0);
+}
+
+#[test]
+fn an_npcs_stat_block_keeps_the_chosen_file_in_world_and_lookup() {
+    use crate::gui::pages::run::tests::{HOUND_ATTACKS, hounds};
+
+    let mut shell = Shell::new("npc-hounds", Seed::Campaign);
+    let ids = hounds(&mut shell, "  initiative: {value: 2}\n");
+    let mill = shell.world_entry("NPCs/Mill Warden.md", "npc", "");
+    let bridge = shell.world_entry("NPCs/Bridge Warden.md", "npc", "");
+    open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(Page::World);
+    shell.open_note(mill);
+    shell.screen_reader();
+    let pick = |shell: &mut Shell, n| {
+        shell.type_text("Twin Hound");
+        shell.capture_step(&format!("npc-hounds-choices-{n}"));
+        for at in 0..2 {
+            let file = format!("Twin Hound {at}.md");
+            let label = format!("Twin Hound · {file}");
+            shell.accessible("ListBoxOption", &label);
+            let area = shell.expect_unclipped(Query::from(&label).role(gpui::Role::ListBoxOption));
+            assert!(shell.drawn_in(area).contains(&file));
+        }
+        let choice = format!("Twin Hound · Twin Hound {n}.md");
+        shell.click(Query::from(&choice).role(gpui::Role::ListBoxOption));
+        choice
+    };
+    shell.choose_menu("Add field", "Stat block");
+    let first = pick(&mut shell, 0);
+    shell.reload_index(Some(mill));
+    shell.accessible("Link", &first);
+    shell.click("Add Mill Warden to the fight");
+    shell.press("ctrl-k");
+    shell.replace_in(SEARCH_NAME, "Bridge Warden");
+    shell.click("Add Bridge Warden to the fight");
+    shell.expect_focus("Find a stat block");
+    let second = pick(&mut shell, 1);
+    let field = shell.expect_unclipped("Stat block");
+    assert!(shell.drawn_in(field).contains("Twin Hound 1.md"));
+    shell.capture_step("npc-hounds-chosen");
+    shell.type_in("Initiative", "19");
+    shell.press("enter");
+    shell.settle();
+    shell.read_run(|run| {
+        for (at, name) in ["Mill Warden", "Bridge Warden"].into_iter().enumerate() {
+            let npc = run
+                .state()
+                .participants
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap();
+            assert_eq!(npc.definition.id, ids[at]);
+            assert!(npc.definition.body.contains(HOUND_ATTACKS[at]));
+        }
+    });
+    shell.reload_index(Some(bridge));
+    shell.accessible("Link", &second);
+    shell.click(Query::link(&second));
+    assert_eq!(open_file(&mut shell).unwrap().id, ids[1]);
 }
 
 /// The form of a new fighter keeps its stat block and initiative when the note or the run

@@ -778,12 +778,20 @@ impl Recent {
             );
         };
         let titles: Vec<_> = shown.iter().map(|(_, title, _)| title.clone()).collect();
+        let index = root.app.lookup.index();
         let rows = shown
             .into_iter()
             .enumerate()
-            .map(|(at, (_, title, detail))| {
+            .map(|(at, (place, title, detail))| {
                 let shared = titles.iter().filter(|other| **other == title).count() > 1;
-                let detail = shared.then_some(detail);
+                // The other creature can still be open, or have fallen out of Recent.
+                let file = match (&index, place) {
+                    (Some(index), Shown::Entry(file)) => index
+                        .position(file.id)
+                        .is_some_and(|at| index.items[at].creature_file.is_some()),
+                    _ => false,
+                };
+                let detail = (shared || file).then_some(detail);
                 let name = match &detail {
                     Some(detail) => format!("{title} · {detail}"),
                     None => title.clone(),

@@ -2071,13 +2071,15 @@ The last heading can use the space above the row menu and scroll bar. The fact t
 when others go (`facts::kept`). A missing value is `—`, and of a yes or no only the `Yes` shows. When no fact
 has a value to show, keep the kind beside the name, such as `Equipment`.
 The source follows unless the scope says it (in a table only when two entries have
-one name), and then the folder that tells two files apart. Of a folder in the campaign show only the end that
+one name), and then the folder that tells two files apart. In a campaign or package show only the end that
 differs: `East/`, or `…/East/Old/`. Two files in one folder show their file names.
+When two packages share a name, keep the package folder before that ending.
 Keep the first folder in view, including its end when it is long. If two folders each hold files of the
 same names, show both the folder and the file.
 Keep the source and folder clear of the row menu, also on hover. The facts are cut first,
 and in a table the name keeps at least half of the width beside a folder. When a filter fact matched, show it
-(`Class: Wizard`). When only the text matched, the second line is the kind and a short excerpt. A fault, or a
+(`Class: Wizard`). When only the text matched, the second line is the kind and a short excerpt.
+Keep the source beside the excerpt when another entry has the same name. A fault, or a
 folder that tells two entries apart, takes precedence over the excerpt. The folder comes last. Hover gives the
 name, every fact in full, also those that the row has no room for, the path and the excerpt. A built-in entry
 says `SRD` when a package or campaign entry has its name. An item whose source says nothing about attunement
@@ -2269,6 +2271,8 @@ note, or the first words under a heading. The row's accessible name says both li
 mark of a list, a tick, emphasis or a link (`world::lines::plain_lines`), and keeps the number of a numbered line. Search what the reader and the row show, never hidden data or comments. Exact titles and aliases come first, across entries,
 sessions and events, then headings, facts and text (see **Searches**). A heading has a row of its own with the file's path. Two World
 notes with the exact name show their types and paths, and none opens until the DM picks one.
+When creatures share a name, show the source or the shortest distinct folder or file name before the facts.
+Include it in the spoken row, in `Recent` and in the reader title.
 
 The first match opens as the DM types, and Up and Down open a result as they reach it: that is one step in
 the history. A press or Enter closes the list and gives the keyboard to the reader. Enter also waits for a
@@ -3359,7 +3363,9 @@ without a stat block opens the run's form for a made-up creature, with the name 
 the action is `Add to fight`: one press adds one enemy and rolls initiative, and an NPC joins under its own
 name. For an NPC without a stat block, it opens a form under the values for the stat block, the side and the
 initiative. Open the stat block search in view with the keyboard in it. Keep the person’s name above the
-search, also while the DM types. Escape clears a filled search.
+search, also while the DM types. When creatures share a name, use the same source or file as Lookup
+in each choice and its spoken name, in the chosen value and in the saved link. This also applies to
+`Edit fields` in World and Lookup. Escape clears a filled search.
 With the search empty, Escape returns to the choice. Escape again closes the form. The DM can save
 that stat block to the note there. When the run refuses, keep the form and show the
 reason. An NPC in the fight has a link to its row, including in Setup. Match the note ID,
@@ -3701,7 +3707,8 @@ the saved encounter. A fight in progress keeps its own rules.
 A neutral creature keeps its row and its turn but adds no XP. Beside a changed side, `Use group side`
 or `Use row side` removes the change and restores the side the member or creature inherits.
 
-**A row** shows its count, name, side and stats, then its fault or `Changed` link. Omit the usual `Enemies`
+**A row** shows its count, name, side and stats, then its fault or `Changed` link.
+For a display name alone, the original creature name serves as the change link. Omit the usual `Enemies`
 label in the encounter roster. Edit and the menu stand at the right edge. Edit shows the display name,
 side and maximum HP below the row. Typing a name leaves the fields in place. `More changes` holds the other
 values, starting conditions, note and loot. Its heading and the row link show the same changes and faults.
@@ -3752,7 +3759,9 @@ file, with Undo. A long list of repairs scrolls above the search results. If the
 name leaves the group, keep the other choices until the repair ends or the search changes.
 A creature of a package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
 joins with the stat block of its creature. When names match, show the source or the shortest file
-or folder label that tells them apart. Include it in the spoken names of Add and Use.
+or folder label that tells them apart. Include it in the spoken names of the link, Add and Use.
+Keep it beside the name in roster and group rows, previews and the stat block title, and include it
+in row controls, Add and Replace results and Undo. Keep the DM’s display name separate from the file label.
 
 A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
 replaces one row or, by default, all rows with that creature, and keeps their names and starting values.

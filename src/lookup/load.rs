@@ -444,6 +444,12 @@ impl ContentIndex {
         }
         errors.sort();
         items.sort_by_cached_key(Item::name_order);
+        let creatures = items.iter().enumerate().filter_map(|(at, item)| {
+            (item.entry.kind == "creature").then_some((at, item.lower.as_str(), item.entry.id))
+        });
+        for (at, file) in crate::library::creature_files(&catalogue, creatures) {
+            items[at].creature_file = Some(file);
+        }
         for group in items.chunk_by_mut(|a, b| a.lower == b.lower) {
             let shared = group
                 .iter()
@@ -1274,6 +1280,7 @@ impl ContentIndex {
             let folder = Folder::from(&owner);
             let mut item = entry_item(entry, name, folder, None, &self.session_names);
             item.name_shared = old.is_some_and(|old| old.name_shared);
+            item.creature_file = old.and_then(|old| old.creature_file.clone());
             if item.entry.kind == "world" && self.campaign.is_some() {
                 let text = own.then_some(text.as_str());
                 finish_world_entry(&mut item, text, &self.images, &self.session_names);

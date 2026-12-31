@@ -156,14 +156,16 @@ pub(crate) fn ask(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Con
     let Some(index) = root.app.lookup.index() else {
         return;
     };
-    let at = index.position(creature);
-    let Some(fight) = at.and_then(|at| newcomer(root, &index, at)) else {
+    let Some(at) = index
+        .position(creature)
+        .filter(|&at| offered(root, &index, at))
+    else {
         return;
     };
     let places = list::with_story(root, |page, story| page.add_places(story));
     root.pages.encounters.add_to.form = Some(Form {
         creature,
-        name: fight.name,
+        name: index.items[at].name_with_file(),
         count: Ok(count),
         many: root.app.encounters.joins_many(creature),
         places,

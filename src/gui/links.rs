@@ -423,7 +423,7 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
     let path = &item.entry.path;
     let link = written_link(index, at, None, LinkContext::Prose);
     let detail = if !item.is_private() {
-        let what = item.result_detail(None);
+        let what = item.source_detail();
         Detail::Words(format!("{SPLAT_ONLY}{what}").into())
     } else if matches!(link, Ok(NoteLink::Vault(_))) {
         let untyped = item.entry.kind == "world" && world_type(&item.entry).is_none();

@@ -6755,6 +6755,9 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
                 shell.expect_unclipped(&button);
                 shell.expect_words(&file);
                 shell.accessible("Button", &button);
+                if act == "Add" {
+                    shell.accessible("Link", &format!("Twin Hound · {file}"));
+                }
             }
         };
         choices(shell, "Add");
@@ -6768,11 +6771,27 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
         }
         shell.capture_layout("encounter-hound-files-add");
         let roster = shell.expect_unclipped("id:encounter-roster-drop").size;
+        let before = shell.roster_lines();
         shell.click("id:roster-edit:actor_cultist_2");
         shell.type_in("Replacement creature", "Twin Hound");
         choices(shell, "Use");
         shell.capture_layout("encounter-hound-files-replace");
         shell.click("Use Twin Hound · Twin Hound 1.md");
+        assert!(
+            shell
+                .said()
+                .iter()
+                .any(|(_, words)| words.ends_with("with Twin Hound · Twin Hound 1.md."))
+        );
+        let rows = shell.roster_lines();
+        for key in ["actor_cultist_1", "actor_cultist_2"] {
+            let old = before.iter().find(|row| row.key == key).unwrap();
+            let row = rows.iter().find(|row| row.key == key).unwrap();
+            assert_eq!(row.name, old.name, "preserve the display name");
+            assert_eq!(row.creature, Some(ids[1]));
+            shell.expect_unclipped(&format!("Undo replace {} · Twin Hound 1.md", old.name));
+        }
+        shell.capture_layout("encounter-hound-files-replaced");
         shell.click("id:encounter-start");
         shell.read_run(|run| {
             for key in ["actor_cultist_1", "actor_cultist_2"] {
@@ -6788,6 +6807,55 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
     assert!(
         views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
     );
+}
+
+#[test]
+fn a_saved_roster_keeps_each_creatures_file_and_undo_targets_just_one() {
+    use crate::gui::pages::run::tests::twin_hounds;
+
+    let mut shell = Shell::new("encounter-hounds-saved", Seed::Campaign);
+    empty_encounter(&mut shell, "Encounters/Hounds.md");
+    let ids = twin_hounds(&mut shell);
+    shell.focus_window_again();
+    shell.expect_index();
+    ready(&mut shell);
+    open_encounter(&mut shell, "Hounds");
+    shell.screen_reader();
+    shell.type_in("Find a creature or party member", "Twin Hound");
+    let chosen = |n| format!("Twin Hound · Twin Hound {n}.md");
+    let roster = |shell: &mut Shell| {
+        shell
+            .roster_lines()
+            .into_iter()
+            .map(|row| row.creature.unwrap())
+            .collect::<Vec<_>>()
+    };
+    for n in [0, 1] {
+        shell.click(&format!("Add {}", chosen(n)));
+        shell.expect_words(&format!("Added “{}”.", chosen(n)));
+    }
+    assert_eq!(roster(&mut shell), ids);
+    shell.click(&format!("Undo add {}", chosen(1)));
+    assert_eq!(roster(&mut shell), [ids[0]]);
+    shell.click(&format!("Add {}", chosen(1)));
+    shell.click_through(&["Save encounter", "id:encounter-back"]);
+    open_encounter(&mut shell, "Hounds");
+    assert_eq!(roster(&mut shell), ids);
+    shell.capture_step("encounter-hounds-saved");
+    for (at, row) in shell.roster_lines().iter().enumerate() {
+        let file = format!("Twin Hound {at}.md");
+        let bounds = shell.expect_unclipped(&format!("Facts of row {}", at + 1));
+        assert!(shell.drawn_in(bounds).contains(&file));
+        shell.expect_unclipped(&format!("How many of {}", chosen(at)));
+        shell.accessible("Button", &format!("Edit {}", chosen(at)));
+        shell.click(&format!("id:roster-read:{}", row.key));
+        let title = shell.expect_unclipped("Stat block for Twin Hound");
+        assert!(shell.drawn_in(title).contains(&file));
+        shell.click("Results");
+    }
+    shell.click(&format!("Increase How many of {}", chosen(1)));
+    let counts: Vec<_> = shell.roster_lines().iter().map(|row| row.count).collect();
+    assert_eq!(counts, [1, 2]);
 }
 
 /// A roster creature's file is deleted outside Splat after the last read. Start and Save read
@@ -7871,6 +7939,26 @@ fn an_npc_is_found_and_added_by_its_name() {
     shell.click("Add Rook Ambry");
     assert_eq!(shell.roster_names(), before);
     shell.expect_target("Open in World", "the note to repair");
+
+    // The title names the NPC. The subtitle must still identify its stat block's package.
+    let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+    let rook = text.replace(&guard(&campaign).to_string(), &wolf.to_string());
+    std::fs::write(campaign.path.join("NPCs/Rook Ambry.md"), rook).unwrap();
+    let fields = format!(
+        "splat_id: {}\nsplat_kind: creature\nsplat_name: Cinder Wolf\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n",
+        crate::hermetic::new_uuid()
+    );
+    let copy = splat::content::formats::fixture("Wolf.md", &fields, "").unwrap();
+    crate::test_support::write_note_fixture(&campaign.path, "Wolf.md", None, &copy).unwrap();
+    shell.reload_index(None);
+    reload(&mut shell);
+    shell.resize(1920., 1080.);
+    shell.replace_in("Find a creature or party member", "Rook Ambry");
+    reads_done(&mut shell);
+    let title = shell.expect_unclipped("Stat block for Rook Ambry");
+    let shown = shell.drawn_in(title);
+    assert!(shown.contains("Creature · CR 1 · Ashen Marches"), "{shown}");
+    shell.capture_step("encounter-npc__stat-source");
 }
 
 /// The search offers a creature of a package that the campaign does not use, with Undo.

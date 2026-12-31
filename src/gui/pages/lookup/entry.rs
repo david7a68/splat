@@ -74,7 +74,11 @@ fn without_campaign(
     let top = kit::flex_row()
         .items_start()
         .max_w(READER_MEASURE)
-        .child(div().flex_1().child(entry::lookup_subtitle(&item, None)))
+        .child(div().flex_1().child(entry::lookup_subtitle(
+            &item,
+            None,
+            item.creature_file.as_deref(),
+        )))
         .children(entry::art_beside(&item.entry, cx));
     let body = kit::v_flex()
         .relative()
@@ -85,7 +89,7 @@ fn without_campaign(
         .child(top)
         .child(reader)
         .child(kit::markdown::select::end());
-    let name = entry::name_line(&item.entry.name, None);
+    let name = entry::name_line(&item.entry.name, item.creature_file.clone());
     pane(root, id, &item.entry.name)
         .header(name)
         .child(body)

@@ -509,6 +509,7 @@ fn result(
         Some((result_keys(roster, found(root, roster).rows.len()), at))
     };
     let inspect = locate.clone();
+    let name = row.choice_name();
     let link = inspect_link(
         name_id(format!("result-read:{id}")),
         row.name.clone(),
@@ -520,7 +521,8 @@ fn result(
             keys.set_active(root, at);
             Some(Reading::Result(read.clone()))
         },
-    );
+    )
+    .name(name.clone());
     let source = match &row.file {
         Some(file) => Some(kit::text::file_hint(c.muted, file, "", None).min_w_0()),
         None => row.source.clone().map(|source| {
@@ -593,7 +595,6 @@ fn result(
     };
     let lines = if tall { 3.0 } else { 2.0 };
     let line = kit::h_flex().gap(S).child(facts).child(action.flex_none());
-    let name = row.choice_name();
     let row = kit::v_flex()
         .id(name_id(format!("result:{id}")))
         .justify_center()
@@ -735,7 +736,7 @@ pub(super) fn reader(
         .reading
         .as_ref()
         .map(|(which, _)| which.clone());
-    let (id, row, adds) = match reading {
+    let (stat, row, adds) = match reading {
         Some(Reading::Row(key)) => (root.app.encounters.row_stat(&key), None, 1),
         reading => {
             let found = found(root, roster);
@@ -745,7 +746,8 @@ pub(super) fn reader(
             };
             let row = at.and_then(|at| found.rows.get(at));
             let adds = row.as_ref().map_or(1, |row| found.adds(row));
-            (row.as_ref().map(|row| row.stat_id()), row, adds)
+            let stat = row.as_ref().map(|row| (row.stat_id(), row.file.clone()));
+            (stat, row, adds)
         }
     };
     let row = row.as_ref();
@@ -771,18 +773,20 @@ pub(super) fn reader(
         }
     }
     let body = if let Some(index) = kit::markdown::link_index_of(cx)
-        && let Some(at) = id.and_then(|id| index.position(id))
+        && let Some(at) = stat.as_ref().and_then(|(id, _)| index.position(*id))
     {
         use crate::gui::pages::reader::entry;
         let item = &index.items[at];
         let id = item.entry.id;
         let name = row.map_or(&item.entry.name, |row| &row.name);
         let title = kit::v_flex().flex_1().min_w_0();
-        let title = title.child(entry::name_line(name, row.and_then(|row| row.file.clone())));
+        let file = stat.and_then(|(_, file)| file);
+        let subtitle = entry::lookup_subtitle(item, None, file.as_deref());
+        let title = title.child(entry::name_line(name, file));
         let title = kit::flex_row()
             .items_start()
             .max_w(READER_MEASURE)
-            .child(title.child(entry::lookup_subtitle(item, None)))
+            .child(title.child(subtitle))
             .children(entry::art_beside(&item.entry, cx));
         let title = kit::target(div().child(title), format!("Stat block for {name}"));
         let file = crate::lookup::NoteFile::of(&item.entry);
@@ -810,7 +814,7 @@ pub(super) fn reader(
             .child(body)
             .into_any_element()
     } else {
-        let words = match (id, reading) {
+        let words = match (stat, reading) {
             (None, None) => "Choose a creature to see its stat block.",
             (None, Some(_)) => "This creature is no longer in the list.",
             _ => "This stat block is not available.",
@@ -929,7 +933,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     }
     let draw = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| {
         let row = rows.get(at)?;
-        let (id, name) = (row.id, &row.name);
+        let (id, name) = (row.id, row.choice_name());
         let set = |cx: &mut Context<SplatRoot>, here: bool| {
             press(cx, move |root| {
                 root.app.encounters.set_party_member(id, here);
@@ -959,7 +963,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
         let line = kit::list::with_actions(words, action)
             .id("party-choice")
             .py(XS);
-        Some(kit::list::Item::custom(name.clone(), line))
+        Some(kit::list::Item::custom(name, line))
     });
     let list = keys.fill(
         "participant-results",

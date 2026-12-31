@@ -68,6 +68,11 @@ impl CreatureIndex {
         Some(&self.entries[*self.by_id.get(&id)? as usize])
     }
 
+    /// An NPC's row identifies the person. Their stat block can have namesakes of its own.
+    pub(in crate::encounters) fn member_file(&self, npc: Option<Uuid>, stat: Uuid) -> Option<&str> {
+        self.creature(npc.unwrap_or(stat))?.file.as_deref()
+    }
+
     /// One-word searches find the rank of each set of names in the index.
     fn ranked(&self, words: &str, filter: &Filter, most: f64) -> (bool, Ranks) {
         let asked = asked::Asked::read(words);

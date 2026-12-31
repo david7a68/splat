@@ -122,6 +122,7 @@ pub(super) fn row(
     let open = editable && root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
 
+    let choice = line.choice_name();
     let changed = line.changed.as_ref().filter(|_| !open);
     let mut detail: Vec<_> = line.facts.iter().map(fact).collect();
     if let Some(gone) = &line.gone {
@@ -137,7 +138,7 @@ pub(super) fn row(
     if needs_cr {
         let link = kit::Link::new(id("set-cr"), "Set CR")
             .small()
-            .name(format!("Set the CR of {}", line.name))
+            .name(format!("Set the CR of {choice}"))
             .on_click(act(key, cx, |page, key| {
                 page.make_it_yours(key, CreatureField::Cr)
             }));
@@ -169,7 +170,17 @@ pub(super) fn row(
             } else {
                 finder::row_link(id("read"), title.clone(), creature, key, window, cx)
             };
-            kit::flex_row().child(link.cut()).into_any_element()
+            let label = if open {
+                format!("Changes for {choice}")
+            } else {
+                choice.clone()
+            };
+            let name = kit::flex_row().child(link.name(label).cut());
+            match &line.file {
+                Some(file) => kit::text::file_hint(c.muted, file, "", Some(name)),
+                None => name,
+            }
+            .into_any_element()
         }
         None => kit::text::one_line(Type::Strong, c.text, title.clone()).into_any_element(),
     };
@@ -186,7 +197,7 @@ pub(super) fn row(
     let stepper = (line.count_limit > 1).then(|| {
         let most = line.count_limit;
         let change = on_row(key, cx, |page, key, count| page.set_count(key, count));
-        let name = format!("How many of {}", line.name);
+        let name = format!("How many of {choice}");
         let count = kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
             .well(kit::stepper::well_for(window, 3))
             .review(root.app.encounters.typed(key, "count"), change);
@@ -222,7 +233,7 @@ pub(super) fn row(
             let act = edit.trim_end_matches('…');
             let (label, name) = match open {
                 true => ("Done", "Done with changes".to_owned()),
-                false => (edit, format!("{act} {}", line.owner)),
+                false => (edit, format!("{act} {choice}")),
             };
             kit::Button::quiet(id("edit"), label)
                 .name(name)
@@ -304,7 +315,7 @@ pub(super) fn row(
             .pb(XS)
             .child(kit::target(facts, format!("Facts of row {}", at + 1)))
             .child(div().flex_none().child(action))
-            .child(row_menu(id("menu"), &line.name, items)),
+            .child(row_menu(id("menu"), &choice, items)),
     )
     .children(line.fault.clone().map(wrong));
     if open {
@@ -543,8 +554,8 @@ fn form(
     let expanded = matches!(shown.read(cx), Fold::Open);
     if expanded {
         let owner = match line.count {
-            1 => line.owner.clone(),
-            count => format!("{} (each of {count})", line.owner),
+            1 => line.choice_name(),
+            count => format!("{} (each of {count})", line.choice_name()),
         };
         let loot = loot::list(root, key, &owner, false, window, cx);
         more = more.child(div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot));

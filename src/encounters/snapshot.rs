@@ -178,6 +178,7 @@ pub struct Preview {
 #[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Participant {
     pub name: String,
+    pub(super) file: Option<String>,
     pub side: String,
     pub cr: Option<String>,
     pub hp: StartHp,
@@ -191,16 +192,23 @@ impl Participant {
     pub fn counted_name(&self, count: u64) -> String {
         Member {
             count: count as usize,
-            name: self.name.clone(),
+            name: crate::library::presentation::list_subtitle(&self.name, self.file.as_deref()),
         }
         .short()
     }
 
-    fn new(entry: &Entry, side: &str, changes: &Overrides, initial: &Mapping) -> Self {
+    fn new(
+        entry: &Entry,
+        side: &str,
+        changes: &Overrides,
+        initial: &Mapping,
+        file: Option<&str>,
+    ) -> Self {
         let stats = changes.resolve_for(entry, side).ok();
         let max = stats.as_ref().and_then(|stats| stats.max_hp);
         Self {
             creature: Some(entry.id),
+            file: file.map(str::to_owned),
             name: changes
                 .name
                 .as_deref()
@@ -302,7 +310,13 @@ impl Snapshot {
         let mut creatures = creatures(campaign, &catalogue, used);
         let npcs = npcs(campaign, &catalogue, &creatures, used);
         creatures.extend(npcs);
-        distinguish_creatures(&mut creatures, &catalogue);
+        let rows = creatures
+            .iter()
+            .enumerate()
+            .map(|(at, row)| (at, row.lower.as_str(), row.id));
+        for (at, file) in crate::library::creature_files(&catalogue, rows) {
+            creatures[at].file = Some(file);
+        }
         creatures.sort_by(|a, b| {
             let order = |c: &Creature| (!c.party, c.origin, c.id);
             (!a.party, &a.lower)
@@ -461,10 +475,12 @@ impl Snapshot {
                     side,
                     &changes,
                     self.starting(row, plan.combat_sync).unwrap_or(&none),
+                    row.file(self),
                 ),
                 _ => Participant {
                     creature: entry.map(|entry| entry.id),
                     name: row.name(self),
+                    file: row.file(self).map(str::to_owned),
                     side: design::reader::human_label(side),
                     ..Participant::default()
                 },
@@ -507,10 +523,12 @@ impl Snapshot {
     fn read_groups(&mut self, campaign: Uuid) {
         let groups = group_list(self, campaign);
         self.plan_groups = plan_offer(&groups, claimed_groups(&self.catalogue, campaign));
+        let creatures = &self.creatures;
         let previews = groups.iter().map(|group| {
             let members = group.members.iter().map(|member| {
                 let (entry, changes) = (&member.entry, &member.overrides);
-                let row = Participant::new(entry, &group.side, changes, &Mapping::new());
+                let file = creatures.member_file(crate::world::run_npc_id(entry), entry.id);
+                let row = Participant::new(entry, &group.side, changes, &Mapping::new(), file);
                 (member.count, row)
             });
             let preview = Preview {
@@ -725,55 +743,6 @@ impl Snapshot {
                 known.or_else(|| file_name(catalogue.unreadable.get(id)?))
             }
         })
-    }
-}
-
-/// A filter or a page break may hide a namesake. Give both choices their
-/// file clue once, from the complete set of creatures in the campaign.
-fn distinguish_creatures(rows: &mut [Creature], catalogue: &Catalogue) {
-    let mut shared = HashMap::<_, Vec<usize>>::new();
-    for (at, row) in rows.iter().enumerate() {
-        shared.entry(row.lower.as_str()).or_default().push(at);
-    }
-    let mut files = Vec::new();
-    for places in shared.into_values().filter(|places| places.len() > 1) {
-        let mut sources = HashMap::<_, Vec<usize>>::new();
-        for at in places {
-            let entry = &catalogue.entries[&rows[at].id];
-            sources.entry(entry.owner).or_default().push(at);
-        }
-        let several = sources.len() > 1;
-        for (owner, places) in sources {
-            let paths: Vec<_> = places
-                .iter()
-                .map(|&at| catalogue.entries[&rows[at].id].entry.path.as_str())
-                .collect();
-            let source = || {
-                if catalogue.entries[&rows[places[0]].id].private {
-                    "Campaign".to_owned()
-                } else {
-                    catalogue.package_label(owner)
-                }
-            };
-            if paths.len() == 1 {
-                files.push((places[0], source()));
-            } else {
-                let ends = crate::library::path_ends(&paths);
-                let prefix = if several {
-                    format!("{} · ", source())
-                } else {
-                    String::new()
-                };
-                files.extend(
-                    places
-                        .into_iter()
-                        .zip(ends.into_iter().map(|file| format!("{prefix}{file}"))),
-                );
-            }
-        }
-    }
-    for (at, file) in files {
-        rows[at].file = Some(file);
     }
 }
 

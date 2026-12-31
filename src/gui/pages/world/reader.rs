@@ -1176,7 +1176,7 @@ fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyEl
     let member = party::member_line(root, item.entry.id);
     // As in the header: another object opens in Library, where its title is not the same.
     let find = member.as_ref().map(|_| find);
-    let words = entry::lookup_subtitle(item, member);
+    let words = entry::lookup_subtitle(item, member, item.creature_file.as_deref());
     Some(kit::find::searched(find, words))
 }
 
@@ -1207,7 +1207,10 @@ pub(crate) fn lookup_header(
     // Another object opens in Library at the same match, and its title is not the same there.
     let find = world || party::member_line(root, id).is_some();
     let find = find.then(|| host.jump(root).find.clone());
-    let name = entry::name_line(&title, changes.then(|| type_words(item)));
+    let detail = changes
+        .then(|| type_words(item))
+        .or_else(|| item.creature_file.clone());
+    let name = entry::name_line(&title, detail);
     let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
     let mut first = reader_items(root, host, at, index, cx);
     if changes && !root.app.lookup.reader.edits_values() {
@@ -1340,7 +1343,7 @@ fn acts_of(
     if let Some(fight) = &facts.fight
         && (!starting || fight.creature.is_some())
     {
-        let name = &fight.name;
+        let name = item.name_with_file();
         let refused = fight.refused(index);
         let button = if starting {
             quiet("world-start-fight", "Start fight")
@@ -1366,7 +1369,7 @@ fn acts_of(
         actions.push(add_to::counted(button, counter.take()));
     }
     if add_to::offered(root, index, at) {
-        let (label, name) = add_to::words(root, &format!("{copies}{}", item.entry.name));
+        let (label, name) = add_to::words(root, &format!("{copies}{}", item.name_with_file()));
         let add = kit::Button::quiet(host.id("world-add-to-encounter"), label)
             .fit()
             .density(theme::Density::Read)

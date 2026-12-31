@@ -511,12 +511,11 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
     }
     match fight {
         Fight::Draft(key) => {
-            let loaded = root.app.library.loaded.as_ref();
-            let entry = loaded.and_then(|loaded| loaded.notes[at].entry.clone());
-            if let Some(entry) = entry
+            if let Some(loaded) = &root.app.library.loaded
+                && let Some(entry) = loaded.notes[at].entry.clone()
                 && let Ok(count) = add_to::count(root, add_to::From::Library, entry.id)
             {
-                let creature = (entry.id, entry.name.as_str());
+                let creature = (entry.id, entry.name.as_str(), loaded.name_with_folder(at));
                 super::add_to_draft(root, key, creature, &entry.path, count);
             }
         }

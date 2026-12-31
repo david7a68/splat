@@ -2587,13 +2587,15 @@ impl Reader {
         let (Some(stat), Ok(total)) = (form.stat_block, form.total()) else {
             return;
         };
-        let stat = match index.one_file(stat) {
-            Ok(stat) => stat,
+        let at = match index.one_file(stat) {
+            Ok(at) => at,
             Err(why) => return self.acts.refuse(why),
         };
-        let stat = &index.items[stat].entry;
+        let stat = &index.items[at].entry;
         if form.save && self.join_saves(item) {
-            if let Err(why) = self.change("creature", Some(stored_link(stat)), None, None) {
+            if let Err(why) =
+                self.change("creature", Some(picked_link(&index, at, false)), None, None)
+            {
                 self.acts.refuse(format!("{why} To add without saving, clear “Save this as their stat block” and try again."));
                 return;
             }
@@ -2781,6 +2783,7 @@ pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown 
         false => (index.world_value_target(value), 0),
     };
     match target {
+        Some(at) if key == "creature" => ValueShown::Link(at, index.items[at].name_with_file()),
         Some(at) => ValueShown::Link(at, index.shown_name(at)),
         None if choices > 0 => {
             ValueShown::PlaceChoices(format!("{} · {choices} matches", name(value)))

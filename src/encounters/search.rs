@@ -306,8 +306,12 @@ impl Encounters {
         (rows.map(Row::number).sum(), place)
     }
 
-    pub fn row_stat(&self, key: &str) -> Option<Uuid> {
-        self.row(key)?.id_in(&self.snapshot.as_ref()?.catalogue)
+    pub fn row_stat(&self, key: &str) -> Option<(Uuid, Option<String>)> {
+        let row = self.row(key)?;
+        let snapshot = self.snapshot.as_ref()?;
+        let id = row.id_in(&snapshot.catalogue)?;
+        let file = snapshot.creatures.member_file(None, id);
+        Some((id, file.map(str::to_owned)))
     }
 
     /// The creature that a dropped file adds, or why it cannot.
