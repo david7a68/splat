@@ -4043,6 +4043,32 @@ fn selected_cards_move_and_leave_together() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), groups.to_string(), "{way}");
     }
+    // Shift+2 straight after a step of the keyboard shows the group that has it now, with whole
+    // handles. They stay at the frame while it moves.
+    let far = json!({"nodes": [group("west", "West bank", 0, 3000), group("east", "East bank", 9000, 3000)]});
+    write(&mut shell, BOARD, &far.to_string());
+    shell.focus_window_again();
+    shell.press("shift-1");
+    pick_card(&mut shell, "West bank");
+    shell.press("shift-1");
+    shell.hurry(|shell| shell.press("ctrl-alt-right shift-2"));
+    shell.expect_focus("Canvas item East bank");
+    let ends = |shell: &mut Shell| {
+        ["Resize the top left of East bank", "Resize East bank"]
+            .map(|name| shell.expect_unclipped(name).center())
+    };
+    let [start, end] = ends(&mut shell);
+    let name = shell.text_bounds(|text| text == "East bank").unwrap();
+    let by = point(px(0.), px(48.));
+    shell.hold_and_move(name.center(), name.center() + by);
+    for (now, was) in ends(&mut shell).into_iter().zip([start, end]) {
+        assert!((now - was - by).magnitude() <= 1.5, "{was:?} to {now:?}");
+    }
+    shell.press("escape");
+    shell.release(name.center() + by);
+    write(&mut shell, BOARD, &groups.to_string());
+    shell.focus_window_again();
+    shell.click("Fit");
     // A new group takes in no card, so a move of it moves nothing else.
     let one = shell.expect_unclipped("Canvas item one").origin - point(px(20.), px(20.));
     shell.button_at(one, gpui::MouseButton::Right, Default::default());

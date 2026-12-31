@@ -1050,6 +1050,38 @@ fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
     assert_eq!(right + crate::gui::theme::M, edge);
 }
 
+/// The first words or mark of each draft row use the note's text edge.
+fn expect_draft_alignment(shell: &mut Shell) {
+    let left = shell.expect_text("The flooded chapel".into()).left();
+    let aligned = |name: &str, x: gpui::Pixels| {
+        assert!(
+            (x - left).abs() <= px(1.),
+            "{name} at {x:?}, note at {left:?}"
+        );
+    };
+    for name in ["Fold caret: Events", "Note state"] {
+        aligned(name, shell.expect_unclipped(name).left());
+    }
+    let events = shell.expect_unclipped("Events");
+    let carry = shell.expect_unclipped("Carry over");
+    if carry.top() >= events.bottom() {
+        aligned(
+            "Carry over",
+            shell.expect_unclipped("label:Carry over").left(),
+        );
+    }
+    if shell.size().width < px(1200.) {
+        aligned("Fight", shell.expect_unclipped("label:Fight").left());
+    } else {
+        aligned("Add", shell.expect_text("Add".into()).left());
+    }
+    let fight = shell.expect_unclipped("Add a fight");
+    for target in [events, carry, fight] {
+        let least = crate::gui::theme::MIN_TARGET;
+        assert!(target.size.width >= least && target.size.height >= least);
+    }
+}
+
 /// The draft, its left panel and Lookup at the six sizes.
 #[test]
 fn notebook_layout() {
@@ -1192,6 +1224,9 @@ fn notebook_layout() {
             }
             shell.choose_menu("Left panel view", "Compare");
             capture(shell, "reference");
+            expect_draft_alignment(shell);
+            let value = shell.expect_unclipped("Session picker value");
+            assert_eq!(shell.drawn_in(value), "Session 2: The drowned bell");
             let previous = shell.expect_unclipped("Comparison session");
             for arrow in ["Older session", "Newer session"] {
                 let nav = shell.expect_unclipped(arrow);
@@ -1334,7 +1369,7 @@ fn notebook_layout() {
                 "a letter replaces nothing"
             );
             assert_ne!(after, before);
-            (draft.size, reference)
+            (draft.size, reference, writing.size)
         },
     );
     // The last session beside the form: more of it on each line, and more lines of a long one.
@@ -1348,6 +1383,14 @@ fn notebook_layout() {
         wide.0 - desktop.0 < crate::gui::theme::L,
         "the column ends at 640 px"
     );
+    // With the reference and Lookup both open, the draft gains room too.
+    let writing = views.map(|view| view.2);
+    assert!(writing.minimum.width < writing.compact.width);
+    assert!(writing.compact.width >= px(400.), "{writing:?}");
+    assert!(writing.compact.width < writing.desktop.width);
+    assert!(writing.desktop.width < writing.full_4k.width);
+    assert!(writing.minimum.height < writing.narrow.height);
+    assert!(writing.desktop.height < writing.tall.height);
     let small = [&views.minimum, &views.narrow, &views.compact];
     assert!(small.iter().all(|view| view.1.is_none()));
     let (desktop, wide) = (views.desktop.1.unwrap(), views.full_4k.1.unwrap());
@@ -2930,8 +2973,11 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.type_text("eon");
     let name = |app: &crate::Splat| app.sessions.gv_new_template_name().map(str::to_owned);
     assert_eq!(shell.read_app(name).as_deref(), Some("Dungeon"));
-    // Lookup opens on the way: Templates come back without their list beside the form.
+    // Widen Lookup on the way back so the list no longer fits beside the form.
     shell.press("ctrl-alt-3 ctrl-k");
+    let from = shell.expect_unclipped("Resize Lookup column").center();
+    let to = gpui::point(shell.size().width - px(432.), from.y);
+    shell.drag(from, to);
     shell.click("id:nav-back");
     shell.expect_bounds("All templates", "the narrow page");
     shell.type_text("s");
@@ -3589,6 +3635,39 @@ fn the_header_keeps_its_place_in_each_state() {
         state(&mut shell, "played", "Played", &["Record", "Play session"]);
         let picker = shell.expect_unclipped("Session picker").center();
         shell.hint_at(picker, &format!("{label} (Ctrl+Shift+O)"));
+
+        shell.click("Dismiss this message");
+        shell.press("ctrl-k");
+        let title = shell.expect_unclipped("Session picker value");
+        let act = shell.expect_unclipped("Play session");
+        let shown = shell.drawn_in(title);
+        if size.0 < 1200. {
+            assert!(
+                shown.starts_with("Session 1: The drowned bell") && shown.ends_with('…'),
+                "{shown}"
+            );
+        } else {
+            assert_eq!(shown, label);
+        }
+        assert_eq!(
+            act.top() >= title.bottom(),
+            size.0 <= 1200.,
+            "wrap only when needed"
+        );
+        shell.capture_step("session-header__beside-lookup");
+        if size.0 == 1200. {
+            let divider = "Resize Lookup column";
+            let from = shell.expect_unclipped(divider).center();
+            let to = gpui::point(shell.size().width - px(432.), from.y);
+            shell.drag(from, to);
+            shell.click("Close Lookup");
+            shell.press("ctrl-k");
+            assert_eq!(shell.expect_unclipped(divider).center().x, to.x);
+            let title = shell.expect_unclipped("Session picker value");
+            assert_eq!(shell.drawn_in(title), label);
+            shell.capture_step("session-header__saved-lookup");
+        }
+        shell.click("Close Lookup");
         // A session that was played takes the nearest day.
         shell.click("Edit date");
         shell.replace_in("Date", "20 december");
@@ -4878,7 +4957,7 @@ fn the_vault_preview_uses_the_properties_the_notes_keep() {
         |shell: &mut Shell, title: &str| shell.text_bounds(|word| word == title).unwrap().top();
     assert!(top(&mut shell, "Gate") < top(&mut shell, "The flood"));
     shell.capture("vault-preview__properties__1200x800");
-    shell.click("Use them as sessions");
+    shell.click("Use 3 numbered notes as sessions");
     vault_written(&mut shell);
     let saved = std::fs::read_to_string(&mill).unwrap();
     assert!(saved.starts_with(front), "{saved}");
@@ -4892,7 +4971,7 @@ fn the_vault_preview_uses_the_properties_the_notes_keep() {
 /// Notes from before Splat become sessions on one press, and one Undo gives the exact files back.
 #[test]
 fn the_notes_of_a_vault_become_sessions() {
-    const USE: &str = "Use them as sessions";
+    const USE: &str = "Use 2 numbered notes as sessions";
     const UNDO: &str = "Undo use as sessions";
     // Line endings, a property of the DM, a file that is no session and one that is Splat's own.
     let files = [
@@ -4977,6 +5056,15 @@ fn the_notes_of_a_vault_become_sessions() {
             .iter()
             .filter(|(text, _)| text == "World note")
             .count();
+        // The action still names the eligible files when only World notes are in view.
+        shell.click("House rules.md");
+        shell.press("end");
+        shell.settle();
+        shell.expect_unclipped("Place 9.md");
+        assert!(!shell.shows_text("Session 1 - The Mill.md"));
+        shell.expect_unclipped(USE);
+        assert!(shell.drawn_words().iter().any(|(text, _)| text == USE));
+        shell.capture_layout("vault-sessions__scrolled");
         (count, treaty.0.chars().count(), full_title && full_path)
     });
     assert!(views.compact.2, "the full title and path at 1200 × 800");
@@ -8553,7 +8641,7 @@ pub(crate) fn converted_vault(name: &str) -> Shell {
     }
     shell.refresh_sessions();
     shell.show_page(Page::Sessions);
-    shell.click("Use them as sessions");
+    shell.click("Use 101 numbered notes as sessions");
     vault_written(&mut shell);
     assert_eq!(shell.read_app(|app| app.sessions.gv_notes().len()), 101);
     shell
@@ -8750,7 +8838,7 @@ fn many_notes_of_a_vault_become_sessions() {
         std::fs::write(file(1), text).unwrap();
         shell.refresh_sessions();
     }
-    shell.click("Use them as sessions");
+    shell.click("Use 1 numbered note as a session");
     shell.expect_words("1 note is now a session.");
     assert!(
         std::fs::read_to_string(file(1))

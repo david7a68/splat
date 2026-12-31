@@ -162,9 +162,14 @@ pub(super) fn render(
     let carry = last.as_ref().and_then(|last| last.carry.as_ref());
     let carry = matches!(carry, Some(Ok(_)));
     // `Last time` shares the line of Events while its words fit after the buttons there.
+    let inset = kit::note_editor::frame_inset();
     let before = L * if aside { 12. } else { 23. };
     let shares = available - before >= theme::PANEL_MIN_WIDTH;
-    let room = if shares { available - before } else { edge };
+    let room = if shares {
+        available - before
+    } else {
+        edge - inset
+    };
     let details = details.map(|line| {
         let ink = match line {
             Ok(_) => colors().muted,
@@ -191,7 +196,7 @@ pub(super) fn render(
         .child(
             kit::h_flex()
                 .flex_none()
-                .min_w((offset - S).max(px(0.)))
+                .min_w((offset + inset - S).max(px(0.)))
                 .child(super::selector::render(root, panel, shown, cx)),
         )
         .child(events)
@@ -258,7 +263,7 @@ pub(super) fn render(
     let draft = kit::v_flex()
         .size_full()
         .gap(XS)
-        .children(line.map(|line| kit::flex_row().flex_none().child(line)))
+        .children(line.map(|line| kit::flex_row().flex_none().pl(inset).child(line)))
         .child(writing)
         .child(note_tools(root, NoteView::Page, window, cx));
     let draft = kit::Pane::new("session-draft")
@@ -398,7 +403,10 @@ pub(super) fn note_tools(
         .relative()
         .child(kit::results::keep_clear())
         .flex_none()
-        .pl(theme::HAIRLINE_WIDTH)
+        .pl(match view {
+            NoteView::Page => kit::note_editor::frame_inset(),
+            _ => theme::HAIRLINE_WIDTH,
+        })
         .gap(S)
         .child(div().flex_1().whitespace_nowrap().children(status))
         .children(menu)
@@ -708,7 +716,7 @@ fn last_time(
         kit::h_flex()
             .flex_none()
             .gap(XS)
-            .map(|row| match two_lines {
+            .map(|row| match two_lines || !named {
                 true => row.child(kit::button::line([button])),
                 false => row.child(button),
             })

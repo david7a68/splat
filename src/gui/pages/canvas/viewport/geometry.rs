@@ -197,17 +197,17 @@ impl Layout {
 
     pub fn zoom(&mut self, act: super::Zoom, anchor: Point<Pixels>, scroll: &ScrollHandle) {
         use super::Zoom;
-        // The actions of the cards in a part float above them. Without that room the actions take a
-        // line of their own under the board, and the board gets smaller.
-        let room = |above: Pixels| {
-            let room = self.room - size(px(0.), above);
-            room.map(|side| (side - S * 2.).max(minimum() + px(1.)))
+        let room = |around: Pixels| {
+            let room = self.room.map(|side| side - (S + around) * 2.);
+            room.map(|side| side.max(minimum() + px(1.)))
         };
         let all = self.grid.all;
         let fit = all.scale(room(px(0.)));
         let under = self.world(anchor - scroll.offset());
         let scale = match act {
             Zoom::Fit => fit,
+            // Leave room for the actions of cards and the handles of a group. Without it the
+            // actions take a line of their own under the board, and the board gets smaller.
             Zoom::Part(part) => part.scale(room(bar())),
             Zoom::Actual => 1.,
             Zoom::By(factor) => (self.scale * factor).clamp(0.25_f32.min(fit).min(self.scale), 1.),
@@ -217,8 +217,7 @@ impl Layout {
             Zoom::Part(part) => {
                 let drawn = part.drawn(scale);
                 let middle = Rect::new(Point::default(), self.room).center();
-                let at = middle - Point::from(drawn.size) * 0.5;
-                at.max(&point(S, S + bar())) - drawn.origin
+                middle - Point::from(drawn.size) * 0.5 - drawn.origin
             }
             _ => anchor - under * scale,
         };
