@@ -322,7 +322,7 @@ Read the part's doc comment and its callers. See
 | Act once per press | [`key_table::once`](../src/gui/kit/key_table.rs) keeps a command key down in this window until release. The window guards Enter and, outside text, Delete and Space | Call it for a letter or digit that acts. In an Enter binding, call `key_table::submitted` when it takes a command. Leave typing and movement alone |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. Check which record the DM can see. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work |
@@ -550,7 +550,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Die (`d20`) | `d20::turn(id, Option<Natural>, window, cx)`, `d20::die(face, turn)`, `d20::color(face)` | A line icon of 24 px with the number in it: gold for a natural 20, muted for a natural 1. Its outline starts at the text edge. The accessible name of the line says `Natural 20` |
 | Motion (`motion`) | `motion::follow(id, &who, place, Length, begin, window, cx)`, `motion::tint(id, &what, sign, window, cx)`, `motion::entries(id, owner, keys, window, cx)`, `motion::less(bool, cx)` | Where to draw a thing on its way to its place, how strong the tint of a change still is, and how far each new row of a small list is open. See [Motion and scrolling](#motion-and-scrolling) |
 | Focus (`focus`) | `kit::fully_visible(bounds, window)`, `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)`, `focus::cut_past_ring(element)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. A whole control can touch any edge. An empty or partly hidden control cannot take focus on return. The ring of a reader or link starts `XS` before its words, and that of a quiet button `S`. A scroll column and a list of the kit leave this room (`scroll::EDGE_ROOM`). A box of your own that cuts wide content uses `cut_past_ring`, with links and `flush` buttons only |
-| Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. The action ticket and the visible record decide whether the key must ask. See [Messages and results](#messages-and-results) |
+| Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. The action ticket and the visible record decide whether the key must ask. A refused Redo that holds the DM’s words offers **Copy text** in **Recent actions**. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. A marked passage skips blank lines. A selection includes the line breaks. Find draws a heavier line with short ends below each match within a passage. The current match has a line above it instead of the short ends. Both show through a selection. Two copies of one reader need a fold key of their own. While the input method composes text in either field, Escape and Enter issue no Find or Replace command. If a roll changes or disappears, the menu returns the keyboard to the field that had it. So does choosing a preview or a roll outside combat. In Replace with, the first Enter leaves the note alone unless the DM edits the field or leaves it first. Escape from the menu leaves Replace ready to use. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).measure(width).page_takes_ctrl_enter(bool).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..).above(element)` | Edit [formatted words in place](#notes-and-templates). Holding Enter can add lines. Enter in the link picker and Ctrl+Enter on a link act once per press. Escape ends composition before the form can close. The handle’s hint wraps with and without the keyboard. In an empty field or pane at rest, scroll only when the hint itself needs more room. A click below the hint starts the note. The caller’s draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. An editor keeps the first line visible if hiding it would interrupt a drag or move the caret during typing, Undo or Redo. If the title hides after the first click, a second click at the same place still selects the word the DM clicked. A change to the words ends the sequence. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. An image can go only into the same visible editor on the same page or in the same side panel, at the same place in the same words. An import keeps its place while it is valid. A new import can start after the words or selection change, or after Lookup moves between its tile and the side panel. The editor reports the images it skipped. `rows(n)` gives the text a scrolling field of n lines. While the DM types in it, the page shows the whole field, also when the window gets a new size. After a resize, of a field that is higher than the page, it shows the line of the caret. `measure(width)` is the line width for a caller that has its own. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge. In a note with `fill` or `scroll_in` the text cursor shows the keyboard. While the note has the keyboard and nothing is open, a 2 px line at its left edge shows it. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When typing takes the caret past the last line in view, the pane scrolls so far that a quarter of it is free below the caret. A click and an arrow key scroll only as far as they must. When the pane shrinks, the caret stays visible unless the DM scrolled away from it. `above` puts a part of the page over the text in the same scroll: it is no part of the note or its keys, and a change of its height moves no line that the DM types or reads |
@@ -1292,8 +1292,17 @@ and one task still match. A refused or locked step leaves the key order. Give th
 After separating a copy or using notes as sessions, show a refused Undo or Redo on the Session page
 or in the Notes panel. If both are hidden, show the reason on the current page, even for a late reply.
 A refused Undo keeps its button while a retry can help. If a tracker entry is missing from a readable
-ledger, end just that step (`Acts::forget`) and direct the DM to the history. A refused Redo leaves only the reason.
+ledger, end just that step (`Acts::forget`) and direct the DM to the history. A refused Redo normally leaves only the reason.
 Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
+
+When Undo takes the DM’s words out of a file, keep them with that step. After a refused Redo,
+**Recent actions** offers **Copy text** on any page, even if the file is missing or the DM dismissed the reason.
+Give `Acts::keep_redo` the full text. If the words can change after the act, use `keep_redo_at` with
+the original ticket when Undo takes them out. Use `RedoWords::Copy` for a field value whose action
+ends on refusal. Use `RedoWords::Retry` when the same step can check its target again. After all
+ordinary Redos, Ctrl+Shift+Z retries these steps in order of refusal. A second refusal puts that
+step last. A retry makes all the original checks. Restoring a file alone submits nothing. Success,
+a new action, or leaving the campaign ends the offer.
 
 A later edit in the same paragraph, row or property stops the step. Keep each entry under its
 heading, each list row with its children and each property with all its lines. If the place is
@@ -2512,8 +2521,11 @@ section under the reader, open at first, so the DM can fold it while they compar
 folder it also offers `Make all <N> files in <folder>/ separate entries`.
 
 A repair writes only a file that still holds what Splat read, and only while its campaign or package is the
-one that the DM saw. It gives the file a new id and the name of the file. Each result names its file and has
-its own Undo. An Undo that is refused keeps the result and says why.
+one that the DM saw. Before separating notes or entries, check that the same files still claim the ID or
+key. If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
+ID and first heading against the ones shown. Keep unrelated comments. A confirmed repair gives the file
+a new id and the name of the file. Each result names its file and has its own Undo. An Undo that is
+refused keeps the result and says why.
 
 ## Campaign
 
@@ -3008,7 +3020,8 @@ card share an Undo, show the creation result once. Keep the separate card Undo a
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
 including both names of a rename. A later write that was undone does not prevent the exchange.
-Keep an outside edit and name the file on refusal. A refresh that finds a changed file
+Keep an outside edit and name the file on refusal. For a text card or label, keep the last saved
+words for **Copy text** and let the DM retry Redo after restoring the file. A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
 clear the selection. Allow up to 4 px of pointer movement for a click. A pan keeps the selection.
@@ -3257,6 +3270,8 @@ writes the line at the end of `## Log` and makes the heading when there is none.
 only. A line that the DM did not add waits through a page change and a restart. A new line opens in front of it
 and **Next Log draft** goes to the next one. The same reminder opens once.
 When an unfinished Log line blocks Undo, name its file and the reader that holds it, World or Lookup.
+If Redo fails, keep the complete line for **Copy text**. A retry checks the same note and restores
+the original stamp. A reminder and its outcome still change together.
 
 **Type.** The first value is a menu that acts at once and has an Undo: **Change type**, or **Give this note a
 type** on a plain note. Keep the ID, the path, the text and the other values, also those that the new type does
@@ -3266,6 +3281,8 @@ not offer.
 
 - When the file and the note have different names, offer `Rename the note to <file name>` and
   `Rename the file to <name>.md`. A rename never replaces a file, not even one that arrives during the move.
+  Before renaming the note, check the same values as for a copy. If they changed or a second file now
+  has the ID, keep both the file and the note name as they are and show the current choice.
   When notes use the old name of the note without a link, that name stays as an alias, and the result says so.
 - Two files with one ID are both readable and neither is editable. `Make <file> a separate note` gives one of
   them a new ID. Put the consequence for existing links under each choice.
@@ -5294,7 +5311,8 @@ event, or for a move the order, is as the act left it. Two acts go with later wo
 - The words typed in a new event belong to its add, until another act with an Undo starts. One Ctrl+Z takes the event with
   its words, and Redo brings both back. Each add remembers its own words. If another event is open or
   the plan row is closed, the key names the action first. When Timeline has no open event, Redo can
-  reopen the event in one press.
+  reopen the event in one press. If Redo fails after the DM typed in the event, keep the removed event for **Copy text** and
+  retry with its original ID, place and session checks.
 - A rename with F2 or **Rename…** is one act. Its Undo needs only the title to be as the rename left it, and keeps
   the other words.
 

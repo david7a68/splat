@@ -873,6 +873,11 @@ fn controls<V: Host>(
         ))
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
+        .child(kit::acts::redo_copy(
+            crate::design::ResultOrder::default(),
+            "Added text card.",
+            "Follow the river at dusk.".into(),
+        ))
         .child(v_flex().child(bar).child(reason))
         .child(kit::selected_look(kit::list::control_row(lina)))
         .child(

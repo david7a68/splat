@@ -200,6 +200,8 @@ pub struct Item {
     outline: std::sync::OnceLock<Vec<(String, bool)>>,
     pub lines: Vec<Line>,
     source_text: Option<u64>,
+    /// The title before the reader expands wiki links into Markdown.
+    pub(crate) source_heading: Option<Arc<str>>,
     pub reminders: Vec<world::stories::Reminder>,
     revision: design::memo::Revision,
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
@@ -1113,6 +1115,7 @@ fn finish_world_entry(
     }
     item.headings();
     let body = &item.entry.body;
+    item.source_heading = crate::content_workspace::first_heading(body).map(Arc::from);
     item.entry.body = world::with_named_links(body, images, session_names, true).into();
 }
 fn note_item(
@@ -1165,6 +1168,7 @@ impl Item {
             lower_body,
             lines: Vec::new(),
             source_text: None,
+            source_heading: None,
             reminders: Vec::new(),
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),

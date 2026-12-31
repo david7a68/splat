@@ -1,6 +1,7 @@
 //! What an act left behind: its words and its Undo, ordered across the stores of one campaign visit.
 use super::{HasUndo, ResultOrder};
 use std::rc::Rc;
+use std::sync::Arc;
 use uuid::Uuid;
 
 type UndoFn<W> = Box<dyn FnMut(&mut W) -> Result<(), String>>;
@@ -53,12 +54,32 @@ enum Kind {
     Swap,
 }
 
+/// Undo took these words out of the file. The owner can allow another checked
+/// attempt, or offer only a copy when the action itself must end.
+pub enum RedoWords {
+    Retry(Arc<str>),
+    Copy(Arc<str>),
+}
+
+impl RedoWords {
+    fn text(&self) -> &Arc<str> {
+        match self {
+            Self::Retry(text) | Self::Copy(text) => text,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum State {
     Applied,
     /// The owner refused its Undo, and the reason went away then.
     Again(ResultOrder),
     Undone(ResultOrder),
+    /// Keep the original Undo time for expiry. Rotate retries by the last attempt.
+    RefusedRedo {
+        undone: ResultOrder,
+        tried: ResultOrder,
+    },
     /// The note took this change back. Only its local Redo can put it forward.
     UndoneInDraft,
 }
@@ -122,15 +143,22 @@ impl<T> Step<T> {
         match self.state {
             State::Applied | State::UndoneInDraft => self.place,
             State::Again(when) | State::Undone(when) => when,
+            State::RefusedRedo { tried, .. } => tried,
         }
     }
 
     pub fn live(&self) -> bool {
-        self.applied() || matches!(self.state, State::Undone(when) if when > ResultOrder::latest())
+        match self.state {
+            State::Undone(undone) | State::RefusedRedo { undone, .. } => {
+                undone > ResultOrder::latest()
+            }
+            _ => self.applied(),
+        }
     }
 
     pub fn next<'a>(steps: impl Iterator<Item = &'a Self>, redo: bool) -> Option<&'a Self> {
         steps
+            .filter(|s| !matches!(s.state, State::RefusedRedo { .. }))
             .filter(|s| s.undo.is_some() && s.applied() != redo && s.live())
             .max_by_key(|s| (s.order(), s.id))
     }
@@ -149,6 +177,9 @@ impl<T> Step<T> {
     }
 
     fn try_again(&mut self) {
+        if !self.applied() {
+            return;
+        }
         self.refused = None;
         self.state = State::Again(ResultOrder::issue());
     }
@@ -165,6 +196,16 @@ impl<T> Step<T> {
 
 pub type Act<W> = Step<ResultLine<W>>;
 
+impl<W: ?Sized> Step<ResultLine<W>> {
+    fn retry_redo(&self) -> bool {
+        matches!(self.state, State::RefusedRedo { .. })
+            && matches!(self.redo_words, Some(RedoWords::Retry(_)))
+            && self.live()
+            && self.waiting.is_none()
+            && self.run.is_some()
+    }
+}
+
 pub struct ResultLine<W: ?Sized> {
     pub object: String,
     /// The page that shows it, by its object. A new refusal has none until the page opens.
@@ -179,6 +220,7 @@ pub struct ResultLine<W: ?Sized> {
     /// The result that has the next steps now, and the steps that come back with its Undo.
     handed: Option<(ResultOrder, Offers<W>)>,
     kind: Kind,
+    redo_words: Option<RedoWords>,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
     run: Option<UndoFn<W>>,
@@ -398,6 +440,23 @@ impl<W: ?Sized> Acts<W> {
         self.here.last_mut().unwrap().kind = Kind::Swap;
     }
 
+    /// Give the last swap its own copy. A one-way action has no Redo to protect.
+    pub fn keep_redo(&mut self, words: RedoWords) {
+        if let Some(act) = self.here.last() {
+            self.keep_redo_at(act.id, words);
+        }
+    }
+
+    /// An Undo can take later words with it. Keep what actually came out.
+    pub fn keep_redo_at(&mut self, id: ResultOrder, words: RedoWords) {
+        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id)
+            && act.kind == Kind::Swap
+            && !words.text().is_empty()
+        {
+            act.redo_words = Some(words);
+        }
+    }
+
     fn push(
         &mut self,
         id: ResultOrder,
@@ -430,6 +489,7 @@ impl<W: ?Sized> Acts<W> {
             removal: None,
             handed: None,
             kind,
+            redo_words: None,
             waiting: None,
             run,
         };
@@ -725,20 +785,40 @@ impl<W: ?Sized> Acts<W> {
         act.applied()
     }
 
-    /// Only a change that still stands can offer another Undo.
+    /// A refused Redo never shows the old result or its Undo. Where the step
+    /// owns words, keep it apart from the message that the DM can dismiss.
     pub fn blocked(&mut self, id: ResultOrder, why: impl Into<String>) {
+        self.block(id, &mut why.into());
+    }
+
+    fn block(&mut self, id: ResultOrder, why: &mut String) {
         let Some(at) = self.here.iter().position(|a| a.id == id) else {
             return;
         };
         let act = &mut self.here[at];
         tried(id, !act.applied(), true);
+        act.waiting = None;
         if act.applied() {
-            act.waiting = None;
-            act.refused = Some(why.into());
+            act.refused = Some(why.clone());
             act.dismissed = false;
         } else {
-            let owner = self.here.remove(at).change.owner;
-            self.refuse(why);
+            let owner = act.owner.clone();
+            if let Some(words) = &act.redo_words
+                && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
+                && act.live()
+            {
+                why.push_str(match words {
+                    RedoWords::Retry(_) => " Try Redo again or copy the text from Recent actions.",
+                    RedoWords::Copy(_) => " Copy the text from Recent actions.",
+                });
+                act.state = State::RefusedRedo {
+                    undone,
+                    tried: ResultOrder::issue(),
+                };
+            } else {
+                self.here.remove(at);
+            }
+            self.refuse(why.as_str());
             if let Some(owner) = owner {
                 self.owned_by(owner);
             }
@@ -775,6 +855,26 @@ impl<W: ?Sized> Acts<W> {
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
 
+    /// Only after all ordinary Redos. The oldest refusal goes first so one
+    /// unusable file cannot keep another step out of reach.
+    pub fn refused_redo(&self) -> Option<Choice> {
+        let act = self
+            .here
+            .iter()
+            .filter(|act| act.id > self.ended && act.retry_redo())
+            .min_by_key(|act| act.order())?;
+        Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
+    }
+
+    pub fn copies(&self) -> impl Iterator<Item = (ResultOrder, &str, &Arc<str>)> {
+        self.here.iter().filter_map(|act| {
+            if !matches!(act.state, State::RefusedRedo { .. }) || !act.live() {
+                return None;
+            }
+            Some((act.id, act.words.as_str(), act.redo_words.as_ref()?.text()))
+        })
+    }
+
     pub fn next(&mut self, redo: bool) -> Option<Choice> {
         self.here
             .retain(|a| a.waiting.is_some() || a.live() || matches!(a.state, State::UndoneInDraft));
@@ -799,13 +899,17 @@ pub fn undo<W: ?Sized>(
     id: ResultOrder,
 ) -> Option<String> {
     let act = acts(world).here.iter_mut().find(|a| a.id == id);
-    let ready = act.filter(|a| a.waiting.is_none() && !matches!(a.state, State::UndoneInDraft));
+    let ready = act.filter(|a| match a.state {
+        State::UndoneInDraft => false,
+        State::RefusedRedo { .. } => a.retry_redo(),
+        _ => a.waiting.is_none(),
+    });
     let parts = ready.and_then(|a| Some((a.run.take()?, a.owner.clone(), !a.applied())));
     let Some((mut run, owner, redo)) = parts else {
         return Some("That change is no longer available.".into());
     };
     acts(world).changed(REFUSED);
-    let why = run(world).err();
+    let mut why = run(world).err();
     let acts = acts(world);
     let Some(at) = acts.here.iter().position(|a| a.id == id) else {
         tried(id, redo, why.is_some());
@@ -819,8 +923,8 @@ pub fn undo<W: ?Sized>(
     };
     let act = &mut acts.here[at];
     act.run = Some(run);
-    if let Some(why) = &why {
-        acts.blocked(id, why);
+    if let Some(why) = &mut why {
+        acts.block(id, why);
     } else if act.waiting.is_none() {
         tried(id, redo, false);
         if act.kind == Kind::Swap {

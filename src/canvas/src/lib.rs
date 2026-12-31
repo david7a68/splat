@@ -345,6 +345,8 @@ pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
     pub undo: String,
+    /// The last text actually written, even if a later save of this visit fails.
+    pub text: Option<Arc<str>>,
     /// The links that followed a rename.
     pub links: Option<LinkEdits>,
 }
@@ -529,6 +531,9 @@ impl TextCard {
             board.wrote = None;
         } else {
             self.wrote = board.wrote.take();
+        }
+        if let Some(wrote) = &mut self.wrote {
+            wrote.text = Some(words.as_str().into());
         }
         Ok(())
     }
@@ -752,6 +757,7 @@ impl Board {
             act: Arc::new(act),
             words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
+            text: None,
             links: None,
         });
     }
@@ -1190,7 +1196,15 @@ impl Board {
         }
         self.change(("Renamed", "rename"), "group", |file| {
             item(&mut file.nodes, id).edit(|node| node["label"] = label.into());
-        })
+        })?;
+        self.keep_label(label);
+        Ok(())
+    }
+
+    fn keep_label(&mut self, label: &str) {
+        if let Some(wrote) = &mut self.wrote {
+            wrote.text = Some(label.into());
+        }
     }
 
     /// The frame goes with its arrows. The cards in it stay.
@@ -1247,7 +1261,9 @@ impl Board {
             side,
             (dest.x, dest.y, dest.width, dest.height),
         )?;
-        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
+        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))?;
+        self.keep_label(label);
+        Ok(())
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
@@ -1259,7 +1275,9 @@ impl Board {
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
             item(&mut document.edges, id).edit(|edge| edge["label"] = label.into());
-        })
+        })?;
+        self.keep_label(label);
+        Ok(())
     }
 
     /// The start and the end change places, each with its card and its side. A mark stays at the

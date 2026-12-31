@@ -193,77 +193,244 @@ impl RepairKey {
     }
 }
 
-/// One of the files that claim an identity, as the page showed it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DuplicateCopy {
-    key: RepairKey,
-    path: String,
-    expected: Uuid,
+/// What the DM saw before choosing a new name or separating a copy. The first
+/// heading can follow the name even when its spelling differs only in case.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ReviewedName {
+    id: Uuid,
+    kind: String,
+    key: Option<String>,
+    name: String,
+    heading: Option<Arc<str>>,
 }
 
-impl DuplicateCopy {
-    pub(crate) fn campaign(campaign: &Campaign, entry: &Entry) -> Self {
+impl ReviewedName {
+    pub(crate) fn shown(item: &crate::lookup::Item) -> Self {
+        Self::new(&item.entry, item.source_heading.clone())
+    }
+
+    fn of(entry: &Entry) -> Self {
+        Self::new(entry, first_heading(&entry.body).map(Arc::from))
+    }
+
+    fn new(entry: &Entry, heading: Option<Arc<str>>) -> Self {
         Self {
-            key: RepairKey {
-                owner: OwnerKey::Campaign(campaign.id),
-                root: campaign.path.clone(),
-            },
-            path: entry.path.clone(),
-            expected: entry.id,
+            id: entry.id,
+            kind: entry.kind.clone(),
+            key: entry.key.clone(),
+            name: entry.name.clone(),
+            heading,
         }
     }
 
-    pub(crate) fn library(note: &crate::library::Note) -> Option<Self> {
-        Some(Self {
+    pub(crate) fn check_unique(
+        &self,
+        campaign: &Campaign,
+        path: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        self.check(path, text)?;
+        let folder = campaign.read_folder()?;
+        if let Some(copy) = folder
+            .entries
+            .iter()
+            .find(|entry| entry.id == self.id && entry.path != path)
+        {
+            return Err(format!(
+                "{} also has the ID of {path}. Check the copies first.",
+                copy.path
+            ));
+        }
+        Ok(())
+    }
+
+    fn check(&self, path: &str, text: &str) -> Result<Entry, String> {
+        Entry::parse(path, text)
+            .ok()
+            .filter(|entry| Self::of(entry) == *self)
+            .ok_or_else(|| format!("{path} changed on disk. Check the note and try again."))
+    }
+}
+
+pub(crate) fn first_heading(body: &str) -> Option<&str> {
+    body.trim_start_matches(['\r', '\n'])
+        .lines()
+        .next()
+        .filter(|first| first.starts_with("# "))
+}
+
+/// A choice depends on the files keeping their IDs as well as the one getting
+/// a new ID. Library also offers repairs for entries with the same key.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Claim {
+    key: RepairKey,
+    path: String,
+    seen: ReviewedName,
+}
+
+impl Claim {
+    fn new(owner: OwnerKey, root: &Path, entry: &Entry) -> Self {
+        Self {
             key: RepairKey {
-                owner: note.owner.key(),
-                root: note.owner.root()?.into(),
+                owner,
+                root: root.to_owned(),
             },
-            path: note.path.clone(),
-            expected: note.entry.as_ref()?.id,
+            path: entry.path.clone(),
+            seen: ReviewedName::of(entry),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct CopyGroup {
+    ids: HashSet<Uuid>,
+    keys: HashSet<String>,
+    files: HashSet<Arc<Claim>>,
+}
+
+impl CopyGroup {
+    pub(crate) fn library<'a>(
+        changing: impl Iterator<Item = &'a Entry>,
+        related: impl Iterator<Item = &'a crate::library::Note>,
+    ) -> Arc<Self> {
+        let mut group = Self::default();
+        for entry in changing {
+            group.ids.insert(entry.id);
+            group.keys.extend(entry.key.clone());
+        }
+        for note in related {
+            if let (Some(root), Some(entry)) = (note.owner.root(), &note.entry) {
+                let file = Claim::new(note.owner.key(), root, entry);
+                group.files.insert(Arc::new(file));
+            }
+        }
+        Arc::new(group)
+    }
+
+    /// Walk each folder once per choice, including folders where a new copy can
+    /// have arrived. A fault in an unrelated folder need not stop this repair.
+    fn check(&self, owners: impl IntoIterator<Item = RepairKey>) -> Result<(), String> {
+        let mut left = self.files.clone();
+        let changed =
+            |path: &str| format!("The copies of {path} changed. Check the files and try again.");
+        for key in owners {
+            let Ok(folder) = content::read_campaign(&key.root, key.owner.campaign_id()) else {
+                continue;
+            };
+            let claimed = folder.entries.iter().filter(|entry| {
+                self.ids.contains(&entry.id)
+                    || entry
+                        .key
+                        .as_ref()
+                        .is_some_and(|key| self.keys.contains(key))
+            });
+            let mut paths = Vec::new();
+            for entry in claimed {
+                if !left.remove(&Claim::new(key.owner, &key.root, entry)) {
+                    return Err(changed(&entry.path));
+                }
+                paths.push(Path::new(&entry.path));
+            }
+            content::check_file_owners(&key.root, key.owner.campaign_id(), paths.into_iter())?;
+        }
+        if let Some(missing) = left.iter().next() {
+            return Err(changed(&missing.path));
+        }
+        Ok(())
+    }
+}
+
+/// One of the files that claim an identity, as the page showed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateCopy {
+    file: Arc<Claim>,
+    group: Arc<CopyGroup>,
+}
+
+impl DuplicateCopy {
+    pub(crate) fn campaign(campaign: &Campaign, entries: &[&Entry]) -> Arc<[Self]> {
+        let owner = OwnerKey::Campaign(campaign.id);
+        let files: Vec<_> = entries
+            .iter()
+            .map(|entry| Arc::new(Claim::new(owner, &campaign.path, entry)))
+            .collect();
+        let group = Arc::new(CopyGroup {
+            ids: entries.iter().map(|entry| entry.id).collect(),
+            keys: HashSet::new(),
+            files: files.iter().cloned().collect(),
+        });
+        files
+            .into_iter()
+            .map(|file| Self {
+                file,
+                group: group.clone(),
+            })
+            .collect()
+    }
+
+    pub(crate) fn library(note: &crate::library::Note, group: &Arc<CopyGroup>) -> Option<Self> {
+        let file = Claim::new(note.owner.key(), note.owner.root()?, note.entry.as_ref()?);
+        Some(Self {
+            file: group.files.get(&file)?.clone(),
+            group: group.clone(),
         })
     }
 
     pub fn path(&self) -> &str {
-        &self.path
+        &self.file.path
     }
 
     pub fn root(&self) -> &Path {
-        &self.key.root
+        &self.key().root
     }
 
     pub fn key(&self) -> &RepairKey {
-        &self.key
+        &self.file.key
     }
 
     pub fn changed(&self) -> String {
         format!(
             "{} is no longer the copy shown. Nothing was changed.",
-            self.path
+            self.path()
         )
     }
 
     pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
-        if self.key.owner != OwnerKey::Campaign(campaign.id) || self.key.root != campaign.path {
+        if self.key().owner != OwnerKey::Campaign(campaign.id)
+            || self.root() != campaign.path
+            || self.group.files.len() < 2
+        {
             return Err(self.changed());
         }
-        self.entry(&crate::world::file_fault::read_note(
-            &self.key.root,
-            &self.path,
-        )?)?;
-        Ok(self.expected)
+        self.group.check([self.key().clone()])?;
+        Ok(self.file.seen.id)
     }
 
     fn entry(&self, text: &str) -> Result<Entry, String> {
-        Entry::parse(&self.path, text)
-            .ok()
-            .filter(|entry| entry.id == self.expected)
-            .ok_or_else(|| self.changed())
+        self.file.seen.check(self.path(), text)
     }
 
-    pub fn separate(&self, text: &str, id: Uuid) -> Result<(Entry, String), String> {
+    /// Library also rewrites links throughout the entry. Keep its check of the
+    /// whole body and every property, but use the current YAML with its comments.
+    fn library_source(&self, seen: &str) -> Result<(Entry, String), String> {
+        let text = crate::world::file_fault::read_note(self.root(), self.path())?;
+        let entry = self.entry(&text)?;
+        if text != seen {
+            let properties = |text: &str| {
+                let yaml = splat_content::properties_yaml(text)?;
+                serde_yaml_ng::from_str::<Value>(yaml).ok()
+            };
+            let same = properties(seen).is_some_and(|old| Some(old) == properties(&text));
+            if !same || entry.body != self.entry(seen)?.body {
+                return Err(self.changed());
+            }
+        }
+        Ok((entry, text))
+    }
+
+    pub(crate) fn separate(&self, text: &str, id: Uuid) -> Result<(Entry, String), String> {
         let entry = self.entry(text)?;
-        let after = new_note_identity(text, &self.path, id)?;
+        let after = new_note_identity(text, self.path(), id)?;
         Ok((entry, after))
     }
 }
@@ -290,8 +457,9 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
     let body = splat_content::split_note(&after)
         .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
         .trim_start_matches(['\r', '\n']);
-    let first = body.lines().next().unwrap_or_default().trim_end();
-    if content::links::title_line(first, old) {
+    if let Some(first) = first_heading(body).map(str::trim_end)
+        && content::links::title_line(first, old)
+    {
         let start = after.len() - body.len();
         after.replace_range(start..start + first.len(), &format!("# {name}"));
     }
@@ -326,10 +494,24 @@ impl NewIdentities {
         Ok((edits, redirects))
     }
 
-    pub fn separate(copies: &[(DuplicateCopy, content::SharedText)]) -> Result<Self, String> {
+    pub fn separate(
+        copies: &[(DuplicateCopy, content::SharedText)],
+        campaigns: &Campaigns,
+    ) -> Result<Self, String> {
+        let packages = campaigns.modules().iter().map(|module| RepairKey {
+            owner: OwnerKey::Package(module.id),
+            root: module.path.clone(),
+        });
+        let active = campaigns.open_at().map(|(id, root)| RepairKey {
+            owner: OwnerKey::Campaign(id),
+            root,
+        });
+        let (first, _) = copies.first().ok_or("Choose a copy first.")?;
+        first.group.check(packages.chain(active))?;
         let notes = copies.iter().map(|(copy, seen)| {
-            let (root, id) = (copy.key.root.clone(), crate::hermetic::new_uuid());
-            Ok((root, copy.entry(seen)?, seen.to_string(), id))
+            let (root, id) = (copy.root().to_owned(), crate::hermetic::new_uuid());
+            let (entry, before) = copy.library_source(seen)?;
+            Ok((root, entry, before, id))
         });
         let notes = notes.collect::<Result<_, String>>()?;
         let (edits, redirects) = Self::prepare(notes, |entry, seen, id| {
