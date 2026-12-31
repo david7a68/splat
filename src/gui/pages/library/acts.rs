@@ -486,6 +486,7 @@ pub(super) fn npc_dialog(
     let error = blocked.clone().or_else(|| form.error.clone());
     let help = destination
         .ok()
+        .filter(|_| error.is_none())
         .map(|path| format!("Will create {path}").into());
     let dialog = kit::Dialog::new("library-npc", title)
         .child(field.field("NPC name", error.map(Into::into), help))

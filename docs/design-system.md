@@ -2142,7 +2142,8 @@ select it in `NPC name` for replacement. Show the destination as the DM types. `
 or Enter uses the new name and links to the same creature. Cancel leaves both files alone.
 For either name, check the creature’s file against the version the DM chose before leaving another
 draft. If the file changed, disappeared or now belongs to a nested campaign, name the file and
-create nothing. Keep the name the DM typed. A changed campaign ID at the root alone still permits
+create nothing. Keep the name the DM typed. Show the reason in place of the destination until
+the DM edits the name. A changed campaign ID at the root alone still permits
 explicit creation at a free path under the usual template rules.
 
 **Add to encounter…** is on each creature that the campaign uses, also a built-in one: in the reader and the

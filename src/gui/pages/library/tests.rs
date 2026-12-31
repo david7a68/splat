@@ -7385,6 +7385,7 @@ fn library_npc_name_layout() {
             shell.press("enter");
             shell.expect_contains("Check Notes/Captain Varra.md");
             shell.expect_contains("Could not create the NPC note.");
+            assert!(!shell.shows_text("Will create NPCs/West Watch.md"));
             assert_eq!(read(source), changed);
             assert!(!shell.campaign().path.join("NPCs/West Watch.md").exists());
 
@@ -7401,6 +7402,7 @@ fn library_npc_name_layout() {
             assert!(!shell.campaign().path.join("NPCs/North Watch.md").exists());
             shell.expect_contains("Could not create the NPC note.");
             shell.expect_contains("Check Notes/Captain Varra.md");
+            assert!(!shell.shows_text("Will create NPCs/North Watch.md"));
             shell.expect_unclipped("NPC name");
             shell.capture_step("library-npc-source__renamed");
             shell.click("NPC name");
