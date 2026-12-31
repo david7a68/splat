@@ -88,11 +88,11 @@ fn not_here(run: &Run, cx: &Context<SplatRoot>) -> Option<AnyElement> {
     let missing: Vec<_> = joins.iter().filter(|join| join.absent.is_none()).collect();
     let names: Vec<_> = missing
         .iter()
-        .map(|join| &*join.member.entry.name)
+        .map(|join| join.member.choice_name())
         .collect();
     let (who, are) = match names.as_slice() {
         [] => return None,
-        [one] => ((*one).to_owned(), "is"),
+        [one] => (one.clone(), "is"),
         [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
     };
     let ids: Vec<_> = missing.iter().map(|join| join.member.entry.id).collect();

@@ -3196,6 +3196,19 @@ mod tests {
         run.join_from_plan(guard_group("Reserve", 1)).unwrap();
         run.play(Command::Damage(0, 1));
         assert!(run.added.is_empty());
+
+        // The plan can add a namesake without opening the group's panel.
+        let mut plan = started();
+        let groups = ["North", "South"].map(|folder| {
+            let mut group = guard_group("Reserve", 1);
+            Arc::make_mut(&mut group).path = format!("{folder}/Reserve.md");
+            group
+        });
+        plan.groups = Some(Arc::new(groups.to_vec()));
+        plan.join_from_plan(groups[1].clone()).unwrap();
+        assert_eq!(plan.undo_label(), "Undo: add Reserve · South");
+        plan.undo();
+        assert_eq!(plan.redo_label().as_deref(), Some("Redo: add Reserve · South"));
     }
 
     #[test]
@@ -5150,6 +5163,27 @@ mod tests {
             late.undo();
         }
         assert_eq!((late.participant_count(), offered(&late)), (3, vec![None]));
+        assert_eq!(late.typed(&key, Field::Total), Some("10"));
+        // Redo plays the original step. It leaves a replacement for the next Undo.
+        late.type_in(&key, Field::Total, "+12");
+        late.redo();
+        assert_eq!(late.row(3).initiative, Some(10));
+        // Mark present has no field when the player already has a total.
+        late.play(Command::Presence(3, false));
+        late.member_joins(id, &last_fight);
+        assert!(late.row(3).present);
+        assert_eq!(late.row(3).initiative, Some(10));
+        late.undo();
+        late.undo();
+        late.undo();
+        assert_eq!(late.typed(&key, Field::Total), Some("+12"));
+        late.member_joins(id, &last_fight);
+        assert_eq!(late.row(3).initiative, Some(12));
+        late.undo();
+        assert_eq!(late.take_typed(&key, Field::Total).as_deref(), Some("+12"));
+        late.redo();
+        late.undo();
+        assert_eq!(late.typed(&key, Field::Total), None, "cleared after Undo");
         // By side, a player still rolls their own.
         late.initiative.grouping = Grouping::BySide;
         late.member_joins(id, &Carry::default());
@@ -5886,6 +5920,7 @@ mod tests {
         run.add_group(scout, Some(2)).unwrap();
         run.add_one_more(8);
         assert_eq!(names(&run, 8..10), ["Scout", "Scout 2"]);
+        assert_eq!(run.undo_label(), "Undo: add Scout 2");
         assert_eq!(run.row(9).max_hp, Some(30));
         // A row with no maximum gives the one of the encounter.
         run.fixture_state().random = Random::controlled([3]);
@@ -6373,6 +6408,7 @@ mod tests {
         assert_eq!(run.arrivals_in_run().get(&rook.id), Some(&(3, Some(12))));
         run.add_entry_to_fight(Arc::new(guard.clone()), Some(&tam))
             .unwrap();
+        assert_eq!(run.undo_label(), "Undo: add Rook 2");
         let mut run = close_and_reopen(&mut run, campaign);
         assert_eq!(run.arrivals_in_run()[&rook.id].0, 3);
         assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
@@ -6444,7 +6480,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (run.row(6).max_hp, run.undo_label().as_str()),
-            (Some(20), "Undo: add Wolf")
+            (Some(20), "Undo: add Wolf 4")
         );
         wolf.fields.clear();
         let reason = run

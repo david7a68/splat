@@ -231,7 +231,8 @@ impl BlankInitiative {
 }
 
 impl Run {
-    pub fn refresh_arrivals(&mut self) {
+    /// The plan can add a group before the DM opens Add to fight.
+    pub(super) fn refresh_group_choices(&mut self) {
         let inputs = (self.reads_from, self.source, self.planned.revision());
         let offer = &mut self.arrival_offer;
         if offer.made != Some(inputs) {
@@ -241,6 +242,10 @@ impl Run {
                 |group: &&Arc<RunGroup>| group.encounter.is_none_or(|owner| owner == self.source);
             offer.read(groups.filter(offered).collect(), &self.planned);
         }
+    }
+
+    pub fn refresh_arrivals(&mut self) {
+        self.refresh_group_choices();
         if self.groups.is_some()
             && let Some(id) = self.arrival_offer.requested.take()
             && !self.pick_group(id)

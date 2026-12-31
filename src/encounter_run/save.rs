@@ -519,6 +519,7 @@ impl Run {
         (self.notice, self.kept_temp) = (None, None);
         self.end_waiting();
         self.travel_numbers(&step, forward);
+        self.travel_member_totals(&mut step, forward);
         let chosen = std::mem::take(&mut self.dock.chosen);
         let act = if forward {
             RunAct::Done

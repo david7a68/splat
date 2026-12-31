@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct Step {
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
+    /// Exact initiative text taken from Add to fight, keyed by the party member.
+    pub member_totals: Vec<(Uuid, String)>,
     /// Its act and its creature ([`command::StepWords`]).
     pub short: [String; 2],
     pub cast: Option<rolling::Cast>,

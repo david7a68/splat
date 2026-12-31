@@ -4521,6 +4521,10 @@ An icon still gives its name.
   member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
   members who have no row, with `Add`, and the encounter list says `5 of 6 party`. This Add checks every
   total before anyone joins. A refusal names the member and keeps all totals. One Undo takes back the group.
+  For namesakes, show the file clue beside the status and in Setup. Include it in the names of the total
+  and action, and in any error about the total. Undo returns each member’s typed total to its field.
+  Redo uses the original totals and keeps later edits for the next Undo. An absent member who already
+  has a total keeps it when marked present.
 - **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
   Give the number shown and the total this encounter can find. Point to search for the rest.
   If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
@@ -4534,13 +4538,16 @@ Add, a drop and Enter use one step (`add_group_from_panel`).
 
 A member that is missing, unread or invalid stays out. Its fault stands under `Cannot join` with `Edit group`,
 and with `Campaign → Packages` when a package is missing. Add then says how many join (`Add 1`). When nobody can
-join, the total is blocked and the handle does not drag.
+join, the total is blocked and the handle does not drag. The field gives the reason on hover and
+omits the hint about a blank total.
 
 The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).` It has no
 Undo on the Run page, because the header has that one. The new row shows `New` beside its HP until the next
 step, where a changed row shows `−13`. On a tie the result offers `Move A before B`, which puts the arrival
 before the whole block of one roll. It ends with the next step. A row that is waiting to move has no place yet,
 so nothing moves before it. A result made on the Session plan or in the Library shows there, with Undo.
+Undo and Redo name a single arrival as it appears in the roster, including its number. For several
+copies, give the count and name. For a prepared group, use its name and the same file clue as the search.
 
 ### Saving and closing
 

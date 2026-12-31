@@ -21,7 +21,7 @@ impl AdHoc {
     fn draft_name(&self) -> String {
         self.picked.as_ref().map_or_else(
             || self.query.clone(),
-            |it| crate::library::presentation::list_subtitle(&it.entry.name, it.file.as_deref()),
+            |it| it.choice_name(),
         )
     }
 
