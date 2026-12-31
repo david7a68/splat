@@ -628,6 +628,11 @@ fn review_is_the_only_button_to_open_a_pending_roll() {
         let review = "Review in Trackers: Bell";
         let button = shell.expect_unclipped(in_table("due", review));
         let notice = shell.expect_unclipped(in_table("due", "Open in Trackers: Bell"));
+        let words = shell.read_app(|app| app.trackers.due_rows[0].words.clone());
+        let body = shell.expect_text(in_table("due", &words));
+        let summary = shell.expect_text(in_table("due", "4 rolls to make"));
+        let remaining = tile_box(shell, "due").bottom() - notice.bottom();
+        assert!(body.bottom() <= summary.top() && notice.bottom() >= summary.bottom());
         assert!(
             !words_in(shell, "due")
                 .lines()
@@ -639,11 +644,20 @@ fn review_is_the_only_button_to_open_a_pending_roll() {
         shell.press("enter");
         shell.expect_focus("Roll Rival Track");
         assert_eq!(shell.due_count(), 1);
-        (button.top() - notice.top(), notice.size.height)
+        (button.top() - notice.top(), notice.size.height, body.size.height, remaining)
     });
+    assert!(sizes.minimum.3 < sizes.narrow.3, "{sizes:?}");
+    assert!(sizes.desktop.3 < sizes.tall.3, "{sizes:?}");
+    // At the default width the controls must not squeeze the text into more lines.
+    assert!(sizes.compact.2 < sizes.narrow.2, "{sizes:?}");
+    assert!(sizes.compact.1 < sizes.minimum.1, "{sizes:?}");
     // In a wider tile Review stands beside the notice and the same words take fewer lines.
     assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
+    assert!(sizes.compact.1 > sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.1 > sizes.full_4k.1, "{sizes:?}");
+    for (_, height, words, _) in [sizes.desktop, sizes.tall, sizes.full_4k] {
+        assert_eq!(height, words + Type::Small.line_px() + crate::gui::theme::S);
+    }
 }
 
 #[test]
@@ -726,6 +740,25 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_unclipped(in_table("due", "Open in Trackers"));
     shell.capture("screen-due__01-notice__1920x1080");
     narrow(&mut shell, false);
+    // The proposal is too long to show. Unticking it adds a link, without a file change.
+    let long = original.replace("name: Crowd Favor", &format!("name: {}", "Market crowd ".repeat(10)));
+    changed(&mut shell, &long);
+    let tick = shell.read_app(|app| app.trackers.due_rows[0].checks[0].1.clone());
+    let height = |shell: &mut Shell| {
+        shell.expect_unclipped(in_table("due", "Open in Trackers: Bell")).size.height
+    };
+    shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
+    let review = height(&mut shell);
+    shell.update_and_notify(|root| root.app.trackers.set_ticked(&tick, false));
+    shell.settle();
+    shell.expect_unclipped(in_table("due", "Done: Bell"));
+    shell.expect_unclipped(in_table("due", "Open in Trackers"));
+    assert_ne!(height(&mut shell), review);
+    shell.update_and_notify(|root| root.app.trackers.set_ticked(&tick, true));
+    shell.settle();
+    shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
+    assert_eq!(height(&mut shell), review);
+    changed(&mut shell, &original);
     rows::PLACED.set(0);
     shell.display_frame(std::time::Duration::from_millis(16));
     assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");

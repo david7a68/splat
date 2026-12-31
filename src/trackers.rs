@@ -170,6 +170,8 @@ pub struct Trackers {
     /// The ledger's bytes as read or written last.
     baseline: Option<Option<Vec<u8>>>,
     revision: Revised<u64>,
+    /// Ticking a proposal can change the height of a Due row without changing the ledger.
+    due_revision: Revised<()>,
     pub rules: Rules,
     pub ledger: Ledger,
     /// Why `Trackers.md` cannot be read.
@@ -358,6 +360,10 @@ impl Trackers {
         self.revision.revision()
     }
 
+    pub fn due_revision(&self) -> Revision {
+        self.due_revision.revision()
+    }
+
     /// The changes of a session, for the Undo of its start.
     pub fn written_in(&self, session: Uuid) -> Vec<String> {
         let entries = self.ledger.changes.iter();
@@ -407,6 +413,7 @@ impl Trackers {
     }
 
     fn revise(&mut self) {
+        self.due_revision.revise(|_| Changed::Yes);
         self.revision.revise(|settles| {
             *settles += 1;
             Changed::Yes
