@@ -140,10 +140,17 @@ fn short_arrow(shell: &mut Shell, pair: &str) {
     let picture = shell.screenshot();
     for (part, head) in [("start", false), ("end", true)] {
         let hit = shell.expect_unclipped(&format!("Move the {part} of {pair}"));
-        assert!(!hit.intersects(&words), "{part} covers {words:?} at {hit:?}");
+        assert!(
+            !hit.intersects(&words),
+            "{part} covers {words:?} at {hit:?}"
+        );
         let inside = gpui::Bounds::centered_at(hit.center(), gpui::size(px(4.), px(4.)));
         let accent = crate::gui::theme::colors().accent;
-        assert_eq!(shell.paints(&picture, inside, accent), head, "{pair} {part}");
+        assert_eq!(
+            shell.paints(&picture, inside, accent),
+            head,
+            "{pair} {part}"
+        );
     }
 }
 
@@ -2872,11 +2879,17 @@ fn a_new_text_card_review_shows_what_will_be_added() {
             shell.expect_unclipped("Add card");
             shell.expect_unclipped("Discard draft");
             let width = shell.expect_unclipped("Your draft").size.width;
-            let rows = whole_targets("No line", gpui::Bounds::new(Default::default(), shell.size()));
+            let rows = whole_targets(
+                "No line",
+                gpui::Bounds::new(Default::default(), shell.size()),
+            );
             shell.click("Add card");
             let saved = board(shell);
             assert_eq!(saved.edges()[0].label, "By ferry");
-            assert_eq!(saved.cards().last().unwrap().caption(), "Wait for the tide.");
+            assert_eq!(
+                saved.cards().last().unwrap().caption(),
+                "Wait for the tide."
+            );
             shell.press("ctrl-z");
             let restored = board(shell);
             assert_eq!(restored.edges()[0].label, "By ferry");

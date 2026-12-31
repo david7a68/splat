@@ -343,7 +343,8 @@ fn place_labels(
         };
         let on_curve = || near.into_iter().chain(ends).map(place);
         let nearby = || near.into_iter().chain(by).map(place);
-        if let Some(at) = on_curve().filter(clear_ends)
+        if let Some(at) = on_curve()
+            .filter(clear_ends)
             .find(|r| free(&taken, *r))
             .or_else(|| on_curve().find(|r| free(&taken, *r)))
             .or_else(|| nearby().filter(clear_ends).find(|r| clear(&taken, *r)))
