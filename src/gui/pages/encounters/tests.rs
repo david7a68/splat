@@ -1035,7 +1035,7 @@ fn undo_waits_while_lookup_covers_notes() {
     shell.expect_unclipped("Note text");
     let selected = shell.selected_session().unwrap();
     let link = "Open 2 × Veilglass Lantern in Lookup";
-    let refused = "The session files changed. Check the files and try again.";
+    let refused = "Second.md and Third.md share a session ID. Move Third.md out of the session folder, then try Undo again.";
     // Closing Lookup gives the keyboard back to its opener, even when Notes comes back.
     assert!(note_has_keyboard(&mut shell, true));
     shell.press("ctrl-k");

@@ -4887,6 +4887,8 @@ and offers to make any one a separate session.
 Name the file that keeps the recordings, fights and Timeline events beside each choice
 and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).
 Use paths from the session folder in the choices, result, Undo and deletion question.
+If a new copy blocks Undo of a separation, name the files that share the new ID.
+Say which file to keep and where to move the others before retrying Undo.
 If a Session link in Timeline.md would move an event to another session or lose its session, keep both
 files as they are. Name the file to rename. Show which file each affected Session link must name
 before the DM tries again. When two sessions would have that link name, give both paths and ask
@@ -4907,7 +4909,8 @@ session's Timeline events with their results, else the first written line. **Car
 - unfinished plan items, with their nested directions. An open scene leaves its completed tasks and
   played fights behind. Count directions left with played fights, including top-level directions.
   Name the fights in the result or by **Last time** when there is nothing to carry.
-  Point to the source session so the DM can copy any words still needed. When its number
+  In both places, say to copy any words still needed from the named source session.
+  The **Last time** link can be hidden while Compare shows that session. When its number
   repeats, include the title. When the title also repeats, include the relative file path.
   If a fight on the same line is still to come, keep the words and remove only the played link’s brackets.
   A pending fight or group can outlive its parent. Its directions follow it.
@@ -5240,7 +5243,9 @@ names the most used headings.
 
 **Scenes** are task lines of the note. The DM ticks, changes, orders and removes them in the note. A done task
 that links a World entry has **Add to Log** at the end of its line. It opens that entry's Log field with the
-scene's words and the names that they link, and asks which entry when there are several. A name that only opens
+scene's words and the names that they link, and asks which entry when there are several.
+List each entry once, in link order. Put the scene’s link text before the entry name when
+they differ. Include the file path for entries with the same name. A name that only opens
 the line (`[[Rowan]]: …`) stays out. The stamp is the session of that note, so a note
 whose file is gone has no **Add to Log**. A task to do keeps the room for it, so a tick moves no words. A linked
 creature or NPC opens in Lookup, which has **Start fight** as a button or in `⋯`.
@@ -5277,7 +5282,10 @@ taken name. A group needs a creature, so it opens in
 Encounters with that name and the keyboard in the search, and its first save adds it to the plan.
 **Scene** opens a field under the Add strip. Enter writes `- [ ] <words>` in the plan section.
 The note shows that line while the keyboard stays in the field for the next scene.
-Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
+Unfinished words stay with their session. Undo of a note created here takes back its link
+while the scene is unchanged. If an unfinished scene still needs the note, name the scene
+and its session and tell the DM to remove the link in **Scene** before retrying Undo.
+**Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
 Timeline.
@@ -5356,7 +5364,8 @@ The result and Undo name the fight and the destination. Splat writes one block u
 with the fight, the XP and the loot. Then the row says `In notes`, also after a restart,
 because Splat reads it from the note. The result counts loot lines marked as not rolled and
 awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot
-read blocks the act.
+read blocks the act. When the open fight row reports a file error, block **Include XP**
+and the button to add rewards. Give **F5** to reload the saved fights in both hints.
 
 **Results.** Each plan action names the item in the window's result and in its Undo. An act on
 the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the

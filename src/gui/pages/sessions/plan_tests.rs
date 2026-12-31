@@ -1396,8 +1396,16 @@ fn plan_scene_field() {
     let undo = "Undo create Night sentry";
     let changed = format!("{linked} by the gate");
     shell.replace_in(field, &changed);
+    let refused = |shell: &mut Shell, words: &str| {
+        let file = crate::world::indexed_path(&shell.campaign().path, &session_file(shell));
+        let owner = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().label());
+        let scene = crate::design::short_name(words, "New scene");
+        shell.expect_contains(&format!(
+            "Night sentry.md stays because the unfinished scene “{scene}” in {owner} ({file}) links to it. Remove the link in Scene, then try Undo again."
+        ));
+    };
     shell.click(undo);
-    shell.expect_contains("Night sentry.md stays because you have unsaved changes");
+    refused(shell, &changed);
     assert!(sentry.exists());
     assert_eq!(words(shell), Some(changed));
     shell.capture_step("session-plan-scene__01-linked-undo-refused");
@@ -1406,8 +1414,7 @@ fn plan_scene_field() {
     shell.replace_in(field, &linked);
     shell.click(undo);
     assert!(sentry.exists(), "another scene has the same link");
-    let other_file = crate::world::indexed_path(&shell.campaign().path, &session_file(shell));
-    shell.expect_contains(&format!("unsaved changes in {other_file}"));
+    refused(shell, &linked);
     shell.capture_step("session-plan-scene__02-other-undo-refused");
     shell.replace_in(field, "Cross the bridge");
     shell.click(undo);
@@ -4234,7 +4241,7 @@ fn a_tick_of_a_scene_is_an_edit_of_the_note() {
 fn a_scene_with_two_entries_asks_for_one() {
     const PATHS: [&str; 2] = ["North/Rowan.md", "South/Rowan.md"];
     const ADD: &str = "Add to Log: Scout Smith";
-    let name = "Rowan · South/Rowan.md";
+    let name = "Smith · Rowan · South/Rowan.md";
     let layout = crate::gui::harness::layout(
         "session-namesakes",
         Seed::Campaign,
@@ -4253,6 +4260,7 @@ fn a_scene_with_two_entries_asks_for_one() {
             shell.click(ADD);
         },
         |shell| {
+            shell.expect_unclipped(Query::menu("Scout · Rowan · North/Rowan.md"));
             shell.expect_unclipped(Query::menu(name));
             let editor = shell.expect_unclipped("Note text");
             shell.press("escape");
@@ -4295,12 +4303,29 @@ fn a_scene_with_two_entries_asks_for_one() {
                     });
                 };
                 sync(shell, "../South/Rowan|", &format!("{VARRA}|"));
+                let smith = format!("Smith · {VARRA}");
                 for (from, to) in [("../North/", "../South/"), ("|Scout", "|Guide")] {
                     shell.click_at(probe::find_all(ADD)[1].center());
-                    shell.expect_unclipped(Query::menu("Rowan"));
+                    shell.expect_unclipped(Query::menu("Scout · Rowan"));
+                    shell.expect_unclipped(Query::menu(&smith));
                     sync(shell, from, to);
-                    shell.expect_no_target("Rowan", "the task of the menu is gone");
+                    shell.expect_no_target("Scout · Rowan", "the task of the menu is gone");
+                    shell.expect_no_target(&smith, "the unchanged choice closes with the menu");
                 }
+                set_plan_text(
+                    shell,
+                    &format!(
+                        "- [x] [[../South/Rowan|Guide]] [Scout](../South/Rowan.md) [[../South/Rowan|Guide]] [[{VARRA}]]\n"
+                    ),
+                );
+                let add = format!("Add to Log: Guide Scout Guide {VARRA}");
+                shell.settle();
+                let buttons = probe::find_all(&add);
+                assert_eq!(buttons.len(), 2);
+                shell.click_at(buttons[1].center());
+                shell.expect_unclipped(Query::menu("Guide, Scout · Rowan"));
+                shell.expect_unclipped(Query::menu(VARRA));
+                shell.press("escape");
             }
             editor
         },

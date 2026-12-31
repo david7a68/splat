@@ -464,6 +464,26 @@ fn plain_evening_states() {
     shell.expect_no_target("Whole run", "two saves have this ID");
 
     // List one file, then change it between listing and opening the row.
+    shell.screen_reader();
+    let xp = format!("Include XP: {PLAIN_PLAYED}");
+    let add = format!("Add rewards: {PLAIN_PLAYED}");
+    let blocked = |shell: &mut Shell| {
+        let why = "Splat cannot check these rewards. Press F5 to reload the saved fights.";
+        let choice = shell.accessible("CheckBox", &xp);
+        assert_eq!(choice["description"], why);
+        assert_eq!(shell.accessible("Button", &add)["description"], why);
+        let latest = |shell: &mut Shell| {
+            shell.read_app(|app| app.sessions.acts.newest_first().next().map(|act| act.id))
+        };
+        let before = latest(shell);
+        shell.click_through(&[&xp, &add]);
+        shell.settle();
+        assert_eq!(
+            shell.accessible("CheckBox", &xp)["toggled"],
+            choice["toggled"]
+        );
+        assert_eq!(latest(shell), before, "a blocked press sends no request");
+    };
     shell.click(PLAIN_PLAYED);
     fs::remove_file(twin).unwrap();
     shell.update_app(|app| app.check_files());
@@ -473,6 +493,7 @@ fn plain_evening_states() {
     shell.capture_message("plain-evening__06-changed", ink.warning, |line| {
         line.contains("changed. Reload the saved fights.")
     });
+    blocked(&mut shell);
     shell.click(PLAIN_PLAYED);
     shell.update_app(|app| app.check_files());
     shell.settle();
@@ -482,6 +503,7 @@ fn plain_evening_states() {
     shell.capture_message("plain-evening__07-gone", ink.error, |line| {
         line.contains(&why)
     });
+    blocked(&mut shell);
     shell.update_app(|app| app.check_files());
     shell.settle();
     let folder = path.parent().unwrap().display().to_string();
@@ -496,6 +518,73 @@ fn plain_evening_states() {
     shell.press("f5");
     assert!(hp(&mut shell, "58"), "repair brings back the fight");
     shell.expect_unclipped("Whole run");
+    let before = shell.accessible("CheckBox", &xp);
+    shell.click(&xp);
+    assert_ne!(
+        shell.accessible("CheckBox", &xp)["toggled"],
+        before["toggled"]
+    );
+    shell.click(&add);
+    shell.expect_in_note(
+        &format!("|{PLAIN_PLAYED}]]"),
+        "the repaired fight can give rewards",
+    );
+}
+
+#[test]
+fn carry_directions_name_the_source_with_or_without_compare() {
+    use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED, PLAIN_TONIGHT};
+    use std::fs;
+    let mut shell = Shell::sized("session-carry-directions", Seed::Plain, 1920., 1080.);
+    shell.click("Session");
+    expect_fights(&mut shell);
+    let source = shell.session_named(PLAIN_LAST).unwrap();
+    let tonight = shell.session_named(PLAIN_TONIGHT).unwrap();
+    fs::write(
+        source.path.with_file_name("Session 6.md"),
+        format!("---\nsession_id: {}\nsession_number: 6\nsession_title: The mill\nsession_date: 2025-12-24\n---\n\nAt the mill.\n", uuid::Uuid::from_u128(6)),
+    )
+    .unwrap();
+    shell.refresh_sessions();
+    let direction = format!(
+        "## Plan for tonight\n\n- If caught, [[{PLAIN_PLAYED}|the wolves]]. Otherwise, cross the ford.\n"
+    );
+    let notice =
+        "The direction with “the wolves” stayed in Session 7. Copy any words you need from there.";
+    for (step, extra) in [("notice", ""), ("result", "- [ ] Find the boat\n")] {
+        shell.open_session(Some(source.id));
+        set_note(&mut shell, &format!("{direction}{extra}"));
+        shell.settle();
+        shell.open_session(Some(tonight.id));
+        shell.settle();
+        shell.choose_menu("Left panel view", "Compare");
+        // Return from the older reference chosen in the first pass.
+        if !extra.is_empty() {
+            shell.click("Newer session");
+        }
+        for view in ["source", "older", "hidden"] {
+            if view == "older" {
+                shell.click("Older session");
+                shell.expect_contains("At the mill.");
+            } else if view == "hidden" {
+                shell.click("Hide left panel");
+                shell.expect_no_target("Comparison session", "the panel is closed");
+            }
+            assert_eq!(shell.has_target("id:last-time-link"), view != "source");
+            if extra.is_empty() {
+                shell.expect_no_target("Carry over", "only the direction remains");
+            } else {
+                shell.click("Carry over");
+                shell.expect_in_note(extra.trim(), "the open scene came over");
+            }
+            shell.expect_contains(notice);
+            shell.capture_step(&format!("session-carry-directions__{step}-{view}"));
+            if !extra.is_empty() {
+                shell.click("Undo carry over from Session 7");
+                assert!(!note_words(&mut shell).contains(extra.trim()));
+            }
+        }
+    }
 }
 
 /// The result of End play stays under the note, clear of the page's controls, until the DM took its

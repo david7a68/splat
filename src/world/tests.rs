@@ -2813,7 +2813,10 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
         "a proposed link only needs the note’s identity"
     );
     let scene = |session, words: &str| DraftUse {
-        part: texts::DraftPart::Scene(Uuid::from_u128(session)),
+        part: texts::DraftPart::Scene {
+            id: Uuid::from_u128(session),
+            label: format!("Session {session}"),
+        },
         ..DraftUse::in_file(format!("Sessions/{session}.md"), words.into())
     };
     desk.put("Sessions/13.md", "Nothing planned.\n");

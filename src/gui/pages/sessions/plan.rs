@@ -741,6 +741,7 @@ impl Draw<'_> {
         let event = &book.events()[at];
         let (key, shape) = (event.id.clone(), book.shape());
         let label = event.label(shape.days[at]);
+        let open = self.is_open(&key);
         let status = book.fight_status(event, self.plan.saved_runs);
         let running = matches!(status, FightStatus::Live(_));
         let file = match status {
@@ -794,12 +795,16 @@ impl Draw<'_> {
                     second.extend(offer.review().map(small));
                     second.extend(other_reward_notes(&offer, cx));
                     second.extend(offer.xp_warning().map(small));
+                    // Use the open reader’s cached answer. Closed rows need no file read.
+                    let blocked = (open && sessions.played_fight(run, self.plan).is_err())
+                        .then_some("Splat cannot check these rewards. Press F5 to reload the saved fights.");
                     let xp = id(format!("plan-xp-{key}"));
-                    let xp = crate::gui::pages::run::xp_choice(xp, &offer, cx);
+                    let xp = crate::gui::pages::run::xp_choice(xp, &offer, cx).blocked(blocked);
                     actions.push(xp.name(format!("Include XP: {label}")).into_any_element());
                     let words = offer.action();
                     let add = action(format!("plan-rewards-{key}"), words)
                         .name(format!("{words}: {label}"))
+                        .blocked(blocked)
                         .on_click(on(cx, move |sessions, book, plan| {
                             sessions.add_plan_rewards(&offer, book, plan)
                         }));
@@ -846,7 +851,6 @@ impl Draw<'_> {
                     sessions.remove_event(&gone, book, slot);
                 })),
         );
-        let open = self.is_open(&key);
         Line {
             key,
             name: label,

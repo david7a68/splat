@@ -267,7 +267,7 @@ impl Target {
     }
 
     pub fn in_draft(&self, draft: &texts::DraftUse) -> bool {
-        if let texts::DraftPart::Scene(id) = draft.part {
+        if let texts::DraftPart::Scene { id, .. } = draft.part {
             let undo = self.undo_scene.as_ref();
             return !undo.is_some_and(|scene| scene.matches(id, &draft.words))
                 && self.linked_in_body(&draft.path, &draft.words);
@@ -291,6 +291,16 @@ impl Target {
     ) -> Result<Option<batch::Change>, String> {
         let unsaved = texts.unsaved_file(Some(self), index, campaign.id, &HashSet::new());
         if let Some(draft) = unsaved {
+            if let texts::DraftPart::Scene { label, .. } = &draft.part {
+                let file = match draft.path.as_str() {
+                    "" => String::new(),
+                    path => format!(" ({path})"),
+                };
+                return Err(format!(
+                    "{} stays because the unfinished scene {label}{file} links to it. Remove the link in Scene, then try Undo again.",
+                    self.path
+                ));
+            }
             return Err(self.draft_refusal(&draft));
         }
         self.single(index)?;
@@ -426,10 +436,14 @@ impl texts::Named for Target {
 
 impl texts::Unsaved {
     fn next_step(&self) -> &'static str {
-        match self.log {
-            Some(texts::Place::World) => "Open the note in World to add or discard the Log line.",
-            Some(texts::Place::Lookup) => "Open the note in Lookup to add or discard the Log line.",
-            None => "Save or discard them first.",
+        match self.part {
+            texts::DraftPart::Log(texts::Place::World) => {
+                "Open the note in World to add or discard the Log line."
+            }
+            texts::DraftPart::Log(texts::Place::Lookup) => {
+                "Open the note in Lookup to add or discard the Log line."
+            }
+            _ => "Save or discard them first.",
         }
     }
 

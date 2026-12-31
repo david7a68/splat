@@ -387,9 +387,16 @@ impl Sessions {
             of(path, words)
         };
         let scenes = self.scene_drafts.texts();
-        uses.extend(scenes.map(|(id, words)| DraftUse {
-            part: DraftPart::Scene(id),
-            ..session(Some(id), words.to_owned())
+        uses.extend(scenes.map(|(id, words)| {
+            let owner = self
+                .scene_owner_name(id)
+                .unwrap_or_else(|| format!("Session {id}"));
+            let scene = crate::design::short_name(words, "New scene");
+            let label = format!("“{scene}” in {owner}");
+            DraftUse {
+                part: DraftPart::Scene { id, label },
+                ..session(Some(id), words.to_owned())
+            }
         }));
         uses.extend(self.unsent_forms().map(|form| {
             let words = format!("{}\n{}\n{}", form.title, form.date, form.number);
