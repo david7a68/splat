@@ -118,7 +118,6 @@ impl<T: Into<String>> From<T> for StepWords {
 }
 
 pub(super) const ENDED: &str = "This encounter has ended. Continue the fight to change it.";
-const RECHARGE_STEP: &str = "recharge roll";
 const FOCUS_ENDS: &str = ", concentration ends";
 
 fn said(label: impl Into<StepWords>, detail: &str) -> Did {
@@ -169,7 +168,7 @@ impl Run {
         let cast = self.replaced_cast(&command);
         let damage = rolling::damage_shares(&command);
         let mut next = before.clone();
-        let (label, mut line) = self.stage(&mut next, command)?;
+        let ((label, mut line), rolled) = self.stage(&mut next, command)?;
         let ties = self.initiative.roster_ties;
         if let Some(turn) = next.pass_turn_on(ties)? {
             line = format!("{line} {turn}");
@@ -216,7 +215,6 @@ impl Run {
             }
         }
         self.unsaved = joins.is_none() || self.storage.is_none();
-        let rolled = label.short[0] == RECHARGE_STEP;
         let started = before.phase == Phase::Running;
         let replaced = cast.is_some();
         let keyboard = self.keyboard_in(&next);
@@ -249,14 +247,15 @@ impl Run {
         Ok(())
     }
 
-    fn stage(&self, next: &mut State, command: Command) -> Result<Did, String> {
+    /// The step and whether to announce a manual recharge roll.
+    fn stage(&self, next: &mut State, command: Command) -> Result<(Did, bool), String> {
         use Command as C;
         let ties = self.initiative.roster_ties;
         let name = |index: usize| {
             let row = self.rows().get(index);
             row.map_or_else(|| "a participant".to_owned(), Participant::shown_name)
         };
-        Ok(match command {
+        let did = match command {
             C::RollNpcs(grouping) => {
                 let line = roll_npcs(next, grouping)?;
                 next.sort_initiative(ties);
@@ -362,7 +361,7 @@ impl Run {
                 let label = StepWords::on(format!("concentration save {word}"), who);
                 (label, next.record_conc_save(index, made)?)
             }
-            C::Counter(index, at, press) => counter(next, index, at, press)?,
+            C::Counter(index, at, press) => return counter(next, index, at, press),
             C::Loot(rolls) => {
                 let label = loot::describe(&rolls);
                 let mut lines = loot::roll(next, rolls)?;
@@ -371,7 +370,8 @@ impl Run {
                 (label, last)
             }
             other => participant(next, other, ties)?,
-        })
+        };
+        Ok((did, false))
     }
 }
 
@@ -413,7 +413,7 @@ fn counter(
     index: usize,
     at: usize,
     press: effect::Move<'_>,
-) -> Result<Did, String> {
+) -> Result<(Did, bool), String> {
     use effect::Move;
     let p = next.participants.get(index);
     let p = p.ok_or("Participant is missing.")?;
@@ -421,15 +421,19 @@ fn counter(
     let (who, what) = (p.shown_name(), what.to_owned());
     let (line, rolled) = effect::press(next, index, at, press)?;
     let on = |act: &str| StepWords::on(format!("{act} {what}"), format!(" on {who}"));
-    Ok(match press {
+    let did = match press {
         Move::Spend => (on("spend"), format!("{who}: {line}")),
         Move::Refill => (on("refill"), line),
         _ if rolled => {
-            let label = StepWords::on(RECHARGE_STEP, format!(" for {who}"));
+            let label = StepWords::on(format!("{what} recharge roll"), format!(" for {who}"));
             (label, line)
         }
-        _ => (format!("{what} spent").into(), line),
-    })
+        _ => (
+            StepWords::on(format!("{what} spent"), format!(" by {who}")),
+            line,
+        ),
+    };
+    Ok((did, rolled))
 }
 
 fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
@@ -455,7 +459,8 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     for command in commands {
         let counts = matches!(command, Command::Counter(..));
         let (label, line) = match command {
-            Command::Counter(index, at, press) => counter(next, index, at, press)?,
+            // An action spends counters together. A manual recharge roll is a step of its own.
+            Command::Counter(index, at, press) => counter(next, index, at, press)?.0,
             command => participant(next, command, ties)?,
         };
         // Two uses of one counter are one act.

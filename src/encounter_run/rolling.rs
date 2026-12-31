@@ -510,7 +510,9 @@ fn printed_cost(item: &str) -> Option<usize> {
         let cost = number.parse().ok().or_else(spelled)?;
         // After other words in the brackets, the cost can be of something else.
         let noted = before.rfind('(') > before.rfind(')');
-        let noted = noted && rest.split(')').next()?.contains("action");
+        let mut units = rest.split([',', ';', ')']).next()?.split_whitespace();
+        let noted =
+            noted && units.any(|unit| matches!(unit, "action" | "actions" | "use" | "uses" | "la"));
         (noted || before.ends_with('(')).then_some(cost)
     })
 }
@@ -770,8 +772,7 @@ impl Run {
         Some(used.id)
     }
 
-    /// Spends the recharge or the daily use that the stat block gives this action, else the uses that
-    /// a legendary action costs. Empty: it has no counter, or the counter has nothing left.
+    /// Spend the action's own recharge or daily use and any legendary uses it costs.
     fn uses_of(&self, armed: &Armed, legendary: Option<usize>) -> Vec<Command> {
         use super::effect::{Effect, Time};
         let label = rolls::link_label(&armed.link);
@@ -810,8 +811,11 @@ impl Run {
                 Some(vec![Command::Counter(armed.actor, at, press); times])
             })
         };
-        let legendary = || spend(&shared, legendary?);
-        spend(&own, 1).or_else(legendary).unwrap_or_default()
+        let mut commands = spend(&own, 1).unwrap_or_default();
+        if let Some(shared) = legendary.and_then(|cost| spend(&shared, cost)) {
+            commands.extend(shared);
+        }
+        commands
     }
 
     /// The spell of the action, if it needs concentration: its caster's key and its name.
@@ -3841,6 +3845,12 @@ mod tests {
             ("Gaze (Costs 2 LA)", Some(2)),
             ("Gaze (Recharge 5–6; Costs 2 Hit Points)", None),
             ("Gaze (Recharge 5–6; Costs 2 Actions)", Some(2)),
+            ("Gaze (Recharge 5–6; Costs 2 Actions, Lair Only)", Some(2)),
+            (
+                "Gaze (Recharge 5–6; Costs 2 Hit Points, Bonus Action)",
+                None,
+            ),
+            ("Gaze (2/Day; Costs Two Uses)", Some(2)),
             ("**Gaze (Recharge 5–6; Costs Three Actions)**", Some(3)),
         ] {
             let gaze = format!(
@@ -3924,7 +3934,8 @@ mod tests {
                 "Wing Attack ({cost}). Dexterity Saving Throw: DC 14, each creature in a 10-foot Emanation. Failure: 7 (2d6) Bludgeoning damage."
             );
             let mut drake = (*run.row(ACTOR).definition).clone();
-            drake.body = format!("## Legendary Actions\n\n{wings}\n").into();
+            drake.body =
+                format!("## Legendary Actions\n\nLegendary Action Uses: 4.\n\n{wings}\n").into();
             run.fixture_row(ACTOR).definition = Arc::new(drake);
         };
         wings_cost(&mut run, "Costs 2 Actions");
@@ -3948,6 +3959,49 @@ mod tests {
                 run.play(Command::Next);
                 wings_cost(&mut run, "Recharge 5–6; Costs Two Actions");
             }
+        }
+
+        // This time the stat block supplies both counters. Re-arming before the next turn
+        // spends neither again. Undo restores both together.
+        for (cost, full, spent, next) in [
+            ("Recharge 5–6; Costs Two Actions", "ready", "spent", "ready"),
+            ("2/Day; Costs 2 Uses", "2 of 2", "1 of 2", "1 of 2"),
+        ] {
+            let mut run = started();
+            wings_cost(&mut run, cost);
+            let counters = super::super::effect::from_stat_block(&run.row(ACTOR).definition.body);
+            run.fixture_row(ACTOR).conditions = counters;
+            let both = |uses, own: &str| {
+                [
+                    format!("Legendary actions {uses} of 4"),
+                    format!("Wing Attack {own}"),
+                ]
+            };
+            assert_eq!(left(&run), both(4, full));
+            let steps = run.step_count();
+            for _ in 0..2 {
+                let chip = run.chips(ACTOR).remove(0);
+                run.arm(ACTOR, chip.link, None, Mode::Normal, false);
+                run.row_choice(1, RowChoice::Save(true));
+                run.disarm();
+                assert_eq!(left(&run), both(2, spent));
+                assert_eq!(run.step_count(), steps + 1);
+            }
+            run.undo();
+            assert_eq!(left(&run), both(4, full));
+            run.redo();
+            assert_eq!(left(&run), both(2, spent));
+            run.faces([6]);
+            for _ in 0..3 {
+                run.play(Command::Next);
+            }
+            assert_eq!(run.current(), Some(ACTOR));
+            assert_eq!(left(&run), both(4, next));
+            if next == "ready" {
+                assert!(run.last_log().contains("Wing Attack: rolled 6"));
+            }
+            run.undo();
+            assert_eq!(left(&run), both(2, spent));
         }
     }
 

@@ -3378,7 +3378,8 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps what it takes back, and never shows a part of a number.
     shell.expect_unclipped("id:run-undo");
-    let shown = shell.target_starting("label:Undo: ");
+    shell.expect_unclipped("Undo: HP set to 26/38 on Iselle Marrowind");
+    let shown = shell.target_starting("label:HP set to 26/38, Iselle");
     assert!(
         !shown.trim_end_matches('…').ends_with(char::is_numeric),
         "{shown}"

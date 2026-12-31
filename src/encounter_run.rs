@@ -3095,8 +3095,21 @@ mod tests {
         // A step that rolls: its dice are part of what Redo puts back.
         run.play(Command::Condition(0, "Fire Breath recharge 5-6".into()));
         run.play(Command::Counter(0, 1, Move::Recharge));
+        assert_eq!(run.undo_label(), "Undo: Fire Breath spent by Guard 1");
+        assert_eq!(run.undo_short(), ["Fire Breath spent", " by Guard 1"]);
+        assert_eq!(run.notice, None);
         run.fixture_state().random = Random::controlled([5, 1]);
         run.play(Command::Counter(0, 1, Move::Recharge));
+        assert_eq!(
+            run.undo_label(),
+            "Undo: Fire Breath recharge roll for Guard 1"
+        );
+        assert_eq!(
+            run.undo_short(),
+            ["Fire Breath recharge roll", " for Guard 1"]
+        );
+        assert_eq!(run.notice.as_ref(), Some(run.last_log()));
+        assert!(run.last_log().contains("Fire Breath: rolled 5"));
         let rolled = json(&run);
         run.play(Command::Damage(1, 3));
         let both = json(&run);

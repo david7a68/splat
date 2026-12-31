@@ -4077,7 +4077,7 @@ are present, suggest checking death saves or restoring HP.
 fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
 keeps its place too. When words do not fit, keep the act, the start of the name and any
 number or letter that tells two creatures apart. Let the Undo icon stand for the word to
-make room for the number, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
+make room for the act and name, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
 fit, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
 several rows counts them (`10 damage for 3 participants`). When damage, healing or temporary HP differs
@@ -4312,12 +4312,15 @@ counter that is full does not show in the roster. The row's menu has the same mo
 
 The first roll of an action with a recharge or with uses per day spends one, and that of an action under
 `Legendary Actions` spends a legendary use, or as many as its own item says: `(Costs 2 Actions)`, `(Costs 2 Uses)` or
-`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). The counter `Legendary actions` can be from the stat block or
+`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). When both limits apply, spend both together.
+The creature rolls for recharge and regains its legendary uses at the start of its turn. Daily uses stay spent.
+The counter `Legendary actions` can be from the stat block or
 typed by the DM. One Undo step has the uses and the concentration that the roll starts. In one turn, a spell, a save
 or a legendary action spends its use one time, also when the DM arms it again. An attack with uses per day
 (`Spear (2/Day)`) spends one for each attack. A spell that its caster still holds spends no more, but a legendary
 action that casts it does.
-The card shows `Ready` or `Spent` on the line of the action's name. At the start of the turn the header's reminder says the
+The card shows `Ready` or `Spent` on the line of the action's name. Undo names both the action and the
+creature when the DM marks it spent or rolls its recharge. At the start of the turn the header's reminder says the
 roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` (`spent` in a narrow row) in place of
 `ready` or `spent`, and the card says `Recharged` or `Still spent` (`effect::rolled_now`). After damage to a row that concentrates, each hit adds one save,
 saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end
