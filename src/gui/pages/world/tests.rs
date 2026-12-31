@@ -5314,10 +5314,17 @@ fn world_note_renamed_takes_the_file_name() {
     shell.click("Rename the note to Rook Vale");
     expect_disk(&file, &outside, "the old question cannot replace Corin");
     shell.wait_until("the question now refers to Corin", |root| {
-        let Some(index) = root.app.lookup.index() else { return false };
-        index.position(rook).is_some_and(|at| index.items[at].entry.name == "Corin")
+        let Some(index) = root.app.lookup.index() else {
+            return false;
+        };
+        index
+            .position(rook)
+            .is_some_and(|at| index.items[at].entry.name == "Corin")
     });
-    shell.expect_target("Rename the file to Corin.md", "the choice follows the new name");
+    shell.expect_target(
+        "Rename the file to Corin.md",
+        "the choice follows the new name",
+    );
     std::fs::write(&file, &before).unwrap();
     shell.open_note(rook);
     shell.click("Rename the note to Rook Vale");

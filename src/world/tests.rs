@@ -3717,7 +3717,10 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     desk.put(copy, &hob());
     desk.load();
     assert_eq!(desk.reader.waiting().len(), 1);
-    let original = desk.index.duplicate_world[HOB].iter().find(|file| file.path() == HOB).unwrap();
+    let original = desk.index.duplicate_world[HOB]
+        .iter()
+        .find(|file| file.path() == HOB)
+        .unwrap();
     fs::remove_file(desk.dir.path().join(copy)).unwrap();
     desk.reader.separate(original);
     assert_eq!(desk.read(HOB), hob());
@@ -4095,7 +4098,10 @@ fn a_name_from_the_file_replaces_a_heading_with_other_capitals() {
         for changed in [
             text.replace(&old, &format!("# {name}")),
             text.replace("splat_type:", "splat_key: town:gate\nsplat_type:"),
-            text.replace(&Uuid::from_u128(1).to_string(), &Uuid::from_u128(2).to_string()),
+            text.replace(
+                &Uuid::from_u128(1).to_string(),
+                &Uuid::from_u128(2).to_string(),
+            ),
         ] {
             desk.put(VANE, &changed);
             desk.reader.rename_note("Vane");
@@ -4105,7 +4111,11 @@ fn a_name_from_the_file_replaces_a_heading_with_other_capitals() {
         desk.put(VANE, &text);
         desk.put("Another.md", &text);
         desk.reader.rename_note("Vane");
-        assert_eq!(desk.read(VANE), text, "a new duplicate needs a choice first");
+        assert_eq!(
+            desk.read(VANE),
+            text,
+            "a new duplicate needs a choice first"
+        );
         fs::remove_file(desk.dir.path().join("Another.md")).unwrap();
         desk.reader.rename_note("Vane");
         assert_eq!(desk.reader.acts.refusal(), None);
@@ -4128,5 +4138,8 @@ fn a_name_from_the_file_replaces_a_heading_with_other_capitals() {
     let mut desk = Desk::new(&[(VANE, &text)]);
     desk.show(VANE);
     desk.reader.rename_note("Vane");
-    assert_eq!(desk.read(VANE), text.replace("splat_name: Rook", "splat_name: Vane"));
+    assert_eq!(
+        desk.read(VANE),
+        text.replace("splat_name: Rook", "splat_name: Vane")
+    );
 }

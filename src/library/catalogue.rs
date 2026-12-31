@@ -21,7 +21,9 @@ pub mod spells;
 pub mod view;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{CampaignDocument, Catalogue, CatalogueSource, CopyGroup, DuplicateCopy, OpenAt},
+    content_workspace::{
+        CampaignDocument, Catalogue, CatalogueSource, CopyGroup, DuplicateCopy, OpenAt,
+    },
     design::{self, icons},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,

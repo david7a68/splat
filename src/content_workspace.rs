@@ -231,8 +231,15 @@ impl ReviewedName {
     ) -> Result<(), String> {
         self.check(path, text)?;
         let folder = campaign.read_folder()?;
-        if let Some(copy) = folder.entries.iter().find(|entry| entry.id == self.id && entry.path != path) {
-            return Err(format!("{} also has the ID of {path}. Check the copies first.", copy.path));
+        if let Some(copy) = folder
+            .entries
+            .iter()
+            .find(|entry| entry.id == self.id && entry.path != path)
+        {
+            return Err(format!(
+                "{} also has the ID of {path}. Check the copies first.",
+                copy.path
+            ));
         }
         Ok(())
     }
@@ -304,16 +311,18 @@ impl CopyGroup {
     /// have arrived. A fault in an unrelated folder need not stop this repair.
     fn check(&self, owners: impl IntoIterator<Item = RepairKey>) -> Result<(), String> {
         let mut left = self.files.clone();
-        let changed = |path: &str| {
-            format!("The copies of {path} changed. Check the files and try again.")
-        };
+        let changed =
+            |path: &str| format!("The copies of {path} changed. Check the files and try again.");
         for key in owners {
             let Ok(folder) = content::read_campaign(&key.root, key.owner.campaign_id()) else {
                 continue;
             };
             let claimed = folder.entries.iter().filter(|entry| {
                 self.ids.contains(&entry.id)
-                    || entry.key.as_ref().is_some_and(|key| self.keys.contains(key))
+                    || entry
+                        .key
+                        .as_ref()
+                        .is_some_and(|key| self.keys.contains(key))
             });
             let mut paths = Vec::new();
             for entry in claimed {

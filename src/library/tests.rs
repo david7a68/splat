@@ -3097,7 +3097,11 @@ fn two_files_with_one_id_become_two_entries() {
     bench.write("Ash.md", rule("Another entry"));
     let changed = bench.files();
     bench.library.separate(repair, &bench.campaigns);
-    assert_eq!(bench.files(), changed, "the whole folder waits for the new choice");
+    assert_eq!(
+        bench.files(),
+        changed,
+        "the whole folder waits for the new choice"
+    );
     assert!(bench.refusal().unwrap().contains("Ash.md"));
     bench.write("Ash.md", &original);
     bench.library.separate(repair, &bench.campaigns);
@@ -3148,7 +3152,8 @@ fn two_files_with_one_id_become_two_entries() {
 
     // A key alone can put two different IDs in the same question.
     let mut bench = Bench::new(&["Wolf", "Bear"]);
-    let keyed = |text: &str| patch_fields(text, &[("splat_key", Some("test:beast".into()))]).unwrap();
+    let keyed =
+        |text: &str| patch_fields(text, &[("splat_key", Some("test:beast".into()))]).unwrap();
     let wolf = keyed(&bench.read("Wolf.md"));
     let bear = keyed(&bench.read("Bear.md"));
     bench.write("Wolf.md", &wolf);
@@ -3156,7 +3161,10 @@ fn two_files_with_one_id_become_two_entries() {
     bench.watch();
     bench.open("Wolf.md");
     let choices = bench.library.repairs();
-    let repair = choices.iter().find(|repair| repair.label == "Make Wolf.md a separate entry").unwrap();
+    let repair = choices
+        .iter()
+        .find(|repair| repair.label == "Make Wolf.md a separate entry")
+        .unwrap();
     bench.write("Bear.md", bear.replace("test:beast", "test:bear"));
     bench.library.separate(repair, &bench.campaigns);
     assert_eq!(bench.read("Wolf.md"), wolf);

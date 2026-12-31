@@ -5383,11 +5383,19 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ["Scout.md", "Twin.md"].into()
     );
 
-    let (twin, ..) = offered[0].files.iter().find(|(copy, ..)| copy.path() == "Twin.md").unwrap();
+    let (twin, ..) = offered[0]
+        .files
+        .iter()
+        .find(|(copy, ..)| copy.path() == "Twin.md")
+        .unwrap();
     let scout = desk.text("Scout.md");
     desk.remove("Scout.md");
     desk.page.separate_copy(twin);
-    assert_eq!(desk.text("Twin.md"), scout, "the only file left must keep its ID");
+    assert_eq!(
+        desk.text("Twin.md"),
+        scout,
+        "the only file left must keep its ID"
+    );
     assert!(desk.page.take_refusal().unwrap().contains("Scout.md"));
     desk.write("Scout.md", &scout);
     let changed = scout.replace("splat_name: Scout", "splat_name: Corin");
