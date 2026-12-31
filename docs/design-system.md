@@ -4469,6 +4469,11 @@ an unsaved run. Name the unfinished fields and each character whose changes were
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
 go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
+If sync changed the run folder, ask before pausing a fight or closing a setup that will stay on disk.
+Name the original file with its path and offer `Open folder`. Let the DM go back or pause and edit
+the run folder in Campaign. Suggest the original folder unless the DM has already edited the field.
+Keep the file in place. Only Save changes the folder that Encounters and the DM screen use for Resume.
+
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
 **The results** have the title, the outcome with the XP, `Continue fight` and `Close fight`. While the

@@ -161,6 +161,54 @@ impl Encounters {
         self.snapshot.as_ref()?.runs_directory(active).ok()
     }
 
+    /// The campaign's Resume lists read one folder. The open fight always writes
+    /// to its own file, even after sync changes that setting.
+    pub fn pause_outside_folder(&self, pending_forms: bool) -> Option<&Path> {
+        let active = self.active.as_ref()?;
+        let run = self.run()?;
+        let path = run.path_in(active.id)?;
+        if run.ended() || run.untouched_setup(pending_forms) {
+            return None;
+        }
+        let selected = self.snapshot.as_ref()?.runs_directory(active);
+        (selected.as_deref().ok() != path.parent()).then_some(path)
+    }
+
+    /// A change can arrive after the last draw, or while a close question is open.
+    pub fn review_pause(&mut self, pending_forms: bool, reviewed: Option<&Path>) -> bool {
+        if let Some(active) = &self.active
+            && self.snapshot.as_ref().is_none_or(|snapshot| {
+                let path = active.path.join(&snapshot.campaign_path);
+                fs::read_to_string(path).ok().as_ref() != Some(&snapshot.campaign_text)
+            })
+            && let Err(error) = self.read_now()
+        {
+            self.fail(error);
+        }
+        if let Some(path) = self.pause_outside_folder(pending_forms)
+            && Some(path) != reviewed
+            && let Some(run) = self.run_mut()
+        {
+            run.leave_amount();
+            run.ask_close();
+            return true;
+        }
+        false
+    }
+
+    /// Suggest the paused fight’s folder without replacing another edit or saving it.
+    pub fn suggest_run_folder(&mut self, file: &Path) {
+        let kind = crate::encounter_settings::CombatFolder::Runs;
+        if !self.folder_unsaved(kind)
+            && let Some(active) = &self.active
+            && let Some(folder) = file.parent()
+        {
+            let relative = folder.strip_prefix(&active.path).ok();
+            let path = relative.filter(|path| !path.as_os_str().is_empty()).unwrap_or(folder);
+            self.set_folder(kind, &path.to_string_lossy());
+        }
+    }
+
     /// The fights that can go on, the latest one first. None while a fight is open.
     pub fn paused_runs(&self) -> impl Iterator<Item = &SavedRunInfo> {
         self.saved_files().paused().filter(|_| !self.has_run())

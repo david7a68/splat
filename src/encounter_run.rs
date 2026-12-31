@@ -517,7 +517,7 @@ impl Run {
         }
     }
 
-    fn untouched_setup(&self, pending_forms: bool) -> bool {
+    pub(crate) fn untouched_setup(&self, pending_forms: bool) -> bool {
         let as_prepared = |rows: &Vec<Participant>| {
             let on = |row| self.syncs.get(&row).filter(|sync| sync.ready());
             // A value that waits for its sheet is something that was done.
