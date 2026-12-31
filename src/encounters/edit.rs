@@ -998,12 +998,21 @@ impl Encounters {
         let (Some(active), Some(draft)) = (&self.active, &self.open.draft) else {
             return;
         };
-        let Some(group) = draft.deleted.iter().find(|g| active.path.join(&g.path) == path) else {
+        let Some(group) = draft
+            .deleted
+            .iter()
+            .find(|g| active.path.join(&g.path) == path)
+        else {
             return;
         };
         let id = group.id;
         let object = format!("{}:group:{id}", draft.id);
-        let step = self.open.row_acts.newest_first().find(|act| act.object == object).map(|act| act.id);
+        let step = self
+            .open
+            .row_acts
+            .newest_first()
+            .find(|act| act.object == object)
+            .map(|act| act.id);
         if let Some(step) = step {
             design::acts::undo(self, |world| &mut world.open.row_acts, step);
         } else {

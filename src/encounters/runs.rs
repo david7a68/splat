@@ -694,7 +694,10 @@ impl Encounters {
     }
 
     pub(super) fn start_from(
-        &mut self, another: bool, active: &Campaign, place: Option<PlanPlace>,
+        &mut self,
+        another: bool,
+        active: &Campaign,
+        place: Option<PlanPlace>,
         approved: Option<Vec<NoteDeletion>>,
     ) {
         // A confirmation can leave the plan on screen for several frames.

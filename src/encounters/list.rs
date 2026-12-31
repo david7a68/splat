@@ -1074,19 +1074,21 @@ impl Encounters {
         let words = format!("Deleted group “{name}”.");
         let label = format!("Undo delete group {name}");
         let mut held = Some(group);
-        self.acts.done(format!("note:{id}"), words, label, move |world| {
-            let group = held.as_ref().expect("a deletion can be undone once");
-            world.can_come_back(id, &group.path, note.act())?;
-            if world.has_draft(id) || world.editors().flat_map(Open::groups).any(|g| g.id == id) {
-                return Err(format!("{} already has an open group.", group.path));
-            }
-            note.undo()?;
-            let mut group = held.take().unwrap();
-            group.disk = Default::default();
-            world.read_after_write();
-            world.restore_deleted_group(owner, group);
-            Ok(())
-        });
+        self.acts
+            .done(format!("note:{id}"), words, label, move |world| {
+                let group = held.as_ref().expect("a deletion can be undone once");
+                world.can_come_back(id, &group.path, note.act())?;
+                if world.has_draft(id) || world.editors().flat_map(Open::groups).any(|g| g.id == id)
+                {
+                    return Err(format!("{} already has an open group.", group.path));
+                }
+                note.undo()?;
+                let mut group = held.take().unwrap();
+                group.disk = Default::default();
+                world.read_after_write();
+                world.restore_deleted_group(owner, group);
+                Ok(())
+            });
         self.acts.owned_by(format!("note:{owner}"));
     }
 

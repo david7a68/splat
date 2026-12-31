@@ -1697,7 +1697,10 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
     desk.write(RIVALS, &original);
     use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
     let home = tempfile::tempdir().unwrap();
-    set_test_trash(TestTrash { data: Some(home.path().into()), top: None });
+    set_test_trash(TestTrash {
+        data: Some(home.path().into()),
+        top: None,
+    });
     desk.saves();
     set_test_trash(Default::default());
     assert!(!desk.holds(RIVALS) && desk.text(ARENA).contains("splat_name: Pit"));
@@ -1781,7 +1784,10 @@ fn a_group_undo_after_overwrite_returns_only_that_group_to_a_parked_draft() {
     desk.page.rename("Pit");
     desk.write(ARENA, &desk.text(ARENA).replace("splat_schema:", TAGGED));
     desk.refuses();
-    set_test_trash(TestTrash { data: Some(home.path().into()), top: None });
+    set_test_trash(TestTrash {
+        data: Some(home.path().into()),
+        top: None,
+    });
     desk.page.disk_choice(parent, true);
     set_test_trash(Default::default());
     assert!(!desk.holds(RIVALS) && !desk.holds(later));
@@ -1801,7 +1807,10 @@ fn a_group_undo_after_overwrite_returns_only_that_group_to_a_parked_draft() {
     assert_eq!(desk.group().notes.as_str(), "After dark.");
     assert_eq!(desk.draft().notes.as_str(), "An unrelated draft.");
     assert_eq!(desk.undo("Undo delete group Rivals"), None);
-    assert_eq!(desk.page.group(first).unwrap().notes.as_str(), "Bring the torch.");
+    assert_eq!(
+        desk.page.group(first).unwrap().notes.as_str(),
+        "Bring the torch."
+    );
     assert_eq!(desk.text(ARENA), saved);
 }
 
@@ -2899,7 +2908,11 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
             assert_eq!(desk.alone().name, "Scouts");
             assert!(desk.page.resume_draft(parent));
         }
-        assert_eq!(desk.group_names(), ["Rivals"], "recovery cancels the deletion");
+        assert_eq!(
+            desk.group_names(),
+            ["Rivals"],
+            "recovery cancels the deletion"
+        );
         assert_eq!(desk.group().notes.as_str(), "The reserve hides here.");
         assert_eq!(desk.page.typed(&member, "count"), Some("2d"));
         assert_eq!(desk.draft().notes.as_str(), "The party arrives.");

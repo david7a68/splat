@@ -41,11 +41,14 @@ impl SplatRoot {
         if !plan.permanent() {
             return execute(self, &plan);
         }
-        self.ask_delete(plan, Box::new(move |root, confirmed| {
-            if let Some(plan) = confirmed {
-                execute(root, plan);
-            }
-        }));
+        self.ask_delete(
+            plan,
+            Box::new(move |root, confirmed| {
+                if let Some(plan) = confirmed {
+                    execute(root, plan);
+                }
+            }),
+        );
     }
 
     fn ask_delete(&mut self, plan: NoteDeletion, execute: Delete) {
@@ -65,14 +68,17 @@ impl SplatRoot {
         let Some(plan) = save.question().cloned() else {
             return finish(self, save);
         };
-        self.ask_delete(plan, Box::new(move |root, confirmed| {
-            if let Some(plan) = confirmed {
-                save.confirm(plan);
-                root.ask_groups(save, finish);
-            } else {
-                root.app.encounters.finish_group_save(save);
-            }
-        }));
+        self.ask_delete(
+            plan,
+            Box::new(move |root, confirmed| {
+                if let Some(plan) = confirmed {
+                    save.confirm(plan);
+                    root.ask_groups(save, finish);
+                } else {
+                    root.app.encounters.finish_group_save(save);
+                }
+            }),
+        );
     }
 
     pub(super) fn delete_dialog(
@@ -83,7 +89,9 @@ impl SplatRoot {
         if self.deleting_note.is_none()
             && let Some(save) = self.app.encounters.take_group_save()
         {
-            self.ask_groups(save, |root, save| root.app.encounters.finish_group_save(save));
+            self.ask_groups(save, |root, save| {
+                root.app.encounters.finish_group_save(save)
+            });
         }
         let ask = self.deleting_note.as_ref()?;
         if ask.campaign != self.app.campaigns.active_id() {
@@ -97,7 +105,9 @@ impl SplatRoot {
             let shown = Rc::clone(&ask.plan);
             move |root: &mut Self| {
                 // A late press on the first question cannot answer the next.
-                if let Some(ask) = root.deleting_note.take_if(|ask| Rc::ptr_eq(&ask.plan, &shown))
+                if let Some(ask) = root
+                    .deleting_note
+                    .take_if(|ask| Rc::ptr_eq(&ask.plan, &shown))
                     && ask.campaign == root.app.campaigns.active_id()
                 {
                     let plan = delete.then(|| ask.plan.as_ref().clone().confirmed());

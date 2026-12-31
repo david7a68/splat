@@ -575,15 +575,22 @@ impl NoteDeletion {
         let count = edits.len();
         edits.extend(notes);
         let mut slots = Vec::with_capacity(plans.len());
-        let reserve = edits[count..].iter().zip(plans).try_for_each(|(note, plan)| {
-            if note.after.is_some() || note.path != plan.path
-                || note.before.as_deref().map(Print::of) != Some(plan.seen)
-            {
-                return Err(Refusal::Changed.words(&plan.path));
-            }
-            slots.push(Reservation { slot: plan.slot()?, moved: false });
-            Ok(())
-        });
+        let reserve = edits[count..]
+            .iter()
+            .zip(plans)
+            .try_for_each(|(note, plan)| {
+                if note.after.is_some()
+                    || note.path != plan.path
+                    || note.before.as_deref().map(Print::of) != Some(plan.seen)
+                {
+                    return Err(Refusal::Changed.words(&plan.path));
+                }
+                slots.push(Reservation {
+                    slot: plan.slot()?,
+                    moved: false,
+                });
+                Ok(())
+            });
         if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots)) {
             // Keep the Trash record if a rollback could not put the file back.
             for reservation in slots {
@@ -595,13 +602,20 @@ impl NoteDeletion {
             }
             return Err(why);
         }
-        let deleted = edits.drain(count..).zip(slots).map(|(note, slot)| {
-            let slot = slot.slot.and_then(|slot| {
-                sync_parent(&slot.file);
-                Some((Identity::of(&slot.file).ok()?, slot))
-            });
-            DeletedNote { act: FileAct::completed(vec![note]), slot }
-        }).collect();
+        let deleted = edits
+            .drain(count..)
+            .zip(slots)
+            .map(|(note, slot)| {
+                let slot = slot.slot.and_then(|slot| {
+                    sync_parent(&slot.file);
+                    Some((Identity::of(&slot.file).ok()?, slot))
+                });
+                DeletedNote {
+                    act: FileAct::completed(vec![note]),
+                    slot,
+                }
+            })
+            .collect();
         Ok((FileAct::completed(edits), deleted))
     }
 
@@ -738,7 +752,10 @@ fn apply_into<B: FileBytes, A: FileBytes>(
     let start = changes.len() - slots.len();
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
         let reservation = index.checked_sub(start).map(|at| &mut slots[at]);
-        let into = reservation.as_ref().and_then(|r| r.slot.as_ref()).map(|s| s.file.as_path());
+        let into = reservation
+            .as_ref()
+            .and_then(|r| r.slot.as_ref())
+            .map(|s| s.file.as_path());
         let written = commit(&change.path, change.before.bytes().into(), temp, into);
         let Err(refusal) = written else {
             if let Some(reservation) = reservation {
@@ -1035,48 +1052,63 @@ mod tests {
 
     #[test]
     fn a_second_removal_can_stop_the_whole_save() {
-        for trash in [false, true] {
+        for (trash_first, trash) in [(false, false), (true, true), (true, false), (false, true)] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             let [parent, first, second] = ["Arena.md", "A.md", "B.md"].map(|name| root.join(name));
             fs::write(&parent, "Arena").unwrap();
             fs::write(&first, "one").unwrap();
             fs::write(&second, "two").unwrap();
-            trash::set_test_trash(trash::TestTrash {
-                data: trash.then(|| root.to_owned()),
-                top: None,
-            });
+            let plan = |path: &Path, bytes: &[u8], use_trash: bool| {
+                trash::set_test_trash(trash::TestTrash {
+                    data: use_trash.then(|| root.to_owned()),
+                    top: None,
+                });
+                NoteDeletion::new(path, Print::of(bytes)).confirmed()
+            };
             let plans = [
-                NoteDeletion::new(&first, Print::of(b"one")).confirmed(),
-                NoteDeletion::new(&second, Print::of(b"two")).confirmed(),
+                plan(&first, b"one", trash_first),
+                plan(&second, b"two", trash),
             ];
             trash::set_test_trash(Default::default());
-            let save = || NoteDeletion::delete_batch(
-                vec![Change::text(parent.clone(), Some("Arena"), Some("Pit"))],
-                vec![Change::text(first.clone(), Some("one"), None),
-                     Change::text(second.clone(), Some("two"), None)],
-                &plans,
-            );
+            let save = || {
+                NoteDeletion::delete_batch(
+                    vec![Change::text(parent.clone(), Some("Arena"), Some("Pit"))],
+                    vec![
+                        Change::text(first.clone(), Some("one"), None),
+                        Change::text(second.clone(), Some("two"), None),
+                    ],
+                    &plans,
+                )
+            };
             let target = second.clone();
             let held = first.clone();
             let files = root.join("Trash/files");
-            let failure = with_hook(move |path| {
-                if path == target {
-                    assert!(!held.exists(), "the first removal committed");
-                    if trash {
-                        assert_eq!(names(&files), ["A.md"]);
-                        // The second move cannot reach its destination.
-                        fs::create_dir(files.join("B.md")).unwrap();
-                    } else {
-                        sync_installs(path, "DM’s words");
+            let failure = with_hook(
+                move |path| {
+                    if path == target {
+                        assert!(!held.exists(), "the first removal committed");
+                        if trash_first {
+                            assert_eq!(names(&files), ["A.md"]);
+                        }
+                        if trash {
+                            // The second move cannot reach its destination.
+                            fs::create_dir(files.join("B.md")).unwrap();
+                        } else {
+                            sync_installs(path, "DM’s words");
+                        }
                     }
-                }
-            }, save);
+                },
+                save,
+            );
             assert!(failure.unwrap_err().contains("B.md"));
             assert_eq!(fs::read_to_string(&parent).unwrap(), "Arena");
             assert_eq!(fs::read_to_string(&first).unwrap(), "one");
-            assert_eq!(fs::read_to_string(&second).unwrap(), if trash { "two" } else { "DM’s words" });
-            if trash {
+            assert_eq!(
+                fs::read_to_string(&second).unwrap(),
+                if trash { "two" } else { "DM’s words" }
+            );
+            if trash_first || trash {
                 assert!(!root.join("Trash/files/A.md").exists());
                 assert!(names(&root.join("Trash/info")).is_empty());
             }

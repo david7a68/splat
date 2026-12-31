@@ -159,12 +159,7 @@ pub(crate) fn start(
     Ok(())
 }
 
-fn perform(
-    root: &mut SplatRoot,
-    id: Uuid,
-    confirmed: bool,
-    open: Open,
-) -> Result<(), String> {
+fn perform(root: &mut SplatRoot, id: Uuid, confirmed: bool, open: Open) -> Result<(), String> {
     let play = root.app.sessions.play_with_fight(id)?;
     let origin = root.app.page;
     // Preview HP with the chosen session's rests before Begin freezes the roster.
@@ -184,9 +179,15 @@ fn perform(
             // The save is still waiting. Keep the session choice until it ends.
             root.app.page = origin;
             let source = root.app.sessions.fight_file(save.planned().or(Some(id)));
-            let check = save.planned().map(|session| root.app.sessions.planned_fight_check(session));
+            let check = save
+                .planned()
+                .map(|session| root.app.sessions.planned_fight_check(session));
             root.ask_groups(save, move |root, save| {
-                if let Err(why) = root.app.sessions.refresh_for_fight(source.as_ref(), Some(id)) {
+                if let Err(why) = root
+                    .app
+                    .sessions
+                    .refresh_for_fight(source.as_ref(), Some(id))
+                {
                     return refuse(root, why);
                 }
                 let resume = move |root: &mut SplatRoot, _| {

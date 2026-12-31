@@ -1578,7 +1578,10 @@ fn a_planned_fight_waits_for_the_group_file_choice() {
     set_plan_text(&mut shell, DUSK);
     flush(&mut shell);
     let session = shell.selected_session().unwrap();
-    let file = shell.campaign().path.join("Encounter Groups/Shrine Reserve.md");
+    let file = shell
+        .campaign()
+        .path
+        .join("Encounter Groups/Shrine Reserve.md");
     let original = fs::read(&file).unwrap();
     splat_campaign::file_batch::trash::set_test_trash(Default::default());
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
@@ -1590,7 +1593,10 @@ fn a_planned_fight_waits_for_the_group_file_choice() {
         "Start fight: Shrine of Cinders",
     ]);
     shell.settle();
-    assert!(file.exists(), "starting from a parked draft must ask before deletion");
+    assert!(
+        file.exists(),
+        "starting from a parked draft must ask before deletion"
+    );
     assert_eq!(fs::read(&file).unwrap(), original);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     shell.expect_unclipped("Keep the file");
@@ -1601,10 +1607,13 @@ fn a_planned_fight_waits_for_the_group_file_choice() {
     assert_eq!(shell.page(), Page::Run);
     assert!(!file.exists());
     shell.read_run(|run| assert_eq!(run.page.setup_session, Some(session)));
-    assert_eq!(shell.read_app(|app| {
-        let runs = app.encounters.saved_runs();
-        runs.open()?.plan.as_ref().map(|line| line.session)
-    }), Some(session));
+    assert_eq!(
+        shell.read_app(|app| {
+            let runs = app.encounters.saved_runs();
+            runs.open()?.plan.as_ref().map(|line| line.session)
+        }),
+        Some(session)
+    );
 }
 
 #[test]

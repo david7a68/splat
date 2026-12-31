@@ -1319,7 +1319,8 @@ fn save_and_start_needs_a_fresh_answer_for_each_group() {
     let second = shell.note("Encounter Groups/Watch.md");
     let text = std::fs::read_to_string(&first).unwrap();
     let id = splat::content::file_id(&text).whole().unwrap();
-    let other = text.replace(&id.to_string(), &uuid::Uuid::from_u128(77).to_string())
+    let other = text
+        .replace(&id.to_string(), &uuid::Uuid::from_u128(77).to_string())
         .replace("Shrine Reserve", "Watch");
     std::fs::write(&second, &other).unwrap();
     ready(&mut shell);
@@ -1332,7 +1333,10 @@ fn save_and_start_needs_a_fresh_answer_for_each_group() {
         shell.click_through(&[&menu, "Delete group"]);
     }
     shell.click("Save and start");
-    assert!(first.exists() && second.exists(), "no deletion before the answers");
+    assert!(
+        first.exists() && second.exists(),
+        "no deletion before the answers"
+    );
     shell.click("Delete for good");
     shell.settle();
     assert_eq!(std::fs::read_to_string(&first).unwrap(), text);
@@ -6409,7 +6413,9 @@ fn encounter_comparison_layout() {
             std::fs::write(file, outside).unwrap();
             shell.click_through(&["Save encounter", "Use disk version", "Undo discard of Pit"]);
             shell.expect_unclipped("Overwrite with my draft");
-            shell.expect_contains("Saving also deletes the group file Encounter Groups/Shrine Reserve.md.");
+            shell.expect_contains(
+                "Saving also deletes the group file Encounter Groups/Shrine Reserve.md.",
+            );
             // The Undo of the draft is newer than the delete of the group.
             shell.click("Recent actions");
             shell.expect_words("Save to delete the group file.");

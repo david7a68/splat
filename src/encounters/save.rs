@@ -1,8 +1,8 @@
 //! The one write path of an encounter, its groups and a group alone.
 
 use super::*;
-use crate::encounter_settings::CombatFolder;
 use crate::encounter_run::PlanPlace;
+use crate::encounter_settings::CombatFolder;
 use crate::file_batch::{Change, DeletedNote, FileAct, NoteDeletion, Print, holds};
 use splat_content_ui::requests::{Ask, EncounterRenamed};
 use splat_session_records::encounters::{PlannedIn, file_link};
@@ -199,9 +199,6 @@ fn write(
     if let Some(error) = FAIL_NEXT_WRITE.with(std::cell::RefCell::take) {
         return Err(error);
     }
-    if notes.is_empty() && plans.is_empty() {
-        return Ok((FileAct::write(changes)?, Vec::new()));
-    }
     NoteDeletion::delete_batch(changes, notes, plans)
 }
 
@@ -373,7 +370,12 @@ impl Encounters {
     /// The dialog holds the plans for this attempt alone. Re-enter the normal
     /// save or start path to check the editor, the run and every file again.
     pub fn finish_group_save(&mut self, pending: PendingSave) {
-        if self.open.draft.as_ref().is_none_or(|draft| draft.key != pending.editor) {
+        if self
+            .open
+            .draft
+            .as_ref()
+            .is_none_or(|draft| draft.key != pending.editor)
+        {
             return;
         }
         if let Some(plan) = pending.question() {
@@ -412,7 +414,10 @@ impl Encounters {
         done
     }
 
-    fn try_save_draft(&mut self, approved: Option<Vec<NoteDeletion>>) -> Result<(), Option<String>> {
+    fn try_save_draft(
+        &mut self,
+        approved: Option<Vec<NoteDeletion>>,
+    ) -> Result<(), Option<String>> {
         let campaign = self.read_now()?;
         let (Some(snapshot), Some(draft)) = (&mut self.snapshot, &mut self.open.draft) else {
             return Err(Some(STILL_READING.into()));
@@ -426,7 +431,11 @@ impl Encounters {
         let (act, removed) = match draft.save_with_groups(&campaign, snapshot, approved)? {
             Outcome::Saved(act, removed) => (act, removed),
             Outcome::Confirm(plans) => {
-                self.pending_save = Some(PendingSave { editor: draft.key, plans, start: None });
+                self.pending_save = Some(PendingSave {
+                    editor: draft.key,
+                    plans,
+                    start: None,
+                });
                 return Err(None);
             }
         };
@@ -532,9 +541,14 @@ impl Encounters {
         });
         own.chain(groups)
             .map(|(id, mut view)| {
-                if view.differences.is_ok() && let Some(draft) = &self.open.draft {
+                if view.differences.is_ok()
+                    && let Some(draft) = &self.open.draft
+                {
                     for group in draft.deleted.iter().filter(|g| g.baseline.is_some()) {
-                        view.facts.push(format!("Saving also deletes the group file {}.", group.path));
+                        view.facts.push(format!(
+                            "Saving also deletes the group file {}.",
+                            group.path
+                        ));
                     }
                 }
                 (id, view.with_error(self.save_error()))
