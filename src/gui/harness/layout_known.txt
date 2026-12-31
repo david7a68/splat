@@ -42,7 +42,3 @@ roll-table-author__04-authored-table-in-lookup__1200x800 bar lookup-entry-988725
 session-namesakes__layout__960x640 bar session-note-467f99ee-4857-8d35-e3ff-cb593f81d762-page-column
 
 # The DM opened the older results, and they stay until the DM closes them.
-screen-results__01-four__1920x1080 result Long rest
-screen-results__01-four__1920x1080 result Rest party (long, full HP)
-screen-results__01-four__1920x1080 result Rest party (short, no Hit Dice)
-screen-results__01-four__1920x1080 result Short rest
