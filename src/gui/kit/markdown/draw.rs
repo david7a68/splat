@@ -108,8 +108,7 @@ pub(in crate::gui::kit) fn hash(value: impl Hash) -> u64 {
 
 /// The pointer did not move far enough for a drag.
 pub(super) fn still(from: Point<Pixels>, to: Point<Pixels>) -> bool {
-    let moved = to - from;
-    moved.x.abs().max(moved.y.abs()) <= px(3.0)
+    (to - from).magnitude() <= gpui::DRAG_THRESHOLD
 }
 
 pub(super) fn pressed(
@@ -928,9 +927,11 @@ impl Draw {
             let editable = presses.filter(|_| target.editable());
             let whole = lines.iter().copied().reduce(|a, b| a.union(&b));
             let shown = card.as_ref().and_then(|(_, shown)| shown.clone());
+            // Only a note editor has the menu that repairs a link.
+            let repairs = editable.is_some() && draw.doc.on_press_source.is_some();
             let layer = shown
                 .zip(whole)
-                .map(|(shown, whole)| link_card::layer(shown, Some(whole), editable.is_some()));
+                .map(|(shown, whole)| link_card::layer(shown, Some(whole), repairs));
             let place = |(line, bounds): (usize, &Bounds<Pixels>)| {
                 let height = bounds.size.height.max(MIN_TARGET);
                 let id = draw.part(format!("link-{control}-{line}-{}", draw.version));

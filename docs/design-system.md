@@ -1806,7 +1806,7 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   its skill's name, and so does its fill under the pointer.
 
 **Pressing and selecting.** A control in a reader acts at the release, or on Enter or Space. A press that moves
-more than 3 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
+more than 4 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
 the press, unless the control itself changed. Drag across the text to select it. Ctrl+C copies the words in
 reading order, with a tab between cells. The selection belongs to one entry in one reader, and keeps its
 characters through a scroll or a resize. Another press, other words or a raised layer clears it.
