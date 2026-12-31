@@ -68,11 +68,27 @@ impl Place {
     }
 }
 
-/// Put a table hint on the left when it fits there. Lookup can be on the right.
-pub(super) struct Beside(Bounds<Pixels>);
+/// Put a hint on the left when it fits there. A pane can also have room on its right.
+pub(super) enum Beside {
+    Left(Bounds<Pixels>),
+    Right(Bounds<Pixels>),
+}
 
 pub(super) fn beside(row: Bounds<Pixels>) -> Option<Beside> {
-    (row.left() >= S + TOOLTIP_WIDTH + L).then_some(Beside(row))
+    (row.left() >= S + TOOLTIP_WIDTH + L).then_some(Beside::Left(row))
+}
+
+pub(super) fn beside_pane(
+    mut row: Bounds<Pixels>,
+    room: Bounds<Pixels>,
+    window: &Window,
+) -> Option<Beside> {
+    row.origin.x = room.left();
+    row.size.width = room.size.width;
+    beside(row).or_else(|| {
+        let space = window.viewport_size().width - row.right();
+        (space >= S + TOOLTIP_WIDTH + L).then_some(Beside::Right(row))
+    })
 }
 
 impl Beside {
@@ -81,9 +97,12 @@ impl Beside {
         size: gpui::Size<Pixels>,
         window: &Window,
     ) -> gpui::Point<Pixels> {
-        let x = self.0.left() - L - size.width;
+        let (x, top) = match self {
+            Self::Left(row) => (row.left() - L - size.width, row.top()),
+            Self::Right(row) => (row.right() + L, row.top()),
+        };
         let last = window.viewport_size().height - S - size.height;
-        let y = self.0.top().min(last).max(S);
+        let y = top.min(last).max(S);
         gpui::point(x.round(), y.round())
     }
 }

@@ -1457,6 +1457,12 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         let first = shell.expect_unclipped("Enter room");
         let span = shell.expect_unclipped("Collect soul").bottom() - first.top();
         let visible = shell.whole_rows("trackers-action-");
+        // This Lookup tile is on the left, with room for the hint on its right.
+        shell.tab_into("Fight minute…", 16);
+        let hint = shell.expect_text("Fight minute… · Elapsed race time +amount".into());
+        let more = shell.expect_unclipped("More actions for Elapsed race time");
+        assert!(hint.left() >= more.right(), "{hint:?} over the tile at {more:?}");
+        shell.capture_layout("tracker-tile-action-hint");
         shell.click("Cistern or Sands");
         assert_eq!(clock(shell), 20);
         shell.capture_layout("tracker-tile-result");

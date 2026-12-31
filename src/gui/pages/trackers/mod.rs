@@ -1008,7 +1008,7 @@ impl View<'_> {
             .density(Density::Read)
             .name(label.clone())
             .hint(label)
-            .hint_above()
+            .hint_beside_pane()
             .track(&focus)
             .on_click(kit::clicked(cx, move |root| {
                 root.app.lookup.open_tracker_history(note, member.clone());
@@ -1264,6 +1264,7 @@ impl View<'_> {
                 .compact()
                 .suffix(action.suffix.clone())
                 .hint(hint)
+                .hint_beside_pane()
                 .track(&focus)
                 .name(action.button_name.clone())
                 .on_click(kit::clicked(cx, move |root| {

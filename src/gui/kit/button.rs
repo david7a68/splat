@@ -178,6 +178,12 @@ impl Button {
         self
     }
 
+    /// Keep the keyboard hint clear of the whole pane of closely spaced controls.
+    pub fn hint_beside_pane(mut self) -> Self {
+        self.press.hint_position = HintPosition::Focus(Side::BesidePane);
+        self
+    }
+
     /// Keep a warning below this button visible on hover as well as on keyboard focus.
     pub fn warning_below(mut self) -> Self {
         self.press.hint_position = HintPosition::Above;

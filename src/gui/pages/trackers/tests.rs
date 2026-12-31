@@ -1515,6 +1515,9 @@ fn quick_actions_amounts_and_values() {
     shell.expect_words("Nothing was recorded for Crowd Favor. The house rule note changed. Check it. If the field still shows your number, press Enter to try again.");
     assert_eq!(typed(&mut shell).as_deref(), Some("+07"));
     shell.capture_step("trackers__rule-value-open");
+    let hint = shell.expect_text("History of Crowd Favor".into());
+    let collect = shell.expect_unclipped("Collect soul");
+    assert!(!hint.intersects(&collect), "{hint:?} over {collect:?}");
     shell.press("ctrl-t ctrl-t");
     shell.settle();
     shell.expect_words("You entered “+07”. Nothing was recorded for Crowd Favor. The house rule note changed. Check it. Enter the value again.");
@@ -1698,6 +1701,9 @@ fn a_tracker_moves_between_two_house_rule_notes() {
     assert_eq!(fs::read(&ledger).unwrap(), before);
     shell.expect_unclipped("Fight minute…");
     shell.capture_step("trackers__moved-amount");
+    let hint = shell.expect_text("Fight minute… · Elapsed race time +amount".into());
+    let favor = shell.expect_text(Query::under("trackers-scroll", "Crowd Favor"));
+    assert!(!hint.intersects(&favor), "{hint:?} over {favor:?}");
     shell.type_in("Fight minute…", "3");
     shell.press("enter");
     assert_eq!(value(&mut shell, "race_clock", None), 3);
@@ -2579,6 +2585,8 @@ fn tracker_panel_layout() {
             shell.expect_focus(more);
             shell.capture_layout("tracker-panel-menu-hint");
             let hint = shell.expect_text(more.into());
+            let pane = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+            assert!(hint.right() <= pane.left(), "{hint:?} over {pane:?}");
             let count = shell.expect_unclipped("Set value: Elapsed race time");
             assert!(!hint.intersects(&count), "{hint:?} over {count:?}");
             let button = shell.expect_unclipped(more);

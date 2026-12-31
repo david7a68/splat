@@ -102,7 +102,7 @@ pub(super) fn menu(
     let resume = state.resume.get();
     let handle = state.stop(&id, window, cx);
     let back = resume && !state.resume.get();
-    let button = kit::IconButton::more(id, name).hint_above().track(&handle);
+    let button = kit::IconButton::more(id, name).hint_beside_pane().track(&handle);
     let action = |delete| {
         let next = neighbour.map_or_else(|| NEW.into(), |next| trigger(next));
         let key = key.to_owned();
