@@ -302,21 +302,20 @@ fn canvas_layout() {
             // With an arrow, the picker also offers a text card, clear of the notes that it found.
             shell.right_click("Card Mara Venn");
             shell.click(Query::menu("Add linked note…"));
-            shell.replace_in("Find or create a note", "type:npc ");
+            shell.press("ctrl-a backspace");
             let text = shell.expect_unclipped("Text card");
             let picker = shell.expect_unclipped("Canvas note picker");
             assert!(text.size.height >= px(24.));
-            let mut found = Vec::new();
+            let mut rows = Vec::new();
             crate::gui::kit::probe::for_each_target(|name, row| {
-                if name.contains(".md") && picker.contains(&row.bottom_right()) {
-                    found.push(row);
+                let note =
+                    name.contains(" · Notes/") && row.size.height == Density::Glance.row() + S;
+                if note && picker.contains(&row.bottom_right()) {
+                    rows.push(row.top());
                 }
             });
-            assert!(found.len() >= 3, "whole results: {found:?} in {picker:?}");
-            assert!(
-                found.iter().all(|row| row.top() >= text.bottom()),
-                "{found:?}"
-            );
+            assert!(rows.iter().all(|top| *top >= text.bottom()), "{rows:?}");
+            assert!(rows.len() >= 3, "whole notes under the text card: {rows:?}");
             let picker = picker.dilate(HAIRLINE_WIDTH);
             let linked = whole_targets_where("Card ", area, |title| !picker.intersects(&title));
             shell.capture_step("world-canvas__linked-picker");
