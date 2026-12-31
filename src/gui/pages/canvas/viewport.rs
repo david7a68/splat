@@ -836,6 +836,24 @@ fn all_resized(
         .collect()
 }
 
+/// What a press of a resize handle reaches.
+enum Takes {
+    Resize,
+    Arrow(arrows::Seen),
+    /// The card or the group name that the handle lies over.
+    Below,
+}
+
+impl Takes {
+    fn cursor(&self, resize: gpui::CursorStyle) -> Option<gpui::CursorStyle> {
+        match self {
+            Takes::Resize => Some(resize),
+            Takes::Arrow(_) => Some(gpui::CursorStyle::PointingHand),
+            Takes::Below => None,
+        }
+    }
+}
+
 impl Grip {
     /// The card of this handle, how far its edges move, and the lines that they snap to.
     fn moved<'a>(
@@ -881,16 +899,48 @@ impl Grip {
         Some((card, by, guides))
     }
 
+    /// What takes a press of the handle at this place of the window.
+    fn takes(
+        &self,
+        root: &SplatRoot,
+        arrows: &arrows::Visible,
+        mouse: Point<Pixels>,
+        window: &Window,
+    ) -> Takes {
+        let Some(tab) = root.pages.canvas.tab() else {
+            return Takes::Below;
+        };
+        let at = tab.view.point(mouse);
+        // Another card and the name of another group keep their press.
+        if let Some(layout) = &tab.view.layout
+            && let cards = tab.board.cards()
+            && let Some(own) = cards.get(self.index)
+            && let on = (|card: &Card| !card.is_group() && layout.rect(card).contains(&at))
+            // A card covers what lies under it.
+            && !on(own)
+            && (cards.iter().any(on)
+                || group_named_at(cards, layout, at, window).is_some_and(|card| card.id != own.id))
+        {
+            return Takes::Below;
+        }
+        // An arrow that leaves the card keeps its own target.
+        let edge = self.axes.0 == 0 || self.axes.1 == 0;
+        let arrow = edge.then(|| arrows.pressed(at, self.revision)).flatten();
+        arrow.map_or(Takes::Resize, Takes::Arrow)
+    }
+
     /// The part of an edge or a corner that takes the drag.
     fn handle(
         self,
+        root: &SplatRoot,
         at: Bounds<Pixels>,
         title: &str,
         arrows: &Rc<arrows::Visible>,
+        window: &Window,
         cx: &Context<SplatRoot>,
     ) -> Div {
         use gpui::CursorStyle::*;
-        let (cursor, name) = match self.axes {
+        let (style, name) = match self.axes {
             (-1, 0) => (ResizeLeftRight, "Resize the left of"),
             (_, 0) => (ResizeLeftRight, "Resize the width of"),
             (0, -1) => (ResizeUpDown, "Resize the top of"),
@@ -900,31 +950,35 @@ impl Grip {
             (-1, _) => (ResizeUpRightDownLeft, "Resize the bottom left of"),
             _ => (ResizeUpLeftDownRight, "Resize"),
         };
-        let edge = self.axes.0 == 0 || self.axes.1 == 0;
-        let arrows = arrows.clone();
-        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-            // Another card and the name of another group keep their press.
-            if let Some(tab) = root.pages.canvas.tab()
-                && let Some(layout) = &tab.view.layout
-                && let cards = tab.board.cards()
-                && let Some(own) = cards.get(self.index)
-                && let at = tab.view.point(event.position)
-                && let on = (|card: &Card| !card.is_group() && layout.rect(card).contains(&at))
-                // A card covers what lies under it.
-                && !on(own)
-                && (cards.iter().any(on)
-                    || group_named_at(cards, layout, at, window)
-                        .is_some_and(|card| card.id != own.id))
+        let mouse = window.mouse_position();
+        let over = root
+            .pages
+            .canvas
+            .tab()
+            .is_some_and(|tab| at.contains(&tab.view.point(mouse)));
+        // The cursor shows what a press does. Without one here, that of the part below shows.
+        let cursor = match over {
+            true => self.takes(root, arrows, mouse, window).cursor(style),
+            false => Some(style),
+        };
+        let (of_press, of_move) = (arrows.clone(), arrows.clone());
+        let moved = cx.listener(move |root, event: &gpui::MouseMoveEvent, window, cx| {
+            if self
+                .takes(root, &of_move, event.position, window)
+                .cursor(style)
+                != cursor
             {
-                return;
+                cx.notify();
             }
-            let state = root.pages.canvas.viewport();
-            // An arrow that leaves the card keeps its own target.
-            if edge && let Some(arrow) = arrows.pressed(state.point(event.position), self.revision)
-            {
-                return arrow.act(root, arrows::Action::press(event), cx);
+        });
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+            match self.takes(root, &of_press, event.position, window) {
+                Takes::Below => return,
+                Takes::Arrow(arrow) => return arrow.act(root, arrows::Action::press(event), cx),
+                Takes::Resize => {}
             }
             let start = event.position;
+            let state = root.pages.canvas.viewport();
             state.hand.set(Some(Hand::Resize(Grip { start, ..self })));
             cx.stop_propagation();
             cx.notify();
@@ -933,7 +987,8 @@ impl Grip {
             .items_center()
             .justify_center()
             // Another button and the wheel reach what is under the handle.
-            .cursor(cursor)
+            .when_some(cursor, |handle, cursor| handle.cursor(cursor))
+            .on_mouse_move(moved)
             .on_mouse_down(MouseButton::Left, press);
         kit::target(handle, format!("{name} {title}"))
     }
@@ -946,6 +1001,7 @@ fn grips(
     layout: &geometry::Layout,
     card: &Card,
     arrows: &Rc<arrows::Visible>,
+    window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<([Div; 4], [Div; 4])> {
     if !root.pages.canvas.free() {
@@ -975,7 +1031,7 @@ fn grips(
             start: Point::default(),
             axes,
         };
-        (grip.handle(at, &title, arrows, cx), at.origin)
+        (grip.handle(root, at, &title, arrows, window, cx), at.origin)
     };
     let edges = [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|axes| handle(axes).0);
     let corners = [
@@ -1121,17 +1177,18 @@ pub(super) fn clipboard_key(
         }
         return id.is_some();
     }
-    let Some(words) = copied_words(cx) else {
-        return false;
+    let words = match copied(cx) {
+        None => return false,
+        Some(Copied::Words(words)) => words,
+        Some(Copied::Cards(clip)) => {
+            let over = tab.view.scroll.bounds().contains(&window.mouse_position());
+            let at = tab.view.point(window.mouse_position());
+            let layout = tab.view.layout.as_ref().filter(|_| over);
+            let at = layout.map(|layout| layout.position(at));
+            super::controls::paste_cards(root, &clip, at);
+            return true;
+        }
     };
-    if let Some(clip) = Clip::read(&words) {
-        let over = tab.view.scroll.bounds().contains(&window.mouse_position());
-        let at = tab.view.point(window.mouse_position());
-        let layout = tab.view.layout.as_ref().filter(|_| over);
-        let at = layout.map(|layout| layout.position(at));
-        super::controls::paste_cards(root, &clip, at);
-        return true;
-    }
     let height = super::text::height(window, CARD_WIDTH, &words);
     let site = tab.suggest((CARD_WIDTH, height.max(CARD_HEIGHT)), Default::default());
     root.pages.canvas.type_text(site, words, window);
@@ -2460,9 +2517,20 @@ fn render_card(
 
 const ADD_MENU: &str = "canvas-add-here";
 
-fn copied_words(cx: &gpui::App) -> Option<String> {
-    let words = cx.read_from_clipboard()?.text()?;
-    (!words.is_empty()).then_some(words)
+enum Copied {
+    Cards(Box<Clip>),
+    Words(String),
+}
+
+/// Copied cards have their JSON beside the words. Other apps give JSON Canvas as words.
+fn copied(cx: &gpui::App) -> Option<Copied> {
+    let item = cx.read_from_clipboard()?;
+    let cards = item.metadata().and_then(|cards| Clip::read(cards));
+    let words = item.text().unwrap_or_default();
+    match cards.or_else(|| Clip::read(&words)) {
+        Some(clip) => Some(Copied::Cards(clip.into())),
+        None => (!words.is_empty()).then_some(Copied::Words(words)),
+    }
 }
 
 fn background(
@@ -2522,13 +2590,14 @@ fn background(
                 if !super::at_revision(root, revision) {
                     return;
                 }
-                let words = copied_words(cx);
-                if let Some(clip) = words.as_deref().and_then(Clip::read) {
-                    super::controls::paste_cards(root, &clip, Some(at));
-                } else if let Some(words) = words {
-                    root.pages.canvas.add_text(site(), words, window);
-                } else {
-                    super::error(root, "Copy some text or cards first.".into());
+                match copied(cx) {
+                    Some(Copied::Cards(clip)) => {
+                        super::controls::paste_cards(root, &clip, Some(at));
+                    }
+                    Some(Copied::Words(words)) => {
+                        root.pages.canvas.add_text(site(), words, window);
+                    }
+                    None => super::error(root, "Copy some text or cards first.".into()),
                 }
                 cx.notify();
             }));
@@ -3013,7 +3082,7 @@ pub(super) fn render(
             let group = root.pages.canvas.viewport().group(window, cx);
             let group = cards.iter().find(|card| Some(card.id.as_str()) == group);
             // A card in the group keeps its own targets.
-            let grips = group.and_then(|card| grips(root, &layout, card, &visible, cx));
+            let grips = group.and_then(|card| grips(root, &layout, card, &visible, window, cx));
             let grips = grips.map(|(edges, corners)| edges.into_iter().chain(corners));
             plane = plane.children(grips.into_iter().flatten());
             plane = plane.children(arrows.take());
@@ -3029,7 +3098,7 @@ pub(super) fn render(
         }
     }
     let card = super::selected(root).and_then(|id| super::board(root)?.card(id));
-    let grips = card.and_then(|card| grips(root, &layout, card, &visible, cx));
+    let grips = card.and_then(|card| grips(root, &layout, card, &visible, window, cx));
     let (edges, corners) = grips.unzip();
     plane = plane
         .children(targets.into_values().flatten())

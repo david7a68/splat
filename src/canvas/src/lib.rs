@@ -392,7 +392,7 @@ impl<'a> Notes<'a> {
     }
 }
 
-/// Some items of a canvas, as JSON Canvas text on the clipboard.
+/// Some items of a canvas. The clipboard has their JSON Canvas text.
 pub struct Clip(Layout);
 
 impl Clip {

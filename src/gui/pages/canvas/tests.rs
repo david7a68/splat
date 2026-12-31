@@ -6875,7 +6875,7 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
             {"id":"bank","type":"group","label":"West bank","x":400,"y":40,"width":220,"height":180},
             mara("mara", 0), words,
         ],
-        "edges": [{"id":"asks","fromNode":"mara","toNode":"tide","label":"Asks","plugin":1}],
+        "edges": [{"id":"asks","fromNode":"mara","toNode":"tide","label":"Asks","color":"4","plugin":1}],
     });
     let to = json!({
         "nodes": [mara("old", 0), {"id":"gate","type":"text","text":"Gate","x":0,"y":420,"width":200,"height":80}],
@@ -6899,7 +6899,10 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     };
     copy_both(&mut shell);
     assert_eq!(read(&mut shell, BOARD), from, "a copy writes nothing");
-    let clip: serde_json::Value = serde_json::from_str(&shell.clipboard_text().unwrap()).unwrap();
+    shell.expect_clipboard("Mara Venn\n\nLow tide", "words for a text field");
+    let cards = shell.inspect(|cx| cx.read_from_clipboard().unwrap().metadata().cloned());
+    let cards = cards.unwrap();
+    let clip: serde_json::Value = serde_json::from_str(&cards).unwrap();
     let source: serde_json::Value = serde_json::from_str(&from).unwrap();
     assert_eq!(
         clip["nodes"],
@@ -6960,6 +6963,14 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     assert!((shell.expect_unclipped(tide).origin - free).magnitude() <= 5.);
     shell.press("ctrl-z");
 
+    // JSON Canvas text from another app makes cards too.
+    shell.press("escape");
+    shell.clip(cards);
+    shell.press("ctrl-v");
+    assert_eq!(doc(&mut shell, OTHER)["nodes"].as_array().unwrap().len(), 3);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, OTHER), to);
+
     // The note is here already: its card is chosen, and nothing is written.
     shell.click("Low water");
     shell.click("Card Mara Venn");
@@ -6996,6 +7007,18 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     shell.click("Low water");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), from, "Undo of the cut");
+
+    // A text field gets the words of the card.
+    shell.click(tide);
+    shell.press("ctrl-c enter ctrl-end");
+    shell.type_text(" and ");
+    shell.press("ctrl-v escape");
+    assert_eq!(
+        doc(&mut shell, BOARD)["nodes"][2]["text"],
+        "Low tide and Low tide"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from);
 
     // A cut takes the words that the DM just typed.
     shell.click(tide);
@@ -7902,6 +7925,12 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_without_a_click() {
     let near = shell.expect_bounds("Canvas item Near", "the card below");
     let at = point(near.left() + px(40.), near.top() + px(5.));
     assert!(handle.contains(&at));
+    let gap = point(at.x, near.top() - px(4.));
+    for (at, resizes) in [(gap, true), (at, false), (gap, true)] {
+        hover(&mut shell, at);
+        let cursor = shell.cursor();
+        assert_eq!(cursor == "ResizeUpDown", resizes, "{cursor} at {at:?}");
+    }
     drag_exactly(&mut shell, at, at + point(px(0.), px(20.)));
     shell.mouse(
         MouseInput::Up,
@@ -8399,6 +8428,13 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                     _ => "→",
                 },
             ));
+            if choice == "Red" {
+                // The selected arrow shows the colour that the DM chose.
+                let arrow = shell.expect_bounds("Canvas area", "the board");
+                let picture = shell.capture_pixels(&format!("world-canvas__arrow-red__{size}"));
+                let red = crate::gui::theme::color(board(&mut shell).edges()[0].color().unwrap());
+                assert!(shell.paints(&picture, arrow, red), "a red arrow");
+            }
             if choice == "Both ends" {
                 shell.capture(&format!("world-canvas__arrow-both-ends__{size}"));
             }

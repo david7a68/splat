@@ -2950,14 +2950,16 @@ selection with a note card has no copy. Hold Alt during a drag to drop copies: t
 the copies land. Alt counts at the release.
 
 **Copy card** (Ctrl+C) and **Cut card** (Ctrl+X) take the selected cards, or a group with the cards that move with
-it, and the arrows between them. The clipboard holds them as JSON Canvas text with every field. **Paste** (Ctrl+V)
+it, and the arrows between them. The clipboard holds the words of the cards from top to bottom, for a text field or another
+app: the text of a text card, and the name of any other. Beside the words it holds JSON Canvas text with every field, which only
+Splat reads. JSON Canvas text from another app makes cards too. **Paste** (Ctrl+V)
 puts the cards on the open canvas, with the lead card selected and one Undo. They go to the pointer if they cover no card there, or else in the next free
 space. A canvas keeps one card for each note: when it has a card of a pasted note, name the note and join the pasted
 arrows to that card. When it has them all, add only the arrows that are missing between them, and select the cards.
 Two cards of one note in the clipboard become one. A cut takes the words of an open card too, and its Undo
 brings the cards and the arrows back. Other text makes a text card. The
 three keys also act while a tab or a tool of the canvas has the keyboard, so the DM can go to another canvas and paste.
-In a text field they act on the words.
+In a text field they act on its words.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view
@@ -3034,7 +3036,8 @@ Tab into long text to use the reading keys.
 
 Drag an edge or a corner of the selected card to resize it, or press Ctrl+Shift and an arrow key on the title. The
 opposite edge stays. The handles lie almost wholly outside the card, so its title, its words and its scroll bar stay
-clear, and each corner has a mark. Where a handle lies over another card, that card keeps its press. Save the size on release. Escape cancels a drag.
+clear, and each corner has a mark. Where a handle lies over another card, that card keeps its press and its cursor. The
+resize cursor shows only where a drag resizes. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet.
 A dragged card also snaps to a gap: 36 px, or 120 px at its side, as a new card gets, the gap that its row or column
@@ -3122,7 +3125,8 @@ Draw a curve from the sides in the file, or the facing sides, in the file colour
 Save both sides of a new arrow. Use the edge the DM dragged from and choose facing sides otherwise.
 Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
 `→`, `←`, `↔` or, without a head, `–`. Use the
-accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
+accent for the selected arrow, the one under the pointer and the arrows of selected cards. An arrow with a colour
+of its own keeps it then, inside an accent outline. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
 a card, look along the curve for a gap that fits the label. If none fits, keep it near the middle,
 clear of titles. Try just above or below the curve if needed. Move the target with the words.

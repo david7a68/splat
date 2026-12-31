@@ -467,7 +467,20 @@ fn taken(board: &super::Board, tab: &super::Tab, id: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Put the cards on the clipboard as JSON Canvas text. A cut then removes them.
+/// The words of the cards from top to bottom, for a text field or another app.
+fn words(root: &SplatRoot, clip: &Clip) -> String {
+    let mut cards: Vec<_> = clip.cards().iter().collect();
+    cards.sort_by_key(|card| (card.y, card.x));
+    let words = cards.into_iter().map(|card| match &card.content {
+        Content::Text(text) => text.clone(),
+        _ => super::card_title(&root.app, card),
+    });
+    let words: Vec<_> = words.filter(|words| !words.trim().is_empty()).collect();
+    words.join("\n\n")
+}
+
+/// Put the words of the cards on the clipboard, with their JSON Canvas text beside them for a canvas.
+/// A cut then removes the cards.
 pub(super) fn copy_cards(root: &mut SplatRoot, id: &str, cut: bool, cx: &mut gpui::App) {
     // The clipboard gets the words that the DM sees, also those of an open card.
     if !root.pages.canvas.settle_text() {
@@ -477,10 +490,13 @@ pub(super) fn copy_cards(root: &mut SplatRoot, id: &str, cut: bool, cx: &mut gpu
         return;
     };
     let ids = taken(&tab.board, tab, id);
-    match tab.board.clip(&ids).text() {
-        Ok(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+    let clip = tab.board.clip(&ids);
+    let cards = match clip.text() {
+        Ok(cards) => cards,
         Err(why) => return super::error(root, why),
-    }
+    };
+    let words = words(root, &clip);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(words, cards));
     root.pages.canvas.copied = None;
     if cut {
         take_away(root, id, ids, ("Cut", "cut"));

@@ -207,7 +207,10 @@ pub(super) struct Line {
     route: Route,
     label: Rect,
     show: bool,
-    tint: gpui::Hsla,
+    /// The colour that the DM gave it.
+    color: Option<gpui::Hsla>,
+    /// Selected, under the pointer, or an arrow of a selected card.
+    lit: bool,
     /// At the start and at the end.
     heads: [bool; 2],
 }
@@ -221,6 +224,14 @@ pub(super) struct Visible {
 }
 
 impl Line {
+    fn tint(&self) -> gpui::Hsla {
+        let plain = if self.lit {
+            colors().accent
+        } else {
+            colors().muted
+        };
+        self.color.unwrap_or(plain)
+    }
     fn seen(&self, revision: Revision) -> Seen {
         let index = self.route.edge;
         Seen { revision, index }
@@ -378,11 +389,7 @@ pub(super) fn visible(
             *p += layout.shift;
         }
         let active = tab.arrow() == Some(&edge.id);
-        let tint = if active || page::chosen(root, &edge.from) || page::chosen(root, &edge.to) {
-            colors().accent
-        } else {
-            edge.color().map(theme::color).unwrap_or(colors().muted)
-        };
+        let lit = active || page::chosen(root, &edge.from) || page::chosen(root, &edge.to);
         let show = !edge.label.is_empty() && (active || route.fits);
         let width = route
             .width
@@ -393,7 +400,8 @@ pub(super) fn visible(
             route,
             label,
             show,
-            tint,
+            color: edge.color().map(theme::color),
+            lit,
             heads: edge.heads(),
         };
         lines.push(line);
@@ -420,7 +428,7 @@ pub(super) fn visible(
                 .any(|c| !c.is_group() && layout.rect(c).contains(&mouse))
         {
             arrows.hot = Some(i);
-            line.tint = colors().accent;
+            line.lit = true;
             line.show = !line.edge(board).label.is_empty();
             if line.show && !line.route.fits {
                 layout.hovered_arrow.set(Some(line.route.edge));
@@ -431,14 +439,19 @@ pub(super) fn visible(
     Rc::new(arrows)
 }
 
-fn stroke(
+fn stroke(curve: [P; 4], offset: P, tint: gpui::Hsla, heads: [bool; 2], window: &mut Window) {
+    stroke_as(theme::FOCUS_WIDTH, curve, offset, tint, heads, window);
+}
+
+fn stroke_as(
+    width: Pixels,
     [a, p, q, b]: [P; 4],
     offset: P,
     tint: gpui::Hsla,
     heads: [bool; 2],
     window: &mut Window,
 ) {
-    let mut path = gpui::PathBuilder::stroke(theme::FOCUS_WIDTH);
+    let mut path = gpui::PathBuilder::stroke(width);
     path.move_to(a + offset);
     let tip = b + offset;
     path.cubic_bezier_to(tip, p + offset, q + offset);
@@ -870,13 +883,13 @@ pub(super) fn paint(arrows: Rc<Visible>, drawing: bool, moved: Option<usize>) ->
             }
             let [p, q] = line.route.controls;
             let points = &line.route.points;
-            stroke(
-                [points[0], p, q, points[16]],
-                bounds.origin,
-                line.tint,
-                line.heads,
-                window,
-            );
+            let curve = [points[0], p, q, points[16]];
+            if line.lit && line.color.is_some() {
+                // The arrow keeps its own colour inside an accent outline.
+                let (width, accent) = (theme::FOCUS_WIDTH * 3., colors().accent);
+                stroke_as(width, curve, bounds.origin, accent, line.heads, window);
+            }
+            stroke(curve, bounds.origin, line.tint(), line.heads, window);
         }
         let hover = move |mouse| arrows.hover(mouse - bounds.origin);
         let was = hover(window.mouse_position());
@@ -1380,7 +1393,7 @@ pub(super) fn target(
         .justify_center()
         .cursor_pointer()
         .on_any_mouse_down(click)
-        .child(label_words(words, line.tint));
+        .child(label_words(words, line.tint()));
     (stop.into_any_element(), Some(label.into_any_element()))
 }
 
