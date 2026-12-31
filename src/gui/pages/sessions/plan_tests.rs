@@ -5020,7 +5020,7 @@ fn prep_to_table() {
     );
     shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     let back = "Back to results: Shrine of Cinders";
-    open_fight(shell, back, "Fight · Round 1", start);
+    open_fight(shell, back, "Fight · Ended · Round 1", start);
     assert_eq!(shell.page(), Page::Run);
     // The note of the encounter goes away. The event still leads to its open run.
     let note = shell
