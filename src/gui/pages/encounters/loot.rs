@@ -199,12 +199,7 @@ impl List {
         self.change(root, words, "Undo remove loot", Some(at), Vec::new());
     }
 
-    fn add(
-        &self,
-        root: &mut SplatRoot,
-        rewards: Vec<String>,
-        at: Option<usize>,
-    ) -> bool {
+    fn add(&self, root: &mut SplatRoot, rewards: Vec<String>, at: Option<usize>) -> bool {
         if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
             self.state(root).reason = Some(loot_editor::NO_SEPARATOR.into());
             return false;
@@ -513,7 +508,8 @@ fn row(
         }
         _ => {
             let active = editing.is_some();
-            let (_, count, words) = editing.unwrap_or_else(|| (number, reward.count, reward.line(1)));
+            let (_, count, words) =
+                editing.unwrap_or_else(|| (number, reward.count, reward.line(1)));
             let change = list.edit(cx, move |root, list, words: &str| {
                 let Some(at) = root.app.encounters.loot_position(&list.key, number) else {
                     return;
@@ -534,7 +530,10 @@ fn row(
             });
             let leaving = list.clone();
             let finish = move |root: &mut SplatRoot| {
-                let edited = leaving.state(root).editing.take_if(|(row, _, _)| *row == number);
+                let edited = leaving
+                    .state(root)
+                    .editing
+                    .take_if(|(row, _, _)| *row == number);
                 if edited.is_some_and(|(_, _, words)| words.trim().is_empty()) {
                     leaving.remove(root, number, "an empty line");
                 }

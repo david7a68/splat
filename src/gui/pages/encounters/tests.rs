@@ -5089,7 +5089,11 @@ fn the_encounters_loot_list() {
     shell.click_starting(&format!("Roll gems now for the encounter loot line {at}"));
     shell.click(&format!("Remove the encounter loot line {at}"));
     shell.click("Replace roll");
-    assert_eq!(loot(&mut shell), rolled, "the other equal roll stays for play");
+    assert_eq!(
+        loot(&mut shell),
+        rolled,
+        "the other equal roll stays for play"
+    );
     shell.expect_words("The loot changed. Review the roll as new loot.");
     shell.click("Add to loot");
     assert_ne!(loot(&mut shell)[at - 1], "Roll gems");
@@ -5116,7 +5120,9 @@ fn the_encounters_loot_list() {
     shell.press("enter");
     let scarves = loot(&mut shell);
     let second = format!("Quantity for the encounter loot line {}", at + 1);
-    for (bad, removed, expected, original) in [(&quantity, at, "5", "2"), (&second, at + 1, "2", "5")] {
+    for (bad, removed, expected, original) in
+        [(&quantity, at, "5", "2"), (&second, at + 1, "2", "5")]
+    {
         shell.replace_in(bad, "0");
         shell.press("tab");
         shell.click(&format!("Remove the encounter loot line {removed}"));
@@ -5254,7 +5260,10 @@ fn loot_names_the_row_of_each_creature_with_the_same_name() {
     ready(&mut shell);
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
-    let wolves: Vec<_> = shell.roster_lines().into_iter().enumerate()
+    let wolves: Vec<_> = shell
+        .roster_lines()
+        .into_iter()
+        .enumerate()
         .filter(|(_, row)| row.name == "Cinder Wolf")
         .map(|(at, row)| (format!("Cinder Wolf (row {})", at + 1), row.key))
         .collect();

@@ -281,10 +281,19 @@ impl Encounters {
     }
 
     fn loot_fields(&mut self, key: &str) -> Option<&mut LootFields> {
-        let lists = if self.open.draft.as_ref().is_some_and(|draft| draft.owns_input(key)) {
+        let lists = if self
+            .open
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.owns_input(key))
+        {
             &mut self.open.draft.as_mut()?.doc.loot_fields
         } else {
-            &mut self.open.all_groups_mut().find(|group| group.owns_input(key))?.loot_fields
+            &mut self
+                .open
+                .all_groups_mut()
+                .find(|group| group.owns_input(key))?
+                .loot_fields
         };
         Some(lists.entry(key.to_owned()).or_default())
     }
@@ -303,7 +312,10 @@ impl Encounters {
     }
 
     pub fn loot_position(&mut self, key: &str, number: usize) -> Option<usize> {
-        self.loot_fields(key)?.numbers.iter().position(|n| *n == number)
+        self.loot_fields(key)?
+            .numbers
+            .iter()
+            .position(|n| *n == number)
     }
 
     pub fn loot_roll(&mut self, key: &str) -> Option<Roll> {
@@ -345,7 +357,10 @@ impl Encounters {
                 draft.loot = lines;
             }
             _ => {
-                if self.row(key).is_none_or(|row| Overrides::parse(&row.overrides).is_err()) {
+                if self
+                    .row(key)
+                    .is_none_or(|row| Overrides::parse(&row.overrides).is_err())
+                {
                     return false;
                 }
                 let joined = content::loot::parts(&lines.join(";")).join("; ");
@@ -373,7 +388,9 @@ impl Encounters {
             .map(|(at, (number, line))| LootLine {
                 number,
                 line,
-                typed: self.typed(key, &format!("loot line {at}")).map(str::to_owned),
+                typed: self
+                    .typed(key, &format!("loot line {at}"))
+                    .map(str::to_owned),
             })
             .collect()
     }
@@ -392,7 +409,11 @@ impl Encounters {
         }
         for at in 0..old.max(draft.len()) {
             let field = format!("loot line {at}");
-            self.set_typed(key, &field, draft.get(at).and_then(|line| line.typed.clone()));
+            self.set_typed(
+                key,
+                &field,
+                draft.get(at).and_then(|line| line.typed.clone()),
+            );
         }
         true
     }
@@ -427,11 +448,14 @@ impl Encounters {
         let Some(fields) = self.loot_fields(key) else {
             return false;
         };
-        lines.splice(start..end, rewards.into_iter().map(|line| LootLine {
-            number: fields.fresh(),
-            line,
-            typed: None,
-        }));
+        lines.splice(
+            start..end,
+            rewards.into_iter().map(|line| LootLine {
+                number: fields.fresh(),
+                line,
+                typed: None,
+            }),
+        );
         if !self.put_loot(key, &lines) {
             return false;
         }
@@ -439,17 +463,19 @@ impl Encounters {
         let key = key.to_owned();
         let object = format!("{opening}:loot:{key}");
         let id = design::ResultOrder::step(design::HasUndo::Now);
-        self.open.row_acts.swap_at(id, object, words, undo, move |world| {
-            if world.result_owner(owner) != Some(opening)
-                || world.loot_draft(&key) != after
-                || !world.put_loot(&key, &before)
-            {
-                return Err("The loot changed. Splat kept the current list.".into());
-            }
-            std::mem::swap(&mut before, &mut after);
-            world.open.row_acts.show_result(id);
-            Ok(())
-        });
+        self.open
+            .row_acts
+            .swap_at(id, object, words, undo, move |world| {
+                if world.result_owner(owner) != Some(opening)
+                    || world.loot_draft(&key) != after
+                    || !world.put_loot(&key, &before)
+                {
+                    return Err("The loot changed. Splat kept the current list.".into());
+                }
+                std::mem::swap(&mut before, &mut after);
+                world.open.row_acts.show_result(id);
+                Ok(())
+            });
         self.open.row_acts.owned_by(opening);
         true
     }

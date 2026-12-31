@@ -2623,12 +2623,18 @@ fn undo_puts_back_only_what_its_act_left() {
     let [scout, guard] = [0, 1].map(|at| desk.keys()[at].clone());
     let link = "[[Silver/Key|2× Key]]";
     for (key, reward, label) in [(&scout, link, "Undo keys"), (&guard, "A bell", "Undo bell")] {
-        assert!(desk.page.change_loot(key, None, vec![reward.into()], reward.into(), label));
+        assert!(
+            desk.page
+                .change_loot(key, None, vec![reward.into()], reward.into(), label)
+        );
     }
     assert_eq!(desk.undo("Undo keys"), None);
     assert!(desk.page.loot(&scout).is_empty());
     let redo = desk.page.open.row_acts.next(true).expect("Redo the keys");
-    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.open.row_acts, redo.id), None);
+    assert_eq!(
+        acts::undo(&mut desk.page, |p| &mut p.open.row_acts, redo.id),
+        None
+    );
     assert_eq!(desk.page.loot(&scout), [link]);
     assert_eq!(desk.page.loot(&guard), ["A bell"]);
     assert_eq!(desk.undo("Undo keys"), None);
@@ -3069,7 +3075,8 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
         replace: Some((1, gems.into())),
         ..Default::default()
     };
-    desk.page.set_typed(&guard, ROLL, Some(serde_json::to_string(&pending).unwrap()));
+    desk.page
+        .set_typed(&guard, ROLL, Some(serde_json::to_string(&pending).unwrap()));
     let target = |desk: &Desk| {
         let json = desk.page.typed(&guard, ROLL).unwrap();
         let roll = serde_json::from_str::<crate::loot_editor::Roll>(json).unwrap();
@@ -3077,7 +3084,13 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
         roll.replace.unwrap().0
     };
     let remove = |desk: &mut Desk| {
-        assert!(desk.page.change_loot(&guard, Some(0), vec![], "Removed roll".into(), "Undo remove loot"));
+        assert!(desk.page.change_loot(
+            &guard,
+            Some(0),
+            vec![],
+            "Removed roll".into(),
+            "Undo remove loot"
+        ));
     };
     remove(&mut desk);
     assert_eq!(target(&desk), 0, "the chosen roll moved to the first line");
@@ -3086,7 +3099,10 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     assert_eq!(desk.undo("Undo remove loot"), None);
     assert_eq!(target(&desk), 0);
     let redo = desk.page.open.row_acts.next(true).unwrap();
-    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.open.row_acts, redo.id), None);
+    assert_eq!(
+        acts::undo(&mut desk.page, |p| &mut p.open.row_acts, redo.id),
+        None
+    );
     desk.restart(&mut drafts);
     desk.page.read_owned_groups();
     assert_eq!(desk.page.loot(&guard), [gems]);

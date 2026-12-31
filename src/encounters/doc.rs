@@ -888,7 +888,10 @@ impl<M: Kind> Doc<M> {
         }
         fresh.typed = std::mem::take(&mut self.typed);
         fresh.loot_fields = std::mem::take(&mut self.loot_fields);
-        fresh.loot_fields.values_mut().for_each(view::LootFields::reread);
+        fresh
+            .loot_fields
+            .values_mut()
+            .for_each(view::LootFields::reread);
         fresh.disk = std::mem::take(&mut self.disk);
         *self = fresh;
         Ok(())
