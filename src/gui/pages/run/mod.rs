@@ -165,12 +165,20 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     } else if !side_open {
         let from = field.take();
         if run.page.lookup_open && !in_fight {
-            window.focus(&root.focus, cx);
+            let owner = window.focused(cx).unwrap_or_else(|| root.focus.clone());
             if let Some((_, here)) = from.filter(|(id, _)| *id == run.id()) {
-                here.resume(&root.focus, window, cx);
+                here.resume(&owner, window, cx);
             }
             // A new target can have replaced the field while the DM read.
-            kit::pane_step::Origin::control(&root.focus).resume(&root.focus, window, cx);
+            kit::pane_step::Origin::control(&root.focus).resume(&owner, window, cx);
+            // A rail button is still on screen, so focus loss alone cannot restore the field.
+            window.defer(cx, move |window, cx| {
+                if owner.is_focused(window)
+                    && let Some(target) = kit::pane_step::back(window, cx)
+                {
+                    window.focus(&target, cx);
+                }
+            });
         }
     }
     run.refresh_portraits();
