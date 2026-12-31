@@ -1035,9 +1035,19 @@ fn discarded_npc_layout() {
         |shell| {
             let undo = "Undo discard of Nessa Grey";
             let card = expect_draft_picker(shell);
-            shell.expect_unclipped("Save NPC");
+            let save_key = |shell: &mut Shell, key: &str| {
+                let save = shell.expect_unclipped("Save NPC");
+                let shown = shell.texts().into_iter().any(|(words, at)| {
+                    words == key && save.intersect(&at) == at
+                });
+                assert!(shown, "Save NPC must show {key}");
+            };
+            save_key(shell, "Enter");
             // The last field must remain reachable when the fields scroll.
-            shell.press("tab tab tab tab tab tab tab");
+            shell.press("tab");
+            shell.expect_focus("NPC name");
+            save_key(shell, "Ctrl+S");
+            shell.press("tab tab tab tab tab tab");
             shell.expect_unclipped("NPC want");
             shell.replace_in("NPC name", "Nessa Grey");
             shell.capture_step("session-npc-card");
@@ -1063,6 +1073,10 @@ fn discarded_npc_layout() {
                 let row = shell.target_starting(command);
                 shell.expect_unclipped(&row);
             }
+            let table = shell.target_starting("Insert table");
+            let table = shell.expect_unclipped(&table);
+            let shown = shell.drawn_in(table);
+            assert!(shown.contains("3 × 3") && shown.contains("/4x3"), "{shown}");
             shell.capture_step("session-commands__menu");
             shell.type_text("cre");
             for command in ["NPC", "location", "organization", "event", "storyline"] {
@@ -1191,7 +1205,18 @@ fn notebook_layout() {
         Seed::Campaign,
         |shell| {
             shell.click("Session");
-            fixture_session(shell, "Watch at the ford");
+            shell.press("ctrl-n");
+            shell.fixture_text("Watch at the ford");
+            shell.press("escape");
+            let resume = shell.expect_unclipped("Continue session draft");
+            let folder = shell.expect_unclipped("Edit session folder");
+            assert_eq!(resume.center().y, folder.center().y);
+            capture(shell, "first-draft");
+            shell.click("id:session-actions-button");
+            shell.expect_unclipped(Query::menu("Continue session draft…"));
+            shell.press("escape ctrl-n");
+            assert_eq!(shell.session_form().title, "Watch at the ford");
+            shell.click("Create session");
             let first_line = |shell: &mut Shell, words: &str| {
                 shell.text_bounds(|line| line == words).unwrap().top()
             };
@@ -1237,7 +1262,12 @@ fn notebook_layout() {
             capture(shell, "new");
             shell.fixture_text("The drowned bell");
             shell.press("escape");
-            shell.expect_unclipped("Unsaved session The drowned bell");
+            let name = "Unsaved session The drowned bell";
+            let held = shell.expect_unclipped(name);
+            let shown = shell.drawn_in(held);
+            assert!(shown.contains("The drown"), "the draft title in {shown:?}");
+            shell.screen_reader();
+            assert_eq!(shell.accessible("Link", name)["description"], "Show the unsaved session The drowned bell");
             capture(shell, "held");
             shell.click_starting("Unsaved session");
             shell.click("Create session");
@@ -1417,14 +1447,59 @@ fn notebook_layout() {
                 assert_eq!(left.bottom(), main.bottom(), "one bottom edge");
             }
             shell.expect_unclipped("Markdown in left editor");
+            let lower = shell.focus_note_at(original.find("boat").unwrap());
             shell.click("Left note text");
+            let upper = shell.read(|root| super::note::left_editor(root).unwrap());
+            let bell = original.find("bell").unwrap();
+            shell.update(|_, window, cx| upper.set_caret(bell, window, cx));
             shell.press("ctrl-h");
             shell.type_text("Mara");
             capture(shell, "editor-replace");
             shell.expect_unclipped("Replace all");
+            shell.expect_words("No matches");
+            for action in ["Replace", "Replace all"] {
+                assert_eq!(shell.accessible("Button", action)["description"], "Find a match first.");
+            }
+            let stacked = left.bottom() < main.top();
+            let upper_now = shell.expect_unclipped("Left note text");
+            let lower_now = shell.expect_unclipped("Note text");
+            if stacked {
+                assert_eq!(upper_now.top(), left.top());
+                assert_eq!(lower_now.bottom(), main.bottom());
+                assert!(upper_now.size.height > left.size.height);
+                assert!(lower_now.size.height < main.size.height);
+            } else {
+                assert_eq!((main, left), (lower_now, upper_now));
+            }
+            shell.replace_in("Find", "bell");
+            shell.expect_words("1 of 1");
+            for (action, hint) in [
+                ("Replace", "Replace this match (Enter in the field)"),
+                ("Replace all", "Replace every editable match (Ctrl+Alt+Enter)"),
+            ] {
+                assert_eq!(shell.accessible("Button", action)["description"], hint);
+            }
+            shell.update_and_notify(|root| root.app.sessions.party_bar = Some(true));
+            shell.settle();
+            let party = shell.expect_unclipped("party-bar-items");
+            shell.expect_unclipped("Hide the party");
+            let hit = shell.current_match().expect("the bell between the two headings");
+            let reading = shell.inspect(|cx| {
+                for note in [&upper, &lower] {
+                    let area = note.scroll(cx).bounds();
+                    let caret = note.caret_bounds(cx).expect("a caret in each editor");
+                    assert!(area.top() <= caret.top() && caret.bottom() <= area.bottom(), "{caret:?} in {area:?}");
+                    assert!(area.bottom() <= party.top());
+                }
+                upper.scroll(cx).bounds()
+            });
+            assert_eq!(reading.intersect(&hit), hit);
+            assert!(reading.size.height >= Type::Prose.line_px() * 3., "{reading:?}");
+            capture(shell, "editor-match-party");
+            shell.update_and_notify(|root| root.app.sessions.party_bar = None);
+            shell.press("escape ctrl-a");
             assert_eq!(main, shell.expect_unclipped("Note text"));
             assert_eq!(left, shell.expect_unclipped("Left note text"));
-            shell.press("escape ctrl-a");
             let reference = automatic.then(|| {
                 shell.choose_menu("Left panel view", "Compare");
                 let crossing =
@@ -1458,7 +1533,7 @@ fn notebook_layout() {
                 "a letter replaces nothing"
             );
             assert_ne!(after, before);
-            (draft.size, reference, writing.size)
+            (draft.size, reference, writing.size, reading.size)
         },
     );
     // The last session beside the form: more of it on each line, and more lines of a long one.
@@ -1474,6 +1549,11 @@ fn notebook_layout() {
     );
     // With the reference and Lookup both open, the draft gains room too.
     let writing = views.map(|view| view.2);
+    let reading = views.map(|view| view.3);
+    assert!(reading.minimum.height < reading.narrow.height);
+    assert!(reading.minimum.width < reading.compact.width);
+    assert!(reading.compact.height < reading.desktop.height);
+    assert!(reading.desktop.height < reading.tall.height);
     assert!(writing.minimum.width < writing.compact.width);
     assert!(writing.compact.width >= px(400.), "{writing:?}");
     assert!(writing.compact.width < writing.desktop.width);
@@ -2081,7 +2161,7 @@ fn a_form_creates_and_edits_a_session() {
     assert_eq!(shell.session_form().date, "2024-02-29");
     shell.capture("session-notes__02-session-form__1200x800");
     shell.press("escape");
-    shell.click("New session");
+    shell.click("Continue session draft");
     assert_eq!(shell.session_form().title, TITLE, "Escape keeps the form");
     shell.press("ctrl-s");
     let template = note_words(&mut shell);
@@ -3854,10 +3934,14 @@ fn the_comparison_picker_shows_the_end_of_long_titles() {
         };
         // A cut label and a cut hint can both report the whole string. Read the painted words.
         let says = |shell: &mut Shell, n| {
-            shell
-                .drawn_words()
-                .iter()
-                .any(|(words, _)| words == &label(n))
+            let drawn = shell.drawn_words();
+            let hint = drawn.iter().find(|(words, _)| words == &label(n));
+            let date = if n == 3 { "2030-01-17" } else { "2030-01-24" };
+            let row = shell.expect_unclipped(&format!("{} · Planned · {date}", label(n)));
+            for (fact, area) in [("Planned", row), (date, row), ("2024-01-03", list)] {
+                assert!(drawn.iter().any(|(words, at)| words == fact && area.contains(&at.center())), "{fact}");
+            }
+            hint.is_some_and(|(_, at)| at.top() >= list.bottom())
         };
         let keys = [3, 4].map(|n| {
             shell.press("up");
@@ -3881,8 +3965,13 @@ fn the_comparison_picker_shows_the_end_of_long_titles() {
         shell.press("ctrl-shift-p up enter");
         shell.expect_words(&label(4));
         assert_eq!(shell.selected_session(), open);
-        (keys, mouse)
+        (keys, mouse, list.size)
     });
+    assert!(views.minimum.2.width < views.compact.2.width);
+    assert!(views.compact.2.width < views.desktop.2.width);
+    assert!(views.desktop.2.width < views.full_4k.2.width);
+    assert_eq!(views.minimum.2.height, views.narrow.2.height, "all three rows fit");
+    assert_eq!(views.desktop.2.height, views.tall.2.height);
     for view in [
         views.minimum,
         views.narrow,
@@ -3891,7 +3980,7 @@ fn the_comparison_picker_shows_the_end_of_long_titles() {
         views.tall,
         views.full_4k,
     ] {
-        assert_eq!(view, ([true; 2], [true; 2]), "{views:?}");
+        assert_eq!((view.0, view.1), ([true; 2], [true; 2]), "{views:?}");
     }
 }
 

@@ -15,7 +15,7 @@ type Visible = Rc<Cell<Bounds<Pixels>>>;
 enum Place {
     Pointer,
     Control(Visible),
-    Picker(Visible),
+    Picker(Visible, Option<Pixels>),
     Above(Visible),
     Line(Bounds<Pixels>),
 }
@@ -26,9 +26,10 @@ impl Place {
         let area = match self {
             Self::Pointer => return tip,
             Self::Control(at) => at.get(),
-            Self::Picker(at) => {
+            Self::Picker(at, after) => {
                 let row = at.get();
-                if let Some(room) = beside(row) {
+                let (room, after) = (beside(row), *after);
+                if room.is_some() || after.is_some() {
                     // A hover can be on the cut label itself. Use the same place for its
                     // hint, the enclosing row's hint and the keyboard hint.
                     return div().child(
@@ -41,7 +42,22 @@ impl Place {
                                     window,
                                     cx,
                                 );
-                                tip.prepaint_at(room.position(size, window), window, cx);
+                                let viewport = window.viewport_size();
+                                let end = viewport.height - S - size.height;
+                                let down = row.bottom() + XS;
+                                let x = row.left().min(viewport.width - S - size.width).max(S);
+                                let position = if let Some(after) = after
+                                    && down + after <= end
+                                {
+                                    gpui::point(x, down + after)
+                                } else if let Some(room) = room {
+                                    room.position(size, window)
+                                } else if down <= end {
+                                    gpui::point(x, down)
+                                } else {
+                                    gpui::point(x, (row.top() - XS - size.height).max(S))
+                                };
+                                tip.prepaint_at(position, window, cx);
                                 tip
                             },
                             |_, mut tip, window, cx| tip.paint(window, cx),
@@ -185,6 +201,11 @@ fn wrapped(words: SharedString, width: Pixels) -> gpui::Div {
     tip.whitespace_normal()
 }
 
+fn title_lines(height: Pixels) -> usize {
+    let room = height - (XS + HAIRLINE_WIDTH) * 2.;
+    (room / Type::Small.line_px()).max(1.) as usize
+}
+
 /// The hint of the innermost control or row that heard the last move of the pointer. Cut words
 /// share its place.
 #[derive(Clone)]
@@ -234,14 +255,17 @@ pub(crate) fn forget_on_move() -> impl IntoElement {
 pub(super) struct ChoiceHint {
     words: SharedString,
     row: Visible,
+    /// For a title above or beside facts, leave these other rows in view too.
+    after: Option<Pixels>,
     cut: Cell<bool>,
 }
 
 impl ChoiceHint {
-    pub(super) fn new(words: SharedString) -> Rc<Self> {
+    pub(super) fn new(words: SharedString, after: Option<Pixels>) -> Rc<Self> {
         Rc::new(Self {
             words,
             row: Visible::default(),
+            after,
             cut: Cell::new(false),
         })
     }
@@ -255,9 +279,11 @@ impl ChoiceHint {
             row.set(bounds.intersect(&window.content_mask().bounds));
         });
         let hint = keyboard.map(|(id, side)| {
-            super::layer::passive_at(&id, side, move |width, _| {
+            super::layer::passive_at(&id, side, move |width, height| {
                 if self.cut.get() {
-                    wrapped(self.words.clone(), width).into_any_element()
+                    wrapped(self.words.clone(), width)
+                        .when(self.after.is_some(), |tip| tip.line_clamp(title_lines(height)))
+                        .into_any_element()
                 } else {
                     div().into_any_element()
                 }
@@ -271,7 +297,7 @@ impl ChoiceHint {
 pub(super) fn whole_words(
     words: SharedString,
     at: Bounds<Pixels>,
-    keyboard: Option<(&gpui::ElementId, Pixels, super::layer::Side)>,
+    keyboard: Option<(&gpui::ElementId, super::layer::Side)>,
     choice: Option<&ChoiceHint>,
 ) -> AnyElement {
     // Equal words can be cut twice in one row, so the place is the name.
@@ -279,20 +305,17 @@ pub(super) fn whole_words(
     let place = div().id(SharedString::from(id)).size_full();
     let picker = choice.map(|choice| {
         choice.cut.set(true);
-        Place::Picker(choice.row.clone())
+        Place::Picker(choice.row.clone(), choice.after)
     });
     let words = choice.map_or(words, |choice| choice.words.clone());
     place
-        .when_some(keyboard, |place, (id, gap, side)| {
+        .when_some(keyboard, |place, (id, side)| {
             let whole = words.clone();
             place
                 .relative()
                 .child(super::layer::passive_at(id, side, move |width, height| {
                     // The label's ellipsis also applies here. Let the hint use every line that fits.
-                    let room = height - (gap + XS + HAIRLINE_WIDTH) * 2.;
-                    let lines = (room / Type::Small.line_px()).max(1.) as usize;
-                    let tip = wrapped(whole, width).line_clamp(lines);
-                    div().py(gap).child(tip).into_any_element()
+                    wrapped(whole, width).line_clamp(title_lines(height)).into_any_element()
                 }))
         })
         .tooltip(move |window, cx| {
@@ -359,7 +382,7 @@ pub(super) fn on_control(element: Control, words: SharedString) -> Control {
 
 pub(super) fn picker_row(element: Control, words: SharedString) -> Control {
     let (element, at) = visible_part(element);
-    hinted(element, words, Place::Picker(at))
+    hinted(element, words, Place::Picker(at, None))
 }
 
 /// Keep both the element and the words below it in view.

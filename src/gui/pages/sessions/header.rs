@@ -64,7 +64,7 @@ fn action_menu(
     let subject = open.map_or("the Session page", |_| "this session");
     let menu = kit::MenuButton::more(menu_id(root), "session-actions-button", subject)
         .item(
-            kit::MenuItem::new("New session…")
+            kit::MenuItem::new(format!("{}…", super::new_label(&root.app.sessions)))
                 .icon(icons::ADD)
                 .key(kit::new_key::CHORD.words())
                 .blocked(blocked)

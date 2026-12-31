@@ -483,6 +483,8 @@ pub(crate) struct Label {
 pub(in crate::gui::kit) enum CutHint {
     Hover,
     Choice(Rc<kit::tooltip::ChoiceHint>),
+    /// The draft icon still identifies the link when its prefix leaves no room for the name.
+    DraftName(SharedString),
     /// One part of a line that needs the other part to identify it.
     Together(SharedString),
     /// Keep the identifying parts of a path before the other detail.
@@ -490,7 +492,7 @@ pub(in crate::gui::kit) enum CutHint {
     /// Keep a search hit and the label before its excerpt.
     Match(crate::gui::theme::Type, usize, Range<usize>),
     /// Show the full name while the keyboard is here, clear of the rest of the row.
-    Keyboard(ElementId, Pixels, kit::layer::Side),
+    Keyboard(ElementId, kit::layer::Side),
     Silent,
 }
 
@@ -725,6 +727,7 @@ impl Element for Label {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let short = match &self.cut_hint {
+            CutHint::DraftName(name) if self.cut(window).is_some() => Some(name.to_string()),
             CutHint::File(end) => kit::text::short_file(
                 &self.words[..*end],
                 &self.text.layout().text(),
@@ -769,7 +772,7 @@ impl Element for Label {
         }
         if self.links.is_empty() {
             let keyboard = match &self.cut_hint {
-                CutHint::Keyboard(id, gap, side) => Some((id, *gap, *side)),
+                CutHint::Keyboard(id, side) => Some((id, *side)),
                 _ => None,
             };
             let cut = self.cut(window)?;

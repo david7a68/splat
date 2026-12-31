@@ -68,10 +68,10 @@ pub fn reading(words: impl Into<SharedString>) -> Div {
 }
 
 pub fn status(status: &Status) -> Div {
-    status_line(status, false)
+    status_line(status, false, None)
 }
 
-fn status_line(status: &Status, underlined: bool) -> Div {
+fn status_line(status: &Status, underlined: bool, draft_name: Option<SharedString>) -> Div {
     flex_row()
         .items_start()
         .min_w_0()
@@ -92,7 +92,11 @@ fn status_line(status: &Status, underlined: bool) -> Div {
                 .when(underlined, |word| word.underline());
             #[cfg(test)]
             let word = super::shown_text(word, &status.word);
-            word.child(super::markdown::select::label(status.word.clone()))
+            let label = super::markdown::select::label(status.word.clone());
+            word.child(match draft_name {
+                Some(name) => label.cut_hint(super::markdown::select::CutHint::DraftName(name)),
+                None => label,
+            })
         }))
 }
 
@@ -100,6 +104,7 @@ fn status_line(status: &Status, underlined: bool) -> Div {
 pub struct StatusLink {
     press: Press,
     status: Status,
+    draft_name: Option<SharedString>,
     opens: Option<(bool, &'static str)>,
 }
 
@@ -107,11 +112,17 @@ pub fn status_link(id: impl Into<ElementId>, status: Status) -> StatusLink {
     StatusLink {
         press: Press::new(id, status.word.clone(), gpui::Role::Link),
         status,
+        draft_name: None,
         opens: None,
     }
 }
 
 impl StatusLink {
+    pub(super) fn draft_name(mut self, name: &str) -> Self {
+        self.draft_name = (!name.trim().is_empty()).then(|| name.trim().to_owned().into());
+        self
+    }
+
     pub(super) fn named(mut self, id: ElementId) -> Self {
         self.press.id = id;
         self
@@ -161,7 +172,7 @@ impl RenderOnce for StatusLink {
             .cursor_pointer()
             .hover(|s| s.bg(c.hover));
         let link = match self.opens {
-            None => link.child(status_line(&self.status, true)),
+            None => link.child(status_line(&self.status, true, self.draft_name)),
             Some((open, glyph)) => super::menu::trigger(link, open)
                 .gap(XS)
                 .child(status(&self.status))

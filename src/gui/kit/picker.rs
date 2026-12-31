@@ -6,7 +6,7 @@ use super::{KeyList, ListCommand, Row, TextField, child, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, TypeFace, XS, colors,
+    Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors,
 };
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
@@ -425,6 +425,7 @@ enum RowForm {
 
 enum DetailHint {
     Choice { focused: bool },
+    Title { after: Pixels, focused: bool },
     IfCut(Pixels),
     FileKey { width: Pixels, focused: bool },
 }
@@ -1198,6 +1199,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         choices.form,
                         RowForm::Line | RowForm::TwoLines | RowForm::Command
                     );
+                let after = if whole_list {
+                    choices.row_height() * (layout.count() - row - 1) as f32
+                } else {
+                    Pixels::ZERO
+                };
                 let active = (active == Some(row)).then(|| {
                     // Never count rows outside the viewport as space beside the active row.
                     if !whole_list && !keyed && !ordinary {
@@ -1210,11 +1216,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     super::layer::Side::List {
                         beside: keyed || ordinary,
                         before: clear_above.then(|| choices.row_height() * row as f32),
-                        after: if whole_list {
-                            choices.row_height() * (layout.count() - row - 1) as f32
-                        } else {
-                            Pixels::ZERO
-                        },
+                        after,
                     }
                 });
                 let keyboard = active.is_some() && window.last_input_was_keyboard();
@@ -1233,6 +1235,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         && (state.list.focused(window)
                             || (!choices.popup && super::field::typing(window)));
                     Some(DetailHint::Choice { focused })
+                } else if matches!(choices.form, RowForm::Wide | RowForm::Stacked) {
+                    Some(DetailHint::Title { after, focused: keyboard })
                 } else if keyboard {
                     width
                         .filter(|_| state.list.focused(window) || super::field::typing(window))
@@ -1270,25 +1274,27 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             name.push_str(&format!(" · {fact}"));
         }
         let choice_hint = matches!(detail_hint, Some(DetailHint::Choice { .. }))
-            .then(|| super::tooltip::ChoiceHint::new(name.clone().into()));
+            .then(|| super::tooltip::ChoiceHint::new(name.clone().into(), None));
         let hint_for = |otherwise| match &choice_hint {
             Some(hint) => CutHint::Choice(hint.clone()),
             None => otherwise,
         };
-        // On a new choice the number that makes the name free may be at its very end.
-        let show_title = matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
-            || (matches!(detail_hint, Some(DetailHint::IfCut(_))) && row.detail.is_none());
-        let hint = if let Some(side) = active
+        // In a wide or stacked list the facts stay on the row. Anchor the title to
+        // the whole row so neither the pointer nor the keyboard covers its facts.
+        let title_hint = match detail_hint {
+            Some(DetailHint::Title { after, .. }) => {
+                Some(super::tooltip::ChoiceHint::new(words.clone(), Some(after)))
+            }
+            _ => None,
+        };
+        let hint = if let Some(hint) = &title_hint {
+            CutHint::Choice(hint.clone())
+        } else if let Some(side) = active
             && window.last_input_was_keyboard()
-            && show_title
-            && !keyed
+            && matches!(detail_hint, Some(DetailHint::IfCut(_)))
+            && row.detail.is_none()
         {
-            let gap = if below {
-                Type::Small.line_px()
-            } else {
-                Pixels::ZERO
-            };
-            CutHint::Keyboard(child(&self.choices.id, "active-title"), gap, side)
+            CutHint::Keyboard(child(&self.choices.id, "active-title"), side)
         } else {
             CutHint::Hover
         };
@@ -1422,9 +1428,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
         let line = flex_row().items_baseline().gap(XS);
-        let anchor = choice_hint.map(|hint| {
+        let anchor = choice_hint.or(title_hint).map(|hint| {
             let keyboard = active
-                .filter(|_| matches!(detail_hint, Some(DetailHint::Choice { focused: true })))
+                .filter(|_| matches!(detail_hint, Some(DetailHint::Choice { focused: true } | DetailHint::Title { focused: true, .. })))
                 .map(|side| (child(&self.choices.id, "active-detail"), side));
             hint.anchor(keyboard)
         });

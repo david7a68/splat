@@ -81,17 +81,33 @@ pub(crate) fn sources(
     rows
 }
 
+pub(crate) enum SaveKey {
+    Note,
+    Card,
+    Hidden,
+}
+
+impl SaveKey {
+    pub(crate) fn on_card(active: bool) -> Self {
+        if active { Self::Card } else { Self::Hidden }
+    }
+}
+
 pub(crate) fn actions(
     [save_id, again_id, discard_id, undo_id]: [ElementId; 4],
     path: &Result<String, String>,
-    shortcut: bool,
+    shortcut: SaveKey,
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     again_act: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     discard: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     undo: Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>,
 ) -> gpui::Div {
-    let save = kit::Button::primary(save_id, "Save NPC")
-        .key_when("Ctrl+S", shortcut)
+    let button = kit::Button::primary(save_id, "Save NPC");
+    let save = match shortcut {
+        SaveKey::Note => button.key("Enter"),
+        SaveKey::Card => button.key("Ctrl+S"),
+        SaveKey::Hidden => button.key_when("Ctrl+S", false),
+    }
         .blocked(path.as_ref().err().cloned())
         .on_click(save);
     let again = kit::Button::secondary(again_id, "Reroll all").icon(icons::DICE);

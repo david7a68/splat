@@ -75,7 +75,7 @@ impl Command {
             Self::GenerateNpc if links.held_npc().is_some() => "Continue the NPC draft".into(),
             Self::GenerateNpc => "Roll a new NPC and link it".into(),
             Self::Image => "PNG, JPEG or WebP".into(),
-            Self::Table(_) if !alone => "3 × 3 · Set size with /4x3".into(),
+            Self::Table(_) if !alone => "3 × 3 · Try /4x3".into(),
             Self::Table(Ok(size)) if !previews(size) => {
                 let (rows, columns) = (size.rows(), size.columns());
                 format!("{rows} × {columns} · First row is the header")

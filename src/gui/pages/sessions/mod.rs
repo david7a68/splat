@@ -506,6 +506,22 @@ fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) ->
         .child(file.flex_1().flex_grow(2.).min_w_0())
 }
 
+fn new_label(sessions: &Sessions) -> &'static str {
+    if sessions.gv_none_yet() && sessions.held_new().is_some() {
+        "Continue session draft"
+    } else {
+        "New session"
+    }
+}
+
+fn first_session(sessions: &Sessions, primary: bool, cx: &Context<SplatRoot>) -> kit::Button {
+    let label = new_label(sessions);
+    kit::Button::primary_when(primary, "session-empty-new", label)
+        .opens_form()
+        .hint(kit::new_key::hint(label))
+        .on_click(kit::clicked(cx, new_item))
+}
+
 /// The folder has notes from before Splat. The button uses the rows the DM saw.
 fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let old = root.app.sessions.old_notes().clone();
@@ -594,10 +610,7 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let heads = kit::h_flex().pl(edge).pr(edge + theme::SCROLL_BAR_WIDTH);
     let heads = old_note_line(heads, words);
 
-    let new = kit::Button::primary_when(count == 0, "session-empty-new", "New session")
-        .opens_form()
-        .hint(kit::new_key::hint("New session"))
-        .on_click(kit::clicked(cx, new_item));
+    let new = first_session(&root.app.sessions, count == 0, cx);
     let scope = crate::design::count(
         count,
         "numbered note as a session",
@@ -662,12 +675,13 @@ fn notes_view(
         let content = if sessions.gv_none_yet() && !sessions.old_notes().rows.is_empty() {
             old_notes(root, window, cx)
         } else if sessions.gv_none_yet() {
-            let button = kit::Button::primary("session-empty-new", "New session")
-                .opens_form()
-                .hint(kit::new_key::hint("New session"))
-                .on_click(kit::clicked(cx, new_item));
+            let button = first_session(sessions, true, cx);
             let folder = sessions.saved_folder();
             let (title, detail) = match sessions.known_empty() {
+                true if sessions.held_new().is_some() => (
+                    "No session notes yet",
+                    format!("Splat reads them from {folder}. Your first session is still a draft."),
+                ),
                 true => (
                     "No session notes yet",
                     format!("Splat reads them from {folder}. Start the first one from a template."),
