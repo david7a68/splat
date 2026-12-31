@@ -148,8 +148,10 @@ impl Work {
         cx: &mut gpui::Context<SplatRoot>,
     ) {
         if root.app.campaigns.active_id() == self.campaign {
-            // Give page keys to the destination. Its editor can then take focus as usual.
-            window.focus(&root.focus, cx);
+            // A waiting Timeline draft has no editor to take the page keys from the rail.
+            if self.draft == key::TIMELINE_FAILED {
+                window.focus(&root.focus, cx);
+            }
             (self.open)(root);
         }
     }

@@ -1694,7 +1694,7 @@ not in it: only its editor says `Saving…` and `Saved`. The line turns to the `
 save or the draft file failed. Only a successful write of the file earns `Saved`.
 
 - **A row opens its own work.** The press shows the DM's words, also when their field was closed.
-  From the menu or close prompt, send the keyboard to the destination page so its editor can take it. Another open
+  From the menu or close prompt, give a waiting Timeline draft its page keys. Another open
   form keeps its draft and gives way. A search or a tab that hides the object gives way too. A paused fight
   shows its row in Ready, where Resume is.
 - If a changed file keeps the Library from opening another entry draft or the package form, show the
@@ -5453,9 +5453,10 @@ A session filter sets this destination until the filter clears. A choice in **Ad
 the DM leaves Timeline. Play stays in its own session.
 When there are no choices, **Add to** and the **Session** field of an unassigned event say
 `No sessions yet`. If Splat cannot list the folder, both show the sidebar’s folder warning
-until the next good read. Check for a missing folder even between scans. While it is
-unavailable, omit **New session** here and show the same warning on a journey check
-that needs a session. Keep the incomplete-list warning when the folder is accessible.
+until the next good read. Check for a missing folder even between scans. While the folder is
+missing, omit **New session** here and show the same warning on a journey check
+that needs a session. If the folder exists but its list is incomplete or unreadable,
+keep the warning and the route to a new draft.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
 Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of more

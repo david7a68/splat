@@ -238,7 +238,7 @@ fn follow(root: &mut SplatRoot) {
         &root.ctx,
     );
     root.pages.timeline.missing_folder = if page.session_choices.is_empty() {
-        sessions.folder_word()
+        sessions.absent_folder_warning()
     } else {
         None
     };
