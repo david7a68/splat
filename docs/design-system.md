@@ -3037,7 +3037,7 @@ Zoom keys work anywhere while the board is visible, except in a text field, menu
 When a control disappears, the board takes its keyboard. A restored card takes it if its title is visible.
 Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores 100%.
 **Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Shift+2 does the same
-for the selected cards or the group that has the keyboard, and puts them in the middle. Keep card actions available at every zoom.
+for the selected cards or the group that has the keyboard, and puts them in the middle with their actions above them. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
 An Undo of an added card keeps the note. Redo first checks that its file still exists and a typed note

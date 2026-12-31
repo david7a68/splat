@@ -42,6 +42,8 @@ pub(super) struct State {
     pointed: Option<String>,
     layout: Option<Rc<geometry::Layout>>,
     reveal: Option<Reveal>,
+    /// The group that had the keyboard when the board was last drawn. Only drawing can find it.
+    group: Option<String>,
     keyboard: Option<Focus>,
     /// Where the DM holds the card or the group. A press on an arrow holds neither.
     grab: Option<Point<Pixels>>,
@@ -73,6 +75,19 @@ struct Pan {
     button: MouseButton,
     start: Point<Pixels>,
     last: Point<Pixels>,
+    /// It is not a click, also if it comes back to where it started.
+    moved: bool,
+}
+
+impl Pan {
+    fn to(self, last: Point<Pixels>) -> Self {
+        let moved = self.moved || (last - self.start).magnitude() > DRAG_THRESHOLD;
+        Self {
+            last,
+            moved,
+            ..self
+        }
+    }
 }
 
 impl Hand {
@@ -82,6 +97,7 @@ impl Hand {
             button,
             start,
             last: start,
+            moved: false,
         })
     }
 
@@ -107,7 +123,7 @@ enum Reveal {
 pub(super) enum Zoom {
     Fit,
     /// This part of the board, in the middle of the view.
-    Part(Frame),
+    Part(geometry::Part),
     Actual,
     By(f32),
 }
@@ -737,20 +753,18 @@ fn focused_group<'a>(
 fn group_grips(
     root: &SplatRoot,
     layout: &geometry::Layout,
-    cards: &[Card],
     arrows: &Rc<arrows::Visible>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> Vec<Div> {
     if !root.pages.canvas.free() {
         return Vec::new();
     }
-    let Some(card) = focused_group(cards, window, cx) else {
+    let tab = root.pages.canvas.tab().expect("the open canvas");
+    let index = tab.view.group.as_deref();
+    let Some(index) = index.and_then(|id| tab.board.card_index(id)) else {
         return Vec::new();
     };
-    let Some(index) = super::board(root).and_then(|board| board.card_index(&card.id)) else {
-        return Vec::new();
-    };
+    let card = &tab.board.cards()[index];
     let rect = layout.rect(card);
     let target = theme::MIN_TARGET;
     let span = |axis: i32, from: Pixels, to: Pixels| {
@@ -900,12 +914,7 @@ pub(crate) fn takes_zoom_keys(root: &SplatRoot, window: &Window, cx: &gpui::App)
 
 /// Shift+1 fits the board and Shift+2 the selected cards or the group that has the keyboard. Some
 /// layouts call these keys `!` and `@`.
-fn fits(
-    root: &SplatRoot,
-    key: &gpui::Keystroke,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<Zoom> {
+fn fits(root: &SplatRoot, key: &gpui::Keystroke, cx: &gpui::App) -> Option<Zoom> {
     let held = key.modifiers;
     if held.control || held.secondary(cx) || held.alt {
         return None;
@@ -913,19 +922,20 @@ fn fits(
     match key.key.as_str() {
         "!" => Some(Zoom::Fit),
         "1" if held.shift => Some(Zoom::Fit),
-        "@" => chosen_part(root, window, cx),
-        "2" if held.shift => chosen_part(root, window, cx),
+        "@" => chosen_part(root),
+        "2" if held.shift => chosen_part(root),
         _ => None,
     }
 }
 
-fn chosen_part(root: &SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> Option<Zoom> {
-    let cards = super::board(root)?.cards();
-    if let Some(group) = focused_group(cards, window, cx) {
-        return Some(Zoom::Part(group.frame()));
-    }
-    let chosen = cards.iter().filter(|card| super::chosen(root, &card.id));
-    Frame::around(chosen.map(Card::frame)).map(Zoom::Part)
+fn chosen_part(root: &SplatRoot) -> Option<Zoom> {
+    let tab = root.pages.canvas.tab()?;
+    let group = tab.view.group.as_deref().and_then(|id| tab.board.card(id));
+    let part = geometry::Part::of(group).or_else(|| {
+        let cards = tab.board.cards().iter();
+        geometry::Part::of(cards.filter(|card| super::chosen(root, &card.id)))
+    });
+    part.map(Zoom::Part)
 }
 
 pub(crate) fn zoom_key(
@@ -942,7 +952,7 @@ pub(crate) fn zoom_key(
         return;
     }
     let ctrl = held.control || held.secondary(cx);
-    let fit = fits(root, key, window, cx);
+    let fit = fits(root, key, cx);
     let act = match key.key.as_str() {
         _ if let Some(fit) = fit => fit,
         _ if !ctrl || held.alt => return,
@@ -1500,8 +1510,8 @@ fn group_menu(
         remove_group(root, &gone);
     }));
     let layer = kit::LayerMenu::new(menu);
-    let part = Zoom::Part(card.frame());
-    let fit = fit_item("Fit group", cx, move |_, _, _| Some(part));
+    let part = geometry::Part::of([card]).map(Zoom::Part);
+    let fit = fit_item("Fit group", cx, move |_| part);
     layer.item(rename).item(color).item(fit).item(remove)
 }
 
@@ -1571,11 +1581,11 @@ fn colors_menu(
 fn fit_item(
     name: &'static str,
     cx: &Context<SplatRoot>,
-    part: impl Fn(&SplatRoot, &mut Window, &mut Context<SplatRoot>) -> Option<Zoom> + 'static,
+    part: impl Fn(&SplatRoot) -> Option<Zoom> + 'static,
 ) -> kit::MenuItem {
     let item = kit::MenuItem::new(name).key("Shift+2");
     item.on_click(cx.listener(move |root, _, window, cx| {
-        if let Some(part) = part(root, window, cx) {
+        if let Some(part) = part(root) {
             zoom(root, part, None, window);
         }
         cx.notify();
@@ -2271,9 +2281,8 @@ fn background(
     let moved = cx.listener(|root, event: &gpui::MouseMoveEvent, _, cx| {
         let state = root.pages.canvas.viewport();
         if let Some(Hand::Pan(pan)) = state.hand.get() {
-            let last = event.position;
-            state.hand.set(Some(Hand::Pan(Pan { last, ..pan })));
-            state.pan(last - pan.last);
+            state.hand.set(Some(Hand::Pan(pan.to(event.position))));
+            state.pan(event.position - pan.last);
         }
         cx.notify();
     });
@@ -2296,8 +2305,7 @@ fn background(
         let start = match tab.view.hand.take() {
             Some(Hand::Box(start)) => start,
             Some(Hand::Pan(pan)) => {
-                let moved = (event.position - pan.start).magnitude() > DRAG_THRESHOLD;
-                if moved && pan.button == MouseButton::Middle {
+                if pan.to(event.position).moved && pan.button == MouseButton::Middle {
                     cx.stop_propagation();
                 }
                 return;
@@ -2593,7 +2601,9 @@ pub(super) fn render(
                 .p(theme::L)
                 .child(kit::body_text(start))
         }));
-    let mut frame = Some(group_grips(root, &layout, &cards, &visible, window, cx));
+    let group = focused_group(&cards, window, cx).map(|card| card.id.clone());
+    root.pages.canvas.viewport().group = group;
+    let mut frame = Some(group_grips(root, &layout, &visible, cx));
     for groups in [true, false] {
         if !groups {
             plane = plane.children(frame.take().into_iter().flatten());
@@ -2732,7 +2742,7 @@ pub(super) fn render(
                         first.is_some_and(|c| !c.is_whitespace() && !c.is_control())
                             && board_focus.is_focused(window)
                             && !(held.control || held.alt || held.platform || held.function)
-                            && fits(root, key, window, cx).is_none()
+                            && fits(root, key, cx).is_none()
                     });
                     if menu || paste || typed.is_some() {
                         if menu {

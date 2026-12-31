@@ -1377,7 +1377,7 @@ pub(super) fn bar(
             .as_ref()
             .map_or(px(0.), |_| page::controls::CARDS_WIDTH + XS)
         + theme::HAIRLINE_WIDTH * 2.;
-    let size = size(width, kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.);
+    let size = size(width, geometry::bar());
     let bar = kit::menu::floating_bar().w(width).occlude().child(
         kit::h_flex()
             .gap(XS)
