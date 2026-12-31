@@ -1,6 +1,6 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
-use crate::canvas::{Card, Clip, Content, Frame};
+use crate::canvas::{Card, Clip, Content, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -10,6 +10,24 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
+pub(super) const MOVE: &str = "canvas-move-end";
+pub(super) const SIDES: [Option<Side>; 5] = [
+    None,
+    Some(Side::Left),
+    Some(Side::Right),
+    Some(Side::Top),
+    Some(Side::Bottom),
+];
+
+pub(super) fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Left => "Left",
+        Side::Right => "Right",
+        Side::Top => "Top",
+        Side::Bottom => "Bottom",
+    }
+}
+
 pub(super) const CARDS_WIDTH: Pixels = px(112.);
 const REMOVE: &str = "Remove from canvas";
 
@@ -23,14 +41,15 @@ pub(super) struct Cards {
 fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     let index = root.app.lookup.index();
     let mut names = Vec::with_capacity(cards.len());
-    let mut folders = HashMap::<&str, Vec<&str>>::new();
+    let mut folder_of = index.as_ref().map(|index| index.shared_folders());
+    let mut common = HashMap::<&str, (&str, Option<usize>)>::new();
     for card in cards {
         let note = index.as_ref().zip(super::resolve(&root.app, card));
         let title = note.map_or_else(
             || card.caption(),
             |(index, at)| index.items[at].entry.name.as_str(),
         );
-        let folder = note.and_then(|(index, at)| index.shared_folder(at));
+        let folder = note.and_then(|(_, at)| folder_of.as_mut()?(at));
         let name = match (&card.content, title.trim()) {
             (Content::Group { .. }, "") => "Unnamed group",
             (Content::Text(words), _) if words.trim().is_empty() => "Empty card",
@@ -38,7 +57,13 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
             (_, name) => name,
         };
         if let Some(folder) = folder {
-            folders.entry(name).or_default().push(folder);
+            // The suffix shared by every folder is the shortest match with the first.
+            let (first, length) = common.entry(name).or_insert((folder, None));
+            if *first != folder {
+                let pairs = folder.rsplit('/').zip(first.rsplit('/'));
+                let count = pairs.take_while(|(a, b)| a == b).count();
+                *length = Some(length.unwrap_or(count).min(count));
+            }
         }
         names.push((name, folder));
     }
@@ -47,12 +72,7 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     for (at, (name, folder)) in names.into_iter().enumerate() {
         let end = folder.map_or_else(String::new, |folder| {
             // Leave out the end that these folders share. What tells them apart stays.
-            let same = folders[name].iter().filter(|other| **other != folder);
-            let same = same.map(|other| {
-                let pairs = folder.rsplit('/').zip(other.rsplit('/'));
-                pairs.take_while(|(a, b)| a == b).count()
-            });
-            let end = same.min().unwrap_or(0).max(1);
+            let end = common[name].1.unwrap_or(0).max(1);
             match folder.rmatch_indices('/').nth(end - 1) {
                 Some((at, _)) if folder[at + 1..].contains('/') => {
                     format!("({}/…)", &folder[..at])
@@ -83,7 +103,7 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     shown
 }
 
-fn index_cards(root: &mut SplatRoot) {
+pub(super) fn index_cards(root: &mut SplatRoot) {
     let Some(board) = board(root) else { return };
     let generation = root.app.lookup.index().map(|index| index.generation());
     let source = Some((board.revision(), generation));
@@ -122,16 +142,21 @@ fn index_cards(root: &mut SplatRoot) {
     };
 }
 
-/// Use the same folder or number as Find a card, including for a card outside the view.
-/// Keep the list lazy when no screen reader is connected.
+/// Read the name from Find a card, including for a card outside the view.
+pub(super) fn card_name(root: &SplatRoot, id: &str) -> String {
+    let cards = &root.pages.canvas.cards;
+    cards
+        .choices
+        .place(&id.to_owned())
+        .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
+}
+
 pub(super) fn spoken_name(root: &mut SplatRoot, card: &Card, window: &Window) -> Option<String> {
     if !window.is_a11y_active() {
         return None;
     }
     index_cards(root);
-    let cards = &root.pages.canvas.cards;
-    let at = cards.choices.place(&card.id)?;
-    Some(cards.rows[at].title())
+    Some(card_name(root, &card.id))
 }
 
 fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
@@ -332,16 +357,17 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
-            let saved = edge.as_ref().zip(board(root));
+            let saved = edge.id().zip(board(root));
             let saved = saved.and_then(|(id, board)| ends.edge(board, id));
             let sign = saved.map_or("→", crate::canvas::Edge::sign);
             // Another program can turn the arrow around while the form is open.
             let ends = saved.map_or_else(|| ends.clone(), super::Ends::of);
-            let [from, to] = [&ends.from, &ends.to].map(|id| title(root, id));
+            index_cards(root);
+            let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
             let heading = format!("{from} {sign} {to}");
             (
                 heading,
-                if edge.is_some() {
+                if edge.id().is_some() {
                     "Save label"
                 } else {
                     "Add arrow"
@@ -354,6 +380,35 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => "World note name",
         Field::Group(_) => "Group name",
         _ => "Canvas name",
+    };
+    let side = match field {
+        Field::Arrow {
+            edge: super::Arrow::New(side),
+            ..
+        } => {
+            let name = |side: Option<Side>| side.map_or("Automatic", side_name);
+            let pick = kit::Dropdown::keyed(
+                "canvas-start-side",
+                "Start side",
+                SIDES.map(|side| (side, name(side))),
+                Some(side),
+            )
+            .trigger_label(side, format!("Start side · {}", name(side)));
+            Some(pick.density(Density::Read).on_select(kit::on_edit(
+                cx,
+                |root: &mut SplatRoot, side| {
+                    if let Some(form) = root.pages.canvas.form_mut()
+                        && let Field::Arrow {
+                            edge: super::Arrow::New(start),
+                            ..
+                        } = &mut form.field
+                    {
+                        *start = *side;
+                    }
+                },
+            )))
+        }
+        _ => None,
     };
     let (ok, warning) = match replacement {
         Some((replace, why)) => (
@@ -391,6 +446,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     } else {
         form.child(kit::secondary_text(heading).truncate())
             .child(input)
+            .children(side)
     };
     let warning = warning.map(|why| kit::Message::new(kit::Tone::Warning, why).small());
     let form = form
@@ -828,26 +884,41 @@ pub(super) fn card_picker(
         Some((cards.source?, &cards.choices))
     })
     .row_at(|root, at| root.pages.canvas.cards.rows[at].clone());
-    if picking && let Some(id) = selected(root) {
-        choices = choices.excluding(id.to_owned());
-    }
-    let (label, value) = match picking {
-        true => ("Choose target", "Target"),
-        false => ("Find a card", "Find a card"),
-    };
-    kit::Picker::new(CARDS, label, choices, cx)
+    let tab = root.pages.canvas.tab().expect("a picker on a canvas");
+    let moving = tab.view.move_picker;
+    let mut heading = None;
+    let (key, label, value) =
+        if let Some((other, words)) = moving.and_then(|m| m.choices(&tab.board)) {
+            choices = choices.excluding(other.to_owned());
+            heading = Some(words);
+            (MOVE, "Move arrow", "Move arrow")
+        } else if picking {
+            if let Some(id) = selected(root) {
+                choices = choices.excluding(id.to_owned());
+            }
+            (CARDS, "Choose target", "Target")
+        } else {
+            (CARDS, "Find a card", "Find a card")
+        };
+    let mut picker = kit::Picker::new(key, label, choices, cx)
         .one_line()
         .search_name("Find by name, type or file")
         .chosen(value, None)
         .density(Density::Read)
-        .width(CARDS_WIDTH)
-        .on_pick(|root, pick, _, cx| {
-            if let kit::Pick::Row(id) = pick {
-                super::jump(root, None, &id);
-                cx.notify();
+        .width(CARDS_WIDTH);
+    if let Some(heading) = heading {
+        picker = picker.search_heading(heading);
+    }
+    picker.on_pick(move |root, pick, _, cx| {
+        if let kit::Pick::Row(id) = pick {
+            match moving {
+                Some(moving) => moving.apply(root, &id),
+                None => super::jump(root, None, &id),
             }
-            kit::Answer::Took
-        })
+            cx.notify();
+        }
+        kit::Answer::Took
+    })
 }
 
 /// Only the current step of this canvas can move out of the footer.
@@ -1127,7 +1198,19 @@ pub(super) fn render(
         .item(kit::MenuItem::new("Duplicate canvas…").on_click(copy))
         .item(kit::MenuItem::new("Reload canvases").on_click(reload))
         .item(removal_item().on_click(remove));
-    if kit::menu::is_open(&CARDS.into(), window, cx) {
+    let moving = kit::menu::is_open(&MOVE.into(), window, cx);
+    if !moving {
+        root.pages.canvas.viewport().move_picker = None;
+    } else if let Some(tab) = root.pages.canvas.tab()
+        && tab.view.move_picker.is_some_and(|m| !m.current(&tab.board))
+    {
+        let name = tab.board.name();
+        let reason = format!("{name}.canvas changed. Move the arrow again.");
+        root.pages.canvas.viewport().move_picker = None;
+        super::error(root, reason);
+        kit::menu::close_open_popup(window, cx);
+    }
+    if moving || lists_cards(window, cx) {
         index_cards(root);
     }
     let cards = card_controls(root, cx);

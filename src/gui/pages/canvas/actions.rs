@@ -54,19 +54,29 @@ struct Matches {
     index: Arc<ContentIndex>,
     query: Revision,
     rows: EntryRows,
+    /// The entry of the starting card stays visible but cannot be a destination.
+    origin: Option<usize>,
     unique_first: bool,
+}
+
+impl Matches {
+    fn destination(&self, row: usize) -> Option<usize> {
+        self.rows.get(row).filter(|at| Some(*at) != self.origin)
+    }
 }
 
 impl kit::RowIds for Matches {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
-        let at = self.rows.get(row)?;
+        let at = self.destination(row)?;
         Some(self.index.items[at].entry.path.clone().into())
     }
 
     fn row_of(&self, path: &str) -> Option<usize> {
         let campaign = self.index.campaign.as_ref()?.id;
         let at = self.index.campaign_file(campaign, path)?;
-        self.rows.row_of(at)
+        self.rows
+            .row_of(at)
+            .filter(|&row| self.destination(row).is_some())
     }
 }
 
@@ -92,7 +102,7 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize, window: &Window) {
     let same = super::super::world::world(root).is_some_and(|(_, now)| {
         now.campaign == index.campaign && now.generation() == index.generation()
     });
-    let Some(at) = matches.rows.get(row) else {
+    let Some(at) = matches.destination(row) else {
         return;
     };
     let item = &index.items[at];
@@ -141,16 +151,32 @@ pub(super) fn render(
         return kit::secondary_text("Loading notes…").into_any_element();
     };
     let adding = root.pages.canvas.adding();
-    let linked = matches!(&root.pages.canvas.mode, Mode::Search(at) if at.pull().is_some());
+    let from = match &root.pages.canvas.mode {
+        Mode::Search(at) => at.pull().map(|pull| pull.start().0.to_owned()),
+        _ => None,
+    };
+    let origin = from.as_ref().and_then(|id| {
+        let at = super::resolved(root, id)?;
+        let entry = &index.items[at].entry;
+        let card = super::board(root)?.placement(&entry.path, entry.id)?;
+        (card.id == *id).then_some(at)
+    });
+    let linked = from.map(|id| {
+        super::controls::index_cards(root);
+        super::controls::card_name(root, &id)
+    });
     let state = root.pages.canvas.search();
     let focus = !std::mem::replace(&mut state.shown, true);
     let words = state.query.as_str().to_owned();
     let name = Query::parse(&words).text.to_lowercase();
     let query = state.query.revision();
-    let old = state
-        .matches
-        .take()
-        .filter(|old| old.query == query && old.index.generation() == index.generation());
+    let old = state.matches.take();
+    if old.as_ref().is_some_and(|old| old.origin != origin) {
+        state.keys.reset();
+    }
+    let old = old.filter(|old| {
+        old.query == query && old.index.generation() == index.generation() && old.origin == origin
+    });
     let changed = old.is_none();
     if changed && !root.app.lookup.updating_index() {
         world::CreateError::follow(&mut state.refusal, &index);
@@ -160,7 +186,9 @@ pub(super) fn render(
         Rc::new(Matches {
             index: index.clone(),
             query,
-            unique_first: index.unique_first(rows.positions(), name.trim()),
+            origin,
+            unique_first: rows.get(0) != origin
+                && index.unique_first(rows.positions(), name.trim()),
             rows,
         })
     });
@@ -188,7 +216,10 @@ pub(super) fn render(
     let mut field = kit::TextField::search_for(
         SEARCH,
         words.clone(),
-        prompt,
+        linked.as_ref().map_or_else(
+            || prompt.to_owned(),
+            |from| format!("{prompt} to link from {from}"),
+        ),
         format!("{prompt}…"),
         cx,
         |root: &mut SplatRoot, words| root.pages.canvas.search().set(words.to_owned()),
@@ -215,10 +246,13 @@ pub(super) fn render(
         None
     };
     let host = filters::Host::Canvas;
-    let keyed = (!empty).then_some(&keys);
+    let only_origin = matches.rows.len() == 1 && matches.rows.get(0) == origin;
+    let keyed = (!empty && !only_origin).then_some(&keys);
     let field = filters::search(host, &Op::ALL, field, keyed, width, window, cx);
     let hint = if matches!(root.app.lookup.index_read(), IndexRead::Reading) {
         Some("Reading notes…".to_owned())
+    } else if only_origin {
+        Some("Choose another note or add a text card.".to_owned())
     } else if !empty {
         (!name.is_empty() && !matches.unique_first)
             .then(|| "Press Down to choose, then Enter.".to_owned())
@@ -235,12 +269,16 @@ pub(super) fn render(
     } else {
         Some("No World notes to reconnect. Restore the note or create one first.".to_owned())
     };
-    let text = linked.then(|| {
+    let text = linked.map(|from| {
         let text = kit::Button::quiet("canvas-text-card", "Text card").density(Density::Read);
-        kit::button::flush_line([text.on_click(cx.listener(|root, _, window, cx| {
-            write_card(root, window);
-            cx.notify();
-        }))])
+        let action =
+            kit::button::flush_line([text.on_click(cx.listener(|root, _, window, cx| {
+                write_card(root, window);
+                cx.notify();
+            }))]);
+        let source =
+            kit::text::one_line(Type::Small, colors().muted, format!("From {from}")).min_w_0();
+        kit::h_flex().gap(S).child(action.flex_none()).child(source)
     });
     let content = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .size_full()
@@ -267,8 +305,13 @@ pub(super) fn render(
                     continue;
                 };
                 let item = &index.items[at];
-                let found = found_row(root, item, &name, active == Some(row));
-                drawn.push(found.bind(&rows, row, cx.weak_entity()));
+                let start = matches.origin == Some(at);
+                let found = found_row(root, item, &name, active == Some(row), start);
+                drawn.push(if start {
+                    kit::list::Item::heading(found.listed(rows.listed()))
+                } else {
+                    found.bind(&rows, row, cx.weak_entity()).into()
+                });
             }
             drawn
         }),
@@ -279,20 +322,29 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected: bool) -> kit::Row {
+fn found_row(
+    root: &SplatRoot,
+    item: &crate::lookup::Item,
+    name: &str,
+    selected: bool,
+    start: bool,
+) -> kit::Row {
     let entry = &item.entry;
     let placed = super::board(root).filter(|_| root.pages.canvas.adding());
-    let placed = placed.is_some_and(|board| board.placement(&entry.path, entry.id).is_some());
+    let status = if start {
+        Some("Starting card")
+    } else {
+        placed
+            .and_then(|board| board.placement(&entry.path, entry.id))
+            .map(|_| "On canvas")
+    };
     let kind = super::note::type_name(item);
     let label = match item.matched_alias(name) {
         Some(alias) => format!("{} · {alias}", entry.name),
         None => entry.name.clone(),
     };
     let words = [Some(label.clone()), kind.clone(), Some(entry.path.clone())];
-    let words = words
-        .into_iter()
-        .flatten()
-        .chain(placed.then(|| "On canvas".to_owned()));
+    let words = words.into_iter().flatten().chain(status.map(str::to_owned));
     let words = words.collect::<Vec<_>>().join(" · ");
     let kind = kind.map(|kind| {
         let kind = kit::secondary_text(format!("{kind} ·"));
@@ -303,7 +355,7 @@ fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected:
         .min_w_0()
         .gap(XS)
         .child(kit::list::title(label, selected, &[]).flex_1().min_w_0())
-        .children(placed.then(|| kit::secondary_text("On canvas").flex_none()));
+        .children(status.map(|words| kit::secondary_text(words).flex_none()));
     let detail = kit::h_flex().gap(XS).min_w_0().children(kind).child(path);
     let id = format!("canvas-found-{}", entry.path);
     kit::Row::new(gpui::ElementId::Name(id.into()), words)

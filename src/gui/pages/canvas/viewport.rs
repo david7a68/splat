@@ -51,6 +51,8 @@ pub(super) struct State {
     /// A drop on a title shows no hint until the pointer leaves.
     quiet: Option<String>,
     menu_at: Point<Pixels>,
+    /// The side chosen in the arrow menu, only while its card list is open.
+    pub(super) move_picker: Option<MoveEnd>,
     several: Several,
     hand: Rc<Cell<Option<Hand>>>,
     /// The card that the last act selected or opened with one click.
@@ -174,6 +176,57 @@ fn unchanged(root: &mut SplatRoot, revision: Revision, again: &str) -> Result<()
 struct End {
     index: usize,
     start: bool,
+}
+
+/// The side chosen in the menu, waiting for a card.
+#[derive(Clone, Copy)]
+pub(super) struct MoveEnd {
+    revision: Revision,
+    end: End,
+    side: Side,
+}
+
+impl MoveEnd {
+    pub(super) fn current(self, board: &Board) -> bool {
+        self.revision == board.revision()
+    }
+
+    /// The card that must stay put, and the title of the open list.
+    pub(super) fn choices(self, board: &Board) -> Option<(&str, String)> {
+        if !self.current(board) {
+            return None;
+        }
+        let edge = &board.edges()[self.end.index];
+        let (other, part) = if self.end.start {
+            (&edge.to, "start")
+        } else {
+            (&edge.from, "end")
+        };
+        let side = super::controls::side_name(self.side).to_lowercase();
+        Some((other, format!("Move {part} to the {side} of…")))
+    }
+
+    pub(super) fn apply(self, root: &mut SplatRoot, to: &str) {
+        self.end.move_to(root, self.revision, Some((to, self.side)));
+    }
+}
+
+impl End {
+    /// Check the file on every drop, including one with no destination.
+    fn move_to(self, root: &mut SplatRoot, revision: Revision, target: Option<(&str, Side)>) {
+        if let Err(why) = unchanged(root, revision, "Move the arrow again.") {
+            return super::error(root, why);
+        }
+        let Some((to, side)) = target else { return };
+        let state = &mut root.pages.canvas;
+        let moved = state.change(|board| {
+            let id = board.edges()[self.index].id.clone();
+            board.move_end(&id, self.start, to, side)
+        });
+        if moved.is_some() {
+            state.resume();
+        }
+    }
 }
 
 /// A line that the pointer draws from a card.
@@ -1849,13 +1902,22 @@ fn remove_group(root: &mut SplatRoot, id: &str) {
     }
 }
 
+/// Follow the only head. With two heads or none, keep the file's order.
+fn direction(edge: &Edge) -> (&str, &str) {
+    match edge.heads() {
+        [true, false] => (&edge.to, &edge.from),
+        _ => (&edge.from, &edge.to),
+    }
+}
+
 /// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
 fn arrow_rows(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     layout: &geometry::Layout,
     id: &str,
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::MenuItem> {
+    super::controls::index_cards(root);
     let Some(board) = super::board(root) else {
         return Vec::new();
     };
@@ -1863,11 +1925,12 @@ fn arrow_rows(
     let mut seen = HashMap::new();
     let rows = layout.outgoing(board, id).enumerate();
     let rows = rows.map(|(row, (index, edge))| {
-        let mut words = super::title(root, &edge.to);
+        let (_, to) = direction(edge);
+        let mut words = super::controls::card_name(root, to);
         if !edge.label.is_empty() {
             words = format!("{words} · {}", edge.label);
         }
-        let count = seen.entry(words.clone()).or_insert(0);
+        let count = seen.entry((to, &edge.label)).or_insert(0);
         *count += 1;
         let words = match *count {
             1 => format!("Arrow to {words}…"),
@@ -2982,6 +3045,9 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
+    if !visible.lines.is_empty() {
+        super::controls::index_cards(root);
+    }
     let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
@@ -3001,7 +3067,8 @@ pub(super) fn render(
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
         for (index, line) in visible.lines.iter().enumerate() {
-            let from = line.edge(super::board(root).unwrap()).from.clone();
+            let (from, _) = direction(line.edge(super::board(root).unwrap()));
+            let from = from.to_owned();
             let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
             targets.entry(from).or_default().push(stop);
             labels.extend(label.filter(|_| moved != Some(line.index())));

@@ -3153,6 +3153,8 @@ the same picker and draws from the side with most room. Save a new card and its 
 is on the canvas, link to its card. Undo leaves the note in World. Escape cancels the drag.
 With an arrow, the first choice of the picker is **Text card**. It opens the editor of a new card at that place,
 and the words in the search are its first text. **Add linked text** in the menu of one card opens the editor at once.
+Beside **Text card**, show the starting card, as in `From Mara Venn`. Include it in the search field’s
+spoken name. Keep the note in the results as **Starting card** and skip it when choosing a target.
 Show the line to the new card before the first save. If the first card is gone by then, save the words without an arrow.
 A new card that the DM empties before the visit or its draft ends leaves the board with its arrow. If another
 program changed that card or added, replaced or changed an arrow on it, the card stays. The local
@@ -3162,14 +3164,15 @@ On a board with one card, **Draw arrow** in the bar and menu and the A key all s
 `Add a second card first.` Keep **Add linked text** and **Add linked note…** available.
 **Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
 the selected title or the keyboard on **Draw arrow** opens the card list in that bar, and no line shows. Escape or a click on empty
-space cancels. Put the optional label field near the target. Keep typed words if the file changes.
+space cancels. Put the optional label field near the target. For a new arrow, **Start side** offers
+**Automatic** and the four sides. Keep typed words if the file changes.
 Say when the arrow is gone. If an arrow label or group name changed outside Splat, show the
 outside words under the field and change Save to **Replace label** or **Replace name**.
 Keep that warning as the DM types. Enter and the button check the file again before replacing
 the displayed words. A further outside change needs a fresh decision.
 
 Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
-Save both sides of a new arrow. Use the edge the DM dragged from and choose facing sides otherwise.
+Save both sides of a new arrow. Use the side the DM chose or dragged from. Otherwise choose facing sides.
 Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
 `→`, `←`, `↔` or, without a head, `–`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. An arrow with a colour
@@ -3195,14 +3198,21 @@ The other end, the label and the colour stay. On empty space, on the card of the
 after Escape, the arrow goes back. Hide the dots when the arrow is too short for two 24 px targets, and a dot
 that would cover any arrow’s visible words or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
+In the menu, **Move start…** and **Move end…** name the card at each end in file order.
+Choose a side, then a card from **Find a card**. Leave out the card at the fixed end.
+Allow another side of the same card. The move saves and undoes like a drag.
+Name the target in the menu and the bar’s hint. With one head, go to the card it points to.
+With two heads or none, go to the second card in the file. Back returns to the other card.
+Use this same direction for the outgoing arrows of each card and their Tab order.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
 **Arrow colour…** opens the colours of **Card colour…**. **Heads…** offers **One end**, **Both ends** and **No heads**.
 A tick marks the present choice. An imported RGB colour has no tick and stays until the DM picks another. A single head
 at the start also counts as **One end**, and choosing that leaves it there. From both ends or none, **One end** puts the head
 at the end. Write only the field that changes, and leave out a JSON Canvas default. The arrow stays selected
 and shows its new colour at once. If the file changed outside Splat, write nothing and say so.
-The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`. Number the
-second of two equal rows: `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
+The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`.
+Use the names, folders and numbers from **Find a card** for both ends. Number equal arrows to the same card
+separately, as in `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
 in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
 When Splat moves an end, also with Undo, the selection and the unfinished words stay with the arrow.

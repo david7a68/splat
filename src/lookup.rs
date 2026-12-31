@@ -1639,15 +1639,20 @@ impl ContentIndex {
     }
 
     /// While indexing a batch, count shared folder endings once for each title.
-    pub(crate) fn shown_names(&self) -> impl FnMut(usize) -> String + '_ {
+    pub fn shared_folders<'a>(&'a self) -> impl FnMut(usize) -> Option<&'a str> + 'a {
         let mut titles = HashMap::new();
         move |at| {
             let lower = &self.items[at].lower;
             let ends = titles
                 .entry(lower)
                 .or_insert_with(|| self.folder_ends(self.titled(lower)));
-            self.with_folder(at, self.shared_path(at, ends.as_ref()))
+            self.shared_path(at, ends.as_ref())
         }
+    }
+
+    pub(crate) fn shown_names(&self) -> impl FnMut(usize) -> String + '_ {
+        let mut folder = self.shared_folders();
+        move |at| self.with_folder(at, folder(at))
     }
 
     fn with_folder(&self, at: usize, folder: Option<&str>) -> String {
