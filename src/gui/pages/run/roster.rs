@@ -654,6 +654,8 @@ struct Part {
     words: String,
     /// What stays of the words in a narrow row.
     short: Option<String>,
+    /// Replaces a whole plain condition, including its level, if that avoids a count.
+    compact_condition: Option<String>,
     /// The HP number, the due save or the card of the action says it too, so it goes first.
     said: bool,
     color: Hsla,
@@ -740,7 +742,7 @@ struct Widths {
     /// All the short words, without the HP word. What does not wait has 92 px at most, and the note
     /// its icon.
     all: Pixels,
-    /// The same, and some words of the note. It takes the free room beside the HP of its own row.
+    /// The same, plus room for a second condition or words of the note beside this row's HP.
     own: Pixels,
 }
 
@@ -1036,6 +1038,10 @@ impl States {
         let waits = waits.fold(px(0.0), sum);
         let parts = self.first.iter().chain(self.conditions.iter().flatten());
         let all = parts.fold(-dot(scale, window), sum);
+        // The column stays put. On this row the space after its HP can fit another condition.
+        let pair = self.first.len() + self.conditions.len() > 1
+            && self.conditions.iter().any(|group| group[0].compact_condition.is_some());
+        let extra = if pair { all } else { px(0.0) };
         let count = measure::width_at(window, Type::Body, px(scale.condition), &count);
         let counted = all.min(waits + count.max(theme::MIN_TARGET).ceil());
         let note = self.note.iter().map(|note| note.icon_width(scale, window));
@@ -1050,7 +1056,7 @@ impl States {
             waits,
             counted,
             all,
-            own,
+            own: own.max(extra),
         }
     }
 
@@ -1152,7 +1158,29 @@ impl States {
         groups.extend(self.conditions);
         let count = groups.len();
         let all = groups.iter().map(|group| sum(group));
-        let all = all.fold(px(0.0), |a, b| a + b);
+        let mut all = all.fold(px(0.0), |a, b| a + b);
+        // Try full names first. Only abbreviate when the row can show every state.
+        if all > end && count > 1 {
+            let mut need = all;
+            for (at, group) in groups.iter().enumerate().skip(cuts) {
+                let title = &group[0];
+                let Some(short) = &title.compact_condition else {
+                    continue;
+                };
+                need -= sum(group) - title.width_as(short, scale, window);
+                if need <= end {
+                    for group in &mut groups[cuts..=at] {
+                        if let Some(short) = group[0].compact_condition.take() {
+                            group[0].words = short;
+                            group.truncate(1);
+                        }
+                    }
+                    all = need;
+                    whole = false;
+                    break;
+                }
+            }
+        }
         let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
         let held = groups.iter().enumerate();
         let held = held.filter(|(at, group)| waits(*at, group));
@@ -1257,6 +1285,34 @@ fn dot(scale: RunScale, window: &Window) -> Pixels {
 /// The recharge did not come back at this roll.
 const STILL_SPENT: &str = "still spent";
 
+/// Only bare rule names and levels have a short form. Keep any words the DM added.
+fn compact_condition(base: &str, name: &str) -> Option<String> {
+    if base == "Exhaustion" && let Some(level) = splat_content::combat::exhaustion_alone(name) {
+        return Some(format!("Exh {level}"));
+    }
+    if !name.eq_ignore_ascii_case(base) {
+        return None;
+    }
+    let short = match base {
+        "Blinded" => "Blind",
+        "Charmed" => "Charm",
+        "Deafened" => "Deaf",
+        "Exhaustion" => "Exh",
+        "Frightened" => "Fright.",
+        "Grappled" => "Grap.",
+        "Incapacitated" => "Incap.",
+        "Invisible" => "Invis.",
+        "Paralyzed" => "Paral.",
+        "Petrified" => "Petr.",
+        "Poisoned" => "Pois.",
+        "Restrained" => "Rstr.",
+        "Stunned" => "Stun",
+        "Unconscious" => "Uncon.",
+        _ => return None,
+    };
+    Some(short.to_owned())
+}
+
 fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<Part> {
     let c = colors();
     let (name, who) = (condition.name().to_owned(), p.shown_name());
@@ -1295,6 +1351,10 @@ fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<
         ..title
     };
     let Some(count) = count else {
+        let title = Part {
+            compact_condition: official.and_then(|base| compact_condition(base, &name)),
+            ..title
+        };
         let level = level.map(|level| Part {
             joined: true,
             ..part(level, color)
@@ -2164,6 +2224,7 @@ mod tests {
                 };
                 let is_state = |words: &&&str| {
                     waits(words) || words.starts_with("Mark ") || names.contains(words)
+                        || ["Blind", "Pois.", "Rstr."].contains(words)
                 };
                 let shown = words.iter().filter(is_state).count();
                 hidden += usize::from(shown < want);

@@ -3954,7 +3954,9 @@ a due save and a number. The two answers of an open save have their question: `S
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
 note comes after the conditions and their count, with its icon and as many of its words as have room, else
 its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
-in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
+in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`).
+Before counting hidden states, try short rule names (`Rstr. · Poisoned`, `Conc. · Exh 3`) if they let
+every state fit. Keep the full names in the hint, accessible text and rule links. The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
 room before the other states. Beside a pending save, keep the failed death save count even if
