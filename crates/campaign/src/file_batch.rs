@@ -524,6 +524,10 @@ impl NoteDeletion {
         !matches!(self.destination, Destination::Trash(_))
     }
 
+    pub fn needs_confirmation(&self) -> bool {
+        matches!(self.destination, Destination::Ask)
+    }
+
     /// Only after answering the question about this path and version.
     pub fn confirmed(mut self) -> Self {
         if matches!(self.destination, Destination::Ask) {
@@ -541,41 +545,74 @@ impl NoteDeletion {
         &self,
         path: &Path,
         seen: &Print,
-        mut edits: Vec<Change>,
+        edits: Vec<Change>,
     ) -> Result<DeletedNote, String> {
-        if path != self.path || seen != &self.seen || edits.iter().any(|edit| edit.after.is_none())
-        {
+        if path != self.path || seen != &self.seen {
             return Err(Refusal::Changed.words(&self.path));
         }
         let before = Seen::Print(seen)
             .check(path)
             .map_err(|why| one_file(why).words(path))?;
-        edits.push(Change {
+        let note = Change {
             path: path.into(),
             before: Some(before),
             after: None,
-        });
-        let slot = match &self.destination {
-            Destination::Trash(bin) => bin
-                .slot(&self.path)
-                .map_err(|error| Refusal::io(Act::Trash, error).words(&self.path))?,
-            Destination::Permanent => None,
-            Destination::Ask => {
-                return Err("This disk has no Trash. Confirm the deletion first.".into());
-            }
         };
-        let into = slot.as_ref().map(|slot| slot.file.as_path());
-        if let Err(why) = apply_into(&edits, into) {
-            slot.iter().for_each(trash::Slot::forget);
+        let (_, mut gone) = Self::delete_batch(edits, vec![note], std::slice::from_ref(self))?;
+        Ok(gone.pop().expect("one deletion"))
+    }
+
+    /// All edits and removals commit together. Each removal has its own
+    /// destination and Undo, independent of the edits and the other notes.
+    pub fn delete_batch(
+        mut edits: Vec<Change>,
+        notes: Vec<Change>,
+        plans: &[Self],
+    ) -> Result<(FileAct, Vec<DeletedNote>), String> {
+        if notes.len() != plans.len() || edits.iter().any(|edit| edit.after.is_none()) {
+            return Err("Check the files to delete and try again.".into());
+        }
+        let count = edits.len();
+        edits.extend(notes);
+        let mut slots = Vec::with_capacity(plans.len());
+        let reserve = edits[count..].iter().zip(plans).try_for_each(|(note, plan)| {
+            if note.after.is_some() || note.path != plan.path
+                || note.before.as_deref().map(Print::of) != Some(plan.seen)
+            {
+                return Err(Refusal::Changed.words(&plan.path));
+            }
+            slots.push(Reservation { slot: plan.slot()?, moved: false });
+            Ok(())
+        });
+        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots)) {
+            // Keep the Trash record if a rollback could not put the file back.
+            for reservation in slots {
+                if let Some(slot) = reservation.slot
+                    && (!reservation.moved || matches!(slot.file.try_exists(), Ok(false)))
+                {
+                    slot.forget();
+                }
+            }
             return Err(why);
         }
-        into.map(sync_parent);
-        let slot = slot.and_then(|slot| Some((Identity::of(&slot.file).ok()?, slot)));
-        let note = edits.pop().expect("the note is last");
-        Ok(DeletedNote {
-            act: FileAct::completed(vec![note]),
-            slot,
-        })
+        let deleted = edits.drain(count..).zip(slots).map(|(note, slot)| {
+            let slot = slot.slot.and_then(|slot| {
+                sync_parent(&slot.file);
+                Some((Identity::of(&slot.file).ok()?, slot))
+            });
+            DeletedNote { act: FileAct::completed(vec![note]), slot }
+        }).collect();
+        Ok((FileAct::completed(edits), deleted))
+    }
+
+    fn slot(&self) -> Result<Option<trash::Slot>, String> {
+        match &self.destination {
+            Destination::Trash(bin) => bin
+                .slot(&self.path)
+                .map_err(|error| Refusal::io(Act::Trash, error).words(&self.path)),
+            Destination::Permanent => Ok(None),
+            Destination::Ask => Err("This disk has no Trash. Confirm the deletion first.".into()),
+        }
     }
 }
 
@@ -672,14 +709,18 @@ impl FileAct<Option<String>, String> {
 
 /// All of the files, or none of them.
 pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
-    apply_into(changes, None)
+    apply_into(changes, &mut [])
 }
 
-/// Only the final change may move a note to Trash. On failure the ordinary
-/// rollback therefore only needs to restore the preceding edits.
+struct Reservation {
+    slot: Option<trash::Slot>,
+    moved: bool,
+}
+
+/// The last changes remove notes, one per reserved destination.
 fn apply_into<B: FileBytes, A: FileBytes>(
     changes: &[Change<B, A>],
-    last_into: Option<&Path>,
+    slots: &mut [Reservation],
 ) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     let mut files = Vec::new();
@@ -694,14 +735,33 @@ fn apply_into<B: FileBytes, A: FileBytes>(
         files.push((path.as_path(), before.is_none(), change.after.bytes()));
     }
     let staged = stage_all(&files)?;
+    let start = changes.len() - slots.len();
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
-        let into = last_into.filter(|_| index + 1 == changes.len());
+        let reservation = index.checked_sub(start).map(|at| &mut slots[at]);
+        let into = reservation.as_ref().and_then(|r| r.slot.as_ref()).map(|s| s.file.as_path());
         let written = commit(&change.path, change.before.bytes().into(), temp, into);
         let Err(refusal) = written else {
+            if let Some(reservation) = reservation {
+                reservation.moved = true;
+            }
             continue;
         };
         let mut words = refusal.words(&change.path);
-        for done in changes[..index].iter().rev() {
+        for (at, done) in changes[..index].iter().enumerate().rev() {
+            // Restore the original file without replacing a new arrival. If the
+            // desktop emptied the Trash, the ordinary rollback still has its bytes.
+            if let Some(index) = at.checked_sub(start)
+                && let Some(slot) = &slots[index].slot
+                && Seen::from(done.before.bytes()).check(&slot.file).is_ok()
+                && rename_new(&slot.file, &done.path).is_ok()
+            {
+                changed(&Changed {
+                    path: &done.path,
+                    before: Side::Absent,
+                    after: done.before.bytes().map_or(Side::Unknown, Side::Bytes),
+                });
+                continue;
+            }
             let now = done.after.bytes().into();
             let back = stage(&done.path, now, done.before.bytes())
                 .and_then(|temp| commit(&done.path, now, temp, None));
@@ -971,6 +1031,56 @@ mod tests {
         assert!(b.swap().unwrap_err().contains("one.md"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "Outside edit");
         assert!(!second.exists(), "the other file stays absent");
+    }
+
+    #[test]
+    fn a_second_removal_can_stop_the_whole_save() {
+        for trash in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let [parent, first, second] = ["Arena.md", "A.md", "B.md"].map(|name| root.join(name));
+            fs::write(&parent, "Arena").unwrap();
+            fs::write(&first, "one").unwrap();
+            fs::write(&second, "two").unwrap();
+            trash::set_test_trash(trash::TestTrash {
+                data: trash.then(|| root.to_owned()),
+                top: None,
+            });
+            let plans = [
+                NoteDeletion::new(&first, Print::of(b"one")).confirmed(),
+                NoteDeletion::new(&second, Print::of(b"two")).confirmed(),
+            ];
+            trash::set_test_trash(Default::default());
+            let save = || NoteDeletion::delete_batch(
+                vec![Change::text(parent.clone(), Some("Arena"), Some("Pit"))],
+                vec![Change::text(first.clone(), Some("one"), None),
+                     Change::text(second.clone(), Some("two"), None)],
+                &plans,
+            );
+            let target = second.clone();
+            let held = first.clone();
+            let files = root.join("Trash/files");
+            let failure = with_hook(move |path| {
+                if path == target {
+                    assert!(!held.exists(), "the first removal committed");
+                    if trash {
+                        assert_eq!(names(&files), ["A.md"]);
+                        // The second move cannot reach its destination.
+                        fs::create_dir(files.join("B.md")).unwrap();
+                    } else {
+                        sync_installs(path, "DM’s words");
+                    }
+                }
+            }, save);
+            assert!(failure.unwrap_err().contains("B.md"));
+            assert_eq!(fs::read_to_string(&parent).unwrap(), "Arena");
+            assert_eq!(fs::read_to_string(&first).unwrap(), "one");
+            assert_eq!(fs::read_to_string(&second).unwrap(), if trash { "two" } else { "DM’s words" });
+            if trash {
+                assert!(!root.join("Trash/files/A.md").exists());
+                assert!(names(&root.join("Trash/info")).is_empty());
+            }
+        }
     }
 
     #[test]
