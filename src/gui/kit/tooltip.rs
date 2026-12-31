@@ -1,5 +1,5 @@
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, TypeFace, XS, colors,
+    HAIRLINE_WIDTH, L, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, TypeFace, XS, colors,
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, InteractiveElement, IntoElement,
@@ -15,6 +15,7 @@ type Visible = Rc<Cell<Bounds<Pixels>>>;
 enum Place {
     Pointer,
     Control(Visible),
+    Picker(Visible),
     Above(Visible),
     Line(Bounds<Pixels>),
 }
@@ -25,6 +26,24 @@ impl Place {
         let area = match self {
             Self::Pointer => return tip,
             Self::Control(at) => at.get(),
+            Self::Picker(at) => {
+                let row = at.get();
+                if let Some(room) = beside(row) {
+                    // A hover can be on the cut label itself. Use the same place for its
+                    // hint, the enclosing row's hint and the keyboard hint.
+                    return div().child(gpui::canvas(
+                        move |_, window, cx| {
+                            use gpui::AvailableSpace::MaxContent;
+                            let mut tip = tip.into_any_element();
+                            let size = tip.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
+                            tip.prepaint_at(room.position(size, window), window, cx);
+                            tip
+                        },
+                        |_, mut tip, window, cx| tip.paint(window, cx),
+                    ).absolute().size_0());
+                }
+                row
+            }
             Self::Line(line) => *line,
             Self::Above(at) => {
                 let rise = y - at.get().top() + XS;
@@ -38,6 +57,22 @@ impl Place {
             .pt(area.bottom() - y + XS)
             .pb(y - area.top() + XS)
             .child(tip.py_0())
+    }
+}
+
+/// Put a table hint on the left when it fits there. Lookup can be on the right.
+pub(super) struct Beside(Bounds<Pixels>);
+
+pub(super) fn beside(row: Bounds<Pixels>) -> Option<Beside> {
+    (row.left() >= S + TOOLTIP_WIDTH + L).then_some(Beside(row))
+}
+
+impl Beside {
+    pub(super) fn position(&self, size: gpui::Size<Pixels>, window: &Window) -> gpui::Point<Pixels> {
+        let x = self.0.left() - L - size.width;
+        let last = window.viewport_size().height - S - size.height;
+        let y = self.0.top().min(last).max(S);
+        gpui::point(x.round(), y.round())
     }
 }
 
@@ -240,6 +275,11 @@ fn visible_part(element: Control) -> (Control, Visible) {
 pub(super) fn on_control(element: Control, words: SharedString) -> Control {
     let (element, at) = visible_part(element);
     hinted(element, words, Place::Control(at))
+}
+
+pub(super) fn picker_row(element: Control, words: SharedString) -> Control {
+    let (element, at) = visible_part(element);
+    hinted(element, words, Place::Picker(at))
 }
 
 /// Keep both the element and the words below it in view.

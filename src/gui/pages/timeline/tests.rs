@@ -2396,6 +2396,13 @@ fn journey_checks_fit_between_the_panels() {
                     "show both ends of {key}"
                 );
             }
+            let beside_picker = |shell: &mut Shell, words: &str| {
+                let menu = probe::layout::menu_bounds().unwrap();
+                let hint = shell.expect_text(words.into());
+                let chooser = shell.expect_bounds(&field, "the table chooser");
+                assert!(!hint.intersects(&menu) && !hint.intersects(&chooser),
+                    "keep the choices, search and chooser clear of {hint:?}");
+            };
             let south_bridge = format!("{bridge} · South Road.md · south-{end}");
             let row = shell.expect_unclipped(&south_bridge);
             let drawn = shell.drawn_words();
@@ -2417,6 +2424,9 @@ fn journey_checks_fit_between_the_panels() {
                 cut,
                 "hover shows the complete table name when cut"
             );
+            if host == "plan" && cut {
+                beside_picker(shell, &south_bridge);
+            }
             let search = shell.expect_unclipped("Find a roll table");
             shell.pointer_batch(vec![pointer::hover(search.center())]);
             shell.press("down");
@@ -2440,6 +2450,9 @@ fn journey_checks_fit_between_the_panels() {
                 cut,
                 "Tab shows the complete table name in the pane when cut"
             );
+            if host == "plan" && cut {
+                beside_picker(shell, &south_bridge);
+            }
             shell.replace_in("Find a roll table", "crossing");
             let check_menu = |shell: &mut Shell| {
                 let lookup = shell.expect_unclipped("Resize Lookup column");
@@ -2633,12 +2646,14 @@ fn journey_checks_fit_between_the_panels() {
                     let row = shell.expect_unclipped(&full);
                     shell.hint_at(row.center(), &full);
                     shell.capture_step("journey-plan__patrol-hover");
+                    beside_picker(shell, &full);
                     let search = shell.expect_unclipped("Find a roll table");
                     shell.pointer_batch(vec![pointer::hover(search.center())]);
                     shell.press("down down");
                     shell.tab_into("Table for new rolls choices", 2);
                     shell.settle();
                     shell.capture_step("journey-plan__patrol-focus");
+                    beside_picker(shell, &full);
                     assert!(shell.drawn_words().iter().any(|(text, _)| text == &full));
                 }
                 shell.click(&full);

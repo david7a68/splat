@@ -122,7 +122,7 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
                 )),
             )
         }
-        // Search for “night watch”. The middle of each key tells the two apart.
+        // Search for “night watch”. Hover or Tab to compare the keys with the full source beside them.
         34 | 35 => {
             let side = if key == 34 { "north" } else { "south" };
             let lead = "river-crossing-";
@@ -130,7 +130,7 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
             (
                 "Night watch at the crossing".to_owned(),
                 Some(Detail::FileKey {
-                    file: "Ruined bridge.md".into(),
+                    file: "Roads and rivers/The ruined bridge at the border.md".into(),
                     key: key.into(),
                     differences: vec![lead.len()],
                 }),

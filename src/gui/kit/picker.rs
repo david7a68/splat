@@ -1184,21 +1184,27 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
+                let keyed = matches!(drawn.detail, Some(Detail::FileKey { .. }));
                 let active = (active == Some(row)).then(|| {
                     // Never count rows outside the viewport as space beside the active row.
-                    if !whole_list {
+                    if !whole_list && !keyed {
                         return super::layer::Side::Below;
                     }
-                    let clear_above = state.list.focused(window)
+                    let clear_above = whole_list && state.list.focused(window)
                         && state.refused.is_none()
                         && state.found.as_ref().is_none_or(|f| f.unusable.is_none());
                     super::layer::Side::List {
+                        beside: keyed,
                         before: clear_above.then(|| choices.row_height() * row as f32),
-                        after: choices.row_height() * (layout.count() - row - 1) as f32,
+                        after: if whole_list {
+                            choices.row_height() * (layout.count() - row - 1) as f32
+                        } else {
+                            Pixels::ZERO
+                        },
                     }
                 });
                 let keyboard = active.is_some() && window.last_input_was_keyboard();
-                let hint = if matches!(drawn.detail, Some(Detail::FileKey { .. })) {
+                let hint = if keyed {
                     // The list has already taken space for its focus ring and scroll bar.
                     let size = state.list.scroll().0.borrow().last_item_size;
                     // Leave both keys in view while the DM types. Tab shows the full source.

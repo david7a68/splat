@@ -256,6 +256,9 @@ impl RenderOnce for Row {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
             });
         match self.detail {
+            Some((words, true)) if self.picker => {
+                row = super::tooltip::picker_row(row.aria_description(words.clone()), words);
+            }
             Some((words, true)) => self.press.hint = Some(words),
             Some((words, false)) => row = row.aria_description(words),
             None => {}
