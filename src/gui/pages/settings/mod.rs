@@ -93,8 +93,11 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
         lines.extend(campaign_list::form_error_inline(root, cx));
     } else if let Some(problem) = super::campaigns::settings_problem(root, cx) {
         lines.push(problem);
-    } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
-        lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
+    } else if let Some(id) = c.active_id()
+        && let Some(error) = c.manifest_error(id)
+    {
+        let error = campaign_list::file_error(c, id, error);
+        lines.push(kit::Message::new(kit::Tone::Error, error).into_any_element());
     }
     if let Some(error) = (c.switch_error.as_deref()).or(root.app.dndbeyond.error()) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());

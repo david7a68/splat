@@ -1,6 +1,7 @@
 use crate::SettingsForm::{self, CombatFolder, SessionFolder};
 use crate::auth::Session;
-use crate::campaigns::AddAction;
+use crate::campaigns::{AddAction, Campaigns};
+use crate::content_workspace::CampaignReadError;
 use crate::gui::kit::{
     self, Button, MenuButton, MenuItem, Message, Section, Status, TextField, Tone,
 };
@@ -17,13 +18,51 @@ pub(crate) fn id(prefix: &str, uuid: Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
 }
 
+/// The destination of a restore, including the case where a plain note took that name.
+pub(crate) enum RestorePath {
+    Held(String),
+    New,
+    Occupied(String),
+}
+
+impl RestorePath {
+    pub(crate) fn of(campaigns: &Campaigns, id: Uuid) -> Self {
+        let held = campaigns.held_path(id);
+        if campaigns.restore_path_occupied(id) {
+            Self::Occupied(held.unwrap_or_else(|| "Campaign.md".into()))
+        } else {
+            held.map_or(Self::New, Self::Held)
+        }
+    }
+}
+
+/// A reader without the last good copy reports the default path. Keep every other
+/// diagnostic, including errors in other notes and the folder prefix from Settings.
+pub(crate) fn file_error(campaigns: &Campaigns, id: Uuid, words: &str) -> String {
+    let prefix = [CampaignReadError::Absent, CampaignReadError::Occupied]
+        .into_iter()
+        .find_map(|error| words.strip_suffix(error.message()));
+    let Some(prefix) = prefix.filter(|_| campaigns.confirmed_missing(id)) else {
+        return words.to_owned();
+    };
+    let name = match RestorePath::of(campaigns, id) {
+        RestorePath::Held(path) => path,
+        RestorePath::New => "The campaign file".to_owned(),
+        RestorePath::Occupied(path) => {
+            let advice = crate::content_workspace::occupied_campaign_path(&path);
+            return format!("{prefix}{advice}");
+        }
+    };
+    format!("{prefix}{name} is missing. Open Packages to restore the campaign file.")
+}
+
 /// The row and Link and folder give the same advice and offer the same actions.
-#[derive(Clone, Copy)]
 pub(crate) enum FolderState {
     Available,
     Checking,
     Repair,
     Missing(&'static str),
+    MissingFile(RestorePath),
 }
 
 impl FolderState {
@@ -41,7 +80,7 @@ impl FolderState {
             if campaigns.checking_name(campaign.id) && !campaigns.confirmed_missing(campaign.id) {
                 Self::Checking
             } else {
-                Self::Missing("Campaign.md missing")
+                Self::MissingFile(RestorePath::of(campaigns, campaign.id))
             }
         } else if campaigns.needs_file_check(campaign.id) {
             Self::Repair
@@ -50,26 +89,44 @@ impl FolderState {
         }
     }
 
-    pub(crate) fn status(self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         let c = colors();
+        let warning = |words: SharedString| Status::new(icons::WARN, words, c.result.warning);
         match self {
             Self::Available => Status::new(icons::OK, "Folder available", c.result.success),
             Self::Checking => Status::new(icons::BUSY, "Checking folder…", c.connection.busy),
-            Self::Repair => Status::new(icons::WARN, "Check campaign file", c.result.warning),
-            Self::Missing(why) => Status::new(icons::WARN, why, c.result.warning),
+            Self::Repair => warning("Check campaign file".into()),
+            Self::Missing(why) => warning((*why).into()),
+            Self::MissingFile(RestorePath::Held(path)) => warning(format!("{path} missing").into()),
+            Self::MissingFile(RestorePath::New) => warning("Campaign file missing".into()),
+            Self::MissingFile(RestorePath::Occupied(path)) => {
+                warning(format!("Another note uses {path}").into())
+            }
         }
     }
 
-    pub(crate) fn can_choose(self) -> bool {
-        matches!(self, Self::Missing(_))
+    pub(crate) fn can_choose(&self) -> bool {
+        matches!(self, Self::Missing(_) | Self::MissingFile(_))
     }
 
-    pub(crate) fn rename_lock(self, root: &SplatRoot) -> Option<&'static str> {
-        name_lock(root).or(match self {
-            Self::Available => None,
-            Self::Checking => Some("Wait for the folder check to finish."),
-            Self::Repair => Some("Check the campaign file before renaming."),
-            Self::Missing(_) => Some("Choose the new folder or restore Campaign.md first."),
+    pub(crate) fn rename_lock(&self, root: &SplatRoot) -> Option<SharedString> {
+        if let Some(lock) = name_lock(root) {
+            return Some(lock.into());
+        }
+        Some(match self {
+            Self::Available => return None,
+            Self::Checking => "Wait for the folder check to finish.".into(),
+            Self::Repair => "Check the campaign file before renaming.".into(),
+            Self::Missing(_) => "Choose the new folder or restore the campaign folder first.".into(),
+            Self::MissingFile(RestorePath::Held(path)) => {
+                format!("Choose the new folder or restore {path} first.").into()
+            }
+            Self::MissingFile(RestorePath::New) => {
+                "Choose the new folder or restore the campaign file first.".into()
+            }
+            Self::MissingFile(RestorePath::Occupied(path)) => format!(
+                "Choose the new folder or move the note at {path} before restoring the campaign file."
+            ).into(),
         })
     }
 }
@@ -164,7 +221,7 @@ fn row(
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
     let folder = FolderState::of(root, campaign);
     // For a repair the error below already names the file and the next step.
-    let problem = matches!(folder, FolderState::Checking | FolderState::Missing(_)).then(|| {
+    let problem = (matches!(folder, FolderState::Checking) || folder.can_choose()).then(|| {
         let choose = folder
             .can_choose()
             .then(|| folder_button(root, campaign_id, cx));
@@ -173,7 +230,9 @@ fn row(
             .child(kit::status(&folder.status()))
             .children(choose)
     });
-    let error = campaigns.manifest_error(campaign_id);
+    let error = campaigns
+        .manifest_error(campaign_id)
+        .map(|words| file_error(campaigns, campaign_id, words));
     let block = kit::v_flex()
         .flex_1()
         .min_w_0()
@@ -185,7 +244,7 @@ fn row(
         ))
         .children(problem)
         .children(folder_refusal(root, campaign))
-        .children(error.map(|error| kit::text(Type::Small, c.result.error, error.to_owned())));
+        .children(error.map(|error| kit::text(Type::Small, c.result.error, error)));
     let button = |key: &str, text: &'static str| {
         Button::quiet(id(key, campaign_id), text)
             .density(Density::Read)

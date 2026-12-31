@@ -44,9 +44,11 @@ pub fn render(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<Div> {
     let c = colors();
-    let shown = match root.app.page {
-        Page::Run => Page::Encounters,
-        other => other,
+    // The welcome form belongs to Campaign. Keep the requested page in history.
+    let shown = match root.app.content_page() {
+        None if root.app.campaigns.all().is_empty() => Page::Campaign,
+        Some(Page::Run) => Page::Encounters,
+        _ => root.app.page,
     };
     let title = kit::h_flex()
         .justify_between()

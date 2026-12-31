@@ -25,7 +25,11 @@ pub(super) fn settings_problem(root: &SplatRoot, cx: &Context<SplatRoot>) -> Opt
         .and_then(|id| campaigns.manifest_error(id))
         .filter(|fault| fault.ends_with(error))
         .unwrap_or(error);
-    let mut message = Message::new(Tone::Error, words.to_owned());
+    let words = match campaigns.active_id() {
+        Some(id) => campaign_list::file_error(campaigns, id, words),
+        None => words.to_owned(),
+    };
+    let mut message = Message::new(Tone::Error, words);
     if encounters.is_read() {
         message = message.detail(kit::secondary_text(
             "Splat still shows the last settings it could read.",

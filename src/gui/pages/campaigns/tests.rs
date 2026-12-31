@@ -204,6 +204,7 @@ fn a_folder_choice_while_the_campaign_file_is_missing() {
     assert_eq!(shell.read_app(|app| app.campaign_tab()), CampaignTab::Link);
     shell.expect_contains(&other.path.display().to_string());
     shell.expect_contains("This folder has another campaign");
+    shell.expect_words("Another note uses Campaign.md");
     shell.expect_unclipped(CHOOSE);
     shell.capture_step("folder-choice__02-wrong-campaign");
     shell.click("id:nav-settings");
@@ -543,6 +544,12 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
     fs::remove_file(&file).unwrap();
     let mut shell = shell.reopen(NAME);
     shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.expect_contains("The campaign file is missing. Choose the campaign folder");
+    shell.click("Link and folder");
+    shell.expect_words("Campaign file missing");
+    assert!(!shell.has_text(|words| words.contains("Campaign.md is missing")));
+    shell.click("Packages");
     shell.expect_campaign_content();
     shell.click("Write a new Campaign.md");
     shell.focus_window_again();
@@ -1118,8 +1125,14 @@ fn failed_refresh_keeps_the_folder_draft_and_names_the_repair() {
             std::fs::write(&file, text.replacen(&campaign.id.to_string(), "broken", 1)).unwrap();
             shell.press("f5");
             shell.wait_until("the failed refresh", |root| !root.app.encounters.busy());
+            shell.settle();
             shell.expect_contains("last settings it could read");
-            shell.expect_unclipped("Check Packages");
+            shell.expect_focus(&field);
+            let input = shell.expect_unclipped(&field);
+            let repair = shell.expect_unclipped("Check Packages");
+            let notice = shell.expect_unclipped("Window results");
+            assert!(!notice.intersects(&input) && !notice.intersects(&repair));
+            assert!(input.bottom() <= repair.top());
             assert_eq!(folder(shell), draft);
             shell.capture_layout("campaign-settings-refresh-link");
             shell.click("Rules and runs");
@@ -1133,10 +1146,12 @@ fn failed_refresh_keeps_the_folder_draft_and_names_the_repair() {
             shell.click_through(&["Try again", "Link and folder"]);
             shell.expect_no_target("Check Packages", "the repair resolved the failure");
             assert_eq!(folder(shell), draft);
-            fallback.left() > rule.right()
+            (fallback.left() > rule.right(), input.size.width)
         });
-    assert!(!sizes.minimum && !sizes.narrow);
-    assert!(sizes.compact && sizes.desktop && sizes.tall && sizes.full_4k);
+    assert!(!sizes.minimum.0 && !sizes.narrow.0);
+    assert!(sizes.compact.0 && sizes.desktop.0 && sizes.tall.0 && sizes.full_4k.0);
+    assert!(sizes.compact.1 < sizes.desktop.1);
+    assert_eq!(sizes.desktop.1, sizes.full_4k.1);
 }
 
 fn run_settings_read(shell: &mut Shell) {

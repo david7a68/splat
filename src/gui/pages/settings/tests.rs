@@ -510,13 +510,37 @@ fn settings_recognizes_a_plain_note_before_opening_packages() {
         let plain = "Words from another editor.\n";
         fs::write(&file, plain).unwrap();
         shell.focus_window_again();
-        shell.expect_words("Campaign.md missing");
+        let (status, why) = if renamed {
+            (
+                "Quiet Harbor.md missing",
+                "Choose the new folder or restore Quiet Harbor.md first.",
+            )
+        } else {
+            (
+                "Another note uses Campaign.md",
+                "Choose the new folder or move the note at Campaign.md before restoring the campaign file.",
+            )
+        };
+        shell.expect_words(status);
+        assert!(!shell.shows_text("Campaign.md missing"));
         shell.expect_unclipped("Choose the new folder…");
         let case = if renamed { "renamed" } else { "default" };
         shell.capture_step(&format!("folder-plain-{case}__01-settings"));
+        shell.click(&format!("id:campaign-more-{}", active.id));
+        shell.expect_words(why);
+        shell.capture_step(&format!("folder-plain-{case}__01a-rename"));
+        shell.press("escape");
         shell.click("Campaign");
         shell.expect_campaign_content();
         shell.expect_unclipped("Choose the new folder…");
+        shell.click("Link and folder");
+        shell.screen_reader();
+        shell.expect_words(status);
+        assert!(!shell.has_text(|words| words.contains("Campaign.md is missing")));
+        assert_eq!(shell.accessible("Button", "Rename")["description"], why);
+        shell.capture_step(&format!("folder-plain-{case}__01b-link"));
+        shell.click("Packages");
+        shell.expect_campaign_content();
         let mut note = file.clone();
         if !renamed {
             shell.expect_contains("Move or rename that note");
