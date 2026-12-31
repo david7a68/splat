@@ -1693,7 +1693,8 @@ Text that Splat saves by itself is
 not in it: only its editor says `Saving…` and `Saved`. The line turns to the `unsaved` tone when a file took no
 save or the draft file failed. Only a successful write of the file earns `Saved`.
 
-- **A row opens its own work.** The press shows the DM's words, also when their field was closed. Another open
+- **A row opens its own work.** The press shows the DM's words, also when their field was closed.
+  From the menu or close prompt, send the keyboard to the destination page so its editor can take it. Another open
   form keeps its draft and gives way. A search or a tab that hides the object gives way too. A paused fight
   shows its row in Ready, where Resume is.
 - If a changed file keeps the Library from opening another entry draft or the package form, show the

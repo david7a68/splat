@@ -125,9 +125,9 @@ pub fn prompt(
     };
     let leave = |work: &Work| {
         let work = work.clone();
-        answer(Box::new(move |root, _, _, _| {
+        answer(Box::new(move |root, _, window, cx| {
             root.app.close_state = CloseState::Open;
-            work.open(root);
+            work.open(root, window, cx);
         }))
     };
     let back = kit::Button::secondary("close-stay", "Go back");

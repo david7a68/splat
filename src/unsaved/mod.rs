@@ -141,8 +141,10 @@ impl Work {
     }
 
     /// The menu and the prompt can outlive the campaign that supplied a row.
-    pub(crate) fn open(&self, root: &mut SplatRoot) {
+    pub(crate) fn open(&self, root: &mut SplatRoot, window: &mut gpui::Window, cx: &mut gpui::Context<SplatRoot>) {
         if root.app.campaigns.active_id() == self.campaign {
+            // Give page keys to the destination. Its editor can then take focus as usual.
+            window.focus(&root.focus, cx);
             (self.open)(root);
         }
     }
