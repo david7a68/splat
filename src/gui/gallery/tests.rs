@@ -213,6 +213,8 @@ fn gallery_layouts() {
         shell.expect_target("Close find", "the Find field had a composition");
         shell.press("escape");
         shell.expect_no_target("Close find", "the next press closes Find");
+        // Return from the Find example to the start of the folder question.
+        shell.scroll_into_view("id:g-replace-fight");
         shell.click("id:g-create-folder");
         shell.expect_focus(harness::Query::menu("Cancel"));
         shell.press("escape");
