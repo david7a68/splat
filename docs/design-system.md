@@ -3666,8 +3666,10 @@ the rows: `Choose replacements for the 2 Cinder Wolf rows before you save or sta
 **The creature form** opens in the place of the finder for `New creature…`, `Make it yours`, `Edit creature` and
 `Set CR`. Only `Save creature` writes the note and puts the creature in the row. A closed form leaves no file.
 The row that waits for a copy says `Copy goes here`. When that row is gone, the DM chooses `Use a new row`. Save
-writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. The Undo of a new
-creature removes its note, and refuses while an encounter or a group uses it.
+writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. Undo of a new
+creature removes its note and the row it added, if the original table is still open and the row is untouched.
+Unfinished input counts as a change. Any other use in a draft or saved roster stops Undo. A row that now
+holds another creature stays.
 
 **The layout.** Below 760 px of page width, the roster and the finder take turns under two tabs, with the rating
 beside the tabs. From there up, the finder stands at the right with a width that the DM can drag. The text is

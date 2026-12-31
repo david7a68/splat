@@ -2485,7 +2485,7 @@ fn undo_puts_back_only_what_its_act_left() {
     let left = desk.page.open.row_acts.newest_first();
     let left: Vec<_> = left.map(|act| act.words.as_str()).collect();
     assert_eq!(left, ["Added “Guard”."], "an edit ends both results");
-    desk.page.drop_row(&made);
+    desk.page.remove_row(&made);
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.undo("Undo add Guard"), None);
     assert_eq!(desk.draft().rows, start);
@@ -3808,6 +3808,88 @@ fn a_removed_note_comes_back_and_never_over_another() {
     }
 }
 
+impl Desk {
+    fn save_owl(&mut self) {
+        let form = self.page.creature_mut().unwrap();
+        form.fields.name = "Owl".into();
+        form.fields.hp = "5".into();
+        form.fields.armor_class = "12".into();
+        self.page.save_creature();
+    }
+
+    fn arena_with_owl() -> (Self, Row) {
+        let mut desk = Self::arena();
+        desk.draft().add_to = None;
+        desk.page.new_creature();
+        desk.save_owl();
+        assert!(desk.page.creature_form().is_none());
+        let owl = desk.draft().rows[2].clone();
+        (desk, owl)
+    }
+}
+
+#[test]
+fn undo_make_creature_keeps_a_reused_slot_after_reload() {
+    let (mut desk, owl) = Desk::arena_with_owl();
+    let id = owl.creature.as_ref().unwrap().id.unwrap();
+    desk.saves();
+    desk.page.leave();
+    // Edit the Creature cell in Markdown. The slot in the Note cell stays.
+    let original = format!(r"[[Creatures/Owl\|Owl]] %% splat id={id} %%");
+    let replacement = format!(r"[[Guard\|Guard]] %% splat id={} %%", desk.guard);
+    let outside = desk.text(ARENA).replace(&original, &replacement);
+    desk.write(ARENA, &outside);
+    desk.read();
+    desk.open(ARENA);
+    let key = &owl.key;
+    let row = desk.page.row(key).unwrap();
+    assert_eq!(row.creature.as_ref().unwrap().id, Some(desk.guard));
+    desk.page
+        .change(key, |own| own.note = Some("At the west gate".into()));
+    let before = desk.draft().rows.clone();
+    assert_eq!(desk.undo("Undo make creature Owl"), None);
+    assert!(!desk.holds("Creatures/Owl.md"));
+    assert_eq!(
+        desk.draft().rows,
+        before,
+        "keep the replacement and its new Note"
+    );
+    desk.saves();
+    assert!(desk.text(ARENA).contains("At the west gate"));
+}
+
+#[test]
+fn undo_make_creature_checks_the_owner_of_an_identical_row() {
+    let (mut desk, owl) = Desk::arena_with_owl();
+    desk.page.remove_row(&owl.key);
+    desk.page.new_encounter();
+    // A roster copied to another encounter can have the very same row and slot.
+    desk.draft().rows.push(owl.clone());
+    let why = desk.undo("Undo make creature Owl");
+    assert!(why.is_some_and(|why| why.starts_with("Owl stays.")));
+    assert!(desk.holds("Creatures/Owl.md"));
+    assert_eq!(desk.page.row(&owl.key), Some(&owl));
+}
+
+#[test]
+fn undo_make_creature_keeps_unfinished_input_in_a_reused_slot() {
+    let (mut desk, owl) = Desk::arena_with_owl();
+    let key = &owl.key;
+    let guard = desk.guard;
+    desk.page
+        .edit_row(key, |row| row.creature = Some(EntryRef::id(guard)));
+    desk.page.set_count(key, &Err("2d".into()));
+    let before = desk.draft().rows.clone();
+    assert_eq!(desk.undo("Undo make creature Owl"), None);
+    assert!(!desk.holds("Creatures/Owl.md"));
+    assert_eq!(
+        desk.draft().rows,
+        before,
+        "the unfinished count still has its row"
+    );
+    assert_eq!(desk.page.typed(key, "count"), Some("2d"));
+}
+
 #[test]
 fn a_creature_form_keeps_the_note_and_meets_its_file() {
     let mut desk = Desk::arena();
@@ -3981,15 +4063,8 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(form.fields.name, "Elk");
     form.fields.name.clear();
     assert_eq!(desk.undo("Undo discard of Owl"), None);
-    let fill = |desk: &mut Desk| {
-        let form = desk.page.creature_mut().unwrap();
-        form.fields.name = "Owl".into();
-        form.fields.hp = "5".into();
-        form.fields.armor_class = "12".into();
-        desk.page.save_creature();
-    };
     let make = |desk: &mut Desk| {
-        fill(desk);
+        desk.save_owl();
         let left = desk.page.creature_form().map(|form| form.error.clone());
         assert_eq!(left, None);
         assert_eq!(desk.group().rows.len(), 2);
@@ -4003,7 +4078,7 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
         splat_content_ui::library::note_text("Old", "campaign", Some("old")),
     )
     .unwrap();
-    fill(&mut desk);
+    desk.save_owl();
     assert!(
         !desk.holds("Creatures/Owl.md"),
         "Owl would go into another campaign"
@@ -4014,8 +4089,14 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
 
     // Undo of a new creature takes its row too, here in a group.
     make(&mut desk);
+    let scout = desk.group().rows[0].key.clone();
+    desk.page
+        .change(&scout, |own| own.note = Some("On watch".into()));
+    let before = desk.group().rows[0].clone();
+    assert_eq!(before.overrides["note"], "On watch");
     assert_eq!(desk.undo("Undo make creature Owl"), None);
     assert!(desk.group().rows.len() == 1 && !desk.holds("Creatures/Owl.md"));
+    assert_eq!(desk.group().rows[0], before);
     // Not when the row has words of the DM, or a saved note holds it.
     desk.page.new_creature();
     let owl = make(&mut desk);
@@ -4026,6 +4107,7 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     };
     desk.page.type_in(&owl, "effect", Some("Half typed".into()));
     stays(&mut desk);
+    assert_eq!(desk.page.typed(&owl, "effect"), Some("Half typed"));
     desk.page.type_in(&owl, "effect", None);
     desk.page.change(&owl, |own| own.note = Some("Mine".into()));
     stays(&mut desk);

@@ -452,11 +452,10 @@ impl Encounters {
             Some(CopyTo::Row(key)) => {
                 self.edit_row(&key, |row| row.creature = Some(EntryRef::id(id)))
             }
-            Some(_) => self.add_new(Table::Roster, id, &name, 1),
-            None if made_up => {
-                self.add_new(self.adding().unwrap_or(Table::Roster), id, &name, 1);
-                self.made_creature(id, name, act);
+            Some(_) => {
+                self.add_new(Table::Roster, id, &name, 1);
             }
+            None if made_up => self.made_creature(id, name, act),
             None => self.acts.changed(format!("creature:{id}")),
         }
         Ok(())
@@ -465,8 +464,9 @@ impl Encounters {
     fn made_creature(&mut self, id: Uuid, name: String, act: FileAct<Option<String>, String>) {
         let words = format!("Created “{name}”.");
         let label = format!("Undo make creature {name}");
-        let added = self.row_added.clone();
-        let added = added.and_then(|key| self.row(&key).cloned());
+        let added = self
+            .adding()
+            .and_then(|table| self.add_new(table, id, &name, 1));
         self.acts
             .done(format!("creature:{id}"), words, label, move |world| {
                 let form = world.open.creature.as_ref();
@@ -475,9 +475,10 @@ impl Encounters {
                     return Err(unsaved(&name));
                 }
                 world.read_for_undo(&act)?;
+                let untouched = added.as_ref().and_then(|row| row.find(world));
                 let files = world.snapshot.as_ref();
                 if world.waiting.values().any(|open| open.uses(id, None))
-                    || world.open.uses(id, added.as_ref())
+                    || world.open.uses(id, untouched.as_ref())
                     || files.is_some_and(|s| s.file_uses(id))
                 {
                     return Err(format!(
@@ -488,8 +489,8 @@ impl Encounters {
                 if open {
                     world.open.creature = None;
                 }
-                if let Some(row) = &added {
-                    world.drop_row(&row.key);
+                if let Some(row) = untouched {
+                    row.remove(world);
                 }
                 world.read_after_write();
                 Ok(())
