@@ -629,7 +629,9 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.accessible("Button", "Drop all 4 amounts…");
     shell.click("Drop all 4 amounts…");
     shell.expect_words("This also ends Ember Burst.");
-    shell.expect_words(&format!("6 damage for {HERO} (save needed)"));
+    shell.expect_words(&format!(
+        "6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"
+    ));
     shell.expect_words("9 damage with no target");
     shell.expect_words(&format!("8 damage for {OTHER}"));
     shell.click("Drop 4 amounts");
@@ -740,6 +742,87 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert_eq!(waits, (String::new(), None));
     shell.press("5 enter ctrl-z 4 enter");
     assert_eq!(hp(&mut shell, CASTER), before - 4);
+
+    // Two identical saves have separate keyboard stops and give their order in the review.
+    for _ in 0..2 {
+        shell.click(CASTER);
+        shell.press("ctrl-2");
+        shell.click(HERO);
+        shell.press("6");
+        shell.click("Stop action");
+    }
+    shell.click(HERO);
+    shell.press("shift-f10");
+    let heading = |at| format!("Save needed for 6 damage · {at} of 2 · Ember Cultist, Ember Burst");
+    for at in 1..=2 {
+        let save = heading(at);
+        shell.expect_words(&save);
+        shell.expect_accessible_focus(&format!("{save} · Full: apply 6 damage"));
+        shell.press("down");
+        shell.expect_accessible_focus(&format!("{save} · Half: apply 3 damage"));
+        shell.press("down");
+        shell.expect_accessible_focus(&format!(
+            "{save} · Drop 6 damage after confirmation. For {HERO}"
+        ));
+        if at == 1 {
+            shell.press("down");
+        }
+    }
+    shell.capture("encounter-run__15a-repeated-saves__1200x800");
+    shell.press("enter");
+    shell.expect_words(&format!(
+        "6 damage for {HERO} (save needed) · 2 of 2 · Ember Cultist, Ember Burst"
+    ));
+    shell.click("Drop amount");
+    let left = shell.read_run(|run| run.unruled(index_in(run, HERO)));
+    assert_eq!(left.as_deref(), Some("6 damage"));
+
+    // Each incomplete entry can come back or be dropped without taking the ready amount.
+    for words in ["5-", "3+", "7"] {
+        shell.click(CASTER);
+        shell.replace_in("Amount", words);
+        shell.click(WOLF);
+    }
+    let ready = format!("Apply 7 damage to {CASTER}");
+    shell.expect_unclipped(&*ready);
+    shell.right_click(CASTER);
+    shell.expect_unclipped(Query::menu("Correct “5-”"));
+    shell.capture("encounter-run__15b-check-amount__1200x800");
+    shell.click(Query::menu("Drop “3+”…"));
+    shell.expect_focus("Cancel");
+    shell.expect_words(&format!("“3+” for {CASTER}"));
+    shell.click("Drop amount");
+    shell.expect_unclipped(&*ready);
+    shell.right_click(CASTER);
+    shell.click(Query::menu("Correct “5-”"));
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "5-");
+    assert_eq!(selected(&mut shell), CASTER);
+    shell.expect_unclipped(&*ready);
+    shell.replace_in("Amount", "5");
+    shell.press("enter");
+    assert_eq!(hp(&mut shell, CASTER), before - 9);
+    shell.expect_unclipped(&*ready);
+
+    // The hero still needs a save. Correcting the wolf's amount must lead to the wolf.
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click(WOLF);
+    shell.replace_in("Amount", "5-");
+    shell.click("Stop action");
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Correct “5-”"));
+    shell.replace_in("Amount", "8");
+    shell.expect_unclipped("Review");
+    let wolf = hp(&mut shell, WOLF);
+    shell.capture("encounter-run__15c-review-correction__1200x800");
+    shell.click("Review");
+    assert_eq!(hp(&mut shell, WOLF), wolf);
+    shell.click(&format!("Review {WOLF}’s save"));
+    shell.expect_words("Save needed for 8 damage · Ember Cultist, Ember Burst");
+    shell.click(Query::menu("Half: apply 4 damage"));
+    assert_eq!(hp(&mut shell, WOLF), wolf - 4);
+    assert_eq!(shell.read_run(|run| run.unruled(index_in(run, HERO))), left);
 }
 
 #[test]

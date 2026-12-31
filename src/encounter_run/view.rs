@@ -237,16 +237,17 @@ impl Run {
         (!shares || self.typed_for_one()).then_some("For one target, type the damage it takes.")
     }
 
-    /// What the DM types for the one target of a save is what it loses.
+    /// For one target the DM types its exact loss, unless they then rule out damage.
     pub(super) fn typed_for_one(&self) -> bool {
         self.amount_typed() && self.save_caster().is_some() && self.page.also.is_empty()
     }
 
     pub(super) fn share(&self, row: usize) -> Share {
-        let share = self.dock.shares.get(&row).copied();
-        share
-            .filter(|_| !self.typed_for_one())
-            .unwrap_or(Share::Full)
+        match self.dock.shares.get(&row).copied() {
+            Some(Share::RuledZero) => Share::Zero,
+            Some(share) if !self.typed_for_one() => share,
+            _ => Share::Full,
+        }
     }
 
     pub fn takes_half(&self, row: usize) -> bool {
@@ -362,6 +363,10 @@ impl Run {
     }
 
     pub fn toggle_target(&mut self, index: usize) {
+        // A correction of a stopped save belongs only to its original target.
+        if self.correcting_save() {
+            self.leave_amount();
+        }
         self.choose_targets(|run| run.put_or_take_target(index));
     }
 
