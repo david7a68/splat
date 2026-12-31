@@ -486,10 +486,15 @@ fn unread_message(root: &SplatRoot, why: &str, cx: &Context<SplatRoot>) -> kit::
     let again = kit::Button::secondary("timeline-read-again", "Try again")
         .density(Density::Read)
         .on_click(kit::clicked(cx, |root| root.app.timeline.retry_read()));
-    let words = match &book.error {
+    let mut words = match &book.error {
         Some(error) if book.gone() => format!("Timeline.md is missing. {error}"),
         _ => why.to_owned(),
     };
+    // A waiting draft takes the place of the panes that usually show the refusal.
+    if book.waiting_draft().is_some() && let Some(reason) = book.acts.refusal() {
+        words.push(' ');
+        words.push_str(reason);
+    }
     let mut message = kit::Message::new(kit::Tone::Error, words).action(again);
     if book.not_saved() {
         // Events can still be edited when the file is gone. Render the whole file only on Copy.
@@ -503,6 +508,11 @@ fn unread_message(root: &SplatRoot, why: &str, cx: &Context<SplatRoot>) -> kit::
                 root.pages.timeline.copied_draft = Some(receipt);
             }));
         message = message.action(copy);
+    }
+    if let Some(path) = book.invalid_file() {
+        for link in kit::OpenFile::links("timeline-invalid", path) {
+            message = message.action(link);
+        }
     }
     if book.gone() {
         let words = "Save this timeline there again";

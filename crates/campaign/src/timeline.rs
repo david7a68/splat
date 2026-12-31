@@ -683,16 +683,32 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
 }
 
 pub fn check_version(text: &str) -> Result<(), String> {
+    use serde_yaml_ng::Value;
     let yaml = splat_content::properties_yaml(text).ok_or("Missing timeline properties.")?;
-    let fields: serde_yaml_ng::Value =
+    let fields: Value =
         serde_yaml_ng::from_str(yaml).map_err(|e| format!("Invalid YAML: {e}"))?;
-    let version = fields.get("timeline_version");
-    if version.and_then(serde_yaml_ng::Value::as_u64) != Some(VERSION) {
-        return Err(format!(
-            "Unsupported timeline version (expected {VERSION})."
-        ));
+    let Some(version) = fields.get("timeline_version") else {
+        return Err(format!("Missing timeline_version. Splat expects {VERSION}."));
+    };
+    if version.as_u64() == Some(VERSION) {
+        return Ok(());
     }
-    Ok(())
+    let found = match version {
+        Value::String(value) => format!("“{value}”"),
+        Value::Number(value) => value.to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Null => "an empty value".into(),
+        Value::Sequence(_) => "a list".into(),
+        Value::Mapping(_) => "a mapping".into(),
+        Value::Tagged(_) => "a tagged value".into(),
+    };
+    let line = splat_content::normalise_line_endings(yaml)
+        .lines()
+        .position(|line| splat_content::content::line_key(line).as_deref() == Some("timeline_version"))
+        .map_or_else(String::new, |at| format!("Line {}: ", at + 2));
+    Err(format!(
+        "{line}Unsupported timeline version (expected {VERSION}). Found {found}."
+    ))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

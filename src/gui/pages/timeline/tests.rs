@@ -1250,11 +1250,23 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     shell.expect_target("1 draft", "the unreadable Timeline still has a local draft");
     shell.open_draft("Timeline");
     shell.expect_contains("Unsupported timeline version");
+    let repair = "The timeline file must be repaired first.";
+    assert!(!shell.has_text(|s| s.contains(repair)));
+    shell.press("ctrl-n");
+    shell.expect_contains(repair);
+    assert!(events(&mut shell).is_empty());
+    shell.expect_contains("Line 2: Unsupported timeline version (expected 3). Found 2.");
     shell.expect_no_target("Overwrite with my draft", "the file must be repaired first");
     let review = "Your timeline draft";
+    let show = "Show file: Timeline.md";
     recovery_layout(&mut shell, "timeline-waiting-draft", |shell| {
+        shell.expect_unclipped(show);
+        shell.expect_unclipped("Edit in Obsidian: Timeline.md");
         shell.expect_unclipped(review).size
     });
+    shell.click(show);
+    let url = crate::gui::kit::file::file_url(&path).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files.clone()), [url]);
     shell.clip("before".to_owned());
     shell.click(review);
     shell.press("ctrl-a delete ctrl-a ctrl-c");
@@ -1267,6 +1279,8 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
 
     fs::write(&path, &river).unwrap();
     keep_draft_after_repair(&mut shell, &path, river.as_bytes(), &draft);
+    assert!(!shell.has_text(|s| s.contains(repair)));
+    shell.expect_no_target(show, "the disk file is readable again");
     assert_eq!(event(&mut shell, &rest).notes, notes);
 }
 

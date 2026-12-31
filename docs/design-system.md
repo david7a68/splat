@@ -5581,8 +5581,11 @@ last line counts, and an earlier one is text of the DM. After a clear the last l
 earlier value does not come back. A file that changed on disk under unsaved events is a conflict, also when
 another event changed: Splat merges nothing, and the DM chooses the disk version or their own. **Overwrite with
 my draft** asks first. A file that does not parse names its line and blocks the acts that would write it.
+For an unsupported version, give the value on disk, the expected value and the line when known.
+Offer **Edit in Obsidian** and **Show file** when Splat read the file but could not parse it.
 If the file still cannot be read after a restart, the rail opens the saved draft for reading and
-**Copy my draft** copies the whole Timeline. After a repair, **Try again** returns to the choice of
+**Copy my draft** copies the whole Timeline. Answer Ctrl+N in the file warning while the draft
+waits. Clear that answer after a repair. **Try again** returns to the choice of
 versions if they still differ. If the file is gone, offer **Save this timeline there again** and
 let the DM copy unsaved events. If that save fails, show the reason in the same warning. Name the
 session folder to restore when it is missing.

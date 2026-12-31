@@ -1163,6 +1163,11 @@ impl Book {
         }
     }
 
+    /// Splat could open this file and read the bytes, but could not parse them.
+    pub fn invalid_file(&self) -> Option<&Path> {
+        self.path().filter(|_| matches!(self.read, FileRead::Unreadable(_)) && self.baseline.is_some())
+    }
+
     /// Why the DM cannot add or move an event now.
     pub fn add_blocked(&self) -> Option<&'static str> {
         match self.conflict() {

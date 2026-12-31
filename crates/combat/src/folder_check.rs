@@ -83,7 +83,10 @@ pub fn check(root: &Path) -> Result<(Vec<String>, usize), String> {
             match fs::read_to_string(&path) {
                 Err(error) => vec![format!("1: {}", cause(&error))],
                 Ok(text) => match timeline::formats::read_file(&text, None) {
-                    Err(error) => vec![format!("2: {error}")],
+                    Err(error) => vec![match error.strip_prefix("Line ") {
+                        Some(located) => located.to_owned(),
+                        None => format!("2: {error}"),
+                    }],
                     Ok(read) => {
                         count += 1;
                         let flags = read.flags.into_iter();
