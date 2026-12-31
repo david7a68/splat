@@ -1,10 +1,9 @@
 //! The drafts that only this computer holds, with no editor on screen.
 use super::{Lock, Work, key};
-use crate::encounter_run::{Draft, Field, NoteDraft};
+use crate::encounter_run::{Draft, FightDraft};
 use crate::gui::{SplatRoot, pages};
 use crate::library::{Library, WaitingSource};
 use crate::{Page, Splat, recovery::File};
-use splat_content::recovery::Editor;
 use uuid::Uuid;
 
 fn local(
@@ -28,10 +27,10 @@ pub(super) fn review_label(missing: bool, title: &str) -> String {
     }
 }
 
-fn fight_note(key: String, label: String) -> Work {
+fn fight_draft(key: String, label: String) -> Work {
     let name = review_label(true, &label);
     local("run/", key.clone(), name, "Run", move |root| {
-        root.review_fight_note(key.clone(), label.clone());
+        root.review_fight_draft(key.clone(), label.clone());
     })
 }
 
@@ -175,31 +174,23 @@ impl SplatRoot {
         }));
     }
 
-    fn review_fight_note(&mut self, key: String, label: String) {
-        let Some(seen) = self.app.fight_note(&key) else {
+    fn review_fight_draft(&mut self, key: String, label: String) {
+        let drafts = self.app.recovery.campaign.as_ref().map(|file| &file.drafts);
+        let run = self.app.encounters.run();
+        let Some(seen) = FightDraft::review(run, drafts, &key) else {
             return;
         };
-        let why = "The note was not added. You can copy it without continuing the fight.";
-        self.review_draft(key.clone(), label, why, seen.1.clone(), move |root| {
+        let (why, words) = seen.contents();
+        self.review_draft(key, label, why, words, move |root| {
             let app = &mut root.app;
-            if app.fight_note(&key).as_ref() != Some(&seen) {
-                return None;
-            }
-            let drafts = app.recovery.drafts_mut()?;
-            if let Some(run) = app
-                .encounters
-                .run_mut()
-                .filter(|run| run.note_owner(&key).is_some())
-            {
-                run.discard_note(&key, drafts)?;
-            } else {
-                let editor = Editor::default();
-                let (claim, _) = drafts.claim::<NoteDraft>(&editor, key.clone());
-                claim.resolved(drafts);
-            }
-            let (key, seen) = (key.clone(), seen.clone());
+            seen.discard(app.encounters.run_mut(), app.recovery.drafts_mut()?)?;
+            let seen = seen.clone();
             Some(Box::new(move |root| {
-                root.app.restore_fight_note(&key, &seen)
+                let app = &mut root.app;
+                let Some(drafts) = app.recovery.drafts_mut() else {
+                    return false;
+                };
+                seen.restore(app.encounters.run_mut(), drafts)
             }))
         });
     }
@@ -269,8 +260,8 @@ impl Splat {
         if let Some(run) = self.encounters.run() {
             let owner = run.id();
             rows.extend(run.drafts().into_iter().map(|(label, draft)| {
-                if let Draft::EndedNote(key) = draft {
-                    return fight_note(key, format!("{label} · {}", run.name));
+                if let Draft::Ended(key) = draft {
+                    return fight_draft(key, format!("{label} · {}", run.name));
                 }
                 let field = format!("{draft:?}");
                 let open = move |root: &mut SplatRoot| {
@@ -284,7 +275,7 @@ impl Splat {
                 local("run/", field, label, "Run", open)
             }));
         }
-        // Resume a paused fight once for all its fields. Otherwise review each note on its own.
+        // Resume a paused fight once for all its fields. Otherwise review each draft on its own.
         let fights = self.encounters.saved_files();
         let mut paused = std::collections::BTreeSet::new();
         let Some(file) = &self.recovery.campaign else {
@@ -316,48 +307,15 @@ impl Splat {
                     "Encounters",
                     open,
                 ));
-            } else if key.ends_with("/note")
-                && let Some((_, words)) = drafts.pending::<(&str, &str)>(&key)
-            {
-                let title = crate::design::start_of(words, 40);
+            } else if let Some(title) = FightDraft::pending_label(drafts, &key) {
                 let owner = fights
                     .with_id(id)
                     .next()
                     .map(|fight| fight.encounter.clone());
                 let owner = owner.unwrap_or_else(|| id.to_string());
-                rows.push(fight_note(key, format!("note “{title}” · {owner}")));
+                rows.push(fight_draft(key, format!("{title} · {owner}")));
             }
         }
-    }
-
-    fn fight_note(&self, key: &str) -> Option<NoteDraft> {
-        self.encounters
-            .run()
-            .and_then(|run| run.note_draft(key))
-            .or_else(|| self.recovery.campaign.as_ref()?.drafts.pending(key))
-    }
-
-    fn restore_fight_note(&mut self, key: &str, seen: &NoteDraft) -> bool {
-        let Some(drafts) = self.recovery.drafts_mut() else {
-            return false;
-        };
-        if drafts.is_open(key) || drafts.is_pending(key) {
-            return false;
-        }
-        if let Some(run) = self.encounters.run_mut()
-            && let Some(p) = run.note_owner(key)
-        {
-            if run.note_draft(key).is_some() || p.notes != seen.0 {
-                return false;
-            }
-            let row = p.key.clone();
-            run.type_in(&row, Field::Note, &seen.1);
-        } else {
-            let editor = Editor::default();
-            let (claim, _) = drafts.claim::<NoteDraft>(&editor, key.to_owned());
-            claim.update(drafts, seen);
-        }
-        true
     }
 
     /// Library work with no editor: a source that waits for its package, and a paused copy.

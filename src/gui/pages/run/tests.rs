@@ -1649,6 +1649,19 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     let path = run_path(&mut shell);
     let words = "Unpaid contract  ·  ask the courier";
     let other = "Keep the seal";
+    let effect = "Ward  until the bell";
+    let arrival = "Mill guard\nCount: 2\nHP: 19\nAC: 14\nInitiative: 9x\nSide: Enemies";
+    shell.click(CASTER);
+    shell.type_in(EFFECT, effect);
+    shell.click(HERO);
+    shell.press("ctrl-g");
+    shell.type_text("Mill guard");
+    shell.click("Make up “Mill guard”");
+    shell.type_in("New creature count", "2");
+    shell.type_in("New creature HP", "19");
+    shell.type_in("New creature AC", "14");
+    shell.type_in("New creature initiative total", "9x");
+    shell.click(HERO);
     for (who, text) in [(HERO, words), (CASTER, other)] {
         shell.scroll_into_view(who);
         shell.right_click(who);
@@ -1664,6 +1677,10 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     let menu = "id:rail-saved-drafts-trigger";
     let copy = |shell: &mut Shell, prefix: &str, text: &str| {
         shell.click(menu);
+        assert!(
+            names().iter().any(|name| name.starts_with(prefix)),
+            "the rail must still offer {prefix}"
+        );
         shell.click_starting(prefix);
         shell.expect_unclipped("Copy draft");
         shell.click("Copy draft");
@@ -1687,11 +1704,29 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     );
     shell.click_starting("Undo discard of note");
     assert_eq!(typed(&mut shell, HERO, Field::Note).as_deref(), Some(words));
+    let creature = format!("Review new creature “Mill guard” · {RUN}");
+    copy(&mut shell, &format!("Review effect for {CASTER} · {RUN}"), effect);
+    shell.click("Discard draft");
+    assert_eq!(typed(&mut shell, CASTER, Field::Effect), None);
+    assert_eq!(typed(&mut shell, CASTER, Field::Note).as_deref(), Some(other));
+    shell.click_starting("Undo discard of effect");
+    assert_eq!(typed(&mut shell, CASTER, Field::Effect).as_deref(), Some(effect));
+    copy(&mut shell, &creature, arrival);
+    shell.capture_step("run-ended-notes__02-arrival");
+    shell.click("Discard draft");
+    assert!(!shell.read_run(|run| run.ad_hoc.has_input()));
+    shell.click_starting("Undo discard of new creature");
+    assert_eq!(shell.read_run(|run| run.ad_hoc.total.clone()), "9x");
     assert_eq!(state(&mut shell), result);
     shell.click("Close fight");
     shell.settle();
     let saved = fs::read(&path).unwrap();
     copy(&mut shell, "Review note “Unpaid contract", words);
+    shell.click("id:close-draft-review");
+    let closed_effect = "Review effect “Ward";
+    copy(&mut shell, closed_effect, effect);
+    shell.click("id:close-draft-review");
+    copy(&mut shell, &creature, arrival);
     shell.click("id:close-draft-review");
     shell.update_app(|app| app.timeline.add_long_rest(session));
     let mut shell = shell.reopen(name);
@@ -1700,6 +1735,18 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
         shell.read_app(|app| crate::timeline::can_continue(Some(app.timeline.events()), id)),
         Err(crate::timeline::ContinueFault::LaterPlay)
     );
+    for (prefix, text, undo) in [
+        (closed_effect, effect, "Undo discard of effect"),
+        ("Review new creature “Mill guard”", arrival, "Undo discard of new creature"),
+    ] {
+        copy(&mut shell, prefix, text);
+        shell.click_through(&["Discard draft", "id:close-draft-review", menu]);
+        assert!(!names().iter().any(|name| name.starts_with(prefix)));
+        shell.click("Discarded drafts");
+        shell.click_starting(undo);
+        copy(&mut shell, prefix, text);
+        shell.click("id:close-draft-review");
+    }
     copy(&mut shell, "Review note “Unpaid contract", words);
     shell.click_through(&["Discard draft", "id:close-draft-review"]);
     copy(&mut shell, "Review note “Keep the seal", other);
@@ -1708,10 +1755,34 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     copy(&mut shell, "Review note “Unpaid contract", words);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(
-        fs::read(path).unwrap(),
+        fs::read(&path).unwrap(),
         saved,
         "review changed the fight or its log"
     );
+    shell.click("id:close-draft-review");
+
+    // The same form in a later fight belongs to that fight, including through Undo.
+    start(&mut shell, SHRINE);
+    on_run(&mut shell, |run| {
+        for row in 0..run.rows().len() {
+            run.run_command(Command::Initiative(row, Some(row as i64)));
+        }
+        run.begin_on(None);
+        run.made_up("West gate guard");
+        run.ad_hoc.hp = "11".into();
+        run.close_arrivals();
+    });
+    assert_eq!(phase(&mut shell), Phase::Running);
+    let later = state(&mut shell);
+    copy(&mut shell, closed_effect, effect);
+    shell.click("id:close-draft-review");
+    copy(&mut shell, &creature, arrival);
+    shell.click("Discard draft");
+    shell.click_starting("Undo discard of new creature");
+    copy(&mut shell, &creature, arrival);
+    assert!(shell.read_run(|run| run.ad_hoc.query == "West gate guard" && run.ad_hoc.hp == "11"));
+    assert_eq!(state(&mut shell), later);
+    assert_eq!(fs::read(path).unwrap(), saved);
 }
 
 #[test]

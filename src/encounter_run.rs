@@ -7,6 +7,9 @@ pub mod ad_hoc;
 pub mod attack;
 #[path = "encounter_run/dock.rs"]
 pub mod dock;
+#[path = "encounter_run/drafts.rs"]
+mod drafts;
+pub use drafts::FightDraft;
 #[path = "encounter_run/dying.rs"]
 pub mod dying;
 pub use splat_combat::encounter_run::effect;
@@ -420,8 +423,8 @@ pub(crate) fn continue_blocked(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
-    /// After End only the read-only draft review can show a note.
-    EndedNote(String),
+    /// The recovery key of work that only the read-only review can show.
+    Ended(String),
     /// A number with no target.
     Amount,
     Creature,
@@ -573,9 +576,9 @@ impl Run {
             .filter(|(typed, ..)| *typed)
             {
                 let words = format!("{what} for {}", p.shown_name());
-                let draft = if self.ended() && field == note {
+                let draft = if self.ended() && field.is_some() {
                     let row = draft_row(&format!("run/{}", self.id), p);
-                    Draft::EndedNote(splat_content::recovery::key::run(&row, "note"))
+                    Draft::Ended(splat_content::recovery::key::run(&row, what))
                 } else {
                     Draft::Row(p.key.clone(), panel, field)
                 };
@@ -586,14 +589,12 @@ impl Run {
             drafts.push(("amount with no target".to_owned(), Draft::Amount));
         }
         if self.ad_hoc.has_input() {
-            let form = &self.ad_hoc;
-            let name = form.picked.as_ref().map_or_else(
-                || form.query.clone(),
-                |it| {
-                    crate::library::presentation::list_subtitle(&it.entry.name, it.file.as_deref())
-                },
-            );
-            drafts.push((format!("new creature “{name}”"), Draft::Creature));
+            let draft = if self.ended() {
+                Draft::Ended(self.arrival_key())
+            } else {
+                Draft::Creature
+            };
+            drafts.push((self.ad_hoc.draft_label(), draft));
         }
         if !self.ended() && !self.outcome.is_empty() {
             drafts.push(("outcome".to_owned(), Draft::Outcome));
@@ -603,35 +604,6 @@ impl Run {
 
     pub fn has_inputs(&self) -> bool {
         !self.drafts().is_empty()
-    }
-
-    pub fn note_draft(&self, key: &str) -> Option<NoteDraft> {
-        let p = self.note_owner(key)?;
-        let words = self.typed(&p.key, Field::Note).filter(|s| !s.is_empty())?;
-        Some((p.notes.clone(), words.to_owned()))
-    }
-
-    pub fn note_owner(&self, key: &str) -> Option<&Participant> {
-        let owner = format!("run/{}", self.id);
-        let row = key.strip_suffix("/note")?;
-        self.rows().iter().find(|p| draft_row(&owner, p) == row)
-    }
-
-    pub fn discard_note(
-        &mut self,
-        key: &str,
-        drafts: &mut splat_content::recovery::Drafts,
-    ) -> Option<()> {
-        if !self.ended() {
-            return None;
-        }
-        let row = self.note_owner(key)?.key.clone();
-        self.take_typed(&row, Field::Note)?;
-        // An explicit discard also ends the checkpoint while the end of the fight is saving.
-        if let Some(claim) = drafts.open(&self.draft_editor, key.to_owned()) {
-            claim.resolved(drafts);
-        }
-        Some(())
     }
 
     pub fn draft_fields(&self) -> String {
@@ -654,7 +626,7 @@ impl Run {
             Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
             Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
-            Draft::Outcome | Draft::EndedNote(_) => {}
+            Draft::Outcome | Draft::Ended(_) => {}
             Draft::Row(key, panel, field) => {
                 if let Some(index) = self.row_of(key) {
                     self.select(index);
@@ -1075,7 +1047,7 @@ impl Run {
         self.recover_numbers(None, saved.unwrap_or_default());
         let free = self.numbers_to_keep(None);
         claim.changes(drafts, !free.is_empty(), || free);
-        let arrival = key::run(&owner, "arrival");
+        let arrival = self.arrival_key();
         let saved = !self.unsaved;
         self.ad_hoc
             .recover(drafts, &self.draft_editor, arrival, &self.state, saved);
