@@ -451,7 +451,11 @@ fn duplicates(
         return None;
     }
     let locked = root.app.library.open_locked();
-    let words = "These two files claim to be the same entry.";
+    let count = repairs[0].files;
+    let words = match count {
+        2 => "These two files claim to be the same entry.".to_owned(),
+        _ => format!("{count} files have a matching ID or key."),
+    };
     let mut section = kit::QuietSection::new(
         format!("library-duplicate-{file:?}"),
         "Repair duplicate entry",
@@ -466,10 +470,12 @@ fn duplicates(
             app.library.separate(&all[at], &app.campaigns);
         };
         let id = format!("library-separate-{}", repair.label);
-        let button = quiet_choice(id, repair.label.clone(), locked, press, cx);
-        section = section
-            .child(kit::button::line([button]))
-            .children(repair.help.clone().map(kit::help));
+        let button = quiet_choice(id, "Separate", locked, press, cx).name(repair.label.clone());
+        section = section.child(kit::button::file_choice(
+            button,
+            repair.target.clone(),
+            repair.help.clone(),
+        ));
     }
     Some(section)
 }

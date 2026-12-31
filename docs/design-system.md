@@ -325,6 +325,7 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
+| Name the file an action changes | [`button::file_choice`](../src/gui/kit/button.rs) wraps the full path beside a short button and puts its effect below | Give the button a distinct accessible name and supply the path and effect |
 | Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. For a moved file, `DraftRisk::WriteTo` names the new path again. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
@@ -495,7 +496,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)`, `wrapped_rows(widths, gap, room)` | Measure the widest line of text or count rows of controls in display order |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.hint_above()`, `.warning_below()`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.key_slot(words, shown)`, `.no_return()`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.always_show_focus()`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. A framed button keeps its full press target and focus ring at fractional display scales. On hover a hint or blocked reason stays clear of the button row. `button::visual_hint(control, words, focused)` shares hover and focus placement with a control that supplies its own accessible description. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `always_show_focus` a button shows its ring whenever it has the keyboard, even after a mouse click. `focus_handle` also does this for a handle supplied by the page. Use `hint_above` on a heading button if its keyboard hint would hide a value below it. Use `warning_below` when a warning under the button needs to stay visible on hover and keyboard focus. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
-| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
+| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `file_choice(button, path, help)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::link_caret(id, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Use `link_caret` after a wrapping link. Its target starts at the link’s edge and the caret has the same gap as on a value button. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)`, `OpenFile::Edit(path)` or `OpenFile::Folder(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()`. Use `OpenFile::commands(path)` on a row | Open a file in its usual app or in Obsidian, or a folder in the file manager. The window checks the path when the DM presses the link |
@@ -2508,21 +2509,26 @@ note works.
 When the window gets the focus, look at the files of the campaign and of the registered packages again. A
 draft whose file changed keeps both versions, and the DM chooses.
 
-**Two files with one id.** Both files stay and work as files, and what needs one of them waits: a fight, a
-link, a pin, an NPC note, a new World name. Rows say `Same note in two files` for World notes and
-`Same entry in two files` for the others, with the warning icon. Only a file that cannot be read is an error.
+**Files with the same ID.** Keep all files readable. An action that needs a unique ID waits.
+Rows show the warning icon and the count, such as `Same note in two files` or `Same entry in 3 files`.
+Only a file that cannot be read is an error.
 
-The repair offers `Make <file> a separate note`, `entry` or `session`, one button for each file.
-For notes and entries, the file with the longest path comes first, because a copy has the longer name.
-For sessions, offer to separate the other files before the file that Splat opened.
-By each button, help says what follows for the encounters or the links that use the ID
-(`Existing links keep Rook.md.`, `Ash Watch will then use Rook copy.md.`). Library shows the repair in a
-section under the reader, open at first, so the DM can fold it while they compare the files. For a copied
-folder it also offers `Make all <N> files in <folder>/ separate entries`.
+For notes and entries, show **Separate** beside the full path. Put the longest path first.
+Use the shortest distinct end of the path in the accessible name, such as
+`Make South/Gate.md a separate note`. For sessions, offer to separate the other files before the
+file that Splat opened.
+
+Say which file keeps the ID or key. When a specific encounter uses the ID, name it
+(`Ash Watch keeps Rook.md.`). With more than two copies, give the number that will still share
+the ID after each change. Keep the next choices in view. Library shows the repair under the
+reader in a section the DM can fold while comparing files. For a copied folder it also offers
+`Make all <N> files in <folder>/ separate entries`. Links between the files in that set follow them.
 
 A repair writes only a file that still holds what Splat read, and only while its campaign or package is the
 one that the DM saw. Before separating notes or entries, check that the same files still claim the ID or
-key. If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
+key. Include every campaign file with that ID in the check. World offers to change World notes,
+and the encounter finder offers World notes and creatures. Repair other kinds in Library.
+If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
 ID and first heading against the ones shown. Keep unrelated comments. A confirmed repair gives the file
 a new id and the name of the file. Each result names its file and has its own Undo. An Undo that is
 refused keeps the result and says why.
@@ -3284,8 +3290,11 @@ not offer.
   Before renaming the note, check the same values as for a copy. If they changed or a second file now
   has the ID, keep both the file and the note name as they are and show the current choice.
   When notes use the old name of the note without a link, that name stays as an alias, and the result says so.
-- Two files with one ID are both readable and neither is editable. `Make <file> a separate note` gives one of
-  them a new ID. Put the consequence for existing links under each choice.
+- Files with one ID are readable. Editing waits for the repair. World and Lookup give the selected
+  file a new ID in place. Links by path still open that file. A name can match several notes.
+  Name the file that keeps the ID and a waiting Log draft. The DM still has to save the line.
+  While several files share the ID, the line waits. If another kind of entry keeps the ID,
+  keep the draft available to copy to a World note.
 - Notes in a place loop name each step:
   `North Gate is in Ashfall Keep, and Ashfall Keep is in North Gate. Change one of them.`
 
@@ -3679,9 +3688,11 @@ Lookup raise the count of the last row when that row holds the same creature wit
 existing rows. When the encounter has groups, `Adding to the roster` chooses where new rows go, and Lookup names
 the same place.
 
-**A creature that cannot join** stays in the results with its reason: no maximum HP, an unreadable file, two
-files with one ID. The last one offers to make either file a separate creature, with Undo. A creature of a
-package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
+**A creature that cannot join** stays in the results with its reason. It may lack maximum HP, have an
+unreadable file or share its ID with other files. In the last case, offer to separate each eligible
+file, with Undo. A long list of repairs scrolls above the search results. If the only matching
+name leaves the group, keep the other choices until the repair ends or the search changes.
+A creature of a package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
 joins with the stat block of its creature. When names match, show the source or the shortest file
 or folder label that tells them apart. Include it in the spoken names of Add and Use.
 

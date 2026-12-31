@@ -445,9 +445,11 @@ impl Snapshot {
             let deleted = note.is_none() && self.known_names.contains_key(&reference.label());
             Gone {
                 words: match note {
-                    Some(note) if !note.duplicate => note.word.clone(),
-                    Some(_) if world.is_some() => "Same note in two files".into(),
-                    Some(_) => crate::library::SAME_ENTRY.into(),
+                    Some(note) if note.copies == 1 => note.word.clone(),
+                    Some(note) if world.is_some() => {
+                        crate::world::IdentityNoun::Note.warning(note.copies)
+                    }
+                    Some(note) => crate::world::IdentityNoun::Entry.warning(note.copies),
                     None if deleted => check::NOT_FOUND.into(),
                     None => "Not in this campaign’s packages.".into(),
                 },

@@ -723,6 +723,13 @@ fn controls<V: Host>(
                 ),
             ),
         )
+        .child(kit::button::file_choice(
+            kit::Button::secondary("g-separate", "Separate")
+                .name("Make South/Gate.md a separate note")
+                .on_click(press(cx, "Separate South/Gate.md")),
+            "South/Gate.md".into(),
+            Some("North/Gate.md keeps the ID.".into()),
+        ))
         .child(
             kit::Message::new(
                 kit::Tone::Warning,

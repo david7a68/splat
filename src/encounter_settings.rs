@@ -271,7 +271,7 @@ fn initiative_text(
     let note = files.note(path);
     if let Some(rule) = note
         && let Some(fault) = catalogue.unreadable.get(&rule.id)
-        && fault.duplicate
+        && fault.copies > 1
     {
         return Err(blocked(fault.word.clone(), repair, Tone::Warning));
     }

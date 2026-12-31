@@ -1854,7 +1854,7 @@ impl Lookup {
                     shown.line = Some(folder.to_owned());
                     shown.folder = true;
                 }
-                if found.ambiguous && item.in_world() && !item.duplicate_identity {
+                if found.ambiguous && item.in_world() && item.duplicate_identity.is_none() {
                     shown.detail = format!("{} · {}", item.entry.path, shown.detail);
                 }
                 let summary = item.summary();

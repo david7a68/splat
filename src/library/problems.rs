@@ -163,7 +163,7 @@ impl Loaded {
             && required.is_some()
             && old_problems.is_none()
             && !self.has_problem(at)
-            && !self.doubled.contains(&at)
+            && !self.doubled.contains_key(&at)
             && self.load_errors.is_empty()
             && self.campaign_repair.is_none()
             && same_item_except_rarity(a, b)
@@ -220,8 +220,8 @@ impl Loaded {
         if broken > 0 {
             marks.push(design::count(broken, "broken link", "broken links"));
         }
-        if self.doubled.contains(&at) {
-            marks.push(SAME_ENTRY.to_owned());
+        if let Some(&count) = self.doubled.get(&at) {
+            marks.push(crate::world::IdentityNoun::Entry.warning(count));
         }
         let entry = note.entry.as_ref();
         marks.extend(entry.and_then(presentation::values_not_read));
@@ -269,7 +269,7 @@ impl Loaded {
         let errors = self.load_errors.iter();
         let outside = errors.map(|words| format!("{words}\n{}.", design::RELOAD));
         let mut rows: Vec<_> = outside.map(|words| Issue { file: None, words }).collect();
-        let mut files: BTreeSet<_> = self.doubled.clone();
+        let mut files: BTreeSet<_> = self.doubled.keys().copied().collect();
         let outside = rows.len();
         for (&at, problems) in &self.problems {
             let note = &self.notes[at];

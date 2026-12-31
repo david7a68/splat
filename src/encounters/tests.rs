@@ -5404,6 +5404,34 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     desk.page.separate_copy(twin);
     assert_eq!(desk.text("Twin.md"), changed);
     assert!(desk.page.take_refusal().unwrap().contains("Twin.md"));
+
+    // A campaign rule holds the ID but is no creature to offer in the finder.
+    let id = Entry::parse("Scout.md", &scout).unwrap().id;
+    let rule = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: Watch\nsplat_rule: {{}}\n---\n"
+    );
+    desk.write("Twin.md", &rule);
+    desk.write("North.md", &scout);
+    let three = repairs(&mut desk);
+    assert_eq!(three.len(), 1);
+    assert_eq!(three[0].warning, "3 files share this ID.");
+    assert_eq!(three[0].files.len(), 2);
+    for (copy, _, help) in &three[0].files {
+        assert_ne!(copy.path(), "Twin.md");
+        assert_eq!(help.as_deref(), Some("2 files will still share the ID."));
+    }
+    desk.remove("North.md");
+    let offered = repairs(&mut desk);
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].files.len(), 1);
+    let (copy, ..) = &offered[0].files[0];
+    assert_eq!(copy.path(), "Scout.md");
+    desk.page.separate_copy(copy);
+    assert_ne!(
+        Entry::parse("Scout.md", &desk.text("Scout.md")).unwrap().id,
+        id
+    );
+    assert_eq!(desk.text("Twin.md"), rule);
 }
 
 impl Snapshot {

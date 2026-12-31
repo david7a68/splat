@@ -3150,6 +3150,33 @@ fn two_files_with_one_id_become_two_entries() {
     assert_eq!(bench.undo("Undo separate entry"), None);
     assert_eq!(bench.files(), files);
 
+    // After separating the open entry the reader offers the two that still share its ID.
+    let mut bench = Bench::new(&["Wolf"]);
+    let text = bench.read("Wolf.md");
+    for file in ["North/Wolf.md", "South/Wolf.md"] {
+        bench.write(file, &text);
+    }
+    bench.watch();
+    bench.open("North/Wolf.md");
+    let repairs = bench.library.repairs();
+    assert_eq!(repairs.len(), 3);
+    for repair in repairs.iter() {
+        assert_eq!(
+            repair.help.as_deref(),
+            Some("2 files will still share the ID.")
+        );
+    }
+    let repair = repairs
+        .iter()
+        .find(|r| r.label == "Make North/Wolf.md a separate entry")
+        .unwrap();
+    bench.library.separate(repair, &bench.campaigns);
+    bench.frame();
+    assert_eq!(bench.library.repairs().len(), 2);
+    assert_ne!(note_id(&bench.read("North/Wolf.md")), note_id(&text));
+    assert_eq!(bench.read("South/Wolf.md"), text);
+    assert_eq!(bench.read("Wolf.md"), text);
+
     // A key alone can put two different IDs in the same question.
     let mut bench = Bench::new(&["Wolf", "Bear"]);
     let keyed =
@@ -3165,6 +3192,7 @@ fn two_files_with_one_id_become_two_entries() {
         .iter()
         .find(|repair| repair.label == "Make Wolf.md a separate entry")
         .unwrap();
+    assert_eq!(repair.help.as_deref(), Some("Bear.md keeps the key."));
     bench.write("Bear.md", bear.replace("test:beast", "test:bear"));
     bench.library.separate(repair, &bench.campaigns);
     assert_eq!(bench.read("Wolf.md"), wolf);

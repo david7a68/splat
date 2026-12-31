@@ -1236,8 +1236,8 @@ fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
     let item = &index.items[at];
     let entry = &item.entry;
     let tables = crate::roll_table::fault_count(&entry.body);
-    if index.duplicate_world.contains_key(&entry.path) {
-        Some("Same note in two files".into())
+    if let Some(copies) = index.duplicate_copies(item) {
+        Some(IdentityNoun::Note.warning(copies.len()))
     } else if !entry.flags.is_empty() {
         let count = entry.flags.len();
         Some(design::count(count, "value not read", "values not read"))
@@ -2201,9 +2201,22 @@ impl IdentityNoun {
         }
     }
 
+    pub fn warning(self, count: usize) -> String {
+        match (self, count) {
+            (Self::Entry, 2) => crate::library::SAME_ENTRY.to_owned(),
+            (Self::Note, 2) => "Same note in two files".to_owned(),
+            _ => format!("Same {} in {count} files", self.word()),
+        }
+    }
+
     fn result(self, filename: &str) -> String {
         format!("{filename} is now a separate {}.", self.word())
     }
+}
+
+/// A single separation cannot resolve a group of three or more.
+pub fn remaining_copies(count: usize) -> String {
+    format!("{} files will still share the ID.", count - 1)
 }
 
 /// What the encounters that use one of two files do after the other gets a new identity.
@@ -2231,7 +2244,7 @@ pub fn new_identity(
         Ok(after)
     })?;
     let noun = noun.ok_or("This note could not be read.")?;
-    let file = relative.rsplit('/').next().unwrap_or(relative);
+    let file = copy.short_path();
     let label = format!("Undo separate {file}");
     let change = written.change(campaign.id, relative, noun.result(file), label)?;
     Ok((change, id))
