@@ -1725,6 +1725,7 @@ fn the_results_do_not_cover_the_grid() {
         };
         check(&mut shell);
         shell.expect_unclipped("3 older results");
+        let latest = shell.expect_unclipped("Window results");
         shell.capture(&format!("screen-results__00-latest__{size}"));
         shell.click("3 older results");
         check(&mut shell);
@@ -1735,7 +1736,12 @@ fn the_results_do_not_cover_the_grid() {
         heights.push(grid.size.height);
         let party = tile_box(&mut shell, "party");
         let fight = tile_box(&mut shell, "fight");
-        if party.top().min(fight.top()) - grid.top() >= results.size.height + crate::gui::theme::S {
+        let above = party.top().min(fight.top()) - grid.top() >= results.size.height + crate::gui::theme::S;
+        if (width, height) == (1920., 1080.) {
+            assert!(above, "the desktop has space above the two tiles");
+            assert_eq!(latest.bottom(), results.bottom(), "open at the same edge");
+        }
+        if above {
             assert!(!results.intersects(&party) && !results.intersects(&fight));
         }
         shell.expect_unclipped(Query::under("current-result", "Dismiss this message"));

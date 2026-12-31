@@ -6970,6 +6970,11 @@ fn hidden_recordings_keep_recovery_in_reach() {
         clear(shell);
         shell.capture_layout("recording-replace-question");
         let count = shell.whole_rows("recording-menu-button-");
+        shell.click(Query::under("current-result", "Dismiss this message"));
+        shell.expect_no_target("Window results", "only the recording confirmation closed");
+        shell.expect_focus("Not now");
+        assert_eq!(shell.expect_unclipped("Not now"), keep);
+        shell.expect_unclipped(&preview);
         shell.press("enter");
         shell.expect_no_target(
             "Replace the results",
@@ -7061,6 +7066,7 @@ fn hidden_recordings_keep_recovery_in_reach() {
         shell.capture_step(&format!("recording-scale-{percent}__recipients"));
         shell.press("tab");
         shell.expect_focus(&preview);
+        assert!(!shell.read_app(|app| app.sessions.processing()));
         shell.press("shift-tab");
         let at = shell.expect_unclipped(&process).center();
         shell.expect_unclipped(&details);
