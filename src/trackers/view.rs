@@ -100,6 +100,8 @@ pub(super) enum InputState {
     Releasing,
     Invalid,
     Refused(Refusal),
+    /// Keep the failed read as history when the value field returns.
+    LedgerRefused(String),
     /// An amount reports in the footer. Only this field owns its live instructions.
     Reported {
         id: ResultOrder,
@@ -181,9 +183,14 @@ impl Asking {
     fn warning_for(&self, invalid: &'static str) -> Option<&str> {
         match &self.state {
             InputState::Invalid => Some(invalid),
+            InputState::LedgerRefused(reason) => Some(reason),
             InputState::Refused(refusal) => Some(refusal.warning()),
             _ => None,
         }
+    }
+
+    pub fn retry_after_read(&self) -> bool {
+        matches!(self.state, InputState::LedgerRefused(_))
     }
 
     pub fn releasing(&self) -> bool {

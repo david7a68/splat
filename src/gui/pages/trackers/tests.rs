@@ -1408,6 +1408,11 @@ fn quick_actions_amounts_and_values() {
             "“9” was not saved for Crowd Favor. Closing Trackers will not retry. Fix the file and choose Try again. Then press Enter in the field.",
         ));
         repair_ledger(&mut shell, &before, "9");
+        shell.expect_text(Query::under(
+            "trackers-scroll",
+            "Trackers.md is readable again. Press Enter to retry.",
+        ));
+        shell.expect_text(Query::under("trackers-scroll", "Earlier error"));
         if retry {
             press_in_view(&mut shell, field);
             shell.expect_text(Query::under("trackers-scroll", why));
@@ -2554,6 +2559,17 @@ fn tracker_panel_layout() {
             shell.capture_layout("tracker-refused");
             shell.click("Undo: Crowd loves it");
             refused(shell, 0);
+            // Correct the refusal back to the opening value after another press.
+            press_in_view(shell, "Crowd loves it");
+            refused(shell, 1);
+            shell.replace_in(field, "0");
+            shell.press("enter");
+            assert_eq!(value(shell, "favor", None), 0);
+            shell.press("ctrl-z");
+            assert_eq!(value(shell, "favor", None), 1);
+            shell.press("ctrl-z");
+            assert_eq!(value(shell, "favor", None), 0);
+            press_in_view(shell, field);
             shell.replace_in(field, "3");
             shell.press("escape");
             let pending = pending_team_value(shell, "tracker-panel-pending");

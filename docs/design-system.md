@@ -2373,6 +2373,7 @@ and show no tracker. Offer `Try again` and `Show file` for `Trackers.md`. If the
 edited value, show the tracker, the number as entered and whether closing Trackers will try to save it.
 Say when the field is empty. If the ledger refused the write, tell the DM to fix `Trackers.md`
 and choose `Try again`. This reads the file. Enter in the restored field retries the write.
+When the field returns, say that the file is readable again and how to retry. Label the old error.
 If a house rule or the campaign file takes away the field, keep the number and the reason
 in the result. Say that the DM can enter the value or amount again when the tracker or action
 returns. When the same button in the panel has a new effect, close the old amount field.
@@ -2434,7 +2435,8 @@ closes the field without a write, even if the spelling changed. An action with a
 Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
 Show the rejected number and the current value with the reason. Update the current value after a press
 or an Undo, even while the rejected number stays in the field. If the field goes away first,
-name the value, tracker and reason in the results. After a rule change, offer Enter in a field
+name the value, tracker and reason in the results. Compare a correction with the count shown
+when the DM types it. After a rule change, offer Enter in a field
 that stays open. If the field closes and the tracker remains, ask for the value again.
 A tile can keep an old amount when its action changes. On each rule refresh, update the visible
 refusal. Offer Enter for the original effect and Escape for a different effect. Retire the

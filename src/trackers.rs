@@ -798,6 +798,16 @@ impl Trackers {
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
         if let Some(asking) = self.asking.as_mut().filter(|asking| asking.from == *from) {
             asking.update_advice(&mut self.acts, None);
+            // A press or Undo can change the count under a refused value. Compare a
+            // fresh edit with the count the DM sees when typing. A later sync alone
+            // must not turn a different spelling of that count into a write.
+            if let Asked::Value(line) = &asking.asked {
+                asking.original = Some(self.state.value(
+                    &self.rules,
+                    &line.tracker,
+                    line.line.as_deref(),
+                ));
+            }
             words.clone_into(&mut asking.typed);
             asking.state = view::InputState::Editing;
         }
@@ -877,12 +887,15 @@ impl Trackers {
                     return;
                 };
                 let field = asking.refresh(&self.rules);
-                let refusal = view::Refusal::new(&name, &why, field);
                 // A visible amount reports in the results and always waits for Enter.
-                asking.state = if matches!(asking.asked, Asked::Amount(_)) && field.open() {
-                    refusal.report(&mut self.acts)
-                } else {
-                    view::InputState::Refused(refusal)
+                asking.state = match &asking.asked {
+                    Asked::Amount(_) if field.open() => {
+                        view::Refusal::new(&name, &why, field).report(&mut self.acts)
+                    }
+                    Asked::Value(_) if self.unreadable.is_some() => {
+                        view::InputState::LedgerRefused(view::not_recorded(&name, &why))
+                    }
+                    _ => view::InputState::Refused(view::Refusal::new(&name, &why, field)),
                 };
                 field
             }
@@ -899,6 +912,9 @@ impl Trackers {
             return;
         }
         let mut words = match &asking.state {
+            view::InputState::LedgerRefused(reason) => {
+                format!("You entered “{}”. The earlier error was “{reason}”", asking.typed)
+            }
             view::InputState::Refused(refusal) => refusal.closed(&asking.typed, field),
             _ => {
                 let why = match end {

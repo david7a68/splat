@@ -1165,7 +1165,13 @@ impl View<'_> {
                     Some(typed) => format!("Could not set “{typed}”. Current value · {current}"),
                     None => format!("The value is empty. Current value · {current}"),
                 };
-                warning(words).detail(kit::secondary_text(why.to_owned()))
+                let mut message = warning(words);
+                if ask.retry_after_read() {
+                    message = message
+                        .detail(kit::secondary_text("Trackers.md is readable again. Press Enter to retry."))
+                        .detail(kit::secondary_text("Earlier error"));
+                }
+                message.detail(kit::secondary_text(why.to_owned()))
             });
             return (
                 number_slot(window, field, width, ask, self.focus_field).into_any_element(),
