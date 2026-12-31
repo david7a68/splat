@@ -4690,13 +4690,19 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.press("escape");
     shell.expect_no_target("Canvas name", "Escape closes the form");
     assert!(!copy.exists());
-    write(&mut shell, "Canvases/Low water copy.canvas", "{}");
+    let synced = ["copy", "COPY 2", "copy 4"].map(|end| format!("Canvases/Low water {end}.canvas"));
+    for file in &synced {
+        write(&mut shell, file, "{}");
+    }
     shell.right_click("Low water");
     shell.click(Query::menu("Duplicate…"));
     shell.press("ctrl-c");
-    shell.expect_clipboard("Low water copy 2", "sync added the first copy");
+    shell.expect_clipboard("Low water copy 3", "the first name that sync left free");
     shell.press("escape");
-    splat_campaign::file_batch::remove_read(&copy, b"{}").unwrap();
+    let folder = shell.campaign().path;
+    for file in synced {
+        splat_campaign::file_batch::remove_read(&folder.join(file), b"{}").unwrap();
+    }
     let source = read(&mut shell, BOARD);
     assert!(source.contains("Ask the ferryman") && source.contains(r#"{ "slot" : 1.00 }"#));
     for (width, height) in [(960., 640.), (1200., 800.)] {

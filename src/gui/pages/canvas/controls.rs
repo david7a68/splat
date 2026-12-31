@@ -6,7 +6,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
@@ -224,14 +224,15 @@ fn rename(root: &mut SplatRoot, name: &str) {
 }
 
 fn duplicate_canvas(root: &mut SplatRoot, name: &str) {
+    use splat::content::links;
     let state = &mut root.pages.canvas;
     // Another program can have added a canvas since Splat read the folder.
     let now = state.owner.as_ref();
     let now = now.and_then(|(_, folder)| crate::canvas::list(folder).ok());
-    let names = now.unwrap_or_else(|| state.names.clone());
+    let names = now.as_ref().unwrap_or(&state.names);
+    let taken: HashSet<_> = names.iter().map(|name| links::fold(name)).collect();
     let free = crate::encounters::matching_name(&format!("{name} copy"), |name| {
-        let mut names = names.iter();
-        names.any(|other| splat::content::links::same_name(other, name))
+        taken.contains(&links::fold(name))
     });
     state.open_form(Field::Duplicate, free);
 }
