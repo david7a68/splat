@@ -2702,10 +2702,10 @@ fn moving_and_adding_follow_the_event_on_disk() {
     };
     let (from, to) = endpoints(&mut shell);
     shell.mouse(MouseInput::Down, from, Default::default());
-    for distance in [3., 4.] {
+    for distance in [4., 5.] {
         let at = gpui::point(from.x, from.y - px(distance));
         shell.mouse(MouseInput::Move, at, Default::default());
-        assert_eq!(shell.bounds("Insertion line").is_some(), distance == 4.);
+        assert_eq!(shell.bounds("Insertion line").is_some(), distance == 5.);
     }
     shell.press("escape");
     shell.release(from);

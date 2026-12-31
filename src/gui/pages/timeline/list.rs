@@ -14,7 +14,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
@@ -381,34 +381,24 @@ pub(super) struct Gaps {
     edges: Rc<RefCell<HashMap<usize, Pixels>>>,
     /// Where the last insertion line ended.
     right: Option<Pixels>,
-    press: Rc<Cell<Point<Pixels>>>,
-    drag: Option<DragState>,
+    /// The order of the events at the start of the drag.
+    drag: Option<Arc<Shape>>,
 }
 
 struct Drag(String);
-enum DragState {
-    Pressed(Arc<Shape>),
-    Moving(Arc<Shape>),
-}
 
 pub(super) fn follow_drag(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let state = &mut root.pages.timeline.gaps;
-    let Some(drag) = &state.drag else {
+    if state.drag.is_none() {
         return;
-    };
+    }
     if !root.pages.timeline.shown {
         cx.stop_active_drag(window);
         root.app.timeline.acts.refuse("Move cancelled.");
         state.drag = None;
     } else if !cx.has_active_drag() {
-        if matches!(drag, DragState::Moving(_)) {
-            root.app.timeline.acts.refuse("Move cancelled.");
-        }
+        root.app.timeline.acts.refuse("Move cancelled.");
         state.drag = None;
-    } else if let DragState::Pressed(order) = drag
-        && (window.mouse_position() - state.press.get()).magnitude() >= 4.
-    {
-        state.drag = Some(DragState::Moving(order.clone()));
     }
 }
 
@@ -440,7 +430,7 @@ fn nearest(list: &ListState, point: Point<Pixels>) -> Option<(usize, Pixels)> {
 
 fn drop_event(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let state = &mut root.pages.timeline;
-    let Some(DragState::Moving(order)) = state.gaps.drag.take() else {
+    let Some(order) = state.gaps.drag.take() else {
         return;
     };
     let target = state
@@ -476,7 +466,7 @@ fn wants_gap(
 ) -> Option<Wants> {
     let mouse = window.mouse_position();
     let view = list.viewport_bounds();
-    if !matches!(root.pages.timeline.gaps.drag, Some(DragState::Moving(_))) {
+    if root.pages.timeline.gaps.drag.is_none() {
         // Saving can replace the list, and it has no place before its first frame.
         let spine = view.size.height == px(0.) || mouse.x <= view.left() + MIN_TARGET + S * 2.;
         let mouse = !window.last_input_was_keyboard() && !kit::menu::any_open(window, cx);
@@ -971,12 +961,8 @@ fn row_element(
         .bottom_0()
         .w(HAIRLINE_WIDTH)
         .bg(c.rule);
-    let press = root.pages.timeline.gaps.press.clone();
     let place = div()
         .id(hover)
-        .on_mouse_down(gpui::MouseButton::Left, move |event, _, _| {
-            press.set(event.position)
-        })
         .relative()
         .pl(MIN_TARGET + XS)
         .child(spine)
@@ -986,7 +972,7 @@ fn row_element(
         place,
         Drag(id.to_owned()),
         cx.listener(move |root, _, _, cx| {
-            root.pages.timeline.gaps.drag = Some(DragState::Pressed(order.clone()));
+            root.pages.timeline.gaps.drag = Some(order.clone());
             cx.notify();
         }),
     );
