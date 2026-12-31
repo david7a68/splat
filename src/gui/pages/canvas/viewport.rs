@@ -634,10 +634,20 @@ fn landing(
         return Some((to, Vec::new()));
     };
     let near = neighbours(root, card, |card| slide.position(card).is_some());
+    // Several cards snap by the frame around all of them. A group has its cards inside it.
+    let around = match card.is_group() {
+        true => None,
+        false => {
+            let moving = tab.board.cards().iter();
+            let moving = moving.filter(|card| slide.position(card).is_some());
+            Frame::around(moving.map(Card::frame))
+        }
+    };
+    let around = around.unwrap_or(card.frame());
     let frame = |to: (i32, i32)| Frame {
-        x: to.0,
-        y: to.1,
-        ..card.frame()
+        x: around.x.saturating_add(to.0.saturating_sub(card.x)),
+        y: around.y.saturating_add(to.1.saturating_sub(card.y)),
+        ..around
     };
     let start = frame(to);
     if free[0] {

@@ -178,6 +178,14 @@ fn pick_card(shell: &mut Shell, name: &str) {
     shell.press("enter");
 }
 
+/// A drag that puts the card exactly under the pointer: Ctrl turns the snap off.
+fn drag_exactly(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    let ctrl = gpui::Modifiers::control();
+    shell.mouse(MouseInput::Down, from, Default::default());
+    shell.mouse(MouseInput::Move, from + (to - from) * 0.5, ctrl);
+    shell.mouse(MouseInput::Move, to, ctrl);
+}
+
 #[test]
 fn canvas_layout() {
     let views = layout(
@@ -1135,7 +1143,7 @@ fn obsidian_canvas_layout() {
                 shell.press("ctrl-a");
                 let start = shell.expect_unclipped("Card Setting").center();
                 let end = start + point(px(19.), px(15.));
-                shell.hold_and_move(start, end);
+                drag_exactly(shell, start, end);
                 assert_eq!(shell.expect_unclipped("Card Setting").center(), end);
                 assert!(
                     (1..=2 * before).contains(&examined(shell)),
@@ -4749,6 +4757,47 @@ fn the_pointer_moves_a_card_and_the_view() {
         shell.release(edge - point(px(0.), px(11.)));
         assert_eq!(board(&mut shell).card("tall").unwrap().height, height);
     }
+    // A card snaps to a gap of its row, to the gap of a new card and to the middle. Several cards
+    // snap by the frame around them, here with the left edge of the one that the DM does not hold.
+    let row = |second: i32| {
+        [
+            text("one", 0, 0, 200, 120),
+            text("two", second, 0, 200, 120),
+            text("more", 0, 300, 200, 120),
+        ]
+    };
+    for (second, others, start, by, end, gaps) in [
+        (260, vec![], (600, 200), (-77, -150), (520, 50), 2),
+        (260, vec![], (600, 200), (-101, -150), (496, 50), 1),
+        (260, vec![], (600, 200), (-17, -150), (580, 50), 1),
+        (700, vec![], (600, 200), (-247, -150), (350, 50), 2),
+        (260, vec!["more"], (210, 330), (4, 150), (210, 480), 0),
+    ] {
+        let mut nodes = row(second).to_vec();
+        nodes.push(text("held", start.0, start.1, 200, 120));
+        write(&mut shell, BOARD, &json!({ "nodes": nodes }).to_string());
+        shell.focus_window_again();
+        shell.press("escape ctrl-0 shift-1 ctrl-0");
+        for other in &others {
+            shell.click(&*format!("Canvas item {other}"));
+        }
+        let from = shell.expect_unclipped("Canvas item held").center();
+        if !others.is_empty() {
+            shell.click_at_with(from, gpui::Modifiers::shift());
+        }
+        let to = from + point(px(by.0 as f32), px(by.1 as f32));
+        shell.hold_and_move(from, to);
+        // A gap has a line and a mark at each end. The edges have one line.
+        let names = crate::gui::kit::probe::names();
+        let lines = names.iter().filter(|name| *name == "Alignment line");
+        assert_eq!(lines.count(), (gaps * 3).max(1), "{second} {by:?}");
+        if gaps == 2 {
+            shell.capture(&format!("world-canvas__gap-{second}__1200x800"));
+        }
+        shell.release(to);
+        let held = board(&mut shell).card("held").unwrap().clone();
+        assert_eq!((held.x, held.y), end, "{second} {by:?}");
+    }
     // A sync can take away the other cards during a drag. The drag then changes nothing.
     write(&mut shell, BOARD, &near.to_string());
     shell.focus_window_again();
@@ -4873,7 +4922,8 @@ fn the_board_stays_still_at_each_limit() {
                         "top" => point(from.x, area.top() + px(8.)),
                         _ => point(from.x, area.bottom() - px(260.)),
                     };
-                    shell.drag(from, to);
+                    drag_exactly(&mut shell, from, to);
+                    shell.mouse(MouseInput::Up, to, gpui::Modifiers::control());
                     let delta = (to - from).map(|side| (f32::from(side) / scale).round() as i32);
                     expected.insert("mara".into(), (200 + delta.x, 210 + delta.y));
                     let grip = shell.expect_bounds("Card Mara Venn", "the grip stays on screen");
@@ -5174,7 +5224,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     );
     let start = shell.expect_unclipped("Card Old quay").center();
     let delta = point(px(50.), px(42.));
-    shell.drag(start, start + delta);
+    drag_exactly(&mut shell, start, start + delta);
+    shell.mouse(MouseInput::Up, start + delta, gpui::Modifiers::control());
     let saved = board(&mut shell);
     let card = saved.card("quay").unwrap();
     let scale = fit.size.width / original_card.size.width;
