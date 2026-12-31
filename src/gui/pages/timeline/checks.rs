@@ -171,7 +171,9 @@ pub(crate) fn render_in(
     if block.waiting.len() > 1 {
         // Keep the fields below this row still while the DM types the last roll.
         let blocked = block.blocked.clone().or_else(|| {
-            empty.is_empty().then(|| "No fields are empty. Clear a field to roll it.".to_owned())
+            empty
+                .is_empty()
+                .then(|| "No fields are empty. Clear a field to roll it.".to_owned())
         });
         let words = match empty.len() == block.waiting.len() {
             true => format!("Roll all {}", empty.len()),
@@ -195,7 +197,15 @@ pub(crate) fn render_in(
                 column.child(kit::reveal::revealed(line, reveal(check)))
             }
             None => {
-                let roll = roll(root, host, id, label, (*at, &empty), block.blocked.clone(), cx);
+                let roll = roll(
+                    root,
+                    host,
+                    id,
+                    label,
+                    (*at, &empty),
+                    block.blocked.clone(),
+                    cx,
+                );
                 let row = line(label, roll);
                 if let Some((Some(place), words)) = &problem
                     && place == at
@@ -357,9 +367,12 @@ fn roll(
         .on_click(cx.listener(move |root, _, window, cx| press(root, window, cx)));
     let field = kit::field::roll(field_id(at), typed, label)
         .disabled(disabled)
-        .warning(state(root).problem.as_ref().and_then(|(place, words)| {
-            (*place == Some(at)).then(|| words.clone().into())
-        }))
+        .warning(
+            state(root)
+                .problem
+                .as_ref()
+                .and_then(|(place, words)| (*place == Some(at)).then(|| words.clone().into())),
+        )
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             state(root).set_typed(at, words);
         }))
@@ -414,7 +427,11 @@ fn result(
         .name(format!("Clear the check for {label}"))
         .density(Density::Read)
         .on_click(press(host, id, Act::Clear(check.clone()), cx));
-    let line = kit::flex_row().items_start().gap(S).max_w(READER_MEASURE).min_w_0();
+    let line = kit::flex_row()
+        .items_start()
+        .gap(S)
+        .max_w(READER_MEASURE)
+        .min_w_0();
     line.child(column).child(clear).into_any_element()
 }
 

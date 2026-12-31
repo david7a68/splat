@@ -1983,7 +1983,11 @@ fn a_journeys_checks() {
             shell.press("ctrl-z");
             assert!(checks(&mut shell).is_empty());
             shell.click("Use roll for Day 1");
-            assert!(event(&mut shell, &journey).checks[0].words.starts_with("17 ·"));
+            assert!(
+                event(&mut shell, &journey).checks[0]
+                    .words
+                    .starts_with("17 ·")
+            );
             shell.click("Clear the check for Day 1");
             shell.expect_target("Roll for Day 1", "the submitted number is gone");
             shell.expect_target("Use roll for Day 2", "the other entry stays");
@@ -2006,7 +2010,10 @@ fn a_journeys_checks() {
         shell.press("enter");
         shell.expect_unclipped("Type a whole number.");
         let all = shell.expect_unclipped("Roll empty rows (0)");
-        shell.hint_at(all.center(), "No fields are empty. Clear a field to roll it.");
+        shell.hint_at(
+            all.center(),
+            "No fields are empty. Clear a field to roll it.",
+        );
         shell.press("backspace");
         shell.click("Roll empty rows (1)");
         assert_eq!(
@@ -2036,12 +2043,19 @@ fn a_journeys_checks() {
         assert_eq!(checks(&mut shell), [Some(0), Some(48)], "{host}: Ctrl+Z");
         shell.click_through(&["Clear the check for Day 1", "Clear the check for Day 3"]);
         dismiss(&mut shell);
-        edit(&mut shell, &journey, |e| e.checks_table = Some("old-road".into()));
+        edit(&mut shell, &journey, |e| {
+            e.checks_table = Some("old-road".into())
+        });
         shell.scroll_into_view(&table);
-        shell.expect_contains("Restore the table with key “old-road” in World or choose another table for new rolls.");
+        shell.expect_contains(
+            "Restore the table with key “old-road” in World or choose another table for new rolls.",
+        );
         shell.capture_step(&format!("journey-{host}-missing-table"));
         shell.click_through(&[&table, "On the road"]);
-        assert_eq!(event(&mut shell, &journey).checks_table.as_deref(), Some("road"));
+        assert_eq!(
+            event(&mut shell, &journey).checks_table.as_deref(),
+            Some("road")
+        );
         shell.click_through(&[&table, "No checks"]);
         assert_eq!(event(&mut shell, &journey).checks_table, None);
     }
@@ -2400,8 +2414,10 @@ fn journey_checks_fit_between_the_panels() {
                 let menu = probe::layout::menu_bounds().unwrap();
                 let hint = shell.expect_text(words.into());
                 let chooser = shell.expect_bounds(&field, "the table chooser");
-                assert!(!hint.intersects(&menu) && !hint.intersects(&chooser),
-                    "keep the choices, search and chooser clear of {hint:?}");
+                assert!(
+                    !hint.intersects(&menu) && !hint.intersects(&chooser),
+                    "keep the choices, search and chooser clear of {hint:?}"
+                );
             };
             let south_bridge = format!("{bridge} · South Road.md · south-{end}");
             let row = shell.expect_unclipped(&south_bridge);
@@ -2608,8 +2624,10 @@ fn journey_checks_fit_between_the_panels() {
             shell.expect_words(&north);
             let clear = shell.expect_unclipped("Clear the check for Day 1");
             let rolled = shell.expect_text("17 · A ferry arrives.".into());
-            assert!(clear.right() - rolled.left() <= crate::gui::theme::READER_MEASURE,
-                    "Clear stays beside its result on {host}");
+            assert!(
+                clear.right() - rolled.left() <= crate::gui::theme::READER_MEASURE,
+                "Clear stays beside its result on {host}"
+            );
             let batch = shell.expect_unclipped("Roll all 19");
             assert!(shell.expect_unclipped(&field).bottom() <= batch.top());
             let changed = on_disk(&path, &id);

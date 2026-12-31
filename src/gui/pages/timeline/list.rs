@@ -273,7 +273,9 @@ pub(crate) fn render(
             // The warning can move down when the place wraps onto another line.
             grown = at.filter(|&at| previous.as_ref() != Some(place(at)));
         }
-        *warned = open.as_ref().map(|id| (id.clone(), now.map(place).cloned()));
+        *warned = open
+            .as_ref()
+            .map(|id| (id.clone(), now.map(place).cloned()));
     }
     let grown = grown.and_then(|at| rows.binary_search(&at).ok());
     let target = target.or(grown.filter(|&row| shows_whole(&scroll, row) == Some(true)));

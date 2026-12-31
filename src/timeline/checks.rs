@@ -837,7 +837,10 @@ mod tests {
         state.set_typed(48, "x");
         assert!(state.roll(48).is_none() && state.problem.is_some());
         state.set_typed(0, "9");
-        assert!(state.problem.is_some(), "the refusal belongs to the last field");
+        assert!(
+            state.problem.is_some(),
+            "the refusal belongs to the last field"
+        );
         state.set_typed(0, "");
         let two = Act::Roll(state.empty(&[0, 24, 48]));
         assert_eq!(act(&mut book, two.clone()), Ok(true));

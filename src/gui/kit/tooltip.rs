@@ -31,16 +31,24 @@ impl Place {
                 if let Some(room) = beside(row) {
                     // A hover can be on the cut label itself. Use the same place for its
                     // hint, the enclosing row's hint and the keyboard hint.
-                    return div().child(gpui::canvas(
-                        move |_, window, cx| {
-                            use gpui::AvailableSpace::MaxContent;
-                            let mut tip = tip.into_any_element();
-                            let size = tip.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
-                            tip.prepaint_at(room.position(size, window), window, cx);
-                            tip
-                        },
-                        |_, mut tip, window, cx| tip.paint(window, cx),
-                    ).absolute().size_0());
+                    return div().child(
+                        gpui::canvas(
+                            move |_, window, cx| {
+                                use gpui::AvailableSpace::MaxContent;
+                                let mut tip = tip.into_any_element();
+                                let size = tip.layout_as_root(
+                                    gpui::size(MaxContent, MaxContent),
+                                    window,
+                                    cx,
+                                );
+                                tip.prepaint_at(room.position(size, window), window, cx);
+                                tip
+                            },
+                            |_, mut tip, window, cx| tip.paint(window, cx),
+                        )
+                        .absolute()
+                        .size_0(),
+                    );
                 }
                 row
             }
@@ -68,7 +76,11 @@ pub(super) fn beside(row: Bounds<Pixels>) -> Option<Beside> {
 }
 
 impl Beside {
-    pub(super) fn position(&self, size: gpui::Size<Pixels>, window: &Window) -> gpui::Point<Pixels> {
+    pub(super) fn position(
+        &self,
+        size: gpui::Size<Pixels>,
+        window: &Window,
+    ) -> gpui::Point<Pixels> {
         let x = self.0.left() - L - size.width;
         let last = window.viewport_size().height - S - size.height;
         let y = self.0.top().min(last).max(S);

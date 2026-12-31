@@ -1190,7 +1190,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     if !whole_list && !keyed {
                         return super::layer::Side::Below;
                     }
-                    let clear_above = whole_list && state.list.focused(window)
+                    let clear_above = whole_list
+                        && state.list.focused(window)
                         && state.refused.is_none()
                         && state.found.as_ref().is_none_or(|f| f.unusable.is_none());
                     super::layer::Side::List {
