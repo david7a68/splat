@@ -33,6 +33,9 @@ pub(super) struct Layout {
     grid: Rc<Grid>,
     #[cfg(test)]
     pub examined: std::cell::Cell<usize>,
+    /// The cards that the last snap looked at.
+    #[cfg(test)]
+    pub snapped: std::cell::Cell<usize>,
     #[cfg(test)]
     pub arrow_checks: std::cell::Cell<usize>,
 }
@@ -160,6 +163,8 @@ impl Layout {
             hovered_arrow: Default::default(),
             #[cfg(test)]
             examined: Default::default(),
+            #[cfg(test)]
+            snapped: Default::default(),
             #[cfg(test)]
             arrow_checks: Default::default(),
             room,

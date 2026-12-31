@@ -102,13 +102,16 @@ impl Selection {
         self.id == id && self.single()
     }
 
-    fn members(&self) -> HashSet<String> {
-        let mut ids = match &self.mode {
-            Selected::Cards(others) => others.clone(),
-            _ => HashSet::new(),
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        let others = match &self.mode {
+            Selected::Cards(others) => Some(others),
+            _ => None,
         };
-        ids.insert(self.id.clone());
-        ids
+        others.into_iter().flatten().chain([&self.id])
+    }
+
+    fn members(&self) -> HashSet<String> {
+        self.ids().cloned().collect()
     }
 }
 

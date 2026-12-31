@@ -289,6 +289,11 @@ impl State {
     }
 
     #[cfg(test)]
+    pub(super) fn snapped(&self) -> usize {
+        self.layout.as_ref().unwrap().snapped.get()
+    }
+
+    #[cfg(test)]
     pub(super) fn arrow_checks(&self) -> usize {
         self.layout.as_ref().unwrap().arrow_checks.get()
     }
@@ -556,6 +561,15 @@ impl<'a> Slide<'a> {
         })
     }
 
+    /// The frame around all the cards that move, before they move, with `of` as the frame of each.
+    /// A group has its cards inside it.
+    fn around(&self, board: &Board, of: impl Fn(Frame) -> Frame) -> Frame {
+        let selected = self.group.into_iter().flat_map(super::Selection::ids);
+        let cards = selected.filter_map(|id| board.card(id));
+        let around = Frame::around(cards.map(|card| of(card.frame())));
+        around.unwrap_or_else(|| of(self.lead.frame()))
+    }
+
     fn position(&self, card: &Card) -> Option<(i32, i32)> {
         let moves = card.id == self.lead.id
             || self.group.is_some_and(|s| s.contains(&card.id))
@@ -588,6 +602,8 @@ fn neighbours(root: &SplatRoot, lead: &Card, moves: impl Fn(&Card) -> bool) -> N
     }
     let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
     let cards = layout.visible(&tab.board, view, None, None);
+    #[cfg(test)]
+    layout.snapped.set(layout.examined.get());
     let others = cards
         .iter()
         .filter(|card| card.is_group() == lead.is_group() && !moves(card) && !covered(root, card));
@@ -662,19 +678,43 @@ fn landing(
     let mut lead = card.clone();
     (lead.x, lead.y) = to;
     let near = neighbours(root, &lead, |card| slide.position(card).is_some());
-    let frame = |to: (i32, i32)| Frame {
-        x: to.0,
-        y: to.1,
-        ..card.frame()
+    let around = slide.around(&tab.board, |frame| frame);
+    let drawn = slide.around(&tab.board, |frame| near.drawn(frame));
+    let around = near.held(around, drawn);
+    let frame = |to: (i32, i32)| align::Held {
+        frame: Frame {
+            x: around.frame.x.saturating_add(to.0.saturating_sub(card.x)),
+            y: around.frame.y.saturating_add(to.1.saturating_sub(card.y)),
+            ..around.frame
+        },
+        ..around
     };
-    let start = frame(to);
     let held = to;
-    if free[0] {
-        to.0 = to.0.saturating_add(near.snap_all(start, false));
+    let across = |y| match free[0] {
+        true => held
+            .0
+            .saturating_add(near.snap_all(frame((held.0, y)), false)),
+        false => held.0,
+    };
+    let down = |x| match free[1] {
+        true => held
+            .1
+            .saturating_add(near.snap_all(frame((x, held.1)), true)),
+        false => held.1,
+    };
+    // A snap on one axis can take the card out of the row that gave the snap on the other one.
+    let mut x = across(held.1);
+    let mut settled = None;
+    for _ in 0..4 {
+        let y = down(x);
+        let again = across(y);
+        if again == x {
+            settled = Some((x, y));
+            break;
+        }
+        x = again;
     }
-    if free[1] {
-        to.1 = to.1.saturating_add(near.snap_all(start, true));
-    }
+    to = settled.unwrap_or_else(|| (across(held.1), held.1));
     (lead.x, lead.y) = to;
     if covered(root, &lead) {
         return Some((held, Vec::new()));
