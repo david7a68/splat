@@ -904,6 +904,18 @@ impl Encounters {
         Some(&snapshot.previews.get(snapshot.note_of(row)?)?.notes)
     }
 
+    pub fn draft_notes(&self, id: Uuid) -> Option<(crate::lookup::NoteFile, Arc<str>)> {
+        let open = self.waiting.get(&id)?;
+        let path = match &open.draft {
+            Some(draft) => &draft.path,
+            None => &open.group.as_ref()?.path,
+        };
+        Some((
+            crate::lookup::NoteFile::new(id, path),
+            open.notes().snapshot().words,
+        ))
+    }
+
     pub fn preview(&self, path: &str) -> Option<&Preview> {
         self.snapshot.as_ref()?.previews.get(path)
     }

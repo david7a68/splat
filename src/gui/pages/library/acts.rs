@@ -2,7 +2,7 @@
 use crate::gui::pages::{encounters::add_to, screen::placement, world};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{FileId, Form, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
-use gpui::{Context, SharedString, Window};
+use gpui::{AnyElement, Context, ParentElement, SharedString, Window};
 use uuid::Uuid;
 
 const NEEDS_COPY: &str =
@@ -266,7 +266,19 @@ fn available(root: &mut SplatRoot, target: &Target, act: Act) -> Option<usize> {
     Some(at)
 }
 
-/// Do the act, if the file still has the entry and the entry has the act. Each way to an act ends here.
+/// A menu or a retry may outlive the entry or the act it offered.
+fn permitted(root: &mut SplatRoot, target: &Target, act: Act) -> Option<usize> {
+    let at = available(root, target, act)?;
+    let library = &mut root.app.library;
+    library.acts.take_refusal();
+    // The files change only without an open draft: the entry of the act takes its place.
+    let writes = matches!(act, Act::NpcNote | Act::Choose);
+    if writes && library.dirty() && !library.press(at) {
+        return None;
+    }
+    Some(at)
+}
+
 pub(super) fn run(
     root: &mut SplatRoot,
     target: &Target,
@@ -275,20 +287,14 @@ pub(super) fn run(
     cx: &mut Context<SplatRoot>,
 ) {
     cx.notify();
-    let Some(at) = available(root, target, act) else {
+    let Some(at) = permitted(root, target, act) else {
         return;
     };
     let library = &mut root.app.library;
-    library.acts.take_refusal();
     let entry = library
         .loaded
         .as_ref()
         .and_then(|all| all.notes[at].entry.clone());
-    // The files change only without an open draft: the entry of the act takes its place.
-    let writes = matches!(act, Act::NpcNote | Act::Choose);
-    if writes && library.dirty() && !library.press(at) {
-        return;
-    }
     match act {
         Act::Edit => library.edit(at),
         Act::AddToDraft | Act::Fight => {
@@ -321,7 +327,21 @@ pub(super) fn run(
         Act::Copy => library.copy(at),
         Act::NpcNote => {
             let index = root.app.lookup.index();
-            root.app.library.make_npc_note(at, index.as_deref());
+            if let Err(why) = library.make_npc_note(at, index.as_deref(), None) {
+                if crate::world::entry_name_error(&why)
+                    && let Some(entry) = entry
+                {
+                    root.pages.library.npc = Some(NpcName {
+                        target: target.clone(),
+                        words: entry.name.clone(),
+                        creature: entry.name.clone(),
+                        error: Some(why),
+                        focus: true,
+                    });
+                } else {
+                    library.acts.refuse(why);
+                }
+            }
         }
         Act::Choose => library.choose(at, &root.app.campaigns),
         Act::Lookup => {
@@ -381,6 +401,94 @@ pub(super) fn run(
             });
         }
     }
+}
+
+pub(super) struct NpcName {
+    target: Target,
+    creature: String,
+    words: String,
+    error: Option<String>,
+    focus: bool,
+}
+
+impl NpcName {
+    fn destination(&self, index: Option<&crate::lookup::ContentIndex>) -> Result<String, String> {
+        if let Some(why) = &self.error
+            && crate::world::entry_name_error(why)
+        {
+            return Err(why.clone());
+        }
+        match index {
+            Some(index) => crate::world::npc_destination(index, &self.words),
+            None if self.words.trim().is_empty() => Err(crate::world::EMPTY_ENTRY_NAME.into()),
+            None => Ok(crate::world::new_entry_path(
+                None,
+                &self.words,
+                &crate::world::WorldType::NPC,
+            )),
+        }
+    }
+}
+
+fn create_npc(root: &mut SplatRoot) {
+    let Some(mut form) = root.pages.library.npc.take() else {
+        return;
+    };
+    let index = root.app.lookup.index();
+    if form.destination(index.as_deref()).is_err() {
+        root.pages.library.npc = Some(form);
+        return;
+    }
+    let Some(at) = permitted(root, &form.target, Act::NpcNote) else {
+        return;
+    };
+    if let Err(why) = root
+        .app
+        .library
+        .make_npc_note(at, index.as_deref(), Some(&form.words))
+    {
+        form.focus = crate::world::entry_name_error(&why);
+        form.error = Some(why);
+        root.pages.library.npc = Some(form);
+    }
+}
+
+pub(super) fn npc_dialog(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let form = root.pages.library.npc.as_mut()?;
+    let close = |root: &mut SplatRoot| root.pages.library.npc = None;
+    let field = kit::TextField::new("library-npc-name", form.words.clone())
+        .focus_selected(std::mem::take(&mut form.focus))
+        .on_change(kit::on_edit(cx, |root, words: &str| {
+            if let Some(form) = &mut root.pages.library.npc {
+                words.clone_into(&mut form.words);
+                form.error = None;
+            }
+        }))
+        .on_enter(kit::on_act(cx, create_npc));
+    let title = format!("Make an NPC note for “{}”", form.creature);
+    let destination = form.destination(root.app.lookup.index().as_deref());
+    let blocked = destination.as_ref().err().cloned();
+    let error = blocked.clone().or_else(|| form.error.clone());
+    let help = destination
+        .ok()
+        .map(|path| format!("Will create {path}").into());
+    let dialog = kit::Dialog::new("library-npc", title)
+        .child(field.field("NPC name", error.map(Into::into), help))
+        .on_escape(kit::on_act(cx, close))
+        .on_save(kit::on_act(cx, create_npc))
+        .action(
+            kit::Button::quiet("library-npc-cancel", "Cancel").on_click(kit::clicked(cx, close)),
+        )
+        .action(
+            kit::Button::primary("library-npc-create", "Create NPC note")
+                .blocked(blocked)
+                .on_click(kit::clicked(cx, create_npc)),
+        );
+    Some(dialog.present(window, cx))
 }
 
 fn join(root: &mut SplatRoot, at: usize, fight: Fight) {

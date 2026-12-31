@@ -1822,19 +1822,32 @@ impl Library {
         self.asks.push(Ask::Copy(source));
     }
 
-    pub fn make_npc_note(&mut self, at: usize, index: Option<&ContentIndex>) {
-        let Some(note) = self.note(at) else { return };
-        if let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) {
-            let campaign = campaign.clone();
-            match crate::world::make_npc_note(&campaign, index, entry) {
-                Ok(made) => {
-                    // World updates the index with just the note it opens.
-                    self.stale = true;
-                    self.asks.push(Ask::NpcMade(campaign, made));
+    pub fn make_npc_note(
+        &mut self,
+        at: usize,
+        index: Option<&ContentIndex>,
+        name: Option<&str>,
+    ) -> Result<(), String> {
+        let missing = "Open the campaign creature again.";
+        let note = self.note(at).ok_or(missing)?;
+        let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) else {
+            return Err(missing.into());
+        };
+        let made = match name {
+            None => crate::world::make_npc_note(campaign, index, entry)?,
+            Some(name) => {
+                // A sync could have replaced the creature while the DM chose a name.
+                if let Some(why) = self.add_refused(at) {
+                    return Err(why);
                 }
-                Err(why) => self.acts.refuse(why),
+                crate::world::make_named_npc_note(campaign, index, entry.id, name)?
             }
-        }
+        };
+        let campaign = campaign.clone();
+        // World updates the index with just the note it opens.
+        self.stale = true;
+        self.asks.push(Ask::NpcMade(campaign, made));
+        Ok(())
     }
 
     /// The button that chooses the entry or its package for the campaign.

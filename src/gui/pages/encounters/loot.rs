@@ -96,6 +96,11 @@ impl State {
         self.closed = false;
         self.reason = None;
     }
+
+    fn clear_rarity(&mut self) {
+        self.filter = Filter::default();
+        self.turn(0);
+    }
 }
 
 #[derive(Clone)]
@@ -342,7 +347,7 @@ pub(super) fn list(
     if beside || mode == Mode::Quick {
         return body;
     }
-    let (head, pager, rows) = panel(root, &list, catalogue.as_ref(), true, cx);
+    let (head, pager, rows) = panel(root, &list, catalogue.as_ref(), true, window, cx);
     if mode == Mode::Tables {
         body = body.child(kit::text::group_label(
             format!("{ROLL_TABLE} for {name}"),
@@ -373,7 +378,7 @@ pub(super) fn picker(
     };
     let title = format!("{title} for {}", list.name);
     let catalogue = loot_editor::catalogue(&root.ctx);
-    let (head, pager, rows) = panel(root, &list, catalogue.as_ref(), false, cx);
+    let (head, pager, rows) = panel(root, &list, catalogue.as_ref(), false, window, cx);
     let back = kit::Button::quiet(list.id("close"), "Participants")
         .icon(icons::HISTORY_BACK)
         .name("Back to participants")
@@ -615,13 +620,14 @@ fn panel(
     list: &List,
     catalogue: Option<&Arc<Catalogue>>,
     inline: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Panel {
     let (head, pager, rows) = match (list.state(root).mode, catalogue) {
         (Mode::Tables, None) => only(kit::help("Reading roll tables…")),
         (Mode::Tables, Some(catalogue)) => tables(root, list, catalogue, cx),
         (Mode::Items, None) => only(kit::help("Reading items…")),
-        (Mode::Items, Some(catalogue)) => all_items(root, list, catalogue, inline, cx),
+        (Mode::Items, Some(catalogue)) => all_items(root, list, catalogue, inline, window, cx),
         (Mode::Quick, _) => unreachable!("suggestions stay in the roster"),
     };
     let reason = list.state(root).reason.clone().map(kit::secondary_text);
@@ -952,6 +958,7 @@ fn all_items(
     list: &List,
     catalogue: &Arc<Catalogue>,
     inline: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Panel {
     let (keys, rows) = browser(root, list, catalogue);
@@ -971,6 +978,14 @@ fn all_items(
         .child(quantity(root, list, false, cx))
         .pb(S);
     if rows.is_empty() {
+        if !list.state(root).filter.is_empty() {
+            let clear = kit::Button::quiet(list.id("clear-rarity"), "Clear rarity")
+                .on_click(list.set(cx, State::clear_rarity));
+            return only(
+                head.child(kit::help(crate::design::no_matches!(heading "items")))
+                    .child(kit::button::line([clear])),
+            );
+        }
         head = head.child(kit::help(crate::design::no_matches!(
             "items",
             "Choose Add as text to use your description."
@@ -981,17 +996,13 @@ fn all_items(
         .quantity(root)
         .err()
         .map(|_| "Correct the count first.");
-    let frame = if inline {
-        div().h(item_height() * rows.len().min(QUICK_ITEMS) as f32)
-    } else {
-        div().size_full()
-    };
+    let count = rows.len();
     let selected = keys.active(root);
+    let state = list.state(root);
+    let listens = state.listens || state.items.focused(window);
     let source = catalogue.clone();
     let target = list.clone();
-    let draw = kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
-        let state = target.state(root);
-        let listens = state.listens || state.items.focused(window);
+    let draw = move |at, cx: &mut Context<SplatRoot>| {
         let item = rows.get(&source, at)?;
         let suggestion = Suggestion::item(&target, item, &source);
         let row = suggestion
@@ -1006,8 +1017,22 @@ fn all_items(
             .h(item_height())
             .aria_selected(selected == Some(at));
         Some(kit::list::Item::custom(suggestion.title, row))
-    });
-    let items = keys.fill(list.id("results"), "Loot items", root, draw, cx);
+    };
+    let id = list.id("results");
+    // A short list fits in the roster. Let the roster scroll it so that the
+    // previous search's scroll position cannot hide the only match.
+    if inline && count <= QUICK_ITEMS {
+        let rows = (0..count).filter_map(|at| draw(at, cx)).collect();
+        let items = keys.column(id, "Loot items", root, rows, window, cx);
+        return (head, None, div().child(items));
+    }
+    let frame = if inline {
+        div().h(kit::KeyList::height_for_rows(item_height(), QUICK_ITEMS))
+    } else {
+        div().size_full()
+    };
+    let rows = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| draw(at, cx));
+    let items = keys.fill(id, "Loot items", root, rows, cx);
     (head, None, frame.child(items))
 }
 
@@ -1019,17 +1044,18 @@ fn rarity(
 ) -> kit::MenuButton {
     let filter = list.state(root).filter.clone();
     let count = filter.count();
-    let label = facet_word(&filter, Facet::Rarity);
+    let label = match filter.chosen.get(&Facet::Rarity) {
+        Some(values) if values.len() == 1 => values.first().unwrap().clone(),
+        _ => facet_word(&filter, Facet::Rarity),
+    };
     let button = kit::Button::quiet(list.id("rarity-open"), label)
         .name("Filter loot by rarity")
+        .fit()
         .icon_after(icons::DOWN)
         .selected(count > 0);
     let mut menu = kit::MenuButton::new(list.id("rarity"), button);
     if count > 0 {
-        let clear = list.set(cx, |state| {
-            state.filter = Filter::default();
-            state.turn(0);
-        });
+        let clear = list.set(cx, State::clear_rarity);
         menu = menu.item(kit::MenuItem::new("Clear rarity").on_click(clear));
     }
     let Some(options) = catalogue.choices().get(&Facet::Rarity) else {

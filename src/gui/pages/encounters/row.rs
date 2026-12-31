@@ -423,8 +423,8 @@ fn form(
     let (choice, typing) = side_choice(root, choice, side, Encounters::set_side, cx);
     let same = changed.map(|_| {
         let words = match table {
-            Table::Roster => "Same as row",
-            Table::Group(_) => "Same as group",
+            Table::Roster => "Use row side",
+            Table::Group(_) => "Use group side",
         };
         kit::Button::quiet(id("same-side"), words)
             .density(Density::Read)
