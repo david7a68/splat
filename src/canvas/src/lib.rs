@@ -74,18 +74,68 @@ fn color(value: &str) -> Option<crate::design::Color> {
     u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
 }
 
+/// The place and the size of an item in the file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Frame {
+    pub fn right(self) -> i32 {
+        self.x.saturating_add(self.width)
+    }
+
+    pub fn bottom(self) -> i32 {
+        self.y.saturating_add(self.height)
+    }
+
+    pub fn between((x, y): (i32, i32), (right, bottom): (i32, i32)) -> Self {
+        Self {
+            x,
+            y,
+            width: right.saturating_sub(x),
+            height: bottom.saturating_sub(y),
+        }
+    }
+
+    /// The smallest frame around all of these.
+    pub fn around(frames: impl IntoIterator<Item = Self>) -> Option<Self> {
+        frames.into_iter().reduce(|a, b| {
+            Self::between(
+                (a.x.min(b.x), a.y.min(b.y)),
+                (a.right().max(b.right()), a.bottom().max(b.bottom())),
+            )
+        })
+    }
+
+    pub fn holds(self, other: Self) -> bool {
+        self.x <= other.x
+            && self.y <= other.y
+            && other.right() <= self.right()
+            && other.bottom() <= self.bottom()
+    }
+}
+
 impl Card {
+    pub fn frame(&self) -> Frame {
+        Frame {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     pub fn is_group(&self) -> bool {
         matches!(self.content, Content::Group { .. })
     }
 
     /// This group has the whole of the other card in its frame. A group moves with such cards.
     pub fn holds(&self, card: &Self) -> bool {
-        let ends = |at: i32, size: i32| (at, at.saturating_add(size));
-        let inside = |(from, to): (i32, i32), (start, end)| from <= start && end <= to;
-        self.is_group()
-            && inside(ends(self.x, self.width), ends(card.x, card.width))
-            && inside(ends(self.y, self.height), ends(card.y, card.height))
+        self.is_group() && self.frame().holds(card.frame())
     }
 
     pub fn note_name(&self) -> Option<&str> {
@@ -136,7 +186,9 @@ pub struct Edge {
     #[serde(default, rename = "toSide", deserialize_with = "optional")]
     pub to_side: Option<Side>,
     #[serde(default, rename = "toEnd", deserialize_with = "optional")]
-    pub to_end: Option<String>,
+    to_end: Option<String>,
+    #[serde(default, rename = "fromEnd", deserialize_with = "optional")]
+    from_end: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     color: Option<String>,
 }
@@ -144,6 +196,25 @@ pub struct Edge {
 impl Edge {
     pub fn color(&self) -> Option<crate::design::Color> {
         color(self.color.as_deref()?)
+    }
+
+    /// Whether the start and the end have an arrowhead. JSON Canvas gives one to the end only,
+    /// unless the file says otherwise.
+    pub fn heads(&self) -> [bool; 2] {
+        [
+            self.from_end.as_deref() == Some("arrow"),
+            self.to_end.as_deref() != Some("none"),
+        ]
+    }
+
+    /// The arrow between the names of its two cards.
+    pub fn sign(&self) -> &'static str {
+        match self.heads() {
+            [false, true] => "→",
+            [true, false] => "←",
+            [true, true] => "↔",
+            [false, false] => "–",
+        }
     }
 }
 
@@ -184,6 +255,7 @@ struct Layout {
     positions: HashMap<String, usize>,
     placements: HashMap<String, Vec<usize>>,
     edges: Vec<Edge>,
+    edge_positions: HashMap<String, usize>,
 }
 
 impl Layout {
@@ -255,6 +327,8 @@ impl Layout {
                 .into_iter()
                 .all(|id| layout.positions.contains_key(id))
             {
+                let at = layout.edges.len();
+                layout.edge_positions.insert(edge.id.clone(), at);
                 layout.edges.push(edge);
             }
         }
@@ -564,7 +638,7 @@ impl Board {
     }
 
     pub fn edge(&self, id: &str) -> Option<&Edge> {
-        self.layout.edges.iter().find(|edge| edge.id == id)
+        Some(&self.layout.edges[*self.layout.edge_positions.get(id)?])
     }
 
     /// A file card with no ID follows its path. A typed card also has to match the note there.
@@ -794,53 +868,120 @@ impl Board {
             .ok_or_else(|| "Choose a card on this canvas.".into())
     }
 
-    pub fn set_color(&mut self, id: &str, code: Option<&str>) -> Result<(), String> {
-        let card = self.card(id).ok_or("Choose a card on this canvas.")?;
-        if card.color.as_deref() == code {
+    pub fn set_color(&mut self, ids: &HashSet<String>, code: Option<&str>) -> Result<(), String> {
+        let mut changed = false;
+        let mut group = false;
+        for id in ids {
+            let card = self.card(id).ok_or("Choose a card on this canvas.")?;
+            changed |= card.color.as_deref() != code;
+            group |= card.is_group();
+        }
+        if !changed {
             return Ok(());
         }
-        let object = match card.is_group() {
-            true => "group colour",
-            false => "card colour",
+        let object = match ids.len() {
+            _ if group => "group colour".to_owned(),
+            1 => "card colour".to_owned(),
+            n => format!("colour of {n} cards"),
         };
-        self.change(("Changed", "change"), object, |file| {
-            item(&mut file.nodes, id).edit(|node| match code {
-                Some(value) => node["color"] = value.into(),
-                None => {
-                    node.as_object_mut().unwrap().remove("color");
+        self.change(("Changed", "change"), &object, |file| {
+            for node in &mut file.nodes {
+                if node["id"].as_str().is_some_and(|id| ids.contains(id)) {
+                    node.edit(|node| match code {
+                        Some(value) => node["color"] = value.into(),
+                        None => {
+                            node.as_object_mut().unwrap().remove("color");
+                        }
+                    });
                 }
-            });
+            }
         })
     }
 
-    pub fn resize(&mut self, id: &str, size: (i32, i32)) -> Result<(), String> {
-        let card = self.require(id)?;
-        if size == (card.width, card.height) {
+    pub fn resize(&mut self, frames: &BTreeMap<String, Frame>) -> Result<(), String> {
+        let mut changed = false;
+        for (id, frame) in frames {
+            changed |= self.require(id)?.frame() != *frame;
+        }
+        if !changed {
             return Ok(());
         }
-        self.change(("Resized", "resize"), "card", |file| {
-            item(&mut file.nodes, id).edit(|node| {
-                node["width"] = size.0.into();
-                node["height"] = size.1.into();
-            });
+        let object = match frames.len() {
+            1 => "card".to_owned(),
+            n => format!("{n} cards"),
+        };
+        self.change(("Resized", "resize"), &object, |file| {
+            for node in &mut file.nodes {
+                if let Some(frame) = node["id"].as_str().and_then(|id| frames.get(id)) {
+                    node.edit(|node| {
+                        node["width"] = frame.width.into();
+                        node["height"] = frame.height.into();
+                    });
+                }
+            }
         })
     }
 
-    /// A second text card with every field of the first, also those that Splat does not read.
-    pub fn duplicate(&mut self, id: &str, (x, y): (i32, i32)) -> Result<String, String> {
-        if !matches!(self.require(id)?.content, Content::Text(_)) {
-            return Err("Duplicate a text card. A note has one card on each canvas.".into());
+    /// Why these cards cannot be duplicated.
+    pub fn duplicate_blocked(&self, ids: &HashSet<String>) -> Option<&'static str> {
+        let text = |id: &String| {
+            self.card(id)
+                .is_some_and(|card| matches!(card.content, Content::Text(_)))
+        };
+        (!ids.iter().all(text))
+            .then_some("Duplicate only text cards. A note has one card on each canvas.")
+    }
+
+    /// Second text cards with every field of the first ones, also those that Splat does not read.
+    /// The arrows between them get a copy too. Answers the new ID of each card.
+    pub fn duplicate(
+        &mut self,
+        ids: &HashSet<String>,
+        (dx, dy): (i32, i32),
+    ) -> Result<HashMap<String, String>, String> {
+        if let Some(why) = self.duplicate_blocked(ids) {
+            return Err(why.into());
         }
-        let copy = crate::hermetic::new_uuid().simple().to_string();
-        self.change(("Duplicated", "duplicate"), "text card", |file| {
-            let mut node = item(&mut file.nodes, id).clone();
+        let new_id = || crate::hermetic::new_uuid().simple().to_string();
+        let mut copies = HashMap::new();
+        let mut document = self.layout.document.clone();
+        let mut nodes = Vec::new();
+        for node in &document.nodes {
+            let Some(id) = node["id"].as_str().filter(|id| ids.contains(*id)) else {
+                continue;
+            };
+            let card = self.card(id).ok_or("Choose a card on this canvas.")?;
+            let (copy, mut node) = (new_id(), node.clone());
             node.edit(|node| {
                 node["id"] = json!(copy);
-                (node["x"], node["y"]) = (x.into(), y.into());
+                node["x"] = card.x.saturating_add(dx).into();
+                node["y"] = card.y.saturating_add(dy).into();
             });
-            file.nodes.push(node);
+            copies.insert(id.to_owned(), copy);
+            nodes.push(node);
+        }
+        let mut edges = Vec::new();
+        for edge in &document.edges {
+            let copy = |end: &str| copies.get(edge[end].as_str()?);
+            if let (Some(from), Some(to)) = (copy("fromNode"), copy("toNode")) {
+                let mut edge = edge.clone();
+                edge.edit(|edge| {
+                    edge["id"] = json!(new_id());
+                    (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
+                });
+                edges.push(edge);
+            }
+        }
+        document.nodes.extend(nodes);
+        document.edges.extend(edges);
+        let object = match ids.len() {
+            1 => "text card".to_owned(),
+            n => format!("{n} text cards"),
+        };
+        self.change(("Duplicated", "duplicate"), &object, |file| {
+            *file = document;
         })?;
-        Ok(copy)
+        Ok(copies)
     }
 
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {
@@ -903,31 +1044,27 @@ impl Board {
         const EDGE: i32 = 20;
         /// The name stands inside the frame, over the cards, also when the board is small.
         const NAME: i32 = 64;
-        let mut span: Option<[i32; 4]> = None;
-        for id in ids {
-            let card = self.require(id)?;
-            let right = card.x.saturating_add(card.width);
-            let bottom = card.y.saturating_add(card.height);
-            let [x, y, to_x, to_y] = span.unwrap_or([card.x, card.y, right, bottom]);
-            span = Some([
-                x.min(card.x),
-                y.min(card.y),
-                to_x.max(right),
-                to_y.max(bottom),
-            ]);
-        }
-        let [x, y, right, bottom] = span.ok_or("Choose the cards of the group.")?;
-        let (x, y) = (x.saturating_sub(EDGE), y.saturating_sub(NAME));
+        let cards: Result<Vec<_>, _> = ids.iter().map(|id| self.require(id)).collect();
+        let cards = Frame::around(cards?.into_iter().map(Card::frame));
+        let cards = cards.ok_or("Choose the cards of the group.")?;
+        let Frame {
+            x,
+            y,
+            width,
+            height,
+        } = Frame::between(
+            (cards.x.saturating_sub(EDGE), cards.y.saturating_sub(NAME)),
+            (
+                cards.right().saturating_add(EDGE),
+                cards.bottom().saturating_add(EDGE),
+            ),
+        );
         let id = crate::hermetic::new_uuid().simple().to_string();
         let node = Item::new(json!({
             "type": "group", "id": id, "label": "", "x": x, "y": y,
-            "width": right.saturating_add(EDGE).saturating_sub(x),
-            "height": bottom.saturating_add(EDGE).saturating_sub(y)
+            "width": width, "height": height
         }));
-        let around = |card: &&Card| {
-            let held = |id: &String| self.card(id).is_some_and(|held| card.holds(held));
-            ids.iter().all(held)
-        };
+        let around = |card: &&Card| card.is_group() && card.frame().holds(cards);
         let around = self.cards().iter().rfind(around);
         let around = around.map(|card| card.id.clone());
         self.change(("Added", "add"), "group", |file| {
@@ -1096,8 +1233,10 @@ mod tests {
         let arrow =
             r#"{ "id":"ab","fromNode":"a","toNode":"b","label":"\u0054ide","plugin":PLUGIN }"#
                 .replace("PLUGIN", plugin);
+        // Splat keeps an arrow that lost a card, and does not show it.
+        let cut = r#"{ "id":"cut","fromNode":"gone","toNode":"b" }"#;
         let original =
-            format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{arrow}],"extra":{plugin}}}"#);
+            format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{cut},{arrow}],"extra":{plugin}}}"#);
         for (act, keep_a, keep_b) in [
             ("move", false, true),
             ("new note", true, true),
@@ -1114,6 +1253,7 @@ mod tests {
             let mut board = Board::create(campaign.place(), "Map").unwrap();
             outside::write(&board.path, &original).unwrap();
             board.refresh().unwrap();
+            assert!(board.edge("ab").unwrap().from == "a" && board.edge("cut").is_none());
             let rename = || {
                 let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
                 let mut files = Files::default();
@@ -1154,6 +1294,7 @@ mod tests {
             let removed = act == "remove and rename";
             assert!(
                 saved.contains(text)
+                    && saved.contains(cut)
                     && saved.contains(&arrow) != removed
                     && saved.contains(&a) == keep_a
                     && saved.contains(&b) == keep_b

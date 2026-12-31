@@ -182,12 +182,8 @@ pub(super) fn row(
     let text = kit::drag::source(text, Some((drag.clone(), ghost)));
     let text = kit::target(text, format!("Drag row {}", at + 1));
 
-    let counted = line.can_repeat || line.count > 1 || table != Table::Roster;
-    let stepper = counted.then(|| {
-        let most = match table {
-            Table::Roster if !line.can_repeat => line.count,
-            _ => splat_content::content::encounter_group::MAX_COUNT,
-        };
+    let stepper = (line.count_limit > 1).then(|| {
+        let most = line.count_limit;
         let change = on_row(key, cx, |page, key, count| page.set_count(key, count));
         let name = format!("How many of {}", line.name);
         let count = kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)

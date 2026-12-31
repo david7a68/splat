@@ -185,7 +185,8 @@ pub(super) struct Line {
     label: Rect,
     show: bool,
     tint: gpui::Hsla,
-    head: bool,
+    /// At the start and at the end.
+    heads: [bool; 2],
 }
 
 /// Hover and presses use the same revealed label in this frame.
@@ -365,7 +366,7 @@ pub(super) fn visible(
             label,
             show,
             tint,
-            head: edge.to_end.as_deref() != Some("none"),
+            heads: edge.heads(),
         };
         lines.push(line);
     });
@@ -397,15 +398,26 @@ pub(super) fn visible(
     Rc::new(arrows)
 }
 
-fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window: &mut Window) {
+fn stroke(
+    [a, p, q, b]: [P; 4],
+    offset: P,
+    tint: gpui::Hsla,
+    heads: [bool; 2],
+    window: &mut Window,
+) {
     let mut path = gpui::PathBuilder::stroke(theme::FOCUS_WIDTH);
     path.move_to(a + offset);
     let tip = b + offset;
     path.cubic_bezier_to(tip, p + offset, q + offset);
-    if head {
-        let d = b - q;
+    for (at, from) in [(a, p), (b, q)]
+        .into_iter()
+        .zip(heads)
+        .filter_map(|(end, head)| head.then_some(end))
+    {
+        let d = at - from;
         let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
         let wing = point(-back.y, back.x) * 0.6;
+        let tip = at + offset;
         path.move_to(tip - back + wing);
         path.line_to(tip);
         path.line_to(tip - back - wing);
@@ -624,7 +636,7 @@ pub(super) fn paint(arrows: Rc<Visible>, drawing: bool) -> impl IntoElement {
                 [points[0], p, q, points[16]],
                 bounds.origin,
                 line.tint,
-                line.head,
+                line.heads,
                 window,
             );
         }
@@ -654,7 +666,7 @@ pub(super) fn preview((source, side): (Rect, Option<Side>)) -> impl IntoElement 
             ],
             bounds.origin,
             colors().accent,
-            true,
+            [false, true],
             window,
         );
     })
@@ -847,8 +859,9 @@ pub(super) fn target(
     let arrow = line.seen(revision);
     let id = &edge.id;
     let mut name = format!(
-        "{} → {}",
+        "{} {} {}",
         page::title(root, &edge.from),
+        edge.sign(),
         page::title(root, &edge.to)
     );
     if !edge.label.is_empty() {

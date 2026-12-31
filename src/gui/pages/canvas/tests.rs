@@ -480,7 +480,7 @@ fn arrows_on_the_board() {
             shell.press("escape");
             shell.click("Fit");
             shell.capture_step("world-canvas-arrows__overview");
-            let blank = shell.expect_unclipped("Fallow Reach → The missing cargo");
+            let blank = shell.expect_unclipped("Fallow Reach – The missing cargo");
             assert!(blank.size.width >= px(24.) && blank.size.height >= px(24.));
             if shell.size().width == px(1200.) {
                 // These two vertical lines end at the same height. Only the first has wings.
@@ -1103,6 +1103,17 @@ fn obsidian_canvas_layout() {
                 );
                 shell.press("escape");
                 shell.release(end);
+                let edge = shell.expect_bounds("Resize the height of Setting", "the edge");
+                let edge = edge.origin + point(px(30.), px(12.));
+                shell.hold_and_move(edge, edge + point(px(0.), px(20.)));
+                let names = crate::gui::kit::probe::names();
+                let drawn = names.iter().filter(|name| *name == "Selection preview");
+                assert!(
+                    (1..=before).contains(&drawn.count()),
+                    "a resize of all the cards draws those in view"
+                );
+                shell.press("escape");
+                shell.release(edge);
                 shell.press("escape");
             }
             shell.click_starting("Actual size");
@@ -3472,6 +3483,11 @@ fn selected_cards_move_and_leave_together() {
     shell.click("Card Fallow Reach");
     let mara = shell.expect_unclipped("Edit Mara Venn").center();
     shell.click_at_with(mara, shift);
+    // A copy that Splat refuses leaves the board where it is.
+    shell.press("ctrl-d");
+    shell.expect_contains("Duplicate only text cards.");
+    assert_eq!(shell.expect_unclipped("Edit Mara Venn").center(), mara);
+    assert_eq!(read(&mut shell, BOARD), before);
     shell.click("Group");
     let area = shell.expect_unclipped("Canvas area");
     let frame = shell.bounds("Canvas item ").unwrap();
@@ -5828,6 +5844,21 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     write(&mut shell, BOARD, &original);
     shell.focus_window_again();
     let arrow = shell.text_bounds(|words| words == "Six hours").unwrap();
+    // The file gives a head to the start of this arrow, and none to its end.
+    let ends = ["Low tide", "High tide"].map(|name| shell.bounds(&format!("Canvas item {name}")));
+    let [from, to] = ends.map(Option::unwrap);
+    let picture = shell.capture_pixels("world-canvas__start-head__1200x800");
+    let scale = picture.width() as f32 / 1200.;
+    let pixel = |at: gpui::Pixels| (f32::from(at) * scale).round() as u32;
+    let heads = [from.right() + px(6.), to.left() - px(6.)].map(|x| {
+        let beside = [-4., -3., 3., 4.].map(|y| from.center().y + px(y));
+        let ground = picture.get_pixel(pixel(x), pixel(from.center().y + px(12.)));
+        beside
+            .iter()
+            .any(|&y| picture.get_pixel(pixel(x), pixel(y)) != ground)
+    });
+    assert_eq!(heads, [true, false], "the heads at the start and the end");
+    shell.expect_target("Low tide ← High tide, Six hours", "its name says the same");
     for undo in [true, false] {
         shell.button_at(arrow.center(), gpui::MouseButton::Right, Default::default());
         if undo {
@@ -5872,6 +5903,17 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     shell.click_through(&["Resume label", "Cancel"]);
     shell.expect_no_target("Resume label", "the arrow has one draft");
     assert_eq!(read(&mut shell, BOARD), original);
+    // The open form follows an arrow that another program turns around.
+    label(&mut shell, "Edit label");
+    shell.expect_words("Low tide ← High tide");
+    let mut turned: serde_json::Value = serde_json::from_str(&original).unwrap();
+    (turned["edges"][0]["fromNode"], turned["edges"][0]["toNode"]) = (json!("b"), json!("a"));
+    write(&mut shell, BOARD, &turned.to_string());
+    shell.focus_window_again();
+    shell.expect_words("High tide ← Low tide");
+    shell.press("shift-escape");
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
     for key in [false, true] {
         shell.right_click("Canvas item Low tide");
         if key {
@@ -5894,6 +5936,87 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+
+    // With two cards selected, each action is for both, with one Undo.
+    let saved = |shell: &mut Shell| -> serde_json::Value {
+        serde_json::from_str(&read(shell, BOARD)).unwrap()
+    };
+    shell.press("escape");
+    shell.click_at(from.center());
+    shell.click_at_with(to.center(), gpui::Modifiers::shift());
+    shell.button_at(to.center(), gpui::MouseButton::Right, Default::default());
+    shell.capture("world-canvas__several-menu__1200x800");
+    shell.expect_unclipped(Query::menu("Remove 2 cards"));
+    for one in [
+        "Edit text",
+        "Make a World note…",
+        "Draw arrow",
+        "Add linked note…",
+    ] {
+        shell.expect_no_target(one, "an action of one card");
+    }
+    shell.click_through(&["Card colour…", "Red"]);
+    let red = saved(&mut shell);
+    assert_eq!([0, 1].map(|n| red["nodes"][n]["color"].clone()), ["1", "1"]);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    let edge = shell.expect_bounds("Resize the height of High tide", "the edge");
+    let edge = edge.origin + point(px(30.), px(12.));
+    shell.hold_and_move(edge, edge + point(px(0.), px(20.)));
+    let previews = crate::gui::kit::probe::names();
+    let previews = previews.iter().filter(|name| *name == "Selection preview");
+    assert_eq!(previews.count(), 2, "both cards show their new size");
+    shell.press("escape");
+    shell.release(edge);
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-shift-right");
+    let wide = saved(&mut shell);
+    assert_eq!(
+        [0, 1].map(|n| wide["nodes"][n]["width"].clone()),
+        [236, 236]
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-d");
+    let twice = saved(&mut shell);
+    let (nodes, edges) = (&twice["nodes"], &twice["edges"]);
+    assert_eq!(
+        (
+            nodes.as_array().unwrap().len(),
+            edges.as_array().unwrap().len()
+        ),
+        (4, 2)
+    );
+    let apart = |a: usize, b: usize| {
+        ["x", "y"].map(|at| nodes[b][at].as_i64().unwrap() - nodes[a][at].as_i64().unwrap())
+    };
+    assert_eq!(apart(2, 3), apart(0, 1), "the copies keep their places");
+    assert_ne!(apart(0, 2), [0, 0]);
+    let mut copy = edges[0].clone();
+    copy["id"] = edges[1]["id"].clone();
+    (copy["fromNode"], copy["toNode"]) = (nodes[2]["id"].clone(), nodes[3]["id"].clone());
+    assert_eq!(edges[1], copy, "the arrow between them has a copy");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    // This card leaves no room for its copy in the view. An outside change stops the copy first.
+    let mut tall: serde_json::Value = serde_json::from_str(&original).unwrap();
+    (tall["nodes"][0]["width"], tall["nodes"][0]["height"]) = (json!(900), json!(3000));
+    tall["edges"] = json!([]);
+    write(&mut shell, BOARD, &tall.to_string());
+    shell.focus_window_again();
+    shell.click_at(from.center());
+    assert_eq!(selected(&mut shell).as_deref(), Some("a"));
+    let before = shell.expect_bounds("Canvas item High tide", "the second card");
+    tall["nodes"][1]["text"] = json!("High water");
+    write(&mut shell, BOARD, &tall.to_string());
+    shell.press("ctrl-d");
+    shell.expect_contains("The canvas changed on disk. Duplicate the card again.");
+    let after = shell.expect_bounds("Canvas item High water", "the outside words show");
+    assert_eq!(before, after, "the view stays");
+    assert_eq!(read(&mut shell, BOARD), tall.to_string());
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    shell.press("escape");
 
     // A short arrow between two text cards moves its label below the line.
     let mut short: serde_json::Value = serde_json::from_str(&original).unwrap();

@@ -7179,7 +7179,7 @@ fn opened_npc(shell: &mut Shell, creature: &splat::content::Entry) -> uuid::Uuid
         let item = &index.items[at];
         assert_eq!(item.entry.path, relative);
         let fight = crate::world::start_fight(item, &index).expect("an NPC");
-        assert!(fight.npc);
+        assert_eq!(fight.npc, Some(npc.id));
         assert_eq!(fight.creature, Some(creature.id));
     });
     let writing = shell.update(|root, window, cx| root.pages.world.jump.writing(window, cx));

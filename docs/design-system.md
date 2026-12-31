@@ -2855,7 +2855,8 @@ the note before doing either. A change of campaign folder ends the canvas histor
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
-**Duplicate** (Ctrl+D) puts a second text card in the next free space, with every field of the first.
+**Duplicate** (Ctrl+D) puts copies of the selected text cards in the next free space, with every field of the
+first ones, the same places to each other and the arrows between them.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view
@@ -2917,7 +2918,8 @@ Drag a note or text card to move it. While editing a note, drag its title. Pan p
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click or Ctrl+click adds or removes a card
 from the selection. Shift+drag on empty space adds the note and text cards the box touches to the
 selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all note and text cards. A drag,
-an arrow key or Delete acts on the whole selection with one Undo. Save a move on
+an arrow key, a resize, **Card colour…**, **Duplicate** or Delete acts on the whole selection with one Undo. With
+several cards selected, the menu has only actions for all of them. Save a move on
 release and cancel on Escape or a release outside the canvas.
 Give the board its canvas name for a screen reader. When the board has the keyboard, leave its edge
 plain. Keep the focus ring on individual cards and arrows. Name each card as in **Find a card**,
@@ -2980,7 +2982,8 @@ the displayed words. A further outside change needs a fresh decision.
 
 Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
 Save both sides of a new arrow. Use the edge the DM dragged from and choose facing sides otherwise.
-Omit the arrowhead for `toEnd: "none"`. Use the
+Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
+`→`, `←`, `↔` or, without a head, `–`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
 a card, look along the curve for a gap that fits the label. If none fits, keep it near the middle,
@@ -3201,7 +3204,10 @@ initiative. Open the stat block search in view with the keyboard in it. Keep the
 search, also while the DM types. Escape clears a filled search.
 With the search empty, Escape returns to the choice. Escape again closes the form. The DM can save
 that stat block to the note there. When the run refuses, keep the form and show the
-reason. An NPC in the fight has a link to its row. Splat keeps no draft of this form.
+reason. An NPC in the fight has a link to its row, including in Setup. Match the note ID,
+so two people can share a name and stat block. An older group or roster row with only a name and
+stat block stays a named creature. Remove the linked row to add that person again.
+Splat keeps no draft of this form.
 
 ### The note's text
 
@@ -3545,8 +3551,9 @@ Drag a row, use the menu or press Alt+Up and Alt+Down to move it within its bloc
 among Party rows. A group has one block. `Change one` splits one creature into the next row and opens
 its name. Duplicate adds the whole count and says how many it added. The menu also
 has Open in Lookup, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
-Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
-side, including Party.
+Remove. A character with a sheet and a World NPC each count once and have no Duplicate. If a file gives
+one of them a larger count, let the DM reduce it to one. Other creatures keep their count on every side,
+including Party.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
 (Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. A result gives the size and type with its stats and says
@@ -3560,7 +3567,8 @@ short, move the notes below the roster first. When the reader no longer fits, sh
 presses a name in the roster or results. The stat block then takes the place of the results. `Results`
 and Escape return to the search. Keep the search words and the keyboard there after Add or Enter.
 
-Groups adds a shared group to the roster. When names match, show the same folder or file as in the
+Groups adds a shared group to the roster. If that would repeat an NPC, keep the whole group out
+and name the person. When names match, show the same folder or file as in the
 picker for groups that join a fight. `Keep as a later wave` copies it
 for this encounter without changing the starting XP. Keep both actions near the group name.
 Party adds one member or all. If there are no members, point to `New character…` in Party.
@@ -4267,7 +4275,8 @@ first, and a refused write keeps the roster and the typed words.
 
 - **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
   and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every
-  creature of the campaign, then the other groups. When creature names match, keep the
+  creature of the campaign, then the other groups. An NPC already in the fight has `Show <name>`,
+  which selects that row in Setup or in play. When creature names match, keep the
   same file label as the encounter finder in the list, the chosen form and the spoken Add action.
   `Make up “words”` adds a creature that has no file, and
   `Make a group with this name` opens the editor.

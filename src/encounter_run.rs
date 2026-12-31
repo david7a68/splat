@@ -1103,15 +1103,55 @@ impl Run {
         sides
     }
 
+    /// A direct World join used the note ID as its group ID. Other arrivals
+    /// used the ID of a saved group or a fresh ID for the form. Only promote
+    /// a confirmed World link. A later catalogue can restore a missing note.
+    pub(crate) fn link_saved_npcs(&mut self, world: impl Fn(Uuid) -> bool) {
+        let mut linked = false;
+        for (index, row) in self.state.participants.iter_mut().enumerate() {
+            if let Some(from) = &row.added_from
+                && row.npc_identity()
+                && !row.definition.fields.contains_key("splat_run_npc_id")
+                && world(from.group_id)
+            {
+                crate::world::set_run_npc_id(Arc::make_mut(&mut row.definition), from.group_id);
+                linked = true;
+                // Undo and Redo can restore an earlier copy of this participant.
+                for step in &mut self.steps {
+                    if let Some(pair) = step.rows.get_mut(&index) {
+                        for saved in pair.iter_mut().flatten() {
+                            saved.definition = Arc::clone(&row.definition);
+                        }
+                    }
+                }
+            }
+        }
+        if linked {
+            self.changed();
+        }
+    }
+
     pub fn arrivals_in_run(&self) -> BTreeMap<Uuid, (usize, Option<i64>)> {
-        let rows = self.state.here();
-        rows.filter_map(|(index, p)| Some((p.added_from.as_ref()?.group_id, (index, p.initiative))))
-            .collect()
+        let mut here = BTreeMap::new();
+        for (index, row) in self.state.here() {
+            let place = (index, row.initiative);
+            if let Some(from) = &row.added_from {
+                here.insert(from.group_id, place);
+            }
+            if let Some(id) = crate::world::run_npc_id(&row.definition) {
+                here.insert(id, place);
+            }
+        }
+        here
     }
 
     pub fn select_arrival(&mut self, index: usize) {
         if index < self.rows().len() {
-            self.select(index);
+            if self.state.phase == Phase::Setup {
+                self.page.select_setup(index);
+            } else {
+                self.select(index);
+            }
             self.page.show(Panel::Reference);
             self.page.scroll = true;
         }
@@ -6055,12 +6095,18 @@ mod tests {
             ("Ashori Deepcut", "Guard")
         );
         assert!(p.named_stat_block() && !p.stat_changes());
+        let why = run
+            .add_entry_to_fight(Arc::new(creature()), Some(&npc))
+            .unwrap_err();
+        assert_eq!(why, "Ashori Deepcut is already in this fight.");
+        assert_eq!(run.rows().len(), 4);
         // An NPC with the numbers of a hero, by hand or linked, is no second player.
         for fields in [&["splat_party", "splat_character"][..], &["splat_external"]] {
             let mut hero = creature();
             for field in fields {
                 hero.fields.insert((*field).into(), "dndbeyond:1".into());
             }
+            npc.id = Uuid::new_v4();
             run.add_entry_to_fight(Arc::new(hero), Some(&npc)).unwrap();
             let p = run.rows().last().unwrap();
             assert_eq!(
@@ -6310,6 +6356,70 @@ mod tests {
         assert_eq!(run.creature_add().blank.placeholder(), "Side");
         run.add_creature_from_form();
         assert_eq!(run.row(3).initiative, Some(20));
+    }
+
+    #[test]
+    fn the_same_guard_can_be_two_people_but_each_person_joins_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = run();
+        let campaign = stored(&mut run, dir.path());
+        let guard = creature();
+        let mut rook = creature();
+        rook.name = "Rook".into();
+        let mut tam = creature();
+        tam.name.clone_from(&rook.name);
+        let mut picked = known(rook.clone());
+        Arc::get_mut(&mut picked).unwrap().npc_stat = Some(guard.clone());
+        run.creatures = Arc::new(ad_hoc::RunCreatures::new(vec![picked]));
+        run.pick_creature(rook.id);
+        run.ad_hoc.total = "12".into();
+        run.add_creature_from_form();
+        assert_eq!(run.row(3).name, "Rook");
+        assert_eq!(run.arrivals_in_run().get(&rook.id), Some(&(3, Some(12))));
+        run.add_entry_to_fight(Arc::new(guard.clone()), Some(&tam))
+            .unwrap();
+        let mut run = close_and_reopen(&mut run, campaign);
+        assert_eq!(run.arrivals_in_run()[&rook.id].0, 3);
+        assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
+        assert!(!run.arrivals_in_run().contains_key(&guard.id));
+        assert!(
+            run.add_entry_to_fight(Arc::new(guard), Some(&rook))
+                .is_err()
+        );
+        // The catalogue has not loaded again. Ctrl+G still offers both people.
+        for (index, id) in [(3, rook.id), (4, tam.id)] {
+            let key = arrivals::Arrival::Creature(id);
+            for words in ["", "rook"] {
+                let found = run.find_arrivals(words);
+                let at = found.position(&run, key).unwrap();
+                assert_eq!(found.key(&run, at), Some(key));
+            }
+            run.show_arrivals();
+            run.pick_creature(id);
+            assert_eq!(run.page.selected, index);
+            assert_eq!(run.page.panel, Panel::Reference);
+            assert!(run.one_more(index).is_err());
+        }
+        run.play(Command::Remove(3));
+        assert!(!run.arrivals_in_run().contains_key(&rook.id));
+        assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
+        run.undo();
+        assert_eq!(run.arrivals_in_run()[&rook.id].0, 3);
+        assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
+
+        // A Setup saved with two turns for the same World note needs repair.
+        let definition = run.row(3).definition.clone();
+        run.fixture_state().participants[4].definition = definition;
+        let why = run.apply(Command::Begin).unwrap_err();
+        assert_eq!(
+            why,
+            format!("{} is already in this fight.", run.row(4).name)
+        );
+        run.apply(Command::Remove(4)).unwrap();
+        assert!(
+            run.setup_blocked()
+                .is_none_or(|why| !why.contains("already"))
+        );
     }
 
     #[test]

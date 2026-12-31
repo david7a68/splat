@@ -171,6 +171,14 @@ impl Tab {
         selection.filter(|s| !matches!(s.mode, Selected::Arrow(_)))
     }
 
+    /// All the selected cards if this card is one of them, else this card alone.
+    fn with_selected(&self, id: &str) -> HashSet<String> {
+        Self::cards(self.selection.as_ref())
+            .filter(|selection| selection.contains(id))
+            .map(Selection::members)
+            .unwrap_or_else(|| HashSet::from([id.to_owned()]))
+    }
+
     fn selected(&self) -> Option<&str> {
         Some(&Self::cards(self.selection.as_ref())?.id)
     }
@@ -1069,10 +1077,8 @@ fn chosen(root: &SplatRoot, id: &str) -> bool {
 }
 
 fn group(root: &SplatRoot, id: &str) -> HashSet<String> {
-    selection(root)
-        .filter(|selection| selection.contains(id))
-        .map(Selection::members)
-        .unwrap_or_else(|| HashSet::from([id.to_owned()]))
+    let tab = root.pages.canvas.tab();
+    tab.map(|tab| tab.with_selected(id)).unwrap_or_default()
 }
 
 /// Never resolve a card by its title. Two files can share a name, and another note can take
