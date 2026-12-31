@@ -121,7 +121,8 @@ fn lines<'a, W: ?Sized + 'static>(
                         run(world(root));
                     }
                 });
-                message = message.action(button.density(Density::Read).on_click(press));
+                // An offer can name two creatures or a whole path. Keep the press inside the pane.
+                message = message.action(button.fit().density(Density::Read).on_click(press));
             }
             if local || !act.dismissed {
                 let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");

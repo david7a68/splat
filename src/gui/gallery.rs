@@ -723,6 +723,15 @@ fn controls<V: Host>(
                 ),
             ),
         )
+        .child(
+            div().w(px(320.)).child(
+                kit::Message::new(kit::Tone::Info, "The two guards tied at 12.").action(
+                    kit::Button::quiet("g-tie", "Move the guard at the ferry before the guard at the gate")
+                        .fit()
+                        .on_click(press(cx, "Move the guard at the ferry")),
+                ),
+            ),
+        )
         .child(kit::button::file_choice(
             kit::Button::secondary("g-separate", "Separate")
                 .name("Make South/Gate.md a separate note")

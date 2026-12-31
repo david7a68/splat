@@ -3974,7 +3974,29 @@ fn a_creature_is_found_or_made_up_and_joins() {
         shown.contains("add Gho") && shown.contains("… 2"),
         "{shown}"
     );
-    shell.capture_step("run-add-creature__05-numbered-undo");
+    let action = format!("Move {long} 2 before {long}");
+    let rooms = [
+        (960., 640.),
+        (960., 1080.),
+        (1200., 800.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        let button = shell.expect_unclipped(&action);
+        shell.expect_unclipped(&format!("label:{action}"));
+        let words = shell.drawn_in(button);
+        assert!(words.starts_with("Move Ghost"), "{words}");
+        shell.capture_step("run-add-creature__05-numbered-undo");
+        let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
+        shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
+    });
+    assert!(rooms[0].height < rooms[1].height && rooms[2].height < rooms[3].height);
+    assert!(rooms[0].width < rooms[3].width && rooms[3].width <= rooms[5].width);
+    shell.click(&action);
+    assert!(last_log(&mut shell).starts_with("Move "));
 }
 
 #[test]
