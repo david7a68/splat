@@ -99,11 +99,7 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize, window: &Window) {
     if !same {
         super::error(root, "The note changed. Choose it again.".into());
     } else if index.duplicate_copies(item).is_some() {
-        let path = &item.entry.path;
-        super::error(
-            root,
-            format!("{path} shares an ID with another file. Repair the copies in World first."),
-        );
+        super::error(root, super::shared_id(&item.entry.path));
     } else {
         super::place_note(root, item, Some(placement), window);
     }

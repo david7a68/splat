@@ -1,7 +1,7 @@
 //! Lookup's panel: its title line, the search field, the results and what the reader shows.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
 use crate::gui::pages::world::{panes::open_note, reader};
-use crate::gui::pages::{encounters::add_to, filters, screen::placement, timeline};
+use crate::gui::pages::{canvas, encounters::add_to, filters, screen::placement, timeline};
 use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
@@ -935,6 +935,14 @@ fn result_commands(
         ),
     });
     let Some(file) = file else { return commands };
+    if let Some(add) = canvas::Add::of_entry(root, &file) {
+        let destination = add.destination().to_owned();
+        let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
+            add.press(root, window, cx);
+            cx.notify();
+        };
+        commands.push(kit::RowCommand::menu("Add to canvas", press).detail(destination));
+    }
     let id = file.id;
     let from = add_to::From::Lookup;
     let label = |words: &str| add_to::menu_label(root, from, id, words);

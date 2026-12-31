@@ -100,7 +100,7 @@ pub(super) fn commands(
         let choose = add.can_choose().then(|| add.clone());
         let destination = add.destination().to_owned();
         let add = kit::RowCommand::menu("Add to canvas", move |root, window, cx| {
-            add.press(root, window);
+            add.press(root, window, cx);
             cx.notify();
         });
         rows.push(add.detail(destination));
@@ -150,13 +150,31 @@ pub(super) fn title_menu(
     let choice = |label, press: Box<dyn Fn(&mut SplatRoot)>| {
         kit::MenuItem::new(label).on_click(kit::clicked(cx, press))
     };
+    let add_item = |add: canvas::Add| {
+        let destination = add.destination().to_owned();
+        let press = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+            add.press(root, window, cx);
+            cx.notify();
+        });
+        let add = kit::MenuItem::new("Add to canvas").on_click(press);
+        (Order::Own, add.detail(destination))
+    };
+    if own
+        && host == Host::Lookup
+        && let Some(note) = root
+            .app
+            .lookup
+            .index()
+            .and_then(|index| Note::of(&index, id))
+    {
+        items.push(add_item(canvas::Add::new(root, campaign.id, &note)));
+    }
     if own && let Some([command, _]) = &commands {
         let add = canvas::Add::new(root, command.campaign, &command.note);
         let copy = cx.listener(move |root, _, window, cx| {
             super::list::copy_title(root, id, window, cx);
         });
         let open = Box::new(move |root: &mut SplatRoot| root.app.open_in_lookup(id));
-        let destination = add.destination().to_owned();
         let choose = add.can_choose().then(|| add.clone());
         let index = root.app.lookup.index();
         if index.is_some_and(|index| crate::world::edit::editable(item, &index)) {
@@ -167,12 +185,7 @@ pub(super) fn title_menu(
             let reason = crate::world::unread(&item.entry, "in");
             items.push((Order::Own, go.blocked(reason)));
         }
-        let press = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
-            add.press(root, window);
-            cx.notify();
-        });
-        let add = kit::MenuItem::new("Add to canvas").on_click(press);
-        items.push((Order::Own, add.detail(destination)));
+        items.push(add_item(add));
         if let Some(add) = choose {
             let choose = choice("Choose canvas…", Box::new(move |root| add.choose(root)));
             items.push((Order::Own, choose));

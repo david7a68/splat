@@ -1407,8 +1407,9 @@ an input is not a key.
   file, its id and a heading, never its name. A note editor takes it and writes its link at the release
   point, as one Undo step, and keeps the selected words. When no link can go there, a warning says why. An
   encounter's or group's roster takes a creature that its Add list offers, and adds it by that Add.
-  Anything else does not land, and the footer says why. The key paths are the link picker (`[[`) and the
-  Add search.
+  A canvas takes a World note and puts its card at the pointer ([Canvases](#canvases)).
+  Anything else does not land, and the footer says why. The key paths are the link picker (`[[`), the
+  Add search and **Add to canvas**.
 - **Image viewer.** It shows an image over a rail-coloured backdrop, with its name and Close (Esc). Fit (0)
   shows the whole image at up to its original size, 100% (1) shows the details, and the wheel or + and −
   zoom from Fit to 800%. A step is disabled at its limit. Drag and the arrow keys pan only when the
@@ -2956,7 +2957,14 @@ waits for a canvas. That note is then the first card. An open **New canvas** for
 words.
 
 A World note's menu names the canvas in **Add to canvas**, and **Choose canvas…** offers another or a new one.
-When the canvas has the note, go to its card.
+**Add to canvas** is also in Lookup, in the menu of a row and of the open note. A board on screen stays there, also
+beside a session draft. From another page, the canvas opens in World as a canvas link does, Lookup keeps its place,
+and Back returns. When the canvas has the note, go to its card. A form with an unsaved name comes first.
+Drag a World note from the results of Lookup to put the top left of its card at the pointer. A section brings its whole
+note. Outline the board only while the note can go there. A release anywhere on the board counts, also over an open
+text card, a search or an arrow that waits for its card. Those end as for **Add note**, and keep their words. The
+words of an open note take the drag as a link. After another release, say why no card came. The keyboard and Undo
+are as after **Add note**.
 
 **Cards.** Use the raised card surface with a quiet edge, and keep the accent outline for selection. Show the
 title, the type, the Place and the prose. Show a quiet **Set place** only on selection for an empty Place.

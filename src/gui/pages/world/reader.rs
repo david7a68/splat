@@ -1230,6 +1230,10 @@ pub(crate) fn lookup_header(
         let item = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
         first.push((Order::Pin, item.on_click(pin)));
     }
+    if world {
+        // Its menu names the open canvas, also before the DM visits one.
+        crate::gui::pages::canvas::visit(root);
+    }
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
     let line = kit::flex_row()
         .items_start()
