@@ -2936,8 +2936,9 @@ the note before doing either. A change of campaign folder ends the canvas histor
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
-**Duplicate** (Ctrl+D) puts copies of the selected text cards in the next free space, with every field of the
-first ones, the same places to each other and the arrows between them.
+**Duplicate** (Ctrl+D) puts copies of the selected cards in the next free space, with every field of the
+first ones, the same places to each other and the arrows between them. A note has one card on each canvas, so a
+selection with a note card has no copy.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view
@@ -2980,10 +2981,13 @@ than four lines for the editor, or a file card is narrow, show its title and typ
 whole lines of the note as fit. Enter opens the note in World.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
-their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
-editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths.
-**Card colour…**, or **Group colour…** on a group, offers the six JSON Canvas colours and **No colour**. On an item
-with no other actions, open the colours directly. Use the title or border of a group.
+their contents. Keep web links, pictures, other files and references to part of a note at every zoom. The DM
+selects, moves, resizes, duplicates, joins and removes them as the other cards, and the file on disk stays. They have
+no words to edit and no Reconnect. The first click on a picture selects its card, and a click on the picture of the
+selected card opens it at full size. A click on a web link opens the page and selects the card. A drag of the picture
+or the link moves the card. Pictures and group backgrounds use exact campaign paths.
+**Card colour…**, or **Group colour…** on a group, offers the six JSON Canvas colours and **No colour**. Use the
+title or border of a group.
 Keep an imported RGB colour until the DM changes it. Keep the colour visible inside the selection border.
 **Group** in the menu and the bar of several cards puts a frame around them, behind them and over a group that has
 them all, and asks for its name. Double-click the name of a group, press Enter on the group or choose **Rename
@@ -3000,8 +3004,9 @@ needed to show the place of its name, and the bar of the selected cards leaves t
 Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
-Drag the right edge, the bottom edge or the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
-and an arrow key on the title. Save the size on release. Escape cancels a drag.
+Drag an edge or a corner of the selected card to resize it, or press Ctrl+Shift and an arrow key on the title. The
+opposite edge stays. The handles lie almost wholly outside the card, so its title, its words and its scroll bar stay
+clear, and each corner has a mark. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet.
 A dragged card also snaps to a gap: 36 px, or 120 px at its side, as a new card gets, the gap that its row or column
@@ -3012,10 +3017,10 @@ that is drawn larger than it is snaps by its left and top edges only. A card who
 does not snap, and nothing snaps to it. Ctrl
 turns the snap off, and Shift keeps the drag on one axis. **Align…** in the menu of several cards lines up their edges
 or middles, or spaces three or more evenly, with one Undo.
-Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
+Drag a card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click or Ctrl+click adds or removes a card
-from the selection. Shift+drag on empty space adds the note and text cards the box touches to the
-selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all note and text cards. A drag,
+from the selection. Shift+drag on empty space adds the cards that the box touches to the
+selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all cards, but no group. A drag,
 an arrow key, a resize, **Card colour…**, **Duplicate** or Delete acts on the whole selection with one Undo. With
 several cards selected, the menu has only actions for all of them. Save a move on
 release and cancel on Escape or a release outside the canvas.
@@ -3060,7 +3065,7 @@ in view when the card is partly outside. Keep the selected title and focus ring 
 When a single card fills the view with no room on any side, put the actions just below the board.
 If an arrow label is in the way, look above and below it. Prefer a position clear of other card
 and group names. For several cards, show the removal count at the group.
-On hover or selection, show a dot at each edge of a note card where a 24 px target fits clear of
+On hover or selection, show a dot at each edge of a card where a 24 px target fits clear of
 controls, other cards, the names of groups, arrows and their labels. Try the middle of the edge, then each quarter
 point. Reserve space for a label that appears on hover. Drag from a dot to preview an arrow
 from that side. Mark the top card under the pointer.

@@ -727,7 +727,7 @@ pub(super) fn ends(
 
 fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
     cards.iter().rposition(|card| {
-        card.editable() && layout.rect(card).dilate(theme::MIN_TARGET).contains(&at)
+        !card.is_group() && layout.rect(card).dilate(theme::MIN_TARGET).contains(&at)
     })
 }
 
@@ -755,7 +755,7 @@ pub(super) fn handles(
         .filter_map(|card| group_name(card, layout, window));
     let names: Vec<_> = names.collect();
     for (n, card) in cards.iter().enumerate() {
-        if !card.editable() || (Some(n) != hot && tab.selected() != Some(&card.id)) {
+        if card.is_group() || (Some(n) != hot && tab.selected() != Some(&card.id)) {
             continue;
         }
         let rect = layout.rect(card);
@@ -1363,7 +1363,7 @@ pub(super) fn bar(
         (line.target(), (None, Vec::from(buttons)))
     } else {
         let id = tab.selected()?;
-        let card = tab.board.card(id).filter(|c| c.editable())?;
+        let card = tab.board.card(id).filter(|c| !c.is_group())?;
         let at = cards
             .iter()
             .filter(|card| page::chosen(root, &card.id))

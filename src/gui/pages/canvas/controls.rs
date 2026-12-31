@@ -633,11 +633,7 @@ pub(super) fn draw_arrow(
 ) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    if !tab
-        .board
-        .card(id)
-        .is_some_and(crate::canvas::Card::editable)
-    {
+    if tab.board.card(id).is_none_or(Card::is_group) {
         return;
     }
     if let Some(why) = arrow_blocked(&tab.board) {
