@@ -1150,6 +1150,23 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
         "the reason stays beside: {why:?} {next:?}"
     );
     shell.capture("fight-dead__01-nobody-present__1200x800");
+
+    // A hero who fails the last death save has no menu choice to keep taking turns.
+    let hero = index(&mut shell, HERO);
+    play(&mut shell, Command::Presence(hero, true));
+    play(&mut shell, Command::Damage(hero, 999));
+    play(&mut shell, Command::DeathSaves(hero, 0, 3));
+    assert_eq!(
+        shell.read_run(|run| run.turns_action(hero).0),
+        "Mark absent"
+    );
+    for page in [Page::World, Page::Run] {
+        shell.show_page(page);
+        shell.expect_contains("Check death saves, restore HP or end the fight.");
+        assert!(!shell.has_text(|text| text.contains("Keep its turns")));
+    }
+    play(&mut shell, Command::DeathSaves(hero, 0, 2));
+    assert!(shell.read_run(|run| run.state().no_turns().is_none()));
 }
 
 #[test]
@@ -1635,6 +1652,19 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     let path = run_path(&mut shell);
     let words = "Unpaid contract  ·  ask the courier";
     let other = "Keep the seal";
+    let effect = "Ward  until the bell";
+    let arrival = "Mill guard\nCount: 2\nHP: 19\nAC: 14\nInitiative: 9x\nSide: Enemies";
+    shell.click(CASTER);
+    shell.type_in(EFFECT, effect);
+    shell.click(HERO);
+    shell.press("ctrl-g");
+    shell.type_text("Mill guard");
+    shell.click("Make up “Mill guard”");
+    shell.type_in("New creature count", "2");
+    shell.type_in("New creature HP", "19");
+    shell.type_in("New creature AC", "14");
+    shell.type_in("New creature initiative total", "9x");
+    shell.click(HERO);
     for (who, text) in [(HERO, words), (CASTER, other)] {
         shell.scroll_into_view(who);
         shell.right_click(who);
@@ -1650,6 +1680,10 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     let menu = "id:rail-saved-drafts-trigger";
     let copy = |shell: &mut Shell, prefix: &str, text: &str| {
         shell.click(menu);
+        assert!(
+            names().iter().any(|name| name.starts_with(prefix)),
+            "the rail must still offer {prefix}"
+        );
         shell.click_starting(prefix);
         shell.expect_unclipped("Copy draft");
         shell.click("Copy draft");
@@ -1673,11 +1707,39 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     );
     shell.click_starting("Undo discard of note");
     assert_eq!(typed(&mut shell, HERO, Field::Note).as_deref(), Some(words));
+    let creature = format!("Review new creature “Mill guard” · {RUN}");
+    copy(
+        &mut shell,
+        &format!("Review effect for {CASTER} · {RUN}"),
+        effect,
+    );
+    shell.click("Discard draft");
+    assert_eq!(typed(&mut shell, CASTER, Field::Effect), None);
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Note).as_deref(),
+        Some(other)
+    );
+    shell.click_starting("Undo discard of effect");
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Effect).as_deref(),
+        Some(effect)
+    );
+    copy(&mut shell, &creature, arrival);
+    shell.capture_step("run-ended-notes__02-arrival");
+    shell.click("Discard draft");
+    assert!(!shell.read_run(|run| run.ad_hoc.has_input()));
+    shell.click_starting("Undo discard of new creature");
+    assert_eq!(shell.read_run(|run| run.ad_hoc.total.clone()), "9x");
     assert_eq!(state(&mut shell), result);
     shell.click("Close fight");
     shell.settle();
     let saved = fs::read(&path).unwrap();
     copy(&mut shell, "Review note “Unpaid contract", words);
+    shell.click("id:close-draft-review");
+    let closed_effect = "Review effect “Ward";
+    copy(&mut shell, closed_effect, effect);
+    shell.click("id:close-draft-review");
+    copy(&mut shell, &creature, arrival);
     shell.click("id:close-draft-review");
     shell.update_app(|app| app.timeline.add_long_rest(session));
     let mut shell = shell.reopen(name);
@@ -1686,6 +1748,22 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
         shell.read_app(|app| crate::timeline::can_continue(Some(app.timeline.events()), id)),
         Err(crate::timeline::ContinueFault::LaterPlay)
     );
+    for (prefix, text, undo) in [
+        (closed_effect, effect, "Undo discard of effect"),
+        (
+            "Review new creature “Mill guard”",
+            arrival,
+            "Undo discard of new creature",
+        ),
+    ] {
+        copy(&mut shell, prefix, text);
+        shell.click_through(&["Discard draft", "id:close-draft-review", menu]);
+        assert!(!names().iter().any(|name| name.starts_with(prefix)));
+        shell.click("Discarded drafts");
+        shell.click_starting(undo);
+        copy(&mut shell, prefix, text);
+        shell.click("id:close-draft-review");
+    }
     copy(&mut shell, "Review note “Unpaid contract", words);
     shell.click_through(&["Discard draft", "id:close-draft-review"]);
     copy(&mut shell, "Review note “Keep the seal", other);
@@ -1694,10 +1772,34 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     copy(&mut shell, "Review note “Unpaid contract", words);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(
-        fs::read(path).unwrap(),
+        fs::read(&path).unwrap(),
         saved,
         "review changed the fight or its log"
     );
+    shell.click("id:close-draft-review");
+
+    // The same form in a later fight belongs to that fight, including through Undo.
+    start(&mut shell, SHRINE);
+    on_run(&mut shell, |run| {
+        for row in 0..run.rows().len() {
+            run.run_command(Command::Initiative(row, Some(row as i64)));
+        }
+        run.begin_on(None);
+        run.made_up("West gate guard");
+        run.ad_hoc.hp = "11".into();
+        run.close_arrivals();
+    });
+    assert_eq!(phase(&mut shell), Phase::Running);
+    let later = state(&mut shell);
+    copy(&mut shell, closed_effect, effect);
+    shell.click("id:close-draft-review");
+    copy(&mut shell, &creature, arrival);
+    shell.click("Discard draft");
+    shell.click_starting("Undo discard of new creature");
+    copy(&mut shell, &creature, arrival);
+    assert!(shell.read_run(|run| run.ad_hoc.query == "West gate guard" && run.ad_hoc.hp == "11"));
+    assert_eq!(state(&mut shell), later);
+    assert_eq!(fs::read(path).unwrap(), saved);
 }
 
 #[test]
@@ -2904,6 +3006,48 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
 }
 
 #[test]
+fn closing_with_two_sheet_conflicts_names_both_review_links() {
+    let views = crate::gui::harness::layout(
+        "run-close-sheet-conflicts",
+        Seed::Campaign,
+        |shell| {
+            connected(shell);
+            open_saved(shell, RUN);
+            on_run(shell, |run| {
+                run.simulate_sync_conflict(HERO);
+                run.simulate_sync_conflict(PLAYER);
+            });
+            shell.screen_reader();
+            assert!(!shell.close_window());
+        },
+        |shell| {
+            let advice = "Choose which values to keep, or close and choose next time.";
+            assert_eq!(
+                shell.visible_words().filter(|line| line == advice).count(),
+                1
+            );
+            let links = [HERO, PLAYER].map(|name| {
+                let line = format!("{name} has values that differ from the sheet.");
+                shell.expect_words(&line);
+                shell.expect_no_target(&line, "the explanation is plain text");
+                let review = format!("Review {name}");
+                shell.accessible("Link", &review);
+                shell.expect_unclipped(&review)
+            });
+            assert!(!links[0].intersects(&links[1]));
+            whole(shell, &["Close now", "id:close-stay"]);
+            let roster = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+            (roster, links[0].size)
+        },
+    );
+    // The prompt fits at minimum size. More space goes to the fight behind it.
+    expect_roster_growth(views.map(|view| view.0));
+    assert_eq!(views.minimum.1, views.compact.1);
+    assert_eq!(views.compact.1, views.desktop.1);
+    assert_eq!(views.desktop.1, views.full_4k.1);
+}
+
+#[test]
 fn a_sync_conflict_waits_for_the_dm() {
     let mut shell = Shell::new("run-sync-conflict", Seed::Campaign);
     connected(&mut shell);
@@ -2934,11 +3078,16 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     whole(&mut shell, &["Close now", "id:close-stay"]);
-    // Each line of the question opens the participant that it names.
+    shell.expect_unclipped(&format!("Review {HERO}"));
+    shell.click("id:close-stay");
+    // Each link returns from another page to the participant that it names.
     on_run(&mut shell, |run| run.simulate_sync_conflict(PLAYER));
     for name in [PLAYER, HERO] {
+        shell.show_page(Page::Library);
         assert!(!shell.close_window());
-        shell.click_starting(&format!("{name} has values that differ"));
+        shell.expect_words(&format!("{name} has values that differ from the sheet."));
+        shell.click(&format!("Review {name}"));
+        assert_eq!(shell.page(), Page::Run);
         assert_eq!(selected(&mut shell), name);
     }
     on_run(&mut shell, |run| {

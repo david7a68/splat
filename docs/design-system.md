@@ -1675,9 +1675,10 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   shows its row in Ready, where Resume is.
 - If a changed file keeps the Library from opening another entry draft or the package form, show the
   changed entry and ask the DM to choose what to do with its file first. Both drafts stay in the menu.
-- After a fight ends, each unfinished participant note opens **Review draft**. Its row names the participant
-  on the results page. After **Close fight**, the row shows the first words and the fight name. Copy,
-  Discard and Undo leave the fight and its Log unchanged.
+- After a fight ends, each unfinished participant note, effect and new creature opens **Review draft**.
+  Its row names the fight and the participant or new creature. After **Close fight**, the first words
+  identify a note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
+  Copy, Discard and Undo leave the fight and its Log unchanged, even after a later fight or rest.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
   **Discarded drafts**, which stays in the menu after the last draft goes. When the session folder
@@ -4043,7 +4044,8 @@ What waits for the DM stands in the messages below the roster (`header::alerts`)
 (`State::no_turns`), `All enemies are at 0 HP.` with `End fight…` (`Run::enemies_are_down`), `Recording silence`, and the first sync conflict or error with a link that opens it. When no
 row can take a turn, `Next turn` is blocked. The run strip shows that reason in the place of `Next: …`
 (`Run::next_words`). The heading keeps the name of a creature that died on its own turn. With no current turn it
-shows the reason itself.
+shows the reason itself. Suggest `Keep its turns` only when a row offers it. If only fallen party members
+are present, suggest checking death saves or restoring HP.
 
 **Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
 fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
@@ -4518,7 +4520,8 @@ Keep messages for a signed-out account, unsent changes, a conflict or a sync err
 exceptions on the affected rows.
 A conflict shows both values once, on that character's
 card, with `Use D&D Beyond’s value` and the button that keeps Splat's. The choice is a named Undo step. A sheet
-that lost its access, a failed read or a conflict affects only its own row.
+that lost its access, a failed read or a conflict affects only its own row. In the window’s close prompt,
+give each conflict a `Review <name>` link to that participant. Show shared advice once as plain text.
 
 ## Sessions and the timeline
 

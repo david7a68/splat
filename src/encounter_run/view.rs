@@ -416,8 +416,11 @@ impl Run {
     /// What Alt+A and the row menu do about the turns of the row: words, a hint and the act.
     pub fn turns_action(&self, row: usize) -> (&'static str, &'static str, Command) {
         let p = &self.rows()[row];
-        let dead = self.state.phase == Phase::Running && p.hp() == Some(0) && !p.of_party();
-        match (p.present, dead, p.out_at_zero) {
+        match (
+            p.present,
+            p.can_choose_turns(&self.state.phase),
+            p.out_at_zero,
+        ) {
             (false, ..) => (
                 "Mark present",
                 "Give this participant turns again",

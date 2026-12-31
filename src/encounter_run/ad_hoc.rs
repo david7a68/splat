@@ -50,7 +50,7 @@ pub enum ArrivalFocus {
     Hp,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct AdHoc {
     pub(crate) arrival: Option<uuid::Uuid>,
     pub(crate) npc: Option<Uuid>,

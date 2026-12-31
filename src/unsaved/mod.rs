@@ -62,6 +62,8 @@ pub(crate) struct Work {
     /// The words of the close prompt, or nothing when a close loses nothing.
     pub line: String,
     pub advice: String,
+    /// A separate link when the explanation itself should stay plain text.
+    pub review: Option<String>,
     /// Where the row leads, or nothing.
     pub place: &'static str,
     pub kind: Kind,
@@ -79,8 +81,19 @@ pub(crate) struct Work {
 impl PartialEq for Work {
     fn eq(&self, other: &Self) -> bool {
         let shown = |work: &Self| (work.campaign, work.loses);
-        (&self.key, &self.line, &self.advice, shown(self))
-            == (&other.key, &other.line, &other.advice, shown(other))
+        (
+            &self.key,
+            &self.line,
+            &self.advice,
+            &self.review,
+            shown(self),
+        ) == (
+            &other.key,
+            &other.line,
+            &other.advice,
+            &other.review,
+            shown(other),
+        )
     }
 }
 
@@ -98,6 +111,7 @@ impl Work {
             name: name.into(),
             line: String::new(),
             advice: String::new(),
+            review: None,
             place,
             kind: Kind::Edit,
             loses: true,
@@ -526,26 +540,29 @@ impl Splat {
                 root.app.page = Page::Run;
             })
         });
-        let mut row = |kind, loses, line: String, advice: &str, of: Option<&Participant>| {
+        let row = |kind, loses, line: String, of: Option<&Participant>| {
             let of = of.map(|p| p.key.clone());
             let key = format!("{line}{}", of.as_deref().unwrap_or_default());
             let open = move |root: &mut SplatRoot| show_run(root, of.as_deref());
-            rows.push(Work {
+            Work {
                 line,
-                advice: advice.to_owned(),
                 kind,
                 loses,
                 ..Work::new(key, "", Page::Run.name(), open)
-            });
+            }
         };
         if let Some(loss) = run.sync_loss() {
             let mut lost = run.synced(|sync| !sync.unsent_group_names().is_empty());
-            row(Kind::Sheet, true, loss, "", lost.next());
+            rows.push(row(Kind::Sheet, true, loss, lost.next()));
         }
         for p in run.synced(|sync| sync.state() == SyncState::Conflict) {
-            let line = format!("{} has values that differ from the sheet.", p.shown_name());
-            let advice = crate::encounter_run::view::CONFLICT_ADVICE;
-            row(Kind::Sheet, false, line, advice, Some(p));
+            let name = p.shown_name();
+            let line = format!("{name} has values that differ from the sheet.");
+            rows.push(Work {
+                advice: crate::encounter_run::view::CONFLICT_ADVICE.to_owned(),
+                review: Some(format!("Review {name}")),
+                ..row(Kind::Sheet, false, line, Some(p))
+            });
         }
         let kept = run.sync_names(|sync| {
             sync.unconfirmed() && !sync.unsent_only_here() && sync.state() != SyncState::Conflict
@@ -553,18 +570,18 @@ impl Splat {
         if !kept.is_empty() {
             let names = kept.join(", ");
             let line = format!("D&D Beyond has not confirmed changes to {names}.");
-            row(Kind::Sheet, false, line, "", None);
+            rows.push(row(Kind::Sheet, false, line, None));
         }
         let actions = run.sync_names(|sync| sync.awaiting_action());
         if !actions.is_empty() {
             let line = unconfirmed_action(&actions.join(", "));
-            row(Kind::Sheet, false, line, "", None);
+            rows.push(row(Kind::Sheet, false, line, None));
         }
         if let Some(name) = page.run_not_saved() {
             let problem = run.save_problem().unwrap_or_default();
             let acts = run.unsaved_acts();
             let line = format!("Run “{name}” could not be saved. {problem} You can lose {acts}.");
-            row(Kind::Run, true, line, "", None);
+            rows.push(row(Kind::Run, true, line, None));
         }
     }
 

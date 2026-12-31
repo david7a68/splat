@@ -170,6 +170,11 @@ impl Participant {
         self.present && !(self.out_at_zero && self.hp == Some(0))
     }
 
+    /// The row menu can change whether this creature acts at zero HP.
+    pub fn can_choose_turns(&self, phase: &Phase) -> bool {
+        *phase == Phase::Running && self.present && self.hp == Some(0) && !self.of_party()
+    }
+
     /// Heroes and those who fight on their side. At 0 HP they roll death saves.
     pub fn of_party(&self) -> bool {
         self.side == "party" || is_player(self)
@@ -666,8 +671,14 @@ impl State {
         let some = |takes: fn(&Participant) -> bool| self.participants.iter().any(takes);
         if some(Participant::takes_turns) {
             None
-        } else if some(|p| p.present) {
+        } else if self
+            .participants
+            .iter()
+            .any(|p| p.can_choose_turns(&self.phase))
+        {
             Some(NOBODY_ACTS)
+        } else if some(|p| p.present) {
+            Some("Everyone present is at 0 HP. Check death saves, restore HP or end the fight.")
         } else {
             Some(NOBODY_PRESENT)
         }
