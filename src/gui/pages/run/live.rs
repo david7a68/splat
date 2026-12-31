@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, px,
 };
-use theme::{Type, TypeExt};
+use theme::{Type, TypeFace};
 
 #[derive(Clone, Copy)]
 struct View {
