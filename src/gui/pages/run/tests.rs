@@ -3554,9 +3554,14 @@ fn arrivals_count_only_the_groups_this_encounter_can_find() {
     );
     note(&mut shell, "Encounter Groups/Shrine Reserve.md", &fields);
     open_saved(&mut shell, RUN);
+    let hint = "Add an encounter group or a creature (Ctrl+G)";
+    shell.screen_reader();
+    assert_eq!(shell.accessible("Button", "Add to fight")["description"], hint);
     shell.click("Add to fight");
     shell.press("escape");
     shell.expect_words("All groups belong to other encounters.");
+    assert!(!shell.shows_text(hint));
+    assert_eq!(shell.accessible("Button", "Add to fight")["description"], "Add to fight");
     assert!(!shell.shows_text("Find a group in the search above."));
     shell.capture("run-arrivals-owner__01-other-encounter__1200x800");
 

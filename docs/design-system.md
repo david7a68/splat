@@ -4460,6 +4460,8 @@ that no roll can have whole (`6d6 × 10`) are plain text too.
 `Add to fight` (Ctrl+G) opens one scroll column in Setup and in the fight: one search for creatures and
 groups, the party members who are not in the fight, and the encounter groups. An addition writes the run file
 first, and a refused write keeps the roster and the typed words.
+While the panel is open, omit the long hint so it cannot cover the first group or the empty state.
+An icon still gives its name.
 
 - **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
   and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every
