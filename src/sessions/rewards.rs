@@ -264,10 +264,13 @@ impl Sessions {
     ) -> (Option<Uuid>, SessionLabels) {
         let (mut labels, mut listed) = (Vec::new(), Vec::new());
         for id in event.sessions().flatten() {
-            let Some(note) = self.gv_note_of(id).filter(|note| note.also.is_empty()) else {
+            let Some((_, label)) = self
+                .gv_labeled_note(id)
+                .filter(|(note, _)| note.also.is_empty())
+            else {
                 continue;
             };
-            labels.push((id, note.label()));
+            labels.push((id, label));
             let record = self.recorded(&(id, event.id.clone()));
             if record.is_some_and(|record| !record.review) {
                 listed.push(id);
@@ -305,9 +308,9 @@ impl Sessions {
                 (target, Some(labels))
             }
         };
-        let found = self.gv_note_of(note);
-        let found = found.ok_or("This fight’s session note is missing.")?;
-        let session = found.label();
+        let (found, session) = self
+            .gv_labeled_note(note)
+            .ok_or("This fight’s session note is missing.")?;
         if !found.also.is_empty() {
             return Err(format!(
                 "Several files claim {session}. Keep one before adding rewards."
@@ -454,17 +457,19 @@ impl Sessions {
             return Ok(None);
         }
         let at = wrote.map_err(|why| fail(&why))?;
-        self.acts.done(
-            object(&owner),
-            result_words(&fight, &found, offer.include_xp),
-            "Undo add rewards",
-            move |sessions| {
+        let mut words = result_words(&fight, &found, offer.include_xp);
+        let mut undo = "Undo add rewards".to_owned();
+        if let Some(session) = self.distinct_name(note) {
+            words = format!("{session} · {words}");
+            undo.push_str(&format!(" to {session}"));
+        }
+        self.acts
+            .done(object(&owner), words, undo, move |sessions| {
                 let undone =
                     sessions.write_rewards(owner.0, |draft| draft.undo_rewards(owner.0, &owner.1));
                 let failed = |why| format!("Rewards for “{fight}” not taken back. {why}");
                 undone.map(drop).map_err(failed)
-            },
-        );
+            });
         self.acts.owned_by(note);
         Ok(Some(at + end))
     }

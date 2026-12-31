@@ -229,7 +229,7 @@ impl Sessions {
         };
         let other = self.selected.is_some() && self.selected != Some(id);
         let back = if other { " Alt+Left goes back." } else { "" };
-        let name = self.gv_note_of(id).map(Note::label);
+        let name = self.distinct_name(id);
         let name = name.unwrap_or_else(|| "the current session".to_owned());
         format!("Go to What happened in {name} (Ctrl+J).{back}")
     }

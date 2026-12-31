@@ -814,6 +814,58 @@ fn changing_an_events_session_waits_for_session_undo() {
     assert_eq!(fs::read_to_string(path).unwrap(), words);
 }
 
+#[test]
+fn repeated_session_numbers_keep_the_destination_and_filter_in_view() {
+    let views = crate::gui::harness::layouts("timeline-shared-number", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "Harbor");
+        let harbor = shell.selected_session().unwrap();
+        shell.press("ctrl-n");
+        shell.type_text("Watch");
+        shell.replace_in("Number", "1");
+        shell.click("Create session");
+        let watch = shell.selected_session().unwrap();
+        shell.click_through(&["Play session", "id:nav-Timeline", "Start Day 1"]);
+        shell.update(super::close_details);
+        shell.update_and_notify(|root| {
+            for _ in 0..90 {
+                root.app.timeline.add(Kind::Travel, Some(harbor));
+            }
+            root.app.timeline.save();
+        });
+        shell.type_in(ADD_TO, "Harbor");
+        shell.press("enter");
+        let value = shell.expect_unclipped("Session for new events value");
+        assert_eq!(shell.drawn_in(value), "Session 1: Harbor");
+        shell.expect_unclipped("Use Session 1: Watch");
+        shell.capture_layout("timeline-shared-number");
+        let rows = shell.whole_rows("timeline-row-t-");
+        shell.click("Use Session 1: Watch");
+        let value = shell.expect_unclipped("Session for new events value");
+        assert_eq!(shell.drawn_in(value), "Session 1: Watch");
+        shell.type_in("Show one session", "Harbor");
+        shell.press("enter");
+        let filter = shell.expect_unclipped("Show one session value");
+        assert_eq!(shell.drawn_in(filter), "Session 1: Harbor");
+        shell.expect_words("Add to Session 1: Harbor");
+        shell.capture_layout("timeline-shared-filter");
+        let search = shell.expect_unclipped("Search the timeline");
+        if shell.has_target("Add Travel") {
+            shell.click("Add Travel");
+        } else {
+            shell.click("Add event");
+            shell.click(Query::menu("Travel"));
+        }
+        let added = selected(shell).unwrap();
+        shell.press("ctrl-s");
+        assert_eq!(on_disk(&file(shell), &added).session, Some(harbor));
+        assert_eq!(current_session(shell), Some(watch));
+        (rows, search.size.width)
+    });
+    assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
+    assert!(views.desktop.0 < views.tall.0);
+    assert!(views.minimum.1 < views.full_4k.1 && views.desktop.1 <= views.full_4k.1);
+}
+
 /// New events go to the chosen session, and play stays in its own.
 #[test]
 fn add_to_keeps_the_live_session() {

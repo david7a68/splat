@@ -847,14 +847,17 @@ fn session_names<'a>(
         *stems.entry(stem).or_default() += 1;
     }
     let mut names = HashMap::new();
-    for note in crate::session_notes::notes_in(folder, Some(campaign.files_in(folder))) {
+    let notes = crate::session_notes::notes_in(folder, Some(campaign.files_in(folder)));
+    let shared = crate::session_notes::repeated_labels(&notes);
+    for note in notes {
+        let label = note.label_in(Some(folder), shared.contains(&note.id));
         if let Ok(path) = note.path.strip_prefix(&campaign.path) {
             let [_, path] = file_keys(&path.to_string_lossy().replace('\\', "/"));
-            names.insert(path, note.label());
+            names.insert(path, label.clone());
         }
         let stem = note.link().to_lowercase();
         if stems.get(&stem).is_none_or(|count| *count <= 1) {
-            names.insert(stem, note.label());
+            names.insert(stem, label);
         }
     }
     names

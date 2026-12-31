@@ -1652,7 +1652,9 @@ still decides.
 **In the rail.** One muted line counts the work that waits for the DM: `1 draft`. Its menu has one row for each
 object and its editor: the name of the work, then its page (`The Burning Bridge · Encounters`,
 `Grey Ooze · Library`). Work with no name yet says what it is (`New entry · Library`), and a scene or a
-canvas card gives its first words. The locked campaign switcher has the same rows. Two sessions with an unfinished scene are two rows. Text that Splat saves by itself is
+canvas card gives its first words. The locked campaign switcher has the same rows. Two sessions with an unfinished scene are two rows.
+When their first words match, start each row with the session name and show where the scenes differ.
+Text that Splat saves by itself is
 not in it: only its editor says `Saving…` and `Saved`. The line turns to the `unsaved` tone when a file took no
 save or the draft file failed. Only a successful write of the file earns `Saved`.
 
@@ -3885,6 +3887,8 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
 - Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
+  Show the relative file for namesakes. Give the destination less than half the line so the fight name
+  or initiative message stays in view.
   Hover and speech give the full name and, when names match, the path from the session folder.
   A session chosen on the DM screen or from a plan stays with setup through a restart.
   Preview HP for that session. A different session on another page
@@ -4446,6 +4450,10 @@ at the right. It is as tall as the window lets it be. From twelve sessions on, a
 the month beside the first session of each. The month is no line of its own, so no row moves when the search
 changes what is above it.
 
+Where the number alone could mean two sessions, keep the title. If both the number and title
+match, include each file’s path from the session folder. Keep it with the name in warnings,
+Undo, Back and Recent. A picker or list can put the path on its detail line beside the date.
+
 **Details.** Number, title and date are one form with one save. **Rename…**, F2 on a session row and the date
 button open the whole form with the focus on the field that the DM asked for. The form takes the place of the
 picker, the date and the actions of the header. A running recording keeps its controls, and the question before
@@ -4678,6 +4686,8 @@ carry property but keep this note’s own fights available.
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
 share the ID, and names each file, or when the disk has no Trash, because that delete has no Undo. An open
 fight, a live recording or a running job blocks it. The files are checked again when the DM confirms.
+If deletion stops partway, one warning gives the count, the files left alone and the reason.
+Undo restores only the files that went to the Trash.
 An unfinished scene stays in the [local drafts](#keeping-a-draft) even when the last copy of the note is
 gone. Restore a note with the same session ID to continue the scene, or open **Review draft** to copy or
 discard it.
@@ -5064,7 +5074,8 @@ A fight or group moves with all its nested lines, and no other byte changes. **R
 the link, and keeps the words around it and below it. **Delete event** deletes the event from the Timeline.
 
 **Rewards.** A played fight offers **Add rewards**, with an **Include XP** choice, on its row, in the run and in
-History. It writes one block under **Loot and rewards**: the fight, the XP and the loot. Then the row says
+History. For a fight that spans sessions, the menu keeps the chosen session in view.
+The result and Undo name the destination. Splat writes one block under **Loot and rewards**: the fight, the XP and the loot. Then the row says
 `In notes`, also after a restart, because Splat reads it from the note. The result names loot rolls that were
 not made and awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot read
 blocks the act.
@@ -5130,7 +5141,9 @@ A double click on one adds one event.
 Where they do not fit on one line with **Add to**, the day keeps its button and **Add event** has the others in a menu.
 While the file waits for a choice or a repair, each way to add an event says so and adds nothing.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
-new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
+new events. Keep the title beside a repeated number in **Add to**, **Use**, the closed filter and
+the event list. Give the session choice up to half the line and wrap long names.
+A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
 the DM leaves Timeline. Play stays in its own session.
 When there are no choices, **Add to** and the **Session** field of an unassigned event say
 `No sessions yet`. If Splat cannot list the folder, both show the sidebar’s folder warning

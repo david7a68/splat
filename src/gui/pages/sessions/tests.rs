@@ -212,6 +212,108 @@ pub(crate) fn session_file(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone())
 }
 
+/// A second session with its own ID and the same number, title, date and file name.
+pub(crate) fn south_session(shell: &mut Shell) -> crate::sessions::Note {
+    shell.update_app(|app| app.sessions.flush());
+    let first = shell.selected_session().unwrap();
+    let path = session_file(shell);
+    let folder = path.parent().unwrap().join("South");
+    std::fs::create_dir(&folder).unwrap();
+    let other = uuid::Uuid::from_u128(701);
+    let body = std::fs::read_to_string(&path).unwrap();
+    let body = body.replacen(&first.to_string(), &other.to_string(), 1);
+    std::fs::write(folder.join(path.file_name().unwrap()), body).unwrap();
+    shell.refresh_sessions();
+    shell.update_app(|app| app.sessions.gv_note_of(other).unwrap().clone())
+}
+
+#[test]
+fn a_session_warning_and_undo_name_the_changed_file_off_page() {
+    let mut shell = Shell::new("session-warning-folders", Seed::Campaign);
+    new_session_on_page(&mut shell, "Harbor");
+    let south = south_session(&mut shell);
+    let file = session_file(&mut shell);
+    let before = std::fs::read(&file).unwrap();
+    shell.open_session(Some(south.id));
+    let context = shell.update_app(|app| app.sessions.processing_context(&app.timeline));
+    let (hint, context) = context.unwrap();
+    assert_eq!(hint, "Session 1: Harbor");
+    assert_eq!(context.lines().next(), Some("Session 1: Harbor"));
+    shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
+    let disk = std::fs::read(&south.path).unwrap();
+    let draft = note_words(&mut shell);
+    shell.click("Timeline");
+    let name = format!(
+        "Session 1: Harbor (South/{})",
+        crate::sessions::path_name(&file)
+    );
+    shell.expect_contains(&format!("The note of {name} changed on disk."));
+    shell.capture_step("session-warning-folders__warning");
+    shell.click("Use disk version");
+    shell.press("ctrl-z");
+    shell.expect_contains(&format!("{name} · Reloaded from disk."));
+    assert_ne!(note_words(&mut shell), draft);
+    shell.capture_step("session-warning-folders__undo");
+    shell.press("ctrl-z");
+    assert_eq!(shell.selected_session(), Some(south.id));
+    shell.expect_note(&draft, "Undo restores the South draft");
+    assert_eq!(std::fs::read(&south.path).unwrap(), disk);
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+#[test]
+fn back_and_recent_name_both_session_files() {
+    use crate::lookup::{Shown, WrittenIn};
+
+    let mut shell = Shell::new("session-visits", Seed::Campaign);
+    shell.screen_reader();
+    new_session_on_page(&mut shell, "Harbor");
+    let first = shell.selected_session().unwrap();
+    let south = south_session(&mut shell);
+    let file = crate::sessions::path_name(&south.path);
+    let files = [file.clone(), format!("South/{file}")];
+    shell.open_session(Some(south.id));
+    shell.click("Timeline");
+    shell.right_click("Go back");
+    for file in &files {
+        let name = format!("Session 1: Harbor ({file})");
+        shell.expect_unclipped(Query::menu(&name));
+        shell.accessible("MenuItem", &format!("{name} · Session"));
+    }
+    shell.capture_step("session-visits__back");
+    shell.click(Query::menu(&format!("Session 1: Harbor ({})", files[0])));
+    assert_eq!(shell.selected_session(), Some(first));
+    new_session(&mut shell, "Gate");
+    let last = shell.selected_session().unwrap();
+    shell.press("ctrl-k");
+    shell.expect_index();
+    for id in [first, south.id, last] {
+        shell.update_and_notify(|root| {
+            root.app
+                .lookup
+                .open_recent(&Shown::Written(WrittenIn::Session(id)))
+        });
+    }
+    shell.press("ctrl-k backspace down");
+    shell.expect_unclipped("Hide recent");
+    for file in &files {
+        let row = shell.target_starting(&format!("Session 1: Harbor · {file} · "));
+        shell.accessible("ListBoxOption", &row);
+        let bounds = shell.expect_unclipped(&row);
+        assert!(
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(words, area)| bounds.contains(&area.center()) && words.starts_with(file))
+        );
+    }
+    shell.capture_step("session-visits__recent");
+    let row = shell.target_starting(&format!("Session 1: Harbor · {} · ", files[1]));
+    shell.click(&row);
+    let opened = shell.read_app(|app| app.lookup.written_to_open(|_| None).map(|(place, _)| place));
+    assert_eq!(opened, Some(WrittenIn::Session(south.id)));
+}
+
 /// Valid properties, but text where the map of carried fight links belongs.
 pub(crate) fn bad_fight_links(text: &str) -> String {
     crate::content_workspace::patch_fields(text, &[("carried_fights", Some("my notes".into()))])
@@ -4468,27 +4570,48 @@ fn session_delete_and_undo() {
         Some(mill_bytes.clone()),
         "the deleted session returns"
     );
-    // Two files with one id: the question names both, and a stop half-way keeps its Undo.
+    // Three files with one id. The second changes and the third must stay untouched.
     let archive = mill.path.with_file_name("Archive");
     std::fs::create_dir(&archive).unwrap();
     let name = mill.path.file_name().unwrap().to_str().unwrap();
     let copy = archive.join(name);
+    let extra = archive.join("Earlier.md");
     std::fs::write(&copy, &mill_bytes).unwrap();
+    std::fs::write(&extra, &mill_bytes).unwrap();
     shell.refresh_sessions();
     let note = shell.session_named("Mill").unwrap();
     let (first, second) = (note.path, note.also[0].clone());
+    let third = &note.also[1];
     delete(&mut shell, mill.id, "Delete session…");
-    for path in [name, &format!("Archive/{name}")] {
+    for path in [name, &format!("Archive/{name}"), "Archive/Earlier.md"] {
         shell.expect_words(path);
     }
     shell.capture("session-delete__01-ask__1200x800");
     std::fs::write(&second, "The copy's words, changed.\n").unwrap();
     shell.click("Delete all files");
     assert!(!first.exists() && second.exists());
+    shell.expect_contains("Deleted 1 of 3 files");
+    shell.read_app(|app| {
+        let sessions = &app.sessions;
+        assert!(sessions.acts.refusal().is_none());
+        let result = sessions.acts.of(mill.id).unwrap();
+        assert_eq!(result.attention, Some(crate::design::Tone::Warning));
+        assert!(result.words.contains("changed on disk"));
+        for path in [&second, third] {
+            assert!(result.words.contains(&sessions.relative_file(path)));
+        }
+    });
+    assert_eq!(read(third), mill_bytes);
+    shell.capture("session-delete__partial__1200x800");
     shell.click(undo_mill);
     assert_eq!(read(&first), mill_bytes);
+    assert_eq!(read(&second), b"The copy's words, changed.\n");
+    assert_eq!(read(third), mill_bytes);
     std::fs::write(&second, &mill_bytes).unwrap();
+    std::fs::remove_file(&extra).unwrap();
     shell.refresh_sessions();
+    let note = shell.session_named("Mill").unwrap();
+    let (first, second) = (note.path, note.also[0].clone());
     delete(&mut shell, mill.id, "Delete session…");
     shell.click("Delete all files");
     assert!(!first.exists() && !second.exists());
@@ -4621,6 +4744,57 @@ fn session_delete_and_undo() {
         };
         let opened = shell.campaign().path.join(&index.items[at].entry.path);
         assert_eq!(opened, folder.join(arc).join("Ford.md"), "{link}");
+    }
+}
+
+#[test]
+fn matching_scene_starts_keep_their_owners_in_both_menus() {
+    let mut shell = Shell::sized("session-scene-owners", Seed::Campaign, 960., 640.);
+    shell.screen_reader();
+    shell.block_campaign_drafts();
+    let scenes = [("The South Gate", "toll"), ("The Last Ferry", "cargo")];
+    let mut drafts = Vec::new();
+    for (title, clue) in scenes {
+        new_session_on_page(&mut shell, title);
+        if !shell.has_target("Add a scene") {
+            shell.click("Events");
+        }
+        let words = format!("Ask the ferryman what he remembers about the {clue}");
+        shell.type_in("Add a scene", &words);
+        let number = drafts.len() + 1;
+        let label = format!("Session {number}: {title} · …about the {clue} · Session");
+        drafts.push((shell.selected_session().unwrap(), label, words));
+    }
+    shell.click("World");
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    assert!(shell.read_app(|app| app.blocked_switch().is_some()));
+    for (at, menu) in ["id:rail-saved-drafts-trigger", "id:active-campaign"]
+        .into_iter()
+        .enumerate()
+    {
+        shell.click(menu);
+        for (_, label, _) in &drafts {
+            shell.expect_unclipped(label);
+            shell.accessible("MenuItem", label);
+        }
+        shell.capture_step(&format!("session-scene-owners__menu-{at}"));
+        let (session, label, words) = &drafts[at];
+        if at == 0 {
+            shell.click(label);
+        } else {
+            shell.press("home");
+            if !shell.focused_names().contains(label) {
+                shell.press("down");
+            }
+            shell.expect_focus(label);
+            shell.press("enter");
+        }
+        assert_eq!(shell.selected_session(), Some(*session));
+        shell.expect_unclipped(SCENE_FIELD);
+        shell.read_app(|app| {
+            assert_eq!(app.sessions.scene_field(), Some((*session, words.as_str())))
+        });
+        shell.click("World");
     }
 }
 

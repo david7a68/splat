@@ -313,9 +313,15 @@ impl Sessions {
         if let Some((left, words, undo)) = left
             && let Some(key) = key
         {
-            let undo = format!("Undo {undo} {}", name.unwrap_or_default());
+            let name = name.unwrap_or_default();
+            let undo = format!("Undo {undo} {name}");
             let owner = self.selected.filter(|_| !template);
-            self.left_done(key, owner, words.to_owned(), undo, left);
+            let words = if owner.is_some() {
+                format!("{name} · {words}")
+            } else {
+                words.to_owned()
+            };
+            self.left_done(key, owner, words, undo, left);
         }
     }
 
@@ -707,8 +713,9 @@ impl Sessions {
             return Err(words.to_owned());
         }
         let files = self.session_files(id);
-        let note = self.gv_note_of(id);
-        let label = note.ok_or("This session is gone from the folder.")?.label();
+        let label = self
+            .distinct_name(id)
+            .ok_or("This session is gone from the folder.")?;
         if self.has_unsaved_words() {
             return Err(format!(
                 "Not deleted. “{label}” has words that are not saved. Save them first."
@@ -795,7 +802,7 @@ impl Sessions {
             match result {
                 Ok(slot) => trashed.extend(slot),
                 Err(refusal) => {
-                    fault = Some(refusal.words(path));
+                    fault = Some(refusal.words(Path::new(&self.relative_file(path))));
                     break;
                 }
             }
@@ -819,7 +826,21 @@ impl Sessions {
                 self.gv_end_play();
             }
             self.select(next);
-            let words = format!("Deleted “{}”.{}", ask.label, ask.stays);
+            let words = if let Some(why) = &fault {
+                let remaining = ask.files[gone..]
+                    .iter()
+                    .map(|(path, _)| self.relative_file(path))
+                    .collect::<Vec<_>>();
+                format!(
+                    "Deleted {gone} of {} files for “{}”. Splat left {} alone. {why}{}",
+                    ask.files.len(),
+                    ask.label,
+                    splat_campaign::and_list(&remaining),
+                    ask.stays
+                )
+            } else {
+                format!("Deleted “{}”.{}", ask.label, ask.stays)
+            };
             if trashed.is_empty() {
                 self.acts.say(id, words);
             } else {
@@ -841,9 +862,11 @@ impl Sessions {
                     back
                 });
             }
+            if fault.is_some() {
+                self.acts.warn_last();
+            }
             self.acts.owned_by(EACH_PAGE);
-        }
-        if let Some(why) = fault {
+        } else if let Some(why) = fault {
             self.acts.refuse(why);
         }
     }

@@ -320,11 +320,10 @@ fn messages(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement
     let elsewhere = sessions.events_go_elsewhere().map(|words| {
         let message = kit::Message::new(kit::Tone::Info, words);
         let target = sessions.gv_list_playing();
-        let target = target.and_then(|id| sessions.gv_note_of(id));
-        let Some((id, number)) = target.map(|note| (note.id, note.number)) else {
+        let Some((id, name)) = target.zip(sessions.added_to_name(target)) else {
             return message;
         };
-        let open = kit::Button::secondary("session-open-played", format!("Open Session {number}"));
+        let open = kit::Button::secondary("session-open-played", format!("Open {name}"));
         message.action(
             open.density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| root.app.sessions.open(id))),
