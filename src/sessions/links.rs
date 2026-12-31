@@ -388,7 +388,9 @@ impl Sessions {
         };
         let scenes = self.scene_drafts.texts();
         uses.extend(scenes.map(|(id, words)| {
-            let owner = self.scene_owner_name(id).unwrap_or_else(|| format!("Session {id}"));
+            let owner = self
+                .scene_owner_name(id)
+                .unwrap_or_else(|| format!("Session {id}"));
             let scene = crate::design::short_name(words, "New scene");
             let label = format!("“{scene}” in {owner}");
             DraftUse {

@@ -4314,7 +4314,9 @@ fn a_scene_with_two_entries_asks_for_one() {
                 }
                 set_plan_text(
                     shell,
-                    &format!("- [x] [[../South/Rowan|Guide]] [Scout](../South/Rowan.md) [[../South/Rowan|Guide]] [[{VARRA}]]\n"),
+                    &format!(
+                        "- [x] [[../South/Rowan|Guide]] [Scout](../South/Rowan.md) [[../South/Rowan|Guide]] [[{VARRA}]]\n"
+                    ),
                 );
                 let add = format!("Add to Log: Guide Scout Guide {VARRA}");
                 shell.settle();

@@ -135,7 +135,10 @@ pub enum DraftPart {
     Identity,
     Field(super::InlineField),
     Log(Place),
-    Scene { id: Uuid, label: String },
+    Scene {
+        id: Uuid,
+        label: String,
+    },
     /// The label of an arrow. It is no link, also when it is the name of a note.
     Label(String),
 }

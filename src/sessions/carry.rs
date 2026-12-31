@@ -1658,7 +1658,10 @@ mod tests {
                 said.contains("The direction with “Ford Ambush” stayed in Session 4."),
                 "{said}"
             );
-            assert!(said.contains("Session 4. Copy any words you need from there."), "{said}");
+            assert!(
+                said.contains("Session 4. Copy any words you need from there."),
+                "{said}"
+            );
             assert_eq!(read(&last.path), original);
             let unplayed = Source::read(&last, dir.path(), plan, &Book::default()).unwrap();
             let (written, said) = carry_without_fights(&before, &unplayed).unwrap();
@@ -2051,7 +2054,10 @@ mod tests {
             ),
             "{result}"
         );
-        assert!(result.contains("Session 1: The Road. Copy any words you need from there."), "{result}");
+        assert!(
+            result.contains("Session 1: The Road. Copy any words you need from there."),
+            "{result}"
+        );
         assert_eq!(fs::read_to_string(&last.path).unwrap(), old);
         let action = act.undo.clone().unwrap();
         assert_eq!(action, "Undo carry over from Session 1: The Road");

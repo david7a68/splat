@@ -478,7 +478,10 @@ fn plain_evening_states() {
         let before = latest(shell);
         shell.click_through(&[&xp, &add]);
         shell.settle();
-        assert_eq!(shell.accessible("CheckBox", &xp)["toggled"], choice["toggled"]);
+        assert_eq!(
+            shell.accessible("CheckBox", &xp)["toggled"],
+            choice["toggled"]
+        );
         assert_eq!(latest(shell), before, "a blocked press sends no request");
     };
     shell.click(PLAIN_PLAYED);
@@ -517,9 +520,15 @@ fn plain_evening_states() {
     shell.expect_unclipped("Whole run");
     let before = shell.accessible("CheckBox", &xp);
     shell.click(&xp);
-    assert_ne!(shell.accessible("CheckBox", &xp)["toggled"], before["toggled"]);
+    assert_ne!(
+        shell.accessible("CheckBox", &xp)["toggled"],
+        before["toggled"]
+    );
     shell.click(&add);
-    shell.expect_in_note(&format!("|{PLAIN_PLAYED}]]"), "the repaired fight can give rewards");
+    shell.expect_in_note(
+        &format!("|{PLAIN_PLAYED}]]"),
+        "the repaired fight can give rewards",
+    );
 }
 
 #[test]
@@ -537,8 +546,11 @@ fn carry_directions_name_the_source_with_or_without_compare() {
     )
     .unwrap();
     shell.refresh_sessions();
-    let direction = format!("## Plan for tonight\n\n- If caught, [[{PLAIN_PLAYED}|the wolves]]. Otherwise, cross the ford.\n");
-    let notice = "The direction with “the wolves” stayed in Session 7. Copy any words you need from there.";
+    let direction = format!(
+        "## Plan for tonight\n\n- If caught, [[{PLAIN_PLAYED}|the wolves]]. Otherwise, cross the ford.\n"
+    );
+    let notice =
+        "The direction with “the wolves” stayed in Session 7. Copy any words you need from there.";
     for (step, extra) in [("notice", ""), ("result", "- [ ] Find the boat\n")] {
         shell.open_session(Some(source.id));
         set_note(&mut shell, &format!("{direction}{extra}"));

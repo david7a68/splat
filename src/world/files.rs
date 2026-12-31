@@ -437,8 +437,12 @@ impl texts::Named for Target {
 impl texts::Unsaved {
     fn next_step(&self) -> &'static str {
         match self.part {
-            texts::DraftPart::Log(texts::Place::World) => "Open the note in World to add or discard the Log line.",
-            texts::DraftPart::Log(texts::Place::Lookup) => "Open the note in Lookup to add or discard the Log line.",
+            texts::DraftPart::Log(texts::Place::World) => {
+                "Open the note in World to add or discard the Log line."
+            }
+            texts::DraftPart::Log(texts::Place::Lookup) => {
+                "Open the note in Lookup to add or discard the Log line."
+            }
             _ => "Save or discard them first.",
         }
     }

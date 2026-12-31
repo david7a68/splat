@@ -691,7 +691,9 @@ impl Sessions {
                 ));
             }
             if split.is_none_or(|note| note.path != path)
-                || sessions.gv_note_of(session).is_none_or(|note| note.path != kept)
+                || sessions
+                    .gv_note_of(session)
+                    .is_none_or(|note| note.path != kept)
             {
                 return Err("The session files changed. Check the files and try again.".into());
             }
