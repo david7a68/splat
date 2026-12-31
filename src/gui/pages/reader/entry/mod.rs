@@ -902,7 +902,11 @@ pub(crate) fn sheet_read(entry: &Entry) -> Option<String> {
 pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement {
     let read = sheet_read(&item.entry);
     let mut subtitle = crate::library::rule_kind(&item.subtitle, item.is_builtin());
-    if !item.is_builtin() && !item.owner.is_empty() {
+    // The creature title can already name its package. A file clue still needs the owner.
+    if !item.is_builtin()
+        && !item.owner.is_empty()
+        && item.creature_file.as_deref() != Some(item.owner.as_str())
+    {
         subtitle.push_str(&format!(" · {}", item.owner));
     }
     let subtitle = member.or(read).unwrap_or(subtitle);

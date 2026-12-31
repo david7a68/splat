@@ -676,6 +676,10 @@ fn rolls_in_a_pin_follow_the_file() {
     let checks = crate::gui::kit::probe::unique_name(checks).expect("the member's checks");
     let row = shell.expect_bounds(&*checks, "the checks of the member");
     assert!(row.size.height < px(40.0), "the name has room: {row:?}");
+    // The open Lookup reader distinguishes its wolf in the fixed title, once.
+    shell.expect_words("Ashen Marches");
+    shell.expect_words("Creature · CR 1");
+    assert!(!shell.has_text(|words| words == "Creature · CR 1 · Ashen Marches"));
     shell.capture("screen-preview__01-pinned-member__1920x1080");
     shell.click("Arrange");
     shell.expect_tile_text("pins", " · from the open fight", "the arranged tile");
