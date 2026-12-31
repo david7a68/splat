@@ -76,6 +76,12 @@ fn write(shell: &mut Shell, file: &str, words: &str) {
     outside::create(path, words).unwrap();
 }
 
+/// Another program changes the canvas, and Splat has not read it when the DM acts next.
+fn write_unseen(shell: &mut Shell, words: &str) {
+    shell.update_and_notify(|root| root.pages.canvas.follow.hold());
+    write(shell, BOARD, words);
+}
+
 /// Sync another campaign into the folder, then remove just that file.
 fn take_folder(shell: &mut Shell, folder: &str) -> impl FnOnce() + use<> {
     let campaign = shell.campaign();
@@ -896,7 +902,7 @@ fn obsidian_canvas_layout() {
                     Some("3")
                 );
                 shell.right_click("River.png");
-                write(shell, BOARD, &original);
+                write_unseen(shell, &original);
                 shell.click(Query::menu("Green"));
                 shell.expect_contains("Low water.canvas changed");
                 assert_eq!(read(shell, BOARD), original);
@@ -3526,9 +3532,14 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
             "Owes",
             "| Oda | X | dusk |",
         ),
+        // Without a last bar the end of the row is in its last cell.
+        ("", "", "| Oda", "Owes", "| OdaX"),
+        // The third column is there only for the row of Mara.
+        ("two", "", "| Oda | nine |", "dusk", "| Oda | nine |X"),
     ] {
-        let text = |row: &str| {
-            format!("{first}| Who | Owes | Since |\n{rest}| --- | --- | --- |\n{rest}{row}")
+        let text = |row: &str| match first {
+            "two" => format!("| Who | Owes |\n| --- | --- |\n{row}\n| Mara | ten | dusk |"),
+            _ => format!("{first}| Who | Owes | Since |\n{rest}| --- | --- | --- |\n{rest}{row}"),
         };
         let mut one = json!({"nodes": [file["nodes"][3]], "edges": []});
         one["nodes"][0]["text"] = json!(text(row));
@@ -4311,6 +4322,41 @@ fn selected_cards_move_and_leave_together() {
     let saved = board(&mut shell);
     assert_eq!(&*saved.edges()[0].to, "north");
     shell.press("ctrl-z escape");
+    // The menu of a group has a row for each arrow that leaves it, above its removal.
+    let mut leaves = near.clone();
+    leaves["nodes"][1] = text("far", 600, 300);
+    leaves["edges"] =
+        json!([{"id": "sails", "fromNode": "north", "toNode": "far", "label": "Sails to"}]);
+    write(&mut shell, BOARD, &leaves.to_string());
+    shell.focus_window_again();
+    shell.click("Fit");
+    let row = "Arrow to far · Sails to…";
+    for key in [false, true] {
+        let name = shell.text_bounds(|text| text == "North ferry").unwrap();
+        if key {
+            shell.click_at(name.center());
+            shell.expect_focus("Canvas item North ferry");
+            shell.press("shift-f10");
+        } else {
+            shell.button_at(name.center(), gpui::MouseButton::Right, Default::default());
+            shell.capture("world-canvas__group-arrow-menu__1200x800");
+        }
+        let arrow = shell.expect_unclipped(Query::menu(row));
+        let remove = shell.expect_unclipped(Query::menu("Remove group"));
+        assert!(arrow.bottom() <= remove.top(), "{arrow:?} above {remove:?}");
+        match key {
+            true => shell.press("end up enter"),
+            false => shell.click(Query::menu(row)),
+        }
+        shell.expect_unclipped(Query::menu("Heads…"));
+        shell.press("end enter");
+        assert!(board(&mut shell).edges().is_empty() && ids(&mut shell).len() == 4);
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), leaves.to_string());
+    }
+    shell.press("escape");
+    write(&mut shell, BOARD, &shifted(-16));
+    shell.focus_window_again();
     // A second Delete does not reach the cards that made the group.
     shell.click("Canvas item one");
     let two = shell.expect_unclipped("Canvas item two").center();
@@ -7562,7 +7608,7 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 shell.click(Query::menu(choice));
             }
             let outside = original.replace("Lost a key at", &format!("Found {n} keys at"));
-            write(&mut shell, BOARD, &outside);
+            write_unseen(&mut shell, &outside);
             shell.click(Query::menu(last));
             shell.expect_contains("Low water.canvas changed");
             assert_eq!(read(&mut shell, BOARD), outside, "{last}");

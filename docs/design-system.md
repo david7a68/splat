@@ -3114,7 +3114,7 @@ A tick marks the present choice. An imported RGB colour has no tick and stays un
 at the start also counts as **One end**, and choosing that leaves it there. From both ends or none, **One end** puts the head
 at the end. Write only the field that changes, and leave out a JSON Canvas default. The arrow stays selected, in the
 accent, so its new colour shows when the selection ends. If the file changed outside Splat, write nothing and say so.
-The menu of one card has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`. Number the
+The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`. Number the
 second of two equal rows: `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
 in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.

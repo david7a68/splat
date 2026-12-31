@@ -1762,10 +1762,41 @@ fn remove_group(root: &mut SplatRoot, id: &str) {
     }
 }
 
+/// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
+fn arrow_rows(
+    root: &SplatRoot,
+    layout: &geometry::Layout,
+    id: &str,
+    cx: &Context<SplatRoot>,
+) -> Vec<kit::MenuItem> {
+    let Some(board) = super::board(root) else {
+        return Vec::new();
+    };
+    let revision = layout.revision;
+    let mut seen = HashMap::new();
+    let rows = layout.outgoing(board, id).enumerate();
+    let rows = rows.map(|(row, (index, edge))| {
+        let mut words = super::title(root, &edge.to);
+        if !edge.label.is_empty() {
+            words = format!("{words} · {}", edge.label);
+        }
+        let count = seen.entry(words.clone()).or_insert(0);
+        *count += 1;
+        let words = match *count {
+            1 => format!("Arrow to {words}…"),
+            count => format!("Arrow {count} to {words}…"),
+        };
+        let item = arrows::menu_item(arrows::Seen { revision, index }, edge, words, cx);
+        if row == 0 { item.rule_before() } else { item }
+    });
+    rows.collect()
+}
+
 fn group_menu(
     menu: ElementId,
     palette: ElementId,
     card: &Card,
+    arrows: Vec<kit::MenuItem>,
     revision: Revision,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
@@ -1786,7 +1817,9 @@ fn group_menu(
     let layer = kit::LayerMenu::new(menu);
     let part = geometry::Part::of([card]).map(Zoom::Part);
     let fit = fit_item("Fit group", cx, move |_, _, _| part);
-    layer.item(rename).item(color).item(fit).item(remove)
+    let layer = layer.item(rename).item(color).item(fit);
+    let layer = arrows.into_iter().fold(layer, kit::LayerMenu::item);
+    layer.item(remove)
 }
 
 /// The type of a group's name, and its room at the sides.
@@ -1995,7 +2028,8 @@ fn with_menu(
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         if group {
-            return group_menu(menu, palette, drawn.card, revision, cx).at(at);
+            let arrows = arrow_rows(root, layout, id, cx);
+            return group_menu(menu, palette, drawn.card, arrows, revision, cx).at(at);
         }
         let color = kit::MenuItem::new("Card colour…").on_click(move |_, window, cx| {
             kit::menu::open_popup(palette.clone(), window, cx);
@@ -2086,25 +2120,7 @@ fn with_menu(
         let draw = super::controls::arrow_button(super::board(root).unwrap(), id, cx);
         let arrow = kit::MenuItem::from(draw).key("A");
         actions.extend([arrow, color]);
-        let mut seen = std::collections::HashMap::new();
-        let arrows = super::board(root)
-            .into_iter()
-            .flat_map(|board| layout.outgoing(board, id))
-            .enumerate()
-            .map(|(row, (index, edge))| {
-                let mut words = super::title(root, &edge.to);
-                if !edge.label.is_empty() {
-                    words = format!("{words} · {}", edge.label);
-                }
-                let count = seen.entry(words.clone()).or_insert(0);
-                *count += 1;
-                let words = match *count {
-                    1 => format!("Arrow to {words}…"),
-                    count => format!("Arrow {count} to {words}…"),
-                };
-                let item = arrows::menu_item(arrows::Seen { revision, index }, edge, words, cx);
-                if row == 0 { item.rule_before() } else { item }
-            });
+        let arrows = arrow_rows(root, layout, id, cx);
         super::controls::card_menu(
             root,
             menu,
