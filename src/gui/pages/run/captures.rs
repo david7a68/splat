@@ -3141,6 +3141,14 @@ fn fight_layouts() {
         if shell.size().width >= px(1920.0) {
             shell.expect_words("DEX saved (16)");
             shell.expect_unclipped(&ember_result("Cinder Wolf 6", "DEX saved (16)"));
+        } else if shell.size().width == px(960.0) && shell.size().height == px(1080.0) {
+            // Naming the ability must not displace the button for changing the ruling.
+            let result = if shell.shows_text("DEX saved (16)") {
+                "DEX saved (16)"
+            } else {
+                "Saved (16)"
+            };
+            shell.expect_unclipped(&ember_result("Cinder Wolf 6", result));
         }
         shell.capture_step("fight-phases__17-target-with-a-save");
         // The last condition shows, or a count says that there is more: also beside a result.

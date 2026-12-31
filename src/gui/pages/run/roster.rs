@@ -1618,7 +1618,7 @@ fn tools(
     })
 }
 
-fn row_result(run: &Run, index: usize, room: Pixels, window: &Window) -> Option<String> {
+fn row_result(run: &Run, index: usize, fits: impl Fn(&str) -> bool) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
@@ -1635,7 +1635,7 @@ fn row_result(run: &Run, index: usize, room: Pixels, window: &Window) -> Option<
     {
         let short = ability.chars().take(3).collect::<String>().to_uppercase();
         let named = format!("{short} {}", words.to_lowercase());
-        if measure::width(window, Type::Small, &named) <= room {
+        if fits(&named) {
             return Some(named);
         }
     }
@@ -1759,15 +1759,23 @@ fn row(
 
     let stacked = plan.stacked;
     let room = px(room);
-    let allowance = if stacked { room } else { room * 0.5 - theme::S };
-    let mut result = row_result(run, index, allowance, window);
+    let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
+    let mut result = row_result(run, index, |label| {
+        let width = measure::width(window, Type::Small, label);
+        // Keep the shorter ruling if adding the ability would cost the row a control.
+        if stacked {
+            width <= room
+        } else {
+            let need = theme::S + width;
+            need <= room * 0.5 && fitted(room - need).2 == 0
+        }
+    });
     let words = States::new(run, index).colored();
     let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
     let beside = result.as_ref().filter(|_| !stacked);
     let mut taken = beside.map_or(px(0.0), |words| {
         (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
     });
-    let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
     let (mut parts, mut whole, lost) = fitted(room - taken);
     // The result of a roll goes before the mark of the note, the first condition, the count and what
     // waits. The hint has it then.
