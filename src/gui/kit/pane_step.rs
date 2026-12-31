@@ -9,6 +9,7 @@ const READER: &str = "ListReader";
 const PAGE_FORM: &str = "PageForm";
 /// The fight and its compact controls above the side panel.
 pub(crate) const RUN_PAGE: &str = "RunPage";
+pub(crate) const RUN_REFERENCE: &str = "RunReference";
 /// A link in running words. An editor around it takes no words while the link has the keyboard.
 pub(super) const TEXT_LINK: &str = "TextLink";
 /// `Button::no_return`.
@@ -121,6 +122,17 @@ impl Origin {
         self.writing
     }
 
+    /// A mouse press can move focus to a panel button before the click opens it.
+    pub(crate) fn fight_field(window: &Window, cx: &App) -> Option<Self> {
+        if super::field::in_context(RUN_PAGE, window) && super::field::typing(window) {
+            return Self::here(window, cx).filter(|here| here.writing && here.field.is_some());
+        }
+        match &super::layer::get(window, cx)?.panes.writing {
+            Some(Writing::Fight(here)) if here.field.is_some() => Some(here.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
         drawn(window, cx, |d| {
             d.back.push((page.clone(), self.focus, self.field))
@@ -227,6 +239,7 @@ type Caret = (std::ops::Range<usize>, bool);
 struct Field {
     focus: WeakFocusHandle,
     caret: Caret,
+    words: Option<SharedString>,
 }
 
 /// A page that opens and places the keyboard itself: see [`opens`].
@@ -240,7 +253,7 @@ enum Opens {
 }
 
 enum Writing {
-    Fight,
+    Fight(Origin),
     Elsewhere,
 }
 
@@ -347,39 +360,52 @@ pub(super) fn control(
     handle
 }
 
-/// A field keeps its own id when a resize changes its path. Give the new
-/// field any pending return, and the selection if the DM was typing in it.
+/// A field keeps its own id when a resize or a panel changes its path.
+/// The opener can move twice while the panel holds the keyboard.
 pub(super) fn field(
     id: &ElementId,
     handle: &FocusHandle,
     caret: Caret,
+    words: Option<&SharedString>,
     window: &Window,
     cx: &mut App,
 ) -> Option<Caret> {
     let holder = window.focused(cx);
     drawn(window, cx, |d| {
-        let field = Field {
-            focus: handle.downgrade(),
-            caret: caret.clone(),
-        };
+        let mut opener = false;
         for (_, target, name) in &mut d.back {
             if name.as_ref() == Some(id) {
                 *target = handle.clone();
+                opener = true;
             }
         }
         for held in &mut d.trail {
             if held.field.as_ref() == Some(id) {
                 held.focus = handle.clone();
+                opener = true;
             }
         }
-        let old = d.fields.insert(id.clone(), field)?;
-        if old.focus == *handle {
-            d.caret_moved |= holder.as_ref() == Some(handle) && old.caret != caret;
+        let field = d.fields.entry(id.clone()).or_insert_with(|| Field {
+            focus: handle.downgrade(),
+            caret: caret.clone(),
+            words: None,
+        });
+        let focused = holder.as_ref() == Some(handle);
+        let previous_words = std::mem::replace(&mut field.words, words.cloned());
+        if field.focus == *handle {
+            d.caret_moved |= focused && field.caret != caret;
+            field.caret = caret;
             return None;
         }
-        let holder = holder.filter(|holder| old.focus == *holder)?;
-        d.back.push((holder, handle.clone(), None));
-        Some(old.caret)
+        let previous = std::mem::replace(&mut field.focus, handle.downgrade());
+        if let Some(holder) = holder.filter(|holder| previous == *holder) {
+            d.back.push((holder, handle.clone(), None));
+        } else if focused || !opener || words.is_none() || previous_words.as_ref() != words {
+            // An explicit focus request or replacement text has its own selection.
+            field.caret = caret;
+            return None;
+        }
+        Some(field.caret.clone())
     })
 }
 
@@ -505,9 +531,15 @@ pub(crate) fn walks(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.walks = true);
 }
 
-/// Another page has other controls.
+/// A visit can restore focus by field id. Its page decides where typing
+/// starts. Only moves on the same page carry the previous selection.
 pub(crate) fn forget(window: &Window, cx: &mut App) {
-    drawn(window, cx, |d| (d.trail.clear(), d.waits = None));
+    drawn(window, cx, |d| {
+        d.trail.clear();
+        d.fields.clear();
+        d.writing = None;
+        d.waits = None;
+    });
 }
 
 /// The DM leaves a control that can stay, such as the field of a form: the control of `page` that
@@ -576,6 +608,28 @@ fn found(
     let target = drawn(window, cx, |d| held(d).map(|held| held.focus.clone()))?;
     super::focus::restored(&target, window, cx);
     Some(target)
+}
+
+/// The closing button can stay on screen, as it does in the rail. Give the
+/// opener the keyboard after layout, or its page if the opener is gone.
+pub(crate) fn return_from_panel(
+    from: Option<Origin>,
+    page: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let owner = window.focused(cx).unwrap_or_else(|| page.clone());
+    if let Some(here) = from {
+        here.resume(&owner, window, cx);
+    }
+    Origin::control(page).resume(&owner, window, cx);
+    window.defer(cx, move |window, cx| {
+        if owner.is_focused(window)
+            && let Some(target) = back(window, cx)
+        {
+            window.focus(&target, cx);
+        }
+    });
 }
 
 /// The act's own rendered control wins. Otherwise a closing form or a
@@ -714,14 +768,23 @@ pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx
         });
     }
     if !super::menu::any_open(window, cx) {
-        let writing = Origin::here(window, cx).filter(Origin::writing).map(|_| {
-            if super::field::in_context(RUN_PAGE, window) {
-                Writing::Fight
-            } else {
-                Writing::Elsewhere
+        let writing = Origin::here(window, cx)
+            .filter(Origin::writing)
+            .map(|here| {
+                if super::field::in_context(RUN_PAGE, window) {
+                    Writing::Fight(here)
+                } else {
+                    Writing::Elsewhere
+                }
+            });
+        // Opening a spell and following its link are two presses in one visit.
+        let reference = super::field::in_context(RUN_REFERENCE, window);
+        drawn(window, cx, |d| {
+            if !reference || !matches!(d.writing, Some(Writing::Fight(_))) {
+                d.writing = writing;
             }
+            d.walks = true;
         });
-        drawn(window, cx, |d| (d.writing, d.walks) = (writing, true));
     }
 }
 
