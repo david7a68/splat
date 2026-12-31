@@ -26,6 +26,7 @@ pub struct Glance {
     pub spell_dc: Option<i64>,
     pub conditions: Vec<Condition>,
     pub hp_from: HpFrom,
+    pub temp_from: HpFrom,
     /// The HP comes from another place than most members' HP.
     pub hp_apart: bool,
 }
@@ -40,6 +41,8 @@ pub enum HpFrom {
     Page,
     #[default]
     Sheet,
+    /// A member made by hand starts at the saved maximum.
+    Maximum,
 }
 
 impl HpFrom {
@@ -49,7 +52,14 @@ impl HpFrom {
             Self::Tonight(name) => Some(name),
             Self::LongRest => Some("the long rest"),
             Self::Page => Some("the Party page"),
-            Self::Sheet => None,
+            Self::Sheet | Self::Maximum => None,
+        }
+    }
+
+    pub fn label(&self) -> Option<String> {
+        match self {
+            Self::Maximum => Some("HP is the maximum".into()),
+            _ => self.words().map(|source| format!("HP from {source}")),
         }
     }
 
@@ -131,23 +141,27 @@ impl Glance {
         }
     }
 
-    /// The sheet of a member made by hand is the member, so it is no source.
-    fn has_source(&self) -> bool {
-        self.hp.is_some() && !(self.by_hand && self.hp_from == HpFrom::Sheet)
+    /// A note made by hand supplies a maximum, never a sheet reading.
+    fn source(&self) -> &HpFrom {
+        if self.by_hand && self.hp.is_some() && self.hp_from == HpFrom::Sheet {
+            &HpFrom::Maximum
+        } else {
+            &self.hp_from
+        }
     }
 
     /// The page says the source of most members once. Of two that are equal, the stronger is it.
     pub(crate) fn mark_sources(party: &mut [Self]) {
         let mut counts = BTreeMap::<_, usize>::new();
-        for member in party.iter().filter(|member| member.has_source()) {
-            *counts.entry(member.hp_from.clone()).or_default() += 1;
+        for member in party.iter().filter(|member| member.hp.is_some()) {
+            *counts.entry(member.source().clone()).or_default() += 1;
         }
         let most = counts.into_iter().rev().max_by_key(|(_, count)| *count);
         for member in party {
             let common = most
                 .as_ref()
-                .is_none_or(|(from, _)| *from == member.hp_from);
-            member.hp_apart = member.has_source() && !common;
+                .is_none_or(|(from, _)| from == member.source());
+            member.hp_apart = member.hp.is_some() && !common;
         }
     }
 
@@ -185,22 +199,53 @@ impl Glance {
 
     /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
     pub fn hp_source(&self) -> Option<String> {
-        let sheet = || (!self.by_hand).then(|| "from the sheet".into());
-        self.hp_from.phrase().or_else(sheet)
+        match self.source() {
+            HpFrom::Sheet if self.hp.is_some() => Some("from the sheet".into()),
+            from => from.phrase(),
+        }
     }
 
-    pub fn facts(&self) -> Vec<String> {
+    /// Temporary HP can still come from a fight after the DM corrects HP, or vice versa.
+    pub fn separate_temp(&self) -> Option<String> {
+        if self.temp <= 0 || self.temp_from == self.hp_from {
+            return None;
+        }
+        let source = self.temp_from.phrase().unwrap_or_else(|| "from the sheet".into());
+        Some(format!("Temp HP {} {source}", self.temp))
+    }
+
+    /// The short source on Party. Sheets are the default until another source needs a name.
+    pub fn source_label(&self, alone: bool) -> Option<String> {
+        let temp = self.separate_temp();
+        if !alone && !self.hp_apart && temp.is_none() {
+            return None;
+        }
+        let sheet = || (self.hp_apart || temp.is_some()).then(|| "HP from the sheet".into());
+        let label = self.source().label().or_else(sheet)?;
+        Some(match temp {
+            Some(temp) => format!("{label} · {temp}"),
+            None => label,
+        })
+    }
+
+    pub fn hp_line(&self) -> String {
         let mut hp = vec![format!(
             "HP {}",
             fraction(known(self.hp), known(self.max_hp))
         )];
         hp.extend(design::hp_word(self.hp, self.max_hp).map(|(_, word, _)| word.to_owned()));
-        hp.extend((self.temp > 0).then(|| format!("Temp HP {}", self.temp)));
-        hp.extend(self.hp_source());
+        let separate = self.separate_temp();
+        hp.extend((self.temp > 0 && separate.is_none()).then(|| format!("Temp HP {}", self.temp)));
+        hp.extend(self.hp_source().or_else(|| self.hp.map(|_| "at maximum".into())));
+        hp.extend(separate);
+        hp.join(" · ")
+    }
+
+    pub fn facts(&self) -> Vec<String> {
         let dc = self.spell_dc.map(|dc| format!(" · Spell save DC {dc}"));
         let conditions: Vec<_> = self.conditions.iter().map(Condition::words).collect();
         vec![
-            hp.join(" · "),
+            self.hp_line(),
             format!("AC {}{}", known(self.ac), dc.unwrap_or_default()),
             format!(
                 "Passive Perception {} · Insight {} · Investigation {}",
@@ -220,8 +265,8 @@ impl Glance {
 /// Where most members' HP comes from.
 pub fn common_source(party: &[Glance]) -> HpFrom {
     let mut party = party.iter();
-    let common = party.find(|member| member.has_source() && !member.hp_apart);
-    common.map_or(HpFrom::Sheet, |member| member.hp_from.clone())
+    let common = party.find(|member| member.hp.is_some() && !member.hp_apart);
+    common.map_or(HpFrom::Sheet, |member| member.source().clone())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -347,7 +392,7 @@ mod tests {
         };
         assert_eq!(
             words(&[member(read, true, HpFrom::Sheet)]),
-            "From the Party page"
+            "At maximum HP"
         );
         let mut party = vec![
             member(None, false, HpFrom::Sheet),
@@ -359,9 +404,19 @@ mod tests {
             Glance::mark_sources(party);
             Vec::from_iter(party.iter().map(|member| member.hp_apart))
         };
-        assert_eq!(apart(&mut party), [false, false, true, false]);
-        assert_eq!(common_source(&party), HpFrom::Fight);
+        party[1].first_name = "Cal".into();
         party[2].first_name = "Oren".into();
+        assert_eq!(apart(&mut party), [false, true, true, false]);
+        assert_eq!(common_source(&party), HpFrom::Fight);
+        assert_eq!(words(&party), "HP sources vary by character");
+        party[2].hp_from = HpFrom::Fight;
+        assert_eq!(apart(&mut party), [false, true, false, false]);
+        assert_eq!(words(&party), "From the open fight, except Cal");
+        party[1].hp_from = HpFrom::Fight;
+        assert_eq!(apart(&mut party), [false; 4]);
+        assert_eq!(words(&party), "From the open fight");
+        party[2].hp_from = HpFrom::Sheet;
+        assert_eq!(apart(&mut party), [false, false, true, false]);
         assert_eq!(words(&party), "From the open fight, except Oren");
         party[2].hp_from = HpFrom::LongRest;
         party.push(member(read, false, HpFrom::Fight));
@@ -369,9 +424,10 @@ mod tests {
         apart(&mut party);
         assert_eq!(words(&party), "HP sources vary by character");
         party.truncate(4);
+        party[1].hp_from = HpFrom::Sheet;
         party[2].hp_from = HpFrom::Sheet;
         party.push(member(read, false, HpFrom::Sheet));
-        assert_eq!(apart(&mut party), [false, false, false, true, false]);
+        assert_eq!(apart(&mut party), [false, true, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Sheet);
     }
 

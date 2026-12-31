@@ -3939,6 +3939,19 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
     shell.press("enter");
     assert!(shows_hp(&mut shell, "32"));
     shell.target_starting("Nim Tansy · ");
+    // With no ribbon, the header speaks for Nim alone, not the linked majority.
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Change HP");
+    shell.expect_contains("HP from the Party page");
+    shell.capture("party-own-hp__02a-narrow-form__1200x800");
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert!(shows_hp(&mut shell, "41"));
+    shell.press("ctrl-k");
+    shell.expect_contains("HP is the maximum");
+    shell.press("escape");
+    shell.press("ctrl-shift-z");
+    assert!(shows_hp(&mut shell, "32"));
     let hp = |shell: &mut Shell| {
         let party = shell.read_app(|app| app.party.glances(&Default::default()));
         let of = |name: &str| party.iter().find(|glance| glance.name == name).unwrap().hp;

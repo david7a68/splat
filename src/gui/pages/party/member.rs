@@ -45,7 +45,9 @@ pub(crate) fn shown(
     let (record, room) = (party.sheet(&id), room.min(READER_MEASURE));
     let from = glance.hp_source();
     let from = from.map_or_else(|| "HP is the maximum".into(), |from| format!("HP {from}"));
-    let from = std::iter::once(from).chain(bar::sheet_source(party, glance));
+    let from = std::iter::once(from)
+        .chain(glance.separate_temp())
+        .chain(bar::sheet_source(party, glance));
     let conditions = super::conditions(root, note, record).into_iter();
     let condition = |line| kit::text(Type::Small, colors().participant.condition, line);
     let conditions = conditions.map(condition);
@@ -76,6 +78,6 @@ pub(crate) fn shown(
         .children(record.map(|record| sheet::below(root, record, host, room, cx).pt(S)));
     Some(Member {
         numbers: numbers.into_any_element(),
-        hp: glance.facts().swap_remove(0),
+        hp: glance.hp_line(),
     })
 }

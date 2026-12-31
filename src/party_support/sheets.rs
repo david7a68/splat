@@ -113,6 +113,7 @@ pub struct CurrentHp {
     pub max: Option<i64>,
     pub temp: i64,
     pub from: HpFrom,
+    pub temp_from: HpFrom,
 }
 
 impl Party {
@@ -239,19 +240,22 @@ impl Party {
                 max: row.max_hp.or(sheet.max),
                 temp: row.temporary_hp,
                 from: HpFrom::Fight,
+                temp_from: HpFrom::Fight,
             };
         }
         let now = self.story().start(id, sheet, self.own_records(id));
+        let source = |from| match from {
+            HpSource::Sheet => HpFrom::Sheet,
+            HpSource::Fight(name) => HpFrom::Tonight(name),
+            HpSource::Rest => HpFrom::LongRest,
+            HpSource::Page => HpFrom::Page,
+        };
         CurrentHp {
             hp: splat_campaign::party_hp::fit(now.hp, sheet.max, false),
             max: sheet.max,
             temp: now.temp,
-            from: match now.from {
-                HpSource::Sheet => HpFrom::Sheet,
-                HpSource::Fight(name) => HpFrom::Tonight(name),
-                HpSource::Rest => HpFrom::LongRest,
-                HpSource::Page => HpFrom::Page,
-            },
+            from: source(now.from),
+            temp_from: source(now.temp_from),
         }
     }
 
@@ -316,7 +320,7 @@ impl Party {
         let saves = match now.from {
             HpFrom::Fight => run.get(&record.definition.splat_id)?.death_saves,
             HpFrom::Sheet => (sheet.successes, sheet.failures),
-            HpFrom::Page => return None,
+            HpFrom::Page | HpFrom::Maximum => return None,
             _ if self
                 .own(record.definition.splat_id, Health::Death)
                 .is_some() =>
@@ -404,6 +408,7 @@ impl Party {
             max_hp: now.max,
             temp: now.temp,
             hp_from: now.from,
+            temp_from: now.temp_from,
             ..glance
         };
         let in_run = |id: &Uuid| run.get(id).map(|row| row.conditions.clone());
@@ -462,8 +467,7 @@ impl Party {
         party
     }
 
-    /// Where most members' HP comes from, and who differs. A member made by hand has no other
-    /// place to read.
+    /// Where most members' HP comes from, and who differs.
     pub fn glance_source(&self, sources: &Sources) -> Source {
         const MIXED: &str = "Mixed HP";
         let plain = |icon, word: String, short| Source {
@@ -493,6 +497,7 @@ impl Party {
                     color: fresh.color,
                 }
             }
+            (HpFrom::Maximum, _) => plain(icons::PARTY, "At maximum HP".into(), "Max HP"),
             (HpFrom::Page, _) => plain(icons::PARTY, "From the Party page".into(), "Party page"),
             _ if sources.by_hand => plain(icons::PARTY, "From the Party page".into(), "Party page"),
             _ => plain(icons::WARN, "No sheets yet".into(), "No sheets"),
@@ -1686,6 +1691,34 @@ mod tests {
         rests(&mut party, Some(&rested));
         let why = undo(&mut party).expect("the rest is newer");
         assert!(why.ends_with("Current HP changed since then."), "{why}");
+    }
+
+    #[test]
+    fn a_correction_only_changes_the_source_of_the_number_it_sets() {
+        let mut party = Party {
+            campaign: Some(Uuid::from_u128(100)),
+            ..Party::default()
+        };
+        let record = crate::test_support::sheets::sample_sheet();
+        let member = record.definition.splat_id;
+        party.reader.members.push((&record).into());
+        party.reader.sheets.insert(record.source.character_id.clone(), Arc::new(record));
+        let fight = Told::fight(10, 1, "Bridge", &[(member, (40, 3))]);
+        party.set_story(told(&[fight], true));
+        let line = |party: &Party| party.glances(&BTreeMap::new())[0].facts().remove(0);
+        let original = "HP 40/62 · Temp HP 3 · after Bridge";
+        assert_eq!(line(&party), original);
+        for (value, to, expected) in [
+            (Health::Temp, 5, "HP 40/62 · after Bridge · Temp HP 5 from the Party page"),
+            (Health::Hp, 36, "HP 36/62 · from the Party page · Temp HP 3 after Bridge"),
+        ] {
+            party.set_own(member, value, to);
+            party.end_edit();
+            assert_eq!(line(&party), expected);
+            let last = party.acts.next(false).unwrap().id;
+            assert_eq!(design::acts::undo(&mut party, |party| &mut party.acts, last), None);
+            assert_eq!(line(&party), original);
+        }
     }
 
     #[test]

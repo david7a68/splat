@@ -27,7 +27,7 @@ use gpui::{
 };
 use splat_combat::encounter_run::FightRow;
 use splat_party::party::{Member as PartyMember, sheet_conditions};
-use splat_party::party_bar::{Glance, HpFrom, Measured, Source, Sources};
+use splat_party::party_bar::{Glance, Measured, Source, Sources};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -467,23 +467,25 @@ pub(crate) fn render(
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
-    let showing_sheet = !reviewing
-        && (!narrow(room)
-            || (root.app.party_sheet_open && root.pages.party.inventory.shown.is_none()));
-    let (members, sources) = read(root);
     let party = &root.app.party;
-    // Below the ribbon's width the open sheet has no card to name its own source.
-    let alone = party.selected_sheet();
-    let alone = alone.filter(|_| narrow(room) && showing_sheet);
-    let from = alone.map_or_else(
-        || sources.common.clone(),
-        |id| {
-            party.sheet(id).map_or(HpFrom::Sheet, |record| {
-                party.sheet_hp(&root.pages.party.fight, record).from
-            })
-        },
-    );
-    let from = from.words();
+    let single = narrow(room)
+        && !root.pages.party.comparing
+        && root.pages.party.inventory.shown.is_none()
+        && (root.app.party_sheet_open || party.by_hand.form.is_some());
+    let showing_sheet = !reviewing && (!narrow(room) || single);
+    let (members, sources) = read(root);
+    // A sheet or form that replaced the list has no card to name its own source.
+    let from = if single && showing_sheet {
+        let note = match party.current() {
+            Some(PartyMember::ByHand(id)) => Some(id),
+            Some(PartyMember::Sheet(id)) => party.sheet(id).map(|sheet| sheet.definition.splat_id),
+            None => None,
+        };
+        let current = note.and_then(|id| party.member_of(id));
+        current.and_then(|(at, _)| members.get(at)?.source_label(true))
+    } else {
+        sources.common.label()
+    };
     let run = root.app.encounters.run();
     let apart = run.is_some_and(|run| !run.ended() && run.party_sync_off());
     let (icon, words) =

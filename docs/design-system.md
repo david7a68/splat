@@ -6143,10 +6143,12 @@ preview do not count.
   the sheet confirms that Inspiration is gone. A character made by hand keeps the saved fields in
   the form and shows any different fight values above them. Outside a fight follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
   for each player, including newer corrections on Party. The header names the source of most members once,
-  when it is not the sheets. A card names a source only when
-  that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
-  their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
-  edits the sheet's own value.
+  when it is not the sheets. When one sheet or form replaces the list, the header uses that member’s source.
+  A known starting maximum for a character made by hand counts as its own source. An unread sheet has none.
+  A card names a different source (`Glance::mark_sources`). When temporary HP comes from another place,
+  name it separately in the card hint, the accessible name and the member reader. The party bar and the
+  DM screen’s tile name a single exception (`After the long rest, except Ana`, `Party::glance_source`).
+  With two or more exceptions, say `HP sources vary by character`. Sync edits the sheet’s own value.
 - The row menu of a linked member has `Open on D&D Beyond`, for a change that the DM makes there, and
   `Copy sheet details`: what the import made of the sheet, for a report. The page shows none of it.
   `Delete character` is off there and says that the character leaves on D&D Beyond.
