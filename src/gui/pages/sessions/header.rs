@@ -217,7 +217,8 @@ pub(super) fn render(
     });
     // About the width of the acts and of a title that says enough.
     let acts = L * (actions.len() * 6 + if compact { 14 } else { 17 }) as f32;
-    let one_line = !live && !editing && page >= acts;
+    // Beside Lookup let the kit wrap the action group at its actual width.
+    let wrap = live || editing || (browsing && root.lookup_beside()) || page < acts;
     let heading = kit::h_flex()
         .min_h(Density::Scan.control())
         .min_w_0()
@@ -242,10 +243,10 @@ pub(super) fn render(
         }))
         .children(date.map(|date| div().flex_none().child(date)))
         .when(editing, |line| line.flex_1().min_w(FORM_WIDTH.min(page)));
-    match one_line {
-        // Then the words of the link would take the room of the title.
-        true => kit::title::header_line(heading, actions, held, page < acts + L * 9.0),
-        false => kit::title::header(heading, actions, held),
+    match wrap {
+        true => kit::title::header(heading, actions, held),
+        // A long link to a held draft must leave room for the title.
+        false => kit::title::header_line(heading, actions, held, page < acts + L * 9.0),
     }
     .into_any_element()
 }

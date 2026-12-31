@@ -206,6 +206,7 @@ fn add_strip(
     };
     let fight = button("plan-add-fight-button", "Fight", icons::ENCOUNTERS).name("Add a fight");
     let group = button("plan-add-group-button", "Group", icons::GROUP).name("Add a group");
+    let fight = fight.when(!icons, kit::Button::flush);
     let fight = add_menu(root, false, fight, cx);
     let group = add_menu(root, true, group, cx);
     let scene = button("plan-add-scene", "Scene", icons::CHECK_SQUARE)
@@ -290,6 +291,7 @@ fn add_strip(
         });
     }
     kit::h_flex()
+        .pl(kit::note_editor::frame_inset())
         .py(XS)
         .children(icons.then(|| kit::secondary_text("Add").pr(XS)))
         .child(fight)

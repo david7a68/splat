@@ -166,6 +166,26 @@ pub(crate) fn render_in(
     };
     let problem = state(root, host).problem.clone();
     let empty = state(root, host).empty(&block.waiting);
+    if block.waiting.len() > 1 {
+        // Keep the fields below this row still while the DM types the last roll.
+        let filled = empty
+            .is_empty()
+            .then_some("Every row has a number. Clear a field to roll it.");
+        let words = match empty.len() == block.waiting.len() {
+            true => format!("Roll all {}", empty.len()),
+            false => format!("Roll empty rows ({})", empty.len()),
+        };
+        let button = kit::Button::secondary(part(host, id, "roll-all"), words)
+            .density(Density::Read)
+            .blocked(block.blocked.or(filled))
+            .on_click(press(host, id, Act::Roll(empty.clone()), cx));
+        let button = if narrow(width) {
+            button.compact()
+        } else {
+            button.icon(icons::DICE)
+        };
+        column = column.child(kit::button::line([button]).pb(XS));
+    }
     for (label, check, at) in &block.rows {
         column = match check {
             Some(check) => {
@@ -192,22 +212,6 @@ pub(crate) fn render_in(
             "This journey has {count} checks. Split it into shorter journeys to roll them here."
         );
         column = column.child(kit::Message::new(kit::Tone::Info, words));
-    }
-    if block.waiting.len() > 1 && !empty.is_empty() {
-        let words = match empty.len() == block.waiting.len() {
-            true => format!("Roll all {}", empty.len()),
-            false => format!("Roll empty rows ({})", empty.len()),
-        };
-        let button = kit::Button::secondary(part(host, id, "roll-all"), words)
-            .density(Density::Read)
-            .blocked(block.blocked)
-            .on_click(press(host, id, Act::Roll(empty), cx));
-        let button = if narrow(width) {
-            button.compact()
-        } else {
-            button.icon(icons::DICE)
-        };
-        column = column.child(kit::button::line([button]).pt(XS));
     }
     if !block.outside.is_empty() {
         column = column
