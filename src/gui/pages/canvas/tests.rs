@@ -5829,6 +5829,17 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     shell.click_through(&["Resume label", "Cancel"]);
     shell.expect_no_target("Resume label", "the arrow has one draft");
     assert_eq!(read(&mut shell, BOARD), original);
+    // The open form follows an arrow that another program turns around.
+    label(&mut shell, "Edit label");
+    shell.expect_words("Low tide ← High tide");
+    let mut turned: serde_json::Value = serde_json::from_str(&original).unwrap();
+    (turned["edges"][0]["fromNode"], turned["edges"][0]["toNode"]) = (json!("b"), json!("a"));
+    write(&mut shell, BOARD, &turned.to_string());
+    shell.focus_window_again();
+    shell.expect_words("High tide ← Low tide");
+    shell.press("shift-escape");
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
     for key in [false, true] {
         shell.right_click("Canvas item Low tide");
         if key {
@@ -5875,6 +5886,15 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     assert_eq!([0, 1].map(|n| red["nodes"][n]["color"].clone()), ["1", "1"]);
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
+    let edge = shell.expect_bounds("Resize the height of High tide", "the edge");
+    let edge = edge.origin + point(px(30.), px(12.));
+    shell.hold_and_move(edge, edge + point(px(0.), px(20.)));
+    let previews = crate::gui::kit::probe::names();
+    let previews = previews.iter().filter(|name| *name == "Selection preview");
+    assert_eq!(previews.count(), 2, "both cards show their new size");
+    shell.press("escape");
+    shell.release(edge);
+    assert_eq!(read(&mut shell, BOARD), original);
     shell.press("ctrl-shift-right");
     let wide = saved(&mut shell);
     assert_eq!(
@@ -5904,6 +5924,26 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     assert_eq!(edges[1], copy, "the arrow between them has a copy");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
+    // The copy of a tall card has its place out of view. An outside change stops the copy first.
+    let mut tall: serde_json::Value = serde_json::from_str(&original).unwrap();
+    tall["nodes"][0]["height"] = json!(3000);
+    write(&mut shell, BOARD, &tall.to_string());
+    shell.focus_window_again();
+    shell.click_at(from.center());
+    let before = shell.expect_bounds("Canvas item High tide", "the second card");
+    tall["nodes"][1]["text"] = json!("High water");
+    write(&mut shell, BOARD, &tall.to_string());
+    shell.press("ctrl-d");
+    shell.expect_contains("The canvas changed on disk. Duplicate the card again.");
+    let after = shell.expect_bounds("Canvas item High water", "the outside words show");
+    assert_eq!(before, after, "the view stays");
+    assert_eq!(read(&mut shell, BOARD), tall.to_string());
+    shell.press("ctrl-d");
+    assert_eq!(saved(&mut shell)["nodes"].as_array().unwrap().len(), 3);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), tall.to_string());
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
     shell.press("escape");
 
     // A short arrow between two text cards moves its label below the line.
