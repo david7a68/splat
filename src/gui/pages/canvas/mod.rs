@@ -219,6 +219,38 @@ impl Tab {
         }
     }
 
+    /// Splat's own change can move an end of an arrow. The selection and the unfinished words
+    /// stay with it. After an outside change of an end, the same ID is another arrow.
+    fn follow_arrows<T>(&mut self, change: impl FnOnce(&mut Board) -> T) -> T {
+        let selected = self.selection.as_mut().and_then(|s| match &mut s.mode {
+            Selected::Arrow(ends) => Some((s.id.as_str(), ends)),
+            _ => None,
+        });
+        let labels = self.labels.iter_mut();
+        let labels = labels.filter_map(|form| match &mut form.field {
+            Field::Arrow { ends, edge } => Some((edge.as_deref()?, ends)),
+            _ => None,
+        });
+        let held = selected.into_iter().chain(labels);
+        let held: Vec<_> = held
+            .map(|(id, ends)| {
+                let before = self.board.edge(id).map(|edge| ends.joins(&Ends::of(edge)));
+                (id, ends, before)
+            })
+            .collect();
+        let did = change(&mut self.board);
+        for (id, ends, before) in held {
+            let now = self.board.edge(id).map(Ends::of);
+            match (before, now) {
+                (Some(true), Some(now)) => *ends = now,
+                // Another arrow with this ID came to the same two cards.
+                (Some(false), Some(now)) if ends.joins(&now) => ends.lost = true,
+                _ => {}
+            }
+        }
+        did
+    }
+
     fn refresh(&mut self, outside: bool) -> Option<String> {
         let read = if outside {
             self.board.refresh()
@@ -334,6 +366,8 @@ enum Field {
 struct Ends {
     from: String,
     to: String,
+    /// The arrow went away, and another one took its ID and its cards.
+    lost: bool,
 }
 
 impl Ends {
@@ -345,12 +379,15 @@ impl Ends {
         Self {
             from: edge.from.clone(),
             to: edge.to.clone(),
+            lost: false,
         }
     }
 
     /// The same two cards, in either direction: Reverse, and its Undo, keep the arrow.
     fn joins(&self, other: &Self) -> bool {
-        self == other || (&self.from, &self.to) == (&other.to, &other.from)
+        let (from, to) = (&other.from, &other.to);
+        let same = |ends| (&self.from, &self.to) == ends;
+        !self.lost && !other.lost && (same((from, to)) || same((to, from)))
     }
 }
 
@@ -838,7 +875,7 @@ impl State {
             return None;
         }
         self.finish_text();
-        match write(&mut self.tab_mut()?.board) {
+        match self.tab_mut()?.follow_arrows(write) {
             Ok(did) => {
                 self.error = None;
                 self.wrote(None);
@@ -871,10 +908,12 @@ impl State {
     ) -> Result<(), String> {
         // A path can be reused even by a byte-for-byte copy of a canvas.
         let mut current = None;
+        let mut checked = None;
         for file in canvas::board_changes(act) {
             let name = file.path.file_stem().unwrap().to_string_lossy();
             let tab = self.active.open.get(name.as_ref());
-            if file.after.is_some() {
+            if let Some(bytes) = &file.after {
+                checked = Some(bytes.clone());
                 if tab.is_none_or(|tab| tab.opened != opened) {
                     return Err(format!("The original {name}.canvas is not open."));
                 }
@@ -907,7 +946,12 @@ impl State {
             .iter()
             .map(|card| card.id.clone())
             .collect();
-        let fault = tab.board.put_back(&file.path).err();
+        // Another version can be on screen, with words for its own arrows. The arrows that this
+        // step moves are those of the version that it checked.
+        let checked = checked.expect("checked the open canvas");
+        let stale = tab.board.show_checked(&checked).err();
+        let put_back = |board: &mut Board| board.put_back(&file.path);
+        let fault = tab.follow_arrows(put_back).err().or(stale);
         tab.acted = Some(tab.board.revision());
         if let Some(card) = tab
             .board
@@ -1257,6 +1301,7 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
                 ends: Ends {
                     from,
                     to: id.to_owned(),
+                    lost: false,
                 },
                 edge: None,
             };
