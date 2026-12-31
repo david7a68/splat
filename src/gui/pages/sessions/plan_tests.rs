@@ -3215,7 +3215,23 @@ fn plan_taken_name_layout() {
             plan_open(shell, TITLE);
             more_fights(shell, &[(&long, 60)]);
             shell.choose_menu("Left panel view", "Editor");
-            shell.type_in("id:plan-add-fight-button", group);
+            // The partial name has many matches but no refusal above them.
+            shell.type_in("id:plan-add-fight-button", "Watch D");
+            let field = "Find or name a fight";
+            shell.expect_focus(field);
+            let search = shell.expect_unclipped(field);
+            let first = format!("{long} 1");
+            let drawn = shell.drawn_words();
+            let (_, title) = drawn
+                .iter()
+                .find(|(words, _)| words == &first)
+                .expect("the first title in full, in its row or in a hint");
+            shell.capture_layout("session-plan-add-menu__typing");
+            assert!(
+                title.top() >= search.bottom(),
+                "keep the typed search clear"
+            );
+            shell.type_text(group.strip_prefix("Watch D").unwrap());
             shell.press("tab tab home");
         },
         |shell| {
@@ -3231,6 +3247,11 @@ fn plan_taken_name_layout() {
             let drawn = shell.drawn_words();
             let full = drawn.iter().filter(|(s, _)| s == title).count();
             assert_eq!(full, 1, "the title appears once, in the row or in a hint");
+            let (_, area) = drawn.iter().find(|(s, _)| s == title).unwrap();
+            assert!(
+                area.top() >= list.top(),
+                "keep the refusal above the list clear"
+            );
             let (inline, _) = drawn
                 .iter()
                 .find(|(s, area)| s.starts_with(group) && row.contains(&area.center()))
@@ -3484,6 +3505,51 @@ fn plan_fight_picker_search() {
         shell.expect_contains("the plan cannot link this one");
         shell.expect_note(&before, "neither copy is a safe choice");
     }
+}
+
+#[test]
+fn keyboard_hints_leave_both_fight_folders_visible() {
+    let views = crate::gui::harness::layouts("plan-choice-hints", Seed::Campaign, |shell| {
+        plan_open(shell, TITLE);
+        add_toll_houses(shell);
+        shell.choose_menu("Left panel view", "Editor");
+        shell.screen_reader();
+        shell.type_in("id:plan-add-fight-button", "toll house");
+        shell.press("tab tab home");
+        let mut choices = ["North bank", "South bank"].map(|bank| {
+            let name = shell.target_starting(&format!("Toll House · Encounters/{ROADS}/{bank}"));
+            (shell.expect_unclipped(&name), name, bank)
+        });
+        choices.sort_by(|a, b| a.0.top().partial_cmp(&b.0.top()).unwrap());
+        for (at, (row, name, _)) in choices.iter().enumerate() {
+            if at > 0 {
+                shell.press("down");
+            }
+            shell.expect_accessible_focus(name);
+            shell.capture_layout(&format!("plan-choice-hints-{at}"));
+            for (area, _, bank) in &choices {
+                assert!(shell.drawn_in(*area).contains(*bank), "{bank} in its row");
+            }
+            let facts = name.strip_prefix("Toll House · ").unwrap();
+            let drawn = shell.drawn_words();
+            if let Some((_, tip)) = drawn.iter().find(|(words, _)| words == facts) {
+                assert!(
+                    tip.top() >= choices[1].0.bottom(),
+                    "hint below both folders"
+                );
+            } else {
+                assert!(
+                    shell.drawn_in(*row).contains(facts),
+                    "full detail in the row"
+                );
+            }
+        }
+        shell.drawn_in(choices[0].0).chars().count()
+    });
+    assert!(
+        views.narrow < views.desktop && views.tall <= views.full_4k,
+        "{views:?}"
+    );
 }
 
 #[test]
