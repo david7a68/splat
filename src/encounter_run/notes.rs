@@ -102,7 +102,11 @@ impl Run {
 
     pub fn notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
-        if let Some(words) = &self.copy_failure {
+        let problem = self.save_problem();
+        // The close dialog already shows the failed copy above the action to retry it.
+        if let Some(words) = &self.copy_failure
+            && !(self.closing() && problem.is_some())
+        {
             notes.push(self.file_note(Tone::Error, format!("{} · {words}", self.name)));
         }
         if self.ended()
@@ -118,7 +122,6 @@ impl Run {
             };
             notes.push(note.dismiss());
         }
-        let problem = self.save_problem();
         // A refused act ends with the reason: one note says both.
         let says = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
         let refused = self.error.as_ref().filter(says);

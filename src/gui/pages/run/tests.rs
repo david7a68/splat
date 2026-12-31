@@ -1473,10 +1473,16 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.expect_contains("could not save a new file");
     shell.expect_contains("put it back");
     assert!(!shell.has_text(|line| line.contains("Choose its new place")));
+    assert!(!shell.read_run(|run| {
+        run.notes()
+            .iter()
+            .any(|note| note.words.contains("could not save a new file"))
+    }));
     shell.capture_step("run-edge-states__06b-missing-folder");
     assert!(shell.read_run(|run| run.has_disk_conflict() && run.closing()));
     sessions::move_run_outside(&moved, directory);
     shell.press("escape");
+    shell.expect_contains("could not save a new file");
     shell.click(REPLACE_FIGHT);
     shell.settle();
     assert!(shell.read_run(Run::has_disk_conflict), "Replace asks first");
