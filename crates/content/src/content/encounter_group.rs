@@ -64,12 +64,23 @@ fn encounter(value: &Value) -> Result<Uuid, String> {
         .ok_or_else(|| INVALID.to_owned())
 }
 
+/// The person in a group member or encounter slot. Its creature ID names
+/// the stat block and is independent of this link.
+pub fn npc_id(fields: &Mapping) -> Option<Uuid> {
+    Uuid::parse_str(fields.get("npc_id")?.as_str()?)
+        .ok()
+        .filter(|id| !id.is_nil())
+}
+
 fn member(number: usize, value: &Value) -> Result<Reference, String> {
     let what = format!("Member {number}");
     let map = value
         .as_mapping()
         .ok_or_else(|| format!("{what} must be a mapping."))?;
-    only_fields(map, &["creature", "count", "overrides"], &what)?;
+    only_fields(map, &["creature", "count", "overrides", "npc_id"], &what)?;
+    if map.contains_key("npc_id") && npc_id(map).is_none() {
+        return Err(format!("{what}: invalid NPC id."));
+    }
     let reference = map
         .get("creature")
         .ok_or_else(|| format!("{what} needs a creature."))?;
