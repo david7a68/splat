@@ -5413,8 +5413,9 @@ Ignore an opening *about*, *around*, *roughly* or `~`. *Overnight* and *all nigh
 Keep the words as typed. Show the counted length below the field, including in the session plan’s travel checks.
 If any part is unclear, count none of it and warn even before the first day.
 Where shows a link to an exact World place or offers similar names. Both use the end of the field
-so Where and Notes stay in place as the DM types. A long
-rest asks if it counts for starting HP in its session. A fight that went on over several sessions names each.
+so Where and Notes stay in place as the DM types. When the place wraps in a fully visible
+event row, keep its time warning in view. A long rest asks if it counts for starting HP in its session.
+A fight that went on over several sessions names each.
 A fight shows its result under the title. **Open the log** leads to the live fight. For a paused or
 ended fight it shows the saved log here without resuming play. If the list has no save or several
 saves for the fight, keep the recorded result and omit the log. Here and in **Session**, show an

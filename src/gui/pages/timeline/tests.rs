@@ -4273,6 +4273,8 @@ fn the_timeline_at_each_window_size() {
         let before = layout(shell);
         shell.type_text("y");
         shell.capture_layout("timeline-where__exact");
+        shell.expect_unclipped(&row(&rest));
+        shell.expect_text(Query::under(format!("timeline-row-{rest}"), &warning));
         let link = shell.expect_unclipped("Read Low Quay");
         let exact = layout(shell);
         assert_eq!(
