@@ -5,7 +5,7 @@
  edition = "2024"
  name = "gpui"
 -version = "0.3.0"
-+version = "0.3.0+splat.8"
++version = "0.3.0+splat.9"
  build = "build.rs"
  publish = true
  autolib = false
@@ -50,7 +50,17 @@
          self.dispatcher.run_until_parked();
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
-@@ -3074,6 +3074,11 @@ impl Interactivity {
+@@ -48,7 +48,8 @@ type StackSafe<T> = stacksafe::StackSafe<T>;
+ #[cfg(not(feature = "stacker"))]
+ type StackSafe<T> = T;
+ 
+-const DRAG_THRESHOLD: f64 = 2.;
++/// A press that moves no more than this is a click.
++pub const DRAG_THRESHOLD: f64 = 4.;
+ const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
+ const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
+ 
+@@ -3074,6 +3075,11 @@ impl Interactivity {
                      .get_or_insert_with(Default::default)
                      .clone();
  
@@ -62,7 +72,7 @@
                  window.on_mouse_event({
                      let pending_mouse_down = pending_mouse_down.clone();
                      let hitbox = hitbox.clone();
-@@ -3083,6 +3088,13 @@ impl Interactivity {
+@@ -3083,6 +3089,13 @@ impl Interactivity {
                              && (event.button == MouseButton::Left || has_aux_click_listeners)
                              && hitbox.is_hovered(window)
                          {
@@ -76,7 +86,7 @@
                              *pending_mouse_down.borrow_mut() = Some(event.clone());
                              window.refresh();
                          }
-@@ -3736,6 +3748,8 @@ pub struct InteractiveElementState {
+@@ -3736,6 +3749,8 @@ pub struct InteractiveElementState {
      pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
      pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
      pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,

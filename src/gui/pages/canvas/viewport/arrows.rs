@@ -480,7 +480,7 @@ pub(super) fn landing(
     if connecting {
         return drop.on_click(
             cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
-                if !matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= DRAG_THRESHOLD)
+                if !matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= gpui::DRAG_THRESHOLD)
                     || !page::connect_mode(root)
                     || !page::at_revision(root, layout.revision)
                 {

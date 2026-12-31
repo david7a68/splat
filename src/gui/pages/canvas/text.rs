@@ -67,6 +67,7 @@ pub(super) struct Visit {
     pub size: (i32, i32),
     fit: bool,
     focus: bool,
+    caret: Option<usize>,
     /// Typing or a paste on the board began this visit.
     typed: bool,
 }
@@ -102,6 +103,7 @@ impl Visit {
             size: (viewport::CARD_WIDTH, viewport::CARD_HEIGHT),
             fit: true,
             focus: true,
+            caret: None,
             typed: false,
         }
     }
@@ -273,9 +275,13 @@ impl State {
         self.open_form(field, name.to_owned());
     }
 
-    pub(super) fn open_text(&mut self, id: &str) {
+    /// The caret goes to this byte of the words, or after the last one.
+    pub(super) fn open_text(&mut self, id: &str, at: Option<usize>) {
         if let Some(name) = self.active.current.clone() {
             self.edit_text(&name, id);
+            if let Mode::Text(visit) = &mut self.mode {
+                visit.caret = at;
+            }
         }
     }
 
@@ -535,6 +541,7 @@ pub(super) fn editor(
         .text_type(Type::ProseCompact)
         .name("Text card editor")
         .focus(focus)
+        .caret(v.caret)
         .on_change(cx.listener(|root, words: &str, window, cx| {
             if let Mode::Text(v) = &mut root.pages.canvas.mode {
                 v.edit(words, window);

@@ -2847,7 +2847,8 @@ selected, the first letter opens the card and is in it. A card shows its Markdow
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
-Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
+Double-click a text card, press Enter or choose **Edit text**. A click opens it with the caret at the word under
+the pointer. **Done** or Escape closes the editor.
 Give **Done** the primary fill. Keep its background opaque so card text cannot show through.
 Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
 Show `Saved` after the write. Leave **Done** in place. An empty new card has no saved mark.
@@ -2860,7 +2861,7 @@ Show the saved card. When a press on the board ends the visit, move the board on
 out of view. After a visit to a card that was there before, select the card and give it the
 keyboard: on it, only the letter A acts, and draws an arrow. After a visit that made the card, in any way
 and also through a review of its words, select no card and give the board the keyboard, so that the next letter starts the next card. Place that
-card as if the last one were selected. A visit opens with the caret after the last word.
+card as if the last one were selected. A visit that a key or the menu opens has the caret after the last word.
 End the visit before placing a note, choosing an Undo step, changing campaigns or closing.
 
 On a text card, **Make a World note…** opens a name field with the first line selected.
@@ -2898,7 +2899,10 @@ When the canvas has the note, go to its card.
 title, the type, the Place and the prose. Show a quiet **Set place** only on selection for an empty Place.
 Show the full name on hover when cut. After a drop on the title, wait for the pointer to leave first.
 Leave the shortcuts in **Keys** (F1). One click selects the card.
-A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
+A double-click edits it at the words under the pointer, and so does a second click in a row on its words, however slow.
+After a key, a drag or a press on anything else, the next click only selects the card and gives it the keyboard, because
+the DM can want its keys. A quick pair on the selected card opens the editor and does not also select a word.
+A card too small for its editor opens in World, so it needs the double-click. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
 The wheel over a card scrolls its words, then the board. The card needs no click, and any selection stays.
 A card that another card covers under the pointer does not scroll.
@@ -2937,7 +2941,8 @@ Drag the right edge, the bottom edge or the lower right corner of a selected not
 and an arrow key on the title. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet. At a low zoom, a card
-that is drawn larger than it is snaps by its left and top edges only. Ctrl
+that is drawn larger than it is snaps by its left and top edges only. A card whose open editor is not at its edges
+does not snap, and nothing snaps to it. Ctrl
 turns the snap off, and Shift keeps the drag on one axis. **Align…** in the menu of several cards lines up their edges
 or middles, or spaces three or more evenly, with one Undo.
 Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty

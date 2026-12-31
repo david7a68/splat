@@ -30,8 +30,6 @@ pub(super) const PICKER: (i32, i32) = (CARD_WIDTH, CARD_HEIGHT);
 const GAP: i32 = 36;
 /// The space at the left of a new card, when it is free: the words of an arrow have room in it.
 const ARROW_GAP: i32 = 120;
-// GPUI's div starts a drag above this distance. Its DRAG_THRESHOLD is private.
-const DRAG_THRESHOLD: f64 = 2.;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -55,6 +53,11 @@ pub(super) struct State {
     menu_at: Point<Pixels>,
     several: Several,
     hand: Rc<Cell<Option<Hand>>>,
+    /// The card that the last act selected or opened with one click.
+    clicked: Option<String>,
+    /// The same at the start of this press. The second click in a row edits the words. After any
+    /// other press or key, a click can be for the keys, also on the selected card.
+    before: Option<String>,
 }
 
 /// What the menu of a card says about all the selected cards. A menu closes when they change.
@@ -83,7 +86,7 @@ struct Pan {
 
 impl Pan {
     fn to(self, last: Point<Pixels>) -> Self {
-        let moved = self.moved || (last - self.start).magnitude() > DRAG_THRESHOLD;
+        let moved = self.moved || (last - self.start).magnitude() > gpui::DRAG_THRESHOLD;
         Self {
             last,
             moved,
@@ -574,16 +577,27 @@ fn snaps(window: &Window, cx: &gpui::App) -> bool {
 
 /// The other visible cards, or groups for a group. A sync can change the file during the drag, and
 /// the last layout is for the cards before it.
-fn neighbours(tab: &super::Tab, group: bool, moves: impl Fn(&Card) -> bool) -> Neighbours {
+fn neighbours(root: &SplatRoot, lead: &Card, moves: impl Fn(&Card) -> bool) -> Neighbours {
+    let tab = root.pages.canvas.tab().expect("the canvas of the card");
     let layout = tab.view.layout.as_ref();
     let Some(layout) = layout.filter(|layout| layout.revision == tab.board.revision()) else {
         return Neighbours::default();
     };
     let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
+    // An open editor can be larger than its card, or beside it. The edges of the card do not show.
+    let writes = writes(root);
+    let hidden = |card: &Card| {
+        writes
+            && super::selected(root) == Some(&card.id)
+            && layout.editor(card, view) != layout.rect(card)
+    };
+    if hidden(lead) {
+        return Neighbours::default();
+    }
     let cards = layout.visible(&tab.board, view, None, None);
     let others = cards
         .iter()
-        .filter(|card| card.is_group() == group && !moves(card));
+        .filter(|card| card.is_group() == lead.is_group() && !moves(card) && !hidden(card));
     let in_file = |shown: Pixels| f32::from(shown) / layout.scale;
     Neighbours {
         frames: others.map(Card::frame).collect(),
@@ -613,11 +627,13 @@ fn landing(
             (to.0, free[0]) = (card.x, false);
         }
     }
-    let slide = Slide::new(root, drag, to).filter(|_| snaps(window, cx));
+    // A change of the file ends the drag, so nothing shows where the card would go.
+    let live = drag.revision == tab.board.revision();
+    let slide = Slide::new(root, drag, to).filter(|_| live && snaps(window, cx));
     let Some(slide) = slide else {
         return Some((to, Vec::new()));
     };
-    let near = neighbours(tab, card.is_group(), |card| slide.position(card).is_some());
+    let near = neighbours(root, card, |card| slide.position(card).is_some());
     let frame = |to: (i32, i32)| Frame {
         x: to.0,
         y: to.1,
@@ -723,26 +739,25 @@ impl Grip {
     /// The card of this handle, how far its edges move, and the lines that they snap to.
     fn moved<'a>(
         &self,
-        tab: &'a super::Tab,
+        root: &'a SplatRoot,
         mouse: Point<Pixels>,
         snaps: bool,
     ) -> Option<(&'a Card, (i32, i32), Vec<Frame>)> {
+        let tab = root.pages.canvas.tab()?;
         if tab.board.revision() != self.revision {
             return None;
         }
         let card = tab.board.cards().get(self.index)?;
         let moved = mouse - self.start;
         // A click of the handle changes nothing.
-        if moved.magnitude() <= DRAG_THRESHOLD {
+        if moved.magnitude() <= gpui::DRAG_THRESHOLD {
             return Some((card, (0, 0), Vec::new()));
         }
         let by = moved.map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
         let mut by = (by.x, by.y);
         let mut guides = Vec::new();
         if snaps {
-            let near = neighbours(tab, card.is_group(), |other| {
-                tab.moves_with(&card.id, &other.id)
-            });
+            let near = neighbours(root, card, |other| tab.moves_with(&card.id, &other.id));
             let axis = |down| if down { self.axes.1 } else { self.axes.0 };
             let frame = |by: (i32, i32)| resized(card, self.axes, by.0, by.1);
             let edge = |by, down| near.edge(frame(by), down, axis(down));
@@ -1072,6 +1087,23 @@ pub(crate) fn zoom_key(
     cx.notify();
 }
 
+/// Each press and key in the window, before anything takes it. True if the canvas has the press: the
+/// second one of a quick pair does not also take the word in the editor that the first one opened.
+pub(crate) fn note_input(root: &mut SplatRoot, press: Option<&gpui::MouseDownEvent>) -> bool {
+    let writes = writes(root);
+    let Some(tab) = root.pages.canvas.tab_mut() else {
+        return false;
+    };
+    let clicked = tab.view.clicked.take();
+    tab.view.before = clicked.filter(|_| press.is_some());
+    writes && tab.view.before.is_some() && press.is_some_and(|press| press.click_count == 2)
+}
+
+/// The selected card is open in an editor.
+fn writes(root: &SplatRoot) -> bool {
+    root.pages.canvas.editor().is_some() || matches!(root.pages.canvas.mode, Mode::Text(_))
+}
+
 /// Ctrl and Shift change where a drag lands, also while the pointer is still. The keyboard can be
 /// outside the board during a drag.
 pub(crate) fn drag_modifiers(
@@ -1270,10 +1302,26 @@ struct Drawn<'a> {
     compact: bool,
 }
 
+/// Where a drawn card has its words.
+enum Words {
+    Note(kit::markdown::CardHits),
+    Text(kit::markdown::SourceProbe),
+}
+
+impl Words {
+    /// The byte of the source under a point.
+    fn at(&self, point: Point<Pixels>) -> Option<usize> {
+        match self {
+            Self::Note(hits) => Some(hits.at(point)),
+            Self::Text(probe) => probe.at(point),
+        }
+    }
+}
+
 fn card_click(
     root: &SplatRoot,
     drawn: &Drawn<'_>,
-    hits: Option<kit::markdown::CardHits>,
+    words: Option<Words>,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let click = drawn.card.id.clone();
@@ -1282,25 +1330,29 @@ fn card_click(
     cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
         let enter = matches!(event, gpui::ClickEvent::Keyboard(key)
             if matches!(key.button, gpui::KeyboardButton::Enter));
+        let before = root.pages.canvas.viewport().before.take();
+        let again = before.as_ref() == Some(&click)
+            && super::selection(root).is_some_and(|selection| selection.only(&click));
         if super::connect_mode(root) {
             press_card(root, &click, window, cx);
         } else if keeps_selection(event, cx) {
             toggle(root, &click);
-        } else if !enter && event.click_count() < 2 {
+        } else if !(enter || event.click_count() > 1 || words.is_some() && again) {
             root.pages.canvas.select(Some(click.clone()));
         } else if text {
-            root.pages.canvas.open_text(&click);
+            let at = words.as_ref().filter(|_| !enter);
+            let at = at.and_then(|words| words.at(event.position()));
+            root.pages.canvas.open_text(&click, at);
         } else if let Some(owner) = &open_note {
             owner.open(root, window, cx);
         } else if super::resolved(root, &click).is_some() {
-            super::edit_card(
-                root,
-                &click,
-                hits.as_ref().map(|hits| hits.at(event.position())),
-            );
+            let at = words.as_ref().and_then(|words| words.at(event.position()));
+            super::edit_card(root, &click, at);
         } else {
             super::reconnect(root, &click);
         }
+        let first = !enter && event.click_count() < 2 && super::chosen(root, &click);
+        root.pages.canvas.viewport().clicked = first.then(|| click.clone());
         cx.stop_propagation();
         cx.notify();
     })
@@ -1882,7 +1934,7 @@ fn with_menu(
                 kit::MenuItem::new("Edit text").key("Enter").on_click(seen(
                     cx,
                     revision,
-                    move |root| root.pages.canvas.open_text(&card),
+                    move |root| root.pages.canvas.open_text(&card, None),
                 )),
                 kit::MenuItem::new("Make a World note…").on_click(seen(
                     cx,
@@ -1978,6 +2030,7 @@ fn imported(
     root: &mut SplatRoot,
     frame: Stateful<Div>,
     card: &Card,
+    probe: &kit::markdown::SourceProbe,
     layout: &geometry::Layout,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -2049,7 +2102,7 @@ fn imported(
             let scroll = root.pages.canvas.viewport().reading(id, None);
             let page = kit::Markdown::new(named("words", id), text.clone());
             let page = page.read_note().compact().full_width();
-            let page = page.dragged_by_host().ends_flush();
+            let page = page.dragged_by_host().ends_flush().source_probe(probe);
             // While an arrow waits for its target, a press on a link chooses this card.
             let to = id.clone();
             let press = cx.listener(
@@ -2149,13 +2202,16 @@ fn render_card(
         if !connecting {
             frame = with_menu(root, frame, &drawn, layout, window, cx);
         }
+        let probe = kit::markdown::SourceProbe::default();
         if card.editable() && !connecting {
-            frame = frame.on_click(card_click(root, &drawn, None, cx));
+            let words = Some(Words::Text(probe.clone()));
+            frame = frame.on_click(card_click(root, &drawn, words, cx));
         }
         return imported(
             root,
             frame.children(reveal.then(shown)),
             card,
+            &probe,
             layout,
             window,
             cx,
@@ -2214,7 +2270,7 @@ fn render_card(
         if drawn.editing {
             body.into_any_element()
         } else {
-            let click = card_click(root, &drawn, Some(hits), cx);
+            let click = card_click(root, &drawn, Some(Words::Note(hits)), cx);
             // The card under the pointer lays out all its words for the wheel.
             let hover = cx.listener(|_, _: &bool, _, cx| cx.notify());
             let body = body.id(named("preview", id)).cursor_grab();
@@ -2395,7 +2451,7 @@ fn background(
         }
     });
     let add = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
-        if matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() > DRAG_THRESHOLD) {
+        if matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() > gpui::DRAG_THRESHOLD) {
             return;
         }
         if super::connect_mode(root) {
@@ -2487,7 +2543,7 @@ fn background(
             }
             Some(Hand::Resize(grip)) => {
                 if tab.view.scroll.bounds().contains(&event.position) {
-                    if let Some((card, by, _)) = grip.moved(tab, event.position, snaps(window, cx))
+                    if let Some((card, by, _)) = grip.moved(root, event.position, snaps(window, cx))
                     {
                         let sizes = all_resized(tab, &card.id, grip.axes, by);
                         root.pages.canvas.change(|board| board.resize(&sizes));
@@ -2737,7 +2793,7 @@ pub(super) fn render(
         Some(Hand::Resize(grip)) => {
             let tab = root.pages.canvas.tab();
             let mouse = window.mouse_position();
-            let moved = tab.and_then(|tab| grip.moved(tab, mouse, snaps(window, cx)));
+            let moved = tab.and_then(|_| grip.moved(root, mouse, snaps(window, cx)));
             let moved = moved.map(|(lead, by, lines)| {
                 guides = lines;
                 (lead, by)

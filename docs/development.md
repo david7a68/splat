@@ -19,7 +19,8 @@ exposes the headless platform callbacks below and lets a test window attach a re
 before its first screenshot. A list shares the storage for rows with no measurement, height estimate
 or focus handle. Each measured row keeps its own height. A list made with `ListState::new_with_height_hint`
 reuses the initial height estimates on resize until a reset or splice changes its rows. The later presses of a
-double click act only on the element that took the first press. A file from another program counts as a
+double click act only on the element that took the first press. A press that moves up to 4 px is a click and not a
+drag, and Splat reads that distance as `gpui::DRAG_THRESHOLD`. A file from another program counts as a
 move of the pointer, so a drop directly after a key reaches its target. When a menu or field takes
 focus while the window draws, the screen reader follows it. Only one node can report focus
 for the same keyboard owner. The [GPUI Kit patch](../nix/gpui-base.patch)

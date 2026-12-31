@@ -3383,6 +3383,53 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     shell.drag(from, from + point(px(40.), px(0.)));
     assert_eq!(board(&mut shell).card("bell").unwrap().x, 40);
     shell.press("ctrl-z");
+    // A double click edits at the word under the pointer. So does a second click in a row, and the
+    // second press of a quick pair there does not take the word.
+    let start =
+        |shell: &mut Shell, words: &str| line(shell, words).bottom_left() + point(px(1.), px(-9.));
+    let editor = "Text card editor";
+    let saved = |shell: &mut Shell, letter: &str, words: &str| {
+        shell.expect_unclipped(editor);
+        shell.insert_text(letter);
+        shell.press("escape");
+        let now = read(shell, BOARD);
+        assert!(now.contains(words), "{words}: {now}");
+        shell.press("ctrl-z");
+        assert_eq!(read(shell, BOARD), file.to_string());
+    };
+    let gate = start(&mut shell, "Gate shut");
+    shell.click_at(gate);
+    shell.expect_no_target(editor, "one click selects");
+    shell.click_at_count(gate, 2);
+    saved(&mut shell, "X", "\\nXGate shut at dusk");
+    for quick in [false, true] {
+        shell.click_at(gate);
+        shell.expect_no_target(editor, "the first click after a visit selects");
+        shell.click_at(gate);
+        if quick {
+            shell.click_at_count(gate, 2);
+        }
+        saved(&mut shell, "Y", "\\nYGate shut at dusk");
+    }
+    // A hand that shakes does not move the card. The mark of a task is not in the words.
+    let task = start(&mut shell, "Tell the");
+    let shaken = |shell: &mut Shell| {
+        shell.hold_and_move(task, task + point(px(3.), px(1.)));
+        shell.release(task + point(px(3.), px(1.)));
+        assert_eq!(read(shell, BOARD), file.to_string());
+    };
+    shaken(&mut shell);
+    shell.expect_no_target(editor, "the first click selects");
+    shell.expect_accessible_focus("Canvas item The bell");
+    // A click after another press or key is for the keys, or closes a menu.
+    shell.right_click("Canvas item The bell");
+    shell.click_at(task);
+    shell.expect_no_target(editor, "the click closes the menu");
+    shell.press("ctrl-0");
+    shell.click_at(task);
+    shell.expect_no_target(editor, "a key came between the clicks");
+    shell.click_at(task);
+    saved(&mut shell, "Z", "- [ ] ZTell the abbot");
     // An arrow by keyboard: its list opens at the card, and the words stay.
     shell.click_at(heading.center());
     shell.expect_accessible_focus("Canvas item The bell");
@@ -4606,6 +4653,39 @@ fn the_pointer_moves_a_card_and_the_view() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+    // A sync during the drag ends it, and then no line shows.
+    let from = shell.expect_unclipped("Card Old quay").center();
+    let end = from + point(px(4.), px(60.));
+    shell.hold_and_move(from, end);
+    shell.expect_target("Alignment line", "before the sync");
+    let mut fewer: serde_json::Value = serde_json::from_str(&original).unwrap();
+    let nodes = fewer["nodes"].as_array_mut().unwrap();
+    nodes.retain(|node| node["id"] != "vote");
+    write(&mut shell, BOARD, &fewer.to_string());
+    shell.update_unsettled(|root, _, cx| {
+        root.pages.canvas.refresh(true);
+        cx.notify();
+    });
+    shell.settle();
+    shell.mouse(MouseInput::Move, end + point(px(1.), px(0.)), none);
+    shell.expect_no_target("Alignment line", "the drag cannot land");
+    shell.release(end);
+    assert_eq!(read(&mut shell, BOARD), fewer.to_string());
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    // Below 100% an open note is larger than its card, so the edges of the card do not show.
+    shell.press("escape ctrl--");
+    shell.click("Card Old quay");
+    shell.press("enter");
+    let from = shell.expect_unclipped("Card Old quay").center();
+    let end = from + point(px(4.), px(60.));
+    shell.hold_and_move(from, end);
+    shell.expect_no_target("Alignment line", "inside the open note");
+    shell.release(end);
+    assert_eq!(quay(&mut shell), (317, 387, 276));
+    shell.press("escape ctrl-z ctrl-0");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Card Old quay");
     let side = shell.expect_bounds("Resize the width of Old quay", "the edge");
     let side = side.origin + point(px(18.), px(60.));
     shell.hold_and_move(side, side + point(px(32.), px(0.)));
@@ -6400,6 +6480,18 @@ fn a_card_shows_whole_lines_and_takes_the_caret() {
         shell.insert_text("Q");
         shell.press("ctrl-s");
         assert_eq!(read(&mut shell, MARA), first, "a click on the same letter");
+        shell.press("ctrl-z ctrl-s escape");
+        // On the selected card the first press of the pair opens the note, and the second adds nothing.
+        for count in [1, 1, 2] {
+            shell.click_at_count(at, count);
+        }
+        shell.insert_text("Q");
+        shell.press("ctrl-s");
+        assert_eq!(
+            read(&mut shell, MARA),
+            first,
+            "a quick pair on the selected card"
+        );
         shell.press("ctrl-z ctrl-s escape");
     }
 }
