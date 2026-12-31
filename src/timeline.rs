@@ -5159,7 +5159,10 @@ mod tests {
         assert!(!book.undo(named.id));
         assert!(!campaign.file().exists());
         assert_eq!(book.acts.applied(named.id), Some(false));
-        assert!(book.acts.next(true).is_none(), "outside the normal key order");
+        assert!(
+            book.acts.next(true).is_none(),
+            "outside the normal key order"
+        );
         book.acts.take_refusal().unwrap();
         campaign.write(&typed);
         book.reload();

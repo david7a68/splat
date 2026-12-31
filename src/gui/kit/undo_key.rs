@@ -566,11 +566,7 @@ impl SplatRoot {
         self.choose(fight, Command::Find(redo, None))
     }
 
-    fn choose(
-        &mut self,
-        fight: bool,
-        mut command: Command<'_>,
-    ) -> Option<(Choice, Site, Visit)> {
+    fn choose(&mut self, fight: bool, mut command: Command<'_>) -> Option<(Choice, Site, Visit)> {
         let locked = self.undo.locked;
         let retry_redo = matches!(command, Command::Refused(true, _));
         let entries = STORES.iter().filter_map(|(site, visit)| {

@@ -6168,7 +6168,10 @@ fn world_table_rolls_with_no_marker() {
     shell.capture("world-refused-redo__log-read-only__960x1080");
     shell.clip("other".to_owned());
     shell.click_through(&["Recent actions", "Copy text"]);
-    shell.expect_clipboard(&copied, "the Log line remains available while the file is locked");
+    shell.expect_clipboard(
+        &copied,
+        "the Log line remains available while the file is locked",
+    );
     assert_eq!(read_note(&keepers_path), unlogged);
     std::fs::set_permissions(&keepers_path, writable).unwrap();
     shell.press("ctrl-shift-z");
