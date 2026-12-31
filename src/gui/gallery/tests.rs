@@ -227,5 +227,11 @@ fn gallery_layouts() {
         shell.click_through(&["List and editor", "Controls"]);
         shell.expect_unclipped("id:g-primary");
         shell.expect_accessible_focus("Start fight");
+        // A framed button must not cut its own ring at a fractional scale.
+        shell.press("tab");
+        shell.expect_accessible_focus("Save");
+        for button in ["id:g-key", "id:g-blocked", "id:g-effect"] {
+            shell.expect_unclipped(button);
+        }
     }
 }
