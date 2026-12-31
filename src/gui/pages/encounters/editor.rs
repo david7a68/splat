@@ -910,6 +910,7 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
             group.owner() != Some(own),
             group.id,
             group.name.clone(),
+            group.rows.is_empty() && group.unread().is_empty(),
             label,
         )
     });
@@ -919,7 +920,7 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
     let staying = groups.len() - moving;
     let title = kit::group_heading("Groups for this encounter", staying, false);
     let mut block = kit::v_flex().child(title);
-    for (at, (_, id, name, label)) in groups.into_iter().enumerate() {
+    for (at, (_, id, name, empty, label)) in groups.into_iter().enumerate() {
         if at == staying {
             block = block.child(kit::group_heading("Moving on save", moving, false));
         }
@@ -969,7 +970,7 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
                 items,
             ));
         let reveal = (focus == Some(id)).then(|| kit::reveal::reveal(Align::Top));
-        let card = row::card(adding)
+        let card = row::card(adding, empty)
             .child(top)
             .child(members(root, id, None, window, cx))
             .children(reveal);

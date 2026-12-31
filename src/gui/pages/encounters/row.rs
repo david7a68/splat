@@ -1100,7 +1100,7 @@ pub(super) fn fault_button(fault: &Fault, cx: &mut Context<SplatRoot>) -> Option
 }
 
 /// The frame of a group's card: strong while it takes the creatures the DM adds.
-pub(super) fn card(adding: bool) -> Div {
+pub(super) fn card(adding: bool, empty: bool) -> Div {
     let c = colors();
     let (width, color) = match adding {
         true => (crate::gui::theme::FOCUS_WIDTH, c.accent),
@@ -1108,7 +1108,8 @@ pub(super) fn card(adding: bool) -> Div {
     };
     kit::v_flex()
         .gap(XS)
-        .p(S + crate::gui::theme::FOCUS_WIDTH - width)
+        .px(S + crate::gui::theme::FOCUS_WIDTH - width)
+        .py((if empty { XS } else { S }) + crate::gui::theme::FOCUS_WIDTH - width)
         .rounded(crate::gui::theme::RADIUS_CONTROL)
         .border(width)
         .border_color(color)
