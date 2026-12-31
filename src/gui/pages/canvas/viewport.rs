@@ -1092,8 +1092,11 @@ pub(super) fn clipboard_key(
         && !cx.has_active_drag()
         && !kit::menu::any_open(window, cx)
         && !kit::field::typing(window);
-    if !(copy || cut || paste) || !free || event.is_held {
+    if !(copy || cut || paste) || !free {
         return false;
+    }
+    if !key_table::once(event, window, cx) {
+        return true;
     }
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return false;

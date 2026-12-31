@@ -11,6 +11,25 @@ pub struct Copied<T> {
     _files: Option<Box<arboard::Clipboard>>,
 }
 
+/// A clipboard that takes no words, as X11 can do without a message.
+#[cfg(test)]
+pub struct Refuses;
+#[cfg(test)]
+impl gpui::Global for Refuses {}
+
+/// Copy words that the caller then takes away. False: the clipboard does not have them.
+pub fn write_checked(text: &str, cx: &mut App) -> bool {
+    #[cfg(test)]
+    let takes = !cx.has_global::<Refuses>();
+    #[cfg(not(test))]
+    let takes = true;
+    if takes {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    }
+    let now = cx.read_from_clipboard().and_then(|item| item.text());
+    now.as_deref() == Some(text)
+}
+
 impl<T> Copied<T> {
     pub fn write(owner: T, text: String, window: &mut Window, cx: &mut App) -> Self {
         cx.write_to_clipboard(ClipboardItem::new_string(text));

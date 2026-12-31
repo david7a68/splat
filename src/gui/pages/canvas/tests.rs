@@ -2,6 +2,7 @@
 use crate::canvas::{Board, Card};
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell, layout, pointer};
+use crate::gui::kit::copied::Refuses;
 use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
@@ -6499,6 +6500,40 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     shell.click("Low water");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), from, "Undo of the cut");
+
+    // A cut takes the words that the DM just typed.
+    shell.click(tide);
+    shell.press("enter ctrl-end");
+    shell.type_text(" now");
+    let name = shell.text_bounds(|text| text == "West bank").unwrap();
+    shell.button_at(name.center(), gpui::MouseButton::Right, Default::default());
+    shell.click(Query::menu("Cut group"));
+    let clip = shell.clipboard_text().unwrap();
+    assert!(clip.contains("Low tide now"), "{clip}");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"].as_array().unwrap().len(), 1);
+    shell.press("ctrl-z");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"][2]["text"], "Low tide now");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from);
+
+    // A clipboard that takes no words stops the cut.
+    shell.update(|_, _, cx| cx.set_global(Refuses));
+    shell.click(tide);
+    shell.press("ctrl-x");
+    shell.expect_contains("The clipboard did not take the cards.");
+    assert_eq!(read(&mut shell, BOARD), from);
+    shell.update(|_, _, cx| {
+        cx.remove_global::<Refuses>();
+    });
+
+    // One press is one paste, also when X11 sends the key again.
+    shell.press("ctrl-c");
+    shell.key_down("ctrl-v");
+    shell.key_down("ctrl-v");
+    shell.key_up("ctrl-v");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"].as_array().unwrap().len(), 4);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), from);
 
     // The menu has both actions. JSON that is no canvas stays text.
     shell.click("Low water");

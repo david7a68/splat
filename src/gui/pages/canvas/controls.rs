@@ -469,12 +469,20 @@ fn taken(board: &super::Board, tab: &super::Tab, id: &str) -> HashSet<String> {
 
 /// Put the cards on the clipboard as JSON Canvas text. A cut then removes them.
 pub(super) fn copy_cards(root: &mut SplatRoot, id: &str, cut: bool, cx: &mut gpui::App) {
+    // The clipboard gets the words that the DM sees, also those of an open card.
+    if !root.pages.canvas.settle_text() {
+        return;
+    }
     let Some(tab) = root.pages.canvas.tab() else {
         return;
     };
     let ids = taken(&tab.board, tab, id);
     match tab.board.clip(&ids).text() {
-        Ok(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+        Ok(text) if kit::copied::write_checked(&text, cx) => {}
+        Ok(_) => {
+            let why = "The clipboard did not take the cards. Nothing changed. Try again.";
+            return super::error(root, why.into());
+        }
         Err(why) => return super::error(root, why),
     }
     root.pages.canvas.copied = None;
@@ -505,12 +513,20 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
         .filter(|card| !here.contains_key(&card.id));
     let state = &mut root.pages.canvas;
     let Some(around) = Frame::around(added.clone().map(Card::frame)) else {
+        // Their arrows can be missing.
+        let arrows = state.change(|board| {
+            board.paste(clip, (0, 0), ("Pasted", "paste"))?;
+            Ok(board.wrote.is_some())
+        });
+        let Some(arrows) = arrows else { return };
         let first = here.values().next().cloned();
         state.mark(here.into_values().collect(), first.as_deref());
         if let Some(first) = first {
             state.viewport().return_to(&first);
         }
-        state.error = names;
+        if !arrows {
+            state.error = names;
+        }
         return;
     };
     let tab = state.tab_mut().expect("the canvas of the paste");

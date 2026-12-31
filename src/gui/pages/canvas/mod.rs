@@ -885,14 +885,22 @@ impl State {
         }
     }
 
-    /// Change the canvas on screen. A file that changed outside refuses, and is read again.
-    fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+    /// Save the words of an open text card. False: they need a choice of the DM first.
+    fn settle_text(&mut self) -> bool {
         self.save_text();
         if self.unsaved_text().is_some() {
             self.error = Some(text::CHOOSE_FIRST.into());
-            return None;
+            return false;
         }
         self.finish_text();
+        true
+    }
+
+    /// Change the canvas on screen. A file that changed outside refuses, and is read again.
+    fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+        if !self.settle_text() {
+            return None;
+        }
         match self.tab_mut()?.follow_arrows(write) {
             Ok(did) => {
                 self.error = None;
