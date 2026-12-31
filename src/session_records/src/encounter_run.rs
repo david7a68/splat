@@ -2,6 +2,7 @@
 use crate::saved_runs::{Observation, SavedRuns};
 use splat_campaign::file_batch::{self, Print, Refusal};
 use splat_combat::encounter_run::{read_saved, read_saved_bytes};
+use splat_content::file_fault::{FileFault, Kind};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -89,10 +90,7 @@ pub enum Standing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunFolderFault {
     Missing(PathBuf),
-    Unreadable {
-        folder: PathBuf,
-        cause: &'static str,
-    },
+    Unreadable { folder: PathBuf, fault: FileFault },
     Setting(String),
 }
 
@@ -107,14 +105,18 @@ impl RunFolderFault {
     pub fn unreadable(folder: &Path, error: &std::io::Error) -> Self {
         Self::Unreadable {
             folder: folder.to_path_buf(),
-            cause: splat_content::file_fault::FileFault::read(folder, error).cause(),
+            fault: FileFault::read(folder, error),
         }
     }
 
     pub fn message(&self) -> String {
         self.with_advice(
             "It may have been moved or renamed. Choose its new place, or put it back.",
-            "Restore permission to list this folder, then press F5.",
+            |kind| match kind {
+                Kind::ReadDenied => "Restore permission to list this folder, then press F5.",
+                Kind::FolderIsFile => "Move the file out of the folder’s path, then press F5.",
+                _ => "Restore access to this folder, then press F5.",
+            },
         )
     }
 
@@ -122,19 +124,21 @@ impl RunFolderFault {
     pub fn open_fight_message(&self) -> String {
         self.with_advice(
             "If you moved or renamed it, put it back.",
-            "Restore access to this folder.",
+            |_| "Restore access to this folder.",
         )
     }
 
-    fn with_advice(&self, missing: &str, unreadable: &str) -> String {
+    fn with_advice(&self, missing: &str, unreadable: fn(Kind) -> &'static str) -> String {
         match self {
             Self::Missing(folder) => format!(
                 "Splat cannot find the run folder {}. {missing}",
                 folder.display()
             ),
-            Self::Unreadable { folder, cause } => format!(
-                "Splat cannot read the run folder {}: {cause}. {unreadable}",
-                folder.display()
+            Self::Unreadable { folder, fault } => format!(
+                "Splat cannot read the run folder {}: {}. {}",
+                folder.display(),
+                fault.cause(),
+                unreadable(fault.kind)
             ),
             Self::Setting(words) => words.clone(),
         }
