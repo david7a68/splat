@@ -486,6 +486,8 @@ pub(in crate::gui::kit) enum CutHint {
     Together(SharedString),
     /// Keep the identifying parts of a path before the other detail.
     File(usize),
+    /// Keep a search hit and the label before its excerpt.
+    Match(crate::gui::theme::Type, usize, Range<usize>),
     /// Show the full name while the keyboard is here, clear of the rest of the row.
     Keyboard(ElementId, Pixels, kit::layer::Side),
     Silent,
@@ -721,14 +723,27 @@ impl Element for Label {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        if let CutHint::File(end) = self.cut_hint
-            && let Some(short) = kit::text::short_file(
-                &self.words[..end],
+        let short = match &self.cut_hint {
+            CutHint::File(end) => kit::text::short_file(
+                &self.words[..*end],
                 &self.text.layout().text(),
                 bounds.size.width,
                 window,
-            )
-        {
+            ),
+            CutHint::Match(ty, prefix, hit) if self.cut(window).is_some() => {
+                let (label, words) = self.words.split_at(*prefix);
+                Some(kit::text::short_match(
+                    *ty,
+                    label,
+                    words,
+                    hit.clone(),
+                    bounds.size.width,
+                    window,
+                ))
+            }
+            _ => None,
+        };
+        if let Some(short) = short {
             // The line keeps its measured place and its full words for Find and hover.
             self.text = StyledText::new(short);
             let (line, ()) = self.text.request_layout(id, inspector, window, cx);

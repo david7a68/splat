@@ -1718,8 +1718,20 @@ fn journey_form_layout() {
             shell.capture_layout(capture);
             drawn_line(shell, word)
         };
+        let whole_edges = |line: &str| {
+            let words = line
+                .strip_prefix("Day 3 · ")
+                .unwrap()
+                .trim_matches('…')
+                .trim();
+            assert!(
+                format!(" {watch} ").contains(&format!(" {words} ")),
+                "keep whole words on both sides of the hit: {line}"
+            );
+        };
         let middle = matching_line(shell, "day 3 harbour", "timeline-hits__middle", "harbour");
         assert!(middle.starts_with("Day 3 · "), "{middle}");
+        whole_edges(&middle);
         assert!(
             middle.contains("at night while the harbour bells call"),
             "{middle}"
@@ -1734,6 +1746,7 @@ fn journey_form_layout() {
             check.starts_with("Day 3 · ") && check.ends_with("watchtower."),
             "{check}"
         );
+        whole_edges(&check);
         shell.click(&row(id));
         shell.expect_unclipped("Clear the check for Day 3");
         shell.click("Close details");
@@ -1794,6 +1807,15 @@ fn journey_form_layout() {
             assert!(
                 narrow.starts_with("Day 3 · ") && narrow.contains("stone bridge."),
                 "{narrow}"
+            );
+            edit(shell, id, |event| {
+                event.checks[1].words = "7 · Two merchants need bridge repairs.".into();
+            });
+            shell.capture_step("timeline-hits__short-lead-near-lookup");
+            let short = drawn_line(shell, "bridge");
+            assert!(
+                short.starts_with("Day 3 · ") && short.contains("bridge"),
+                "{short}"
             );
             shell.click("Close Lookup");
             shell.resize(1200., 800.);

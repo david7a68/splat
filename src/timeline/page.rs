@@ -265,10 +265,33 @@ fn matching_passage(event: &Event, search: &str) -> Option<(DetailReveal, Passag
 }
 
 pub fn written_text(event: &Event) -> String {
-    let short = [event.place.as_str(), event.result.as_str()].into_iter();
-    let texts = short.chain(passages(event).map(|(_, text)| text));
-    let texts: Vec<_> = texts.filter(|text| !text.trim().is_empty()).collect();
-    texts.join("\n\n")
+    written(event, None).0
+}
+
+/// Map a line in Lookup back to its field as we put the fields together. The
+/// place and result are already visible at the top of the event.
+fn written(event: &Event, line: Option<usize>) -> (String, Option<DetailReveal>) {
+    let short = [event.place.as_str(), event.result.as_str()].map(|text| (None, text));
+    let fields = passages(event).map(|(field, text)| (Some(field), text));
+    let mut words = String::new();
+    let mut target = None;
+    for (field, text) in short.into_iter().chain(fields) {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if !words.is_empty() {
+            words.push_str("\n\n");
+        }
+        let start = words.len();
+        words.push_str(text);
+        if let Some(at) = line.filter(|at| (start..words.len()).contains(at)) {
+            target = match field {
+                Some(DetailReveal::Notes(_)) => Some(DetailReveal::Notes(at - start)),
+                other => other,
+            };
+        }
+    }
+    (words, target)
 }
 
 /// The places of the events that the filters show, after what they were made from: the events, the
@@ -645,11 +668,18 @@ impl TimelinePage {
             return;
         };
         let event = &book.events()[at];
-        let line = excerpt.and_then(|shown| {
-            let before = shown.text.get(..shown.at)?;
+        let mut line = None;
+        if let Some(shown) = excerpt
+            && let Some(before) = shown.text.get(..shown.at)
+        {
             let start = before.rfind('\n').map_or(0, |end| end + 1);
-            shown.text[start..].lines().next()
-        });
+            let (current, target) = written(event, Some(start));
+            if current == shown.text.as_ref() {
+                self.reveal_detail = target.map(|target| (id.to_owned(), target));
+                return;
+            }
+            line = shown.text[start..].lines().next();
+        }
         let lower = line.unwrap_or(query).trim().to_lowercase();
         let mut words = splat_content::matching::words(&lower).filter(|_| line.is_none());
         let target = matching_passage(event, &lower)
@@ -1212,6 +1242,42 @@ mod tests {
             assert_eq!(*page.view(&book).unwrap(), [1]);
             assert_eq!(page.outside_filters.contains(&1), outside, "{place}");
         }
+
+        book.edit_event(&road, |event| {
+            event
+                .notes
+                .push_str("\nDay 1\nCheck the gate.\nDay 2\nCheck the gate.");
+            event.checks.push(Check::new(72, "Check the gate.".into()));
+        });
+        let event = &book.events()[1];
+        let second = event.notes.rfind("Check the gate.").unwrap();
+        let text: Arc<str> = written_text(event).into();
+        let mut gates = text.match_indices("gate.").skip(1);
+        for target in [DetailReveal::Notes(second), DetailReveal::Check(3)] {
+            let shown = crate::lookup::panel_view::Excerpt {
+                text: text.clone(),
+                at: gates.next().unwrap().0,
+            };
+            page.open_written(&road, &mut book, "", Some(&shown));
+            assert!(
+                page.reveal_detail.take() == Some((road.clone(), target)),
+                "keep the chosen occurrence of the repeated line"
+            );
+        }
+        book.edit_event(&road, |event| {
+            event.checks.clear();
+            event.notes = "A longer account.\nCheck the gate.".into();
+        });
+        let shown = crate::lookup::panel_view::Excerpt {
+            at: text.rfind("gate.").unwrap(),
+            text,
+        };
+        page.open_written(&road, &mut book, "", Some(&shown));
+        let moved = DetailReveal::Notes("A longer account.\n".len());
+        assert!(
+            page.reveal_detail.take() == Some((road.clone(), moved)),
+            "find the line again when the event changed"
+        );
     }
 
     #[test]

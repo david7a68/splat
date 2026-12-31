@@ -1677,6 +1677,21 @@ fn library_scope() {
     let run = crate::fixtures::RUN;
     let encounter = shell.campaign().path.join(format!("Encounters/{run}.md"));
     let open_file = |shell: &mut Shell| shell.read_app(|app| app.library.open_file());
+    let destination = |shell: &mut Shell, name: &str, word: &str, page: &str| {
+        shell.settle();
+        let label = shell.target_starting(&format!("{name} · "));
+        assert!(label.contains(word) && label.ends_with(page), "{label}");
+        let row = shell.expect_unclipped(&label);
+        assert!(
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(words, at)| row.contains(&at.center()) && words.ends_with(page)),
+            "show {page} in {label}"
+        );
+    };
+    search(&mut shell, "Ambush ropes");
+    destination(&mut shell, run, "ropes", "In Encounters");
     search(&mut shell, run);
     shell.target_starting(&format!("{run} · Encounter · In Encounters"));
     assert_eq!(open_file(&mut shell), None, "it opens on Enter only");
@@ -1701,6 +1716,7 @@ fn library_scope() {
     shell.expect_words("Press Enter to open “Rook Ambry the Elder”.");
     // Only the text holds one of the words, so the names alone do not find the row.
     search(&mut shell, "Ambry tonight");
+    destination(&mut shell, "Rook Ambry the Elder", "tonight", "In World");
     shell.press("down down");
     assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry the Elder"));
     shell.update_and_notify(|root| root.app.library.hold_search(true));

@@ -3,7 +3,7 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, FOCUS_WIDTH, M, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::facts::{self, Fact, Sort};
-use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
+use crate::library::{EntryRow, Form, Library, Reveal, Rows, Scope, Section};
 use crate::lookup::{ContentIndex, EntryFile};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
@@ -267,16 +267,24 @@ fn sections_list(
 
 /// Keep the distinguishing folder and file. Use the space before them for the source,
 /// and what remains for the facts.
-fn subtitle(line: &RowLine) -> Div {
+fn subtitle(entry: &EntryRow) -> Div {
+    let line = &entry.line;
     kit::list::detail(&line.marked(&line.facts), |rest, color| {
         let part = |words: String| kit::text::one_line(Type::Small, color, words);
         let mut source = line.source.clone();
         if line.folder.is_some() && (!rest.is_empty() || !source.is_empty()) {
             source.push_str(" · ");
         }
+        let facts = match &entry.excerpt {
+            Some((start, hit)) => {
+                let (kind, words) = line.facts.split_at(*start);
+                kit::text::match_line(Type::Small, color, kind, words, hit.clone())
+            }
+            None => part(rest.to_owned()),
+        };
         let words = kit::flex_row()
             .min_w_0()
-            .child(part(rest.to_owned()).min_w_0())
+            .child(facts.min_w_0())
             .child(part(source).flex_none().max_w_full());
         let Some(folder) = &line.folder else {
             return words.flex_1();
@@ -697,7 +705,7 @@ pub(super) fn entries_column(
             let mark = unsaved.then(|| kit::unsaved_mark(id("unsaved")));
             columns.name(named(title, mark, &entry))
         } else {
-            kit::list::two_lines(title, subtitle(&entry.line))
+            kit::list::two_lines(title, subtitle(&entry))
         };
         let line = kit::Row::new(id("row"), words)
             .bind(&row_keys, row, cx.weak_entity())

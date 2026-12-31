@@ -165,6 +165,8 @@ pub struct EntryRow {
     pub at: usize,
     pub name: String,
     pub line: RowLine,
+    /// Where the excerpt starts in the facts and which bytes of it matched.
+    pub excerpt: Option<(usize, std::ops::Range<usize>)>,
     /// The value of each column.
     pub cells: Vec<Option<String>>,
     pub hover: String,
@@ -666,22 +668,22 @@ impl Library {
         let fault = line.mark.is_some() || line.facts.contains(design::icons::ERROR);
         let stays = fault || line.folder.is_some();
         // What the search found takes the place of the facts that matter less.
-        let excerpt = found.excerpt(at, note);
-        let in_body = excerpt.is_some();
-        let words = if let Some(words) = excerpt {
+        let mut excerpt = None;
+        let words = if let Some((words, hit)) = found.excerpt(at, note) {
             hover = format!("{hover}\n{words}");
-            Some((1, words))
+            Some((1, words, Some(hit)))
         } else {
             let kept = 1 + usize::from(self.view.section == Section::All);
             let fact = found.matched_fact(loaded, at);
             let fact = fact.filter(|(_, value)| !line.facts.contains(value));
-            fact.map(|(label, value)| (kept, format!("{label}: {value}")))
+            fact.map(|(label, value)| (kept, format!("{label}: {value}"), None))
         };
-        if let Some((kept, words)) = words.filter(|_| !stays) {
+        if let Some((kept, words, hit)) = words.filter(|_| !stays) {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
             line.rest.clear();
-            if in_body && !line.shared {
+            excerpt = hit.map(|hit| (line.facts.len() - words.len(), hit));
+            if excerpt.is_some() && !line.shared && !note.has_own_page() {
                 line.source.clear();
             }
         }
@@ -689,6 +691,7 @@ impl Library {
             at,
             name: note.name().to_owned(),
             line,
+            excerpt,
             cells: loaded.index().cells(loaded, at, columns),
             hover,
             file: entry_file(note),

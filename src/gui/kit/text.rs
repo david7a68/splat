@@ -181,6 +181,94 @@ pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     text(ty, color, words).truncate()
 }
 
+/// A search result. Keep the label (a day or a kind) with the match in `words`.
+pub fn match_line(
+    ty: Type,
+    color: Hsla,
+    label: &str,
+    words: &str,
+    hit: std::ops::Range<usize>,
+) -> Div {
+    let hint = CutHint::Match(ty, label.len(), hit);
+    hinted_line(ty, color, format!("{label}{words}").into(), hint)
+}
+
+/// Give each side half the spare room and let a short side give the rest to
+/// its neighbour. Cut at spaces so a line never opens halfway through a word.
+pub(super) fn short_match(
+    ty: Type,
+    label: &str,
+    words: &str,
+    hit: std::ops::Range<usize>,
+    room: Pixels,
+    window: &gpui::Window,
+) -> String {
+    let width = |text: &str| super::measure::width(window, ty, text);
+    let matched = &words[hit.clone()];
+    let label = if width(label) + width(matched) <= room {
+        label
+    } else {
+        ""
+    };
+    let room = room - width(label);
+    // Keep the rest of the matching word and its punctuation when possible.
+    let in_word = |c: char| !c.is_whitespace();
+    let start = words[..hit.start].trim_end_matches(in_word).len();
+    let end = words.len() - words[hit.end..].trim_start_matches(in_word).len();
+    let dots = width("…");
+    let whole = &words[start..end];
+    let whole_width = width(whole);
+    if whole_width > room {
+        let mut shown = label.to_owned();
+        if hit.start > 0 && width(matched) + dots <= room {
+            shown.push('…');
+        }
+        shown.push_str(&words[hit.start..]);
+        return shown;
+    }
+    let (before, after) = (&words[..start], &words[end..]);
+    let spare = room - whole_width;
+    let mut shown = label.to_owned();
+    // Take whole words from the match outwards. Give the nearest word
+    // on the left more than half if that still leaves room for the dots.
+    let after_width = width(after);
+    let left = (spare / 2.).max(spare - after_width);
+    if width(before) <= left {
+        shown.push_str(before);
+    } else if dots <= spare {
+        shown.push('…');
+        let starts: Vec<_> = before
+            .trim_end()
+            .rmatch_indices(char::is_whitespace)
+            .map(|(at, space)| at + space.len())
+            .collect();
+        let kept = starts.partition_point(|&at| width(&before[at..]) + dots <= left);
+        if kept > 0 {
+            shown.push_str(&before[starts[kept - 1]..]);
+        } else if let Some(&at) = starts.first()
+            && width(&before[at..]) + dots <= spare - after_width.min(dots)
+        {
+            shown.push_str(&before[at..]);
+        }
+    }
+    shown.push_str(whole);
+    let right = room - width(&shown[label.len()..]);
+    if after_width <= right {
+        shown.push_str(after);
+    } else if dots <= right {
+        let ends: Vec<_> = after
+            .match_indices(char::is_whitespace)
+            .map(|(at, _)| at)
+            .collect();
+        let kept = ends.partition_point(|&at| width(&after[..at]) + dots <= right);
+        if kept > 0 {
+            shown.push_str(&after[..ends[kept - 1]]);
+        }
+        shown.push('…');
+    }
+    shown
+}
+
 /// One line with no hint while it is cut, for an object that the DM is moving.
 pub fn still_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     hinted_line(ty, color, words.into(), CutHint::Silent)

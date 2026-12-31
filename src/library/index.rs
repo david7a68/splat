@@ -111,7 +111,7 @@ struct Groups {
 /// The number of a row that is a heading.
 const HEADING: u32 = u32::MAX;
 
-type Excerpts = HashMap<usize, Option<String>>;
+type Excerpts = HashMap<usize, Option<(String, std::ops::Range<usize>)>>;
 
 /// A search reads the note contents. The unfiltered All list reads only the
 /// groups and their order, which `LibraryIndex::list` replaces together.
@@ -283,7 +283,7 @@ impl Found {
 
     /// The words of the body that the search found. Only the rows that
     /// have been on screen can keep an excerpt.
-    pub fn excerpt(&self, at: usize, note: &Note) -> Option<String> {
+    pub fn excerpt(&self, at: usize, note: &Note) -> Option<(String, std::ops::Range<usize>)> {
         let mut excerpts = self.excerpts.lock().unwrap();
         let Some(answer) = &self.answer else {
             return excerpts.get(&at)?.clone();
@@ -297,7 +297,7 @@ impl Found {
             let reading = entry.reading().ok().flatten();
             let words = crate::lookup::Item::entry_match_line(entry, reading.as_ref(), &terms)?;
             let hit = crate::matching::first_found(&words, &terms)?;
-            Some(crate::matching::cut_around(&words, hit.start, 42))
+            Some((words, hit))
         };
         excerpts.entry(at).or_insert_with(read).clone()
     }
