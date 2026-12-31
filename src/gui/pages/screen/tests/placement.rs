@@ -111,6 +111,30 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     shell.reload_index(None);
     let empty = file.read().unwrap();
     shell.press("ctrl-k");
+    // A whole entry must still exist at confirmation, even before Lookup's next scan.
+    shell.type_text("Keep");
+    shell.right_click("id:lookup-result-0");
+    shell.click(Query::menu("Pin to DM screen…"));
+    shell.expect_words("Pin “Keep” to");
+    shell.press("end");
+    shell.expect_contains("New tile,");
+    fs::remove_file(&note).unwrap();
+    shell.press("enter");
+    file.expect_bytes(&empty, "the map never saves a pin for a missing file");
+    shell.expect_unclipped("Try again");
+    shell.expect_contains("Keep.md");
+    shell.capture_step("screen-pin-entry-missing");
+    shell.reload_index(None);
+    shell.click("Try again");
+    file.expect_bytes(&empty, "the map remembers the original file after a scan");
+    shell.expect_contains("Keep.md");
+    fs::write(&note, words).unwrap();
+    shell.reload_index(None);
+    shell.click("Try again");
+    shell.expect_unclipped("Undo pin “Keep”");
+    shell.click("Undo pin “Keep”");
+    file.expect_bytes(&empty, "Undo restores the grid after a successful retry");
+    shell.press("ctrl-k ctrl-a");
     // A tile shows no heading that stands in a quote. The menu says so before the map opens.
     shell.type_text("Crypt");
     shell.right_click("id:lookup-result-0");

@@ -1373,6 +1373,23 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     check(&mut shell);
     shell.capture_step("lookup-hounds-results");
     assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
+    let pinned = ids.iter().position(|id| *id == choices[1]).unwrap();
+    let file = format!("Twin Hound {pinned}.md");
+    let title = format!("Twin Hound · {file}");
+    shell.right_click("id:lookup-result-1");
+    shell.accessible("MenuItem", &format!("Pin to DM screen…. {file}"));
+    shell.click(Query::menu("Pin to DM screen…"));
+    shell.expect_words(&format!("Pin “{title}” to"));
+    shell.click("Add tab to Lookup");
+    assert_eq!(
+        shell.accessible("Button", "Add tab to Lookup")["description"],
+        title
+    );
+    shell.capture_step("lookup-hounds-pin");
+    shell.press("enter");
+    shell.expect_contains(&format!("Pinned “{title}”"));
+    shell.click(&format!("Undo pin “{title}”"));
+    assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
     shell.right_click("id:lookup-result-1");
     assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
     shell.click(Query::menu("Add to fight"));

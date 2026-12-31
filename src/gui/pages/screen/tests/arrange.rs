@@ -258,6 +258,21 @@ fn an_entry_can_be_added_a_second_time() {
     }
     let file = shell.screen_file().read_to_string().unwrap();
     assert_eq!(file.matches("\"name\":\"Verori\"").count(), 2, "{file}");
+
+    shell.flat_note("Watch post.md", "splat_type: location", "A black flag.");
+    shell.reload_index(None);
+    shell.click_through(&["Add tile", "Entry"]);
+    shell.type_text("Watch post");
+    let row = shell.target_starting("Watch post · ");
+    shell.expect_unclipped(&row);
+    fs::remove_file(shell.campaign().path.join("Watch post.md")).unwrap();
+    shell.press("enter");
+    shell
+        .screen_file()
+        .expect_bytes(file.as_bytes(), "no empty tile or missing pin");
+    shell.expect_focus("Search entries to pin");
+    shell.expect_contains("Watch post.md");
+    shell.capture_step("screen-arrange-entry-missing");
 }
 
 /// Events that arrive with no frame between them act on the grid shown at that moment.

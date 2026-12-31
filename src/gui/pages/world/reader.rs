@@ -1232,8 +1232,13 @@ pub(crate) fn lookup_header(
         let pin = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
             placement::pin_file(root, &file, window, cx);
         });
-        let item = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
-        first.push((Order::Pin, item.on_click(pin)));
+        let action = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
+        let action = item
+            .creature_file
+            .clone()
+            .into_iter()
+            .fold(action, kit::MenuItem::detail);
+        first.push((Order::Pin, action.on_click(pin)));
     }
     if world {
         // Its menu names the open canvas, also before the DM visits one.

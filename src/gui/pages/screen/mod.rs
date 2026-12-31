@@ -108,15 +108,11 @@ enum LookupVisit {
     Reading(LookupEntry),
 }
 
-fn lookup_visit(root: &SplatRoot) -> Option<LookupVisit> {
+fn lookup_entry(root: &SplatRoot) -> Option<LookupEntry> {
     let lookup = &root.app.lookup;
-    let entry = lookup
+    lookup
         .entry_visit()
-        .map(|at| (at, lookup.reading_tracker_history()));
-    match &lookup.reader.many {
-        Some(choice) => Some(LookupVisit::Choosing(choice.id, entry)),
-        None => entry.map(LookupVisit::Reading),
-    }
+        .map(|at| (at, lookup.reading_tracker_history()))
 }
 
 #[derive(Default)]
@@ -491,7 +487,7 @@ fn pinned_entry(
 /// A pin keeps its old name for when the entry is gone. While it is there, its name shows.
 fn live_title(root: &SplatRoot, kind: &Kind) -> String {
     match pinned_entry(root, kind) {
-        Some((index, at)) => index.items[at].entry.name.clone(),
+        Some((index, at)) => index.items[at].name_with_file(),
         None => kind.title(),
     }
 }
@@ -511,6 +507,10 @@ fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
             screen::Target::ThisSession => "This session".to_owned(),
         }),
         Kind::Entry(pin) => Some(match pinned_entry(root, kind) {
+            // The title already gives the creature's file. Keep its facts in the hint.
+            Some((index, at)) if index.items[at].creature_file.is_some() => {
+                index.items[at].subtitle.clone()
+            }
             Some((index, at)) => index.result_detail(at),
             None => pin.entry.as_str().to_owned(),
         }),
@@ -651,18 +651,20 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
-        && matches!(lookup_visit(root), Some(LookupVisit::Reading(now)) if now == entry);
+        && root.app.lookup.reader.many.is_none()
+        && lookup_entry(root) == Some(entry);
     here.then_some(key)
 }
 
 /// Only the choice that switched tabs can complete the trip. A later choice in
 /// Lookup, after Cancel or a search, belongs to its own history.
 pub(crate) fn chose_link(root: &mut SplatRoot, choice: u64) {
-    if let Some(visit @ LookupVisit::Reading(..)) = lookup_visit(root)
+    if root.app.lookup.reader.many.is_none()
+        && let Some(entry) = lookup_entry(root)
         && let Some((_, _, at)) = &mut root.pages.screen.lookup_return
         && matches!(at, LookupVisit::Choosing(id, _) if *id == choice)
     {
-        *at = visit;
+        *at = LookupVisit::Reading(entry);
     }
 }
 
@@ -695,10 +697,15 @@ fn lookup_for_link(
     let row = row.and_then(|tab| tab.row_focus.held_id(window, cx));
     let switched =
         lookup.is_some_and(|key| key.tile == from.tile && tabs::choose(root, &key, window, cx));
+    // A choice hides the reader, including whether it was showing a tracker history.
+    let behind = lookup_entry(root);
     open(root);
     show_link(root);
     if switched {
-        let visit = lookup_visit(root);
+        let visit = match &root.app.lookup.reader.many {
+            Some(choice) => Some(LookupVisit::Choosing(choice.id, behind)),
+            None => lookup_entry(root).map(LookupVisit::Reading),
+        };
         root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), row, visit));
         if let Some(focus) = super::lookup::shown_focus(root) {
             window.focus(&focus, cx);

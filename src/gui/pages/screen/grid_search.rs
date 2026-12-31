@@ -29,12 +29,16 @@ fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
 }
 
 fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let state = root.pages.screen.grid_search.as_ref();
-    if let Some(dest) = state.map(|state| state.dest.clone())
+    if let Some(state) = &mut root.pages.screen.grid_search
         && let Some(index) = root.app.lookup.index()
         && let Some(at) = index.position(id)
         && let Resolved::One(found) = resolve_at(&index, at)
     {
+        if !state.search.check(&index, found) {
+            cx.notify();
+            return;
+        }
+        let dest = state.dest.clone();
         close(root, window, cx);
         match dest {
             Destination::NewTile(grid, at) => {
@@ -65,6 +69,7 @@ pub(super) fn dialog(
     let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
     if let Some(index) = root.app.lookup.index() {
         let chosen = search.chosen(&index);
+        dialog = dialog.children(search.refusal(chosen));
         let mut mark = chosen.map(|id| search.mark(id));
         for (i, at) in search.rows(&index).iter().enumerate() {
             let entry = &index.items[*at].entry;
@@ -86,7 +91,7 @@ pub(super) fn dialog(
         if search.more() {
             dialog = dialog.child(kit::help(MORE_MATCH));
         }
-        if chosen.is_none() && !search.words.is_empty() {
+        if search.rows(&index).is_empty() && !search.words.is_empty() {
             dialog = dialog.child(kit::NoMatches::new(SEARCH, "entries", &search.words));
         }
     }

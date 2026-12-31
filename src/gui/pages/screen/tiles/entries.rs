@@ -2,9 +2,9 @@
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
 use crate::gui::pages::{party, reader::entry, world};
-use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::lookup::{ContentIndex, card::Destination};
+use crate::lookup::{ContentIndex, EntryFile, card::Destination};
 use crate::screen::{ENTRY, Found, Kind, Pin, TabKey, Tile, TileKey};
 use crate::screen::{resolve, resolve_at, resolved::Resolved};
 use gpui::{
@@ -19,12 +19,17 @@ pub(crate) const MORE_MATCH: &str = "More entries match. Type more to narrow the
 pub(crate) const SEARCH_HINT: &str = "Search entries to pin";
 pub(crate) const MORE_THAN_ONE: &str = "In more than one file";
 
+enum Refusal {
+    Entry(String),
+    Grid(String),
+}
+
 #[derive(Default)]
 pub(crate) struct Search {
     replaces: Option<(TabKey, Kind)>,
-    refused: Option<String>,
+    refused: Option<Refusal>,
     pub(crate) words: String,
-    chosen: Option<Uuid>,
+    chosen: Option<EntryFile>,
     /// The choice Enter could show in full on the last draw, including after a wheel move.
     visible: Rc<Cell<Option<Uuid>>>,
     reveal: bool,
@@ -49,11 +54,21 @@ impl Search {
     }
 
     /// A second Enter must not take another result after a refused press.
-    fn refuse(&mut self, id: Uuid, why: Option<String>) {
-        self.chosen = Some(id);
+    fn refuse(&mut self, index: &ContentIndex, id: Uuid, why: Option<Refusal>) {
+        if let Some(file) = self.row_file(index, id) {
+            self.chosen = Some(file);
+        }
         self.refused = why;
         self.reveal = true;
         self.focus = true;
+    }
+
+    pub(crate) fn check(&mut self, index: &ContentIndex, one: Found) -> bool {
+        if let Err(why) = one.check(index) {
+            self.refuse(index, one.id(), Some(Refusal::Entry(why)));
+            return false;
+        }
+        true
     }
 
     fn found(&mut self, index: &ContentIndex) -> &[usize] {
@@ -89,15 +104,39 @@ impl Search {
         matches!(&self.found, Some((_, _, rows)) if rows.len() > RESULTS)
     }
 
-    fn ids(&mut self, index: &ContentIndex) -> Vec<Uuid> {
-        let rows = self.rows(index).iter();
-        rows.map(|at| index.items[*at].entry.id).collect()
+    fn row_file(&mut self, index: &ContentIndex, id: Uuid) -> Option<EntryFile> {
+        let at = self
+            .rows(index)
+            .iter()
+            .copied()
+            .find(|&at| index.items[at].entry.id == id)?;
+        index.entry_file(at)
     }
 
     pub(crate) fn chosen(&mut self, index: &ContentIndex) -> Option<Uuid> {
-        let ids = self.ids(index);
-        let chosen = self.chosen.filter(|id| ids.contains(id));
-        chosen.or(ids.first().copied())
+        // A new index can take the first match away. Enter must never take its neighbour.
+        if self.chosen.is_none() {
+            let at = *self.rows(index).first()?;
+            self.chosen = index.entry_file(at);
+        }
+        let id = self.chosen.as_ref()?.id;
+        (self.row_file(index, id) == self.chosen).then_some(id)
+    }
+
+    pub(crate) fn refusal(&self, chosen: Option<Uuid>) -> Option<kit::Message> {
+        let why = if chosen.is_none()
+            && let Some(file) = &self.chosen
+        {
+            format!(
+                "{} is no longer in these results. Choose another entry.",
+                file.path
+            )
+        } else {
+            match self.refused.as_ref()? {
+                Refusal::Entry(why) | Refusal::Grid(why) => why.clone(),
+            }
+        };
+        Some(kit::Message::new(kit::Tone::Error, why))
     }
 
     /// Only the selected result carries this mark. The wheel can move it out of view
@@ -116,11 +155,15 @@ impl Search {
 
     fn step(&mut self, index: &ContentIndex, command: kit::ListCommand) -> bool {
         let chosen = self.chosen(index);
-        let ids = self.ids(index);
-        if let Some(at) = ids.iter().position(|id| Some(*id) == chosen)
-            && let Some(next) = command.step(Some(at), ids.len(), 1, false)
-        {
-            self.chosen = Some(ids[next]);
+        let rows = self.rows(index);
+        let at = rows
+            .iter()
+            .position(|&at| Some(index.items[at].entry.id) == chosen);
+        if let Some(next) = command.step(at, rows.len(), 1, false) {
+            self.chosen = index.entry_file(rows[next]);
+            if Some(next) != at {
+                self.refused.take_if(|why| matches!(why, Refusal::Entry(_)));
+            }
             self.reveal = true;
             return true;
         }
@@ -177,7 +220,6 @@ pub(crate) fn field(
                 if search.visible.get() == Some(entry) {
                     take(root, entry, window, cx);
                 } else {
-                    search.chosen = Some(entry);
                     search.reveal = true;
                 }
                 cx.notify();
@@ -306,7 +348,11 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
         if named {
-            let name = kit::text::one_line(Type::Strong, colors().text, card.name.clone());
+            let title = crate::library::presentation::list_subtitle(
+                &card.name,
+                item.creature_file.as_deref(),
+            );
+            let name = kit::text::one_line(Type::Strong, colors().text, title);
             column = column.child(name);
         }
         if let Some(facts) = party::member_preview(room.root, item.entry.id) {
@@ -421,11 +467,9 @@ fn results(
     }
     let c = colors();
     let chosen = search.chosen(&index);
-    let refused = search.refused.clone().map(|why| {
-        div()
-            .flex_none()
-            .child(kit::Message::new(kit::Tone::Error, why))
-    });
+    let refused = search
+        .refusal(chosen)
+        .map(|message| div().flex_none().child(message));
     let mut matches = kit::v_flex();
     let rows = search.rows(&index).to_vec();
     if rows.is_empty() {
@@ -453,9 +497,24 @@ fn results(
         let words = words
             .overflow_hidden()
             .child(kit::text::one_line(Type::Body, c.text, entry.name.clone()))
-            .children(rating.map(|cr| kit::secondary_text(cr).flex_none()))
-            .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
-            .children(status.map(|words| kit::secondary_text(words).flex_none()));
+            .children(rating.map(|cr| kit::secondary_text(cr).flex_none()));
+        let status = status.map(|words| kit::secondary_text(words).flex_none());
+        let (words, height) = match &index.items[item].creature_file {
+            Some(file) => (
+                kit::v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(words.children(status))
+                    .child(kit::text::file_hint(c.muted, file, "", None)),
+                Type::Body.line_px() + Type::Small.line_px() + XS,
+            ),
+            None => (
+                words
+                    .child(kit::text::one_line(Type::Small, c.muted, detail).flex_1())
+                    .children(status),
+                Density::Scan.row(),
+            ),
+        };
         let (target, id) = (key.clone(), entry.id);
         let press = on_grid(cx, &key.grid, false, move |root, window, cx| {
             take(root, &target, id, window, cx);
@@ -464,7 +523,7 @@ fn results(
         let selected = chosen == Some(entry.id);
         let row = kit::Row::new(ElementId::Name(id.into()), name)
             .selected(selected)
-            .height(Density::Scan.row())
+            .height(height)
             .on_click(press)
             .children(selected.then(|| search.mark(entry.id)))
             .child(words);
@@ -510,11 +569,14 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
     };
     let one = match row_of(&index, tile, id, search.replaces.is_some()) {
         Row::Blocked(_) => {
-            search.refuse(id, None);
+            search.refuse(&index, id, None);
             return;
         }
         Row::Free(one) | Row::Pinned(one) => one,
     };
+    if !search.check(&index, one) {
+        return;
+    }
     match search.replaces.clone() {
         None => {
             close(root, key, window, cx);
@@ -524,7 +586,7 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
             let entry = Kind::Entry(Pin::of(&index, one));
             match root.app.screen.set_kind(&tab, &was, entry) {
                 Ok(()) => close(root, key, window, cx),
-                Err(why) => search.refuse(id, Some(why)),
+                Err(why) => search.refuse(&index, id, Some(Refusal::Grid(why))),
             }
         }
     }
@@ -590,7 +652,10 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
     if window.modifiers().control
         && let Some(Resolved::One(one)) = found.map(|at| resolve_at(&index, at))
     {
-        pin(root, &key.tile, &index, one, window, cx);
+        match one.check(&index) {
+            Ok(()) => pin(root, &key.tile, &index, one, window, cx),
+            Err(why) => super::super::refuse(root, why),
+        }
         return;
     }
     lookup_for_link(root, key, window, cx, |root| match to {
@@ -626,7 +691,7 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let item = &index.items[at];
     let world = item.entry.kind == "world" || item.is_world_note();
     let title = room.compact_entry.then(|| {
-        let name = item.entry.name.clone();
+        let name = item.name_with_file();
         let title = kit::text(Type::Name, colors().text, name).mb(XS);
         kit::find::searched((world || member.is_some()).then_some(&find), title)
     });

@@ -208,6 +208,38 @@ fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
     shell.expect_tile_focus("pins", "back from a refused replacement");
     file.expect_bytes(&held, "Cancel changed nothing");
 
+    // A vanished choice must not make Enter take its neighbour after the next scan.
+    let path = shell.campaign().path.join("Harbour light.md");
+    shell.flat_note("Harbour light.md", "splat_type: location", "At the gate.");
+    shell.flat_note("Harbour light keeper.md", "splat_type: npc", "At the gate.");
+    let saved = fs::read(&path).unwrap();
+    for replace in [true, false] {
+        shell.reload_index(None);
+        if replace {
+            shell.click("Replace entry");
+        } else {
+            shell.press("alt-2 alt-n");
+        }
+        shell.type_text("Harbour light");
+        let first = shell.target_starting("Harbour light · ");
+        shell.expect_unclipped(&first);
+        fs::remove_file(&path).unwrap();
+        shell.press("enter");
+        file.expect_bytes(&held, "a missing choice changes no tab");
+        shell.expect_contains("Harbour light.md");
+        shell.reload_index(None);
+        shell.press("enter enter");
+        file.expect_bytes(&held, "the keeper has not been chosen");
+        let other = shell.target_starting("Harbour light keeper · ");
+        shell.expect_unclipped(&other);
+        shell.expect_contains("Harbour light.md");
+        shell.click("Cancel");
+        fs::write(&path, &saved).unwrap();
+    }
+    fs::remove_file(&path).unwrap();
+    fs::remove_file(shell.campaign().path.join("Harbour light keeper.md")).unwrap();
+    shell.reload_index(None);
+
     // The wheel leaves Gate Mechanics selected. Enter must show it before writing it.
     for replace in [true, false] {
         if replace {
@@ -245,6 +277,72 @@ fn missing_pin(shell: &mut Shell) {
         serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" }),
     );
     write_screen(shell, &entries_at(&pins, 3, 3, 3));
+}
+
+#[test]
+fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
+    let sizes = crate::gui::harness::layouts("screen-pin-hounds", Seed::Campaign, |shell| {
+        let ids = crate::gui::pages::run::tests::twin_hounds(shell);
+        shell.reload_index(None);
+        playing(shell);
+        let missing =
+            serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" });
+        show(shell, &[missing], 6, 8);
+        let file = shell.screen_file();
+        let before = file.read().unwrap();
+        shell.screen_reader();
+        shell.type_in("Replace entry", "Twin Hound");
+        let names = [0, 1].map(|n| format!("Twin Hound · Twin Hound {n}.md"));
+        let choices = [0, 1].map(|n| {
+            let row = shell.target_starting(&format!("{} · ", names[n]));
+            shell.accessible("Button", &row);
+            let bounds = shell.expect_unclipped(&row);
+            assert!(
+                shell
+                    .drawn_in(bounds)
+                    .contains(&format!("Twin Hound {n}.md"))
+            );
+            row
+        });
+        let width = shell.expect_unclipped(&choices[0]).size.width;
+        shell.capture_layout("screen-pin-hounds-replace");
+        shell.click(&choices[0]);
+        file.expect_pins(&[&names[0]], "the replacement names the chosen file");
+        let replaced = file.read().unwrap();
+        shell.expect_unclipped(&format!("Undo replace “{}”", names[0]));
+        shell.press("alt-1");
+        shell.expect_accessible_focus(&format!("{}, tile 1", names[0]));
+        shell.press("alt-n");
+        shell.type_text("Twin Hound");
+        shell.expect_unclipped(&format!("{} · Pinned", choices[0]));
+        shell.click(&choices[1]);
+        file.expect_pins(&[&names[0], &names[1]], "both names survive a reload");
+        let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+        let tabs = &saved["grids"][0]["tiles"][0]["tabs"];
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(tabs[n]["pin"]["entry"], id.to_string());
+            let tab = shell.expect_unclipped(&format!("tab {}", names[n]));
+            assert!(shell.drawn_in(tab).contains(&format!("{n}.md")));
+            let spoken = shell.accessible("Tab", &choices[n]);
+            assert_eq!(spoken["selected"], n == 1);
+        }
+        shell.expect_accessible_focus(&format!("{}, tile 1", names[1]));
+        shell.expect_painted(
+            &format!("Pinned “{}”", names[1]),
+            "the receipt names the file",
+        );
+        let undo = format!("Undo pin “{}”", names[1]);
+        shell.expect_unclipped(&undo);
+        shell.capture_layout("screen-pin-hounds-tabs");
+        let height = tile_box(shell, "pins").size.height;
+        shell.click(&undo);
+        file.expect_bytes(&replaced, "Undo keeps the other file");
+        shell.press("alt-1 ctrl-z");
+        file.expect_bytes(&before, "Undo restores the missing pin");
+        (width, height)
+    });
+    assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 < sizes.full_4k.0);
+    assert!(sizes.minimum.1 < sizes.narrow.1 && sizes.desktop.1 < sizes.tall.1);
 }
 
 #[test]
@@ -553,6 +651,15 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.reload_index(None);
     let framed = pins_of(&mut shell, &["Frame", "Setting"]);
     show(&mut shell, &framed, 6, 8);
+    let vault = link_named(&mut shell, "pins", "the vault");
+    let held = file.read().unwrap();
+    let keep = folder.join("Keep.md");
+    let saved = fs::read(&keep).unwrap();
+    fs::remove_file(&keep).unwrap();
+    shell.click_at_with(vault, Modifiers::control());
+    file.expect_bytes(&held, "a Ctrl-click also checks the file");
+    shell.expect_contains("Keep.md");
+    fs::write(&keep, saved).unwrap();
     let vault = link_named(&mut shell, "pins", "the vault");
     shell.click_at_with(vault, Modifiers::control());
     shell.expect_tab("Keep", "Ctrl in an embedded note pins too");

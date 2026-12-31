@@ -364,7 +364,9 @@ pub(super) fn render(
             None => full.clone(),
         };
         let caption = div().id(part("title-words")).w_full();
-        let caption = caption.child(title_words(&words, c.text)).with_tooltip(tip);
+        let caption = caption
+            .child(tab_words(root, kind, &words, c.text))
+            .with_tooltip(tip);
         let caption = match kind {
             Some(_) => {
                 let tab = caption
@@ -596,6 +598,21 @@ pub(super) fn body(body: Body) -> AnyElement {
 /// One look for each title, also for a tab.
 pub(super) fn title_words(title: &str, color: gpui::Hsla) -> gpui::Div {
     kit::text::one_line(Type::Group, color, title.to_owned())
+}
+
+/// In a narrow strip the end of the file name can be the only difference between tabs.
+pub(super) fn tab_words(
+    root: &SplatRoot,
+    kind: Option<&Kind>,
+    title: &str,
+    color: gpui::Hsla,
+) -> gpui::Div {
+    if let Some((index, at)) = kind.and_then(|kind| super::pinned_entry(root, kind))
+        && index.items[at].creature_file.is_some()
+    {
+        return kit::text::path_line(Type::Group, color, title.to_owned());
+    }
+    title_words(title, color)
 }
 
 pub(super) fn scope_of(key: &TileKey) -> kit::PaneStop {

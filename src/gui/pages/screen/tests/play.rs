@@ -665,6 +665,7 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         { "id": "pin", "col": 7, "row": 0, "cols": 5, "rows": 4, "tabs": [
             { "id": "fixed", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
     let mut shell = world_at("screen-scene", SIZES[1]);
+    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
     for path in ["NPCs/Twin.md", "Old/Twin.md"] {
         shell.flat_note(path, "splat_type: npc", "Waits for the boat.");
     }
@@ -718,6 +719,36 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         shell.press("alt-left");
         shell.expect_bounds("Tab actions for Pier", "Back returns after cancelling");
         shell.expect_lookup(Place::Closed, "the sibling tab gave way");
+        assert_eq!(offset(&mut shell), end);
+    }
+    // Ctrl+T uses the side panel when the Lookup tab is hidden.
+    shell.click("tab Lookup");
+    shell.press("ctrl-t");
+    shell.click("History of Elapsed race time");
+    shell.expect_lookup(Place::Tile, "the history opens in the sibling tab");
+    assert!(shell.read_app(|app| app.lookup.reading_tracker_history()));
+    let history = shell.read_app(|app| app.lookup.entry_visit());
+    assert!(history.is_some());
+    shell.click("tab Current section");
+    shell.expect_lookup(Place::Closed, "the history stays behind Pier");
+    for finish in ["Cancel", "escape", "Old/Twin.md"] {
+        let link = link_named(&mut shell, "book", "Twin");
+        shell.click_at(link);
+        shell.expect_unclipped(Query::link("Campaign · Old/Twin.md"));
+        match finish {
+            "escape" => shell.press("escape"),
+            "Cancel" => shell.click("Cancel"),
+            _ => shell.click(Query::link("Campaign · Old/Twin.md")),
+        }
+        if finish == "Old/Twin.md" {
+            shell.expect_entry("Twin", "the choice replaced the history");
+        } else {
+            assert!(shell.read_app(|app| app.lookup.reading_tracker_history()));
+            assert_eq!(shell.read_app(|app| app.lookup.entry_visit()), history);
+        }
+        shell.press("alt-left");
+        shell.expect_bounds("Tab actions for Pier", "Back reopens the source tab");
+        shell.expect_lookup(Place::Closed, "Back returns to Pier before Trackers");
         assert_eq!(offset(&mut shell), end);
     }
     shell.press("alt-1 home");

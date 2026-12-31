@@ -656,7 +656,7 @@ fn one_tab(
         (_, true) => c.text,
         _ => c.muted,
     };
-    let words = super::tile::title_words(name, ink);
+    let words = super::tile::tab_words(root, Some(&tab.kind), name, ink);
     let mark = rolls.then(|| {
         let count = (unread > 0).then(|| kit::text(Type::Numeral, ink, unread.to_string()));
         let slot = kit::h_flex().flex_none().w(theme::ICON_SLOT);
