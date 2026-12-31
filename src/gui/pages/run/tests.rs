@@ -899,13 +899,23 @@ fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
     assert_eq!(shell.read_run(|run| run.dice.clone()), "2d4");
     shell.resize(1200., 800.);
 
-    for (open, rail) in [("ctrl-j", "id:nav-notes"), ("ctrl-t", "id:nav-trackers")] {
+    for (open, rail) in [
+        ("ctrl-j", Some("id:nav-notes")),
+        ("ctrl-t", Some("id:nav-trackers")),
+        ("ctrl-j", None),
+    ] {
         shell.replace_in("Dice", "2d8");
+        shell.press("left");
         shell.press(open);
         assert!(shell.notes_open() || shell.lookup_open());
-        shell.click(rail);
+        match rail {
+            Some(button) => shell.click(button),
+            None => shell.press("ctrl-w"),
+        }
         assert!(!shell.notes_open() && !shell.lookup_open());
         shell.expect_focus("Dice");
+        shell.press("delete");
+        assert_eq!(shell.read_run(|run| run.dice.clone()), "2d");
     }
 
     // Search again from the compact head. Its new opener is Effect.
@@ -4222,6 +4232,15 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.press("ctrl-w");
     shell.expect_unclipped("Note text");
     shell.expect_focus("Amount");
+    // The rail can close an edited note without keeping the next key.
+    shell.click("id:nav-notes");
+    shell.expect_focus("Amount");
+    shell.press("ctrl-j ctrl-end");
+    shell.type_text(" at dusk");
+    shell.click("id:nav-notes");
+    shell.expect_focus("Amount");
+    shell.press("ctrl-j");
+    assert!(sessions::note_words(&mut shell).ends_with(" at dusk"));
     // The click on a target gives the keyboard to Amount, so F and H record its save.
     shell.click(CASTER);
     shell.press("ctrl-2");
