@@ -4088,6 +4088,7 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
             assert_eq!(edges[0], edges[1], "one right edge");
         };
         let above_result = |shell: &mut Shell| {
+            shell.settle();
             let events = ids(shell);
             assert!(events.len() >= 3);
             let bar = shell.expect_unclipped("Window results");
@@ -4098,11 +4099,13 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
         };
         above_result(shell);
         shell.capture_step("timeline-head__alone");
+        above_result(shell);
         one_edge(shell);
         shell.press("ctrl-k");
         assert!(shell.lookup_open());
         above_result(shell);
         shell.capture_step("timeline-head__lookup");
+        above_result(shell);
         let search = shell.expect_unclipped("Search the timeline");
         // The tabs are a menu only where they do not fit.
         let menu = shell.bounds("id:timeline-filter-list-button");

@@ -1285,7 +1285,8 @@ result and keeps **Undo create** in **Recent actions**. Saving an existing encou
 or a group adds no such action.
 Returning to **Events** after adding rewards puts away the confirmation for that session.
 **Recent actions** keeps the full name and Undo. For a journey, leave the table, rolls and the next
-field clear. Use the list column alongside Timeline details, or the space above the form in Events.
+field clear. Use the list column alongside Timeline details. In Events, leave room beside the journey
+when the form has a full reading measure and a menu width is free. Keep the duration visible.
 When F5 leaves a folder draft open, show its field, hint, save state and actions together.
 In World, use the space below a short note before covering the list of names.
 When Recordings or Events stand alone beside the draft, use the foot of the draft to leave the rows clear.
