@@ -579,6 +579,14 @@ fn a_held_press_ends_on_its_own_control() {
                 "{name} held, {case}"
             );
         }
+        // The whole app has one distance for a drag.
+        for (x, wanted) in [(4., act), (5., (0, 0))] {
+            let at = shell.expect_bounds(name, name).center() - point(px(2.), px(0.));
+            acts.set((0, 0));
+            shell.mouse(Down, at, Modifiers::default());
+            shell.mouse(Up, at + point(px(x), px(0.)), Modifiers::default());
+            assert_eq!(acts.get(), wanted, "{name} moved {x} px");
+        }
     }
 }
 
@@ -1236,7 +1244,11 @@ fn a_link_card_names_what_its_press_opens() {
     show_scrolled(&mut shell, MEASURE, move |column| {
         const SOURCE: &str = "[[Glass Heron]] waits.\n\n**Ember Thread** burns.\n\n[[Lantern of Quiet]] glows.\n\n[[Verori]] rules.\n\n[[Twin Ford]] floods.";
         let missing = kit::Link::object("card-missing", "Nowhere Hall", nowhere.clone());
-        let note = kit::markdown("card-kinds", SOURCE).jump_in(column);
+        // A page can ask for places in the words without a menu that repairs a link.
+        let probe = kit::markdown::SourceProbe::default();
+        let note = kit::markdown("card-kinds", SOURCE)
+            .jump_in(column)
+            .source_probe(&probe);
         div().child(note).child(missing).into_any_element()
     });
     let card_of = |shell: &mut Shell, words: &str| {
@@ -1295,6 +1307,7 @@ fn a_link_card_names_what_its_press_opens() {
     }
     assert_eq!(card_of(&mut shell, "Twin Ford"), Card::Many);
     assert!(shell.shows_text(LINK_MANY));
+    assert!(!shell.has_text(|words| words.contains("Edit label")));
     assert_eq!(card_of(&mut shell, "Nowhere Hall"), Card::Missing);
     // The choice between two notes works from the keyboard.
     for path in fords {

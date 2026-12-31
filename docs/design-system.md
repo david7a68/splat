@@ -504,7 +504,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text field (`field`) | `TextField::new(id, value)`, then `.placeholder(..).name(..).masked(subject).disabled(bool).warning(..).width(px).text_type(Type).focus(bool).focus_selected(bool).focus_typed().trailing(element).clearable(id, name).with_browse(id, configure)` and `.on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`; `TextField::search_for(id, words, name, placeholder, cx, \|root, words\| ..)` for a search; `.field(caption, warning, help)` for a field with its caption | One line. Enter in the input submits the field or chooses a result. Enter on Clear or another control in the field activates that control. Undo and Redo follow the same order as in the input. An open menu keeps those keys away from its trigger’s field. Escape closes that menu and keeps the search words. A masked field puts a named Show button beside a fresh paste. While the paste is visible, Left, Right, Home and End scroll it. While an input method composes text, it takes Enter and Escape before the field or its picker. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words; `focus_selected(true)` takes it with all the words selected (a rename). Use `focus_typed()` when the page sends the first keystroke to the field so Undo can take it back. Give one of these for one frame. `on_escape` stops the press there: the window's Escape does not also run. `text_type(Type::Heading)` or `text_type(Type::Title)` fits the full line of a name that heads its editor. Give each field an id of its own on its page: when a resize or a panel draws the field in another place, the keyboard and the caret stay in it. See [Text fields](#text-fields) |
 | Field block (`field`) | `field(caption, Option<help>, Option<error>, control)`, `help(words)` | A caption, its control, the error, the help, then `L`. See [Fields and help](#fields-and-help) |
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
-| Editor (`field`) | `TextEditor::new(id, value).name(..).rows(n).mono().text_type(Type).fill().inset().read_only(..).focus(bool).focus_typed().handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. Escape ends composition before the form can close. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. `focus(true)` puts the caret after the last word. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens beside, in Lookup, and a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
+| Editor (`field`) | `TextEditor::new(id, value).name(..).rows(n).mono().text_type(Type).fill().inset().read_only(..).focus(bool).caret(at).focus_typed().handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. Escape ends composition before the form can close. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. `focus(true)` puts the caret after the last word, or at `caret(Some(byte))`. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens beside, in Lookup, and a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selected(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).change().signed().beside().blocked(Option<reason>).on_escape(f).in_layer().focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Plain labels wrap beside the mark and the press target grows with them. A counted filter keeps the count on one line and cuts the label with a hint. A switch shown as a mark alone keeps the words in its hint. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
@@ -1815,7 +1815,7 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   its skill's name, and so does its fill under the pointer.
 
 **Pressing and selecting.** A control in a reader acts at the release, or on Enter or Space. A press that moves
-more than 3 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
+more than 4 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
 the press, unless the control itself changed. Drag across the text to select it. Ctrl+C copies the words in
 reading order, with a tab between cells. The selection belongs to one entry in one reader, and keeps its
 characters through a scroll or a resize. Another press, other words or a raised layer clears it.
@@ -2888,7 +2888,10 @@ selected, the first letter opens the card and is in it. A card shows its Markdow
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
-Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
+Double-click a text card, press Enter or choose **Edit text**. The pointer puts the caret at the word under it, also in a
+table cell. A card that shows only its caption puts it after the last word. A click on a link in the words follows
+the link and selects the card.
+**Done** or Escape closes the editor.
 Give **Done** the primary fill. Keep its background opaque so card text cannot show through.
 Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
 Show `Saved` after the write. Leave **Done** in place. An empty new card has no saved mark.
@@ -2901,7 +2904,7 @@ Show the saved card. When a press on the board ends the visit, move the board on
 out of view. After a visit to a card that was there before, select the card and give it the
 keyboard: on it, only the letter A acts, and draws an arrow. After a visit that made the card, in any way
 and also through a review of its words, select no card and give the board the keyboard, so that the next letter starts the next card. Place that
-card as if the last one were selected. A visit opens with the caret after the last word.
+card as if the last one were selected. A visit that a key or the menu opens has the caret after the last word.
 End the visit before placing a note, choosing an Undo step, changing campaigns or closing.
 
 On a text card, **Make a World note…** opens a name field with the first line selected.
@@ -2939,7 +2942,10 @@ When the canvas has the note, go to its card.
 title, the type, the Place and the prose. Show a quiet **Set place** only on selection for an empty Place.
 Show the full name on hover when cut. After a drop on the title, wait for the pointer to leave first.
 Leave the shortcuts in **Keys** (F1). One click selects the card.
-A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
+A double-click edits it at the words under the pointer, and so does a second click in a row on its words, however slow.
+After a key, a drag, a link or a press on anything else, the next click only selects the card and gives it the keyboard, because
+the DM can want its keys. A quick pair on the selected card opens the editor and does not also select a word.
+A card too small for its editor opens in World, so it needs the double-click. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
 The wheel over a card scrolls its words, then the board. The card needs no click, and any selection stays.
 A card that another card covers under the pointer does not scroll.
@@ -2978,7 +2984,8 @@ Drag the right edge, the bottom edge or the lower right corner of a selected not
 and an arrow key on the title. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet. At a low zoom, a card
-that is drawn larger than it is snaps by its left and top edges only. Ctrl
+that is drawn larger than it is snaps by its left and top edges only. A card whose open editor is not at its edges
+does not snap, and nothing snaps to it. Ctrl
 turns the snap off, and Shift keeps the drag on one axis. **Align…** in the menu of several cards lines up their edges
 or middles, or spaces three or more evenly, with one Undo.
 Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
@@ -3017,7 +3024,7 @@ Keep an outside edit and name the file on refusal. For a text card or label, kee
 words for **Copy text** and let the DM retry Redo after restoring the file. A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
-clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
+clear the selection. Allow up to 4 px of pointer movement for a click. A pan keeps the selection.
 After a rename, a change of Place or closing the editor, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
@@ -5232,8 +5239,8 @@ When there are no choices, **Add to** and the **Session** field of an unassigned
 until the next good read.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
-Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of 4 px
-shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
+Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of more
+than 4 px shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
 the next event is hidden. Check that the same two events still surround the gap in the file. The session
 filter comes first, then the row’s session, then **Add to** for a toolbar entry. Show the destination in
 the menu. A moved event keeps its session. Keep the list in place when the new row fits. A new event opens

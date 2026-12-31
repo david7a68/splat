@@ -290,6 +290,7 @@ impl SplatRoot {
             let _ = root.update(cx, |root, cx| {
                 pages::run::note_keyboard(root, window, cx);
                 root.places.pressed(kit::KeyList::moving(key));
+                pages::canvas::note_input(root, None);
             });
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let can_act = !kit::field::moves_caret(key, window);
@@ -1531,6 +1532,9 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
         root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(true, cx);
+        if pages::canvas::note_input(root, Some(event)) {
+            cx.stop_propagation();
+        }
     });
     // A file from another program: the DM pressed the pointer in that window.
     let dropped = cx.listener(|root, _: &gpui::MouseUpEvent, _, cx| root.cancel_undo(true, cx));

@@ -257,6 +257,16 @@ impl SourceProbe {
         self.ask(|presses| presses.source_at_point(position))
     }
 
+    /// The place for the caret of an editor that opens at a point of a page without one.
+    pub(crate) fn caret(&self, position: gpui::Point<Pixels>) -> Option<usize> {
+        self.ask(|presses| presses.caret_at(position))
+    }
+
+    /// Whether the click that ends now was on a control in the words, such as a link.
+    pub(crate) fn took_press(&self) -> bool {
+        self.ask(|presses| Some(presses.took_press())) == Some(true)
+    }
+
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
         self.ask(source::Presses::document_extent)
     }

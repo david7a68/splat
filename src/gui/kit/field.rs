@@ -912,6 +912,7 @@ struct EditorSettings {
     surface: Surface,
     on_change: Option<OnChange>,
     focus: bool,
+    caret: Option<usize>,
     typed: bool,
     handle: Option<EditorHandle>,
     text_type: Option<Type>,
@@ -1020,6 +1021,12 @@ impl TextEditor {
         on_change(fn(&str)),
     }
 
+    /// Where the caret goes when the page gives the editor the keyboard. None is after the words.
+    pub fn caret(mut self, at: Option<usize>) -> Self {
+        self.set.caret = at;
+        self
+    }
+
     /// As `TextField::focus_typed`: the caret stands after the letter, and Undo takes it back.
     pub fn focus_typed(mut self) -> Self {
         (self.set.focus, self.set.typed) = (true, true);
@@ -1081,7 +1088,11 @@ impl RenderOnce for TextEditor {
                 input.focus(window, cx);
                 // The words that the page sent have the caret at their end already.
                 if !set.typed {
-                    input.set_selected_range(self.value.len()..self.value.len(), cx);
+                    let end = self.value.len();
+                    let at = set
+                        .caret
+                        .map_or(end, |at| self.value.floor_char_boundary(at.min(end)));
+                    input.set_selected_range(at..at, cx);
                 }
             });
         }

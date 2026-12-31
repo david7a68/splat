@@ -1,7 +1,7 @@
 //! A table: columns as wide as their words, shrunk toward the longest word. One that still does
 //! not fit scrolls sideways beside its fixed first column. In the editor its cells are open.
 use super::parse::{Cell as Words, Table};
-use super::source::{BlockSource, Editable, Look, Recorder, control};
+use super::source::{BlockSource, Editable, Look, ReadCell, Recorder, control};
 use super::{draw::dotted, draw::runs, select};
 use crate::gui::icons;
 use crate::gui::kit::WithTooltip as _;
@@ -393,6 +393,20 @@ pub(super) fn draw(
                     root.child(insert(Insert::Right))
                 });
         }
+        let line = source.and_then(|(recorder, block)| {
+            let line = *block.rows.get(row)?;
+            let (recorder, layout) = (recorder.clone(), styled.layout().clone());
+            let words = words.clone();
+            Some(kit::on_prepaint(move |bounds, window, _| {
+                recorder.read_only(ReadCell {
+                    line,
+                    visible: bounds.intersect(&window.content_mask().bounds),
+                    layout,
+                    words,
+                    map,
+                });
+            }))
+        });
         let index = row * table.columns + position;
         let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
         label.dots = content.map_or_else(Vec::new, |cell| cell.words.dots());
@@ -407,6 +421,7 @@ pub(super) fn draw(
         #[cfg(test)]
         let shown = kit::shown_text(shown, &words);
         let root = div().w(width).flex_none().ty(role(row)).text_color(c.text);
+        let root = root.children(line);
         if position > 0 || laid.slot == px(0.0) {
             return root.child(shown);
         }
