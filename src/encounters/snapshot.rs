@@ -59,17 +59,9 @@ impl Creature {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
 
-    pub(super) fn in_row(&self, id: Uuid, name: Option<&str>) -> bool {
-        self.linked && id == self.id || self.stat == Some(id) && name == Some(&self.name)
-    }
-
     pub(super) fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
-        (self.linked || self.stat.is_some())
-            && rows.iter().any(|row| {
-                let name = row.overrides.get("name").and_then(Value::as_str);
-                row.id_in(&snapshot.catalogue)
-                    .is_some_and(|id| self.in_row(id, name))
-            })
+        rows.iter()
+            .any(|row| row.roster_identity(snapshot) == Some(self.id))
     }
 
     fn in_run(&self, snapshot: &Snapshot) -> Arc<RunCreature> {
@@ -174,9 +166,6 @@ fn timeline_names_runs(campaign: &Campaign) -> bool {
         })
 }
 
-/// The name of an NPC that a row can carry, by stat block.
-pub(super) type NpcNames = HashMap<Uuid, BTreeSet<String>>;
-
 pub struct Preview {
     pub file: crate::lookup::NoteFile,
     pub roster: Vec<(u64, Participant)>,
@@ -243,7 +232,6 @@ pub(super) struct Snapshot {
     pub creatures: Arc<search::CreatureIndex>,
     pub roster_choices: OnceLock<Arc<content::creature_filter::Choices>>,
     pub group_choices: OnceLock<Arc<content::creature_filter::Choices>>,
-    npc_names: NpcNames,
     pub templates: Templates,
     pub encounter_names: NameIndex,
     pub previews: HashMap<String, Preview>,
@@ -312,8 +300,7 @@ impl Snapshot {
                 || closure.required.contains_key(id)
         };
         let mut creatures = creatures(campaign, &catalogue, used);
-        let mut npc_names = NpcNames::default();
-        let npcs = npcs(campaign, &catalogue, &creatures, &mut npc_names, used);
+        let npcs = npcs(campaign, &catalogue, &creatures, used);
         creatures.extend(npcs);
         distinguish_creatures(&mut creatures, &catalogue);
         creatures.sort_by(|a, b| {
@@ -359,7 +346,6 @@ impl Snapshot {
             creatures: search::CreatureIndex::new(creatures.into_iter().map(Arc::new).collect()),
             roster_choices: OnceLock::new(),
             group_choices: OnceLock::new(),
-            npc_names,
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
@@ -490,7 +476,7 @@ impl Snapshot {
                     usize::from(characters.insert(entry.id))
                 });
             }
-            let key = (member, row.base_name(self), party);
+            let key = (member, row.base_name(self), party, row.npc_id());
             let total = grouped.entry(key).or_insert(0u64);
             *total = total.saturating_add(count);
         }
@@ -499,7 +485,7 @@ impl Snapshot {
             summary.missing = self.party().filter(away).count();
         }
         let mut roster = Vec::with_capacity(grouped.len());
-        for ((member, base, party), count) in grouped {
+        for ((member, base, party, _), count) in grouped {
             if !party {
                 summary.members.push(Member {
                     count: usize::try_from(count).unwrap_or(1),
@@ -573,15 +559,6 @@ impl Snapshot {
         self.creature(id).map_or(id, |row| row.stat_id())
     }
 
-    pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {
-        let name = overrides.get("name").and_then(Value::as_str);
-        self.npc_name(entry.id, name)
-    }
-
-    pub fn npc_name(&self, stat: Uuid, name: Option<&str>) -> Option<&str> {
-        Some(self.npc_names.get(&stat)?.get(name?)?.as_str())
-    }
-
     /// Always compare with the original catalogue. A revert removes any
     /// newer text, and a rejected read changes nothing in the snapshot.
     pub(super) fn keep_roster(&mut self, read: &CampaignRead<'_>) -> bool {
@@ -624,12 +601,11 @@ impl Snapshot {
         )
     }
 
-    pub fn run_entry(&self, id: Uuid, name: Option<&str>) -> Entry {
+    pub(super) fn run_entry(&self, id: Uuid, name: Option<&str>, npc: Option<Uuid>) -> Entry {
         let entry = self.run_source(id);
-        match self.npc_name(id, name) {
-            Some(npc) => crate::world::npc_definition(entry, npc),
-            None => entry,
-        }
+        let Some(person) = npc else { return entry };
+        let name = name.unwrap_or(&entry.name).to_owned();
+        crate::world::npc_definition(entry, &name, person)
     }
 
     /// The path and words of a campaign note, as the last read found them.
@@ -852,7 +828,6 @@ fn npcs(
     campaign: &Campaign,
     catalogue: &Catalogue,
     creatures: &[Creature],
-    names: &mut NpcNames,
     used: impl Fn(&Uuid, bool, Uuid) -> bool,
 ) -> Vec<Creature> {
     let stats = creatures.iter().filter(|c| !c.linked).map(|c| (c.id, c));
@@ -862,11 +837,6 @@ fn npcs(
         .into_iter()
         .filter_map(|(entry, value, id)| {
             let npc = &entry.entry;
-            if let Some(id) = id
-                && crate::world::world_type(npc) == crate::world::WorldType::NPC
-            {
-                names.entry(id).or_default().insert(npc.name.clone());
-            }
             if !catalogue.entries.contains_key(&npc.id)
                 || !used(&npc.id, entry.private, entry.owner)
             {

@@ -11,6 +11,7 @@ pub(in crate::encounters) struct CreatureIndex {
     shelf: OnceLock<Shelf>,
     all: Set,
     linked: Set,
+    stat_blocks: Set,
     unavailable: Set,
     /// The source, place in challenge order and whether the rating is missing.
     classes: BTreeMap<(Origin, usize, bool), Set>,
@@ -38,6 +39,9 @@ impl CreatureIndex {
             index.by_id.insert(creature.id, at);
             if creature.linked {
                 index.linked.insert(at);
+            }
+            if creature.can_repeat() {
+                index.stat_blocks.insert(at);
             }
             if creature.unavailable.is_some() {
                 index.unavailable.insert(at);
@@ -134,7 +138,7 @@ impl CreatureIndex {
             }
             if asked.words.is_empty() {
                 for (at, creature) in self.iter().take_while(|c| c.party).enumerate() {
-                    if in_roster(creature, &asked.here) {
+                    if asked.here.contains(&creature.id) {
                         found.remove(at as u32);
                     }
                 }
@@ -161,7 +165,8 @@ impl CreatureIndex {
     pub(super) fn replacements(self: &Arc<Self>, words: &str) -> ResultRows {
         let (by_rank, mut ranks) = self.ranked(words, &Filter::default(), f64::INFINITY);
         ranks.retain(|rank, found| {
-            *found -= &self.linked;
+            // Repair changes only the stat block. It must keep the person already on the row.
+            *found &= &self.stat_blocks;
             !rank.typo && !found.is_empty()
         });
         self.order(ranks, by_rank, None, &[])
@@ -216,7 +221,7 @@ impl CreatureIndex {
             index: self.clone(),
             groups: Vec::with_capacity(ordered.len()),
             len: 0,
-            here: Vec::new(),
+            here: RosterEntries::new(),
         };
         for group in ordered.into_values() {
             let start = rows.len;
@@ -225,11 +230,6 @@ impl CreatureIndex {
         }
         rows
     }
-}
-
-fn in_roster(creature: &Creature, here: &RosterEntries) -> bool {
-    here.iter()
-        .any(|(id, name)| creature.in_row(*id, name.as_deref()))
 }
 
 /// Each group has one start position and a set of entries in catalogue order.
@@ -261,7 +261,7 @@ impl ResultRows {
         content::work::entry_work(content::work::EntryWork::SearchRow);
         Some(ResultRow {
             creature: creature.clone(),
-            in_roster: in_roster(creature, &self.here),
+            in_roster: self.here.contains(&creature.id),
         })
     }
 
