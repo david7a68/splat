@@ -77,7 +77,7 @@ pub(crate) fn measure(window: &Window, glance: &Glance, scale: &RunScale) -> Mea
         stats: stats
             .map(|(label, value)| at(scale.stat, &stat_words(label, value)))
             .collect(),
-        words: format!("{} · {}", glance.name, glance.facts().swap_remove(0)),
+        words: format!("{} · {}", glance.name, glance.hp_line()),
     }
 }
 
@@ -163,7 +163,7 @@ fn more_members(
         let items = hidden.map(|member| {
             let (id, view) = (member.id.clone(), view.clone());
             let item = kit::MenuItem::keyed(id.clone(), member.name.clone());
-            let item = item.detail(member.facts().swap_remove(0));
+            let item = item.detail(member.hp_line());
             item.on_click(move |_, _, cx| {
                 let _ = view.update(cx, |root, cx| super::open_member(root, id.clone(), cx));
             })

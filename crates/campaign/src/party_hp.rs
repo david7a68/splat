@@ -86,7 +86,7 @@ pub struct Start {
     pub hp: Option<i64>,
     pub temp: i64,
     pub from: Source,
-    temp_from: Source,
+    pub temp_from: Source,
 }
 
 impl Source {

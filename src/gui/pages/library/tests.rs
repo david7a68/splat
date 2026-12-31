@@ -542,6 +542,11 @@ fn library_uses_the_party_members_current_numbers() {
             shell.click("Brannoch Vale");
             shell.type_text("13");
             shell.press("enter");
+            shell.update_app(|app| {
+                let run = app.encounters.run_mut().unwrap();
+                let at = crate::gui::pages::run::tests::index_in(run, "Brannoch Vale");
+                run.fixture_state().participants[at].armor_class = Some(11);
+            });
             library(shell);
             scope(shell, "Made for this campaign");
             open_row(shell, "Brannoch Vale · ");
@@ -555,16 +560,55 @@ fn library_uses_the_party_members_current_numbers() {
                     .is_some()
             );
             assert!(!shell.has_text(|text| text.contains("HP: 58;")));
+            let armor = "Fight AC 11 · Saved AC 19";
+            let row = shell.target_starting("Brannoch Vale · ");
+            assert!(row.contains(armor), "{row}");
+            let row = shell.expect_unclipped(&row);
+            assert!(shell.drawn_in(row).contains(armor));
+            assert!(shell.drawn_in(line).contains("AC 11"));
+            shell.expect_contains(&format!("Creature · {armor}"));
             let bottom = shell.size().height;
-            (0..18)
+            let skills = (0..18)
                 .filter(|i| {
                     shell
                         .bounds(&format!("library-skill-row-{i}"))
                         .is_some_and(|at| at.bottom() <= bottom)
                 })
-                .count()
+                .count();
+            shell.update_and_notify(|root| {
+                let library = &mut root.app.library;
+                library.choose_section(crate::library::Section::Creatures);
+                library.sort_by(Some(crate::library::facts::Fact::Armor));
+            });
+            shell.capture_step("library-party-member__saved-armor");
+            let row = shell.target_starting("Brannoch Vale · ");
+            assert!(row.contains(armor), "{row}");
+            let row = shell.expect_unclipped(&row);
+            let iselle = shell.target_starting("Iselle Marrowind · ");
+            assert!(
+                row.top() > shell.expect_unclipped(&iselle).top(),
+                "19 sorts after 13"
+            );
+            let table = shell.has_target("Reverse the order of Saved AC");
+            if table {
+                shell.expect_unclipped("Reverse the order of Saved AC");
+                assert!(shell.drawn_in(row).contains("19"));
+            } else {
+                assert!(shell.drawn_in(row).contains(armor));
+            }
+            (skills, names_starting("Sort by ").len(), table)
         },
     );
+    let facts = views.map(|(_, facts, _)| *facts);
+    assert!(
+        facts.desktop >= facts.compact && facts.full_4k > facts.minimum,
+        "{facts:?}"
+    );
+    assert!(
+        views.full_4k.2,
+        "the widest list shows saved AC in a column"
+    );
+    let views = views.map(|(skills, ..)| *skills);
     assert!(
         views.minimum < views.narrow && views.compact <= views.desktop,
         "{views:?}"

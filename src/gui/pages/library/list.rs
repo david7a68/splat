@@ -330,6 +330,7 @@ struct Columns {
     facts: Vec<(Fact, Pixels)>,
     /// One line, with a column for each fact. Else the facts are the second line of the row.
     table: bool,
+    saved_ac: bool,
 }
 
 impl Columns {
@@ -338,7 +339,17 @@ impl Columns {
         S + kit::IconButton::SIZE + SCROLL_BAR_WIDTH
     }
 
-    fn new(library: &Library, gutters: Pixels, width: Pixels, window: &Window) -> Self {
+    fn label(fact: Fact, saved_ac: bool) -> &'static str {
+        if saved_ac && fact == Fact::Armor {
+            "Saved AC"
+        } else {
+            fact.label()
+        }
+    }
+
+    fn new(root: &SplatRoot, gutters: Pixels, width: Pixels, window: &Window) -> Self {
+        let library = &root.app.library;
+        let saved_ac = root.pages.party.has_fighters();
         let (all, sort) = (library.view.columns(), library.sort());
         let words = |words| kit::measure::width(window, Type::Small, words);
         let arrow = XS + kit::measure::icon_width(window, Type::Body, icons::MOVE_UP);
@@ -350,7 +361,7 @@ impl Columns {
         };
         let fit = |table: bool| {
             let column = |fact: Fact| {
-                let mut heading = words(fact.label()) + XS;
+                let mut heading = words(Self::label(fact, table && saved_ac)) + XS;
                 if !table {
                     return heading;
                 }
@@ -377,7 +388,12 @@ impl Columns {
         let columns = fit(true);
         let table = !all.is_empty() && columns.len() >= all.len().min(facts::IN_LINE);
         let facts = if table { columns } else { fit(false) };
-        Self { sort, facts, table }
+        Self {
+            sort,
+            facts,
+            table,
+            saved_ac,
+        }
     }
 
     fn row_height(&self, compact: bool) -> Pixels {
@@ -392,7 +408,9 @@ impl Columns {
     fn headings(&self, cx: &mut Context<SplatRoot>) -> Div {
         let sort = self.sort;
         let heading = |by: Option<Fact>| {
-            let label = by.map_or("Name", Fact::label);
+            let label = by.map_or("Name", |fact| {
+                Self::label(fact, self.table && self.saved_ac)
+            });
             let sorted = sort.by == by;
             let act = if sorted {
                 "Reverse the order of"
@@ -544,7 +562,7 @@ pub(super) fn entries_column(
         find_after_open(root, window);
     }
     let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
-    let columns = Columns::new(&root.app.library, gutters, width, window);
+    let columns = Columns::new(root, gutters, width, window);
     let found = root.app.library.found();
     let (count, entries) = found.map_or((0, 0), |found| (found.len(), found.entries()));
     let reveal = root.app.library.take_reveal();
@@ -665,7 +683,9 @@ pub(super) fn entries_column(
             return Some(kit::list::Item::heading(heading.h(height).px(S).pb(XS)));
         }
         let facts: Vec<_> = columns.facts.iter().map(|(fact, _)| *fact).collect();
-        let entry = library.entry_row(row, index.as_deref(), &facts)?;
+        let entry = library.entry_row_with_armor(row, index.as_deref(), &facts, |note| {
+            crate::gui::pages::party::member_armor(root, note)
+        })?;
         let (at, open) = (entry.at, library.selected() == Some(entry.at));
         let name = SharedString::from(&entry.name);
         let ghost = |file| (file, kit::drag::Ghost::new(icons::LIBRARY, name.clone()));

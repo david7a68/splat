@@ -618,7 +618,9 @@ fn result_line(
 /// The marks of its faults stay beside the title when a narrow row cuts the detail.
 fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Row> {
     let c = colors();
-    let row = root.app.lookup.result_row(at)?;
+    let row = root.app.lookup.result_row_with_member(at, |item| {
+        crate::gui::pages::party::member_result(root, item)
+    })?;
     let to = row.file.clone().map(|file| Destination::Object {
         id: file.id,
         path: file.path,

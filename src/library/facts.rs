@@ -128,9 +128,13 @@ pub(super) fn line(
     facets: &Facets,
     named: bool,
     sorted: Option<Fact>,
+    armor: Option<&str>,
 ) -> Option<(String, String)> {
     let kind = Section::for_entry(entry).filtered()?;
-    let words = |fact: Fact| fact.words(fact.value(entry, facets)?);
+    let words = |fact: Fact| match (fact, armor) {
+        (Armor, Some(both)) => Some(both.to_owned()),
+        _ => fact.words(fact.value(entry, facets)?),
+    };
     let mut all = kept(Fact::of(kind), sorted);
     let mut facts: Vec<_> = all.by_ref().take(IN_LINE).filter_map(words).collect();
     let rest = all.filter_map(words).map(|fact| format!(" · {fact}"));
