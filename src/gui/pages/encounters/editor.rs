@@ -1078,13 +1078,16 @@ fn members(
     let hint = || kit::secondary_text("Add a creature from the search.");
     // Empty cards can share the Members line with the instruction, even in a stack of groups.
     let title = if empty && !alone {
-        kit::wrapping_row().gap_x(L).child(title).child(hint())
+        kit::wrapping_row()
+            .gap_x(S)
+            .child(title)
+            .child(kit::secondary_text("Add from search."))
     } else {
         title
     };
     column = column
         .child(title)
-        .child(kit::rule())
+        .children((!empty || alone).then(kit::rule))
         .children((empty && alone).then(hint));
     let active = root.app.campaigns.active_campaign();
     let file = active.map(|active| (active.path.clone(), path));
