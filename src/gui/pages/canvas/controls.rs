@@ -317,6 +317,8 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             let saved = edge.as_ref().zip(board(root));
             let saved = saved.and_then(|(id, board)| ends.edge(board, id));
             let sign = saved.map_or("→", crate::canvas::Edge::sign);
+            // Another program can turn the arrow around while the form is open.
+            let ends = saved.map_or_else(|| ends.clone(), super::Ends::of);
             let [from, to] = [&ends.from, &ends.to].map(|id| title(root, id));
             let heading = format!("{from} {sign} {to}");
             (
@@ -550,6 +552,14 @@ pub(super) fn card_menu(
 pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
     if !super::at_revision(root, revision) {
         return;
+    }
+    // A copy that an outside change stops must not move the view.
+    root.pages.canvas.refresh(true);
+    if !super::at_revision(root, revision) {
+        return super::error(
+            root,
+            "The canvas changed on disk. Duplicate the card again.".into(),
+        );
     }
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };

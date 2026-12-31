@@ -2372,7 +2372,13 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     }
     let index = load(&campaign);
     let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+    let walks = splat::content::work::folders_walked();
     let blocks = world_stat_blocks(&catalogue, &campaign);
+    assert_eq!(
+        splat::content::work::folders_walked(),
+        walks,
+        "stat block links use the campaign folder already read"
+    );
     assert_eq!(blocks.len(), cast.len());
     for (npc, _, id) in blocks {
         let (link, expected) = &cast[npc.entry.name.parse::<usize>().unwrap()];
