@@ -285,6 +285,7 @@ impl SplatRoot {
             if kit::key_table::waiting(key, window, cx) {
                 return cx.stop_propagation();
             }
+            keys::hold_panel_toggle(key, window, cx);
             kit::pane_step::before_key(key, window, cx);
             kit::results::input(kit::results::Input::Key, window, cx);
             let _ = root.update(cx, |root, cx| {

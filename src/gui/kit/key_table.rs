@@ -8,15 +8,16 @@ use std::rc::Rc;
 /// A command takes one press. X11 can send another down without marking it as a repeat.
 /// Remember the key alone, since the DM can release a modifier before releasing the key.
 pub(crate) fn once(event: &KeyDownEvent, window: &Window, cx: &mut App) -> bool {
-    if event.is_held
-        || !super::layer::of(window, cx)
-            .pressed
-            .insert(event.keystroke.key.clone())
-    {
+    if event.is_held || !hold(&event.keystroke.key, window, cx) {
         cx.stop_propagation();
         return false;
     }
     true
+}
+
+/// A GPUI action can run before the raw key listener. Remember its key until release.
+pub(crate) fn hold(key: &str, window: &Window, cx: &mut App) -> bool {
+    super::layer::of(window, cx).pressed.insert(key.to_owned())
 }
 
 /// Stop a repeat before GPUI can send it to a new control, even a text field.
@@ -26,9 +27,7 @@ pub(crate) fn waiting(key: &Keystroke, window: &Window, cx: &App) -> bool {
 
 /// A GPUI binding that submits on Enter runs instead of the raw key handler.
 pub(super) fn submitted(window: &Window, cx: &mut App) {
-    super::layer::of(window, cx)
-        .pressed
-        .insert("enter".to_owned());
+    hold("enter", window, cx);
 }
 
 pub(crate) fn release(event: &gpui::KeyUpEvent, window: &mut Window, cx: &mut App) {

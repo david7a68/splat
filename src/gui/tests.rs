@@ -1519,6 +1519,22 @@ fn the_global_keys_open_and_close_panels() {
 
     let mut shell = Shell::new("gpui-keys", Seed::Campaign);
     let keys_open = |shell: &mut Shell| shell.read_window(super::keys::open);
+    shell.click("Library");
+    for key in ["ctrl-j", "ctrl-t"] {
+        let open = |shell: &mut Shell| match key {
+            "ctrl-j" => shell.notes_open(),
+            _ => shell.trackers_open(),
+        };
+        for expected in [true, false] {
+            shell.key_down(key);
+            assert_eq!(open(&mut shell), expected, "{key} after release");
+            shell.key_down(key);
+            assert_eq!(open(&mut shell), expected, "{key} without release");
+            shell.repeat_key(key);
+            assert_eq!(open(&mut shell), expected, "{key} on an OS repeat");
+            shell.key_up(key);
+        }
+    }
     shell.press("ctrl-k");
     assert!(shell.lookup_open());
     shell.press("escape ctrl-j");

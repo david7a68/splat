@@ -109,9 +109,21 @@ const ORDERED: &[Chord] = &[
 ];
 
 pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
-    let keys = &event.keystroke;
+    app_key(&event.keystroke, cx) == Some(key)
+}
+
+fn app_key(keys: &gpui::Keystroke, cx: &App) -> Option<AppKey> {
     let ctrl = keys.modifiers.secondary(cx);
-    key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl) == Some(key)
+    key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl)
+}
+
+/// The first down can move focus to a field before GPUI sees the next one.
+pub(super) fn hold_panel_toggle(key: &gpui::Keystroke, window: &Window, cx: &mut App) {
+    if key.modifiers.modified()
+        && matches!(app_key(key, cx), Some(AppKey::Notes | AppKey::Trackers))
+    {
+        key_table::hold(&key.key, window, cx);
+    }
 }
 
 /// F2. A list takes it first, for the row with its ring.
