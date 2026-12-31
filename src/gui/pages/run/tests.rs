@@ -3047,8 +3047,8 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.show_page(Page::Run);
     shell.settle();
     shell.expect_words("Included in rewards");
-    let guard = row(&mut shell, "Vault Guard");
-    let place = crate::encounter_run::loot::place(&guard.key, 1);
+    let participant = row(&mut shell, "Vault Guard");
+    let place = crate::encounter_run::loot::place(&participant.key, 1);
     let rolled = both.get(&place).unwrap().first().unwrap();
     shell.expect_words(&rolled.text);
     shell.expect_unclipped("1 creature still carries loot");
