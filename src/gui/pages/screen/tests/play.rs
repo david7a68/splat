@@ -1680,7 +1680,8 @@ fn the_results_do_not_cover_the_grid() {
         "Plan the next one",
     ];
     let long = "Table and the crossing of the long northern river";
-    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+    let mut heights = Vec::new();
+    for (width, height) in [(960., 640.), (960., 1080.), (1200., 800.), (1920., 1080.), (1920., 2160.), (3840., 2160.)] {
         let size = format!("{width}x{height}");
         let name = format!("screen-results-{size}");
         let file = TWO_GRIDS.replace("Table", long);
@@ -1731,6 +1732,13 @@ fn the_results_do_not_cover_the_grid() {
         shell.wait(std::time::Duration::from_secs(9));
         shell.expect_target("3 older results", "an open list waits for the DM");
         let results = shell.expect_unclipped("Window results");
+        heights.push(grid.size.height);
+        let party = tile_box(&mut shell, "party");
+        let fight = tile_box(&mut shell, "fight");
+        if party.top().min(fight.top()) - grid.top() >= results.size.height + crate::gui::theme::S {
+            assert!(!results.intersects(&party) && !results.intersects(&fight));
+        }
+        shell.expect_unclipped(Query::under("current-result", "Dismiss this message"));
         // The hand finds each older Undo below the last one, and no row has a bar of success.
         let mut undos = crate::gui::kit::probe::find_all("label:Undo");
         undos.retain(|at| results.contains(&at.center()));
@@ -1864,4 +1872,5 @@ fn the_results_do_not_cover_the_grid() {
         shell.expect_words("The bell is cracked.");
         shell.expect_no_target("Window results", "a message came under it");
     }
+    assert!(heights[0] < heights[1] && heights[2] < heights[3] && heights[3] < heights[4]);
 }

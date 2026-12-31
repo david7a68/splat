@@ -1352,6 +1352,8 @@ fn grid(
             headings: &headings,
             titles: titles.as_ref(),
         };
+        let trackers = root.app.lookup.on_trackers()
+            && selected(root, key, tile).is_some_and(|tab| tab.kind == Kind::Lookup);
         let drawn = tile::render(root, slot, window, cx);
         let shows = revealed.then(|| kit::reveal::reveal(kit::reveal::Align::Least));
         let (of, id) = (shown.grid.id.clone(), tile.id.clone());
@@ -1359,7 +1361,8 @@ fn grid(
             root.pages.screen.grid(&of).press(id.clone());
         });
         let place = boxed(rect).capture_any_mouse_down(press);
-        let place = place.child(drawn).children(shows);
+        let occupied = (!arranging).then(|| kit::results::tile(trackers));
+        let place = place.child(drawn).children(shows).children(occupied);
         tiles.push(place.into_any_element());
     }
     let content = if let Some(titles) = titles {

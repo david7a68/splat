@@ -6926,6 +6926,12 @@ fn hidden_recordings_keep_recovery_in_reach() {
         let (_, menu) = first_recording(shell);
         let top = scroll_away(shell, &menu);
         fail_recording_review(shell, "The service is busy.");
+        let clear = |shell: &mut Shell| {
+            let bar = shell.expect_unclipped("Window results");
+            let (_, view) = Query::from(menu.as_str()).control();
+            assert!(!bar.intersects(&view), "{bar:?} over a clip in {view:?}");
+        };
+        clear(shell);
         shell.capture_layout("recording-away-failed");
         shell.expect_unclipped("Open in Session");
         assert_eq!(Query::from(menu.as_str()).control().0.top(), top);
@@ -6953,6 +6959,7 @@ fn hidden_recordings_keep_recovery_in_reach() {
         let keep = shell.expect_unclipped("Not now");
         let replace = shell.expect_unclipped("Replace the results");
         assert!(keep.bottom() <= replace.top() || keep.right() < replace.left());
+        clear(shell);
         shell.capture_layout("recording-replace-question");
         let count = shell.whole_rows("recording-menu-button-");
         shell.press("enter");
@@ -7038,8 +7045,15 @@ fn hidden_recordings_keep_recovery_in_reach() {
         shell.tab_into(&process, 24);
         shell.expect_unclipped(&process);
         shell.expect_unclipped(&details);
+        let clip = shell.read_app(|app| app.sessions.recordings[4].path.clone());
+        let preview = format!("id:preview-{}", clip.display());
+        let button = shell.expect_unclipped(&preview);
+        let bar = shell.expect_unclipped("Window results");
+        assert!(!bar.intersects(&button) && !bar.intersects(&view));
         shell.capture_step(&format!("recording-scale-{percent}__recipients"));
-        shell.press("tab shift-tab");
+        shell.press("tab");
+        shell.expect_focus(&preview);
+        shell.press("shift-tab");
         let at = shell.expect_unclipped(&process).center();
         shell.expect_unclipped(&details);
         let top = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(2000.)));

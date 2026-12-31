@@ -38,6 +38,11 @@ pub(super) struct Results {
     beside: Option<Pixels>,
     /// A blank header line, kept after layout only if the result fits.
     spare: Option<Bounds<Pixels>>,
+    /// A better place for the foot of the bar, measured in the current layout.
+    column: Option<Bounds<Pixels>>,
+    /// Visible tiles and the top of their scrolling area.
+    tiles: Vec<Bounds<Pixels>>,
+    grid_top: Pixels,
     newest: ResultOrder,
     shown: Option<Shown>,
     available: Option<ResultOrder>,
@@ -83,6 +88,8 @@ struct Place {
     foot: Pixels,
     bar: Bounds<Pixels>,
     in_header: bool,
+    column: Option<Bounds<Pixels>>,
+    page_width: Pixels,
     came: Option<Came>,
     /// The newest result then.
     newest: ResultOrder,
@@ -105,6 +112,8 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.results.reveal.set(None);
     layers.results.beside = None;
     layers.results.spare = None;
+    layers.results.column = None;
+    layers.results.tiles.clear();
     layers.results.clear.clear();
     layers.results.messages.clear();
 }
@@ -122,6 +131,45 @@ pub(crate) fn spare_line() -> impl IntoElement {
     super::on_prepaint(|line, window, cx| {
         let visible = line.intersect(&window.content_mask().bounds);
         layer::of(window, cx).results.spare = Some(visible);
+    })
+}
+
+/// Use the foot of this column instead of covering the list beside it.
+pub(crate) fn prefer_column() -> impl IntoElement {
+    super::on_prepaint(|column, window, cx| {
+        layer::of(window, cx).results.column = Some(column.intersect(&window.content_mask().bounds));
+    })
+}
+
+/// A short reader can leave space below its last line.
+pub(crate) fn spare_below() -> impl IntoElement {
+    super::on_prepaint(|body, window, cx| {
+        let view = window.content_mask().bounds;
+        let top = body.bottom() + S;
+        if top < view.bottom() {
+            let room = size(body.size.width, view.bottom() - top);
+            layer::of(window, cx).results.column = Some(Bounds::new(point(body.left(), top), room));
+        }
+    })
+}
+
+/// Leave space for the whole tile, including controls below its focused row.
+/// A tracker in Lookup can have several more tasks waiting directly below it.
+pub(crate) fn tile(beside: bool) -> impl IntoElement {
+    super::on_prepaint(move |tile, window, cx| {
+        let view = window.content_mask().bounds;
+        let visible = tile.intersect(&view);
+        if visible.is_empty() {
+            return;
+        }
+        let results = &mut layer::of(window, cx).results;
+        results.grid_top = view.top();
+        results.tiles.push(visible);
+        let left = visible.right() + S;
+        if beside && view.right() > left {
+            let room = size(view.right() - left - SCROLL_BAR_WIDTH, view.size.height);
+            results.column = Some(Bounds::new(point(left, view.top()), room));
+        }
     })
 }
 
@@ -506,7 +554,8 @@ impl RenderOnce for Overlay {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let page = self.page;
         let beside = layer::of(window, cx).results.beside;
-        let most = beside.map_or(self.width, |room| room.min(self.width));
+        let width = self.width;
+        let most = beside.map_or(width, |room| room.min(width));
         let most = most.min(NOTE_MEASURE);
         let notice = self.notice.take();
         let notice = notice.map(|words| Message::new(super::Tone::Info, words).small());
@@ -533,7 +582,7 @@ impl RenderOnce for Overlay {
         // The page is laid out before this, so the bar has its place in its first frame.
         let settle = move |area, window: &mut Window, cx: &mut App| {
             let mut bar = bar?;
-            let place = settle(&mut bar, page, most, area, away, window, cx)?;
+            let place = settle(&mut bar, page, (width, most), area, away, window, cx)?;
             bar.prepaint_at(place, window, cx);
             Some(bar)
         };
@@ -548,7 +597,7 @@ impl RenderOnce for Overlay {
 fn settle(
     bar: &mut AnyElement,
     page: Page,
-    most: Pixels,
+    (page_width, most): (Pixels, Pixels),
     area: Bounds<Pixels>,
     away: f32,
     window: &mut Window,
@@ -610,16 +659,54 @@ fn settle(
     let spare = results
         .spare
         .filter(|_| !foot.is_some_and(|p| p.came.is_some()));
+    // Scrolling a reader can use up its spare space. Keep the target where it was
+    // until another action or a change of window size asks for a fresh placement.
+    let held = foot.filter(|last| moved && last.page_width == page_width);
+    let column = held.map_or(results.column.take(), |last| last.column);
+    let held = held.is_some();
     let last = last.map(|last| last.bar);
+    let tiles = std::mem::take(&mut results.tiles);
+    let grid_top = results.grid_top;
+    let expands = results.count > 1;
     // The bar does not get smaller under the pointer.
     let wide = last.map_or(natural.width, |last| last.size.width.max(natural.width));
     let wide = if open { most } else { wide.ceil().min(most) };
     let wide = spare.map_or(wide, |space| wide.min(space.size.width));
-    let bar = bar.layout_as_root(size(wide.into(), MaxContent), window, cx);
-    let place = match spare {
-        Some(line) => Bounds::new(point(line.left(), line.center().y - bar.height / 2.), bar),
-        None => place(bar, area, &clear, bottom),
+    let measure = |bar: &mut AnyElement, width: Pixels, window: &mut Window, cx: &mut App| {
+        bar.layout_as_root(size(width.into(), MaxContent), window, cx)
     };
+    let column = column.filter(|room| {
+        spare.is_none()
+            && room.size.width >= wide.min(MIN_TARGET * 10.)
+    });
+    let preferred = column.and_then(|room| {
+        let width = wide.min(room.size.width);
+        let measured = measure(bar, width, window, cx);
+        let mut lane = area;
+        lane.origin.x = room.left() - M;
+        let at = place(measured, lane, &clear, bottom);
+        (at.top() >= room.top() && at.bottom() <= room.bottom()
+            && (held || !tiles.iter().any(|tile| tile.intersects(&at)))
+            && !clear.iter().any(|thing| meets(thing, &at)))
+            .then_some(at)
+    });
+    let place = preferred.unwrap_or_else(|| {
+        let measured = measure(bar, wide, window, cx);
+        if let Some(line) = spare {
+            return Bounds::new(point(line.left(), line.center().y - measured.height / 2.), measured);
+        }
+        let usual = place(measured, area, &clear, bottom);
+        // Leave room to unfold the older results at the same bottom edge.
+        let full = Bounds::new(point(usual.left(), usual.bottom() - list_height()), size(most, list_height()));
+        if !moved && expands && tiles.iter().any(|tile| tile.intersects(&full))
+            && !tiles.iter().any(|tile| came.pressed && tile.contains(&came.at))
+            && let Some(top) = tiles.iter().map(|tile| tile.top()).min()
+            && top - S - list_height().max(measured.height) >= grid_top
+        {
+            return place(measured, area, &clear, Some(top - S));
+        }
+        usual
+    });
     if last != Some(place) {
         // What the bar covers was laid out before it.
         super::refresh_next_frame(window);
@@ -630,12 +717,18 @@ fn settle(
         foot: area.bottom(),
         bar: place,
         in_header: spare.is_some(),
+        column: preferred.and(column),
+        page_width,
         came: Some(came),
         newest: results.newest,
     });
     // A header only has room for the fade. A bar at the foot also rises into place.
     let rise = if spare.is_some() { px(0.) } else { S * away };
     Some(place.origin + point(px(0.), rise))
+}
+
+fn list_height() -> Pixels {
+    (Density::Read.row() + S) * 4. + S * 2.
 }
 
 /// What Ctrl+Z said, over the results.
@@ -659,7 +752,7 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         .flex_col()
         // Four rows. More rows scroll.
         .when(open, |bar| {
-            bar.max_h((Density::Read.row() + S) * 4. + S * 2.)
+            bar.max_h(list_height())
         })
         .px(M)
         .id("window-results")

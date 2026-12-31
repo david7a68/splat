@@ -1719,6 +1719,11 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         assert_eq!(shell.expect_unclipped(&field), empty);
         assert_eq!(die(shell), before);
         shell.expect_unclipped("Use roll · Rival Track");
+        let bar = shell.expect_unclipped("Window results");
+        let done = shell.target_starting("Done: ");
+        let finish = shell.expect_unclipped(&done);
+        assert!(!bar.intersects(&finish));
+        assert!(!bar.intersects(&tile_box(shell, "look")));
         shell.capture_layout("tracker-tile-roll");
         shell.press("enter");
         shell.expect_words("Next Keyring · 1 of 3 rolled");
@@ -1767,12 +1772,16 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.capture("screen-trackers-lookup__hidden__1920x1080");
     let narrow = lookup.replace("\"cols\": 8", "\"cols\": 4");
     shell.resize(960., 640.);
+    let bar = shell.expect_unclipped("Window results");
+    assert!(!bar.intersects(&tile_box(&mut shell, "none")));
     shell.capture_step("screen-trackers-lookup__resized");
     expect_actions_clear(&mut shell);
     write_screen(&mut shell, &format!("{}{narrow} ] }} ] }}", &file[..none]));
     let find = shell.expect_unclipped("Find a tracker");
     let show = shell.expect_unclipped("id:trackers-show-due");
     assert!(show.top() >= find.bottom(), "each has its own line");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(!bar.intersects(&tile_box(&mut shell, "none")));
     shell.capture("screen-trackers-lookup__narrow__960x640");
     expect_actions_clear(&mut shell);
     shell.resize(1920., 1080.);

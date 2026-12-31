@@ -292,8 +292,11 @@ pub(super) fn render(
         .children(head)
         .child(kit::layer::room_end())
         .child(lower.child(note));
+    // The next recording or planned fight can be anywhere in the left column.
+    let list = aside && panel == Panel::Recordings || beside && !aside;
     let draft = kit::v_flex()
         .size_full()
+        .when(list, |draft| draft.relative().child(kit::results::prefer_column()))
         .children(line.map(|line| {
             kit::flex_row()
                 .flex_none()
