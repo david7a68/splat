@@ -360,6 +360,8 @@ pub struct Gone {
 pub struct RowLine {
     pub key: String,
     pub name: String,
+    /// The displayed owner of an edit, including the row for repeated names.
+    pub owner: String,
     pub base: String,
     pub creature: Option<Uuid>,
     pub level: Option<u64>,
@@ -379,11 +381,25 @@ pub struct RowLine {
 }
 
 impl RowLine {
+    fn named(lines: impl Iterator<Item = Self>) -> Vec<Self> {
+        let mut lines: Vec<_> = lines.collect();
+        let mut counts = HashMap::new();
+        for line in &lines {
+            *counts.entry(line.name.clone()).or_insert(0) += 1;
+        }
+        for (at, line) in lines.iter_mut().enumerate() {
+            if counts[&line.name] > 1 {
+                line.owner = format!("{} (row {})", line.name, at + 1);
+            }
+        }
+        lines
+    }
+
     pub fn title(&self) -> String {
         if self.count > 1 && self.gone.is_some() {
-            format!("{} × {}", self.count, self.name)
+            format!("{} × {}", self.count, self.owner)
         } else {
-            self.name.clone()
+            self.owner.clone()
         }
     }
 }
@@ -501,6 +517,7 @@ impl Snapshot {
         RowLine {
             key: row.key.clone(),
             base: row.base_name(self),
+            owner: name.clone(),
             name,
             creature: entry.map(|entry| entry.id),
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
@@ -562,7 +579,7 @@ impl Encounters {
             }
             line
         });
-        lines.collect()
+        RowLine::named(lines)
     }
 
     pub fn member_lines(&self, ctx: &StateContext, group: Uuid) -> Vec<RowLine> {
@@ -590,6 +607,6 @@ impl Encounters {
             line.fault = row.npc_fault(&mut people, snapshot).or(fault);
             line
         });
-        lines.collect()
+        RowLine::named(lines)
     }
 }

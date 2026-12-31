@@ -439,6 +439,9 @@ pub struct Doc<M> {
     loot_before: Option<String>,
     /// What the DM typed that is not a value yet, by `row:field`.
     pub typed: BTreeMap<String, String>,
+    /// Field identities travel with this opening and its Undo history.
+    #[serde(skip)]
+    pub(super) loot_fields: HashMap<String, view::LootFields>,
     #[serde(skip)]
     pub(super) disk: disk::Conflict,
     #[serde(skip)]
@@ -482,6 +485,7 @@ impl<M: Kind> Doc<M> {
             loot_owned: false,
             loot_before: None,
             typed: BTreeMap::new(),
+            loot_fields: HashMap::new(),
             disk: Default::default(),
             parsed: Default::default(),
             loot_heading: Default::default(),
@@ -883,6 +887,11 @@ impl<M: Kind> Doc<M> {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
         }
         fresh.typed = std::mem::take(&mut self.typed);
+        fresh.loot_fields = std::mem::take(&mut self.loot_fields);
+        fresh
+            .loot_fields
+            .values_mut()
+            .for_each(view::LootFields::reread);
         fresh.disk = std::mem::take(&mut self.disk);
         *self = fresh;
         Ok(())

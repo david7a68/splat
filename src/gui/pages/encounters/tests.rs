@@ -3296,6 +3296,13 @@ fn the_row_and_its_fold_show_the_same_changes() {
                 title.right() <= button.right() + px(1.),
                 "the whole summary fits"
             );
+            assert!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(words, _)| words.contains("Ember Cultist (row 6)")),
+                "the open row still shows which cultist is being edited"
+            );
             shell.capture("encounter-fold__changes__960x640");
         }
     }
@@ -4876,6 +4883,27 @@ fn the_encounters_loot_list() {
     shell.press("escape");
     shell.expect_focus(&menu);
     shell.click("Undo add loot");
+    // Remove the first of two linked items, then edit the one that took its place.
+    shell.click("Increase loot quantity");
+    shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.press("enter");
+    shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.press("enter");
+    let two = loot(&mut shell);
+    assert_eq!(two.len(), line + 1);
+    assert_ne!(two[line - 1], two[line]);
+    shell.click(&menu);
+    shell.press("r enter");
+    let mut remaining = two.clone();
+    remaining.remove(line - 1);
+    assert_eq!(loot(&mut shell), remaining);
+    shell.expect_focus(&menu);
+    shell.press("enter e enter");
+    shell.expect_focus(&format!("the encounter loot line {line}"));
+    shell.press("escape");
+    shell.expect_focus(&menu);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(loot(&mut shell), before);
     for replacement in ["", "A brass key"] {
         shell.type_in("Add loot to the encounter", "Veilglass");
         shell.press("enter");
@@ -5084,7 +5112,39 @@ fn the_encounters_loot_list() {
     let replaced = loot(&mut shell);
     assert_eq!(replaced[..rolled.len()], rolled);
     assert_ne!(replaced[rolled.len()], "Roll gems");
+    shell.click("Undo change loot");
+    let pair = loot(&mut shell);
+    shell.click_starting(&format!("Roll gems now for the encounter loot line {at}"));
+    shell.click(&format!("Remove the encounter loot line {at}"));
+    shell.click("Replace roll");
+    assert_eq!(
+        loot(&mut shell),
+        rolled,
+        "the other equal roll stays for play"
+    );
+    shell.expect_words("The loot changed. Review the roll as new loot.");
+    shell.click("Add to loot");
+    assert_ne!(loot(&mut shell)[at - 1], "Roll gems");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(loot(&mut shell), pair);
+    // Move the second roll up by one. Both the surviving lines now have the same words.
+    shell.click_starting(&format!("Roll gems now for the encounter loot line {at}"));
+    shell.click("Remove the encounter loot line 1");
+    shell.click("Replace roll");
+    assert_eq!(loot(&mut shell)[0], "Roll gems");
+    assert_ne!(loot(&mut shell)[1], "Roll gems");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(loot(&mut shell), pair);
     shell.click("Back to participants");
+    // A second click at the same place cannot remove the identical roll that moved up.
+    let point = shell
+        .expect_unclipped("Remove the encounter loot line 2")
+        .center();
+    shell.click_at_count(point, 1);
+    shell.click_at_count(point, 2);
+    assert_eq!(loot(&mut shell), rolled);
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), pair);
     shell.click(&format!("Remove the encounter loot line {at}"));
     assert_eq!(loot(&mut shell), rolled);
     shell.click("Remove the encounter loot line 1");
@@ -5093,6 +5153,35 @@ fn the_encounters_loot_list() {
     shell.press("enter");
     let at = loot(&mut shell).len();
     let quantity = format!("Quantity for the encounter loot line {at}");
+    shell.type_in("Add loot to the encounter", "5× silk scarves");
+    shell.press("enter");
+    let scarves = loot(&mut shell);
+    let second = format!("Quantity for the encounter loot line {}", at + 1);
+    for (bad, removed, expected, original) in
+        [(&quantity, at, "5", "2"), (&second, at + 1, "2", "5")]
+    {
+        shell.replace_in(bad, "0");
+        shell.press("tab");
+        shell.click(&format!("Remove the encounter loot line {removed}"));
+        shell.click(&quantity);
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard(expected, "the other line keeps its quantity");
+        shell.click("Undo remove loot");
+        assert_eq!(loot(&mut shell), scarves);
+        shell.replace_in(bad, original);
+        shell.press("tab");
+    }
+    shell.replace_in(&second, "0");
+    shell.press("tab");
+    shell.click(&format!("Remove the encounter loot line {at}"));
+    shell.click(&quantity);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("0", "the rejected count follows its own line");
+    shell.click("Undo remove loot");
+    shell.click(&second);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("0", "Undo keeps the rejection on the second line");
+    shell.click(&format!("Remove the encounter loot line {}", at + 1));
     shell.type_in("Add loot to the encounter", "a painted token");
     shell.replace_in(&quantity, "many");
     shell.replace_in("loot quantity", "several");
@@ -5172,6 +5261,19 @@ fn the_encounters_loot_list() {
         !shell.encounter_dirty(),
         "no empty description left to correct"
     );
+    // After removal, another Enter acts at the same place.
+    let three = loot(&mut shell);
+    assert_eq!(three.len(), 3);
+    let remove = "Remove the encounter loot line 2";
+    shell.click("the encounter loot line 1");
+    shell.tab_into(remove, 10);
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), [three[0].clone(), three[2].clone()]);
+    shell.expect_focus(remove);
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), three[..1]);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(loot(&mut shell), three);
     shell.click("All items for the encounter");
     shell.expect_unclipped("Back to participants");
     let prose = std::fs::read_to_string(&path)
@@ -5200,6 +5302,47 @@ fn the_encounters_loot_list() {
             && shell.shows_text("Loot contains more than a list. Edit it in Read-aloud and notes."),
         "a late Add keeps the typed words and explains the refusal"
     );
+}
+
+#[test]
+fn loot_names_the_row_of_each_creature_with_the_same_name() {
+    let mut shell = Shell::sized("loot-owners", Seed::Loot, 1200., 1400.);
+    ready(&mut shell);
+    reads_done(&mut shell);
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    let wolves: Vec<_> = shell
+        .roster_lines()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, row)| row.name == "Cinder Wolf")
+        .map(|(at, row)| (format!("Cinder Wolf (row {})", at + 1), row.key))
+        .collect();
+    assert_eq!(wolves.len(), 2);
+    for (owner, key) in &wolves {
+        let edit = format!("Edit {owner}");
+        shell.expect_target(&edit, "Edit tells the two wolves apart");
+        shell.click(&edit);
+        shell.click_starting("More changes");
+        shell.expect_words(&format!("Loot for {owner}"));
+        shell.click(&format!("All items for {owner}"));
+        shell.expect_words(&format!("Items for {owner}"));
+        shell.type_in(&format!("Add loot to {owner}"), "Veilglass");
+        shell.click("Increase loot quantity");
+        shell.click(&format!("Add Veilglass Lantern to {owner}"));
+        shell.expect_contains(&format!("Added “2× Veilglass Lantern” to {owner}."));
+        let added = shell.read_app(|app| app.encounters.loot(key));
+        assert_eq!(added.len(), 1);
+        assert!(added[0].contains("Veilglass Lantern"));
+        shell.click("Done with changes");
+    }
+    let held = |shell: &mut Shell| {
+        shell.read_app(|app| [0, 1].map(|at| app.encounters.loot(&wolves[at].1)))
+    };
+    let both = held(&mut shell);
+    shell.click("Undo add loot");
+    assert_eq!(held(&mut shell), [both[0].clone(), Vec::new()]);
+    shell.press("ctrl-shift-z");
+    assert_eq!(held(&mut shell), both);
 }
 
 #[test]
@@ -5662,6 +5805,14 @@ fn browse_loot_sources() {
                 Some(expected.as_str())
             );
             shell.click("Undo add loot");
+            assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), held);
+            shell.press("ctrl-shift-z");
+            assert_eq!(
+                shell.read_app(|app| app.encounters.loot(&key)),
+                now,
+                "Redo restores the exact link and quantity"
+            );
+            shell.press("ctrl-z");
             assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), held);
             (rows, width)
         },

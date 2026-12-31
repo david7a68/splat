@@ -3852,10 +3852,14 @@ dismisses it or leaves the editor. Undo of a discard brings the draft back with 
 ### Loot lists
 
 One editor holds both `Encounter loot` and, in `More changes`, `Loot for Ember Cultist`. Name the owner at
-the field, in the picker and in the result. When a row has several creatures, say `each of 3` so the DM
-knows that each carries the loot. Each line starts with a count of items or rolls.
+the field, in the picker and in the result. When a name repeats in the roster or a group, include the row
+number in that name and on Edit, as in `Cinder Wolf (row 6)`. When a row has several creatures, say
+`each of 3` so the DM knows that each carries the loot. Each line starts with a count of items or rolls.
+The field and any rejected count follow their line when another line moves or goes away.
 Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
 A quantity above one is part of the words (`2× A pearl`).
+Undo and Redo of an addition, removal or replacement check only that owner’s list, including unfinished
+descriptions. They restore the exact links and quantities and keep other owners’ changes.
 
 The field below the lines takes a description. While the DM types it suggests roll tables, then items. Down
 chooses a suggestion, and Enter without a choice adds the words as they are. `Enter` stands on the button that
@@ -3876,7 +3880,8 @@ aloud, the added line and the results of adding and removing it. Keep Add beside
 The list of tables starts with the keyboard in its search. A row says the last heading above the table, or
 the name of the file, and the dice. Two equal names add the file and the key (`table_labels`), which are in each hint. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
 time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
-another table and a roll now, which replaces that line. When the line is gone, the results become new loot. A
+another table and a roll now, which replaces only that line. If the line goes away or changes, keep the results
+for review and offer `Add to loot`, even when another line has the same words. A
 lower count hides results and draws none again when it goes back up. A result that is empty or names another
 roll has to be added by hand. A missing or faulty table says why it cannot roll.
 
