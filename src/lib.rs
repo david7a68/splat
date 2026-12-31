@@ -1344,10 +1344,8 @@ impl Splat {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
                 self.show_copy_dialog(Some(dialog));
             }
-            Ask::Manifest => {
-                self.campaign_content.refresh_destination();
-                self.timeline.open(None);
-            }
+            // Sessions opens the Timeline with its folder in the same poll.
+            Ask::Manifest => self.campaign_content.refresh_destination(),
             Ask::CampaignWritten => {
                 // The encounters show the plans of the session notes.
                 self.sessions.check_files();

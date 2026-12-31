@@ -233,11 +233,7 @@ impl Encounters {
             .filter(|d| d.id == id && d.key == opening)
             .ok_or(CHANGED)?;
         let (rows, typed) = draft.doc.table();
-        let at = rows
-            .iter()
-            .position(|row| row == made)
-            .filter(|_| !half_typed(typed, &made.key))
-            .ok_or(CHANGED)?;
+        let at = edit::untouched(rows, typed, made).ok_or(CHANGED)?;
         if let Some(was) = was {
             rows[at] = was.clone();
         } else {

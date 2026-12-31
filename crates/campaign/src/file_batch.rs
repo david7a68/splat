@@ -449,12 +449,17 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
 
     /// A later write of Splat ends the Undo of words. A removed file can come back as long as its
     /// path is free: the act holds the only copy of its words.
-    pub fn undo(&self) -> Result<(), String> {
+    pub fn check_receipts(&self) -> Result<(), String> {
         let mut files = self.files.iter().zip(&self.receipts);
         let again = files.find(|(file, at)| file.after.bytes().is_some() && at.ended());
         if let Some((file, _)) = again {
             return Err(Refusal::Changed.words(&file.path));
         }
+        Ok(())
+    }
+
+    pub fn undo(&self) -> Result<(), String> {
+        self.check_receipts()?;
         self.write_back()
     }
 

@@ -2641,10 +2641,15 @@ first entry form. Discard in New package has Undo.
 The warning names the original and offers `Add as a new package`. That form takes the use box, the new name
 and `Add package`. Start the use box off when the original is in use. Before Add, explain that only the
 copied folder gets new IDs, keys and updated internal links. The box controls whether the campaign uses the
-copy. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
+copy. Cancel keeps the typed name. `Add package` and Enter check the folder, ID and name of the copy
+that `Add folder` found, also after a restart. If any changed, name the file and keep the form and
+the typed name. A retry checks the same copy. Keep unrelated edits in the files.
+`Add package` writes new package and entry IDs, with one Undo for
 all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
-package refuses while a campaign uses the package, and names that campaign. If a campaign appears inside
+package refuses while a campaign uses the package, and names that campaign. Save the registration, the
+copied files and the campaign’s choice together. If Undo cannot save settings, keep the copy, the choice
+and any encounter changes intact for another attempt. If a campaign appears inside
 the copy, `Add package`, `Use the copy in encounters` and `Undo add` name its file and wait. An empty or
 damaged campaign file still protects its folder until the DM repairs it or moves the campaign out.
 
@@ -2727,11 +2732,20 @@ campaign shows as a relative path. The encounter and group folders must stay ins
 Campaign Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM
 to update path links after a move by hand. The help of each folder starts with what the folder holds.
 
-**Files that a change leaves behind.** Count files and symbolic links separately in the session folder.
+**Session folder.** Check the setting the DM edited against the current campaign file before saving
+or moving. If it changed, name the file and the saved path. Keep the typed path. `Review saved folder`
+opens that folder and asks again about its files. `Discard` opens it and drops the typed path. Neither
+choice writes the setting. Change the field, Session list and Timeline together. When a switch has to
+wait, name the active folder and say why. If the old folder is missing, the DM can save its existing
+new location without moving anything. A read error does not mean the folder is missing.
+
+**Files that a change leaves behind.** Name both paths and count files and symbolic links separately in
+the session folder. Check the files again on either choice. If they changed, ask again even when
+the count is the same. Report the number of files moved.
 Count each linked Markdown file or folder once. Even for a link alone, explain that `Save without moving`
 shows files from the new folder. The session list skips linked files and folders. Templates, recordings
-and the Timeline can still use links. Tell the DM to move links by hand. A link stops the move and leaves
-`Save without moving` available. For several links, give the number and the first path to check.
+and the Timeline can still use links. Before the press, name the first link and tell the DM to move
+links by hand. Disable `Move files and save` and leave `Save without moving` available.
 An unreadable session file stops either change. Give paths from the session folder in both refusals.
 
 The run folder counts saved runs, unreadable files and other campaigns' runs separately. If Splat
@@ -3664,8 +3678,10 @@ the rows: `Choose replacements for the 2 Cinder Wolf rows before you save or sta
 **The creature form** opens in the place of the finder for `New creature…`, `Make it yours`, `Edit creature` and
 `Set CR`. Only `Save creature` writes the note and puts the creature in the row. A closed form leaves no file.
 The row that waits for a copy says `Copy goes here`. When that row is gone, the DM chooses `Use a new row`. Save
-writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. The Undo of a new
-creature removes its note, and refuses while an encounter or a group uses it.
+writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. Undo of a new
+creature removes its note and the row it added, if the original table is still open and the row is untouched.
+Unfinished input counts as a change. Any other use in a draft or saved roster stops Undo. A row that now
+holds another creature stays.
 
 **The layout.** Below 760 px of page width, the roster and the finder take turns under two tabs, with the rating
 beside the tabs. From there up, the finder stands at the right with a width that the DM can drag. The text is
@@ -6284,7 +6300,9 @@ apply](#how-settings-apply) for saving.
   then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
   campaign`. Before changing any file, check that the copy holds only the campaign the DM chose and that
   the session and run folders stay inside the copy without symbolic links. If a check fails, name the file
-  or setting and keep the form open. If sync empties a second campaign file that Add has seen, protect its
+  or setting and keep the form open. Save the copy’s new IDs and links together with its registration.
+  If `Undo add campaign` cannot save settings, keep the copy open with its new IDs and let the DM retry.
+  If sync empties a second campaign file that Add has seen, protect its
   folder until the other campaign moves out, an ordinary note replaces the file or the window closes.
   Keep that protection when the DM chooses another folder, discards the form or starts a D&D Beyond
   import. An empty file alone does not identify a campaign. `Cancel` closes an empty form. After

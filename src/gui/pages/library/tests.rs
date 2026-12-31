@@ -7726,6 +7726,18 @@ fn package_folder_copied() {
     shell.capture("package-folder-copied__05-copied-package-registration-cancelled__1200x800");
     shell.click("Add as a new package");
     shell.replace_in("New package name", "Ashen Reaches");
+    let manifest = copied.join("Package.md");
+    let changed = read(&manifest).replace("Ashen Marches", "Outside");
+    std::fs::write(&manifest, &changed).unwrap();
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(read(&manifest), changed);
+    assert_eq!(modules(&mut shell), 1);
+    shell.expect_contains("Package.md");
+    shell.expect_unclipped("New package name");
+    assert!(shell.read_app(|app| app.library.package.copy_name == "Ashen Reaches"));
+    shell.capture("package-folder-copied__05a-name-changed-on-disk__1200x800");
+    std::fs::write(&manifest, &before).unwrap();
     shell.click("Add package");
     loaded(&mut shell);
     let registered = "Added “Ashen Reaches”, with no entries chosen for this campaign.";
