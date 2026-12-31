@@ -240,10 +240,18 @@ fn gallery_layouts() {
         shell.expect_unclipped("Add Lina to the roster");
         shell.capture_layout("gallery-roster");
         shell.scroll_into_view("Copy text");
-        shell.expect_unclipped("Copy text");
+        let copy = shell.expect_unclipped("Copy text");
         shell.capture_layout("gallery-redo-copy");
         shell.click("Copy text");
         shell.expect_clipboard("Follow the river at dusk.", "copy the saved card");
+        shell.turn_wheel(copy.center(), -1e5);
+        let short = shell.expect_unclipped("Directions");
+        shell.replace_in("Directions", "North\nWest\nSouth\nEast\nUp\nDown");
+        shell.settle();
+        let long = shell.expect_unclipped("Directions");
+        let help = shell.expect_text("Add a line for each turn.".into());
+        assert!(long.size.height > short.size.height && long.bottom() <= help.top());
+        shell.capture_layout("gallery-directions");
         (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);
