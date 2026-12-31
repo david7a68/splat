@@ -317,6 +317,32 @@ fn amount_field(shell: &mut Shell, tile: &str, name: &str, key: &str) -> Bounds<
     field
 }
 
+#[test]
+fn a_hidden_tracker_undo_asks_first_and_shows_one_refusal_by_the_retry() {
+    let mut shell = race("screen-tracker-refusal", SIZES[1]);
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "Crowd loves it");
+    shell.press("ctrl-t");
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.press("alt-1 ctrl-z");
+    shell.expect_words("Trackers · Crowd Favor changed to 1. Press again to undo.");
+    assert_eq!(value(&mut shell, "favor", None), 1);
+    let file = note(&mut shell);
+    let rules = fs::read_to_string(&file).unwrap();
+    fs::write(file, rules.replace("goal: 120", "goal: 121")).unwrap();
+    shell.press("ctrl-z");
+    shell.settle();
+    let why = "The house rule note changed. Check it. Use the Undo button to try again.";
+    assert!(footer_words(&mut shell).contains(why));
+    assert_eq!(painted(&mut shell).matches(why).count(), 1);
+    assert_eq!(value(&mut shell, "favor", None), 1);
+    let retry = Query::under("screen-results", "Undo: Crowd loves it");
+    shell.expect_unclipped(retry);
+    shell.capture_step("screen-tracker-refusal__undo");
+    shell.click("Undo: Crowd loves it");
+    assert_eq!(value(&mut shell, "favor", None), 0);
+}
+
 /// An amount goes only to the action and the session it was typed for.
 #[test]
 fn an_amount_is_refused_when_its_action_or_session_changed() {

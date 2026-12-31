@@ -323,6 +323,8 @@ pub(crate) struct Keys {
     /// again, also when that press took no act: it met the lock, or a change was still being saved.
     confirmed: Option<ResultOrder>,
     pub notice: Option<String>,
+    /// The pane can show this refusal for the first time on the next draw.
+    refusal: Option<ResultOrder>,
     /// The act that the last press took or named.
     #[cfg(test)]
     pub answered: Option<ResultOrder>,
@@ -440,6 +442,13 @@ pub(super) fn direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
 }
 
 impl SplatRoot {
+    /// A hidden action needs a question. Its answer may already be beside the retry button.
+    pub(crate) fn settle_refusal(&mut self, cx: &Context<Self>) {
+        if self.undo.refusal.take().is_some_and(|id| super::results::shown_in_pane(cx, id)) {
+            self.undo.notice = None;
+        }
+    }
+
     /// A missing note or a changed canvas can hide its pane. Keep Copy in
     /// Recent actions even there, without presenting an undone act as done.
     pub(crate) fn report_redo_copies(&mut self, cx: &Context<Self>) {
@@ -594,6 +603,7 @@ impl SplatRoot {
         prior: Option<(ResultOrder, bool)>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.undo.refusal = None;
         let fight = taker == Taker::Fight;
         let covered = taker == (Taker::Latest { asks: true });
         if !fight && (self.app.party.reader.inventory.writing() || self.app.writes_campaign()) {
@@ -667,6 +677,7 @@ impl SplatRoot {
         }
         // A visible owner already shows the reason.
         let why = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
+        self.undo.refusal = (!redo).then_some(id);
         // A refused Undo keeps its button in its own pane, outside Recent actions.
         if !redo
             && matches!(site, Trackers | History)

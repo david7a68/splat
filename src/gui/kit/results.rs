@@ -29,8 +29,8 @@ pub(super) struct Results {
     lines: RefCell<HashMap<ResultOrder, Line>>,
     /// Undo buttons in view in this window, including those in Recent actions.
     undo_buttons: Vec<ResultOrder>,
-    /// The newest refusal or question that a pane shows in this frame.
-    local: Cell<ResultOrder>,
+    /// Refusals and questions that panes show in this frame.
+    local: RefCell<Vec<ResultOrder>>,
     /// The newest one that a pane has shown.
     told: ResultOrder,
     beside: Option<Pixels>,
@@ -99,7 +99,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.root = Some(owner);
     layers.results.lines.get_mut().clear();
     layers.results.undo_buttons.clear();
-    layers.results.local.take();
+    layers.results.local.get_mut().clear();
     layers.results.beside = None;
     layers.results.spare = None;
     layers.results.clear.clear();
@@ -373,8 +373,11 @@ pub(crate) fn report(
 
 /// A pane shows a refusal or a question at its foot, where the results lie.
 pub(crate) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) {
-    let local = &layer::for_root(cx).results.local;
-    local.set(local.get().max(order));
+    layer::for_root(cx).results.local.borrow_mut().push(order);
+}
+
+pub(super) fn shown_in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
+    layer::for_root(cx).results.local.borrow().contains(&order)
 }
 
 pub(super) fn addition(
@@ -666,8 +669,9 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
 fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> {
     let results = &mut layer::of(window, cx).results;
     let mut lines = results.lines.take();
-    let asks = results.local.get() > results.told;
-    results.told = results.told.max(results.local.get());
+    let local = results.local.get_mut().iter().copied().max().unwrap_or_default();
+    let asks = local > results.told;
+    results.told = results.told.max(local);
     let available = lines.keys().copied().max();
     results.fewer = lines.len() < results.count;
     results.count = lines.len();
