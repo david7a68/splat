@@ -1792,7 +1792,11 @@ fn expect_setup_when(shell: &mut Shell, when: &str) {
 #[test]
 fn setup_shows_the_day_round_one_will_use() {
     setup_on_the_road("plan-setup-day", [0, 24], ["Day 1", "Day 2"]);
-    setup_on_the_road("plan-setup-watch", [8, 16], ["Day 1, 08:00", "Day 1, 16:00"]);
+    setup_on_the_road(
+        "plan-setup-watch",
+        [8, 16],
+        ["Day 1, 08:00", "Day 1, 16:00"],
+    );
 }
 
 fn setup_on_the_road(tag: &str, [early, late]: [u64; 2], [first, second]: [&str; 2]) {
@@ -1801,7 +1805,10 @@ fn setup_on_the_road(tag: &str, [early, late]: [u64; 2], [first, second]: [&str;
         shell.click("Travel");
         for (check, when) in checks.into_iter().zip([first, second]) {
             shell.expect_target(&format!("Clear the check for {when}"), "each saved roll");
-            shell.expect_target(&format!("Plan “Shrine of Cinders” for {when}"), "each offer");
+            shell.expect_target(
+                &format!("Plan “Shrine of Cinders” for {when}"),
+                "each offer",
+            );
             let plan = format!(
                 "id:plan-checks-{journey}-plan-Shrine of Cinders-{}",
                 check.label

@@ -759,9 +759,15 @@ mod tests {
         labels(&book, true);
         let change = book.acts.of(&out).unwrap().id;
         let check = book.events()[1].checks[1].clone();
-        assert_eq!(apply(&mut book, &out, &Act::Clear(check), &tables), Ok(true));
+        assert_eq!(
+            apply(&mut book, &out, &Act::Clear(check), &tables),
+            Ok(true)
+        );
         let clear = book.acts.of(&out).unwrap();
-        assert_eq!(clear.words, "Day 1, 08:00 · Outward (event 2) · Check cleared.");
+        assert_eq!(
+            clear.words,
+            "Day 1, 08:00 · Outward (event 2) · Check cleared."
+        );
         assert_eq!(
             clear.undo.as_deref(),
             Some("Undo clear check · Day 1, 08:00 · Outward (event 2)")
