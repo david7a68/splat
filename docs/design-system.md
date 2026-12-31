@@ -6121,9 +6121,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Quick-action, Trackers and Due tiles
 
-For Undo and Redo, a tracker action is in view when Trackers is open or the DM can see its own result,
-value or Quick action. The Due tile shows notice actions. Another grid, a hidden tab and an Arrange
-preview do not count.
+For Undo and Redo, a tracker action is in view when Trackers is open or the DM can see its whole
+Undo button, value or Quick action. A Due tile counts only while the text of that notice is in view.
+An empty tile, a clipped control, another grid, a hidden tab and an Arrange preview do not count.
 
 - **Quick actions** shows the tracker actions chosen in its settings, nine at most, one for each digit. The form
   has a checkbox for each action in play and, beside it, the key order with Move up and Move down. The digits 1

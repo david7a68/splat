@@ -143,7 +143,8 @@ impl Press {
         match target {
             Target::Line(line) => self.made.object == *line,
             Target::Quick(action) => self.quick.as_ref() == Some(action),
-            Target::Due => self.made.notice.is_some(),
+            // Done can put changes before the notice. A series starts with its displayed day.
+            Target::Due(id) => head(&self.made.entries).and_then(Entry::notice) == Some(id),
         }
     }
 }
@@ -151,7 +152,7 @@ impl Press {
 pub enum Target {
     Line(String),
     Quick(ActionRef),
-    Due,
+    Due(NoticeRef),
 }
 
 fn due_ids(rows: &[DueRow]) -> HashSet<&NoticeRef> {

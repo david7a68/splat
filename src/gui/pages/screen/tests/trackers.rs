@@ -66,6 +66,69 @@ fn clock(shell: &mut Shell) -> i64 {
 }
 
 #[test]
+fn only_a_whole_quick_action_skips_the_undo_and_redo_question() {
+    let mut shell = race("screen-quick-clipped", crate::gui::WINDOW_SIZE);
+    write_screen(&mut shell, &tiles_file().replacen(RACE_ACTIONS, "[]", 1));
+    shell.press("ctrl-t");
+    shell.click(Query::under("trackers-scroll", "Fight minute…"));
+    shell.type_text("2");
+    shell.press("enter ctrl-t");
+    assert_eq!(clock(&mut shell), 2);
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    for readable in [false, true] {
+        if readable {
+            write_screen(&mut shell, &tiles_file());
+            shell.expect_unclipped(in_table("quick", "Fight minute…"));
+        }
+        shell.press("alt-2");
+        shell.expect_no_target("Undo: Fight minute", "the result is closed");
+        let (button, view) = in_table("narrow", "Fight minute…").control();
+        assert!(button.intersects(&view) && button.bottom() > view.bottom());
+        for (key, verb, before, after) in [
+            ("ctrl-z", "undo", 2, 0),
+            ("ctrl-shift-z", "redo", 0, 2),
+        ] {
+            if !readable {
+                shell.press(key);
+                assert_eq!(clock(&mut shell), before, "only a sliver of the button");
+                shell.expect_contains(&format!(
+                    "Trackers · Elapsed race time changed to 2. Press again to {verb}."
+                ));
+            }
+            shell.press(key);
+            assert_eq!(clock(&mut shell), after, "{verb}, readable: {readable}");
+        }
+    }
+
+    // The value can also identify this press, but not when the scroll view cuts it.
+    let tiles = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "all", "col": 0, "row": 0, "cols": 4, "rows": 1, "tabs": [{ "id": "view", "kind": "trackers" }] },
+        { "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "due" }] }
+    ] } ] }"#;
+    write_screen(&mut shell, tiles);
+    shell.press("alt-2");
+    let value = "Elapsed race time: 2 / 120";
+    let count = shell.expect_unclipped(value);
+    let scroll = tab_state(&mut shell, "all", |tab| tab.body.clone());
+    shell.update_and_notify(|_| {
+        scroll.set_offset(gpui::point(px(0.), scroll.bounds().top() - count.center().y));
+    });
+    shell.settle();
+    let (count, view) = Query::from(value).control();
+    assert!(count.intersects(&view) && count.top() < view.top());
+    shell.press("ctrl-z");
+    assert_eq!(clock(&mut shell), 2);
+    shell.expect_contains("Press again to undo.");
+    shell.update_and_notify(|_| scroll.set_offset(Default::default()));
+    shell.settle();
+    shell.expect_unclipped(value);
+    shell.press("alt-2 ctrl-z");
+    assert_eq!(clock(&mut shell), 0);
+    shell.press("ctrl-shift-z");
+    assert_eq!(clock(&mut shell), 2);
+}
+
+#[test]
 fn a_quick_action_is_the_trackers_own_act() {
     let mut shell = race("screen-quick", SIZES[1]);
     let newest = |shell: &mut Shell| {
@@ -812,6 +875,20 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.press("ctrl-t alt-2 down tab tab enter");
     let favor = |shell: &mut Shell| value(shell, "favor", None);
     assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "Done");
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.press("alt-1 ctrl-z");
+    shell.expect_tile_text("due", super::super::tiles::NOTHING_DUE, "Bell is hidden");
+    assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1));
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert_eq!((shell.due_count(), favor(&mut shell)), (1, 0));
+    shell.expect_unclipped(in_table("due", "Done: Bell"));
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        (shell.due_count(), favor(&mut shell)),
+        (0, 1),
+        "Bell was in view"
+    );
     // B on Trackers: only the newest act has an Undo, and A stays.
     shell.press("ctrl-t");
     shell.click("Crowd loves it");
@@ -1221,6 +1298,14 @@ fn a_series_of_day_notices_goes_together_and_a_paused_clock_shows() {
     shell.press("alt-2 down shift-f10");
     shell.click("Dismiss 2 days of Market");
     assert_eq!(shell.due_count(), 1, "the other notice stays");
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.press("alt-1 ctrl-z");
+    assert_eq!(shell.due_count(), 1, "another notice does not show Market");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert_eq!(shell.due_count(), 2);
+    shell.press("ctrl-shift-z");
+    assert_eq!(shell.due_count(), 1, "the series was visible");
 }
 
 /// A key on a tile that is out of view shows it. Only the next one acts.

@@ -233,6 +233,14 @@ fn notice(room: &Room, due: &DueRow, controls: &RowControls) -> RowContent {
     let mut link = link.and_then(|words| controls.link(words, open.clone(), room));
     let under = link.take_if(|_| below);
     let words = kit::text::lines(Type::Body, c.text, due.words.clone(), lines);
+    let words = if room.arranging {
+        words
+    } else {
+        let target = crate::trackers::Target::Due(due.notice.id.clone());
+        words
+            .relative()
+            .child(super::super::tracker_target(room.root, target))
+    };
     let content = kit::v_flex()
         .min_w_0()
         .w_full()

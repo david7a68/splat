@@ -350,7 +350,7 @@ pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
 /// An owner can report a result long after its message has gone.
 pub(super) fn undo_target(order: ResultOrder) -> impl IntoElement {
     super::on_paint(move |bounds, window, cx| {
-        if bounds.intersects(&window.content_mask().bounds) {
+        if super::fully_visible(bounds, window) {
             layer::of(window, cx).results.undo_buttons.push(order);
         }
     })
