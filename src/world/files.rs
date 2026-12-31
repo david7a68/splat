@@ -291,17 +291,7 @@ impl Target {
     ) -> Result<Option<batch::Change>, String> {
         let unsaved = texts.unsaved_file(Some(self), index, campaign.id, &HashSet::new());
         if let Some(draft) = unsaved {
-            if let texts::DraftPart::Scene { label, .. } = &draft.part {
-                let file = match draft.path.as_str() {
-                    "" => String::new(),
-                    path => format!(" ({path})"),
-                };
-                return Err(format!(
-                    "{} stays because the unfinished scene {label}{file} links to it. Remove the link in Scene, then try Undo again.",
-                    self.path
-                ));
-            }
-            return Err(self.draft_refusal(&draft));
+            return Err(draft.refusal(&self.path, "Undo", None));
         }
         self.single(index)?;
         let skip = |path: &str| path == self.path || host == Some(path);
@@ -378,6 +368,7 @@ impl Target {
         campaign: &Campaign,
         edits: &PlannedEdits,
         writes: &[&str],
+        action: &str,
     ) -> Result<(), String> {
         check_linked(
             campaign,
@@ -389,24 +380,9 @@ impl Target {
         }
         let writes = writes.iter().copied().collect();
         match texts.unsaved_file(Some(self), index, campaign.id, &writes) {
-            Some(draft) if draft.path.is_empty() => Err(self.draft_refusal(&draft)),
-            Some(draft) => Err(draft.refusal()),
+            Some(draft) => Err(draft.refusal(&self.path, action, Some(&writes))),
             None => Ok(()),
         }
-    }
-
-    fn draft_refusal(&self, draft: &texts::Unsaved) -> String {
-        let path = draft.path.as_str();
-        let place = if path.is_empty() || path == self.path {
-            String::new()
-        } else {
-            format!(" in {path}")
-        };
-        format!(
-            "{} stays because you have unsaved changes{place}. {}",
-            self.path,
-            draft.next_step()
-        )
     }
 
     /// Whether an event is at this place by a name other than `dropped`.
@@ -447,8 +423,35 @@ impl texts::Unsaved {
         }
     }
 
-    fn refusal(&self) -> String {
-        format!("{} has unsaved words. {}", self.path, self.next_step())
+    /// With no writes, Undo of creation needs the note to be unused. Otherwise a scene
+    /// can also block the act because it would change the session file under that scene.
+    fn refusal(&self, target: &str, action: &str, writes: Option<&HashSet<&str>>) -> String {
+        let path = self.path.as_str();
+        if let texts::DraftPart::Scene { label, .. } = &self.part {
+            if path.is_empty() {
+                return format!(
+                    "{target} stays because the unfinished scene {label} links to it. Restore the session and remove the link in Scene, then try {action} again."
+                );
+            }
+            let scene = format!("the unfinished scene {label} ({path})");
+            if writes.is_some_and(|files| files.contains(path)) {
+                return format!(
+                    "To change {target}, Splat must also change the session file for {scene}. Open Scene and add the scene to the plan or clear the field, then try {action} again."
+                );
+            }
+            return format!(
+                "{target} stays because {scene} links to it. Remove the link in Scene, then try {action} again."
+            );
+        }
+        if writes.is_some() && !path.is_empty() {
+            return format!("{path} has unsaved words. {}", self.next_step());
+        }
+        let place = if path.is_empty() || path == target {
+            String::new()
+        } else {
+            format!(" in {path}")
+        };
+        format!("{target} stays because you have unsaved changes{place}. {}", self.next_step())
     }
 }
 
@@ -699,8 +702,18 @@ impl Files {
     /// the rename that this one takes back. The words say what followed.
     pub fn move_canvas<T>(
         &mut self,
+        paths: [&str; 2],
+        undo: Option<&LinkEdits>,
+        save: impl FnOnce() -> Result<T, String>,
+    ) -> Result<(T, String, LinkEdits), String> {
+        self.move_canvas_for(paths, undo, "Rename", save)
+    }
+
+    fn move_canvas_for<T>(
+        &mut self,
         [from, to]: [&str; 2],
         undo: Option<&LinkEdits>,
+        forward: &str,
         save: impl FnOnce() -> Result<T, String>,
     ) -> Result<(T, String, LinkEdits), String> {
         let (campaign, index) = self.fresh()?;
@@ -723,10 +736,8 @@ impl Files {
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
         if let Some(draft) = waits {
-            return Err(match draft.path.is_empty() {
-                true => format!("Unsaved words link to {from}. {}", draft.next_step()),
-                false => draft.refusal(),
-            });
+            let action = if undo.is_some() { "Undo" } else { forward };
+            return Err(draft.refusal(from, action, Some(&writes)));
         }
         let saved = save()?;
         let links = edits.write();
@@ -748,7 +759,7 @@ impl Files {
         };
         let (now, before) = (name(false)?, name(true)?);
         let save = || Arc::make_mut(act).swap();
-        let ((), _, wrote) = self.move_canvas([&now, &before], links.as_ref(), save)?;
+        let ((), _, wrote) = self.move_canvas_for([&now, &before], links.as_ref(), "Redo", save)?;
         let kept = wrote.report.words();
         *links = links.is_none().then_some(wrote);
         Ok(kept)
@@ -938,7 +949,7 @@ impl Files {
         let own = OwnWords::new();
         let (text, edits) = plan_links(&campaign, &NoteLinks::goes(&index, at), &own, false)?;
         let writes: Vec<_> = edits.paths().collect();
-        target.settled(&self.texts, &index, &campaign, &edits, &writes)?;
+        target.settled(&self.texts, &index, &campaign, &edits, &writes, "Delete")?;
         if let Some((path, why)) = edits.stays() {
             let note = &note.path;
             return Err(format!("{note} stays, because Splat cannot change {path}. {why}").into());
@@ -989,7 +1000,7 @@ impl Files {
             let writes = links.iter().map(|(file, _)| &*file.path).collect();
             let waits = files.texts.unsaved_file(None, &index, campaign.id, &writes);
             if let Some(draft) = waits {
-                return Err(draft.refusal());
+                return Err(draft.refusal(&path, "Undo", Some(&writes)));
             }
             let mut changes = Vec::new();
             let mut report = LinkReport::default();
@@ -1057,7 +1068,7 @@ impl Files {
         to: &str,
         retitle: Option<bool>,
     ) -> Result<(), String> {
-        let moved = self.make_move(campaign, index, note, to, retitle)?;
+        let moved = self.make_move(campaign, index, note, to, retitle, "Rename")?;
         self.keep_move(campaign, note.id, moved);
         Ok(())
     }
@@ -1069,6 +1080,7 @@ impl Files {
         note: &Note,
         to: &str,
         retitle: Option<bool>,
+        action: &str,
     ) -> Result<Moved, String> {
         writable(&campaign.path, &note.path)?;
         index.other_campaigns.check_destination(to)?;
@@ -1076,7 +1088,7 @@ impl Files {
         let target = Target::of(&index.items[at].entry, index);
         let (before, after, mut edits) = plan_move(campaign, index, at, to, retitle)?;
         let writes: Vec<_> = edits.paths().collect();
-        target.settled(&self.texts, index, campaign, &edits, &writes)?;
+        target.settled(&self.texts, index, campaign, &edits, &writes, action)?;
         if retitle.is_some() {
             for board in self.texts.labels(&note.name) {
                 let why = format!("An unsaved arrow label still says {}.", note.name);
@@ -1137,7 +1149,7 @@ impl Files {
                 let note = note.filter(|note| note.name == moved.name);
                 let note =
                     note.ok_or_else(|| batch::Refusal::Changed.words(Path::new(&moved.from)))?;
-                moved = files.make_move(&campaign, &index, &note, &moved.to, moved.retitle)?;
+                moved = files.make_move(&campaign, &index, &note, &moved.to, moved.retitle, "Redo")?;
                 files.follow_move(&campaign, [from, id], &moved);
                 files.say_kept(now.clone(), &moved.links.report);
                 undone = false;
@@ -1259,7 +1271,7 @@ impl Moved {
             Ok(back)
         })?;
         let writes: Vec<_> = self.links.paths().collect();
-        target.settled(texts, index, campaign, &back, &writes)?;
+        target.settled(texts, index, campaign, &back, &writes, "Undo")?;
         move_retitled(
             &campaign.path,
             &self.to,

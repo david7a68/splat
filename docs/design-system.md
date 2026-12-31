@@ -3607,7 +3607,10 @@ alias. When notes use the old name without a link, the dialog says how many, and
 these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
 too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
 wait for unsaved words in each file that they write, and name that file. This includes Library drafts that
-wait to reopen, unfinished scenes and changes to session details. The Undo gives a file that holds the words
+wait to reopen, unfinished scenes and changes to session details. When an unfinished scene blocks
+a file action, name the scene, session and file. If the scene links to the note, tell the DM to
+remove the link in Scene. If the action must write the session file, tell the DM to add the scene
+to the plan or clear the field. Name the action to try again. The Undo gives a file that holds the words
 of the rename its exact words back, if its links then lead to the note. In each other file it takes back only the
 links, and in them only the words that the rename wrote. A file that changed and had a link with the new name
 before the rename keeps its links. Show each file that keeps the new name on the note that came back. Redo is a
