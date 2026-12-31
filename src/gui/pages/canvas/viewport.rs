@@ -157,7 +157,8 @@ impl Pull {
         checked
     }
 
-    fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
+    /// The place of a new card at the end of this arrow.
+    fn site(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) -> Site {
         let shifted = root
             .pages
             .canvas
@@ -165,7 +166,7 @@ impl Pull {
             .map(|(_, by)| by)
             .unwrap_or_default();
         root.pages.canvas.select(Some(self.source.id.clone()));
-        let site = match at {
+        match at {
             Some(at) => Site { at, pan: None },
             None => root
                 .pages
@@ -173,7 +174,11 @@ impl Pull {
                 .tab_mut()
                 .unwrap()
                 .suggest(PICKER, shifted),
-        };
+        }
+    }
+
+    fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
+        let site = self.site(root, at);
         super::search(
             root,
             Placement::Add {
@@ -1657,13 +1662,25 @@ fn with_menu(
             source: Drag::of(layout, drawn.card),
             side,
         };
-        let linked =
-            kit::MenuItem::new("Add linked note…").on_click(kit::clicked(cx, move |root| {
-                if let Err(why) = pull.check(root) {
-                    return super::error(root, why);
+        let from = pull.clone();
+        let text = kit::MenuItem::new("Add linked text");
+        let text = text.on_click(cx.listener(move |root, _, window, cx| {
+            match from.check(root) {
+                Ok(()) => {
+                    let site = from.site(root, None);
+                    let state = &mut root.pages.canvas;
+                    state.link_text(site, from.start(), String::new(), window);
                 }
-                pull.search(root, None);
-            }));
+                Err(why) => super::error(root, why),
+            }
+            cx.notify();
+        }));
+        let note = kit::MenuItem::new("Add linked note…").on_click(kit::clicked(cx, move |root| {
+            if let Err(why) = pull.check(root) {
+                return super::error(root, why);
+            }
+            pull.search(root, None);
+        }));
         if !drawn.compact && !drawn.editing && drawn.note.is_some() {
             let card = id.clone();
             actions.insert(
@@ -1703,7 +1720,7 @@ fn with_menu(
             drawn.card,
             revision,
             actions,
-            std::iter::once(linked).chain(arrows),
+            [text, note].into_iter().chain(arrows),
             cx,
         )
         .at(at)
@@ -2745,6 +2762,13 @@ fn floating(
                 format!("Text card · {}", word.words()),
             )
         });
+        // The first save draws the arrow of the file.
+        let board = super::board(root).filter(|board| board.card(&v.card.id).is_none());
+        let line = board.zip(v.card.from.as_ref()).and_then(|(board, from)| {
+            let source = layout.rect(board.card(&from.0)?) - view.origin;
+            Some(arrows::to_new_card((source, Some(from.1)), rect))
+        });
+        let line = div().absolute().inset_0().overflow_hidden().children(line);
         let field = kit::placed(kit::menu::raised(), rect)
             .occlude()
             .border(theme::FOCUS_WIDTH)
@@ -2766,6 +2790,7 @@ fn floating(
             div()
                 .absolute()
                 .inset_0()
+                .child(line)
                 .child(field)
                 .child(actions)
                 .into_any_element(),
