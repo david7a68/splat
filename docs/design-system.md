@@ -2832,7 +2832,8 @@ Undo removes the copy only while its file is unchanged.
 the pointer would cover another card, it goes beside that card. With no card
 selected, the first letter opens the card and is in it. A card shows its Markdown as a page, with links that open.
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
-Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Paste** and **Fit**.
+Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
+**Paste** and **Fit**.
 Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
 Give **Done** the primary fill. Keep its background opaque so card text cannot show through.
 Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
@@ -2906,8 +2907,12 @@ with no other actions, open the colours directly. Use the title or border of a g
 Keep an imported RGB colour until the DM changes it. Keep the colour visible inside the selection border.
 **Group** in the menu and the bar of several cards puts a frame around them, behind them and over a group that has
 them all, and asks for its name. Double-click the name of a group, press Enter on the group or choose **Rename
-group…** to edit the name. The arrow keys and Shift+arrows move the group that has the keyboard, with its cards.
-**Remove group** takes away the frame and its arrows, and keeps the cards. A group is a plain JSON Canvas group, so a
+group…** to edit the name. **Add group here…** in the menu of the board adds an empty group. If its frame would take
+in a card there, it goes to free space. The arrow keys and Shift+arrows move the group that has the keyboard, with its
+cards. A group is never selected. Click its name or its border, or go to it with a key or **Find a card**, to give it
+the keyboard. Where groups overlap, a name goes before a border. Then drag an edge or a corner, or press Ctrl+Shift
+and an arrow key, to resize the frame. The cards stay. The handles lie outside the frame and under the cards. **Remove
+group** (Delete) takes away the frame and its arrows, and keeps the cards. A group is a plain JSON Canvas group, so a
 card is in it only by its place. Drag its name to move the frame with each card that lies wholly inside it, as one
 act. A drag on the border or on the ground inside pans the board. Shift+drag of the name selects cards, as it does on
 the board. An arrow that crosses the name takes the click and the drag there. A new group moves the view as little as
