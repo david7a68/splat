@@ -322,7 +322,17 @@ impl Sessions {
                     left = Some((Left::Dropped, "Draft discarded.", "discard of"));
                 }
             }
-            DraftAct::SaveAgain => draft.save_again(),
+            DraftAct::SaveAgain => {
+                draft.save_again();
+                // The optional offer after Discard disappears when the path
+                // becomes unavailable. Keep the reason for a refused press.
+                if !draft.pending_words()
+                    && draft.recreate_wait.is_some()
+                    && let Some(why) = draft.problem()
+                {
+                    self.acts.refuse(why);
+                }
+            }
             DraftAct::SaveMoved => draft.save_moved(),
             DraftAct::Save => self.save_editor(template),
         }
@@ -343,6 +353,15 @@ impl Sessions {
 
     pub fn relative_file(&self, path: &Path) -> String {
         self.folder_read.relative_file(path)
+    }
+
+    pub fn recreation_advice(&self, draft: &Draft) -> String {
+        let path = self.relative_file(&draft.path);
+        if draft.owner().is_some() {
+            format!("Saving a new file creates a new session at “{path}”.")
+        } else {
+            format!("Saving a new file restores the template at “{path}”.")
+        }
     }
 
     pub fn keeps_history(&self, path: &Path) -> String {
@@ -383,7 +402,7 @@ impl Sessions {
             .draft
             .as_ref()
             .filter(|draft| affected(&draft.path, self.selected));
-        if open.is_some_and(|draft| draft.unsaved() || self.draft_held())
+        if open.is_some_and(|draft| draft.pending_words() || self.draft_held())
             || self.form.iter().chain(&self.other_forms).any(editing_form)
         {
             return Err(editing());
@@ -986,7 +1005,7 @@ impl Sessions {
     /// while its Discard has an Undo.
     pub fn open_template(&mut self) -> Option<String> {
         let draft = self.template_draft.as_ref();
-        let keeps = draft.is_some_and(|draft| draft.dropped.is_some());
+        let keeps = draft.is_some_and(|draft| draft.dropped.is_some() || draft.locks());
         let name = self.template.as_ref();
         if !keeps
             && name.is_none_or(|name| self.listed_template(name).is_none())

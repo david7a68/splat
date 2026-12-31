@@ -11,11 +11,10 @@ type Discard = Box<dyn Fn(&mut SplatRoot) -> Option<Undo>>;
 
 struct Review {
     campaign: Option<Uuid>,
-    id: String,
     label: String,
     reason: &'static str,
     words: SharedString,
-    discard: Discard,
+    discard: Option<(String, Discard)>,
 }
 
 #[derive(Default)]
@@ -42,13 +41,26 @@ impl SplatRoot {
         words: String,
         discard: impl Fn(&mut Self) -> Option<Undo> + 'static,
     ) {
+        self.review_words(label, reason, words, Some((id, Box::new(discard))));
+    }
+
+    pub(crate) fn review_copy(&mut self, label: String, reason: &'static str, words: String) {
+        self.review_words(label, reason, words, None);
+    }
+
+    fn review_words(
+        &mut self,
+        label: String,
+        reason: &'static str,
+        words: String,
+        discard: Option<(String, Discard)>,
+    ) {
         let review = Review {
             campaign: self.app.campaigns.active_id(),
-            id,
             label,
             reason,
             words: words.into(),
-            discard: Box::new(discard),
+            discard,
         };
         self.show_review(View::Reading(Rc::new(review), None));
     }
@@ -67,14 +79,17 @@ impl SplatRoot {
     }
 
     fn discard_review(&mut self, seen: &Review) {
+        let Some((id, discard)) = &seen.discard else {
+            return;
+        };
         let same = seen.campaign == self.app.campaigns.active_id();
-        let Some(undo) = same.then(|| (seen.discard)(self)).flatten() else {
+        let Some(undo) = same.then(|| discard(self)).flatten() else {
             self.draft_review.refused = true;
             return;
         };
         self.draft_review
             .acts
-            .discarded(&seen.id, &seen.label, move |root| {
+            .discarded(id, &seen.label, move |root| {
                 if !undo(root) {
                     return Err("The draft changed. Splat could not restore it.".to_owned());
                 }
@@ -125,15 +140,17 @@ impl SplatRoot {
                     *copied = Some(kit::Copied::write((), words, window, cx));
                 }
             }));
-        let seen = review.clone();
-        let discard = kit::Button::destructive("discard-reviewed-draft", "Discard draft")
-            .on_click(kit::clicked(cx, move |root| root.discard_review(&seen)));
-        let dialog = dialog
+        let mut dialog = dialog
             .child(kit::body_text(review.label.clone()))
             .child(kit::help(review.reason))
             .child(kit::body_text(review.words.clone()))
-            .action(copy)
-            .action(discard);
+            .action(copy);
+        if review.discard.is_some() {
+            let seen = review.clone();
+            let discard = kit::Button::destructive("discard-reviewed-draft", "Discard draft")
+                .on_click(kit::clicked(cx, move |root| root.discard_review(&seen)));
+            dialog = dialog.action(discard);
+        }
         Some(dialog.present(window, cx))
     }
 }

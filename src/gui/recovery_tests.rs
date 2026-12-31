@@ -251,7 +251,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["Session", "Events"]);
     shell.type_in("Add a scene", "The toll bridge");
     let session = shell.selected_session().unwrap();
-    let label = format!("Scene draft · Session {session}");
+    let label = format!("Scene · The toll bridge · Session 1: The crossing · {session}");
     let id = session.to_string();
     let expect_id = |shell: &mut Shell| {
         assert!(

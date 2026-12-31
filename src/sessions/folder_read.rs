@@ -439,6 +439,14 @@ impl SessionFolder {
         relative_to(path, self.folder.as_deref())
     }
 
+    /// A label for a missing owner, never a destination for a write.
+    pub(super) fn last_file(&self, session: Uuid) -> Option<String> {
+        self.known
+            .paths
+            .get(&session)
+            .map(|path| path.display().to_string())
+    }
+
     pub(super) fn excerpt(&self, note: &Note, query: &str) -> Option<String> {
         let needle = body_term(note, query)?;
         std::iter::once(&note.path)

@@ -1677,6 +1677,23 @@ fn compare_from_another_page_opens_the_affected_note() {
         assert_eq!(shell.explicit_play(), Some(played));
         assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
         shell.capture_layout("session-compare-affected");
+        let open = shell.expect_unclipped("Open Session 1");
+        let why = "Other sessions wait until you choose what to keep.";
+        shell.hint_at(open.center(), why);
+        shell.click("Open Session 1");
+        assert_eq!(shell.selected_session(), Some(id));
+        shell.click("Use disk version");
+        // This time the button is available. The press itself finds the conflict.
+        shell.update_and_notify(|root| {
+            root.app.sessions.gv_note_set("Low tide again.");
+            root.app.sessions.simulate_disk_change();
+        });
+        shell.click("Open Session 1");
+        assert_eq!(shell.selected_session(), Some(id));
+        assert!(shell.read_app(|app| app.sessions.acts.refusal() == Some(why)));
+        shell.click("Use disk version");
+        shell.click("Open Session 1");
+        assert_eq!(shell.selected_session(), Some(played));
         size
     });
     assert!(views.narrow.width < views.desktop.width);
@@ -2216,13 +2233,25 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_contains(gone);
     shell.capture("session-external-owner__gone__960x640");
     expect_folder_warning(&mut shell, &outside);
+    shell.expect_no_target("Edit session folder", "the draft locks the folder");
+    shell.expect_unclipped("View session folder settings");
+    assert!(shell.read_app(|app| app.campaign_lock(true).is_some()));
+    shell.click("Discard");
+    shell.expect_no_target("Save these words as a new file", "the folder is missing");
+    shell.expect_no_target("Discard", "the decision is complete");
+    assert_eq!(shell.read_app(|app| app.campaign_lock(true)), None);
     shell.expect_unclipped("Edit session folder");
+    shell.click_starting("Undo discard of ");
+    shell.expect_note(&mine, "Undo restores the original draft while offline");
+    assert!(shell.read_app(|app| app.campaign_lock(true).is_some()));
     assert!(!outside.exists());
     std::fs::create_dir(&outside).unwrap();
     shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.capture("session-external-owner__back__960x640");
     assert!(!shell.has_text(|words| words.contains(gone)));
     shell.expect_note(&mine, "the folder came back without the note");
+    let file = note.path.file_name().unwrap().to_string_lossy();
+    shell.expect_contains(&format!("creates a new session at “{file}”"));
     shell.expect_unclipped("Save my draft as a new file");
     shell.expect_unclipped("Discard");
     assert!(!note.path.exists());
@@ -2233,12 +2262,15 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     std::fs::create_dir(&outside).unwrap();
     claim(&mut shell);
     shell.capture("session-external-owner__returned-claimed__960x640");
-    let file = note.path.file_name().unwrap().to_string_lossy();
     shell.expect_contains(&format!("{file}: Campaign.md belongs to another campaign."));
     assert!(!shell.has_text(|words| words.contains(gone)));
     shell.expect_note(&mine, "the folder came back under another campaign");
-    shell.expect_unclipped("Save my draft as a new file");
+    let save = shell.expect_unclipped("Save my draft as a new file");
+    shell.expect_unclipped("Copy my draft");
     shell.expect_unclipped("Discard");
+    shell.hint_at(save.center(), "Cannot save a new file.");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&mine, "keep a copy while another campaign owns the folder");
     assert!(!note.path.exists());
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), theirs);
     // The DM moves the other campaign aside. Both the draft and the list must
@@ -2322,6 +2354,7 @@ fn a_session_folder_can_move_while_typing() {
         shell.update_and_notify(|root| root.app.sessions.check_files());
         shell.settle();
         expect_folder_warning(shell, &folder);
+        shell.expect_words(&format!("Session 1: {TITLE}"));
         assert!(shell.read_app(|app| app.campaign_lock(false).is_some()));
         shell.expect_no_target("Edit session folder", "the destination is locked");
         shell.expect_no_target("Save my draft as a new file", "the whole folder moved");
@@ -2394,12 +2427,14 @@ fn session_folder_warning_layout() {
         shell.update_and_notify(|root| root.app.sessions.check_files());
         shell.capture_layout("session-folder-warning");
         let (warning, text) = expect_folder_warning(shell, &outside);
-        let edit = shell.expect_unclipped("Edit session folder");
+        shell.expect_no_target("Edit session folder", "the draft locks the folder");
+        let edit = shell.expect_unclipped("View session folder settings");
         let save = shell.expect_unclipped("Save my draft as a new file");
         shell.expect_unclipped("Copy my draft");
         shell.expect_unclipped("Discard");
         assert!(text.bottom() <= edit.top() && edit.bottom() < save.top());
-        shell.click("Edit session folder");
+        shell.click("View session folder settings");
+        shell.expect_contains("Resolve the file that is not saved to change campaigns.");
         shell.expect_unclipped("Session folder");
         // The form scrolls. Bring the last line into view too.
         let middle = shell.scroll_into_view(&warning);
@@ -2471,9 +2506,20 @@ fn a_missing_session_keeps_discard_when_sync_replaces_its_folder() {
     shell.expect_unclipped("Discard");
     assert!(!file.exists());
     fs::write(&manifest, &theirs).unwrap();
+    // The last scan allowed this save. Check the owner again on the press.
+    shell.click("Save my draft as a new file");
+    shell.expect_contains("belongs to another campaign");
+    shell.expect_note(&mine, "the new owner took the path after the last scan");
+    assert!(!file.exists());
     shell.click("Discard");
+    assert_eq!(shell.read_app(|app| app.campaign_lock(true)), None);
+    shell.expect_no_target(
+        "Save these words as a new file",
+        "the path belongs to another campaign",
+    );
     shell.click_starting("Undo discard of ");
     shell.expect_note(&mine, "Undo gives back the whole draft");
+    assert!(shell.read_app(|app| app.campaign_lock(true).is_some()));
     shell.click("Discard");
     shell.open_session(Some(other.id));
     assert_eq!(session_file(&mut shell), other.path);
@@ -4062,6 +4108,7 @@ fn the_list_finds_and_opens_sessions() {
     assert!(!shell.has_text(|words| words.contains("The file is safe.")));
     shell.expect_no_target("Edit in Obsidian: Session 72.md", "the folder is gone");
     shell.expect_no_target("Show file: Session 72.md", "the folder is gone");
+    shell.expect_words(&format!("Session 1: {TITLE}"));
     shell.capture("session-list__folder-away__1200x800");
     std::fs::rename(&aside, &folder).unwrap();
     shell.focus_window_again();
@@ -4348,6 +4395,8 @@ fn choose_which_session_file_keeps_the_history() {
         fs::write(&copy, &second).unwrap();
         shell.refresh_sessions();
         shell.capture_layout("session-copies");
+        shell.expect_contains(&format!("You are editing {name}."));
+        assert!(!shell.has_text(|words| words.contains(&format!("You are editing {other}."))));
         let separate = |path: &str| format!("Make {path} a separate session");
         let default = shell.expect_unclipped(&separate(&other));
         let alternate = shell.expect_unclipped(&separate(&name));
@@ -4444,6 +4493,7 @@ fn a_split_keeps_the_session_link_and_names_the_file_to_rename() {
     shell.expect_contains("Give your user account permission to read it.");
     shell.expect_no_target(separate, "an old list cannot offer a split");
     shell.expect_no_target("Show file: Second.md", "the folder could not be read");
+    shell.expect_words("Session 1: Ford");
     shell.capture("session-copy-link__folder-unreadable__1200x800");
     shell.focus_window_again();
     shell.click(&format!("Make {name} a separate session"));
@@ -4877,6 +4927,62 @@ fn matching_scene_starts_keep_their_owners_in_both_menus() {
     }
 }
 
+#[test]
+fn a_parked_scene_can_be_read_while_the_session_folder_is_away() {
+    use std::fs;
+    let views = crate::gui::harness::layouts("session-scene-offline", Seed::Campaign, |shell| {
+        shell.click("Session");
+        fixture_session(shell, "Ford");
+        let note = shell.session_named("Ford").unwrap();
+        let before = fs::read(&note.path).unwrap();
+        let folder = note.path.parent().unwrap();
+        let away = folder.with_file_name("Away");
+        let words = format!(
+            "Find the ferryman. {}Ask about the bell.",
+            "The last boat left the north bank before the storm. ".repeat(110)
+        );
+        if !shell.has_target("Add a scene") {
+            shell.click("Events");
+        }
+        shell.click("Add a scene");
+        shell.insert_text(&words);
+        shell.press("escape");
+        shell.expect_no_target(SCENE_FIELD, "the field was parked");
+        fs::rename(folder, &away).unwrap();
+        shell.refresh_sessions();
+        shell.click("id:rail-saved-drafts-trigger");
+        shell.click_starting("Review Find the ferryman.");
+        shell.expect_contains("Splat cannot read the session folder.");
+        shell.expect_contains("Session 1: Ford");
+        shell.expect_contains(&note.id.to_string());
+        shell.expect_no_target("Discard draft", "a failed scan does not prove deletion");
+        shell.expect_no_target(SCENE_FIELD, "review cannot submit a scene");
+        shell.capture_layout("session-scene-offline");
+        let copy = shell.expect_unclipped("Copy draft");
+        let start = shell.expect_text(Query::from(&words));
+        shell.click("Copy draft");
+        shell.expect_clipboard(
+            &words,
+            "copy the entire line, including the part below the fold",
+        );
+        shell.press("escape");
+        assert!(!folder.exists());
+        fs::rename(&away, folder).unwrap();
+        shell.refresh_sessions();
+        shell.click("id:rail-saved-drafts-trigger");
+        shell.click_starting("Find the ferryman.");
+        shell.read_app(|app| {
+            assert_eq!(app.sessions.scene_field(), Some((note.id, words.as_str())))
+        });
+        assert_eq!(fs::read(&note.path).unwrap(), before);
+        (copy.top() - start.top(), start.size.width)
+    });
+    assert!(views.minimum.0 < views.compact.0 && views.compact.0 < views.desktop.0);
+    assert!(views.desktop.0 < views.tall.0);
+    // The review keeps its reading width, even at 4K.
+    assert_eq!(views.narrow.1, views.full_4k.1);
+}
+
 /// A deleted note can come back after the Undo history is gone.
 #[test]
 fn scene_drafts_outlast_both_kinds_of_session_delete() {
@@ -4912,6 +5018,17 @@ fn scene_drafts_outlast_both_kinds_of_session_delete() {
         let lost = shell.read_app(|app| app.sessions.lost_scene(id).map(str::to_owned));
         assert_eq!(lost.as_deref(), Some(words));
     }
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Review Find the miller · Session");
+    let label = format!(
+        "Scene · Find the miller · Session 2 - Mill.md · {}",
+        mill.id
+    );
+    shell.expect_words(&label);
+    shell.click("Discard draft");
+    shell.expect_unclipped(&format!("Undo discard of {label}"));
+    shell.expect_unclipped(&format!("Discarded the draft of “{label}”."));
+    shell.click(&format!("Undo discard of {label}"));
     shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Review Find the miller · Session");
     shell.click_through(&["Discard draft", "id:close-draft-review"]);
@@ -5723,6 +5840,7 @@ fn templates_keep_their_words() {
     shell.press("ctrl-s");
     shell.refresh_sessions();
     shell.click("Template text");
+    shell.expect_contains("restores the template at “Templates/Downtime.md”");
     shell.click("Save my draft as a new file");
     assert!(read(&path).ends_with("Fog."));
     // The new session form names a template that it cannot read, and reads it again.

@@ -1530,6 +1530,8 @@ pub struct Draft {
     pub search_folder: PathBuf,
     pub restored: Option<Uuid>,
     pub dropped: Option<ReloadUndo>,
+    /// For the banner only. Recreating the file always checks it again.
+    pub recreate_wait: Option<String>,
     rewards: Option<(RewardsRecord, String)>,
 }
 
@@ -1560,6 +1562,7 @@ impl Draft {
         if let Some(folder) = folder {
             self.search_folder = folder.to_owned();
         }
+        self.check_recreation();
         self
     }
 
@@ -1590,6 +1593,7 @@ impl Draft {
             core,
             restored: None,
             dropped: None,
+            recreate_wait: None,
             rewards: None,
         }
     }
@@ -1602,7 +1606,29 @@ impl Draft {
     pub fn save(&mut self) -> Option<Wrote> {
         let saved = self.core.save();
         self.look_for_move();
+        self.check_recreation();
         saved
+    }
+
+    pub fn follow_disk(&mut self) {
+        self.core.follow_disk();
+        self.check_recreation();
+    }
+
+    // Check the destination with the file, never on each draw. A failed write
+    // (for example a full disk) stays visible even if the folder changes hands.
+    fn check_recreation(&mut self) {
+        self.recreate_wait = if !self.state.is_missing() {
+            None
+        } else if let Err(why) = self.check_owner() {
+            Some(why)
+        } else if self.path.parent().is_none_or(|parent| !parent.is_dir()) {
+            Some("Restore the folder before saving a new file.".into())
+        } else if !matches!(self.path.try_exists(), Ok(false)) {
+            Some("Check the file at the original path before saving a new file.".into())
+        } else {
+            None
+        };
     }
 
     /// A changed destination needs its own choice, even when the words still match.
@@ -1660,6 +1686,7 @@ impl Draft {
         }
         match self.core.recreate(restored, &prefix) {
             Ok(()) => {
+                self.recreate_wait = None;
                 self.dropped = None;
                 if restored.is_some() {
                     self.restored = restored;
@@ -1673,6 +1700,7 @@ impl Draft {
         if let DraftState::Missing { problem, .. } = &mut self.core.state {
             *problem = Some(error);
         }
+        self.check_recreation();
     }
 
     fn take_moved_to(&mut self) -> Option<PathBuf> {
@@ -1706,27 +1734,39 @@ impl Draft {
         if let Some(moved) = followed {
             *self = moved;
         }
+        if let DraftState::Missing { problem, .. } = &mut self.core.state {
+            *problem = None;
+        }
         self.dropped = Some(undo);
+        self.check_recreation();
         true
     }
 
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
         let undo = self.core.reload_keeping_undo().inspect_err(|_| {
             self.look_for_move();
+            self.check_recreation();
         })?;
         self.dropped = Some(undo);
         self.restored = None;
         Ok(())
     }
 
+    /// Missing still describes the file after Discard. The editor then holds
+    /// only the last saved text. Undo or a new edit makes it a draft again.
+    pub fn pending_words(&self) -> bool {
+        self.unsaved() && (!self.state.is_missing() || self.dropped.is_none())
+    }
+
     /// The DM must choose before another note opens in its place.
     pub fn locks(&self) -> bool {
-        self.needs_attention() && self.dropped.is_none()
+        self.pending_words() && !self.autosaves()
     }
 
     pub fn undo_dropped(&mut self) {
         if let Some(undo) = self.dropped.take() {
             self.core.undo_reload(undo);
+            self.check_recreation();
         }
     }
 

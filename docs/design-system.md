@@ -1680,8 +1680,10 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   Discard and Undo leave the fight and its Log unchanged.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
-  **Discarded drafts**, which stays in the menu after the last draft goes. For a scene whose session note
-  is missing, show the session ID in the review and the discard result so the DM can search for the file.
+  **Discarded drafts**, which stays in the menu after the last draft goes. When the session folder
+  cannot be read, explain why the Scene cannot open and offer only **Copy draft** and **Close**.
+  When the session note is missing, name the Scene by its first words and the last known session
+  name or file in Review, the discard result and Undo. Include the session ID to help find the file.
 - `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
   step. The advice for open work comes first. List the work that depends on the failed draft file.
   Explain what closing would stop only in the close prompt. Splat retries a failed write by itself.
@@ -1704,6 +1706,11 @@ Timeline give the same choices:
 - When the file is gone, the choices are to save the draft again or to discard it. When it moved, they name
   the new path. For an encounter, a group or a creature, a second file that claims the same identity is named
   above the choices.
+- For a missing session note or template, name the original path. Saving a new file there gives a
+  session a new ID. Offer **Copy my draft** and disable the new file action while the path is unavailable.
+  **Discard** leaves the last saved text in the editor with **File missing** and Undo. It clears that
+  draft from the rail, the local backup and the campaign lock. Undo or typing makes it pending again.
+  Only offer to recreate the saved text in its editor when the path is available.
 - When the file changes again before the DM chooses, the press changes nothing, and the new versions show.
 - A session note, a template and World text give `Undo reload`. An encounter or a group gives `Undo discard`.
   Undo brings back the draft against the latest file and leaves the file alone. If the versions differ,
@@ -4720,6 +4727,7 @@ session takes the offer away, and the Undo of the delete puts it back.
 
 The destination of new events is the session in play, else the highest-numbered session of today, else the
 newest. When it is not the open note, a line says where events go, with a button that opens that session.
+The button gives the same reason as the session picker when a file needs a decision first.
 
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
 **Markdown** stand below the editor. The note, **Templates** and the form of a new session share
@@ -4729,8 +4737,9 @@ Show the draft beside the file above the editor. Use Notes when it can show that
 open its Session page. Leave **Resume session** undecided and keep the chosen left panel and Lookup.
 Show **Hide comparison** only while the two versions are on screen.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
-choices. Keep the open note, its caret and the second editor if it was open. When the folder
-disappears with the note, name the folder to restore. Keep the destination locked and offer
+choices. Keep the open note, its name above the editor, its caret and the second editor if it was open.
+If a draft blocks a folder change, an available link to Campaign says **View session folder settings**.
+When the folder disappears with the note, name the folder to restore. Keep the destination locked and offer
 **Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
 writing. If it changed, show the two versions for a choice. Only the same campaign
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
@@ -4740,7 +4749,8 @@ If Splat could not save the default setting before the first scan, show `Session
 and retry on the next file check without writing the setting. If a scan finds no sessions but
 cannot read every file or subfolder, show `Session list incomplete` in Timeline, Notes and on
 the DM screen. Keep any sessions Splat can read available.
-When files share a session ID, the banner offers to make any one a separate session.
+When files share a session ID, the banner names the file open in the editor by its path
+and offers to make any one a separate session.
 Name the file that keeps the recordings, fights and Timeline events beside each choice
 and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).
 Use paths from the session folder in the choices, result, Undo and deletion question.
