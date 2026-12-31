@@ -524,9 +524,14 @@ pub(crate) fn walks(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.walks = true);
 }
 
-/// Another page has other controls.
+/// A visit can restore focus by field id. Its page decides where typing
+/// starts. Only moves on the same page carry the previous selection.
 pub(crate) fn forget(window: &Window, cx: &mut App) {
-    drawn(window, cx, |d| (d.trail.clear(), d.waits = None));
+    drawn(window, cx, |d| {
+        d.trail.clear();
+        d.fields.clear();
+        d.waits = None;
+    });
 }
 
 /// The DM leaves a control that can stay, such as the field of a form: the control of `page` that
