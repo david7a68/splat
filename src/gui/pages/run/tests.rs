@@ -1974,10 +1974,13 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(saves(&mut shell), (1, 1), "the die marks nothing");
     let verdict = shell.expect_unclipped("2 failures");
     shell.expect_unclipped("Mark");
+    let roll = format!("{PLAYER} · Rolled 1");
+    shell.expect_unclipped(roll.as_str());
     shell.capture("run-death-saves__01-rolled__1200x800");
     shell.press("enter");
     assert_eq!(saves(&mut shell), (1, 3));
     shell.expect_contains("Dead");
+    shell.expect_unclipped(roll.as_str());
     let out = |shell: &mut Shell| shell.read_run(|run| !run.rows()[hero].takes_turns());
     assert!(out(&mut shell), "the dead have no turn");
     shell.capture("run-death-saves__02-dead__1200x800");
@@ -1989,6 +1992,7 @@ fn correct_makes_one_step_of_one_typed_value() {
     enter(&mut shell, PLAYER, "4");
     let mark = format!("Mark 1 failed death save for {PLAYER}");
     shell.expect_unclipped(&*mark);
+    shell.expect_unclipped(roll.as_str());
     shell.capture("run-death-saves__03-hit-at-0__1200x800");
     shell.click(&*mark);
     assert_eq!(saves(&mut shell), (1, 2));

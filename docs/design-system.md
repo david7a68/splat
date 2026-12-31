@@ -3928,7 +3928,8 @@ is armed the column says `HIT` and gives the chance to hit.
 - A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
   (`State::sits_out`). It keeps its place in the order, so its turns come back there. A creature of the party
   at 0 HP keeps its place and its colours until its third failed death save, and its row counts the death saves (`2 failed 1 saved`, each with its
-  mark; a narrow row keeps the marks and the numbers).
+  mark; a narrow row keeps the marks and the numbers). The result of a death save or its reroll
+  reads `Rolled 1` to distinguish the die from those counts.
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill, and its name keeps its colour: a name in blue has the turn, in the row and in the title
   of the panel. The row that the keyboard is on has a ring when it is not the selected row.
