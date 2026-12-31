@@ -2727,11 +2727,20 @@ campaign shows as a relative path. The encounter and group folders must stay ins
 Campaign Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM
 to update path links after a move by hand. The help of each folder starts with what the folder holds.
 
-**Files that a change leaves behind.** Count files and symbolic links separately in the session folder.
+**Session folder.** Check the setting the DM edited against the current campaign file before saving
+or moving. If it changed, name the file and the saved path. Keep the typed path. `Review saved folder`
+opens that folder and asks again about its files. `Discard` opens it and drops the typed path. Neither
+choice writes the setting. Change the field, Session list and Timeline together. When a switch has to
+wait, name the active folder and say why. If the old folder is missing, the DM can save its existing
+new location without moving anything. A read error does not mean the folder is missing.
+
+**Files that a change leaves behind.** Name both paths and count files and symbolic links separately in
+the session folder. Check the files again on either choice. If they changed, ask again even when
+the count is the same. Report the number of files moved.
 Count each linked Markdown file or folder once. Even for a link alone, explain that `Save without moving`
 shows files from the new folder. The session list skips linked files and folders. Templates, recordings
-and the Timeline can still use links. Tell the DM to move links by hand. A link stops the move and leaves
-`Save without moving` available. For several links, give the number and the first path to check.
+and the Timeline can still use links. Before the press, name the first link and tell the DM to move
+links by hand. Disable `Move files and save` and leave `Save without moving` available.
 An unreadable session file stops either change. Give paths from the session folder in both refusals.
 
 The run folder counts saved runs, unreadable files and other campaigns' runs separately. If Splat
@@ -3667,8 +3676,10 @@ the rows: `Choose replacements for the 2 Cinder Wolf rows before you save or sta
 **The creature form** opens in the place of the finder for `New creature…`, `Make it yours`, `Edit creature` and
 `Set CR`. Only `Save creature` writes the note and puts the creature in the row. A closed form leaves no file.
 The row that waits for a copy says `Copy goes here`. When that row is gone, the DM chooses `Use a new row`. Save
-writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. The Undo of a new
-creature removes its note, and refuses while an encounter or a group uses it.
+writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. Undo of a new
+creature removes its note and the row it added, if the original table is still open and the row is untouched.
+Unfinished input counts as a change. Any other use in a draft or saved roster stops Undo. A row that now
+holds another creature stays.
 
 **The layout.** Below 760 px of page width, the roster and the finder take turns under two tabs, with the rating
 beside the tabs. From there up, the finder stands at the right with a width that the DM can drag. The text is

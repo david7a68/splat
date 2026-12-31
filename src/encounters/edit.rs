@@ -16,6 +16,53 @@ pub enum Table {
     Group(Uuid),
 }
 
+/// A creature's result can outlive the editor that added its row.
+pub(super) struct AddedRow {
+    owner: Uuid,
+    table: Table,
+    opening: Uuid,
+    row: Row,
+}
+
+/// The one row that Undo may ignore when looking for uses, then remove after the file write.
+pub(super) struct UntouchedRow {
+    table: Table,
+    opening: Uuid,
+    at: usize,
+}
+
+impl AddedRow {
+    pub(super) fn find(&self, page: &mut Encounters) -> Option<UntouchedRow> {
+        let table = self.table;
+        let opening = page.result_owner(Owner::Rows(table))?;
+        if page.open.id()? != self.owner || opening != self.opening {
+            return None;
+        }
+        let (rows, typed) = page.rows_mut(table)?;
+        let at = untouched(rows, typed, &self.row)?;
+        Some(UntouchedRow { table, opening, at })
+    }
+}
+
+impl UntouchedRow {
+    pub(super) fn is_at(&self, opening: Uuid, at: usize) -> bool {
+        self.opening == opening && self.at == at
+    }
+
+    pub(super) fn remove(self, page: &mut Encounters) {
+        let (rows, _) = page.rows_mut(self.table).expect("the checked table");
+        let row = rows.remove(self.at);
+        page.row_gone(self.table, &row.key);
+        page.close_lost_row();
+    }
+}
+
+pub(super) fn untouched(rows: &[Row], typed: &Typed, made: &Row) -> Option<usize> {
+    rows.iter()
+        .position(|row| row == made)
+        .filter(|_| !half_typed(typed, &made.key))
+}
+
 /// The rows offered together in one opening of the replacement picker.
 #[derive(PartialEq)]
 pub struct Replacement {
@@ -441,8 +488,14 @@ impl Encounters {
         self.row_done(Owner::Rows(table), changed, words, label, move |world| {
             let (rows, typed) = world.rows_mut(table)?;
             let mine = |row: &Row| was.iter().any(|(_, old)| old.key == row.key);
-            let as_made =
-                |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
+            let as_made = |row: &Row| {
+                if mine(row) {
+                    // A change in place leaves unfinished fields on the row.
+                    rows.contains(row)
+                } else {
+                    untouched(rows, typed, row).is_some()
+                }
+            };
             made.iter().all(as_made).then_some(())?;
             if let Some(id) = removed_npc
                 && rows.iter().any(|row| row.npc_id() == Some(id))
@@ -511,15 +564,6 @@ impl Encounters {
         self.row_act(table, key, said, &Sides::default(), |rows| {
             rows.retain(|row| row.key != key);
         });
-    }
-
-    /// Take out a row that Splat made, with its results.
-    pub(super) fn drop_row(&mut self, key: &str) {
-        if let Some(table) = self.table_of(key) {
-            self.row_gone(table, key);
-            let (rows, _) = self.rows_mut(table).expect("the table of the row");
-            rows.retain(|row| row.key != key);
-        }
     }
 
     pub fn duplicate_row(&mut self, key: &str) {
@@ -791,12 +835,27 @@ impl Encounters {
     }
 
     /// Add a creature that the last read of the campaign may not hold yet.
-    pub(super) fn add_new(&mut self, table: Table, id: Uuid, name: &str, count: u64) {
+    pub(super) fn add_new(
+        &mut self,
+        table: Table,
+        id: Uuid,
+        name: &str,
+        count: u64,
+    ) -> Option<AddedRow> {
         let read = self.snapshot.as_ref().and_then(|all| all.creature(id));
         let party = read.is_some_and(|creature| creature.party);
         let mut row = new_row(table, id, party);
         row.count = RowCount::new(count);
+        let key = row.key.clone();
         self.put(table, row, name, true);
+        // A count on an existing row never gives the caller ownership of that row.
+        let row = self.rows(table).last().filter(|row| row.key == key)?;
+        Some(AddedRow {
+            owner: self.open.id()?,
+            table,
+            opening: self.result_owner(Owner::Rows(table))?,
+            row: row.clone(),
+        })
     }
 
     /// Add `new`, or with `more` count up the last row when it is the same creature.
