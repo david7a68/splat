@@ -734,10 +734,19 @@ impl Draw {
         });
         let room = XL * paragraph.depth as f32;
         let lead = flex_row().flex_none().min_w(room).justify_end();
+        let end = self.task_end(at, paragraph, window, cx);
+        // Fit the formatted line to its words, including any link styles. The open
+        // text area needs the full writing width for the source and the caret.
+        let body = div().flex_1().min_w_0().when(recorded && end.is_some(), |body| {
+            let text = &paragraph.words;
+            let width = measure::runs_width(window, paragraph.size, &text.text, &runs(&text.looks));
+            // A one-letter link still takes a whole target.
+            body.max_w(width.ceil().max(MIN_TARGET))
+        });
         flex_row()
             .child(lead.children(mark))
-            .child(div().flex_1().min_w_0().child(words))
-            .children(self.task_end(at, paragraph, window, cx))
+            .child(body.child(words))
+            .children(end)
             .into_any_element()
     }
 
@@ -748,7 +757,7 @@ impl Draw {
         paragraph: &Paragraph,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<Div> {
         let super::View::Formatted(visual) = &self.doc.view else {
             return None;
         };

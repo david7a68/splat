@@ -58,6 +58,7 @@ pub(crate) struct Gallery {
     level: String,
     pub remember: bool,
     pub sync: bool,
+    toll_paid: bool,
     filter: Filter,
     find: kit::FindHandle,
     pub tab: usize,
@@ -849,6 +850,21 @@ fn controls<V: Host>(
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
+    // Tick the task. Its action takes the space reserved beside the words.
+    let toll = if gallery.toll_paid { "[x]" } else { "[ ]" };
+    let log = std::rc::Rc::new(press(cx, "Add to Log"));
+    let tick = kit::on_edit(cx, |root: &mut V, task: &kit::markdown::TaskAct| {
+        root.gallery_mut().toll_paid = !task.done;
+    });
+    let receipt = kit::markdown("g-toll", format!("- {toll} Paid the toll."))
+        .on_task_press(move |task, window, cx| tick(&task, window, cx))
+        .written_with_tasks(Some(std::rc::Rc::new(move |task, window, _| {
+            let add = kit::Button::quiet("g-toll-log", "Add to Log");
+            Some(task.action(add, window, |button| {
+                let log = log.clone();
+                button.on_click(move |event, window, cx| log(event, window, cx)).into_any_element()
+            }))
+        })));
     let warning = gallery
         .level
         .is_empty()
@@ -949,6 +965,7 @@ fn controls<V: Host>(
                     .child(messages)
                     .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
                     .child(task)
+                    .child(receipt)
                     .child(passage),
             )
             .child(controls.flex_1().min_w_0()),

@@ -404,6 +404,7 @@ fn plain_evening_states() {
     };
     assert!(hp(&mut shell, "58"));
     shell.capture("plain-evening__04-session-last: played fight open__1200x800");
+    expect_log_beside_task(&mut shell, "Meet Hobb the Miller at the mill");
     let reads = bodies();
     shell.frame_cost(3);
     shell.show_page(Page::Campaign);
@@ -1154,6 +1155,17 @@ fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
     assert_eq!(right + crate::gui::theme::M, edge);
 }
 
+/// The text box can include blank space. Measure the words themselves.
+fn expect_log_beside_task(shell: &mut Shell, words: &str) {
+    use crate::gui::theme::{S, Type};
+    let line = shell.expect_text(words.into());
+    let width = shell.read_window(|window, _| crate::gui::kit::measure::width(window, Type::Prose, words));
+    let add = shell.expect_unclipped(&format!("Add to Log: {words}"));
+    assert!((add.center().y - line.center().y).abs() <= px(1.));
+    let gap = add.left() - line.left() - width;
+    assert!((gap - S).abs() <= px(2.), "{words} has {gap:?} before Add to Log");
+}
+
 /// The first words or mark of each draft row use the note's text edge.
 fn expect_draft_alignment(shell: &mut Shell) {
     let left = shell.expect_text("The flooded chapel".into()).left();
@@ -1176,10 +1188,11 @@ fn expect_draft_alignment(shell: &mut Shell) {
     }
     if shell.size().width < px(1200.) {
         aligned("Fight", shell.expect_unclipped("label:Fight").left());
-    } else {
-        aligned("Add", shell.expect_text("Add".into()).left());
     }
+    let add = shell.expect_text("Add".into());
+    aligned("Add", add.left());
     let fight = shell.expect_unclipped("Add a fight");
+    assert!(add.bottom() <= fight.top() || add.right() <= fight.left());
     for target in [events, carry, fight] {
         let least = crate::gui::theme::MIN_TARGET;
         assert!(target.size.width >= least && target.size.height >= least);
@@ -1409,6 +1422,14 @@ fn notebook_layout() {
                     capture(shell, "outline-actions");
                     let story = shell.expect_unclipped("Make storyline…");
                     let pin = shell.expect_unclipped("id:outline-pin");
+                    let link = shell.expect_unclipped("Link a note at the cursor");
+                    let cursor = shell.expect_text("At the cursor".into());
+                    let list = shell.expect_unclipped("Session outline");
+                    assert!(cursor.bottom() <= link.top());
+                    assert_eq!(link.center().y, story.center().y);
+                    assert!(link.right() <= story.left() && story.left() - link.right() <= S);
+                    assert!(story.bottom() <= list.top() && list.bottom() <= pin.top());
+                    assert!(shell.drawn_in(pin).contains("Pin selected section"));
                     assert!(story.right() + S <= pin.left() || story.bottom() <= pin.top());
                     assert!(story.right() < split.left() && pin.right() < split.left());
                 }

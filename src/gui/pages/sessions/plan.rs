@@ -121,7 +121,7 @@ pub(super) fn render(
     let lines = plan_rows(root, rows, details, window, cx);
 
     let sessions = &mut root.app.sessions;
-    let scene = scene_field(sessions, cx);
+    let scene = scene_field(sessions, width, cx);
     let shown = sessions.plan_view().show_changes;
     let changes = (!rows.changes.is_empty()).then(|| {
         let heading = kit::FoldHeading::new("session-log-changes", "World changes", shown)
@@ -307,10 +307,9 @@ fn add_strip(
             _ => item,
         });
     }
-    kit::h_flex()
-        .pl(kit::note_editor::frame_inset())
-        .py(XS)
-        .children(icons.then(|| kit::secondary_text("Add").pr(XS)))
+    // Keep the choices on one line. In the smallest draft Add stands above them.
+    let choices = kit::h_flex()
+        .flex_none()
         .child(fight)
         .child(group)
         .child(scene)
@@ -320,7 +319,12 @@ fn add_strip(
                 .relative()
                 .child(more)
                 .children(timeline::choices(root, window, cx)),
-        )
+        );
+    kit::wrapping_row()
+        .pl(kit::note_editor::frame_inset())
+        .py(XS)
+        .child(kit::secondary_text("Add").pr(XS).flex_none())
+        .child(choices)
         .into_any_element()
 }
 
@@ -1355,7 +1359,11 @@ fn fight_block(
 }
 
 /// The Scene field, and `Link a note`, which puts the link at the end of the words.
-fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn scene_field(
+    sessions: &mut Sessions,
+    width: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let (session, words) = sessions.scene_field()?;
     let words = words.to_owned();
     let view = sessions.plan_view();
@@ -1404,23 +1412,25 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
         .on_click(on(cx, move |sessions, _, _| {
             sessions.add_typed_scene(session)
         }));
-    // A short window keeps Add in view: the field and its link share a line where they fit.
-    let half = || div().flex_1().min_w(MENU_WIDTH);
-    let line = kit::wrapping_row().gap(S).child(half().child(field));
-    let line = line.child(half().child(link));
+    // Keep Add with the link when the draft is too narrow for both fields.
+    let field = div().flex_1().min_w(MENU_WIDTH.min(width)).child(field);
+    let link = kit::h_flex()
+        .flex_1()
+        .min_w(super::LIST_MIN)
+        .gap(S)
+        .child(div().flex_1().min_w_0().child(link))
+        .child(add);
+    let line = kit::wrapping_row().gap(S).child(field).child(link);
     let leave = kit::on_act(cx, |root: &mut SplatRoot| {
         root.app.sessions.close_scene_field()
     });
     let column = kit::pane_step::form(Default::default(), leave)
         .relative()
+        .max_w(theme::READER_MEASURE)
         .gap(XS)
         .pt(S)
         .child(line)
         .children(error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
-        .child(kit::button::form_with_hint(
-            Some(close),
-            blocked.map(small),
-            add,
-        ));
+        .child(kit::button::toolbar(close).children(blocked.map(small)));
     Some(column.into_any_element())
 }

@@ -673,7 +673,7 @@ fn question(
     div().w(theme::FORM_WIDTH).max_w_full().p(S).child(message)
 }
 
-/// The number of sections, New section, and the arrows of the section at the cursor.
+/// The number of sections, New section, and the arrows of the selected section.
 fn outline_tools(model: &Outline, at: Option<usize>, cx: &Context<SplatRoot>) -> gpui::Div {
     let base = model.note.revision;
     let press = |how: Change| {
@@ -713,19 +713,12 @@ fn outline_tools(model: &Outline, at: Option<usize>, cx: &Context<SplatRoot>) ->
         .children(arrows)
 }
 
-/// What the outline can do at the cursor and with the chosen section.
-fn outline_actions(
-    root: &mut SplatRoot,
-    model: &Outline,
-    at: Option<usize>,
-    show: bool,
-    cx: &Context<SplatRoot>,
-) -> Vec<kit::Button> {
-    let (id, base) = (model.session, model.note.revision);
-    let link = action("outline-link", "Link")
+/// These edits use the caret in the draft, even when another heading is selected.
+fn cursor_actions(base: BodyRevision, cx: &Context<SplatRoot>) -> gpui::Div {
+    let link = action("outline-link", "Insert link")
+        .compact()
         .name("Link a note at the cursor")
         .hint("Link a note at the cursor or over selected words")
-        .icon(icons::LINK)
         .on_click(cx.listener(move |root, _, window, cx| {
             let note = drawn_note(root, base).and_then(|_| super::note::page_editor(root));
             if let Some(note) = note {
@@ -736,6 +729,7 @@ fn outline_actions(
             }
         }));
     let story = action("outline-story", "Make storyline…")
+        .compact()
         .hint("Turn the unfinished scene at the cursor into a linked World note")
         .on_click(cx.listener(move |root, _, window, cx| {
             let mut open = || {
@@ -749,9 +743,25 @@ fn outline_actions(
             root.pages.sessions.planner.error = open().err().map(str::to_owned);
             cx.notify();
         }));
-    let mut actions = vec![link, story];
+    kit::v_flex()
+        .relative()
+        .flex_none()
+        .child(kit::results::keep_clear())
+        .child(kit::group_heading("At the cursor", 0, true))
+        .child(kit::button::flush_line([link, story]))
+}
+
+fn section_actions(
+    root: &mut SplatRoot,
+    model: &Outline,
+    at: Option<usize>,
+    show: bool,
+    cx: &Context<SplatRoot>,
+) -> Option<gpui::Div> {
+    let id = model.session;
+    let mut actions = Vec::new();
     if let Some((section, blocked)) = at.and_then(|at| section_pin(root, id, model, at)) {
-        let pin = action("outline-pin", "Pin")
+        let pin = action("outline-pin", "Pin selected section")
             .icon(icons::PIN)
             .blocked(blocked);
         actions.push(pin.on_click(cx.listener(move |root, _, window, cx| {
@@ -766,7 +776,13 @@ fn outline_actions(
             super::super::screen::show_section(root, window, cx);
         })));
     }
-    actions
+    (!actions.is_empty()).then(|| {
+        div()
+            .relative()
+            .flex_none()
+            .child(kit::results::keep_clear())
+            .child(kit::button::flush_line(actions))
+    })
 }
 
 /// The section of a heading to pin, and why it cannot be pinned.
@@ -808,7 +824,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .and_then(|note| super::note::document(&root.app.campaigns, &note.path));
     let tools = outline_tools(&model, at, cx);
     let show = playing && at.is_some() && live != at;
-    let actions = outline_actions(root, &model, at, show, cx);
+    let actions = section_actions(root, &model, at, show, cx);
 
     let (acted, source, index) = (model.clone(), from.clone(), model.index.clone());
     let pinned = model.clone();
@@ -847,8 +863,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         pin.into_iter().collect()
     })
     .menus_on(|row| row.starts_with(HEADING_ROW));
-    // Keep Link and the other actions near a short outline. A longer one
-    // scrolls in the room left above the actions.
+    // Keep Pin near a short outline. A longer list scrolls above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
     let row_keys = keys.clone();
     let row = move |root: &mut SplatRoot,
@@ -895,16 +910,12 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     let list = keys.fill("outline-scroll", "Session outline", root, rows, cx);
     kit::v_flex()
         .size_full()
+        .child(cursor_actions(note.revision, cx))
+        .child(kit::rule())
         .child(tools)
         .child(kit::rule())
         .child(div().flex_1().min_h_0().max_h(rows_height).child(list))
-        .child(
-            div()
-                .relative()
-                .child(kit::results::keep_clear())
-                .pl(L)
-                .child(kit::button::line(actions)),
-        )
+        .children(actions)
         .children(error.map(|words| kit::Message::new(kit::Tone::Warning, words).small()))
         .into_any_element()
 }
