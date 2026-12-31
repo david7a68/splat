@@ -7241,6 +7241,58 @@ fn copy_retries() {
 }
 
 #[test]
+fn library_checks_the_npc_source_while_another_draft_holds_the_catalogue() {
+    let mut shell = Shell::new("library-npc-source", Seed::Campaign);
+    let campaign = shell.campaign();
+    let other = campaign.path.join("Creatures/Captain Rook.md");
+    let saved = crate::library::note_text("Captain Rook", "creature", None);
+    outside::create(&other, &saved).unwrap();
+    library(&mut shell);
+    reload(&mut shell);
+    scope(&mut shell, "Made for this campaign");
+    search(&mut shell, "Captain");
+    open_row(&mut shell, "Captain Rook · ");
+    shell.click("Edit");
+    let gear = "id:library-field-Gear";
+    let words = "A map of [[Cinder";
+    shell.scroll_into_view(gear);
+    shell.replace_in(gear, words);
+    shell.expect_contains("A table cannot hold these words.");
+    assert!(shell.library_dirty());
+
+    // Sync replaced the creature but kept its name. Lookup has the new ID,
+    // while the unfinished field holds the Library on the old row.
+    let source = "Notes/Captain Varra.md";
+    let file = campaign.path.join(source);
+    let before = read(&file);
+    let id = splat::content::Entry::parse(source, &before).unwrap().id;
+    let new_id = crate::hermetic::new_uuid();
+    let changed = before.replace(&id.to_string(), &new_id.to_string());
+    shell.synced_change_of(source, changed.as_bytes(), |root| {
+        root.app.lookup.index().is_some_and(|index| {
+            index.position(new_id).is_some() && index.position(id).is_none()
+        })
+    });
+    assert!(shell.read_app(|app| {
+        let notes = &app.library.loaded.as_ref().unwrap().notes;
+        notes.iter().any(|note| note.path == source && *note.text == *before)
+    }));
+    let row = shell.target_starting("Captain Varra · ");
+    shell.right_click(&row);
+    shell.click(Query::menu("Make NPC note"));
+    shell.settle();
+    assert!(!campaign.path.join("NPCs/Captain Varra.md").exists());
+    assert_eq!(shell.page(), Page::Library);
+    shell.expect_contains("Could not create the NPC note.");
+    shell.expect_contains("Check Notes/Captain Varra.md");
+    shell.expect_library_entry("Captain Rook");
+    assert!(shell.read_app(|app| app.library.typed("Gear") == Some((words, true))));
+    assert_eq!(read(&other), saved);
+    assert_eq!(read(&file), changed);
+    shell.capture_step("library-npc-source__held-draft");
+}
+
+#[test]
 fn library_keeps_an_occupied_npc_and_its_draft() {
     let mut shell = Shell::sized("library-npc-taken", Seed::Campaign, 1920., 1080.);
     library(&mut shell);
@@ -7324,12 +7376,33 @@ fn library_npc_name_layout() {
             assert_eq!(read(&taken), before);
             shell.type_text("West Watch");
             let source = shell.campaign().path.join("Notes/Captain Varra.md");
+            let original = read(&source);
             let changed = crate::library::note_text("Another captain", "creature", None);
             std::fs::write(&source, &changed).unwrap();
             shell.press("enter");
             shell.expect_contains("Check Notes/Captain Varra.md");
+            shell.expect_contains("Could not create the NPC note.");
             assert_eq!(read(source), changed);
             assert!(!shell.campaign().path.join("NPCs/West Watch.md").exists());
+
+            // With the same ID a reload can change the source behind the dialog.
+            shell.replace_in("NPC name", "North Watch");
+            shell.expect_contains("Will create NPCs/North Watch.md");
+            let renamed = original.replace("Captain Varra", "Captain Quinn");
+            shell.synced_change_of("Notes/Captain Varra.md", renamed.as_bytes(), |root| {
+                let notes = &root.app.library.loaded.as_ref().unwrap().notes;
+                notes.iter().any(|note| *note.text == *renamed)
+            });
+            shell.press("ctrl-s");
+            shell.settle();
+            assert!(!shell.campaign().path.join("NPCs/North Watch.md").exists());
+            shell.expect_contains("Could not create the NPC note.");
+            shell.expect_contains("Check Notes/Captain Varra.md");
+            shell.expect_unclipped("NPC name");
+            shell.capture_step("library-npc-source__renamed");
+            shell.click("NPC name");
+            shell.press("ctrl-a ctrl-c end");
+            shell.expect_clipboard("North Watch", "the name stays after a source change");
         }
         shell.press("escape");
         shell.expect_no_target("NPC name", "Escape closes the name choice");
@@ -7380,8 +7453,17 @@ fn make_npc_under_another_campaign(checked: bool) {
         &campaign.id.to_string(),
         &uuid::Uuid::from_u128(42).to_string(),
     );
-    // A synced campaign inside the destination still blocks creation.
+    // A synced campaign that takes the source or destination still blocks creation.
     if checked {
+        let owner = campaign.path.join("Notes/Campaign.md");
+        std::fs::write(&owner, &other).unwrap();
+        reader_action(&mut shell, "Make NPC note");
+        shell.settle();
+        assert!(shell.page() == Page::Library && !file.exists());
+        shell.expect_contains("Notes/Campaign.md");
+        assert_eq!(read(&owner), other);
+        std::fs::remove_file(owner).unwrap();
+
         let nested = file.with_file_name("Campaign.md");
         std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
         std::fs::write(&nested, &other).unwrap();
@@ -7390,6 +7472,16 @@ fn make_npc_under_another_campaign(checked: bool) {
         shell.expect_contains("NPCs/Campaign.md");
         assert_eq!(read(&nested), other);
         std::fs::remove_file(nested).unwrap();
+    } else {
+        // The source can move before either list hears from the watcher.
+        let moved = campaign.path.join("Notes/Captain.md");
+        std::fs::rename(campaign.path.join(source), &moved).unwrap();
+        reader_action(&mut shell, "Make NPC note");
+        shell.settle();
+        assert!(shell.page() == Page::Library && !file.exists());
+        shell.expect_contains("Check Notes/Captain Varra.md");
+        assert_eq!(read(&moved), original);
+        std::fs::rename(moved, campaign.path.join(source)).unwrap();
     }
     show_action(&mut shell, "Make NPC note");
     shell.expect_unclipped("Make NPC note");

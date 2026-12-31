@@ -2140,6 +2140,10 @@ A creature that the campaign uses offers `Start fight`, or `Add to fight` while 
 World note with a link to the campaign's creature, and opens it in World. If the name is taken,
 select it in `NPC name` for replacement. Show the destination as the DM types. `Create NPC note`
 or Enter uses the new name and links to the same creature. Cancel leaves both files alone.
+For either name, check the creature’s file against the version the DM chose before leaving another
+draft. If the file changed, disappeared or now belongs to a nested campaign, name the file and
+create nothing. Keep the name the DM typed. A changed campaign ID at the root alone still permits
+explicit creation at a free path under the usual template rules.
 
 **Add to encounter…** is on each creature that the campaign uses, also a built-in one: in the reader and the
 row menu of the Library and Lookup, and in World for an NPC with a stat block. With the editor open,
