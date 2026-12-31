@@ -88,7 +88,9 @@ impl Note {
 impl Run {
     fn file_note(&self, tone: Tone, words: String) -> Note {
         let mut note = Note::new(tone, words);
-        note.link = self.path().and_then(|path| path.parent())
+        note.link = self
+            .path()
+            .and_then(|path| path.parent())
             .map(|dir| Link::Folder(dir.to_owned()));
         note
     }
@@ -103,7 +105,8 @@ impl Run {
         if let Some(words) = &self.copy_failure {
             notes.push(self.file_note(Tone::Error, format!("{} · {words}", self.name)));
         }
-        if self.ended() && self.show_continue_reason()
+        if self.ended()
+            && self.show_continue_reason()
             && let Some(detail) = &self.listed_copies
         {
             notes.push(self.file_note(Tone::Warning, detail.clone()));

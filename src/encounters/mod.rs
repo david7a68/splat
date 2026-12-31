@@ -378,9 +378,8 @@ impl Encounters {
         self.note_words.follow(new.notes_read.take(), &new);
         if let Some(id) = self.missed_fight.take() {
             let row = new.runs.rows.unique(id);
-            self.reveal = Some(row.map_or(Reveal::NoRow, |row| {
-                Reveal::Row(run_row_id(&row.target()))
-            }));
+            self.reveal =
+                Some(row.map_or(Reveal::NoRow, |row| Reveal::Row(run_row_id(&row.target()))));
         }
         self.snapshot = Some(new);
         self.basis = Some(basis);

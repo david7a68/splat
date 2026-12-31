@@ -47,9 +47,12 @@ const EMPTY: &str = "Add participants first.";
 /// replaced by choosing one of the other files on the DM's behalf.
 fn copy_advice(files: &SavedRuns, id: Uuid, path: &Path) -> String {
     let name = splat_content::file_fault::shown(path);
-    let others = files.with_id(id).filter(|row| row.path != path)
+    let others = files
+        .with_id(id)
+        .filter(|row| row.path != path)
         .map(|row| splat_content::file_fault::shown(&row.path))
-        .collect::<Vec<_>>().join(", ");
+        .collect::<Vec<_>>()
+        .join(", ");
     if files.at(path).is_some_and(|row| row.id == Some(id)) {
         format!("Keep {name} here. Move {others} out of this folder and try again.")
     } else {
@@ -219,7 +222,9 @@ impl Encounters {
             && let Some(folder) = file.parent()
         {
             let relative = folder.strip_prefix(&active.path).ok();
-            let path = relative.filter(|path| !path.as_os_str().is_empty()).unwrap_or(folder);
+            let path = relative
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or(folder);
             self.set_folder(kind, &path.to_string_lossy());
         }
     }
@@ -255,7 +260,9 @@ impl Encounters {
     /// The campaign list and the open fight can arrive in either order.
     /// Only share the index if both read the same folder for the same campaign.
     fn share_run_index(&mut self) {
-        let shared = self.matching_run_list().map(|(_, files)| files.index.clone());
+        let shared = self
+            .matching_run_list()
+            .map(|(_, files)| files.index.clone());
         let copies = self.open_duplicate_reason().and_then(|_| {
             let run = self.run()?;
             Some(copy_advice(self.saved_files(), run.id(), run.path()?))
@@ -370,14 +377,20 @@ impl Encounters {
             &own
         };
         if let Some(why) = files.unread.as_ref().or(files.missing.as_ref()) {
-            return Some(ContinueRefusal::Message(Tone::Error, why.open_fight_message()));
+            return Some(ContinueRefusal::Message(
+                Tone::Error,
+                why.open_fight_message(),
+            ));
         }
         if files.rows.duplicate_on_disk(id) {
             return Some(ContinueRefusal::Copies(copy_advice(&files.rows, id, &path)));
         }
         if let Some(bad) = files.unread_files.get(&path).filter(|file| !file.foreign) {
             let why = bad.detail.trim_end_matches('.');
-            return Some(ContinueRefusal::Message(Tone::Error, format!("{why}. Fix the file and try again.")));
+            return Some(ContinueRefusal::Message(
+                Tone::Error,
+                format!("{why}. Fix the file and try again."),
+            ));
         }
         if files.rows.at(&path).is_some_and(|row| row.id == Some(id)) {
             return None;
@@ -440,7 +453,9 @@ impl Encounters {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn restore_run(&mut self, path: &Path, campaign: &Campaign) {
-        let owner = splat_combat::encounter_run::read_saved(path, campaign.id).unwrap().id;
+        let owner = splat_combat::encounter_run::read_saved(path, campaign.id)
+            .unwrap()
+            .id;
         self.restore_owned_run(path, owner, campaign);
     }
 

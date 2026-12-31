@@ -1321,7 +1321,10 @@ fn expect_file_retry(shell: &mut Shell, path: &std::path::Path, cause: &str) {
     let before = shell.read(|root| root.opened_files.len());
     shell.click("Open folder");
     let url = crate::gui::kit::file::file_url(path.parent().unwrap()).unwrap();
-    assert_eq!(shell.read(|root| root.opened_files[before..].to_vec()), [url]);
+    assert_eq!(
+        shell.read(|root| root.opened_files[before..].to_vec()),
+        [url]
+    );
 }
 
 #[test]
@@ -2197,7 +2200,10 @@ fn a_restart_checks_the_fight_even_when_its_old_filename_is_in_use() {
     let other = serde_json::to_vec(&file).unwrap();
     outside::write(&path, &other).unwrap();
     let mut shell = Shell::over(world.app(), home, gpui::size(px(1200.), px(800.)));
-    assert!(!shell.read_app(|app| app.encounters.has_run()), "wrong fight reopened");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "wrong fight reopened"
+    );
     assert_eq!(shell.page(), Page::Encounters);
     shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
     shell.expect_contains("now holds a different fight");

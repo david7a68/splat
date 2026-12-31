@@ -358,7 +358,11 @@ fn close(
     let reviewed = outside.map(std::path::Path::to_owned);
     Box::new(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
         let pending = root.app.run_has_pending_forms();
-        if root.app.encounters.review_pause(pending, reviewed.as_deref()) {
+        if root
+            .app
+            .encounters
+            .review_pause(pending, reviewed.as_deref())
+        {
             cx.notify();
             return;
         }
@@ -368,7 +372,8 @@ fn close(
             .with_run_file(|run| run.close_run().is_ok() || unsaved);
         if done == Some(true) {
             super::closed(root, discard, cx);
-            if outside && !root.app.encounters.has_run()
+            if outside
+                && !root.app.encounters.has_run()
                 && let Some(path) = &reviewed
             {
                 root.app.encounters.suggest_run_folder(path);

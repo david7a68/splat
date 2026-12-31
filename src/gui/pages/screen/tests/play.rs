@@ -607,11 +607,23 @@ fn pause_after_folder_change(shell: &mut Shell) {
     );
     fs::write(&file, &synced).unwrap();
     shell.update_app(read_fights);
-    assert_eq!(shell.read_app(|app| app.encounters.run_directory(&campaign)), Some(folder.clone()));
+    assert_eq!(
+        shell.read_app(|app| app.encounters.run_directory(&campaign)),
+        Some(folder.clone())
+    );
     let before = fs::read(&path).unwrap();
     shell.click_through(&["Fight menu", "Pause fight"]);
-    assert!(shell.read_app(|app| app.encounters.has_run()), "Pause hid the saved fight");
-    shell.expect_contains(&path.strip_prefix(&campaign.path).unwrap().display().to_string());
+    assert!(
+        shell.read_app(|app| app.encounters.has_run()),
+        "Pause hid the saved fight"
+    );
+    shell.expect_contains(
+        &path
+            .strip_prefix(&campaign.path)
+            .unwrap()
+            .display()
+            .to_string(),
+    );
     shell.expect_unclipped("Open folder");
     shell.expect_unclipped("Pause and edit run folder");
     shell.capture_step("resume-bar__folder-changed");
