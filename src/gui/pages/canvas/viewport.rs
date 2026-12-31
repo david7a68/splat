@@ -917,8 +917,9 @@ impl Grip {
             && let on = (|card: &Card| !card.is_group() && layout.rect(card).contains(&at))
             // A card covers what lies under it.
             && !on(own)
-            && (cards.iter().any(on)
-                || group_named_at(cards, layout, at, window).is_some_and(|card| card.id != own.id))
+            && let other = (|card: &Card| card.id != own.id)
+            && (cards.iter().any(|card| other(card) && on(card))
+                || group_named_at(cards, layout, at, window).is_some_and(other))
         {
             return Takes::Below;
         }

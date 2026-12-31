@@ -1905,10 +1905,14 @@ fn a_session_draft_beside_the_canvas() {
     // A held key moves the card once. Place is a field of the note with its own Undo.
     shell.click("Card Mara Venn");
     let left = shell.expect_unclipped("Card Mara Venn").left();
+    let side = shell.expect_bounds("Resize the width of Mara Venn", "its right edge");
     shell.key_down("right");
     shell.key_down("right");
     let moved = shell.expect_unclipped("Card Mara Venn").left();
     assert_eq!(moved, left + px(32.));
+    // The card is not in the way of its own handle.
+    hover(&mut shell, side.origin + point(px(8.), px(8.)));
+    assert_eq!(shell.cursor(), "ResizeLeftRight");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.key_up("right");
     shell.press("ctrl-z");
