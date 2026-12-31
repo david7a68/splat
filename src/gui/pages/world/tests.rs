@@ -6163,6 +6163,9 @@ fn world_table_rolls_with_no_marker() {
     locked.set_readonly(true);
     std::fs::set_permissions(&keepers_path, locked).unwrap();
     shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.press("ctrl-shift-z");
     assert_eq!(read_note(&keepers_path), unlogged);
     shell.expect_contains("copy the text from Recent actions");
     shell.capture("world-refused-redo__log-read-only__960x1080");
@@ -6175,6 +6178,12 @@ fn world_table_rolls_with_no_marker() {
     assert_eq!(read_note(&keepers_path), unlogged);
     std::fs::set_permissions(&keepers_path, writable).unwrap();
     shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&keepers_path), logged);
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
     assert_eq!(read_note(&keepers_path), logged);
     shell.press("ctrl-z");
     assert_eq!(read_note(&keepers_path), unlogged);
