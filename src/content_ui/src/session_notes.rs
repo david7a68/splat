@@ -43,7 +43,9 @@ impl FolderSetting {
     }
 
     pub fn name(&self) -> Result<&str, String> {
-        self.0.as_ref().map_or(Some(DEFAULT_FOLDER), Value::as_str)
+        self.0
+            .as_ref()
+            .map_or(Some(DEFAULT_FOLDER), Value::as_str)
             .ok_or_else(|| "The session folder must be text.".to_owned())
     }
 

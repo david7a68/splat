@@ -254,16 +254,23 @@ struct StorageCount {
 
 impl StorageFiles {
     fn count(&self) -> StorageCount {
-        StorageCount { files: self.visible, links: self.links.len() }
+        StorageCount {
+            files: self.visible,
+            links: self.links.len(),
+        }
     }
 
     fn link_warning(&self) -> Option<String> {
         let name = self.links.first()?.display();
         if self.links.len() > 1 {
             let links = crate::design::grouped_number(self.links.len());
-            return Some(format!("Move {links} symbolic links by hand first. Start with {name}."));
+            return Some(format!(
+                "Move {links} symbolic links by hand first. Start with {name}."
+            ));
         }
-        Some(format!("{name} is a link to another file or folder. Move it by hand first."))
+        Some(format!(
+            "{name} is a link to another file or folder. Move it by hand first."
+        ))
     }
 }
 
@@ -352,7 +359,9 @@ fn move_reviewed(
     }
     let mut pairs = Vec::new();
     for source in files.paths.keys() {
-        let relative = source.strip_prefix(old).map_err(|_| "The session folder changed. Review its files again.")?;
+        let relative = source
+            .strip_prefix(old)
+            .map_err(|_| "The session folder changed. Review its files again.")?;
         let target = new.join(relative);
         if target.exists() {
             let target = target.display();

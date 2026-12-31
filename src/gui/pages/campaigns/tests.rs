@@ -583,7 +583,9 @@ fn review_the_new_session_folder_before_moving_its_files() {
     shell.capture_step("session-folder-review__01-choice");
     shell.click("Review saved folder");
     assert!(shell.read_app(|app| app.sessions.note_folder() == Some(archive.as_path())));
-    assert!(shell.read_app(|app| app.timeline.path().and_then(std::path::Path::parent) == Some(archive.as_path())));
+    assert!(shell.read_app(
+        |app| app.timeline.path().and_then(std::path::Path::parent) == Some(archive.as_path())
+    ));
     assert!(shell.read_app(|app| app.sessions.typed_folder() == "Nights"));
     assert!(mine.exists() && !campaign.path.join("Nights").exists());
     shell.scroll_into_view("Move files and save");
@@ -592,7 +594,10 @@ fn review_the_new_session_folder_before_moving_its_files() {
     shell.capture_step("session-folder-review__02-files");
     shell.click("Move files and save");
     shell.expect_contains("Moved 1 file to Nights.");
-    assert_eq!(std::fs::read(campaign.path.join("Nights/Templates/Mine.md")).unwrap(), b"My words");
+    assert_eq!(
+        std::fs::read(campaign.path.join("Nights/Templates/Mine.md")).unwrap(),
+        b"My words"
+    );
     assert!(!mine.exists());
 }
 
@@ -2687,11 +2692,16 @@ fn data_integrity() {
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Browse for session folder");
     shell.click("Save session folder");
-    assert_eq!(crate::sessions::folder_setting(&campaign).unwrap(), "Moved sessions");
+    assert_eq!(
+        crate::sessions::folder_setting(&campaign).unwrap(),
+        "Moved sessions"
+    );
     assert!(!folder.exists() && moved.is_dir());
     assert!(shell.read_app(|app| !app.sessions.folder_unsaved()));
     assert!(shell.read_app(|app| app.sessions.note_folder() == Some(moved.as_path())));
-    assert!(shell.read_app(|app| app.timeline.path().and_then(std::path::Path::parent) == Some(moved.as_path())));
+    assert!(shell.read_app(
+        |app| app.timeline.path().and_then(std::path::Path::parent) == Some(moved.as_path())
+    ));
     assert!(shell.read_app(|app| app.sessions.gv_selected() == Some(note.id)));
     shell.click("Session");
     shell.expect_contains("A long meeting name");

@@ -3,8 +3,8 @@
 #[cfg(test)]
 use super::create_note;
 use super::{
-    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording,
-    FolderSetting, StorageFiles, Template, body_of, clip::new_recording_path, insert_in_note,
+    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, FolderSetting, Names, NewNote, Note,
+    Recording, StorageFiles, Template, body_of, clip::new_recording_path, insert_in_note,
     insert_in_plan, list_templates, parts_of, plain_links, recording_title, said_of_plan,
     without_own_heading,
 };
@@ -439,7 +439,9 @@ impl Sessions {
         let folder = if first {
             super::open_folder_typed(&manifest, &mut setting)
         } else {
-            setting.choice(campaign).map_err(FolderFault::from)
+            setting
+                .choice(campaign)
+                .map_err(FolderFault::from)
                 .and_then(|choice| super::prepared_folder(campaign, &choice))
         };
         if !editing {
@@ -4257,9 +4259,11 @@ mod tests {
             assert!(!campaign.path.join("Nights").exists());
             assert_eq!(sessions.typed_folder(), " Nights ");
             assert!(sessions.folder_unsaved());
-            assert!(sessions.folder_problem().is_some_and(|why| {
-                why.contains("Campaign.md") && why.contains("Archive")
-            }));
+            assert!(
+                sessions
+                    .folder_problem()
+                    .is_some_and(|why| { why.contains("Campaign.md") && why.contains("Archive") })
+            );
             assert_eq!(sessions.note_folder(), Some(old.as_path()));
         }
     }
@@ -4272,7 +4276,12 @@ mod tests {
         let original = sessions.notes[0].path.clone();
         let target = campaign.path.join("Nights");
         sessions.set_folder_text("Nights");
-        assert!(sessions.folder_question().unwrap().contains("keeps 1 file."));
+        assert!(
+            sessions
+                .folder_question()
+                .unwrap()
+                .contains("keeps 1 file.")
+        );
         let archive = crate::sessions::save_folder(&campaign, "Archive").unwrap();
         let first = note_in(&archive, 2, "Mill", "");
         let second = note_in(&archive, 3, "Ford", "");
@@ -4280,18 +4289,31 @@ mod tests {
         assert!(first.path.exists() && second.path.exists() && original.exists());
         assert!(!target.exists() && !says(&sessions, "Moved 1 file"));
         assert_eq!(crate::sessions::folder(&campaign).unwrap(), archive);
-        assert!(sessions.folder_problem().is_some_and(|why| why.contains("Archive")));
+        assert!(
+            sessions
+                .folder_problem()
+                .is_some_and(|why| why.contains("Archive"))
+        );
 
         // Another session replaces the reviewed one. The folder and count are unchanged.
         crate::sessions::save_folder(&campaign, "Sessions").unwrap();
         let (mut sessions, book) = opened(&campaign);
         sessions.set_folder_text("Nights");
-        assert!(sessions.folder_question().unwrap().contains("keeps 1 file."));
+        assert!(
+            sessions
+                .folder_question()
+                .unwrap()
+                .contains("keeps 1 file.")
+        );
         fs::remove_file(&original).unwrap();
         let newer = note_in(&old, 4, "Gate", "");
         sessions.folder_act(&book, FolderAct::Move);
         assert!(newer.path.exists() && !target.exists());
-        assert!(sessions.folder_problem().is_some_and(|why| why.contains("choose again")));
+        assert!(
+            sessions
+                .folder_problem()
+                .is_some_and(|why| why.contains("choose again"))
+        );
         assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
 
         // Replacing the contents at the same path also ends the choice.
@@ -4301,7 +4323,11 @@ mod tests {
         sessions.refresh();
         sessions.folder_act(&book, FolderAct::Move);
         assert!(newer.path.exists() && !target.exists());
-        assert!(sessions.folder_problem().is_some_and(|why| why.contains("choose again")));
+        assert!(
+            sessions
+                .folder_problem()
+                .is_some_and(|why| why.contains("choose again"))
+        );
 
         // Typing another destination also ends that choice.
         sessions.folder_question().unwrap();
@@ -4314,7 +4340,11 @@ mod tests {
         fs::write(&file, outside).unwrap();
         sessions.folder_act(&book, FolderAct::Move);
         assert!(says(&sessions, "Moved 1 file to Later."));
-        assert!(fs::read_to_string(&file).unwrap().contains("My other change."));
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("My other change.")
+        );
         assert!(!newer.path.exists() && first.path.exists() && second.path.exists());
     }
 
@@ -4379,7 +4409,10 @@ mod tests {
         sessions.set_folder_text("Typo");
         sessions.folder_act(&book, FolderAct::Save);
         assert!(!campaign.path.join("Typo").exists());
-        assert_eq!(crate::sessions::folder_setting(&campaign).unwrap(), "Sessions");
+        assert_eq!(
+            crate::sessions::folder_setting(&campaign).unwrap(),
+            "Sessions"
+        );
         sessions.set_folder_text("Moved");
         assert!(sessions.folder_save(&book, None).can_save());
         sessions.folder_act(&book, FolderAct::Save);
@@ -4422,7 +4455,12 @@ mod tests {
         assert!(link.is_symlink() && note.path.exists() && !moved.exists());
         fs::remove_file(link).unwrap();
         sessions.refresh();
-        assert!(sessions.folder_question().unwrap().contains("keeps 2 files."));
+        assert!(
+            sessions
+                .folder_question()
+                .unwrap()
+                .contains("keeps 2 files.")
+        );
         fs::create_dir_all(moved.join("Templates")).unwrap();
         let manifest = moved.join("Templates/Campaign.md");
         fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();

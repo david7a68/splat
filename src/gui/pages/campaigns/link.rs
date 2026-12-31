@@ -236,11 +236,14 @@ fn session_messages(
     let question = question.map(|words| {
         let without = "Save without moving";
         kit::Message::new(kit::Tone::Warning, words)
-            .action(act(
-                "session-folder-move",
-                "Move files and save",
-                FolderAct::Move,
-            ).blocked(sessions.folder_move_wait()))
+            .action(
+                act(
+                    "session-folder-move",
+                    "Move files and save",
+                    FolderAct::Move,
+                )
+                .blocked(sessions.folder_move_wait()),
+            )
             .action(act(
                 "session-folder-keep",
                 without,
@@ -254,7 +257,11 @@ fn session_messages(
         .filter(|words| Some(words.as_str()) != shared);
     let problem = problem.map(|words| {
         if sessions.folder_changed_outside() {
-            let review = act("session-folder-review", "Review saved folder", FolderAct::Review);
+            let review = act(
+                "session-folder-review",
+                "Review saved folder",
+                FolderAct::Review,
+            );
             kit::Message::new(kit::Tone::Warning, words)
                 .action(review.blocked(root.app.blocked_campaign_edit()))
         } else {
