@@ -5312,6 +5312,82 @@ fn a_link_opens_its_canvas() {
     check(&mut shell, "High water.canvas", &(original + "Wind.\n"));
 }
 
+/// Each arrow with the ID of the held one, before and after a write of Splat.
+#[test]
+fn held_arrows_follow_only_their_own_arrow() {
+    use super::{Ends, Field, Form, SavedWords, Selected, Selection, Tab};
+    let root = tempfile::tempdir().unwrap();
+    let mut file = Board::create((uuid::Uuid::nil(), root.path()), "Ferry").unwrap();
+    let path = root.path().join("Canvases/Ferry.canvas");
+    let nodes = ["a", "b", "c"].map(|id| json!({"id": id, "type": "text", "text": id, "x": 0, "y": 0, "width": 90, "height": 60}));
+    let (same, turned, other) = (Some(("a", "b")), Some(("b", "a")), Some(("a", "c")));
+    let show = |board: &mut Board, arrow: Option<(&str, &str)>| {
+        let edges = arrow.map(|(from, to)| json!({"id": "e", "fromNode": from, "toNode": to}));
+        let edges: Vec<_> = edges.into_iter().collect();
+        outside::write(&path, json!({"nodes": nodes, "edges": edges}).to_string()).unwrap();
+        board.refresh().unwrap();
+    };
+    // Before, after, the ends that stay held, and whether they are those of the arrow.
+    let kept = ("a", "b");
+    for (before, after, ends, joined) in [
+        (same, same, kept, true),
+        (same, turned, ("b", "a"), true),
+        (same, other, ("a", "c"), true),
+        (same, None, kept, false),
+        (turned, same, kept, true),
+        (turned, turned, ("b", "a"), true),
+        (turned, other, ("a", "c"), true),
+        (turned, None, kept, false),
+        (other, same, kept, false),
+        (other, turned, kept, false),
+        (other, other, kept, false),
+        (other, None, kept, false),
+        (None, same, kept, true),
+        (None, turned, kept, true),
+        (None, other, kept, false),
+        (None, None, kept, false),
+    ] {
+        show(&mut file, before);
+        let mut tab = Tab::new(Board::open((uuid::Uuid::nil(), root.path()), "Ferry").unwrap());
+        let held = Ends {
+            from: "a".into(),
+            to: "b".into(),
+            lost: false,
+        };
+        tab.selection = Some(Selection {
+            id: "e".into(),
+            mode: Selected::Arrow(held.clone()),
+        });
+        tab.labels.push(Form {
+            field: Field::Arrow {
+                ends: held,
+                edge: Some("e".into()),
+            },
+            words: "Late".into(),
+            was: SavedWords::Opened(String::new()),
+            focus: false,
+            name_error: None,
+        });
+        tab.follow_arrows(|board| show(board, after));
+        let Some(Selection {
+            mode: Selected::Arrow(selected),
+            ..
+        }) = &tab.selection
+        else {
+            panic!("the selection stays");
+        };
+        let (label, _) = tab.labels[0].field.arrow().unwrap();
+        for now in [selected, label] {
+            assert_eq!((&*now.from, &*now.to), ends, "{before:?} {after:?}");
+            assert_eq!(
+                now.edge(&tab.board, "e").is_some(),
+                joined,
+                "{before:?} {after:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_arrow_label_is_never_written_over_an_outside_change() {
     let mut shell = world("world-canvas-labels", 1200., 800.);
@@ -5537,8 +5613,55 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     shell.expect_contains("The arrow is no longer on this canvas.");
     shell.press("escape delete");
     assert_eq!(read(&mut shell, BOARD), changed);
+    // Nor does it get the unfinished words of the first arrow when Splat moves it to the same cards.
     write(&mut shell, BOARD, &outside);
     shell.focus_window_again();
+    shell.click_through(&["Mara Venn → Fallow Reach, Paid in full", "Edit label"]);
+    shell.replace_in("Arrow label (optional)", "Too early");
+    shell.press("escape");
+    write(&mut shell, BOARD, &changed);
+    shell.focus_window_again();
+    shell.click("Mara Venn → Old quay, Paid in full");
+    let from = shell
+        .expect_unclipped("Move the end of Mara Venn → Old quay")
+        .center();
+    let reach = shell.expect_unclipped("Canvas card Fallow Reach");
+    shell.drag(from, point(reach.center().x, reach.bottom() - px(12.)));
+    assert_eq!(board(&mut shell).edge("trip").unwrap().to, "reach");
+    for step in ["", "ctrl-z"] {
+        shell.press(step);
+        shell.click("Resume label");
+        shell.expect_contains("The arrow is no longer on this canvas.");
+        shell.press("escape");
+    }
+    assert_eq!(read(&mut shell, BOARD), changed);
+    shell.click_through(&["Resume label", "Cancel"]);
+    write(&mut shell, BOARD, &outside);
+    shell.focus_window_again();
+    // An Undo from another canvas moves the arrow of the file it checks. The words belong to the
+    // arrow of a version that was there in between.
+    shell.click("Mara Venn → Fallow Reach, Paid in full");
+    let from = shell
+        .expect_unclipped("Move the end of Mara Venn → Fallow Reach")
+        .center();
+    let quay = shell.expect_unclipped("Canvas card Old quay");
+    shell.drag(from, point(quay.left() + px(12.), quay.center().y));
+    let moved = read(&mut shell, BOARD);
+    assert_eq!(board(&mut shell).edge("trip").unwrap().to, "quay");
+    let between = moved.replace("\"toNode\":\"quay\"", "\"toNode\":\"guild\"");
+    assert_ne!(between, moved);
+    write(&mut shell, BOARD, &between);
+    shell.focus_window_again();
+    shell.click_through(&["Mara Venn → Iron Factors, Paid in full", "Edit label"]);
+    shell.replace_in("Arrow label (optional)", "Wrong arrow");
+    shell.press("escape");
+    shell.click("Boats");
+    write(&mut shell, BOARD, &moved);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.click("Resume label");
+    shell.expect_contains("The arrow is no longer on this canvas.");
+    shell.click("Cancel");
     // The arrow goes away outside.
     shell.click_through(&["Mara Venn → Fallow Reach, Paid in full", "Edit label"]);
     shell.replace_in("Arrow label (optional)", "Late");
@@ -6306,6 +6429,293 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     assert!(!shell.shows_text("Goes home?"));
     shell.click_at(here);
     shell.expect_focus(other);
+}
+
+#[test]
+fn the_ends_of_an_arrow_move_by_drag() {
+    let mut shell = world("world-canvas-arrow-ends", 1200., 800.);
+    let text = |id: &str, x: i32, y: i32| json!({"id": id, "type": "text", "text": id, "x": x, "y": y, "width": 220, "height": 100});
+    let original = json!({"nodes": [
+        {"id": "Docks", "type": "group", "label": "Docks", "x": 0, "y": 260, "width": 240, "height": 160},
+        text("Low", 0, 0), text("High", 420, 0), text("Moon", 420, 260)
+    ], "edges": [
+        {"id": "e", "fromNode": "Low", "fromSide": "right", "toNode": "High", "toSide": "left",
+         "label": "Six hours", "color": "4", "plugin": [1, 2]}
+    ]});
+    let words = original.to_string();
+    write(&mut shell, BOARD, &words);
+    shell.focus_window_again();
+    let edge = |shell: &mut Shell| {
+        let saved: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+        saved["edges"][0].clone()
+    };
+    let with = |changes: &[(&str, &str)]| {
+        let mut edge = original["edges"][0].clone();
+        for (field, value) in changes {
+            edge[*field] = json!(value);
+        }
+        edge
+    };
+    let at =
+        |shell: &mut Shell, card: &str| shell.expect_unclipped(&*format!("Canvas item {card}"));
+    let (low, high, moon) = (
+        at(&mut shell, "Low"),
+        at(&mut shell, "High"),
+        at(&mut shell, "Moon"),
+    );
+    let end = "Move the end of Low → High";
+    shell.expect_no_target(end, "a quiet arrow has no handles");
+    // Without a click first: the line under the pointer shows its handles.
+    let near = point(high.left() - px(14.), high.center().y);
+    hover(&mut shell, near);
+    let dot = shell.expect_unclipped(end);
+    assert!(dot.size.width >= px(24.) && dot.right() <= high.left() + px(1.));
+    shell.expect_unclipped("Move the start of Low → High");
+    shell.capture("world-canvas__arrow-ends__1200x800");
+
+    // Nothing lands on empty space, on the card of the other end or after Escape.
+    let empty = point(moon.right() + px(60.), moon.center().y);
+    for (to, escape) in [
+        (empty, false),
+        (low.center(), false),
+        (moon.center() - point(px(0.), px(20.)), true),
+    ] {
+        hover(&mut shell, near);
+        shell.hold_and_move(dot.center(), to);
+        let label = shell.expect_text("Six hours".into()).center();
+        let middle = point((low.right() + to.x) / 2., (low.center().y + to.y) / 2.);
+        if to == empty {
+            assert!(
+                label.y > low.center().y + px(20.) && label.y < middle.y,
+                "on the line"
+            );
+        }
+        let held = shell.expect_unclipped("Moving end").center();
+        match moon.contains(&to) {
+            true => assert!(
+                (held.y - moon.top()).abs() < px(24.),
+                "the side that takes it"
+            ),
+            false => assert_eq!(held, to, "the dot stays under the pointer"),
+        }
+        if to == empty {
+            shell.capture("world-canvas__arrow-end-loose__1200x800");
+        }
+        if escape {
+            shell.press("escape");
+        }
+        shell.release(to);
+        assert_eq!(read(&mut shell, BOARD), words);
+        shell.expect_unclipped("Low → High, Six hours");
+        shell.expect_no_target("Moving end", "the drag ended");
+    }
+
+    hover(&mut shell, near);
+    let start = shell.expect_unclipped("Move the start of Low → High");
+    let below = point(px(500.), px(330.));
+    shell.hold_and_move(start.center(), below);
+    shell.capture("world-canvas__arrow-start-loose__1200x800");
+    assert_eq!(shell.expect_unclipped("Moving end").center(), below);
+    let label = shell.expect_text("Six hours".into()).center();
+    assert!(label.y > high.center().y && label.y < below.y);
+    shell.release(below);
+    assert_eq!(read(&mut shell, BOARD), words);
+
+    // The curve leaves the board above High. The words and the dot stay in view.
+    let top = point(high.center().x, high.top() + px(40.));
+    hover(&mut shell, near);
+    shell.hold_and_move(dot.center(), top);
+    let area = shell.expect_unclipped("Canvas area");
+    let held = shell.expect_unclipped("Moving end");
+    let label = shell.expect_unclipped("Moving label");
+    assert!(area.contains(&held.origin) && !label.intersects(&held));
+    shell.capture("world-canvas__arrow-end-edge__1200x800");
+    shell.release(top);
+    assert_eq!(edge(&mut shell), with(&[("toSide", "top")]));
+    let whole = shell.expect_unclipped(end);
+    assert!(whole.size.height >= px(24.));
+    shell.press("ctrl-z escape");
+    assert_eq!(read(&mut shell, BOARD), words);
+
+    // Unfinished words of the label stay with the arrow.
+    shell.click_through(&["Low → High, Six hours", "Edit label"]);
+    shell.replace_in("Arrow label (optional)", "Seven hours");
+    shell.press("escape");
+    let left = point(moon.left() + px(12.), moon.center().y);
+    let from = shell.expect_unclipped(end).center();
+    shell.hold_and_move(from, left);
+    shell.capture("world-canvas__arrow-end-pull__1200x800");
+    shell.release(left);
+    assert_eq!(edge(&mut shell), with(&[("toNode", "Moon")]));
+    shell.expect_focus("Low → Moon, Six hours");
+    shell.expect_unclipped("Remove arrow");
+    shell.capture("world-canvas__arrow-end-moved__1200x800");
+    for (key, name) in [
+        ("ctrl-z", "Low → High, Six hours"),
+        ("ctrl-shift-z", "Low → Moon, Six hours"),
+    ] {
+        shell.press(key);
+        shell.expect_unclipped("Remove arrow");
+        shell.click_through(&[name, "Edit label"]);
+        shell.clip("other".to_owned());
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("Seven hours", key);
+        shell.press("escape");
+    }
+    shell.click_through(&["Resume label", "Cancel"]);
+
+    // Another side of the same card: 20 px from the top is nearer than 30 px from the left.
+    shell.click("Low → Moon, Six hours");
+    let from = shell
+        .expect_unclipped("Move the end of Low → Moon")
+        .center();
+    let corner = moon.origin + point(px(30.), px(20.));
+    shell.hold_and_move(from, corner);
+    let held = shell.expect_unclipped("Moving end").center();
+    assert!((held.x - moon.center().x).abs() < px(2.) && held.y < moon.top());
+    shell.release(corner);
+    let moved = [("toNode", "Moon"), ("toSide", "top")];
+    assert_eq!(edge(&mut shell), with(&moved));
+
+    // The start moves to a group, and then the end moves while a group holds the start.
+    let group = at(&mut shell, "Docks");
+    let from = shell
+        .expect_unclipped("Move the start of Low → Moon")
+        .center();
+    shell.drag(from, point(group.right() - px(3.), group.center().y));
+    let start = ("fromNode", "Docks");
+    assert_eq!(edge(&mut shell), with(&[moved[0], moved[1], start]));
+    let from = shell
+        .expect_unclipped("Move the end of Docks → Moon")
+        .center();
+    let bottom = point(high.center().x, high.bottom() - px(8.));
+    shell.drag(from, bottom);
+    assert_eq!(edge(&mut shell), with(&[start, ("toSide", "bottom")]));
+    for _ in 0..4 {
+        shell.press("ctrl-z");
+    }
+    assert_eq!(read(&mut shell, BOARD), words);
+
+    // The file changes under the drag.
+    let outside = words.replace("Six hours", "At noon");
+    shell.click("Low → High, Six hours");
+    let from = shell.expect_unclipped(end).center();
+    shell.hold_and_move(from, left);
+    write(&mut shell, BOARD, &outside);
+    shell.release(left);
+    shell.expect_contains("Low water.canvas changed. Move the arrow again.");
+    assert_eq!(read(&mut shell, BOARD), outside);
+
+    // Two opposite arrows share the sides of the cards. No dot of one covers a dot of the other.
+    let mut pair = original.clone();
+    pair["nodes"][2]["x"] = json!(320);
+    pair["edges"] = json!([
+        {"id": "out", "fromNode": "Low", "toNode": "High"},
+        {"id": "back", "fromNode": "High", "toNode": "Low"}
+    ]);
+    write(&mut shell, BOARD, &pair.to_string());
+    shell.focus_window_again();
+    let (out, back) = ("Low → High", "High → Low");
+    let line = shell.expect_unclipped(back).center();
+    let low = at(&mut shell, "Low");
+    shell.click(out);
+    for by in (8..50).step_by(3) {
+        // From the shared side of Low to the middle of the other arrow.
+        let side = point(low.right(), low.center().y);
+        hover(&mut shell, side + (line - side) * (by as f32 / 50.));
+        let start = shell.expect_unclipped("Move the start of Low → High");
+        if shell.has_target("Move the end of High → Low") {
+            let other = shell.expect_unclipped("Move the end of High → Low");
+            assert!(!other.intersects(&start), "{by}: {other:?} {start:?}");
+        }
+    }
+    shell.click(back);
+    let from = shell
+        .expect_unclipped("Move the end of High → Low")
+        .center();
+    shell.drag(from, moon.center());
+    let saved = board(&mut shell);
+    let ends = |id: &str| {
+        saved
+            .edge(id)
+            .map(|edge| (edge.from.clone(), edge.to.clone()))
+    };
+    assert_eq!(ends("out"), Some(("Low".into(), "High".into())));
+    assert_eq!(ends("back"), Some(("High".into(), "Moon".into())));
+
+    // Another arrow in the way of one end does not make room for a dot on an arrow that is too
+    // short for two. A longer arrow keeps the dot at its free end.
+    for (x, y, shows) in [(240, 142, false), (400, 142, true)] {
+        let mut near = original.clone();
+        near["nodes"] = json!([
+            text("Low", 0, 120),
+            text("High", x, y),
+            text("Moon", 110, 10)
+        ]);
+        near["nodes"][2]["height"] = json!(100);
+        near["edges"] = json!([
+            {"id": "long", "fromNode": "Low", "fromSide": "right", "toNode": "Moon", "toSide": "bottom"},
+            {"id": "short", "fromNode": "Low", "fromSide": "right", "toNode": "High", "toSide": "left"}
+        ]);
+        write(&mut shell, BOARD, &near.to_string());
+        shell.focus_window_again();
+        shell.click("Canvas item Low");
+        shell.press("tab space");
+        shell.expect_unclipped("Remove arrow");
+        let (low, high) = (at(&mut shell, "Low"), at(&mut shell, "High"));
+        let middle =
+            (point(low.right(), low.center().y) + point(high.left(), high.center().y)) * 0.5;
+        hover(&mut shell, middle);
+        assert_eq!(shell.has_target("Move the end of Low → High"), shows, "{x}");
+        assert!(
+            shows || !shell.has_target("Move the start of Low → High"),
+            "{x}"
+        );
+        shell.press("escape escape");
+    }
+
+    // Each dot of a short arrow keeps its whole target, or does not show.
+    for (gap, dy, shows) in [(36, 0, true), (26, 0, true), (44, 20, true), (20, 0, false)] {
+        let mut short = original.clone();
+        short["nodes"][2]["x"] = json!(220 + gap);
+        short["nodes"][2]["y"] = json!(dy);
+        write(&mut shell, BOARD, &short.to_string());
+        shell.focus_window_again();
+        let low = at(&mut shell, "Low");
+        let middle = point(px(gap as f32), px(dy as f32)) * 0.5;
+        shell.click_at(point(low.right(), low.center().y) + middle);
+        shell.expect_unclipped("Remove arrow");
+        assert_eq!(shell.has_target(end), shows, "{gap}");
+        if shows {
+            let start = shell.expect_unclipped("Move the start of Low → High");
+            let end = shell.expect_unclipped(end);
+            for dot in [start, end] {
+                assert!(dot.size.width >= px(24.) && dot.size.height >= px(24.));
+            }
+            assert!(
+                !start.inset(px(1.)).intersects(&end),
+                "{gap}: {start:?} {end:?}"
+            );
+            let (start, end) = (start.center(), end.center());
+            let high = at(&mut shell, "High");
+            let here = point(high.left() + px(8.), high.center().y);
+            shell.hold_and_move(end, here);
+            let label = shell.expect_unclipped("Moving label");
+            assert!(
+                !label.intersects(&shell.expect_unclipped("Moving end")),
+                "{gap}"
+            );
+            shell.press("escape");
+            shell.release(here);
+            let moon = at(&mut shell, "Moon").center();
+            shell.drag(start, moon);
+            assert_eq!(edge(&mut shell)["fromNode"], "Moon");
+            shell.press("ctrl-z");
+            shell.drag(end, moon);
+            assert_eq!(edge(&mut shell)["toNode"], "Moon");
+        }
+        shell.press("escape");
+    }
 }
 
 #[test]
