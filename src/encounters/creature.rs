@@ -50,6 +50,9 @@ pub struct CreatureDraft {
     /// Empty until the creature has a file.
     pub path: String,
     source: String,
+    /// The source keeps its identity for the lifetime of this draft.
+    #[serde(skip)]
+    identity: OnceLock<Option<Uuid>>,
     pub fields: CreatureFields,
     saved: CreatureFields,
     copy: Option<Copy>,
@@ -64,6 +67,11 @@ pub struct CreatureDraft {
 }
 
 const FOLDER: &str = "Creatures";
+
+enum SaveCreature {
+    Check,
+    Confirm,
+}
 
 fn with_body(text: &str, body: &str) -> String {
     let Some((front, _)) = splat_content::split_note(text) else {
@@ -96,10 +104,16 @@ impl CreatureDraft {
         self.disk.check(files, &mut self.path, seen, what)
     }
 
+    fn confirmed(&mut self, files: &disk::Files<'_>) -> Result<disk::Change, String> {
+        let id = self.id().ok_or("Open the original creature first.")?;
+        self.disk.confirmed(files, &mut self.path, id, "creature")
+    }
+
     fn made_up() -> Self {
         let id = Uuid::new_v4();
         Self {
             path: String::new(),
+            identity: OnceLock::new(),
             source: format!(
                 "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: creature\nsplat_name: New creature\n---\n"
             ),
@@ -151,6 +165,12 @@ impl CreatureDraft {
         self.copy.as_ref().map(|copy| copy.from_name.as_str())
     }
 
+    /// Keep the destination visible after an edit clears the refusal, or after a restart.
+    pub fn alternate_path(&self) -> Option<&str> {
+        self.copy.as_ref()?;
+        (self.path.strip_suffix(".md") != Some(self.saved.name.as_str())).then_some(self.path.as_str())
+    }
+
     fn title(&self) -> &str {
         match self.fields.name.trim() {
             "" => "New creature",
@@ -159,11 +179,11 @@ impl CreatureDraft {
     }
 
     pub(super) fn id(&self) -> Option<Uuid> {
-        note_id(&self.source)
+        *self.identity.get_or_init(|| note_id(&self.source))
     }
 
-    /// The object that the result of a discard belongs to.
-    pub(super) fn object(&self) -> String {
+    /// The fields and a discard belong to this draft, even if its path changes.
+    pub fn object(&self) -> String {
         format!("{CREATURE_DRAFT} {:?}", self.id())
     }
 
@@ -196,13 +216,24 @@ impl CreatureDraft {
 
     /// The note with the changed fields, and everything else as it was.
     pub fn text(&self) -> Result<String, String> {
+        self.text_on(&self.source)
+    }
+
+    /// Compare and write the same version. A field the DM did not touch comes
+    /// from the reviewed file, even when that file moved.
+    fn proposed(&self) -> Result<String, String> {
+        let file = self.disk.change.as_ref().and_then(|change| change.text.as_deref());
+        self.text_on(file.unwrap_or(&self.source))
+    }
+
+    fn text_on(&self, source: &str) -> Result<String, String> {
         let stats = self.stats()?;
         let (now, was, new) = (&self.fields, &self.saved, self.is_new());
         let (cr, new_cr) = (now.cr.trim(), now.cr != was.cr);
         let text = if now.body == was.body {
-            self.source.clone()
+            source.to_owned()
         } else {
-            with_body(&self.source, &now.body)
+            with_body(source, &now.body)
         };
         let entry = Entry::parse(if new { "new.md" } else { &self.path }, &text)?;
         let block = |field: &str| {
@@ -319,12 +350,30 @@ impl Encounters {
     pub fn creature_disk(&self) -> Option<DiskView> {
         let form = self.open.creature.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
-        let view = form.disk.view(what, || form.text(), || {
+        let mut view = form.disk.view(what, || form.proposed(), || {
             let CreatureFields { name, hp, armor_class, initiative, cr, body } = &form.fields;
             format!(
                 "Name: {name}\nHit points: {hp}\nArmor class: {armor_class}\nInitiative: {initiative}\nCR: {cr}\n\nMarkdown:\n{body}"
             )
         })?;
+        if let Some((path, _)) = &view.disk
+            && view.differences.is_ok()
+        {
+            let (now, was) = (&form.fields, &form.saved);
+            let fields = [
+                (now.name != was.name, "Name"),
+                (now.hp != was.hp, "Hit points"),
+                (now.armor_class != was.armor_class, "Armor class"),
+                (now.initiative != was.initiative, "Initiative"),
+                (now.cr != was.cr, "CR, XP and proficiency bonus"),
+                (now.body != was.body, "Markdown text including its tables"),
+            ];
+            let edited: Vec<_> = fields
+                .into_iter()
+                .filter_map(|(changed, label)| changed.then_some(label))
+                .collect();
+            view.facts.push(format!("Replace {} in {path}.", edited.join(", ")));
+        }
         Some(view.with_error(form.error.as_deref()))
     }
 
@@ -400,14 +449,22 @@ impl Encounters {
     }
 
     pub fn save_creature(&mut self) {
-        if let Err(error) = self.try_save_creature()
+        self.write_creature(SaveCreature::Check);
+    }
+
+    pub fn keep_creature(&mut self) {
+        self.write_creature(SaveCreature::Confirm);
+    }
+
+    fn write_creature(&mut self, save: SaveCreature) {
+        if let Err(error) = self.try_save_creature(save)
             && let Some(form) = &mut self.open.creature
         {
             form.error = Some(error);
         }
     }
 
-    fn try_save_creature(&mut self) -> Result<(), String> {
+    fn try_save_creature(&mut self, save: SaveCreature) -> Result<(), String> {
         let active = self.read_now()?;
         let to = self.copy_target();
         let (Some(form), Some(snapshot)) = (&mut self.open.creature, &self.snapshot) else {
@@ -429,12 +486,27 @@ impl Encounters {
         }
         let (root, id, made_up) = (&active.path, form.id(), form.is_new());
         let name = form.title().to_owned();
-        let baseline = form.on_disk().then(|| form.source.clone());
-        if baseline.is_some() {
-            let files = disk::Files::new(root, snapshot)?;
-            form.check_disk(&files)?;
-        }
-        let text = form.text()?;
+        let files = disk::Files::new(root, snapshot)?;
+        let baseline = match save {
+            SaveCreature::Confirm => form.confirmed(&files)?.text,
+            SaveCreature::Check if form.on_disk() => {
+                form.check_disk(&files)?;
+                Some(form.source.clone())
+            }
+            SaveCreature::Check if form.copy.is_some() => {
+                if let Some(path) = id.and_then(|id| files.claiming(id).first()) {
+                    return Err(format!("{path} already uses this creature’s identity."));
+                }
+                if note_path(root, &form.path)?.exists() {
+                    let stem = CopyPlan::free_stem(root, &form.saved.name)?;
+                    let taken = std::mem::replace(&mut form.path, format!("{stem}.md"));
+                    return Err(format!("{taken} already exists. Save again to use {}.", form.path));
+                }
+                None
+            }
+            SaveCreature::Check => None,
+        };
+        let text = form.proposed()?;
         let path = match made_up {
             true => save::note_path_for(root, FOLDER, &name, &BTreeSet::new())?,
             false => form.path.clone(),
@@ -519,39 +591,17 @@ impl Encounters {
         });
     }
 
-    fn creature_as_shown(&mut self) -> bool {
+    pub fn take_disk_creature(&mut self) {
         let check = self.review_files().and_then(|(open, files)| {
-            let missing = "Open the original creature first.";
-            let form = open.creature.as_mut().ok_or(missing)?;
-            let id = form.id().ok_or(missing)?;
-            form.disk.confirmed(&files, &mut form.path, id, "creature")
+            let form = open.creature.as_mut().ok_or("Open the original creature first.")?;
+            form.confirmed(&files)
         });
         if let Err(why) = check {
             if let Some(form) = &mut self.open.creature {
                 form.error = Some(why);
             }
-            return false;
-        }
-        true
-    }
-
-    pub fn take_disk_creature(&mut self) {
-        if self.creature_as_shown() {
+        } else {
             self.close_creature();
-        }
-    }
-
-    pub fn keep_creature(&mut self) {
-        if self.creature_as_shown()
-            && let Some(form) = &mut self.open.creature
-            && let Some(change) = form.disk.accept()
-        {
-            form.path = change.path;
-            form.gone = change.text.is_none();
-            if let Some(text) = change.text {
-                form.source = text;
-            }
-            form.error = None;
         }
     }
 }

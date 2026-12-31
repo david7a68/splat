@@ -76,11 +76,13 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         .min_h(Density::Read.control())
         .child(div().flex_1().child(title))
         .children(back);
-    let key = form.path.clone();
+    let key = form.object();
     let mut pane = kit::Pane::new(name_id(format!("creature-pane:{key}")))
-        .child(fields(form, focus, warning, cx));
+        .child(fields(&key, form, focus, warning, cx));
     if let Some(error) = &form.error {
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));
+    } else if let Some(path) = form.alternate_path() {
+        pane = pane.footer(kit::help(format!("Save creature will create {path}.")));
     }
     let leave = kit::on_act(cx, |root| {
         let page = &mut root.app.encounters;
@@ -102,13 +104,13 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
 }
 
 fn fields(
+    key: &str,
     form: &CreatureDraft,
     focus: Option<CreatureField>,
     warning: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     use CreatureField::{ArmorClass, Body, Cr, Hp, Initiative, Name};
-    let key = &form.path;
     type Write = Box<dyn Fn(&str, &mut Window, &mut gpui::App)>;
     let write = |cx: &mut Context<SplatRoot>, field: CreatureField| -> Write {
         Box::new(kit::on_edit(
@@ -189,8 +191,12 @@ pub(super) fn disk(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let edit = disk.differences.is_err();
+    let shown = owner.is_none().then(|| disk.clone());
     let choose = kit::on_edit(cx, move |root: &mut SplatRoot, choice: &DraftChoice| {
         let page = &mut root.app.encounters;
+        if shown.is_some() && page.creature_disk() != shown {
+            return;
+        }
         let keep = *choice == DraftChoice::Keep;
         match owner {
             _ if keep && edit => page.edit_conflict(owner),
@@ -200,6 +206,7 @@ pub(super) fn disk(
         }
     });
     let risk = match &disk.disk {
+        Some((path, _)) if owner.is_none() && !edit => kit::message::DraftRisk::WriteTo(path.clone().into()),
         Some(_) if !edit => kit::message::DraftRisk::Write,
         _ => kit::message::DraftRisk::Undo,
     };

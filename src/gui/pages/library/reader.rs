@@ -435,7 +435,8 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
             root.app.library.copy_linked(id, &root.app.campaigns);
         };
         let element = format!("library-copy-linked-{id}");
-        warn(words, quiet_choice(element, label, locked, copy, cx));
+        let button = quiet_choice(element, label, locked, copy, cx).fit().of_line(words.clone());
+        warn(words, button);
     }
     lines
 }

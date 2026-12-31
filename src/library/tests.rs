@@ -2550,13 +2550,10 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     bench.watch();
     bench.open(path);
     let index = ContentIndex::load(&[], Some(&bench.campaign)).unwrap();
-    assert!(
-        bench
-            .library
-            .campaign_links(&index)
-            .iter()
-            .any(|link| link.0 == id)
-    );
+    let links = bench.library.campaign_links(&index);
+    let link = links.iter().find(|link| link.0 == id).expect("Wolf");
+    assert!(link.1.contains(source) && link.1.contains("Test/Wolf.md"));
+    assert_eq!(link.2, "Copy Woods/Wolf.md to Test");
     let before = bench.files();
     let game = bench.sync_campaign_into_package("Den/Game.md");
     let synced = bench.files();
@@ -2572,7 +2569,7 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let copied = note_id(&bench.read("Wolf.md")).unwrap();
     assert_ne!(copied, id);
     assert!(bench.read(path).contains(&copied.to_string()));
-    bench.undo_package_after_sync("Undo copy Wolf", path);
+    bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
 }
 

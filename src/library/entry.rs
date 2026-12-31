@@ -411,8 +411,19 @@ fn link_plan(loaded: &Loaded, at: usize, names: [&str; 2]) -> PlannedEdits {
     edits
 }
 
-/// The linked entry, the warning, and the words of the button that copies it.
-pub(super) type CampaignLink = (Uuid, String, String);
+/// The source and the filename behind one repair in the open package entry.
+pub(super) struct CampaignLink {
+    source: EntryFile,
+    stem: Result<String, String>,
+    words: String,
+    label: String,
+}
+
+impl CampaignLink {
+    fn shown(&self) -> (Uuid, String, String) {
+        (self.source.id, self.words.clone(), self.label.clone())
+    }
+}
 
 /// The results of an act on a file, and of an act on its draft only.
 pub(super) fn file_object(path: &Path) -> String {
@@ -1953,7 +1964,7 @@ impl Library {
 
     /// The entries of the campaign that this package's entry links to: another campaign that
     /// uses the package does not have them.
-    pub fn campaign_links(&mut self, index: &ContentIndex) -> Vec<CampaignLink> {
+    pub fn campaign_links(&mut self, index: &ContentIndex) -> Vec<(Uuid, String, String)> {
         let open = self
             .open_note()
             .filter(|_| !self.source && self.disk.is_none());
@@ -1965,21 +1976,35 @@ impl Library {
         };
         let key = (note.file(), loaded.index().revision(), index.generation());
         if let Some((_, links)) = self.campaign_links.as_ref().filter(|(at, _)| *at == key) {
-            return links.clone();
+            return links.iter().map(CampaignLink::shown).collect();
         }
         let found = index.campaign_dependencies(entry).into_iter();
         let links: Vec<_> = found
             .map(|at| {
-                let (linked, package) = (&index.items[at].entry, &package.name);
+                let linked = &index.items[at].entry;
+                let source = EntryFile {
+                    folder: crate::lookup::Folder::Campaign,
+                    path: linked.path.clone(),
+                    id: linked.id,
+                    heading: None,
+                };
+                let stem = CopyPlan::free_stem(&package.path, &linked.name);
+                let place = &package.name;
+                let effect = match &stem {
+                    Ok(file) => format!("Copy to {place}/{file}.md and update the link."),
+                    Err(why) => why.clone(),
+                };
                 let words = format!(
-                    "{} links to {}, which is in this campaign only. Another campaign that uses {package} will not find it.",
-                    entry.name, linked.name
+                    "{} links to {} ({}), which is in this campaign only. {effect}",
+                    entry.name, linked.name, linked.path
                 );
-                (linked.id, words, format!("Copy {} to {package}", linked.name))
+                let label = format!("Copy {} to {place}", linked.path);
+                CampaignLink { source, stem, words, label }
             })
             .collect();
-        self.campaign_links = Some((key, links.clone()));
-        links
+        let shown = links.iter().map(CampaignLink::shown).collect();
+        self.campaign_links = Some((key, links));
+        shown
     }
 
     pub fn copy_linked(&mut self, id: Uuid, campaigns: &Campaigns) {
@@ -1999,10 +2024,17 @@ impl Library {
             return Ok(());
         };
         let package = package.clone();
-        let linked = loaded.entries_with_id(id);
-        let linked = linked.first().map(|&at| &loaded.notes[at]);
-        let linked = linked.and_then(|note| Some((note, note.entry.clone()?)));
-        let (linked, entry) = linked.ok_or("The linked entry cannot be read.")?;
+        let changed = "The link changed. Check the entry and try again.";
+        let link = self.campaign_links.as_ref()
+            .filter(|((file, revision, _), _)| *file == note.file() && *revision == loaded.index().revision())
+            .and_then(|(_, links)| links.iter().find(|link| link.source.id == id))
+            .ok_or(changed)?;
+        let at = self.entry_at(&link.source).ok_or(changed)?;
+        if loaded.files_with_id(id) != [at] {
+            return Err(OPEN_NEEDS_ONE_FILE.into());
+        }
+        let linked = &loaded.notes[at];
+        let entry = linked.entry.clone().ok_or(changed)?;
         if let Some(name) = self.draft_of(&linked.file()) {
             return Err(save_first(name));
         }
@@ -2013,20 +2045,29 @@ impl Library {
             root: linked.owner.root().map(Path::to_owned),
             campaign: None,
         };
-        let name = source.entry.name.clone();
+        let stem = link.stem.clone()?;
+        let relative = format!("{stem}.md");
+        if note_path(&package.path, &relative)?.exists() {
+            self.campaign_links = None;
+            return Err(format!("{relative} already exists. Check the new destination and try again."));
+        }
         let catalogue = Catalogue::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
-        let plan = CopyPlan::prepare(&source, &package.path, None, &name, &catalogue)?;
+        let plan = CopyPlan::linked(&source, &package.path, &stem, &catalogue)?;
         let path = note.path.clone();
         let file = package.path.join(&path);
-        let files = vec![file.clone(), package.path.join(&plan.relative)];
+        let copy = package.path.join(&plan.relative);
+        let files = vec![file, copy.clone()];
+        self.may_change(&files)?;
         self.check_file_owners(&files)?;
         let made = plan.save_linked(&source.entry, &path, &note.text)?;
+        let target = format!("{}/{}", package.name, plan.relative);
+        let from = &source.entry.path;
         self.wrote();
         self.did(
-            file_object(&file),
+            file_object(&copy),
             files,
-            format!("{name} copied to {} and linked.", package.name),
-            format!("Undo copy {name}"),
+            format!("Copied {from} to {target} and updated {path}."),
+            format!("Undo copy {from} to {target}"),
             move |library, _| {
                 made.undo(&package.path, &path)?;
                 library.wrote();

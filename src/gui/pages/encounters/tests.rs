@@ -7644,14 +7644,51 @@ fn encounter_copy_layout() {
             ]);
         },
         |shell| {
-            let pane =
-                shell.expect_unclipped(&format!("column {}", crate::gui::kit::edge::ADD.key()));
+            let column = format!("column {}", crate::gui::kit::edge::ADD.key());
+            let pane = shell.expect_unclipped(&column);
             shell.expect_unclipped("Save creature");
             shell.expect_unclipped("id:roster-count:actor_cultist_2-more");
             assert!(shown(shell, "Copy goes here"));
             shell.click_through(&[menu, "Remove"]);
             shell.expect_unclipped("Use a new row");
             shell.expect_words("Choose a row for this copy first.");
+            let taken = shell.note("Ember Cultist copy.md");
+            let copy = shell.note("Ember Cultist copy 2.md");
+            std::fs::write(&taken, "Outside words.").unwrap();
+            shell.click_through(&["Use a new row", "Save creature"]);
+            shell.expect_contains("Save again to use Ember Cultist copy 2.md.");
+            shell.expect_unclipped("Save creature");
+            assert_eq!(shell.expect_unclipped(&column).size, pane.size);
+            assert!(!copy.exists());
+            shell.capture_layout("encounter-copy-taken");
+            shell.replace_in("Hit points", "62");
+            shell.expect_words("Save creature will create Ember Cultist copy 2.md.");
+            shell.click("Save creature");
+            assert_eq!(std::fs::read_to_string(taken).unwrap(), "Outside words.");
+            let row = shell.roster_lines().pop().unwrap();
+            assert_eq!(row.name, "Ember Cultist copy");
+            shell.click_through(&[&format!("id:roster-menu:{}-button", row.key), "Edit creature"]);
+            shell.replace_in("Hit points", "77");
+            let outside = std::fs::read_to_string(&copy).unwrap() + "\nThe gate opens.\n";
+            std::fs::write(&copy, &outside).unwrap();
+            shell.click("Save creature");
+            shell.expect_contains("Hit points in Ember Cultist copy 2.md");
+            let draft = shell.read_app(|app| app.encounters.creature_disk().unwrap().draft);
+            assert!(draft.ends_with("The gate opens.\n"));
+            let entry = splat_content::content::Entry::parse("copy.md", &draft).unwrap();
+            assert_eq!(entry.stat("max_hp"), Some(77));
+            shell.scroll_into_view("Overwrite with my draft");
+            shell.expect_unclipped("Overwrite with my draft");
+            assert_eq!(shell.expect_unclipped(&column).size, pane.size);
+            shell.capture_layout("encounter-creature-review");
+            shell.click("Overwrite with my draft");
+            shell.expect_unclipped(Query::menu("Replace file"));
+            shell.capture_layout("encounter-creature-confirm");
+            shell.press("enter");
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), outside);
+            shell.click_through(&["Overwrite with my draft", "Replace file"]);
+            assert!(!shell.creature_open());
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), draft);
             pane.size
         },
     );
