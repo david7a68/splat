@@ -2960,6 +2960,8 @@ Show `Saved` after the write. Leave **Done** in place. An empty new card has no 
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
 An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
 before replacing outside changes. After a restart, let the DM choose what to keep.
+If the draft has a place for a new card and the canvas has no such card, explain that saving
+adds it to the current canvas. Offer **Discard draft** and **Add card** for those words.
 Use the same size and text inset while editing, with room for at least one whole line.
 Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
 Show the saved card. When a press on the board ends the visit, move the board only for a card that is

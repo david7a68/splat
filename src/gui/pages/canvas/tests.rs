@@ -2831,6 +2831,49 @@ fn a_text_card_and_its_world_note_change_together() {
 }
 
 #[test]
+fn a_new_text_card_review_shows_what_will_be_added() {
+    let views = layout(
+        "canvas-review-new-card",
+        Seed::Campaign,
+        |shell| {
+            low_water(shell);
+            shell.click_through(&["World", "Canvases", "Card Mara Venn"]);
+            let outside = read(shell, BOARD).replace("Goes home?", "By ferry");
+            shell.clip("Wait for the tide.\n".repeat(140));
+            shell.press("ctrl-v");
+            write(shell, BOARD, &outside);
+            shell.focus_window_again();
+            shell.click_through(&["Keep draft", "Review text"]);
+        },
+        |shell| {
+            shell.expect_words("This card is new. Saving adds it to the current canvas.");
+            shell.expect_unclipped("Add card");
+            shell.expect_unclipped("Discard draft");
+            let width = shell.expect_unclipped("Your draft").size.width;
+            let rows = whole_targets("No line", gpui::Bounds::new(Default::default(), shell.size()));
+            shell.click("Add card");
+            let saved = board(shell);
+            assert_eq!(saved.edges()[0].label, "By ferry");
+            assert_eq!(saved.cards().last().unwrap().caption(), "Wait for the tide.");
+            shell.press("ctrl-z");
+            let restored = board(shell);
+            assert_eq!(restored.edges()[0].label, "By ferry");
+            assert_eq!(restored.cards().len() + 1, saved.cards().len());
+            (width, rows)
+        },
+    );
+    assert!(
+        views.minimum.0 < views.compact.0
+            && views.compact.0 < views.desktop.0
+            && views.desktop.0 < views.full_4k.0
+            && views.minimum.1 < views.narrow.1
+            && views.compact.1 < views.desktop.1
+            && views.desktop.1 < views.tall.1,
+        "more room for each line and more whole lines of the draft: {views:?}"
+    );
+}
+
+#[test]
 fn pasted_text_survives_sync_and_restart() {
     let mut shell = world("canvas-text-sync", 1200., 800.);
     shell.click("Card Mara Venn");
@@ -2859,6 +2902,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.advance_clock(SECOND * 2);
     shell.settle();
     shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
+    shell.expect_no_target("Add card", "the file already has this card");
     shell.click("Copy my draft");
     shell.expect_clipboard("Sunset", "the local words stay");
     assert_eq!(read(&mut shell, BOARD), outside);
@@ -2910,7 +2954,10 @@ fn pasted_text_survives_sync_and_restart() {
     pick_card(&mut shell, "Mara Venn");
     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
     shell.click("Review text");
-    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.expect_words("This card is new. Saving adds it to the current canvas.");
+    shell.expect_unclipped("Discard draft");
+    shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "there is no saved card");
+    shell.click("Add card");
     let card = board(&mut shell);
     let saved = card.cards().last().unwrap();
     assert_eq!(saved.caption(), "From the river");
@@ -2930,7 +2977,8 @@ fn pasted_text_survives_sync_and_restart() {
         if later {
             shell.capture("canvas-review-first");
         }
-        shell.click(crate::design::OVERWRITE_DRAFT);
+        shell.expect_words("This card is new. Saving adds it to the current canvas.");
+        shell.click("Add card");
         let told = shell.shows_text(super::text::CHOOSE_FIRST);
         assert!(!told, "the reason ends with the review");
         shell.type_text("High road");
@@ -3962,7 +4010,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     gone["nodes"].as_array_mut().unwrap().remove(0);
     write(&mut shell, BOARD, &gone.to_string());
     shell.focus_window_again();
-    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.click("Add card");
     let saved = board(&mut shell);
     assert_eq!(saved.cards().last().unwrap().caption(), "Keep these words");
     assert!(saved.edges().is_empty(), "{:?}", saved.edges());
@@ -3979,7 +4027,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     let mut shell = shell.restart("canvas-text-page", crate::gui::harness::Exit::Crash);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.open_draft("Text card · Low water · Nine rings · World");
-    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.click("Add card");
     joined_from(&mut shell, Side::Bottom, "Nine rings");
     // The link opens its note.
     shell.click(Query::link("Mara Venn"));

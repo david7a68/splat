@@ -318,6 +318,9 @@ impl State {
         };
         match v.save {
             Save::Clean => self.finish_text(),
+            Save::Dirty(_) if v.card.at.is_some() && v.card.wrote.is_none() => {
+                v.save = Save::Review(format!("{}.canvas changed.", v.card.board))
+            }
             Save::Dirty(_) => {
                 v.save = Save::Review(format!(
                     "{}.canvas changed. Check both versions.",
@@ -563,12 +566,12 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
         .tab()
         .map(|tab| &tab.board)
         .filter(|b| b.name() == v.card.board && state.read_error.is_none());
-    let saved = board
-        .and_then(|b| b.card(&v.card.id))
-        .and_then(|c| match &c.content {
-            Content::Text(words) => Some(words),
-            _ => None,
-        });
+    let current = board.and_then(|b| b.card(&v.card.id));
+    let saved = current.and_then(|c| match &c.content {
+        Content::Text(words) => Some(words),
+        _ => None,
+    });
+    let new_card = v.card.at.is_some() && current.is_none();
     let reason = if saved.is_none() && v.card.at.is_none() {
         format!(
             "The text card is missing from {}.canvas. You can copy the draft.",
@@ -585,12 +588,18 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     let message = kit::Message::new(kit::Tone::Warning, reason)
         .copy_draft("canvas-text-copy", v.card.words.clone());
     let message = if let Some(board) = board
-        && (saved.is_some() || v.card.at.is_some() && board.card(&v.card.id).is_none())
+        && (saved.is_some() || new_card)
     {
         let revision = board.revision();
+        let (message, save, discard) = if new_card && !v.card.words.is_empty() {
+            let help = kit::secondary_text("This card is new. Saving adds it to the current canvas.");
+            (message.detail(help), "Add card", "Discard draft")
+        } else {
+            (message, OVERWRITE_DRAFT, RELOAD_DRAFT)
+        };
         message.draft_choices(
-            ("canvas-text-save", OVERWRITE_DRAFT),
-            ("canvas-text-discard", RELOAD_DRAFT),
+            ("canvas-text-save", save),
+            ("canvas-text-discard", discard),
             kit::message::DraftRisk::Undo,
             cx.listener(move |root, choice: &DraftChoice, window, cx| {
                 if super::at_revision(root, revision) {
