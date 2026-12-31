@@ -4653,6 +4653,22 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.expect_no_target("Alignment line", "inside the small card");
     shell.press("escape");
     shell.release(to(low.top()));
+    // At 25% the bottom edge goes up to 116. A snap to 124 shows, and one to 96 would not.
+    for (top, height) in [(96, 116), (124, 124)] {
+        let cards =
+            json!({"nodes": [text("tall", 0, 0, 204, 160), text("beside", 300, top, 200, 160)]});
+        write(&mut shell, BOARD, &cards.to_string());
+        shell.focus_window_again();
+        shell.press("escape shift-1 ctrl-0");
+        shell.press(&"ctrl-- ".repeat(7));
+        shell.click("Canvas item tall");
+        let edge = shell.expect_bounds("Resize the height of tall", "the edge");
+        let edge = edge.origin + point(px(10.), edge.size.height / 2.);
+        shell.hold_and_move(edge, edge - point(px(0.), px(11.)));
+        assert_eq!(shell.has_target("Alignment line"), top == height);
+        shell.release(edge - point(px(0.), px(11.)));
+        assert_eq!(board(&mut shell).card("tall").unwrap().height, height);
+    }
     // A sync can take away the other cards during a drag. The drag then changes nothing.
     write(&mut shell, BOARD, &near.to_string());
     shell.focus_window_again();

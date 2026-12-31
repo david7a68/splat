@@ -745,9 +745,17 @@ impl Grip {
             });
             let axis = |down| if down { self.axes.1 } else { self.axes.0 };
             let frame = |by: (i32, i32)| resized(card, self.axes, by.0, by.1);
-            let snap = |down| near.snap(near.edge(frame(by), down, axis(down)), down);
-            let (dx, dy) = (snap(false), snap(true));
-            by = (by.0.saturating_add(dx), by.1.saturating_add(dy));
+            let edge = |by, down| near.edge(frame(by), down, axis(down));
+            // A snap must not make the card so small that its edge is no longer where it is drawn.
+            let snapped = |by: (i32, i32), down| {
+                let more = near.snap(edge(by, down), down);
+                let to = match down {
+                    true => (by.0, by.1.saturating_add(more)),
+                    false => (by.0.saturating_add(more), by.1),
+                };
+                edge(to, down).map_or(by, |_| to)
+            };
+            by = snapped(snapped(by, false), true);
             let frame = frame(by);
             for down in [false, true] {
                 let edge = near.edge(frame, down, axis(down));
