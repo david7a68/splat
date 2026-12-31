@@ -4387,7 +4387,6 @@ mod tests {
 
     #[test]
     fn only_a_missing_session_folder_can_switch_without_a_listing() {
-        use std::os::unix::fs::PermissionsExt;
         let (_dirs, [_, campaign]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
         let old = sessions.folder.clone().unwrap();
@@ -4395,14 +4394,18 @@ mod tests {
         let id = sessions.gv_selected().unwrap();
         sessions.set_folder_text("Moved");
         fs::create_dir(&moved).unwrap();
-        let permissions = old.metadata().unwrap().permissions();
-        fs::set_permissions(&old, fs::Permissions::from_mode(0o300)).unwrap();
-        sessions.refresh();
-        let blocked = !sessions.folder_save(&book, None).can_save();
-        sessions.folder_act(&book, FolderAct::Save);
-        fs::set_permissions(&old, permissions).unwrap();
-        assert!(blocked && sessions.folder_unsaved());
-        assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = old.metadata().unwrap().permissions();
+            fs::set_permissions(&old, fs::Permissions::from_mode(0o300)).unwrap();
+            sessions.refresh();
+            let blocked = !sessions.folder_save(&book, None).can_save();
+            sessions.folder_act(&book, FolderAct::Save);
+            fs::set_permissions(&old, permissions).unwrap();
+            assert!(blocked && sessions.folder_unsaved());
+            assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+        }
         fs::remove_dir(&moved).unwrap();
         fs::rename(&old, &moved).unwrap();
         sessions.refresh();

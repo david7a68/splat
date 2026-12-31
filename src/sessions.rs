@@ -378,24 +378,23 @@ fn move_reviewed(
         files.check_files(pairs.iter().map(|(_, path)| path.as_path()))?;
     }
     let mut moved = 0;
-    let mut visible = 0;
-    let index = old.join(NOTE_PATHS);
     let result = pairs.iter().try_for_each(|(source, target)| {
         transfer_file(source, target)?;
         moved += 1;
-        visible += usize::from(*source != &index);
         Ok(())
     });
     let result = result.and_then(|()| save_folder_in(document, name));
-    result.map(|folder| (folder, visible)).map_err(|mut why| {
-        for (source, target) in pairs[..moved].iter().rev() {
-            if let Err(stuck) = transfer_file(target, source) {
-                let old = old.display();
-                why.push_str(&format!(" {stuck} Move it back to {old} by hand."));
+    result
+        .map(|folder| (folder, files.visible))
+        .map_err(|mut why| {
+            for (source, target) in pairs[..moved].iter().rev() {
+                if let Err(stuck) = transfer_file(target, source) {
+                    let old = old.display();
+                    why.push_str(&format!(" {stuck} Move it back to {old} by hand."));
+                }
             }
-        }
-        why
-    })
+            why
+        })
 }
 
 fn transfer_file(source: &Path, target: &Path) -> Result<(), String> {

@@ -581,6 +581,15 @@ fn review_the_new_session_folder_before_moving_its_files() {
     shell.expect_unclipped("id:session-folder-discard");
     shell.expect_contains("It now says “Archive”");
     shell.capture_step("session-folder-review__01-choice");
+    // The review names one choice. A later sync must be shown before we adopt it.
+    let changed = crate::sessions::save_folder(&campaign, "Earlier").unwrap();
+    shell.click("Review saved folder");
+    shell.expect_contains("It now says “Earlier”");
+    assert_eq!(crate::sessions::folder(&campaign).unwrap(), changed);
+    assert!(shell.read_app(|app| app.sessions.saved_folder() == "Sessions"));
+    crate::sessions::save_folder(&campaign, "Archive").unwrap();
+    shell.click("Review saved folder");
+    shell.expect_contains("It now says “Archive”");
     shell.click("Review saved folder");
     assert!(shell.read_app(|app| app.sessions.note_folder() == Some(archive.as_path())));
     assert!(shell.read_app(
