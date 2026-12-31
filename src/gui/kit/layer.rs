@@ -213,7 +213,7 @@ pub(super) enum Side {
     Above,
     /// Leave the other choices visible when the hint fits beyond them.
     List {
-        before: Pixels,
+        before: Option<Pixels>,
         after: Pixels,
     },
 }
@@ -334,9 +334,10 @@ fn placed_layer(
                 Origin::Passive(Side::List { after, .. }) if after + size.height <= below => {
                     down + after
                 }
-                Origin::Passive(Side::List { before, .. }) if before + size.height <= above => {
-                    up - before
-                }
+                Origin::Passive(Side::List {
+                    before: Some(before),
+                    ..
+                }) if before + size.height <= above => up - before,
                 Origin::Passive(Side::Above) if size.height <= above => up,
                 _ if size.height <= below || below >= above => down,
                 _ => up,

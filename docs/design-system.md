@@ -692,8 +692,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   exact name that Create will use. If the name is unavailable, keep the matches. Give
   the reason unless the list already shows that exact name. When the keyboard selects
   a row, show any title or detail that was cut. Use one hint when both were cut.
-  Put it below the list if it fits there, then try above the list. If neither fits,
-  keep the hint beside the active row.
+  Put it below the list if it fits there. Try above the list only when there is
+  no refusal there. If neither fits, keep the hint beside the active row.
 - For suggestions on the page, use `Hosted::suggestions` or its shared `layer::suggestions` when
   the page supplies the rows. Show them only while their owner has the keyboard and no menu or
   dialog is open. Include Cancel in the owner when it stands beside the field.

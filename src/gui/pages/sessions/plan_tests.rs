@@ -3231,6 +3231,11 @@ fn plan_taken_name_layout() {
             let drawn = shell.drawn_words();
             let full = drawn.iter().filter(|(s, _)| s == title).count();
             assert_eq!(full, 1, "the title appears once, in the row or in a hint");
+            let (_, area) = drawn.iter().find(|(s, _)| s == title).unwrap();
+            assert!(
+                area.top() >= list.top(),
+                "keep the refusal above the list clear"
+            );
             let (inline, _) = drawn
                 .iter()
                 .find(|(s, area)| s.starts_with(group) && row.contains(&area.center()))

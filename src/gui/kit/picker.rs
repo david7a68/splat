@@ -1184,7 +1184,13 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
                 let active = (active == Some(row)).then(|| super::layer::Side::List {
-                    before: choices.row_height() * row as f32,
+                    // A refusal sits directly above the list.
+                    before: (state.refused.is_none()
+                        && state
+                            .found
+                            .as_ref()
+                            .is_none_or(|found| found.unusable.is_none()))
+                    .then(|| choices.row_height() * row as f32),
                     after: choices.row_height() * (layout.count() - row - 1) as f32,
                 });
                 let keyboard = active.is_some() && window.last_input_was_keyboard();
