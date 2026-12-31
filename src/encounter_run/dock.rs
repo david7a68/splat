@@ -116,7 +116,7 @@ pub struct Number {
     /// its name.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
-    /// The attack or the save that it comes from, for its line in the Log.
+    /// The actor and action, for the Log and for a save that still needs a ruling.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     from: Option<String>,
 }
@@ -156,6 +156,11 @@ pub(super) enum Wait {
 }
 
 impl Number {
+    /// The same action can leave a share on several rows.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub(super) fn typed(&self) -> bool {
         self.by != By::Roll
     }
@@ -512,6 +517,29 @@ impl Run {
         }
     }
 
+    /// The menu and Drop review give a save the same place among all that wait on its
+    /// target, even when the DM reviews just one. Undo can return an older one last.
+    fn save_sources(&self) -> impl Iterator<Item = (&Number, String)> {
+        let mut rows = BTreeMap::<_, Vec<_>>::new();
+        for number in self.waits().filter(|number| number.waiting_for() == Wait::Save) {
+            rows.entry(number.row.as_deref()).or_default().push(number);
+        }
+        rows.into_values().flat_map(|mut saves| {
+            saves.sort_unstable_by_key(|number| number.id);
+            let count = saves.len();
+            saves.into_iter().enumerate().map(move |(at, number)| {
+                let mut source = String::new();
+                if count > 1 {
+                    source = format!(" · {} of {count}", at + 1);
+                }
+                if let Some(from) = &number.from {
+                    source.push_str(&format!(" · {from}"));
+                }
+                (number, source)
+            })
+        })
+    }
+
     /// What the row's menu can do with the numbers that wait on it.
     pub(super) fn unapplied_choices(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections = Vec::new();
@@ -520,10 +548,10 @@ impl Run {
             let choices = vec![choice("Apply", true), choice("Drop", false)];
             sections.push(("Not applied".into(), choices));
         }
-        let mut correction = 0;
-        for number in self.waits_for(Some(&self.rows()[row].key)) {
-            if number.waiting_for() == Wait::Correction {
-                correction += 1;
+        let key = &self.rows()[row].key;
+        let corrections = self.waits_for(Some(key)).into_iter().filter(|number| number.waiting_for() == Wait::Correction);
+        for (at,number) in corrections.enumerate() {
+                let correction = at+1;
                 let words = amount_words(&number.words);
                 let edit = RowChoice::Correct(number.clone());
                 let drop = RowChoice::Rule(number.clone(), Share::Zero);
@@ -532,8 +560,9 @@ impl Run {
                     (format!("Drop {words}"), drop),
                 ];
                 sections.push((format!("Check amount {correction}"), choices));
-                continue;
-            }
+        }
+        let own = self.save_sources().filter(|(number, _)| number.row.as_ref() == Some(key));
+        for (number, source) in own {
             let Some((open, amount)) = number.open.zip(Amount::read(&number.words).ok()) else {
                 continue;
             };
@@ -546,7 +575,7 @@ impl Run {
             let words = amount_words(&number.words);
             let none = RowChoice::Rule(number.clone(), Share::Zero);
             choices.push((format!("Drop {words}"), none));
-            sections.push((format!("Save needed for {words}"), choices));
+            sections.push((format!("Save needed for {words}{source}"), choices));
         }
         sections
     }
@@ -621,9 +650,17 @@ impl Run {
         let super::Dialog::DropAmounts(numbers) = &self.dialog else {
             return None;
         };
+        let sources: BTreeMap<_, _> = self.save_sources()
+            .map(|(number, source)| ((number.row.as_deref(), number.id), source))
+            .collect();
         let line = |number: &Number| {
             let words = amount_words(&number.words);
-            self.waiting_for(words, number.row.as_deref(), number.open.is_some())
+            let row = number.row.as_deref();
+            let mut line = self.waiting_for(words, row, number.open.is_some());
+            if let Some(source) = sources.get(&(row, number.id)) {
+                line.push_str(source);
+            }
+            line
         };
         let ends = self.waiting.as_ref().filter(|cast| cast.owns_any(numbers));
         let action = ends.and_then(|cast| cast.dock.armed.as_ref());
@@ -729,12 +766,14 @@ impl Run {
 
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
     pub(super) fn numbers_to_keep(&self, row: Option<&String>) -> Vec<Number> {
-        let waits = self.waits_for(row).into_iter().cloned();
+        let mut waits = self.waits_for(row);
+        // Recovery assigns new ids in draft order. Keep the order of the saves after Undo.
+        waits.sort_by_key(|number| number.open.map(|_| number.id));
         let keep = |mut number: Number| {
             number.spell.take_if(|_| self.is_cast(number.id));
             number
         };
-        waits.map(keep).collect()
+        waits.into_iter().cloned().map(keep).collect()
     }
 
     /// The numbers that a saved draft keeps for the row, or for no row.

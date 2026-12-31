@@ -629,7 +629,7 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.accessible("Button", "Drop all 4 amounts…");
     shell.click("Drop all 4 amounts…");
     shell.expect_words("This also ends Ember Burst.");
-    shell.expect_words(&format!("6 damage for {HERO} (save needed)"));
+    shell.expect_words(&format!("6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"));
     shell.expect_words("9 damage with no target");
     shell.expect_words(&format!("8 damage for {OTHER}"));
     shell.click("Drop 4 amounts");
@@ -740,6 +740,36 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert_eq!(waits, (String::new(), None));
     shell.press("5 enter ctrl-z 4 enter");
     assert_eq!(hp(&mut shell, CASTER), before - 4);
+
+    // Two identical saves have separate keyboard stops and give their order in the review.
+    for _ in 0..2 {
+        shell.click(CASTER);
+        shell.press("ctrl-2");
+        shell.click(HERO);
+        shell.press("6");
+        shell.click("Stop action");
+    }
+    shell.click(HERO);
+    shell.press("shift-f10");
+    let heading = |at| format!("Save needed for 6 damage · {at} of 2 · Ember Cultist, Ember Burst");
+    for at in 1..=2 {
+        let save = heading(at);
+        shell.expect_words(&save);
+        shell.expect_accessible_focus(&format!("{save} · Full: apply 6 damage"));
+        shell.press("down");
+        shell.expect_accessible_focus(&format!("{save} · Half: apply 3 damage"));
+        shell.press("down");
+        shell.expect_accessible_focus(&format!("{save} · Drop 6 damage after confirmation. For {HERO}"));
+        if at == 1 {
+            shell.press("down");
+        }
+    }
+    shell.capture("encounter-run__15a-repeated-saves__1200x800");
+    shell.press("enter");
+    shell.expect_words(&format!("6 damage for {HERO} (save needed) · 2 of 2 · Ember Cultist, Ember Burst"));
+    shell.click("Drop amount");
+    let left = shell.read_run(|run| run.unruled(index_in(run, HERO)));
+    assert_eq!(left.as_deref(), Some("6 damage"));
 
     // Each incomplete entry can come back or be dropped without taking the ready amount.
     for words in ["5-", "3+", "7"] {

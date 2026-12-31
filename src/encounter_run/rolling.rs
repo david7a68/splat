@@ -2936,6 +2936,39 @@ mod tests {
         run.enter();
         assert!(run.amount_refusal().unwrap().contains("Save needed"));
         assert_eq!(run.hps()[1], Some(16));
+
+        let mut run = started();
+        // Same target and amount, different casters. The chosen save owns the Log line.
+        for (actor, action) in [(0, "Odd Light"), (2, "Fire Breath")] {
+            run.arm(actor, save(action, "2d6", OnSave::Half), None, Mode::Normal, false);
+            run.add_save_target(1);
+            run.edit_amount("6".into());
+            run.disarm();
+        }
+        let headings = |run: &Run| {
+            run.row_menu(1).into_iter().map(|(heading, _)| heading).collect::<Vec<_>>()
+        };
+        let both = [
+            "Save needed for 6 damage · 1 of 2 · Guard 1, Odd Light",
+            "Save needed for 6 damage · 2 of 2 · Guard 3, Fire Breath",
+        ];
+        assert_eq!(headings(&run), both);
+        run.choose(1, "Full: apply 6 damage");
+        assert!(run.last_log().contains("6 damage to Guard 2 (Guard 1, Odd Light)"));
+        run.undo();
+        assert_eq!(headings(&run), both);
+        let key = run.row(1).key.clone();
+        let saved = run.numbers_to_keep(Some(&key));
+        let mut reopened = started();
+        reopened.recover_numbers(Some(&key), saved);
+        assert_eq!(headings(&reopened), both);
+        let second = run.row_menu(1).remove(1).1;
+        let half = second.into_iter().find(|(label, _)| label == "Half: apply 3 damage");
+        run.row_choice(1, half.unwrap().1);
+        assert!(run.last_log().contains("3 damage to Guard 2 (Guard 3, Fire Breath)"));
+        run.choose(1, "Drop 6 damage");
+        let (lines, _) = run.dropping().unwrap();
+        assert_eq!(lines, ["6 damage for Guard 2 (save needed) · Guard 1, Odd Light"]);
     }
 
     type Owed = BTreeMap<String, i64>;

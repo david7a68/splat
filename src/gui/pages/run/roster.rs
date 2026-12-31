@@ -1946,15 +1946,22 @@ fn row_menu(
     for (heading, items) in run.row_menu(index) {
         for (at, (words, choice)) in items.into_iter().enumerate() {
             use RowChoice as C;
-            let id = format!("{key}:{heading}:{at}:{words}");
+            let id = match &choice {
+                C::Rule(number, _) => format!("{key}:save:{}:{at}", number.id()),
+                _ => format!("{key}:{heading}:{at}:{words}"),
+            };
             let mut item = match choice {
                 C::Unapplied(false) | C::Rule(_, Share::Zero) => {
+                    let action = match choice {
+                        C::Rule(..) => format!("{heading} · {words}"),
+                        _ => words.clone(),
+                    };
                     kit::MenuItem::keyed(id, format!("{words}…"))
-                        .accessible_name(format!("{words} after confirmation"))
+                        .accessible_name(format!("{action} after confirmation"))
                         .destructive()
                         .detail(format!("For {name}"))
                 }
-                C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) => {
+                C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) | C::Rule(..) => {
                     let full = format!("{heading} · {words}");
                     kit::MenuItem::keyed(id, words).accessible_name(full)
                 }

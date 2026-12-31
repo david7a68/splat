@@ -2773,6 +2773,7 @@ fn fight_layouts() {
         whole(shell, &[&save, review]);
         shell.capture_step("fight-phases__04e-apply-waits");
         shell.click(&save);
+        shell.expect_words("Save needed for 6 damage · Ember Cultist, Ember Burst");
         shell.expect_unclipped(Query::menu("Full: apply 6 damage"));
         shell.expect_words(&format!("For {HERO}"));
         shell.press("escape");
@@ -2797,7 +2798,7 @@ fn fight_layouts() {
         shell.expect_unclipped("Drop 4 amounts");
         for line in [
             "9 damage with no target".to_owned(),
-            format!("6 damage for {HERO} (save needed)"),
+            format!("6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"),
             format!("7 damage for {WOLF}"),
             format!("3 damage for {OTHER}"),
         ] {
@@ -2817,7 +2818,7 @@ fn fight_layouts() {
         shell.click(Query::menu("Drop 6 damage…"));
         shell.expect_focus("Cancel");
         shell.expect_unclipped("Drop amount");
-        shell.expect_words(&format!("6 damage for {HERO} (save needed)"));
+        shell.expect_words(&format!("6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"));
         shell.capture_step("fight-phases__04c-review-save");
         shell.press("escape");
         assert_eq!(shell.read_run(Run::unapplied_note), before);
