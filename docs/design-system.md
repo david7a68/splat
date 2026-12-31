@@ -4342,7 +4342,9 @@ of the answers for the result, with the number first and the full explanation in
 While damage waits for a ruling, Apply has no Enter key. The card, strip and Log name the next
 save and show the keys that can answer it. A refused Enter lists the names and keeps the keys.
 For `+` and `=` the instruction says what Enter does to the targets even during a save.
-The result on a row is a button that asks for the ruling again. A click
+The result on a row is a button that asks for the ruling again.
+Its hint and accessible name give the ability, action and DC. When a concentration save also waits,
+show the ability with the result where it fits (`DEX saved (16)`). A click
 on the rest of a row that the DM ruled on does nothing, and the row's hint says so: only Ctrl+click and Space take
 that target out. A click still takes out a target whose save Splat rolled. While a save action waits, a double click
 on a row, an answer or a result is one act. A press on `Save?` or between its answers does nothing.

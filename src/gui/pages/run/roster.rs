@@ -1,5 +1,6 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
+use crate::content::dice_text::RollLink;
 use crate::design::{HpState, hp_state, hp_word};
 use crate::encounter_run::effect::{self, Move, Time};
 use crate::encounter_run::rolling::{RowChoice, SAVES, Share};
@@ -1617,7 +1618,7 @@ fn tools(
     })
 }
 
-fn row_result(run: &Run, index: usize) -> Option<String> {
+fn row_result(run: &Run, index: usize, room: Pixels, window: &Window) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
@@ -1625,7 +1626,30 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
     if run.row_chance(index).is_some() || run.save_open(index) {
         return None;
     }
-    run.row_badge(index).or_else(|| run.save_outcome(index))
+    if let Some(words) = run.row_badge(index) {
+        return Some(words);
+    }
+    let words = run.save_outcome(index)?;
+    if run.conc_save_dc(index).is_some()
+        && let RollLink::SaveDc { ability, .. } = &run.armed()?.link
+    {
+        let short = ability.chars().take(3).collect::<String>().to_uppercase();
+        let named = format!("{short} {}", words.to_lowercase());
+        if measure::width(window, Type::Small, &named) <= room {
+            return Some(named);
+        }
+    }
+    Some(words)
+}
+
+/// The whole ruling, also when only the row's hint has room for it.
+fn describe_result(run: &Run, index: usize, words: String) -> String {
+    if run.save_ruled(index)
+        && let Some(RollLink::SaveDc { label, ability, dc, .. }) = run.armed().map(|it| &it.link)
+    {
+        return format!("{words} · {ability} save against {label}, DC {dc}");
+    }
+    words
 }
 
 /// On the line of the states, so that both stand on one baseline. The result of a save is a button
@@ -1642,6 +1666,7 @@ fn badge(
     let p = &run.rows()[index];
     let text = kit::text::one_line(Type::Small, colors().accent, shown);
     let line = text.line_height(line);
+    let words = describe_result(run, index, words);
     let name = format!("{} · {words}", p.shown_name());
     let id = named(format!("run-row-roll-{}", p.key));
     if !(live && run.save_ruled(index)) {
@@ -1730,9 +1755,10 @@ fn row(
                 .child(life(run, index, scale, Some(hp), moving, window)),
         );
 
-    let mut result = row_result(run, index);
     let stacked = plan.stacked;
     let room = px(room);
+    let allowance = if stacked { room } else { room * 0.5 - theme::S };
+    let mut result = row_result(run, index, allowance, window);
     let words = States::new(run, index).colored();
     let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
     let beside = result.as_ref().filter(|_| !stacked);
@@ -1747,7 +1773,7 @@ fn row(
         let (more, _, less) = fitted(room);
         if less < lost {
             (parts, taken, whole) = (more, px(0.0), false);
-            state_words.extend(result.take());
+            state_words.extend(result.take().map(|words| describe_result(run, index, words)));
         }
     }
     if !whole {
