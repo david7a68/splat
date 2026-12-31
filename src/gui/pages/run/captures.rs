@@ -2818,7 +2818,9 @@ fn fight_layouts() {
         shell.click(Query::menu("Drop 6 damage…"));
         shell.expect_focus("Cancel");
         shell.expect_unclipped("Drop amount");
-        shell.expect_words(&format!("6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"));
+        shell.expect_words(&format!(
+            "6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"
+        ));
         shell.capture_step("fight-phases__04c-review-save");
         shell.press("escape");
         assert_eq!(shell.read_run(Run::unapplied_note), before);

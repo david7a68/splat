@@ -1645,7 +1645,9 @@ fn row_result(run: &Run, index: usize, room: Pixels, window: &Window) -> Option<
 /// The whole ruling, also when only the row's hint has room for it.
 fn describe_result(run: &Run, index: usize, words: String) -> String {
     if run.save_ruled(index)
-        && let Some(RollLink::SaveDc { label, ability, dc, .. }) = run.armed().map(|it| &it.link)
+        && let Some(RollLink::SaveDc {
+            label, ability, dc, ..
+        }) = run.armed().map(|it| &it.link)
     {
         return format!("{words} · {ability} save against {label}, DC {dc}");
     }
@@ -1773,7 +1775,11 @@ fn row(
         let (more, _, less) = fitted(room);
         if less < lost {
             (parts, taken, whole) = (more, px(0.0), false);
-            state_words.extend(result.take().map(|words| describe_result(run, index, words)));
+            state_words.extend(
+                result
+                    .take()
+                    .map(|words| describe_result(run, index, words)),
+            );
         }
     }
     if !whole {

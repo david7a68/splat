@@ -521,7 +521,10 @@ impl Run {
     /// target, even when the DM reviews just one. Undo can return an older one last.
     fn save_sources(&self) -> impl Iterator<Item = (&Number, String)> {
         let mut rows = BTreeMap::<_, Vec<_>>::new();
-        for number in self.waits().filter(|number| number.waiting_for() == Wait::Save) {
+        for number in self
+            .waits()
+            .filter(|number| number.waiting_for() == Wait::Save)
+        {
             rows.entry(number.row.as_deref()).or_default().push(number);
         }
         rows.into_values().flat_map(|mut saves| {
@@ -549,19 +552,24 @@ impl Run {
             sections.push(("Not applied".into(), choices));
         }
         let key = &self.rows()[row].key;
-        let corrections = self.waits_for(Some(key)).into_iter().filter(|number| number.waiting_for() == Wait::Correction);
-        for (at,number) in corrections.enumerate() {
-                let correction = at+1;
-                let words = amount_words(&number.words);
-                let edit = RowChoice::Correct(number.clone());
-                let drop = RowChoice::Rule(number.clone(), Share::Zero);
-                let choices = vec![
-                    (format!("Correct {words}"), edit),
-                    (format!("Drop {words}"), drop),
-                ];
-                sections.push((format!("Check amount {correction}"), choices));
+        let corrections = self
+            .waits_for(Some(key))
+            .into_iter()
+            .filter(|number| number.waiting_for() == Wait::Correction);
+        for (at, number) in corrections.enumerate() {
+            let correction = at + 1;
+            let words = amount_words(&number.words);
+            let edit = RowChoice::Correct(number.clone());
+            let drop = RowChoice::Rule(number.clone(), Share::Zero);
+            let choices = vec![
+                (format!("Correct {words}"), edit),
+                (format!("Drop {words}"), drop),
+            ];
+            sections.push((format!("Check amount {correction}"), choices));
         }
-        let own = self.save_sources().filter(|(number, _)| number.row.as_ref() == Some(key));
+        let own = self
+            .save_sources()
+            .filter(|(number, _)| number.row.as_ref() == Some(key));
         for (number, source) in own {
             let Some((open, amount)) = number.open.zip(Amount::read(&number.words).ok()) else {
                 continue;
@@ -650,7 +658,8 @@ impl Run {
         let super::Dialog::DropAmounts(numbers) = &self.dialog else {
             return None;
         };
-        let sources: BTreeMap<_, _> = self.save_sources()
+        let sources: BTreeMap<_, _> = self
+            .save_sources()
             .map(|(number, source)| ((number.row.as_deref(), number.id), source))
             .collect();
         let line = |number: &Number| {
