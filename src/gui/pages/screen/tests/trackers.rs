@@ -84,10 +84,8 @@ fn only_a_whole_quick_action_skips_the_undo_and_redo_question() {
         shell.expect_no_target("Undo: Fight minute", "the result is closed");
         let (button, view) = in_table("narrow", "Fight minute…").control();
         assert!(button.intersects(&view) && button.bottom() > view.bottom());
-        for (key, verb, before, after) in [
-            ("ctrl-z", "undo", 2, 0),
-            ("ctrl-shift-z", "redo", 0, 2),
-        ] {
+        for (key, verb, before, after) in [("ctrl-z", "undo", 2, 0), ("ctrl-shift-z", "redo", 0, 2)]
+        {
             if !readable {
                 shell.press(key);
                 assert_eq!(clock(&mut shell), before, "only a sliver of the button");
@@ -111,7 +109,10 @@ fn only_a_whole_quick_action_skips_the_undo_and_redo_question() {
     let count = shell.expect_unclipped(value);
     let scroll = tab_state(&mut shell, "all", |tab| tab.body.clone());
     shell.update_and_notify(|_| {
-        scroll.set_offset(gpui::point(px(0.), scroll.bounds().top() - count.center().y));
+        scroll.set_offset(gpui::point(
+            px(0.),
+            scroll.bounds().top() - count.center().y,
+        ));
     });
     shell.settle();
     let (count, view) = Query::from(value).control();

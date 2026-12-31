@@ -444,7 +444,12 @@ pub(super) fn direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
 impl SplatRoot {
     /// A hidden action needs a question. Its answer may already be beside the retry button.
     pub(crate) fn settle_refusal(&mut self, cx: &Context<Self>) {
-        if self.undo.refusal.take().is_some_and(|id| super::results::shown_in_pane(cx, id)) {
+        if self
+            .undo
+            .refusal
+            .take()
+            .is_some_and(|id| super::results::shown_in_pane(cx, id))
+        {
             self.undo.notice = None;
         }
     }

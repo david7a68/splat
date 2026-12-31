@@ -810,7 +810,9 @@ impl<W: ?Sized> Acts<W> {
                 && act.live()
             {
                 match words {
-                    RedoWords::Retry(_) if why.ends_with(" try again.") || why.ends_with("Try again.") => {
+                    RedoWords::Retry(_)
+                        if why.ends_with(" try again.") || why.ends_with("Try again.") =>
+                    {
                         why.insert_str(why.len() - " again.".len(), " Redo");
                         why.push_str(" You can also copy the text from Recent actions.");
                     }

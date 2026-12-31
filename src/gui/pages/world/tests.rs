@@ -208,7 +208,10 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
     for key in ["ctrl-z", "ctrl-shift-z"] {
         shell.press(key);
         named(shell, "Aryn", "no act to take");
-        assert!(shell.read(|root| root.undo.notice.is_none()), "{key} stays silent");
+        assert!(
+            shell.read(|root| root.undo.notice.is_none()),
+            "{key} stays silent"
+        );
     }
     let rename = |shell: &mut Shell| {
         shell.press("f2");
@@ -251,7 +254,10 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
     for press in 1..=4 {
         shell.press("ctrl-z");
         named(shell, "Arin", &format!("press {press} after an edit"));
-        assert!(shell.read(|root| root.undo.notice.is_none()), "text keeps the key");
+        assert!(
+            shell.read(|root| root.undo.notice.is_none()),
+            "text keeps the key"
+        );
     }
     let words = |shell: &mut Shell| {
         let texts = shell.read_app(|app| app.world_notes.clone());
@@ -6239,11 +6245,16 @@ fn world_table_rolls_with_no_marker() {
     let advice = "This file is read only. Make it writable, then try Redo again. You can also copy the text from Recent actions.";
     let one_refusal = |shell: &mut Shell| {
         shell.settle();
-        let reasons = shell.visible_words().filter(|text| text.contains("This file is read only."));
+        let reasons = shell
+            .visible_words()
+            .filter(|text| text.contains("This file is read only."));
         assert_eq!(reasons.collect::<Vec<_>>(), [advice]);
     };
     one_refusal(&mut shell);
-    assert!(shell.read(|root| root.undo.notice.is_none()), "the reader gives the reason");
+    assert!(
+        shell.read(|root| root.undo.notice.is_none()),
+        "the reader gives the reason"
+    );
     shell.capture("world-refused-redo__log-read-only__960x1080");
     shell.clip("other".to_owned());
     shell.click_through(&["Recent actions", "Copy text"]);
@@ -6271,7 +6282,10 @@ fn world_table_rolls_with_no_marker() {
     shell.expect_contains("Press again to redo.");
     shell.press("ctrl-shift-z");
     one_refusal(&mut shell);
-    assert_eq!(shell.read(|root| root.undo.notice.clone()).as_deref(), Some(advice));
+    assert_eq!(
+        shell.read(|root| root.undo.notice.clone()).as_deref(),
+        Some(advice)
+    );
     assert_eq!(read_note(&keepers_path), unlogged);
     std::fs::set_permissions(&keepers_path, writable).unwrap();
     shell.click("World");

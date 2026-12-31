@@ -669,7 +669,13 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
 fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> {
     let results = &mut layer::of(window, cx).results;
     let mut lines = results.lines.take();
-    let local = results.local.get_mut().iter().copied().max().unwrap_or_default();
+    let local = results
+        .local
+        .get_mut()
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or_default();
     let asks = local > results.told;
     results.told = results.told.max(local);
     let available = lines.keys().copied().max();
