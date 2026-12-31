@@ -4820,8 +4820,11 @@ mod tests {
             let found = offers.find(|(label, _)| label == "Use the rest as sessions");
             found.map(|(_, run)| run.clone())
         };
-        for action in ["repair", "remove", "change"] {
+        for action in ["repair", "remove", "change", "rename"] {
             let (_dirs, [campaign, _]) = two_campaigns();
+            if action == "rename" {
+                super::super::save_folder(&campaign, "Vault").unwrap();
+            }
             let (mut sessions, mut book) = opened(&campaign);
             let folder = sessions.folder.clone().unwrap();
             // Splat cannot add its properties to a list, so this note is left over.
@@ -4834,6 +4837,27 @@ mod tests {
             assert!(offer(&sessions).is_some(), "one note is left");
             let first = fs::read_to_string(&bell).unwrap();
             assert!(first.contains("session_id: "));
+
+            if action == "rename" {
+                let renamed = folder.join("Session 4 - Mill.md");
+                let words = "The wheel stopped.\n";
+                fs::write(&left, words).unwrap();
+                fs::rename(&left, &renamed).unwrap();
+                offer(&sessions).unwrap()(&mut sessions);
+                let why = sessions.acts.refusal().unwrap();
+                assert!(why.contains("No reviewed note remains"), "{why}");
+                assert!(why.contains("Undo use as sessions"), "{why}");
+                assert!(offer(&sessions).is_none());
+                assert_eq!(fs::read_to_string(&renamed).unwrap(), words);
+                assert_eq!(fs::read_to_string(&bell).unwrap(), first);
+                assert_eq!(
+                    undo_identity(&mut sessions, &mut book, "Undo use as sessions"),
+                    None
+                );
+                assert!(sessions.gv_none_yet());
+                assert_eq!(sessions.old_notes().count(), 2);
+                continue;
+            }
 
             // The DM removes the file in another program.
             if action == "remove" {

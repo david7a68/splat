@@ -172,6 +172,13 @@ impl Refusal {
     }
 }
 
+/// Only for messages. Checks and writes always take the original path.
+fn display_path<'a>(path: &'a Path, folder: Option<&Path>) -> &'a Path {
+    folder
+        .and_then(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path)
+}
+
 pub fn not_saved_because(fault: &FileFault) -> String {
     format!("Not saved. {}. {}", fault.cause(), fault.recovery())
 }
@@ -441,8 +448,13 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     }
 
     pub fn verify(&self) -> Result<(), String> {
+        self.verify_relative_to(None)
+    }
+
+    /// Name a failed file as it appears in the caller's folder.
+    pub fn verify_relative_to(&self, folder: Option<&Path>) -> Result<(), String> {
         match self.faults().next() {
-            Some((path, why)) => Err(why.words(path)),
+            Some((path, why)) => Err(why.words(display_path(path, folder))),
             None => Ok(()),
         }
     }
@@ -460,19 +472,19 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
 
     pub fn undo(&self) -> Result<(), String> {
         self.check_receipts()?;
-        self.write_back()
+        self.write_back(None)
     }
 
-    fn write_back(&self) -> Result<(), String> {
+    fn write_back(&self, folder: Option<&Path>) -> Result<(), String> {
         let back = self.files.iter().rev().map(|file| {
             let before = held(&file.path, file.after.bytes());
             Ok(Change {
                 path: file.path.clone(),
-                before: before.map_err(|why| why.words(&file.path))?,
+                before: before.map_err(|why| why.words(display_path(&file.path, folder)))?,
                 after: file.before.bytes(),
             })
         });
-        apply(&back.collect::<Result<Vec<_>, String>>()?)
+        apply_into(&back.collect::<Result<Vec<_>, String>>()?, &mut [], folder)
     }
 }
 
@@ -480,7 +492,12 @@ impl<T: FileBytes> FileAct<T, T> {
     /// Undo or redo the whole change. Only the words (or absence) at each path
     /// decide whether it is safe. Receipts tell readers when to look again.
     pub fn swap(&mut self) -> Result<(), String> {
-        self.write_back()?;
+        self.swap_relative_to(None)
+    }
+
+    /// As in `verify_relative_to`, the folder only affects error messages.
+    pub fn swap_relative_to(&mut self, folder: Option<&Path>) -> Result<(), String> {
+        self.write_back(folder)?;
         self.files.reverse();
         for file in &mut self.files {
             std::mem::swap(&mut file.before, &mut file.after);
@@ -596,7 +613,7 @@ impl NoteDeletion {
                 });
                 Ok(())
             });
-        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots)) {
+        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots, None)) {
             // Keep the Trash record if a rollback could not put the file back.
             for reservation in slots {
                 if let Some(slot) = reservation.slot
@@ -728,7 +745,7 @@ impl FileAct<Option<String>, String> {
 
 /// All of the files, or none of them.
 pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
-    apply_into(changes, &mut [])
+    apply_into(changes, &mut [], None)
 }
 
 struct Reservation {
@@ -740,20 +757,22 @@ struct Reservation {
 fn apply_into<B: FileBytes, A: FileBytes>(
     changes: &[Change<B, A>],
     slots: &mut [Reservation],
+    folder: Option<&Path>,
 ) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     let mut files = Vec::new();
     for change in changes {
         let path = &change.path;
         if !paths.insert(path) {
-            return Err(format!("{} occurs twice in this save.", shown(path)));
+            let file = shown(display_path(path, folder));
+            return Err(format!("{file} occurs twice in this save."));
         }
         let before = change.before.bytes();
         let checked = Seen::from(before).check(path);
-        checked.map_err(|refusal| refusal.words(path))?;
+        checked.map_err(|refusal| refusal.words(display_path(path, folder)))?;
         files.push((path.as_path(), before.is_none(), change.after.bytes()));
     }
-    let staged = stage_all(&files)?;
+    let staged = stage_all(&files, folder)?;
     let start = changes.len() - slots.len();
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
         let reservation = index.checked_sub(start).map(|at| &mut slots[at]);
@@ -768,7 +787,7 @@ fn apply_into<B: FileBytes, A: FileBytes>(
             }
             continue;
         };
-        let mut words = refusal.words(&change.path);
+        let mut words = refusal.words(display_path(&change.path, folder));
         for (at, done) in changes[..index].iter().enumerate().rev() {
             // Restore the original file without replacing a new arrival. If the
             // desktop emptied the Trash, the ordinary rollback still has its bytes.
@@ -788,7 +807,7 @@ fn apply_into<B: FileBytes, A: FileBytes>(
             let back = stage(&done.path, now, done.before.bytes())
                 .and_then(|temp| commit(&done.path, now, temp, None));
             if let Err(why) = back {
-                let why = why.words(&done.path);
+                let why = why.words(display_path(&done.path, folder));
                 words.push_str(&format!(" Rollback needs repair: {why}"));
             }
         }
@@ -855,11 +874,14 @@ fn beside<'a>(path: &Path, absent: bool, after: Option<&'a [u8]>) -> Result<Stag
 /// The new versions of all the files, each beside its file and confirmed by the disk. A disk confirms
 /// many files at the same time about as fast as one, so a large batch has up to 32 writers. Each one
 /// has one file open at a time. No file moves here.
-fn stage_all<'a>(files: &[(&Path, bool, Option<&'a [u8]>)]) -> Result<Vec<Staged<'a>>, String> {
+fn stage_all<'a>(
+    files: &[(&Path, bool, Option<&'a [u8]>)],
+    folder: Option<&Path>,
+) -> Result<Vec<Staged<'a>>, String> {
     const WRITERS: usize = 32;
     let some = |files: &[(&Path, bool, Option<&'a [u8]>)]| {
         let staged = files.iter().map(|&(path, absent, after)| {
-            beside(path, absent, after).map_err(|refusal| refusal.words(path))
+            beside(path, absent, after).map_err(|refusal| refusal.words(display_path(path, folder)))
         });
         staged.collect::<Result<Vec<_>, _>>()
     };

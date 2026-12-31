@@ -1280,11 +1280,14 @@ pub(crate) fn play_bar(
     } else {
         let waits = root.app.sessions.resume_offer().is_some();
         let stage = root.app.sessions.stage(id, &root.app.timeline);
-        let stands = match (waits, stage) {
-            (true, _) => Some("Last played".to_owned()),
-            (false, Some(stage)) if page < DATED_BAR => Some(stage.word().to_owned()),
-            (false, Some(stage)) => Some([stage.word(), &date.unwrap_or_default()].join(" · ")),
-            (false, None) => date,
+        let date = date.filter(|date| !date.is_empty());
+        let stands = match (waits, stage, date) {
+            (true, _, _) => Some("Last played".to_owned()),
+            (false, Some(stage), Some(date)) if page >= DATED_BAR => {
+                Some(format!("{} · {date}", stage.word()))
+            }
+            (false, Some(stage), _) => Some(stage.word().to_owned()),
+            (false, None, date) => date,
         };
         bar = bar.children(stands.map(|words| kit::secondary_text(words).flex_none()));
         blocked = root.app.sessions.resume_blocked(id);

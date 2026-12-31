@@ -5060,8 +5060,24 @@ fn the_vault_preview_uses_the_properties_the_notes_keep() {
     std::fs::write(&mill, &original).unwrap();
     std::fs::write(folder.join("Session 17 - Ford.md"), "A crossing.").unwrap();
     std::fs::write(folder.join("Session 9 - Gate.md"), "Closed.").unwrap();
+    std::fs::write(folder.join("House rules.md"), "No flanking.").unwrap();
     shell.refresh_sessions();
     shell.show_page(Page::Sessions);
+    shell.screen_reader();
+    for (file, detail) in [
+        (
+            "Session 2 - Mill 2024-03-12.md",
+            "Session 17 · twice · 2025-01-03 · The flood",
+        ),
+        ("Session 9 - Gate.md", "Session 9 · No date · Gate"),
+        ("House rules.md", "World note"),
+    ] {
+        assert_eq!(
+            shell.accessible("ListBoxOption", file)["description"],
+            detail,
+            "{file}"
+        );
+    }
     shell.expect_words("The flood");
     shell.expect_words("2025-01-03");
     let twice = shell
@@ -5083,6 +5099,63 @@ fn the_vault_preview_uses_the_properties_the_notes_keep() {
     shell.click("Undo use as sessions");
     vault_written(&mut shell);
     assert_eq!(std::fs::read_to_string(&mill).unwrap(), original);
+}
+
+#[test]
+fn a_vault_refusal_distinguishes_files_with_the_same_name() {
+    let mut shell = Shell::new("vault-folders", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    let north = folder.join("North/Session 1 - Harbor.md");
+    let south = folder.join("South/Session 1 - Harbor.md");
+    outside::create(&north, "Pier.\n").unwrap();
+    outside::create(&south, "Ferry.\n").unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
+    shell.click("Use 2 numbered notes as sessions");
+    vault_written(&mut shell);
+    let pier = std::fs::read(&north).unwrap();
+    let ferry = std::fs::read(&south).unwrap();
+    let undo = "Undo use as sessions";
+    outside::write(&south, [&ferry[..], b"From another editor.\n"].concat()).unwrap();
+    shell.click(undo);
+    shell.expect_contains("South/Session 1 - Harbor.md changed on disk.");
+    assert_eq!(std::fs::read(&north).unwrap(), pier);
+    outside::write(&south, &ferry).unwrap();
+    shell.click(undo);
+    assert_eq!(std::fs::read_to_string(&north).unwrap(), "Pier.\n");
+
+    outside::write(&north, "Crossing.\n").unwrap();
+    shell.press("ctrl-shift-z");
+    shell.settle();
+    shell.expect_contains("North/Session 1 - Harbor.md changed on disk.");
+    assert!(!shell.has_text(|words| words.contains("Sessions/North/")));
+    assert_eq!(std::fs::read_to_string(&south).unwrap(), "Ferry.\n");
+    shell.refresh_sessions();
+    let preview = shell.read_app(|app| app.sessions.old_notes().clone());
+    outside::write(&south, "High tide.\n").unwrap();
+    shell.update_app(|app| app.sessions.use_reviewed(preview));
+    shell.settle();
+    shell.expect_contains("South/Session 1 - Harbor.md changed on disk.");
+    shell.click("Use the rest as sessions");
+    vault_written(&mut shell);
+    let id = shell.read_app(|app| {
+        app.sessions
+            .gv_notes()
+            .iter()
+            .find(|note| note.path == south)
+            .unwrap()
+            .id
+    });
+    shell.open_session(Some(id));
+    set_note(&mut shell, "The tide fell.\n");
+    shell.press("ctrl-s");
+    shell.click(undo);
+    shell.expect_contains("South/Session 1 - Harbor.md has new words since then.");
+    assert!(
+        std::fs::read_to_string(&south)
+            .unwrap()
+            .ends_with("The tide fell.\n")
+    );
 }
 
 /// Notes from before Splat become sessions on one press, and one Undo gives the exact files back.
@@ -5145,7 +5218,29 @@ fn the_notes_of_a_vault_become_sessions() {
         }
         assert!(!shell.has_text(|text| text.contains("Old timeline")));
         shell.expect_unclipped("New session");
-        shell.expect_unclipped(USE);
+        let use_notes = shell.expect_unclipped(USE);
+        let list = shell.expect_unclipped("Notes in the session folder");
+        let whole = shell.whole_rows("old-note:");
+        let row = shell
+            .expect_unclipped("Session 1 - The Mill.md")
+            .size
+            .height;
+        let viewport = shell.read(|root| {
+            root.pages
+                .sessions
+                .old_keys
+                .scroll()
+                .0
+                .borrow()
+                .base_handle
+                .bounds()
+        });
+        assert_eq!(viewport.size.height, row * whole as f32);
+        assert!(list.bottom() <= use_notes.top());
+        assert!(
+            shell.size().height - use_notes.bottom() < row * 2.,
+            "{list:?}, {use_notes:?}"
+        );
         shell.capture_layout("vault-sessions__01-offer");
         let mut left = |words: &str| shell.text_bounds(|text| text == words).unwrap().left();
         for (head, cell) in [
@@ -5174,7 +5269,19 @@ fn the_notes_of_a_vault_become_sessions() {
             .filter(|(text, _)| text == "World note")
             .count();
         // The action still names the eligible files when only World notes are in view.
+        shell.screen_reader();
         shell.click("House rules.md");
+        shell.press("home");
+        shell.press("pagedown");
+        shell.settle();
+        let next = shell.read_app(|app| app.sessions.old_notes().rows[whole].file.clone());
+        shell.expect_accessible_focus(&next);
+        let row = shell.expect_unclipped(&next);
+        assert!(
+            shell
+                .expect_unclipped("Keyboard row")
+                .contains(&row.center())
+        );
         shell.press("end");
         shell.settle();
         shell.expect_unclipped("Place 9.md");
@@ -5191,6 +5298,10 @@ fn the_notes_of_a_vault_become_sessions() {
     );
     let rows = views.map(|view| view.0);
     assert!(rows.minimum < rows.compact && rows.compact < rows.desktop);
+    assert!(
+        rows.minimum < rows.narrow && rows.desktop < rows.tall,
+        "{rows:?}"
+    );
     assert!(rows.desktop < rows.full_4k, "height shows more notes");
 
     let mut shell = Shell::new("vault-sessions", Seed::Campaign);
@@ -9168,6 +9279,8 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.capture("vault-many__recordings-wait__1200x800");
     shell.show_page(Page::Screen);
     shell.expect_words(WAIT_FOR_UNDO);
+    shell.expect_words("Planned");
+    assert!(!shell.has_text(|words| words.trim_end().ends_with("Planned ·")));
     shell.expect_unclipped("id:session-play");
     shell.click("id:session-play");
     assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);

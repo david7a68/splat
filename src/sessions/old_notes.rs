@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 /// More files than this wait for the disk on a thread of their own.
 const AT_ONCE: usize = 100;
+const UNDO: &str = "Undo use as sessions";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OldNote {
@@ -193,11 +194,11 @@ fn as_session(text: &str, row: &OldNote) -> Result<String, String> {
 
 /// The old and the new words of a file, while it holds what Splat read.
 fn words_of(row: &OldNote) -> Result<(String, String), String> {
-    let path = &row.path;
-    let bytes = std::fs::read(path).map_err(|error| Refusal::Unreadable(error).words(path))?;
+    let file = Path::new(&row.file);
+    let bytes = std::fs::read(&row.path).map_err(|error| Refusal::Unreadable(error).words(file))?;
     let same = Print::of(&bytes) == row.seen;
     let old = String::from_utf8(bytes).ok().filter(|_| same);
-    let old = old.ok_or_else(|| Refusal::Changed.words(path))?;
+    let old = old.ok_or_else(|| Refusal::Changed.words(file))?;
     let new = as_session(&old, row)
         .map_err(|_| format!("Splat cannot read the properties of {}.", row.file))?;
     Ok((old, new))
@@ -236,13 +237,17 @@ pub(super) enum OldWrite {
     Ended(bool),
 }
 
-fn swap(files: &Files, campaign: Option<&crate::sessions::CampaignFiles>) -> Result<(), String> {
+fn swap(
+    files: &Files,
+    campaign: Option<&crate::sessions::CampaignFiles>,
+    folder: Option<&Path>,
+) -> Result<(), String> {
     let mut files = files.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(campaign) = campaign {
         campaign.check_files(files.files().iter().map(|file| file.path.as_path()))?;
     }
     files
-        .swap()
+        .swap_relative_to(folder)
         .map_err(|why| format!("{why} No note changed."))
 }
 
@@ -361,7 +366,12 @@ impl Sessions {
             }
             next.reviewed.push(row.clone());
         }
-        if next.why.is_empty() {
+        if next.reviewed.is_empty() && !current.is_empty() {
+            self.acts.refuse(format!(
+                "No reviewed note remains to import. To review new or renamed notes, \
+                 use “{UNDO}” before editing the sessions."
+            ));
+        } else if next.why.is_empty() {
             self.convert(next);
         } else {
             self.offer_rest(next);
@@ -379,12 +389,17 @@ impl Sessions {
     fn write_old(&mut self, step: Step, removing: Rc<RemovingSessions>) -> Result<(), String> {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
-            let wrote = swap(&step.files, self.file_owner().as_ref());
+            let wrote = swap(
+                &step.files,
+                self.file_owner().as_ref(),
+                self.folder.as_deref(),
+            );
             return self.wrote_old(step, wrote, true);
         }
         let (sender, receiver) = mpsc::channel();
         let files = Arc::clone(&step.files);
         let campaign = self.file_owner();
+        let folder = self.folder.clone();
         self.old_write = OldWrite::Writing {
             step,
             removing,
@@ -399,7 +414,7 @@ impl Sessions {
             {
                 return Ok(());
             }
-            sender.send(swap(&files, campaign.as_ref()))
+            sender.send(swap(&files, campaign.as_ref(), folder.as_deref()))
         });
         Ok(())
     }
@@ -475,15 +490,14 @@ impl Sessions {
                 },
             );
             let page = super::files::EACH_PAGE;
-            self.acts
-                .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
-                    let step = undo.clone();
-                    sessions.with_timeline(id, move |sessions, book, runs| {
-                        let ids = sessions.may_swap(&step, book, runs)?;
-                        let removing = book.removing_sessions(ids);
-                        sessions.write_old(step, removing)
-                    })
-                });
+            self.acts.swap_at(id, page, words, UNDO, move |sessions| {
+                let step = undo.clone();
+                sessions.with_timeline(id, move |sessions, book, runs| {
+                    let ids = sessions.may_swap(&step, book, runs)?;
+                    let removing = book.removing_sessions(ids);
+                    sessions.write_old(step, removing)
+                })
+            });
         }
         if !press.why.is_empty() {
             self.offer_rest(press);
@@ -514,13 +528,13 @@ impl Sessions {
             || "Save or discard this draft to undo.".to_owned(),
         )?;
         if let Some(path) = files.saved_since() {
-            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            let file = self.relative_file(path);
             return Err(format!("{file} has new words since then. No note changed."));
         }
         let mut ids = BTreeSet::new();
         if self.acts.applied(step.id) == Some(true) {
             files
-                .verify()
+                .verify_relative_to(self.folder.as_deref())
                 .map_err(|why| format!("{why} No note changed."))?;
             let removing = self.notes.iter().filter(|note| ours(&note.path));
             for note in removing {
