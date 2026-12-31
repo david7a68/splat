@@ -1719,7 +1719,11 @@ fn journey_form_layout() {
             drawn_line(shell, word)
         };
         let whole_edges = |line: &str| {
-            let words = line.strip_prefix("Day 3 · ").unwrap().trim_matches('…').trim();
+            let words = line
+                .strip_prefix("Day 3 · ")
+                .unwrap()
+                .trim_matches('…')
+                .trim();
             assert!(
                 format!(" {watch} ").contains(&format!(" {words} ")),
                 "keep whole words on both sides of the hit: {line}"
@@ -1809,7 +1813,10 @@ fn journey_form_layout() {
             });
             shell.capture_step("timeline-hits__short-lead-near-lookup");
             let short = drawn_line(shell, "bridge");
-            assert!(short.starts_with("Day 3 · ") && short.contains("bridge"), "{short}");
+            assert!(
+                short.starts_with("Day 3 · ") && short.contains("bridge"),
+                "{short}"
+            );
             shell.click("Close Lookup");
             shell.resize(1200., 800.);
             shell.scroll_into_view("Title");

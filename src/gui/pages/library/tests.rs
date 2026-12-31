@@ -1683,8 +1683,10 @@ fn library_scope() {
         assert!(label.contains(word) && label.ends_with(page), "{label}");
         let row = shell.expect_unclipped(&label);
         assert!(
-            shell.drawn_words().iter().any(|(words, at)|
-                row.contains(&at.center()) && words.ends_with(page)),
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(words, at)| row.contains(&at.center()) && words.ends_with(page)),
             "show {page} in {label}"
         );
     };

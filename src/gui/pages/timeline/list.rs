@@ -288,14 +288,7 @@ pub(crate) fn render(
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
         entity.update(app, |root, cx| {
             let previous = row.checked_sub(1).map(|before| rows[before]);
-            row_element(
-                root,
-                rows[row],
-                previous,
-                (&row_keys, row),
-                &marks,
-                cx,
-            )
+            row_element(root, rows[row], previous, (&row_keys, row), &marks, cx)
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
@@ -741,7 +734,10 @@ fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
     let shown;
     let line = match hit {
         Some(hit) => {
-            let day = hit.day.map(|day| format!("Day {day} · ")).unwrap_or_default();
+            let day = hit
+                .day
+                .map(|day| format!("Day {day} · "))
+                .unwrap_or_default();
             if matching && !links(&hit.words) {
                 let start = if day.is_empty() {
                     hit.words.len() - hit.words.trim_start_matches(marks).len()
@@ -749,10 +745,16 @@ fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
                     0
                 };
                 let start = start.min(hit.found.start);
-                return Some(kit::text::match_line(
-                    Type::Body, colors().text, &day, &hit.words[start..],
-                    hit.found.start - start..hit.found.end - start,
-                ).into_any_element());
+                return Some(
+                    kit::text::match_line(
+                        Type::Body,
+                        colors().text,
+                        &day,
+                        &hit.words[start..],
+                        hit.found.start - start..hit.found.end - start,
+                    )
+                    .into_any_element(),
+                );
             }
             shown = day + &hit.words;
             shown.as_str()

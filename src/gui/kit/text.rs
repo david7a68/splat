@@ -237,13 +237,17 @@ pub(super) fn short_match(
         shown.push_str(before);
     } else if dots <= spare {
         shown.push('…');
-        let starts: Vec<_> = before.trim_end().rmatch_indices(char::is_whitespace)
-            .map(|(at, space)| at + space.len()).collect();
+        let starts: Vec<_> = before
+            .trim_end()
+            .rmatch_indices(char::is_whitespace)
+            .map(|(at, space)| at + space.len())
+            .collect();
         let kept = starts.partition_point(|&at| width(&before[at..]) + dots <= left);
         if kept > 0 {
             shown.push_str(&before[starts[kept - 1]..]);
         } else if let Some(&at) = starts.first()
-            && width(&before[at..]) + dots <= spare - after_width.min(dots) {
+            && width(&before[at..]) + dots <= spare - after_width.min(dots)
+        {
             shown.push_str(&before[at..]);
         }
     }
@@ -252,8 +256,10 @@ pub(super) fn short_match(
     if after_width <= right {
         shown.push_str(after);
     } else if dots <= right {
-        let ends: Vec<_> = after.match_indices(char::is_whitespace)
-            .map(|(at, _)| at).collect();
+        let ends: Vec<_> = after
+            .match_indices(char::is_whitespace)
+            .map(|(at, _)| at)
+            .collect();
         let kept = ends.partition_point(|&at| width(&after[..at]) + dots <= right);
         if kept > 0 {
             shown.push_str(&after[..ends[kept - 1]]);

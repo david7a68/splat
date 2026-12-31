@@ -1244,7 +1244,9 @@ mod tests {
         }
 
         book.edit_event(&road, |event| {
-            event.notes.push_str("\nDay 1\nCheck the gate.\nDay 2\nCheck the gate.");
+            event
+                .notes
+                .push_str("\nDay 1\nCheck the gate.\nDay 2\nCheck the gate.");
             event.checks.push(Check::new(72, "Check the gate.".into()));
         });
         let event = &book.events()[1];
@@ -1257,8 +1259,10 @@ mod tests {
                 at: gates.next().unwrap().0,
             };
             page.open_written(&road, &mut book, "", Some(&shown));
-            assert!(page.reveal_detail.take() == Some((road.clone(), target)),
-                "keep the chosen occurrence of the repeated line");
+            assert!(
+                page.reveal_detail.take() == Some((road.clone(), target)),
+                "keep the chosen occurrence of the repeated line"
+            );
         }
         book.edit_event(&road, |event| {
             event.checks.clear();
@@ -1270,8 +1274,10 @@ mod tests {
         };
         page.open_written(&road, &mut book, "", Some(&shown));
         let moved = DetailReveal::Notes("A longer account.\n".len());
-        assert!(page.reveal_detail.take() == Some((road.clone(), moved)),
-            "find the line again when the event changed");
+        assert!(
+            page.reveal_detail.take() == Some((road.clone(), moved)),
+            "find the line again when the event changed"
+        );
     }
 
     #[test]

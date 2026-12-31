@@ -910,7 +910,10 @@ fn controls<V: Host>(
     let lead = "The ferryman saw a wagon by the old stone ";
     let check = format!("{lead}bridge just before the last light faded over the harbour.");
     let passage = kit::text::match_line(
-        theme::Type::Body, theme::colors().text, "Day 3 · ", &check,
+        theme::Type::Body,
+        theme::colors().text,
+        "Day 3 · ",
+        &check,
         lead.len()..lead.len() + "bridge".len(),
     );
     let page = v_flex().gap(L).child(fields).child(choices).child(

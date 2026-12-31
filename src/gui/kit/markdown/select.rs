@@ -733,7 +733,12 @@ impl Element for Label {
             CutHint::Match(ty, prefix, hit) if self.cut(window).is_some() => {
                 let (label, words) = self.words.split_at(*prefix);
                 Some(kit::text::short_match(
-                    *ty, label, words, hit.clone(), bounds.size.width, window,
+                    *ty,
+                    label,
+                    words,
+                    hit.clone(),
+                    bounds.size.width,
+                    window,
                 ))
             }
             _ => None,

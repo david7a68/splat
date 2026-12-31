@@ -1891,9 +1891,12 @@ fn a_side_panel_moves_no_list() {
         (shell.whole_rows("library-row-"), excerpt_length.get())
     });
     let context = rows.map(|row| row.1);
-    assert!(context.minimum < context.desktop && context.compact < context.desktop
-        && context.desktop <= context.full_4k,
-        "wider results show more of the matching line beside Lookup: {context:?}");
+    assert!(
+        context.minimum < context.desktop
+            && context.compact < context.desktop
+            && context.desktop <= context.full_4k,
+        "wider results show more of the matching line beside Lookup: {context:?}"
+    );
     let rows = rows.map(|row| row.0);
     assert!(rows.narrow > rows.minimum && rows.tall > rows.desktop);
     assert_eq!(cut.into_inner(), [], "the notice fits beside Lookup");
