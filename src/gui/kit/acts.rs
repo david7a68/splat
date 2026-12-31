@@ -14,6 +14,20 @@ pub(crate) fn control(id: &str, part: &str, order: crate::design::ResultOrder) -
     format!("{id}-{part}-{order:?}").into()
 }
 
+pub(crate) fn redo_copy(
+    order: crate::design::ResultOrder,
+    result: &str,
+    text: std::sync::Arc<str>,
+) -> Message {
+    let start = crate::design::start_of(&text, 60);
+    let mut words = format!("Redo failed · {result}");
+    if !result.contains(&start) {
+        words.push(' ');
+        words.push_str(&start.replace('\n', " "));
+    }
+    Message::new(Tone::Warning, words).copy_text(control("redo", "copy", order), text)
+}
+
 /// A refusal stays with its object. The window shows the newest completed action.
 pub fn acts<'a, W: ?Sized + 'static>(
     id: &'static str,

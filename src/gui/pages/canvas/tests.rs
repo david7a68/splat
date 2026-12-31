@@ -2213,6 +2213,29 @@ fn a_double_click_places_a_card() {
     }
     let complete = read(&mut shell, BOARD);
     shell.press("escape");
+    // Keep the last saved text even when an outside edit rules out the file swap.
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    let outside = original.replace("Goes home?", "Safe passage");
+    assert_ne!(outside, original);
+    write(&mut shell, BOARD, &outside);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.expect_contains("Low water.canvas changed on disk");
+    shell.click("Recent actions");
+    shell.expect_unclipped("Copy text");
+    shell.capture("canvas-refused-redo__copy-text__1920x1080");
+    shell.click("Copy text");
+    shell.expect_clipboard(&words, "the whole visit, including the second save");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    write(&mut shell, BOARD, &original);
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), complete);
+    shell.show_page(crate::Page::World);
     let saved = board(&mut shell);
     let card = saved.cards().last().unwrap();
     let id = &card.id;

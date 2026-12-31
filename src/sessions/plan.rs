@@ -1598,6 +1598,8 @@ impl Sessions {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
             return false;
         }
+        self.acts
+            .keep_redo(crate::design::acts::RedoWords::Retry(words.into()));
         true
     }
 

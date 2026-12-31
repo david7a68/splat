@@ -208,6 +208,11 @@ fn gallery_layouts() {
         shell.scroll_into_view("Add Lina to the roster");
         shell.expect_unclipped("Add Lina to the roster");
         shell.capture_layout("gallery-roster");
+        shell.scroll_into_view("Copy text");
+        shell.expect_unclipped("Copy text");
+        shell.capture_layout("gallery-redo-copy");
+        shell.click("Copy text");
+        shell.expect_clipboard("Follow the river at dusk.", "copy the saved card");
         (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);

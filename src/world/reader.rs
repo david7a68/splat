@@ -6,7 +6,7 @@ use super::{
 };
 use crate::requests::Ask;
 use crate::{
-    design::{Acts, ResultOrder},
+    design::{Acts, ResultOrder, acts::RedoWords},
     file_act::WriteUndo,
     lookup::{Changed, IndexRead},
     note_draft::SaveDeadline,
@@ -1008,7 +1008,11 @@ impl Reader {
             return;
         };
         match self.texts.overwrite(&campaign, id) {
-            Ok(change) => drop(self.record(&campaign, id, change)),
+            Ok(change) => {
+                let text = change.undo.written().into();
+                self.record(&campaign, id, change);
+                self.acts.keep_redo(RedoWords::Retry(text));
+            }
             Err(why) => self.acts.refuse(why),
         }
     }
@@ -2060,6 +2064,8 @@ impl Reader {
                         };
                         let undo = change.undo.clone();
                         self.record_field(&campaign, entry.id, change, key, value);
+                        self.acts
+                            .keep_redo(RedoWords::Copy(draft.words.as_str().into()));
                         draft.saved.push(SavedField {
                             acts: vec![ResultOrder::latest()],
                             undo,
@@ -2360,6 +2366,7 @@ impl Reader {
         let Some(object) = object else {
             return;
         };
+        self.acts.keep_redo(RedoWords::Retry(open.words.into()));
         self.logs.retain(|log| log.id != open.id);
         if let Some(from) = open.from {
             self.elsewhere.push((object, from));

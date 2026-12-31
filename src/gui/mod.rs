@@ -1357,6 +1357,7 @@ impl Render for SplatRoot {
         {
             self.undo.notice = Some(why);
         }
+        self.report_redo_copies(cx);
         let results = kit::results::Overlay {
             width: self.page_width(window, cx),
             page: self.app.page,

@@ -273,6 +273,15 @@ impl Message {
         self.action(CopyDraft {
             id: id.into(),
             draft: draft.into(),
+            label: "Copy my draft",
+        })
+    }
+
+    pub(super) fn copy_text(self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        self.action(CopyDraft {
+            id: id.into(),
+            draft: text.into(),
+            label: "Copy text",
         })
     }
 
@@ -430,6 +439,7 @@ pub enum DraftRisk {
 struct CopyDraft {
     id: ElementId,
     draft: SharedString,
+    label: &'static str,
 }
 
 impl RenderOnce for CopyDraft {
@@ -437,7 +447,7 @@ impl RenderOnce for CopyDraft {
         let receipt = ElementId::NamedChild(Arc::new(self.id.clone()), "receipt".into());
         let state = window.use_keyed_state(receipt, cx, |_, _| None::<Copied<SharedString>>);
         let copied = state.read(cx).as_ref().and_then(Copied::owner) == Some(&self.draft);
-        Button::secondary(self.id, "Copy my draft")
+        Button::secondary(self.id, self.label)
             .copied(copied)
             .density(Density::Read)
             .on_click(move |_, window, cx| {
