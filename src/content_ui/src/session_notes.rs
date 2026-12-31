@@ -25,14 +25,34 @@ pub const RECORDINGS: &str = "Recordings";
 
 pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
     let document = CampaignDocument::load(campaign)?;
-    let entry = Entry::parse(&document.path, &document.text)?;
-    directory(&entry)
+    FolderSetting::read(&document)?.name().map(str::to_owned)
 }
 
-fn directory(entry: &Entry) -> Result<String, String> {
-    let name = entry.fields.get(FOLDER_FIELD);
-    let name = name.map_or(Some(DEFAULT_FOLDER), Value::as_str);
-    Ok(name.ok_or("The session folder must be text.")?.to_owned())
+/// The exact field behind a folder edit, including an omitted or mistyped value.
+#[derive(Clone, PartialEq)]
+pub struct FolderSetting(Option<Value>);
+
+impl FolderSetting {
+    pub fn read(document: &CampaignDocument) -> Result<Self, String> {
+        let entry = Entry::parse(&document.path, &document.text)?;
+        Ok(Self(entry.fields.get(FOLDER_FIELD).cloned()))
+    }
+
+    pub fn selected(name: &str) -> Self {
+        Self(Some(name.trim().into()))
+    }
+
+    pub fn name(&self) -> Result<&str, String> {
+        self.0.as_ref().map_or(Some(DEFAULT_FOLDER), Value::as_str)
+            .ok_or_else(|| "The session folder must be text.".to_owned())
+    }
+
+    pub fn choice(&self, campaign: &Campaign) -> Result<FolderChoice, String> {
+        match &self.0 {
+            Some(_) => resolve(campaign, self.name()?).map(FolderChoice::Selected),
+            None => Ok(FolderChoice::Default),
+        }
+    }
 }
 
 pub fn resolve(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
@@ -63,14 +83,8 @@ pub enum FolderChoice {
 impl FolderChoice {
     /// The saved words still belong in the field while the selected folder is offline.
     pub fn of(document: &CampaignDocument) -> Result<(Self, String), String> {
-        let entry = Entry::parse(&document.path, &document.text)?;
-        let name = directory(&entry)?;
-        let choice = if entry.fields.contains_key(FOLDER_FIELD) {
-            Self::Selected(resolve(&document.campaign, &name)?)
-        } else {
-            Self::Default
-        };
-        Ok((choice, name))
+        let saved = FolderSetting::read(document)?;
+        Ok((saved.choice(&document.campaign)?, saved.name()?.to_owned()))
     }
 
     pub(crate) fn for_templates(

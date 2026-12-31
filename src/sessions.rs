@@ -50,19 +50,23 @@ use uuid::Uuid;
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn open_folder(campaign: &Campaign) -> Result<PathBuf, String> {
-    Ok(open_folder_typed(campaign)?.0)
+    let document = CampaignDocument::load(campaign)?;
+    let mut setting = FolderSetting::read(&document)?;
+    Ok(open_folder_typed(&document, &mut setting)?)
 }
 
-pub(crate) fn open_folder_typed(
-    campaign: &Campaign,
-) -> Result<(PathBuf, CampaignDocument), page::FolderFault> {
-    let document = CampaignDocument::load(campaign)?;
-    let (choice, name) = FolderChoice::of(&document)?;
+fn open_folder_typed(
+    document: &CampaignDocument,
+    setting: &mut FolderSetting,
+) -> Result<PathBuf, page::FolderFault> {
+    let campaign = &document.campaign;
+    let choice = setting.choice(campaign)?;
     let folder = prepared_folder(campaign, &choice)?;
     if matches!(choice, FolderChoice::Default) {
-        write_folder(&document, &name).map_err(page::FolderFault::NotSaved)?;
+        write_folder(document, DEFAULT_FOLDER).map_err(page::FolderFault::NotSaved)?;
+        *setting = FolderSetting::selected(DEFAULT_FOLDER);
     }
-    Ok((folder, document))
+    Ok(folder)
 }
 
 /// Only an implicit first folder can be created without a choice. A retry
@@ -85,10 +89,15 @@ fn destination(campaign: &Campaign, folder: &Path) -> Option<CampaignFiles> {
     (!new).then(|| campaign.files_in(folder))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
-    let path = resolve(campaign, name)?;
-    create_folder(campaign, &path)?;
-    write_folder(&CampaignDocument::load(campaign)?, name)?;
+    save_folder_in(&CampaignDocument::load(campaign)?, name)
+}
+
+fn save_folder_in(document: &CampaignDocument, name: &str) -> Result<PathBuf, String> {
+    let path = resolve(&document.campaign, name)?;
+    create_folder(&document.campaign, &path)?;
+    write_folder(document, name)?;
     Ok(path)
 }
 
@@ -221,14 +230,23 @@ pub fn note_path(folder: &Path, number: u32, title: &str) -> PathBuf {
     free_path(folder, &stem, "md")
 }
 
-/// Count a link once without reading its contents. Only a move needs to refuse it.
-#[derive(Default)]
-struct StorageFiles {
-    paths: Vec<PathBuf>,
-    links: Vec<PathBuf>,
+/// Session notes have already been read. Avoid reading large recordings for a folder review.
+#[derive(PartialEq)]
+enum StorageFile {
+    Note(file_batch::Print),
+    Other(file_batch::Identity),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Count a link once without reading its contents. Only a move needs to refuse it.
+#[derive(Default, PartialEq)]
+struct StorageFiles {
+    paths: std::collections::BTreeMap<PathBuf, StorageFile>,
+    links: Vec<PathBuf>,
+    visible: usize,
+    missing: bool,
+}
+
+#[derive(Clone, Copy)]
 struct StorageCount {
     files: usize,
     links: usize,
@@ -236,11 +254,16 @@ struct StorageCount {
 
 impl StorageFiles {
     fn count(&self) -> StorageCount {
-        let visible = self.paths.iter().filter(|path| !path.ends_with(NOTE_PATHS));
-        StorageCount {
-            files: visible.count(),
-            links: self.links.len(),
+        StorageCount { files: self.visible, links: self.links.len() }
+    }
+
+    fn link_warning(&self) -> Option<String> {
+        let name = self.links.first()?.display();
+        if self.links.len() > 1 {
+            let links = crate::design::grouped_number(self.links.len());
+            return Some(format!("Move {links} symbolic links by hand first. Start with {name}."));
         }
+        Some(format!("{name} is a link to another file or folder. Move it by hand first."))
     }
 }
 
@@ -284,14 +307,18 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
             } else if kind.is_dir() {
                 files(folder, &path, folders, own, out)?;
             } else if own {
-                out.paths.push(path);
+                let id = file_batch::Identity::of(&path).map_err(on_read(relative))?;
+                out.visible += usize::from(relative != Path::new(NOTE_PATHS));
+                out.paths.insert(path, StorageFile::Other(id));
             } else if kind.is_file() && note {
                 let text = fs::read_to_string(&path).map_err(on_read(relative))?;
                 let ours = |line: &str| {
                     line.starts_with("session_id:") || line.starts_with("timeline_version:")
                 };
                 if parse_note(&path, &text).is_some() || text.lines().any(ours) {
-                    out.paths.push(path);
+                    let print = file_batch::Print::of(text.as_bytes());
+                    out.visible += 1;
+                    out.paths.insert(path, StorageFile::Note(print));
                 }
             }
         }
@@ -300,28 +327,33 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
     let mut out = StorageFiles::default();
     let mut folders = CampaignFolders::new(campaign.map(|c| c.files_in(folder)));
     files(folder, folder, &mut folders, false, &mut out)?;
+    out.links.sort();
     Ok(out)
 }
 
-pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
-    let old = folder(campaign)?;
-    let new = resolve(campaign, name)?;
+#[cfg(test)]
+fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
+    let document = CampaignDocument::load(campaign)?;
+    let old = folder_of(&document)?;
     let files = storage_files(&old, Some(campaign)).map_err(|why| format!("Not moved. {why}"))?;
-    if let Some(link) = files.links.iter().min() {
-        let name = link.display();
-        if files.links.len() > 1 {
-            let links = crate::design::grouped_number(files.links.len());
-            return Err(format!(
-                "Not moved. Move {links} symbolic links by hand first. Start with {name}."
-            ));
-        }
-        return Err(format!(
-            "Not moved. {name} is a link to another file or folder. Move it by hand first."
-        ));
+    move_reviewed(&document, &old, name, &files).map(|(folder, _)| folder)
+}
+
+fn move_reviewed(
+    document: &CampaignDocument,
+    old: &Path,
+    name: &str,
+    files: &StorageFiles,
+) -> Result<(PathBuf, usize), String> {
+    let campaign = &document.campaign;
+    let new = resolve(campaign, name)?;
+    if let Some(why) = files.link_warning() {
+        return Err(format!("Not moved. {why}"));
     }
     let mut pairs = Vec::new();
-    for source in files.paths {
-        let target = new.join(source.strip_prefix(&old).unwrap_or(&source));
+    for source in files.paths.keys() {
+        let relative = source.strip_prefix(old).map_err(|_| "The session folder changed. Review its files again.")?;
+        let target = new.join(relative);
         if target.exists() {
             let target = target.display();
             return Err(format!(
@@ -331,19 +363,22 @@ pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, S
         pairs.push((source, target));
     }
     campaign
-        .files_in(&old)
+        .files_in(old)
         .check_files(pairs.iter().map(|(path, _)| path.as_path()))?;
     if let Some(files) = destination(campaign, &new) {
         files.check_files(pairs.iter().map(|(_, path)| path.as_path()))?;
     }
     let mut moved = 0;
+    let mut visible = 0;
+    let index = old.join(NOTE_PATHS);
     let result = pairs.iter().try_for_each(|(source, target)| {
         transfer_file(source, target)?;
         moved += 1;
+        visible += usize::from(*source != &index);
         Ok(())
     });
-    let result = result.and_then(|()| save_folder(campaign, name));
-    result.map_err(|mut why| {
+    let result = result.and_then(|()| save_folder_in(document, name));
+    result.map(|folder| (folder, visible)).map_err(|mut why| {
         for (source, target) in pairs[..moved].iter().rev() {
             if let Err(stuck) = transfer_file(target, source) {
                 let old = old.display();

@@ -200,7 +200,10 @@ fn folder(
             Some(k) => r.app.encounters.save_folder(k, &owner),
         }))
         .on_discard(kit::clicked(cx, move |r| match kind {
-            None => r.app.sessions.discard_folder(),
+            None => {
+                let lock = r.app.blocked_campaign_edit();
+                r.app.sessions.discard_folder_when(lock);
+            }
             Some(k) => r.app.encounters.discard_folder(k),
         }));
     let field = kit::v_flex().gap(XS).child(field).child(kit::help(help));
@@ -229,6 +232,7 @@ fn session_messages(
                 root.app.sessions.folder_act(&root.app.timeline, act)
             }))
     };
+    let sessions = &root.app.sessions;
     let question = question.map(|words| {
         let without = "Save without moving";
         kit::Message::new(kit::Tone::Warning, words)
@@ -236,20 +240,27 @@ fn session_messages(
                 "session-folder-move",
                 "Move files and save",
                 FolderAct::Move,
-            ))
+            ).blocked(sessions.folder_move_wait()))
             .action(act(
                 "session-folder-keep",
                 without,
                 FolderAct::WithoutMoving,
             ))
     });
-    let sessions = &root.app.sessions;
     // The session and combat folders can report the same failed campaign read.
     let shared = root.app.encounters.settings_read_error();
     let problem = sessions
         .folder_problem()
         .filter(|words| Some(words.as_str()) != shared);
-    let problem = problem.map(|words| kit::Message::new(kit::Tone::Error, words));
+    let problem = problem.map(|words| {
+        if sessions.folder_changed_outside() {
+            let review = act("session-folder-review", "Review saved folder", FolderAct::Review);
+            kit::Message::new(kit::Tone::Warning, words)
+                .action(review.blocked(root.app.blocked_campaign_edit()))
+        } else {
+            kit::Message::new(kit::Tone::Error, words)
+        }
+    });
     let standing = question.into_iter().chain(problem);
     let mut rows: Vec<_> = standing.map(IntoElement::into_any_element).collect();
     rows.extend(kit::acts(

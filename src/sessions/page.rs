@@ -4,7 +4,7 @@
 use super::create_note;
 use super::{
     ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording,
-    StorageCount, Template, body_of, clip::new_recording_path, folder_setting, insert_in_note,
+    FolderSetting, StorageFiles, Template, body_of, clip::new_recording_path, insert_in_note,
     insert_in_plan, list_templates, parts_of, plain_links, recording_title, said_of_plan,
     without_own_heading,
 };
@@ -198,7 +198,9 @@ pub struct Sessions {
     folder_error: Option<FolderFault>,
     /// Why the last press in the settings did not change the folder. A read of the folder leaves it:
     /// it ends when the DM changes the field, presses again or discards.
-    folder_refused: Option<String>,
+    folder_decision: files::FolderDecision,
+    /// What the field started with. A retry can open a repaired file during an edit.
+    folder_base: Option<FolderSetting>,
     folder_text: String,
     saved_folder_text: String,
     old_write: old_notes::OldWrite,
@@ -209,7 +211,9 @@ pub struct Sessions {
     pub identity_refusal: Option<String>,
     /// The last Save wrote the folder that the field shows.
     pub(super) folder_saved: bool,
-    folder_files: Option<Result<StorageCount, String>>,
+    folder_files: Option<Result<Rc<StorageFiles>, String>>,
+    /// Only the question can authorize moving or leaving these files.
+    folder_review: Option<Rc<StorageFiles>>,
     folder_read: super::folder_read::SessionFolder,
     no_plans: design::memo::Revised<PlannedIn>,
     notes: design::memo::Revised<Vec<Note>>,
@@ -357,10 +361,11 @@ impl Sessions {
             same && self.last_scan.is_none() && self.folder.is_none() && self.folder_missing();
         if retry
             && let Some(campaign) = active
-            && let Err(fault) = self.retry_folder(campaign)
+            && let Err(fault) = self.read_setting(campaign, false)
         {
             self.folder_error = Some(fault);
         }
+        self.finish_folder_discard(book);
         self.acts.open(self.page_shown());
         self.link_book(book);
         book.open_campaign(self.folder.as_deref(), self.campaign.as_ref());
@@ -425,15 +430,23 @@ impl Sessions {
         book.poll(ctx);
     }
 
-    /// Follow the repaired file without submitting the field or changing the campaign.
-    fn retry_folder(&mut self, campaign: &Campaign) -> Result<(), FolderFault> {
+    /// A retry can follow the repaired file but never submit a pending edit.
+    fn read_setting(&mut self, campaign: &Campaign, first: bool) -> Result<(), FolderFault> {
         let manifest = super::CampaignDocument::load(campaign)?;
-        let (choice, name) = super::FolderChoice::of(&manifest)?;
-        if !self.folder_unsaved() {
-            self.folder_text.clone_from(&name);
+        let mut setting = FolderSetting::read(&manifest)?;
+        let editing = !first && self.folder_unsaved();
+        self.saved_folder_text = setting.name().unwrap_or(DEFAULT_FOLDER).to_owned();
+        let folder = if first {
+            super::open_folder_typed(&manifest, &mut setting)
+        } else {
+            setting.choice(campaign).map_err(FolderFault::from)
+                .and_then(|choice| super::prepared_folder(campaign, &choice))
+        };
+        if !editing {
+            self.folder_text.clone_from(&self.saved_folder_text);
+            self.folder_base = Some(setting);
         }
-        self.saved_folder_text = name;
-        self.folder = Some(super::prepared_folder(campaign, &choice)?);
+        self.folder = Some(folder?);
         self.manifest = Some(manifest);
         Ok(())
     }
@@ -517,21 +530,18 @@ impl Sessions {
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
-        self.folder_refused = None;
+        self.folder_decision = Default::default();
+        self.folder_base = None;
+        self.folder_review = None;
         self.folder = None;
         self.manifest = None;
-        if let Some(campaign) = active {
-            self.folder_text =
-                folder_setting(campaign).unwrap_or_else(|_| DEFAULT_FOLDER.to_owned());
-            self.saved_folder_text.clone_from(&self.folder_text);
-            self.folder_saved = false;
-            match super::open_folder_typed(campaign) {
-                Ok((folder, manifest)) => {
-                    self.folder = Some(folder);
-                    self.manifest = Some(manifest);
-                }
-                Err(fault) => self.folder_error = Some(fault),
-            }
+        self.folder_text = DEFAULT_FOLDER.to_owned();
+        self.saved_folder_text.clone_from(&self.folder_text);
+        self.folder_saved = false;
+        if let Some(campaign) = active
+            && let Err(fault) = self.read_setting(campaign, true)
+        {
+            self.folder_error = Some(fault);
         }
         self.refresh();
         self.target(EventTarget::Latest);
@@ -4228,6 +4238,160 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_session_folder_keeps_an_outside_choice_and_the_typed_path() {
+        for act in [FolderAct::Save, FolderAct::WithoutMoving] {
+            let (_dirs, [campaign, _]) = two_campaigns();
+            let old = crate::sessions::folder(&campaign).unwrap();
+            if act == FolderAct::Save {
+                fs::remove_dir_all(&old).unwrap();
+                fs::create_dir(&old).unwrap();
+            }
+            let (mut sessions, book) = opened(&campaign);
+            sessions.set_folder_text(" Nights ");
+            assert_eq!(sessions.folder_question().is_none(), act == FolderAct::Save);
+            crate::sessions::save_folder(&campaign, "Archive").unwrap();
+            let file = campaign.path.join("Campaign.md");
+            let outside = fs::read(&file).unwrap();
+            sessions.folder_act(&book, act);
+            assert_eq!(fs::read(&file).unwrap(), outside, "{act:?}");
+            assert!(!campaign.path.join("Nights").exists());
+            assert_eq!(sessions.typed_folder(), " Nights ");
+            assert!(sessions.folder_unsaved());
+            assert!(sessions.folder_problem().is_some_and(|why| {
+                why.contains("Campaign.md") && why.contains("Archive")
+            }));
+            assert_eq!(sessions.note_folder(), Some(old.as_path()));
+        }
+    }
+
+    #[test]
+    fn move_only_the_session_files_in_the_question() {
+        let (_dirs, [_, campaign]) = two_campaigns();
+        let (mut sessions, book) = opened(&campaign);
+        let old = sessions.folder.clone().unwrap();
+        let original = sessions.notes[0].path.clone();
+        let target = campaign.path.join("Nights");
+        sessions.set_folder_text("Nights");
+        assert!(sessions.folder_question().unwrap().contains("keeps 1 file."));
+        let archive = crate::sessions::save_folder(&campaign, "Archive").unwrap();
+        let first = note_in(&archive, 2, "Mill", "");
+        let second = note_in(&archive, 3, "Ford", "");
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(first.path.exists() && second.path.exists() && original.exists());
+        assert!(!target.exists() && !says(&sessions, "Moved 1 file"));
+        assert_eq!(crate::sessions::folder(&campaign).unwrap(), archive);
+        assert!(sessions.folder_problem().is_some_and(|why| why.contains("Archive")));
+
+        // Another session replaces the reviewed one. The folder and count are unchanged.
+        crate::sessions::save_folder(&campaign, "Sessions").unwrap();
+        let (mut sessions, book) = opened(&campaign);
+        sessions.set_folder_text("Nights");
+        assert!(sessions.folder_question().unwrap().contains("keeps 1 file."));
+        fs::remove_file(&original).unwrap();
+        let newer = note_in(&old, 4, "Gate", "");
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(newer.path.exists() && !target.exists());
+        assert!(sessions.folder_problem().is_some_and(|why| why.contains("choose again")));
+        assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+
+        // Replacing the contents at the same path also ends the choice.
+        sessions.folder_question().unwrap();
+        let text = fs::read_to_string(&newer.path).unwrap();
+        fs::write(&newer.path, format!("{text}\nAn outside edit.")).unwrap();
+        sessions.refresh();
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(newer.path.exists() && !target.exists());
+        assert!(sessions.folder_problem().is_some_and(|why| why.contains("choose again")));
+
+        // Typing another destination also ends that choice.
+        sessions.folder_question().unwrap();
+        sessions.set_folder_text("Later");
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(newer.path.exists() && !campaign.path.join("Later").exists());
+        assert!(sessions.folder_question().unwrap().contains("Later"));
+        let file = campaign.path.join("Campaign.md");
+        let outside = format!("{}\nMy other change.\n", fs::read_to_string(&file).unwrap());
+        fs::write(&file, outside).unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(says(&sessions, "Moved 1 file to Later."));
+        assert!(fs::read_to_string(&file).unwrap().contains("My other change."));
+        assert!(!newer.path.exists() && first.path.exists() && second.path.exists());
+    }
+
+    #[test]
+    fn discarding_a_folder_edit_switches_sessions_and_timeline_together() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let old = sessions.folder.clone().unwrap();
+        let previous = sessions.gv_selected();
+        sessions.set_folder_text("../invalid");
+        sessions.gv_open_form();
+        sessions.gv_form_set(FormField::Title, "Unsent");
+        let archive = crate::sessions::save_folder(&campaign, "Archive").unwrap();
+        let note = note_in(&archive, 2, "Mill", "");
+        let file = campaign.path.join("Campaign.md");
+        let outside = fs::read(&file).unwrap();
+        let discard = |sessions: &mut Sessions, book: &mut Book| {
+            sessions.discard_folder();
+            sessions.poll(&StateContext::new(), Some(&campaign), book);
+        };
+        discard(&mut sessions, &mut book);
+        assert_eq!(sessions.typed_folder(), "../invalid");
+        assert_eq!(sessions.saved_folder(), "Sessions");
+        assert_eq!(sessions.gv_selected(), previous);
+        assert_eq!(book.path().and_then(Path::parent), Some(old.as_path()));
+        assert_eq!(sessions.form.as_ref().unwrap().title, "Unsent");
+        assert!(sessions.folder_problem().is_some_and(|why| {
+            why.contains("Sessions") && why.contains("Archive") && why.contains("form")
+        }));
+        sessions.gv_form_cancel();
+        discard(&mut sessions, &mut book);
+        assert_eq!(sessions.typed_folder(), "Archive");
+        assert_eq!(sessions.saved_folder(), "Archive");
+        assert_eq!(sessions.note_folder(), Some(archive.as_path()));
+        assert_eq!(sessions.gv_selected_note(), Some(&note));
+        assert_eq!(book.path().and_then(Path::parent), Some(archive.as_path()));
+        assert!(!sessions.folder_unsaved());
+        assert_eq!(fs::read(file).unwrap(), outside);
+    }
+
+    #[test]
+    fn only_a_missing_session_folder_can_switch_without_a_listing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dirs, [_, campaign]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let old = sessions.folder.clone().unwrap();
+        let moved = campaign.path.join("Moved");
+        let id = sessions.gv_selected().unwrap();
+        sessions.set_folder_text("Moved");
+        fs::create_dir(&moved).unwrap();
+        let permissions = old.metadata().unwrap().permissions();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o300)).unwrap();
+        sessions.refresh();
+        let blocked = !sessions.folder_save(&book, None).can_save();
+        sessions.folder_act(&book, FolderAct::Save);
+        fs::set_permissions(&old, permissions).unwrap();
+        assert!(blocked && sessions.folder_unsaved());
+        assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+        fs::remove_dir(&moved).unwrap();
+        fs::rename(&old, &moved).unwrap();
+        sessions.refresh();
+        sessions.set_folder_text("Typo");
+        sessions.folder_act(&book, FolderAct::Save);
+        assert!(!campaign.path.join("Typo").exists());
+        assert_eq!(crate::sessions::folder_setting(&campaign).unwrap(), "Sessions");
+        sessions.set_folder_text("Moved");
+        assert!(sessions.folder_save(&book, None).can_save());
+        sessions.folder_act(&book, FolderAct::Save);
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert_eq!(sessions.note_folder(), Some(moved.as_path()));
+        assert_eq!(sessions.gv_selected(), Some(id));
+        assert_eq!(book.path().and_then(Path::parent), Some(moved.as_path()));
+        assert_eq!(crate::sessions::folder_setting(&campaign).unwrap(), "Moved");
+        assert!(!old.exists());
+    }
+
+    #[test]
     fn a_folder_move_a_lost_folder_and_an_empty_folder() {
         let (_dirs, [a, b]) = two_campaigns();
         let ctx = StateContext::new();
@@ -4247,7 +4411,7 @@ mod tests {
         sessions.set_folder_text("Moved");
         assert_eq!(
             sessions.folder_question().unwrap(),
-            "The current folder keeps 2 files and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand."
+            "The folder “Sessions” keeps 2 files and 1 symbolic link. If you save without moving, Splat only shows files from “Moved”. The session list skips linked files and folders. Archive/One.md is a link to another file or folder. Move it by hand first."
         );
         sessions.folder_act(&book, FolderAct::Move);
         let why = sessions
@@ -4257,6 +4421,8 @@ mod tests {
         assert_eq!(crate::sessions::folder(&a).unwrap(), old);
         assert!(link.is_symlink() && note.path.exists() && !moved.exists());
         fs::remove_file(link).unwrap();
+        sessions.refresh();
+        assert!(sessions.folder_question().unwrap().contains("keeps 2 files."));
         fs::create_dir_all(moved.join("Templates")).unwrap();
         let manifest = moved.join("Templates/Campaign.md");
         fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
@@ -4385,7 +4551,10 @@ mod tests {
             assert!(sessions.folder_save(&book, None).failed, "{ends}");
             match ends {
                 "the field" => sessions.set_folder_text("Other"),
-                "discard" => sessions.discard_folder(),
+                "discard" => {
+                    sessions.discard_folder();
+                    sessions.poll(&ctx, Some(&a), &mut book);
+                }
                 _ => break,
             }
             assert_eq!(sessions.folder_problem(), None, "{ends}");
@@ -4398,6 +4567,8 @@ mod tests {
         sessions.flush();
         let template = moved.join(super::super::TEMPLATES).join("Mine.md");
         assert_eq!(fs::read_to_string(template).unwrap(), "Mine The river.  ");
+        sessions.refresh();
+        sessions.folder_question().unwrap();
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert_eq!(sessions.folder, Some(a.path.join("Empty")));
         assert_eq!(sessions.folder_problem(), None);
@@ -4423,7 +4594,7 @@ mod tests {
         // A link alone must offer the choice. Only an explicit save leaves it behind.
         assert_eq!(
             sessions.folder_question().unwrap(),
-            "The current folder keeps 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand."
+            "The folder “Empty” keeps 1 symbolic link. If you save without moving, Splat only shows files from “Elsewhere”. The session list skips linked files and folders. One.md is a link to another file or folder. Move it by hand first."
         );
         sessions.folder_act(&book, FolderAct::Save);
         assert_eq!(crate::sessions::folder(&a).unwrap(), empty);

@@ -531,6 +531,12 @@ Splat saves notes and templates as Markdown in `Sessions` by default. To move
 the folder, open **Campaign → Link and folder**. Splat counts the files and
 symbolic links separately. Choose **Move files and save** to move the files.
 If a file already exists at the destination, Splat stops the move.
+If you already moved the folder, use **Browse** to select its new location and
+choose **Save session folder**.
+
+If another editor changes the setting, **Review saved folder** opens that
+folder and keeps the path you typed. Check which files would move before
+you choose again. **Discard** opens the saved folder and drops your edit.
 
 Splat skips linked files and folders when it lists sessions. A symbolic link
 to a folder, Markdown file, template, recording or Timeline file stops the

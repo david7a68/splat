@@ -2,7 +2,7 @@
 //! changed, a separate copy, deletion, the templates and the session folder.
 use super::*;
 use crate::design::{HasUndo, ResultOrder};
-use crate::sessions::{NoteUndo, WriteUndo};
+use crate::sessions::{CampaignDocument, NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, NoteDeletion, Print, trash::Bin};
 use std::{borrow::Cow, collections::HashMap};
 
@@ -91,6 +91,20 @@ pub enum FolderAct {
     Save,
     Move,
     WithoutMoving,
+    Review,
+}
+
+#[derive(Default)]
+pub(super) enum FolderDecision {
+    #[default]
+    Idle,
+    Refused(String),
+    Changed(FolderSetting, String),
+    Discard(Option<&'static str>),
+}
+
+fn check_location(folder: &Path) -> Result<(), String> {
+    fs::read_dir(folder).map(drop).map_err(splat_content::file_fault::on_read(folder))
 }
 
 /// The owner of a result that each session's page shows: the DM can be on any of them next.
@@ -1223,7 +1237,8 @@ impl Sessions {
         if self.folder_text != words {
             words.clone_into(&mut self.folder_text);
             self.folder_saved = false;
-            self.folder_refused = None;
+            self.folder_decision = FolderDecision::Idle;
+            self.folder_review = None;
             self.acts.changed("folder");
         }
     }
@@ -1236,27 +1251,41 @@ impl Sessions {
             })
     }
 
+    /// Poll supplies the Timeline before the first frame that could show another folder.
     pub fn discard_folder(&mut self) {
-        if let Some(Ok(saved)) = self.campaign.as_ref().map(folder_setting) {
-            self.saved_folder_text = saved;
+        self.discard_folder_when(None);
+    }
+
+    pub fn discard_folder_when(&mut self, lock: Option<&'static str>) {
+        self.folder_decision = FolderDecision::Discard(lock);
+    }
+
+    pub(super) fn finish_folder_discard(&mut self, book: &Book) {
+        if let FolderDecision::Discard(lock) = self.folder_decision
+            && let Err(why) = self.follow_setting(book, lock, false)
+        {
+            self.folder_decision = FolderDecision::Refused(why);
         }
-        self.folder_text.clone_from(&self.saved_folder_text);
-        self.folder_refused = None;
+    }
+
+    pub fn folder_changed_outside(&self) -> bool {
+        matches!(self.folder_decision, FolderDecision::Changed(..))
     }
 
     /// What the folder's save row shows. An unchanged folder does not say why Save waits.
     pub fn folder_save<'a>(&mut self, book: &Book, locked: Option<&'a str>) -> design::Save<'a> {
         let changed = self.folder_unsaved();
-        let waits = locked.map(Cow::from).or_else(|| self.folder_wait(book));
-        let waits = waits.or_else(|| {
-            self.folder_keeps()
-                .map(|_| "Choose how to save below.".into())
+        let waits = locked.map(Cow::from).or_else(|| {
+            if changed { self.folder_wait(book) } else { None }
         });
-        let waits = waits.filter(|_| changed);
+        let waits = waits.or_else(|| {
+            (self.folder_changed_outside() || self.folder_keeps().is_some())
+                .then(|| "Choose how to save below.".into())
+        });
         design::Save {
             changed,
-            waits,
-            failed: self.folder_refused.is_some()
+            waits: waits.filter(|_| changed),
+            failed: matches!(self.folder_decision, FolderDecision::Refused(_) | FolderDecision::Changed(..))
                 || matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
             saved: self.folder_saved,
             ..Default::default()
@@ -1265,100 +1294,235 @@ impl Sessions {
 
     /// What the settings say under the field.
     pub fn folder_problem(&self) -> Option<String> {
-        self.folder_refused.clone().or_else(|| self.folder_fault())
+        match &self.folder_decision {
+            FolderDecision::Refused(why) | FolderDecision::Changed(_, why) => Some(why.clone()),
+            _ => self.folder_fault(),
+        }
     }
 
     pub fn folder_fault(&self) -> Option<String> {
         self.folder_error.clone().map(String::from)
     }
 
+    pub fn folder_move_wait(&self) -> Option<&'static str> {
+        let review = self.folder_review.as_ref()?;
+        (!review.links.is_empty()).then_some("Move the links by hand first.")
+    }
+
     pub fn folder_question(&mut self) -> Option<String> {
-        let StorageCount { files, links } = self.folder_keeps()?;
-        let mut kept = Vec::new();
-        if files > 0 {
-            kept.push(design::count(files, "file", "files"));
+        if self.folder_changed_outside() {
+            return None;
         }
-        let warning = if links > 0 {
-            kept.push(design::count(links, "symbolic link", "symbolic links"));
-            " The session list skips linked files and folders. Move links by hand."
+        let now = self.folder_keeps();
+        if let (Some(before), Some(after)) = (&self.folder_review, &now)
+            && !Rc::ptr_eq(before, after) && before != after
+            && matches!(self.folder_decision, FolderDecision::Idle)
+        {
+            self.folder_decision = FolderDecision::Refused("The files in the current folder changed. Check them, then choose again.".to_owned());
+        }
+        self.folder_review = now;
+        let review = self.folder_review.as_ref()?;
+        let count = review.count();
+        let mut kept = Vec::new();
+        if count.files > 0 {
+            kept.push(design::count(count.files, "file", "files"));
+        }
+        let warning = if let Some(why) = review.link_warning() {
+            kept.push(design::count(count.links, "symbolic link", "symbolic links"));
+            format!(" The session list skips linked files and folders. {why}")
         } else {
-            ""
+            String::new()
         };
         let kept = kept.join(" and ");
         Some(format!(
-            "The current folder keeps {kept}. If you save without moving, Splat only shows files from the new folder.{warning}"
+            "The folder “{}” keeps {kept}. If you save without moving, Splat only shows files from “{}”.{warning}",
+            self.saved_folder_text, self.folder_text.trim()
         ))
     }
 
-    pub fn folder_wait(&mut self, book: &Book) -> Option<Cow<'static, str>> {
+    fn folder_busy(&self, book: &Book) -> Option<&'static str> {
         if self.live.is_some() {
-            Some("Stop the recording first.".into())
+            Some("Stop the recording first.")
         } else if self.processing() {
-            Some("Wait for processing to finish.".into())
-        } else if self.busy_with_edit() || book.not_saved() {
-            Some("Choose what to do with the unsaved file first.".into())
-        } else if self.has_unsent_forms() {
-            Some("Finish or cancel the form on the Session page first.".into())
+            Some("Wait for processing to finish.")
+        } else if self.using_old_notes() || self.identity_undo.is_some() {
+            Some("Wait for the session files to finish saving.")
+        } else if self.busy_with_edit() || book.not_saved() || book.unsaved() {
+            Some("Choose what to do with the unsaved file first.")
+        } else if !self.other_forms.is_empty() || self.has_unsent_forms() {
+            Some("Finish or cancel the form on the Session page first.")
         } else {
-            self.folder_files().as_ref().err().cloned().map(Into::into)
+            None
         }
     }
 
-    fn folder_files(&mut self) -> &Result<StorageCount, String> {
-        let folder = self.folder.as_deref();
-        self.folder_files.get_or_insert_with(|| {
-            let files = folder
-                .map(|folder| crate::sessions::storage_files(folder, self.campaign.as_ref()))
-                .transpose()?;
-            Ok(files.unwrap_or_default().count())
+    pub fn folder_wait(&mut self, book: &Book) -> Option<Cow<'static, str>> {
+        self.folder_busy(book).map(Into::into).or_else(|| {
+            self.folder_files().as_ref().err().cloned().map(Into::into)
         })
     }
 
-    fn folder_keeps(&mut self) -> Option<StorageCount> {
-        if self.folder.is_none() || !self.folder_unsaved() {
+    fn folder_files(&mut self) -> &Result<Rc<StorageFiles>, String> {
+        self.folder_files.get_or_insert_with(|| {
+            let Some(campaign) = &self.campaign else {
+                return Ok(Rc::default());
+            };
+            let selected = crate::sessions::resolve(campaign, &self.saved_folder_text).ok();
+            let Some(folder) = self.folder.as_ref().or(selected.as_ref()) else {
+                return Ok(Rc::default());
+            };
+            // A failed listing, a dangling link or a missing child is not a missing root.
+            if fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return Ok(Rc::new(StorageFiles { missing: true, ..Default::default() }));
+            }
+            crate::sessions::storage_files(folder, self.campaign.as_ref()).map(Rc::new)
+        })
+    }
+
+    fn folder_keeps(&mut self) -> Option<Rc<StorageFiles>> {
+        if !self.folder_unsaved() {
             return None;
         }
-        let count = *self.folder_files().as_ref().ok()?;
-        (count.files > 0 || count.links > 0).then_some(count)
+        let review = self.folder_files().as_ref().ok()?;
+        let count = review.count();
+        (count.files > 0 || count.links > 0).then(|| Rc::clone(review))
     }
 
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
-        let Some(campaign) = self.campaign.clone() else {
-            return;
+        let result = match act {
+            FolderAct::Review => self.follow_setting(book, None, true),
+            _ => self.change_folder(book, act),
         };
-        let shown = self.folder_keeps();
+        if let Err(why) = result {
+            self.folder_decision = FolderDecision::Refused(why);
+        }
+    }
+
+    // The first comparison protects the edit. The second protects the active folder
+    // when a repaired campaign opened a different folder during that edit.
+    fn reviewed_setting(&self, setting: &FolderSetting) -> bool {
+        self.folder_base.as_ref() == Some(setting)
+            && setting.name().unwrap_or(DEFAULT_FOLDER) == self.saved_folder_text
+    }
+
+    fn ask_again(&mut self, document: &CampaignDocument, setting: FolderSetting) {
+        let saved = setting.name().unwrap_or("an invalid folder");
+        let why = format!(
+            "The session folder changed in {}. It now says “{saved}”. Choose Review saved folder to keep your edit. Choose Discard to use “{saved}”.",
+            document.path
+        );
+        self.folder_review = None;
+        self.folder_decision = FolderDecision::Changed(setting, why);
+    }
+
+    /// Both choices follow the saved folder before any new review. Neither writes the setting.
+    fn follow_setting(&mut self, book: &Book, lock: Option<&str>, keep: bool) -> Result<(), String> {
+        let campaign = self.campaign.as_ref().ok_or("No campaign is open.")?;
+        let document = CampaignDocument::load(campaign)?;
+        let setting = FolderSetting::read(&document)?;
+        if keep && !matches!(&self.folder_decision, FolderDecision::Changed(seen, _) if *seen == setting) {
+            self.ask_again(&document, setting);
+            return Ok(());
+        }
+        if self.reviewed_setting(&setting) {
+            if !keep {
+                self.folder_text.clone_from(&self.saved_folder_text);
+            }
+            self.folder_decision = FolderDecision::Idle;
+            self.folder_review = None;
+            return Ok(());
+        }
+        let name = setting.name().map_err(|why| format!("Still using {}. {}: {why}", self.saved_folder_text, document.path))?.to_owned();
+        let current = self.saved_folder_text.clone();
+        let reason = |why: String| format!("Still using {current}. Cannot switch to {name}. {why}");
+        if let Some(wait) = lock.or_else(|| self.folder_busy(book)) {
+            return Err(reason(wait.to_owned()));
+        }
+        let choice = setting.choice(campaign).map_err(reason)?;
+        let folder = crate::sessions::prepared_folder(campaign, &choice)
+            .map_err(|why| reason(why.into()))?;
+        check_location(&folder).map_err(reason)?;
+        campaign.files_in(&folder).check_note(&folder.join(splat_campaign::timeline::FILE)).map_err(reason)?;
+        self.flush();
+        if let Some(wait) = self.folder_busy(book) {
+            return Err(reason(wait.to_owned()));
+        }
+        if !keep {
+            self.folder_text.clone_from(&name);
+        }
+        self.use_folder(document, folder, setting, name, false);
+        Ok(())
+    }
+
+    fn change_folder(&mut self, book: &Book, act: FolderAct) -> Result<(), String> {
+        if !self.folder_unsaved() {
+            return Ok(());
+        }
+        let campaign = self.campaign.clone().ok_or("No campaign is open.")?;
+        let document = CampaignDocument::load(&campaign)?;
+        let setting = FolderSetting::read(&document)?;
+        if !self.reviewed_setting(&setting) {
+            self.ask_again(&document, setting);
+            return Ok(());
+        }
         self.flush();
         self.folder_files = None;
         if let Some(wait) = self.folder_wait(book) {
-            self.folder_refused = Some(format!("Not changed. {wait}"));
-            return;
+            return Err(format!("Not changed. {wait}"));
         }
         let now = self.folder_keeps();
         let as_shown = match act {
-            FolderAct::Move => true,
             FolderAct::Save => now.is_none(),
-            FolderAct::WithoutMoving => now == shown,
+            _ => now.is_some() && now == self.folder_review,
         };
         if !as_shown {
-            let why = "Not changed. The files in the current folder changed. Check them, then choose again.";
-            self.folder_refused = Some(why.to_owned());
+            return Err("Not changed. The files in the current folder changed. Check them, then choose again.".to_owned());
+        }
+        let name = self.folder_text.trim().to_owned();
+        let (folder, moved) = if act == FolderAct::Move {
+            let old = setting.choice(&campaign)?.current(&campaign)?;
+            let files = now.as_deref().expect("reviewed files");
+            let (folder, count) = crate::sessions::move_reviewed(&document, &old, &name, files)?;
+            (folder, Some(count))
+        } else {
+            if self.folder_files().as_ref().is_ok_and(|files| files.missing) {
+                let target = crate::sessions::resolve(&campaign, &name)?;
+                check_location(&target)?;
+            }
+            (crate::sessions::save_folder_in(&document, &name)?, None)
+        };
+        self.folder_text.clone_from(&name);
+        self.use_folder(document, folder, FolderSetting::selected(&name), name, true);
+        if let Some(moved) = moved {
+            let moved = design::count(moved, "file", "files");
+            let words = format!("Moved {moved} to {}.", self.folder_text);
+            self.acts.say("folder", words);
+        }
+        Ok(())
+    }
+
+    fn use_folder(
+        &mut self,
+        document: CampaignDocument,
+        folder: PathBuf,
+        setting: FolderSetting,
+        name: String,
+        saved: bool,
+    ) {
+        let same = self.folder.as_ref() == Some(&folder);
+        self.folder = Some(folder);
+        self.manifest = Some(document);
+        self.folder_base = Some(setting);
+        self.saved_folder_text = name;
+        self.folder_saved = saved;
+        self.folder_decision = FolderDecision::Idle;
+        self.folder_review = None;
+        self.asks.push(Ask::Manifest);
+        if same {
+            self.read_folder();
             return;
         }
-        let saved = match act {
-            FolderAct::Move => crate::sessions::move_storage(&campaign, &self.folder_text),
-            _ => crate::sessions::save_folder(&campaign, &self.folder_text),
-        };
-        match saved {
-            Ok(folder) => self.folder = Some(folder),
-            Err(error) => {
-                self.folder_refused = Some(error);
-                return;
-            }
-        }
-        self.saved_folder_text.clone_from(&self.folder_text);
-        self.folder_saved = true;
-        (self.folder_error, self.folder_refused) = (None, None);
-        self.asks.push(Ask::Manifest);
+        self.folder_error = None;
         self.acts.clear();
         self.left().clear();
         self.draft = None;
@@ -1366,12 +1530,5 @@ impl Sessions {
         self.template = None;
         self.refresh();
         self.select(self.opens_with());
-        if act == FolderAct::Move
-            && let Some(moved) = now
-        {
-            let moved = design::count(moved.files, "file", "files");
-            let words = format!("Moved {moved} to {}.", self.folder_text);
-            self.acts.say("folder", words);
-        }
     }
 }
