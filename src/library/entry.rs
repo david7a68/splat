@@ -1859,7 +1859,9 @@ impl Library {
     }
 
     pub fn npc_source_changed(path: &str) -> String {
-        format!("Could not create the NPC note. Check {path} and reopen the creature in the Library.")
+        format!(
+            "Could not create the NPC note. Check {path} and reopen the creature in the Library."
+        )
     }
 
     pub fn make_npc_note(
@@ -1888,12 +1890,12 @@ impl Library {
         if text != note.text.as_str() {
             return Err(changed());
         }
-        let (campaign, entry) = (campaign.clone(), entry.clone());
+        let (campaign, id) = (campaign.clone(), entry.id);
+        let name = name.unwrap_or(&entry.name).to_owned();
         if self.dirty() && !self.press(at) {
             return Err(CHANGED_FILE_FIRST.into());
         }
-        let name = name.unwrap_or(&entry.name);
-        let made = crate::world::make_named_npc_note(&campaign, index, entry.id, name)?;
+        let made = crate::world::make_named_npc_note(&campaign, index, id, &name)?;
         // World updates the index with just the note it opens.
         self.stale = true;
         self.asks.push(Ask::NpcMade(campaign, made));

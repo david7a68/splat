@@ -273,7 +273,10 @@ fn available(root: &mut SplatRoot, target: &Target, act: Act) -> Result<usize, S
     };
     if let Some(why) = offer.blocked {
         if act == Act::NpcNote {
-            return Err(format!("Could not create the NPC note from {}. {why}", file.1));
+            return Err(format!(
+                "Could not create the NPC note from {}. {why}",
+                file.1
+            ));
         }
         return Err(why.to_string());
     }

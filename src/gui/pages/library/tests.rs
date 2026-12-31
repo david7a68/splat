@@ -7257,7 +7257,7 @@ fn library_checks_the_npc_source_while_another_draft_holds_the_catalogue() {
     let words = "A map of [[Cinder";
     shell.scroll_into_view(gear);
     shell.replace_in(gear, words);
-    shell.expect_contains("A table cannot hold these words.");
+    shell.expect_contains("A table cannot hold the words in “Gear”.");
     assert!(shell.library_dirty());
 
     // Sync replaced the creature but kept its name. Lookup has the new ID,
@@ -7269,13 +7269,16 @@ fn library_checks_the_npc_source_while_another_draft_holds_the_catalogue() {
     let new_id = crate::hermetic::new_uuid();
     let changed = before.replace(&id.to_string(), &new_id.to_string());
     shell.synced_change_of(source, changed.as_bytes(), |root| {
-        root.app.lookup.index().is_some_and(|index| {
-            index.position(new_id).is_some() && index.position(id).is_none()
-        })
+        root.app
+            .lookup
+            .index()
+            .is_some_and(|index| index.position(new_id).is_some() && index.position(id).is_none())
     });
     assert!(shell.read_app(|app| {
         let notes = &app.library.loaded.as_ref().unwrap().notes;
-        notes.iter().any(|note| note.path == source && *note.text == *before)
+        notes
+            .iter()
+            .any(|note| note.path == source && *note.text == *before)
     }));
     let row = shell.target_starting("Captain Varra · ");
     shell.right_click(&row);
