@@ -108,7 +108,10 @@ impl RewardOffer {
     }
 
     pub fn xp_warning(&self) -> Option<&'static str> {
-        let counted = self.elsewhere.iter().any(|(_, _, record)| record.xp.is_some());
+        let counted = self
+            .elsewhere
+            .iter()
+            .any(|(_, _, record)| record.xp.is_some());
         (self.include_xp && counted).then_some("This will count the XP again.")
     }
 
@@ -232,7 +235,11 @@ impl Sessions {
     /// Sync can bring a block before the open editor picks it up. A draft can also hold an
     /// award that has not reached disk yet.
     fn linked_award(&mut self, id: Uuid, event: &str) -> Option<Arc<RecordedRewards>> {
-        let disk = self.folder_read.event_loot(id).and_then(|loot| loot.get(event)).cloned();
+        let disk = self
+            .folder_read
+            .event_loot(id)
+            .and_then(|loot| loot.get(event))
+            .cloned();
         if self.selected != Some(id) || disk.as_ref().is_some_and(|record| !record.review) {
             return disk;
         }
@@ -265,7 +272,8 @@ impl Sessions {
     ) -> RewardOffer {
         let chosen = self.rewards.xp.get(&owner).copied();
         let include_xp = chosen.unwrap_or_else(|| self.usual_xp(owner.0, book));
-        let elsewhere = book.position(&owner.1)
+        let elsewhere = book
+            .position(&owner.1)
             .map(|at| self.other_awards(owner.0, &book.events()[at]))
             .unwrap_or_default();
         RewardOffer {
@@ -500,7 +508,9 @@ impl Sessions {
         let mut listed = false;
         let file = self.reward_file(note).map_err(|why| fail(&why))?;
         if self.other_awards(note, &book.events()[at]) != offer.elsewhere {
-            return Err(fail("Rewards in another session changed. Check the linked notes."));
+            return Err(fail(
+                "Rewards in another session changed. Check the linked notes.",
+            ));
         }
         let wrote = self.write_rewards(file, |draft| {
             let added = draft.add_rewards(note, |text| {

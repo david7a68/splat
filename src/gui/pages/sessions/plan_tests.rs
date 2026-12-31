@@ -63,7 +63,12 @@ fn plan_rewards_layout() {
             let fight = crate::fixtures::PLAIN_OLDER;
             let tonight = shell.session_named(crate::fixtures::PLAIN_TONIGHT).unwrap();
             let event = shell.update_app(|app| {
-                let event = app.timeline.events().iter().find(|e| e.title == fight).unwrap();
+                let event = app
+                    .timeline
+                    .events()
+                    .iter()
+                    .find(|e| e.title == fight)
+                    .unwrap();
                 let id = event.id.clone();
                 app.timeline.edit_event(&id, |event| {
                     event.record_play(Some(tonight.id), 10);
@@ -73,11 +78,15 @@ fn plan_rewards_layout() {
             });
             let first = saved(shell);
             let text = fs::read_to_string(&tonight.path).unwrap();
-            let award = format!("## Loot and rewards\n\n- [[Timeline#^{event}|{fight}]]\n  - XP 200\n");
+            let award =
+                format!("## Loot and rewards\n\n- [[Timeline#^{event}|{fight}]]\n  - XP 200\n");
             fs::write(&tonight.path, format!("{text}\n{award}")).unwrap();
             shell.refresh_sessions();
             shell.settle();
-            shell.expect_no_target(&format!("Add rewards: {fight}"), "the other note has the award");
+            shell.expect_no_target(
+                &format!("Add rewards: {fight}"),
+                "the other note has the award",
+            );
             shell.expect_unclipped(&format!("Add another copy: {fight}"));
             let link = format!("Rewards already in {}", tonight.label());
             shell.expect_unclipped(&link);
@@ -100,7 +109,10 @@ fn plan_rewards_layout() {
         "a taller window leaves more of the session note in view"
     );
     assert!(views.tall.1.size.height > views.desktop.1.size.height);
-    assert!(views.desktop.1.left() > views.compact.1.left(), "room for Compare");
+    assert!(
+        views.desktop.1.left() > views.compact.1.left(),
+        "room for Compare"
+    );
 }
 
 /// The Timeline file with its last `days` events on it or not, as a sync tool writes it.

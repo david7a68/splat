@@ -3348,7 +3348,14 @@ fn fight_layouts() {
         shell.click("Show rewards");
         shell.expect_focus("Copy rewards");
         shell.expect_unclipped("Open in Timeline");
-        (panel, lookup, log, beside, (few.size.height, many, moved), ended)
+        (
+            panel,
+            lookup,
+            log,
+            beside,
+            (few.size.height, many, moved),
+            ended,
+        )
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -3380,7 +3387,9 @@ fn fight_layouts() {
     assert_eq!(moved, [px(0.0); 4], "a state moves no name");
     let ended = views.map(|view| view.5);
     assert!(ended.minimum.width < ended.compact.width && ended.compact.width < ended.desktop.width);
-    assert!(ended.compact.height < ended.desktop.height && ended.desktop.height < ended.tall.height);
+    assert!(
+        ended.compact.height < ended.desktop.height && ended.desktop.height < ended.tall.height
+    );
 }
 
 #[test]
@@ -3416,7 +3425,10 @@ fn the_last_roll_moves_out_of_the_standing_creatures_fold() {
         shell.click("Show loot and rewards");
         shell.expect_focus("Copy rewards");
         shell.click_through(&["1 creature still carries loot", "Roll gems for Vault Guard"]);
-        shell.expect_no_target("1 creature still carries loot", "all of the guard’s loot was rolled");
+        shell.expect_no_target(
+            "1 creature still carries loot",
+            "all of the guard’s loot was rolled",
+        );
         shell.expect_words("Included in rewards");
         shell.expect_unclipped("Copy loot");
         shell.expect_unclipped("Roll 2 × gems for Sunken Vault");

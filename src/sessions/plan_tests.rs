@@ -1638,9 +1638,19 @@ fn a_linked_session_can_gain_rewards_between_review_and_press() {
         }
         let award = fights.page.file(1);
         fights.press(&shown);
-        assert_eq!(fights.page.file(0), before, "a stale offer copied the award");
+        assert_eq!(
+            fights.page.file(0),
+            before,
+            "a stale offer copied the award"
+        );
         let reviewed = fights.shown().unwrap();
-        assert!(reviewed.notice.as_deref().unwrap().contains("another session changed"));
+        assert!(
+            reviewed
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("another session changed")
+        );
         assert_ne!(reviewed.offer, shown.offer);
         // A second copy is a new choice. Its Undo leaves the first award intact.
         fights.press(&reviewed);

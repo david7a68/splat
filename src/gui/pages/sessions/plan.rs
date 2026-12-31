@@ -89,14 +89,17 @@ pub(crate) fn other_reward_notes(
     offer: &crate::sessions::page::RewardOffer,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    offer.other_notes().map(|(note, words)| {
-        let key = id(format!("reward-note-{}-{note}", offer.run));
-        kit::Link::new(key, words)
-            .small()
-            .wrap()
-            .on_click(kit::clicked(cx, move |root| root.app.open_session(note)))
-            .into_any_element()
-    }).collect()
+    offer
+        .other_notes()
+        .map(|(note, words)| {
+            let key = id(format!("reward-note-{}-{note}", offer.run));
+            kit::Link::new(key, words)
+                .small()
+                .wrap()
+                .on_click(kit::clicked(cx, move |root| root.app.open_session(note)))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// The lead holds a whole control at the scroll edge.

@@ -58,7 +58,11 @@ pub(super) fn render(
     let pending = run.unrolled(&holders);
     let ready = pending.ready.len();
     let id = run.id();
-    let words = if holders.is_empty() { "Show rewards" } else { "Show loot and rewards" };
+    let words = if holders.is_empty() {
+        "Show rewards"
+    } else {
+        "Show loot and rewards"
+    };
     let jump = kit::Button::quiet("run-show-rewards", words)
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
@@ -69,7 +73,11 @@ pub(super) fn render(
         .child(kit::text::group_label("Final state", 0))
         .child(jump)
         .children((ready > 0).then(|| {
-            kit::secondary_text(crate::design::count(ready, "loot line ready", "loot lines ready"))
+            kit::secondary_text(crate::design::count(
+                ready,
+                "loot line ready",
+                "loot lines ready",
+            ))
         }));
     let jump = root.pages.run.show_rewards.take() == Some(id);
     if jump {
@@ -82,7 +90,10 @@ pub(super) fn render(
         .child(plan.labels(order.len()))
         .child(rows)
         .child(kit::gap(theme::L))
-        .child(kit::reveal::revealed(loot, jump.then_some(kit::reveal::Align::Top)));
+        .child(kit::reveal::revealed(
+            loot,
+            jump.then_some(kit::reveal::Align::Top),
+        ));
     let state = kit::scroll_column("run-final-state", state).tracked(&handle);
     // The head has the width that it had in Setup and in the fight, beside the place of the panel.
     let head = super::list_width(run, side, room, window, cx);
@@ -252,9 +263,8 @@ pub(super) fn card_loot(run: &Run, index: usize, cx: &mut Context<SplatRoot>) ->
     };
     let heading = kit::text::group_label("Loot", 0);
     let column = kit::v_flex().gap(theme::XS).pb(theme::S).child(heading);
-    (!holder.lines.is_empty()).then(|| {
-        column.child(loot_list(&holder, run.loot_lines(&holder).enumerate(), cx))
-    })
+    (!holder.lines.is_empty())
+        .then(|| column.child(loot_list(&holder, run.loot_lines(&holder).enumerate(), cx)))
 }
 
 pub(crate) fn xp_choice(
@@ -431,7 +441,12 @@ pub(crate) fn reward_row(
         );
     }
     let facts = facts.into_iter().flatten().map(kit::secondary_text);
-    let column = scope.column().gap(theme::XS).child(row).children(other_notes).children(facts);
+    let column = scope
+        .column()
+        .gap(theme::XS)
+        .child(row)
+        .children(other_notes)
+        .children(facts);
     Some(column.into_any_element())
 }
 
@@ -480,10 +495,13 @@ fn loot_section(
     holders.sort_by_key(|holder| !holder.open);
     for holder in &holders {
         // Keep the original line numbers: each Roll and its Undo belong to one place.
-        let (awarded, carried): (Vec<_>, Vec<_>) = run.loot_lines(holder).enumerate()
+        let (awarded, carried): (Vec<_>, Vec<_>) = run
+            .loot_lines(holder)
+            .enumerate()
             .partition(|(at, _)| holder.awards(run.state(), *at));
         let mut list = |lines| {
-            kit::v_flex().gap(theme::XS)
+            kit::v_flex()
+                .gap(theme::XS)
                 .child(kit::text(Type::Strong, colors().text, holder.name.clone()))
                 .child(loot_list(holder, lines, cx))
                 .child(kit::gap(theme::S))

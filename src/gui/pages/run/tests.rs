@@ -2867,8 +2867,19 @@ fn choose_the_session_file_for_rewards_and_undo_from_world() {
     let added = read();
     assert_eq!(added[0], before[0]);
     assert_ne!(added[1], before[1]);
-    let words = shell.read_app(|app| app.sessions.acts.newest_first().next().unwrap().words.clone());
-    assert!(words.contains("2 loot lines were marked as not rolled."), "{words}");
+    let words = shell.read_app(|app| {
+        app.sessions
+            .acts
+            .newest_first()
+            .next()
+            .unwrap()
+            .words
+            .clone()
+    });
+    assert!(
+        words.contains("2 loot lines were marked as not rolled."),
+        "{words}"
+    );
     shell.click("World");
     shell.press("ctrl-z");
     shell.expect_contains(&format!("{target} · Rewards for"));
