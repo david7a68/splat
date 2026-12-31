@@ -346,9 +346,6 @@ type_scale! {
     Mono => (13.0, 18.0, FAMILY_UI),
 }
 
-/// The height of a Library entry row.
-pub const ENTRY_ROW_HEIGHT: f32 = 44.0;
-
 /// WCAG contrast of two colours.
 #[cfg(any(test, feature = "test-support"))]
 pub fn contrast(a: Color, b: Color) -> f32 {

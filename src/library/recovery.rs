@@ -287,6 +287,16 @@ impl Library {
         true
     }
 
+    /// When the requested work cannot open in Lookup, show what keeps the Library here.
+    pub(super) fn leave_draft_or_refuse(&mut self) -> bool {
+        if self.leave_draft() {
+            return true;
+        }
+        self.refocus_draft();
+        self.acts.refuse(CHANGED_FILE_FIRST);
+        false
+    }
+
     /// The open draft has this place now. The draft that had the place before is saved or discarded.
     fn use_slot(&mut self, slot: Slot) {
         self.ended_drafts
@@ -312,7 +322,7 @@ impl Library {
 
     /// Open the entry of a draft that the DM left, also when its file is gone.
     pub fn open_left(&mut self, file: &FileId) {
-        if !self.left_drafts.contains_key(file) || !self.leave_draft() {
+        if !self.left_drafts.contains_key(file) || !self.leave_draft_or_refuse() {
             return;
         }
         let Some(left) = self.left_drafts.remove(file) else {
