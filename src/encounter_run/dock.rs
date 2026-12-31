@@ -116,7 +116,7 @@ pub struct Number {
     /// its name.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
-    /// The attack or the save that it comes from, for its line in the Log.
+    /// The actor and action, for the Log and for a save that still needs a ruling.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     from: Option<String>,
 }
@@ -147,9 +147,34 @@ impl By {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wait {
+    Target,
+    Correction,
+    Save,
+    Ready,
+}
+
 impl Number {
+    /// The same action can leave a share on several rows.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub(super) fn typed(&self) -> bool {
         self.by != By::Roll
+    }
+
+    pub(super) fn waiting_for(&self) -> Wait {
+        if self.row.is_none() {
+            Wait::Target
+        } else if Amount::read(&self.words).is_err() {
+            Wait::Correction
+        } else if self.open.is_some() {
+            Wait::Save
+        } else {
+            Wait::Ready
+        }
     }
 }
 
@@ -197,6 +222,14 @@ impl Run {
 
     pub fn amount(&self) -> &str {
         self.held().map_or("", |number| &number.words)
+    }
+
+    pub fn amount_action(&self) -> Option<Act> {
+        Amount::read(self.amount())
+            .ok()?
+            .act(None)
+            .ok()
+            .map(|(act, _)| act)
     }
 
     /// What the number in Amount does: `14 damage`.
@@ -281,7 +314,6 @@ impl Run {
         self.numbers.push(Number {
             row: self.aimed().cloned(),
             words: number.whole.clone(),
-            open: None,
             ..number
         });
     }
@@ -293,7 +325,11 @@ impl Run {
         let Some(share) = left.first() else {
             return;
         };
-        self.hold(share.clone());
+        // The resumed action owns all rulings again, including any still open.
+        self.hold(Number {
+            open: None,
+            ..share.clone()
+        });
         let shares = self.shares_to_leave();
         if shares.len() != left.len() || !left.iter().all(|share| shares.contains(share)) {
             self.end_number(id);
@@ -325,20 +361,24 @@ impl Run {
             return Vec::new();
         };
         let act = Amount::read(&number.words).and_then(|amount| amount.act(press));
-        let damage = act.ok().filter(|(act, _)| *act == Act::Damage);
         let share = |row: usize| {
             let key = Some(self.rows()[row].key.clone());
             let number = Number {
                 row: key,
                 ..number.clone()
             };
-            match damage {
-                Some((_, amount)) => Number {
+            let open = number.open.or_else(|| self.open_save(row, act.is_err()));
+            match act {
+                Ok((Act::Damage, amount)) => Number {
                     words: self.damage_share(row, amount).to_string(),
-                    open: self.open_save(row),
+                    open,
                     ..number
                 },
-                None => number,
+                Err(_) => Number { open, ..number },
+                Ok(_) => Number {
+                    open: None,
+                    ..number
+                },
             }
         };
         self.targets().into_iter().map(share).collect()
@@ -349,7 +389,7 @@ impl Run {
         let free = self.leaving();
         let free = free.filter(|it| it.row.is_none() && it.typed());
         let mut shares = free.map_or_else(|| self.amount_shares(None), |it| vec![it]);
-        shares.retain(|number| number.words != "0");
+        shares.retain(|number| !number.words.trim().is_empty() && number.words != "0");
         shares
     }
 
@@ -399,28 +439,36 @@ impl Run {
         !self.left_with_its_row(wanted) && self.waits().any(|number| number == wanted)
     }
 
-    fn unapplied_words(&self, row: Option<usize>, open: bool) -> Option<String> {
+    fn unapplied_words(&self, row: Option<usize>, kind: Wait) -> Option<String> {
         let waits = self.waits_for(row.map(|row| &self.rows()[row].key));
         let waits = waits
             .into_iter()
-            .filter(|number| number.open.is_some() == open);
+            .filter(|number| number.waiting_for() == kind);
         let words: Vec<_> = waits.map(|number| amount_words(&number.words)).collect();
         let running = self.state.phase == super::Phase::Running;
         (running && !words.is_empty()).then(|| splat_campaign::and_list(&words))
     }
 
     pub fn unapplied(&self, row: usize) -> Option<String> {
-        self.unapplied_words(Some(row), false)
+        self.unapplied_words(Some(row), Wait::Ready)
+    }
+
+    pub fn incomplete(&self, row: usize) -> Option<String> {
+        self.unapplied_words(Some(row), Wait::Correction)
     }
 
     /// The numbers that wait for the DM's ruling on the row's save.
     pub fn unruled(&self, row: usize) -> Option<String> {
-        self.unapplied_words(Some(row), true)
+        self.unapplied_words(Some(row), Wait::Save)
     }
 
     pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
-        let mut saves = self.waits().filter(|it| it.open.is_some());
-        let row = saves.find_map(|it| self.row_of(it.row.as_deref()?))?;
+        // Review the selected creature's correction before another pending save.
+        let row = self
+            .waits()
+            .filter(|it| it.waiting_for() == Wait::Save)
+            .filter_map(|it| self.row_of(it.row.as_deref()?))
+            .min_by_key(|row| *row != self.page.selected)?;
         Some(&self.rows()[row])
     }
 
@@ -437,30 +485,56 @@ impl Run {
 
     pub fn unapplied_note(&self) -> Option<String> {
         let mut waiting = Vec::new();
-        if let Some(words) = self.unapplied_words(None, false) {
+        if let Some(words) = self.unapplied_words(None, Wait::Target) {
             waiting.push(self.waiting_for(words, None, false));
         }
+        let mut corrections = Vec::new();
         let mut ready = Vec::new();
         for (row, p) in self.rows().iter().enumerate() {
-            if let Some(words) = self.unruled(row) {
-                waiting.push(self.waiting_for(words, Some(&p.key), true));
+            let name = p.shown_name();
+            let amount = self.unapplied(row);
+            if let Some(words) = self.incomplete(row) {
+                // Name the owner just once when these entries share a single row.
+                if let Some(hit) = &amount
+                    && self
+                        .waits()
+                        .all(|n| n.row.as_ref() == Some(&p.key) && n.waiting_for() != Wait::Save)
+                {
+                    return Some(format!("{name} · Check {words}. {hit} ready."));
+                }
+                corrections.push(format!("{words} for {name}"));
             }
-            if let Some(words) = self.unapplied(row) {
-                ready.push(self.waiting_for(words, Some(&p.key), false));
+            if let Some(words) = self.unruled(row) {
+                waiting.push(format!("{words} for {name} (save needed)"));
+            }
+            if let Some(words) = amount {
+                ready.push(format!("{words} for {name}"));
             }
         }
-        // A save or a number without a target must not crowd ready rows out of the list.
-        if waiting.is_empty() {
-            waiting = ready;
-        } else if !ready.is_empty() {
-            let waiting = splat_campaign::name_list(&waiting);
-            let ready = splat_campaign::name_list(&ready);
-            return Some(format!(
-                "Not applied: {waiting}. Ready on their rows: {ready}."
+        let mut notes = Vec::new();
+        if !corrections.is_empty() {
+            notes.push(format!(
+                "Check {}.",
+                splat_campaign::name_list(&corrections)
             ));
         }
-        (!waiting.is_empty())
-            .then(|| format!("Not applied: {}.", splat_campaign::name_list(&waiting)))
+        if !waiting.is_empty() {
+            notes.push(format!(
+                "Not applied: {}.",
+                splat_campaign::name_list(&waiting)
+            ));
+        }
+        if !ready.is_empty() {
+            let label = if !waiting.is_empty() {
+                "Ready on their rows"
+            } else if !corrections.is_empty() {
+                "Ready"
+            } else {
+                "Not applied"
+            };
+            notes.push(format!("{label}: {}.", splat_campaign::name_list(&ready)));
+        }
+        (!notes.is_empty()).then(|| notes.join(" "))
     }
 
     pub(super) fn untargeted(&self) -> Option<&Number> {
@@ -476,6 +550,32 @@ impl Run {
         }
     }
 
+    /// The menu and Drop review give a save the same place among all that wait on its
+    /// target, even when the DM reviews just one. Undo can return an older one last.
+    fn save_sources(&self) -> impl Iterator<Item = (&Number, String)> {
+        let mut rows = BTreeMap::<_, Vec<_>>::new();
+        for number in self
+            .waits()
+            .filter(|number| number.waiting_for() == Wait::Save)
+        {
+            rows.entry(number.row.as_deref()).or_default().push(number);
+        }
+        rows.into_values().flat_map(|mut saves| {
+            saves.sort_unstable_by_key(|number| number.id);
+            let count = saves.len();
+            saves.into_iter().enumerate().map(move |(at, number)| {
+                let mut source = String::new();
+                if count > 1 {
+                    source = format!(" · {} of {count}", at + 1);
+                }
+                if let Some(from) = &number.from {
+                    source.push_str(&format!(" · {from}"));
+                }
+                (number, source)
+            })
+        })
+    }
+
     /// What the row's menu can do with the numbers that wait on it.
     pub(super) fn unapplied_choices(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
         let mut sections = Vec::new();
@@ -484,7 +584,26 @@ impl Run {
             let choices = vec![choice("Apply", true), choice("Drop", false)];
             sections.push(("Not applied".into(), choices));
         }
-        for number in self.waits_for(Some(&self.rows()[row].key)) {
+        let key = &self.rows()[row].key;
+        let corrections = self
+            .waits_for(Some(key))
+            .into_iter()
+            .filter(|number| number.waiting_for() == Wait::Correction);
+        let mut choices = Vec::new();
+        for number in corrections {
+            let words = amount_words(&number.words);
+            let edit = RowChoice::Correct(number.clone());
+            let drop = RowChoice::Rule(number.clone(), Share::Zero);
+            choices.push((format!("Correct {words}"), edit));
+            choices.push((format!("Drop {words}"), drop));
+        }
+        if !choices.is_empty() {
+            sections.push(("Check amount".into(), choices));
+        }
+        let own = self
+            .save_sources()
+            .filter(|(number, _)| number.row.as_ref() == Some(key));
+        for (number, source) in own {
             let Some((open, amount)) = number.open.zip(Amount::read(&number.words).ok()) else {
                 continue;
             };
@@ -497,9 +616,51 @@ impl Run {
             let words = amount_words(&number.words);
             let none = RowChoice::Rule(number.clone(), Share::Zero);
             choices.push((format!("Drop {words}"), none));
-            sections.push((format!("Save needed for {words}"), choices));
+            sections.push((format!("Save needed for {words}{source}"), choices));
         }
         sections
+    }
+
+    /// Move only this entry to Amount. Other targets can have shares with the same id.
+    pub(super) fn correct_amount(&mut self, row: usize, mut number: Number) {
+        if number.row.as_ref() != Some(&self.rows()[row].key)
+            || number.waiting_for() != Wait::Correction
+            || !self.share_still_waits(&number)
+        {
+            return;
+        }
+        // Correct the whole action when it still owns this number.
+        if self
+            .waiting
+            .as_ref()
+            .is_some_and(|cast| cast.is_of(number.id))
+        {
+            if self.armed().is_some() {
+                self.error = Some("Finish the current action before resuming this one.".into());
+                return;
+            }
+            self.resume_action();
+        }
+        if self.armed().is_some_and(|armed| armed.id == number.id) {
+            if self.dock.held != Some(number.id) {
+                self.take_back(number.id);
+            }
+            if self.held().is_some_and(|held| held.id == number.id) {
+                self.page.focus = Some(FocusTarget::Amount);
+            } else {
+                self.error = Some("Stop the action before correcting this amount.".into());
+            }
+            return;
+        }
+        if self.armed().is_some() {
+            self.put_action_aside();
+        }
+        self.select(row);
+        self.let_go(std::slice::from_ref(&number));
+        if self.number_of(number.id).is_some() {
+            number.id = self.next_id();
+        }
+        self.hold(number);
     }
 
     /// Apply the ready amounts on this row or ask before dropping them. A batch drop
@@ -517,8 +678,8 @@ impl Run {
             .chain(rows)
             .flat_map(|row| self.waits_for(row));
         let mut waits: Vec<_> = waits.cloned().collect();
-        if row.is_some() {
-            waits.retain(|number| number.open.is_none());
+        if row.is_some() || apply {
+            waits.retain(|number| number.waiting_for() == Wait::Ready);
         }
         self.settle_numbers(waits, if apply { Share::Full } else { Share::Zero });
     }
@@ -544,9 +705,18 @@ impl Run {
         let super::Dialog::DropAmounts(numbers) = &self.dialog else {
             return None;
         };
+        let sources: BTreeMap<_, _> = self
+            .save_sources()
+            .map(|(number, source)| ((number.row.as_deref(), number.id), source))
+            .collect();
         let line = |number: &Number| {
             let words = amount_words(&number.words);
-            self.waiting_for(words, number.row.as_deref(), number.open.is_some())
+            let row = number.row.as_deref();
+            let mut line = self.waiting_for(words, row, number.open.is_some());
+            if let Some(source) = sources.get(&(row, number.id)) {
+                line.push_str(source);
+            }
+            line
         };
         let ends = self.waiting.as_ref().filter(|cast| cast.owns_any(numbers));
         let action = ends.and_then(|cast| cast.dock.armed.as_ref());
@@ -652,12 +822,14 @@ impl Run {
 
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
     pub(super) fn numbers_to_keep(&self, row: Option<&String>) -> Vec<Number> {
-        let waits = self.waits_for(row).into_iter().cloned();
+        let mut waits = self.waits_for(row);
+        // Recovery assigns new ids in draft order. Keep the order of the saves after Undo.
+        waits.sort_by_key(|number| number.open.map(|_| number.id));
         let keep = |mut number: Number| {
             number.spell.take_if(|_| self.is_cast(number.id));
             number
         };
-        waits.map(keep).collect()
+        waits.into_iter().cloned().map(keep).collect()
     }
 
     /// The numbers that a saved draft keeps for the row, or for no row.
@@ -700,17 +872,23 @@ impl Run {
 
     fn type_words(&mut self, words: String) {
         self.dock.forget_defended();
+        for share in self.dock.shares.values_mut() {
+            if *share == Share::RuledZero {
+                *share = Share::Zero;
+            }
+        }
         self.dock.refused = None;
         let held = self.held().map(|number| number.id);
         let mut numbers = self.numbers.iter_mut();
         let number = numbers.find(|number| Some(number.id) == held);
         match (number, words.trim().is_empty()) {
-            (Some(number), true) => {
+            (Some(number), true) if number.open.is_none() => {
                 let id = number.id;
                 self.page.keyboard.for_words = number.by == By::Words;
                 self.end_number(id);
             }
-            (Some(number), false) => {
+            // Replacing the last digit of a correction must not detach its save.
+            (Some(number), _) => {
                 (number.whole, number.words) = (words.clone(), words);
                 if number.by != By::Words {
                     number.by = By::Typing;
@@ -727,7 +905,22 @@ impl Run {
         }
     }
 
+    pub(super) fn correcting_save(&self) -> bool {
+        self.held().is_some_and(|number| number.open.is_some())
+    }
+
+    /// A stopped or recovered save is ruled on its row, outside the live action.
+    pub fn review_damage(&self) -> bool {
+        self.correcting_save() && self.amount_action() == Some(Act::Damage)
+    }
+
     pub fn use_amount(&mut self, press: Option<Act>) {
+        if matches!(press, None | Some(Act::Damage)) && self.review_damage() {
+            self.leave_amount();
+            self.dock.refused = None;
+            self.error = self.blocking_save().map(|_| SAVE_FIRST.into());
+            return self.follow_with_keyboard();
+        }
         let Some(number) = self.leaving() else {
             return;
         };
@@ -788,7 +981,7 @@ impl Run {
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
         }
-        if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
+        if let Some(reason) = self.damage_waits(act) {
             return Err(reason);
         }
         let mut number = number.clone();
@@ -796,6 +989,7 @@ impl Run {
             // Healing is not the damage of the action, so the action can still have a number.
             (number.id, number.spell) = (self.next_id(), None);
             number.from = None;
+            number.open = None;
         }
         // Enter does the act again after Undo. No sign gives temporary HP, so that number is over.
         if act == Act::Heal {
@@ -808,10 +1002,12 @@ impl Run {
                 number,
                 also: self.page.also.clone(),
                 // As the act applied them: Undo puts the save aside, and its marks count no more.
-                shares: match self.typed_for_one() {
-                    true => BTreeMap::new(),
-                    false => self.dock.shares.clone(),
-                },
+                shares: self
+                    .dock
+                    .shares
+                    .keys()
+                    .map(|&row| (row, self.share(row)))
+                    .collect(),
             },
         };
         let shares = self.amount_shares(press);
@@ -823,12 +1019,51 @@ impl Run {
         let (_, reason) = refused.filter(|(words, _)| *words == self.amount())?;
         // It names first the row that F and H act on, also after an arrow key.
         let saves = reason.starts_with(SAVE_NEEDED);
-        let saves = saves.then(|| self.pending_save()).flatten();
-        Some(saves.unwrap_or_else(|| reason.clone()))
+        if saves && let Some(mut reason) = self.pending_save() {
+            if let Some(keys) = self.save_keys() {
+                reason.push(' ');
+                reason.push_str(&keys);
+            }
+            return Some(reason);
+        }
+        Some(reason.clone())
+    }
+
+    pub fn damage_waits(&self, act: Act) -> Option<String> {
+        if act != Act::Damage {
+            return None;
+        }
+        self.save_caster()?;
+        self.pending_save()
+    }
+
+    /// The action above the card, the compact strip and the other panels give the same next step.
+    pub(super) fn save_amount_hint(&self, count: usize) -> Option<String> {
+        if !self.has_save_amount() || count == 0 {
+            return None;
+        }
+        let count = crate::design::count(count, "target", "targets");
+        Some(match self.amount_action() {
+            Some(Act::Heal) => format!("Enter heals {count}."),
+            Some(Act::SetHp) => format!("Enter sets current HP on {count}."),
+            Some(Act::Damage) => {
+                let hint = self.save_keys().or_else(|| self.pending_save())?;
+                format!("{count}. {hint}")
+            }
+            _ => format!("{count}. Check Amount."),
+        })
     }
 
     pub fn target_hint(&self, panel: Panel) -> Option<String> {
         let armed = self.armed().is_some() && panel == Panel::Reference;
+        if self.has_save_amount() {
+            if armed {
+                return None;
+            }
+            if let Some(hint) = self.save_amount_hint(self.targets().len()) {
+                return Some(hint);
+            }
+        }
         let (row, words) = (self.page.selected, self.amount().trim_start());
         let set = words.starts_with('=');
         let count = self.page.also.len() + 1;
@@ -1142,5 +1377,28 @@ mod tests {
         assert_eq!(run.row(2).hp(), Some(before - 7));
         assert_eq!(run.unapplied(2), None);
         assert_eq!(run.unapplied(0).as_deref(), Some("7 damage"));
+
+        // The row and the footer apply only the valid hit. Undo keeps the unfinished one.
+        for row in [Some(1), None] {
+            let mut run = started();
+            run.fixture_row(1).temporary_hp = 0;
+            for words in ["5-", "7"] {
+                run.select(1);
+                run.edit_amount(words.into());
+                run.leave_amount();
+            }
+            assert_eq!(run.unapplied(1).as_deref(), Some("7 damage"));
+            let ready = "Guard 2 · Check “5-”. 7 damage ready.";
+            assert_eq!(run.unapplied_note().as_deref(), Some(ready));
+            run.settle_unapplied(row, true);
+            assert_eq!(run.row(1).hp(), Some(10));
+            assert!(run.unapplied_note().unwrap().contains("“5-”"));
+            run.undo();
+            assert_eq!(run.row(1).hp(), Some(17));
+            assert_eq!(run.unapplied_note().as_deref(), Some(ready));
+            run.redo();
+            assert_eq!(run.row(1).hp(), Some(10));
+            assert!(run.unapplied_note().unwrap().contains("“5-”"));
+        }
     }
 }

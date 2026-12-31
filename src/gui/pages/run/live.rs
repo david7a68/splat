@@ -7,6 +7,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, px,
 };
+use theme::{Type, TypeFace};
 
 #[derive(Clone, Copy)]
 struct View {
@@ -120,8 +121,13 @@ pub(super) fn render(
         window.focus(&focus, cx);
     }
     let order = run.state().listed();
-    // A message under the list is in this number, so it moves no row.
-    let guess = f32::from(window.viewport_size().height) - 172.0;
+    // A narrow warning can wrap. Leave room before it appears so the rows stay put.
+    let wrap = if width < header::NARROW {
+        Type::Small.line_px()
+    } else {
+        px(0.)
+    };
+    let guess = f32::from(window.viewport_size().height - wrap) - 172.0;
     let line = f32::from(width - theme::SCROLL_BAR_WIDTH);
     let plan = roster::Plan::new(run, &order, line, guess, window);
     let drawn = f32::from(handle.bounds().size.height);
