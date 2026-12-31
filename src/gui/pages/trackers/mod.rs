@@ -1065,7 +1065,9 @@ impl View<'_> {
         }
         // With no actions, line up the counts just beyond the longest visible name.
         let name_width = (grouped && def.quick.is_empty()).then(|| {
-            lines.iter().flatten()
+            lines
+                .iter()
+                .flatten()
                 .map(|line| kit::measure::width(window, Type::Strong, line))
                 .fold(px(0.), Pixels::max)
         });
@@ -1180,7 +1182,9 @@ impl View<'_> {
                 let mut message = warning(words);
                 if ask.retry_after_read() {
                     message = message
-                        .detail(kit::secondary_text("Trackers.md is readable again. Press Enter to retry."))
+                        .detail(kit::secondary_text(
+                            "Trackers.md is readable again. Press Enter to retry.",
+                        ))
                         .detail(kit::secondary_text("Earlier error"));
                 }
                 message.detail(kit::secondary_text(why.to_owned()))

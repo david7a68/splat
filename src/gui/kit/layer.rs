@@ -331,7 +331,9 @@ fn placed_layer(
                 at_point,
             } = trigger_of(&id, window, cx)?;
             let beside = match origin {
-                Origin::Passive(Side::BesidePane) => super::tooltip::beside_pane(trigger, room, window),
+                Origin::Passive(Side::BesidePane) => {
+                    super::tooltip::beside_pane(trigger, room, window)
+                }
                 Origin::Passive(Side::List { beside: true, .. }) => super::tooltip::beside(trigger),
                 _ => None,
             };

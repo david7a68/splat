@@ -644,7 +644,12 @@ fn review_is_the_only_button_to_open_a_pending_roll() {
         shell.press("enter");
         shell.expect_focus("Roll Rival Track");
         assert_eq!(shell.due_count(), 1);
-        (button.top() - notice.top(), notice.size.height, body.size.height, remaining)
+        (
+            button.top() - notice.top(),
+            notice.size.height,
+            body.size.height,
+            remaining,
+        )
     });
     assert!(sizes.minimum.3 < sizes.narrow.3, "{sizes:?}");
     assert!(sizes.desktop.3 < sizes.tall.3, "{sizes:?}");
@@ -741,11 +746,17 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.capture("screen-due__01-notice__1920x1080");
     narrow(&mut shell, false);
     // The proposal is too long to show. Unticking it adds a link, without a file change.
-    let long = original.replace("name: Crowd Favor", &format!("name: {}", "Market crowd ".repeat(10)));
+    let long = original.replace(
+        "name: Crowd Favor",
+        &format!("name: {}", "Market crowd ".repeat(10)),
+    );
     changed(&mut shell, &long);
     let tick = shell.read_app(|app| app.trackers.due_rows[0].checks[0].1.clone());
     let height = |shell: &mut Shell| {
-        shell.expect_unclipped(in_table("due", "Open in Trackers: Bell")).size.height
+        shell
+            .expect_unclipped(in_table("due", "Open in Trackers: Bell"))
+            .size
+            .height
     };
     shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
     let review = height(&mut shell);
@@ -961,7 +972,9 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.press("enter");
     shell.settle();
     let reason = "Nothing was recorded for Elapsed race time · Fight minute. The house rule note changed. Check it.";
-    shell.expect_words(&format!("{reason} The action has a new effect. Escape cancels the old amount."));
+    shell.expect_words(&format!(
+        "{reason} The action has a new effect. Escape cancels the old amount."
+    ));
     amount_field(&mut shell, "wide", "Fight minute", "Esc");
     shell.capture_step("screen-trackers-tile__changed-effect");
     assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
@@ -1486,10 +1499,12 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
             souls.top() < count.center().y && count.center().y < souls.bottom(),
             "no actions between {souls:?} and {count:?}"
         );
-        let end = shell.update(|_, window, _| {
-            souls.left() + width(window, Type::Strong, "Souls in the jar")
-        });
-        assert!((count.left() - end - XS).abs() <= px(1.), "{souls:?} to {count:?}");
+        let end = shell
+            .update(|_, window, _| souls.left() + width(window, Type::Strong, "Souls in the jar"));
+        assert!(
+            (count.left() - end - XS).abs() <= px(1.),
+            "{souls:?} to {count:?}"
+        );
         for label in [
             "Enter room",
             "Cistern or Sands",
@@ -1522,7 +1537,10 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         shell.tab_into("Fight minute…", 16);
         let hint = shell.expect_text("Fight minute… · Elapsed race time +amount".into());
         let more = shell.expect_unclipped("More actions for Elapsed race time");
-        assert!(hint.left() >= more.right(), "{hint:?} over the tile at {more:?}");
+        assert!(
+            hint.left() >= more.right(),
+            "{hint:?} over the tile at {more:?}"
+        );
         shell.capture_layout("tracker-tile-action-hint");
         shell.click("Cistern or Sands");
         assert_eq!(clock(shell), 20);

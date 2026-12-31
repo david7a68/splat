@@ -179,7 +179,10 @@ fn repeated_actions_name_the_tracker_and_team() {
     assert!(said(t).starts_with("Nothing was recorded for Seals · Lose seal: Old Guard."));
     press(t, "members", line, "Lose seal");
     let undo = "Undo: Team members left · Lose seal: Old Guard";
-    assert_eq!(t.acts.newest_first().next().unwrap().undo.as_deref(), Some(undo));
+    assert_eq!(
+        t.acts.newest_first().next().unwrap().undo.as_deref(),
+        Some(undo)
+    );
     assert_eq!(undo_act(t, undo), None);
     assert_eq!(value(t, "members", line), 3);
 }

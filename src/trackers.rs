@@ -620,7 +620,10 @@ impl Trackers {
         self.presses.retain(|_, press| press.strong_count() > 0);
         self.presses.insert(made.id, Rc::downgrade(&step));
         let mut removed = None;
-        let label = step.quick.as_ref().map_or(label, |action| self.action_name(action));
+        let label = step
+            .quick
+            .as_ref()
+            .map_or(label, |action| self.action_name(action));
         let undo = format!("Undo: {label}");
         self.acts
             .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
@@ -927,7 +930,10 @@ impl Trackers {
         }
         let mut words = match &asking.state {
             view::InputState::LedgerRefused(reason) => {
-                format!("You entered “{}”. The earlier error was “{reason}”", asking.typed)
+                format!(
+                    "You entered “{}”. The earlier error was “{reason}”",
+                    asking.typed
+                )
             }
             view::InputState::Refused(refusal) => refusal.closed(&asking.typed, field),
             _ => {

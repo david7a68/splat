@@ -2430,11 +2430,14 @@ fn history_names_the_session_before_a_single_delete() {
         session: Some(session),
         ..change(id, "favor", None, 1, "Crowd loves it")
     };
-    write_ledger(&mut shell, vec![
-        press("c-00000001", first),
-        press("c-00000002", south.id),
-        press("c-00000003", south.id),
-    ]);
+    write_ledger(
+        &mut shell,
+        vec![
+            press("c-00000001", first),
+            press("c-00000002", south.id),
+            press("c-00000003", south.id),
+        ],
+    );
     shell.resize(960., 640.);
     shell.press("ctrl-t");
     press_in_view(&mut shell, "History of Crowd Favor");
@@ -2445,7 +2448,10 @@ fn history_names_the_session_before_a_single_delete() {
         let item = shell.expect_unclipped(Query::menu("Delete tracker change"));
         let words = format!("Session 1: Harbor ({folder}{file}) · Crowd loves it: Crowd Favor +1");
         let detail = shell.expect_text((&words).into());
-        assert!(item.contains(&detail.center()), "{detail:?} outside {item:?}");
+        assert!(
+            item.contains(&detail.center()),
+            "{detail:?} outside {item:?}"
+        );
         if row == 3 {
             shell.capture_step("tracker-history__shared-session");
         }
@@ -2743,16 +2749,18 @@ fn tracker_panel_layout() {
             shell.expect_no_target("Check rules", "Gold has no marks");
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
-            let [party, keyring] = ["Party", "Keyring"].map(|team| {
-                shell.expect_unclipped(&format!("Set value: Seals · {team}"))
-            });
+            let [party, keyring] = ["Party", "Keyring"]
+                .map(|team| shell.expect_unclipped(&format!("Set value: Seals · {team}")));
             let name = shell.expect_text(Query::under("trackers-scroll", "Keyring"));
             let end = shell.update(|_, window, _| {
                 use crate::gui::{kit::measure::width, theme::Type};
                 name.left() + width(window, Type::Strong, "Keyring")
             });
             assert_eq!(party.left(), keyring.left());
-            assert!((keyring.left() - end - super::XS).abs() <= px(1.), "{name:?} to {keyring:?}");
+            assert!(
+                (keyring.left() - end - super::XS).abs() <= px(1.),
+                "{name:?} to {keyring:?}"
+            );
             // The number stands beside its buttons, as in a tracker with several lines.
             let [number, buy] =
                 ["Set value: Rations", "Buy"].map(|part| shell.expect_unclipped(part));

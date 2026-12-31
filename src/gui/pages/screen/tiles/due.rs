@@ -87,11 +87,12 @@ impl<'a> Layout<'a> {
         let beside = Self::measure(room, due, summary, false);
         // Compare complete rows. A shorter row must not cost a trip to Trackers to press Done.
         let keeps_done = below.link.is_none() || beside.link.is_some();
-        let mut layout = if keeps_done && beside.text_width >= MIN_TARGET && beside.height() <= below.height() {
-            beside
-        } else {
-            below
-        };
+        let mut layout =
+            if keeps_done && beside.text_width >= MIN_TARGET && beside.height() <= below.height() {
+                beside
+            } else {
+                below
+            };
         let spare = room.body_height - S - layout.extra();
         let most = (spare / Type::Body.line_px()).max(1.) as usize;
         layout.lines = layout.lines.min(most);
