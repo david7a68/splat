@@ -1316,7 +1316,12 @@ fn the_rail_shows_every_fault_and_draft() {
     let notices = space.map(|(_, whole)| *whole);
     assert!(notices.minimum > 0 && notices.minimum < notices.compact);
     assert!(notices.compact <= notices.desktop);
-    for whole in [notices.narrow, notices.desktop, notices.tall, notices.full_4k] {
+    for whole in [
+        notices.narrow,
+        notices.desktop,
+        notices.tall,
+        notices.full_4k,
+    ] {
         assert_eq!(whole, 5, "all five notices fit without scrolling");
     }
 }
@@ -1346,7 +1351,10 @@ fn busy_rail(shell: &mut Shell) -> (gpui::Size<gpui::Pixels>, usize) {
     shell.expect_unclipped("Window results");
     shell.expect_no_target("Undo the change", "the older action starts folded");
     let (draft, view) = Query::from(DRAFTS).control();
-    assert!(view.size.height >= draft.size.height, "{draft:?} in {view:?}");
+    assert!(
+        view.size.height >= draft.size.height,
+        "{draft:?} in {view:?}"
+    );
     shell.turn_wheel(view.center(), -500.);
     let draft = shell.expect_unclipped(DRAFTS);
     assert!(live.bottom() <= draft.top() && draft.bottom() <= history.top());
@@ -1358,12 +1366,12 @@ fn busy_rail(shell: &mut Shell) -> (gpui::Size<gpui::Pixels>, usize) {
         "Sync paused",
         DRAFTS,
     ]
-        .into_iter()
-        .filter(|name| {
-            let (bounds, view) = Query::from(*name).control();
-            bounds.intersect(&view) == bounds
-        })
-        .count();
+    .into_iter()
+    .filter(|name| {
+        let (bounds, view) = Query::from(*name).control();
+        bounds.intersect(&view) == bounds
+    })
+    .count();
     let keyboard = shell.size().height == px(super::WINDOW_MIN_SIZE.1);
     if keyboard {
         shell.click_at(draft.center());

@@ -615,16 +615,10 @@ impl Splat {
                 "" => new.to_owned(),
                 name => format!("{new} · {name}"),
             };
-            let mut held = Work::form(
-                "held-character",
-                &label,
-                place,
-                key::PARTY_HELD,
-                |root| {
-                    root.app.page = Page::Party;
-                    pages::party::show_held(root);
-                },
-            );
+            let mut held = Work::form("held-character", &label, place, key::PARTY_HELD, |root| {
+                root.app.page = Page::Party;
+                pages::party::show_held(root);
+            });
             if editing {
                 held.advice = "Finish editing the saved character first.".to_owned();
             }

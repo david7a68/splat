@@ -1,5 +1,7 @@
 use super::{button::Press, h_flex, target};
-use crate::gui::theme::{Density, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
+use crate::gui::theme::{
+    Density, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors,
+};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,

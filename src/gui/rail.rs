@@ -57,8 +57,8 @@ pub fn render(
         .child(super::places::history(root, window, cx));
     // Make room for the longest microphone warning, a package review and Recent actions
     // together. Keep the page targets still as sound comes and goes or a result arrives.
-    let compact =
-        root.app.sessions.live.is_some() && window.viewport_size().height < px(super::WINDOW_SIZE.1);
+    let compact = root.app.sessions.live.is_some()
+        && window.viewport_size().height < px(super::WINDOW_SIZE.1);
     let nav = keys::PAGE_KEYS.iter().map(|row| {
         let page = row.action;
         let id = match page {
