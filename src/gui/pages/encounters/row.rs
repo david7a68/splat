@@ -150,8 +150,9 @@ pub(super) fn row(
         detail.push(marked(icons::CHANGED, c.muted, link.on_click(press(cx))));
     }
     let detail = kit::fact::dotted_facts(detail);
-    let title = if open && line.gone.is_none() {
-        format!("Changes for {}", line.owner)
+    // Leave room for the row number that distinguishes two copies.
+    let title = if open && line.gone.is_none() && line.owner == line.name {
+        format!("Changes for {}", line.name)
     } else {
         line.title()
     };

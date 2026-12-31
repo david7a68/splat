@@ -3296,6 +3296,13 @@ fn the_row_and_its_fold_show_the_same_changes() {
                 title.right() <= button.right() + px(1.),
                 "the whole summary fits"
             );
+            assert!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(words, _)| words.contains("Ember Cultist (row 6)")),
+                "the open row still shows which cultist is being edited"
+            );
             shell.capture("encounter-fold__changes__960x640");
         }
     }
