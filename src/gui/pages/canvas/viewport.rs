@@ -875,15 +875,18 @@ impl Grip {
         let edge = self.axes.0 == 0 || self.axes.1 == 0;
         let arrows = arrows.clone();
         let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-            // The name of another group keeps its press. The board under the handle takes it.
+            // Another card and the name of another group keep their press.
             if let Some(tab) = root.pages.canvas.tab()
                 && let Some(layout) = &tab.view.layout
                 && let cards = tab.board.cards()
                 && let Some(own) = cards.get(self.index)
                 && let at = tab.view.point(event.position)
-                // A card covers the name that lies under it.
-                && (own.is_group() || !layout.rect(own).contains(&at))
-                && group_named_at(cards, layout, at, window).is_some_and(|card| card.id != own.id)
+                && let on = (|card: &Card| !card.is_group() && layout.rect(card).contains(&at))
+                // A card covers what lies under it.
+                && !on(own)
+                && (cards.iter().any(on)
+                    || group_named_at(cards, layout, at, window)
+                        .is_some_and(|card| card.id != own.id))
             {
                 return;
             }
@@ -2075,21 +2078,13 @@ fn imported(
         }
         let path = path.to_owned();
         // The first click selects the card. The picture of the selected card opens at full size.
-        Some(if choosing || !super::selected_alone(root, id) {
-            kit::markdown::picture(path, gpui::ObjectFit::Contain).into_any_element()
-        } else {
-            // The card would take the keyboard back, and the picture would close.
-            div()
-                .id(named("picture", id))
-                .size_full()
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child(kit::markdown::framed_image(
-                    named("image", id),
-                    path,
-                    file.to_owned(),
-                ))
-                .into_any_element()
-        })
+        if card.is_group() {
+            let picture = kit::markdown::picture(path, gpui::ObjectFit::Contain);
+            return Some(picture.into_any_element());
+        }
+        let opens = !choosing && super::selected_alone(root, id);
+        let (image, name) = (named("image", id), file.to_owned());
+        Some(kit::markdown::framed_image(image, path, name, opens).into_any_element())
     };
     let frame = match &card.content {
         Content::Group { label, background } => {

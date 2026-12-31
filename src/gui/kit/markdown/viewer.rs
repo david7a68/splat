@@ -306,7 +306,8 @@ pub enum PictureForm {
     Portrait(Pixels),
     /// Cut to the full width at this height.
     Banner(Pixels),
-    Framed,
+    /// Whole, in the room of its host. A press opens it only if `opens`.
+    Framed { opens: bool },
 }
 
 pub fn image_preview(
@@ -318,9 +319,16 @@ pub fn image_preview(
     Preview(id, path, name, form)
 }
 
-/// A picture whose frame, including its aspect ratio, comes from the document.
-pub(crate) fn framed_image(id: ElementId, path: PathBuf, name: String) -> impl IntoElement {
-    Preview(id, path, name, PictureForm::Framed)
+/// A picture whose frame, including its aspect ratio, comes from the document. `opens` is false while
+/// a click only selects its host. The element stays, so the second click of a pair can open it.
+/// A click with Shift or Ctrl always goes to the host.
+pub(crate) fn framed_image(
+    id: ElementId,
+    path: PathBuf,
+    name: String,
+    opens: bool,
+) -> impl IntoElement {
+    Preview(id, path, name, PictureForm::Framed { opens })
 }
 
 #[derive(IntoElement)]
@@ -348,11 +356,16 @@ impl RenderOnce for Preview {
                     .overflow_hidden(),
                 shown(ObjectFit::Cover),
             ),
-            PictureForm::Framed => (div().size_full(), shown(ObjectFit::Contain)),
+            PictureForm::Framed { .. } => (div().size_full(), shown(ObjectFit::Contain)),
         };
-        let preview = frame
-            .id(id.clone())
-            .relative()
+        let framed = matches!(form, PictureForm::Framed { .. });
+        let preview = frame.id(id.clone()).relative();
+        if matches!(form, PictureForm::Framed { opens: false }) {
+            // It keeps the first press of a pair.
+            let preview = preview.child(shown).on_click(|_, _, _| ());
+            return preview.into_any_element();
+        }
+        let preview = preview
             .cursor_pointer()
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(format!("{name}, open full size")))
@@ -373,12 +386,20 @@ impl RenderOnce for Preview {
         });
         let preview = preview.children(view);
         let preview = kit::focus::tab_stop(preview, &focus, kit::focus::Ring::Border, window, cx);
-        kit::target_as(preview, name.clone(), Some(gpui::Role::Button)).on_click(
-            move |_, window, cx| {
-                let open = Viewing::open(path.clone(), name.clone(), focus.clone(), window, cx);
-                kept.update(cx, |kept, _| *kept = Some(open));
-                window.refresh();
-            },
-        )
+        let preview = kit::target_as(preview, name.clone(), Some(gpui::Role::Button));
+        let preview = preview.on_click(move |event, window, cx| {
+            let held = event.modifiers();
+            if framed && (held.shift || held.secondary(cx)) {
+                return;
+            }
+            if framed {
+                // The host would take the keyboard back, and the picture would close.
+                cx.stop_propagation();
+            }
+            let open = Viewing::open(path.clone(), name.clone(), focus.clone(), window, cx);
+            kept.update(cx, |kept, _| *kept = Some(open));
+            window.refresh();
+        });
+        preview.into_any_element()
     }
 }
