@@ -1601,10 +1601,23 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     desk.reader.discard_log();
     desk.hold();
     let path = desk.dir.path().join(HOB);
+    let plan = desk.files.deletion(&note).unwrap().confirmed();
     let writable = fs::metadata(&path).unwrap().permissions();
     let mut locked = writable.clone();
     locked.set_readonly(true);
     fs::set_permissions(&path, locked).unwrap();
+    assert!(
+        desk.files.deletion(&note).is_none(),
+        "no confirmation for a read-only note"
+    );
+    assert!(desk.file_error().contains("read only"));
+    desk.files.delete_with(&note, &plan, false);
+    assert!(desk.file_error().contains("read only"));
+    assert_eq!(
+        desk.read(HOB),
+        raw,
+        "the file was locked after confirmation"
+    );
     refused(&mut desk, "read only");
     fs::set_permissions(&path, writable).unwrap();
 
@@ -2358,6 +2371,29 @@ fn an_external_session_follows_only_its_own_campaigns_canvas() {
     let rename = |from: &str, to: &str| {
         fs::rename(dir.join(from), dir.join(to)).map_err(|why| why.to_string())
     };
+    let texts = desk.reader.texts().clone();
+    let scene = || DraftUse {
+        part: texts::DraftPart::Scene {
+            id: Uuid::from_u128(1),
+            label: "“Reach the quay” in Session 1".into(),
+        },
+        ..DraftUse::in_file(own.clone(), "Reach the quay".into())
+    };
+    texts.set_drafts(vec![scene()]);
+    let why = desk
+        .files
+        .move_canvas([from, to], None, || rename(from, to))
+        .err()
+        .expect("the external session has an unfinished scene");
+    assert!(
+        why.contains(&format!(
+            "unfinished scene “Reach the quay” in Session 1 ({own})"
+        )) && why.ends_with("try Rename again."),
+        "{why}"
+    );
+    assert!(desk.exists(from) && !desk.exists(to));
+    assert_eq!(desk.read(&own), session(1));
+    texts.set_drafts(Vec::new());
     let (_, _, undo) = desk
         .files
         .move_canvas([from, to], None, || rename(from, to))
@@ -2397,6 +2433,19 @@ fn an_external_session_follows_only_its_own_campaigns_canvas() {
     assert_eq!(desk.read(&own), moved(&session(1)));
     assert_eq!(desk.read(&book), moved(timeline));
     fs::remove_file(root).unwrap();
+    texts.set_drafts(vec![scene()]);
+    let why = desk
+        .files
+        .move_canvas([to, from], Some(&undo), || rename(to, from))
+        .err()
+        .expect("Undo would write the external session");
+    assert!(
+        why.contains(&own) && why.ends_with("try Undo again."),
+        "{why}"
+    );
+    assert!(desk.exists(to) && !desk.exists(from));
+    assert_eq!(desk.read(&own), moved(&session(1)));
+    texts.set_drafts(Vec::new());
     desk.files
         .move_canvas([to, from], Some(&undo), || rename(to, from))
         .unwrap();
@@ -2815,12 +2864,15 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     let scene = |session, words: &str| DraftUse {
         part: texts::DraftPart::Scene {
             id: Uuid::from_u128(session),
-            label: format!("Session {session}"),
+            label: format!("“{words}” in Session {session}"),
         },
         ..DraftUse::in_file(format!("Sessions/{session}.md"), words.into())
     };
     desk.put("Sessions/13.md", "Nothing planned.\n");
-    let waits = |desk: &mut Desk, name: &str, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
+    let waits = |desk: &mut Desk,
+                 name: &str,
+                 action: &str,
+                 act: &dyn Fn(&mut Desk) -> Result<(), String>| {
         let edits = files.map(|(path, _)| DraftUse::in_file(path.into(), "Not saved".into()));
         for draft in edits.into_iter().chain([
             DraftUse::in_file("Sessions/12.md".into(), String::new()),
@@ -2831,19 +2883,31 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
         ]) {
             let before = files.map(|(path, _)| desk.read(path));
             let path = draft.path.clone();
+            let target = format!("NPCs/{name}.md");
+            let original = desk.read(&target);
+            let expected = match &draft.part {
+                texts::DraftPart::Scene { label, .. } if path == "Sessions/12.md" => format!(
+                    "To change {target}, Splat must also change the session file for the unfinished scene {label} ({path}). Open Scene and add the scene to the plan or clear the field, then try {action} again."
+                ),
+                texts::DraftPart::Scene { label, .. } => format!(
+                    "{target} stays because the unfinished scene {label} ({path}) links to it. Remove the link in Scene, then try {action} again."
+                ),
+                _ => format!("{path} has unsaved words. Save or discard them first."),
+            };
             texts.set_drafts(vec![draft]);
             let refused = act(desk).expect_err("a rename must wait even for a cleared file");
-            assert_eq!(
-                refused,
-                format!("{path} has unsaved words. Save or discard them first.")
-            );
+            assert_eq!(refused, expected);
+            assert_eq!(desk.read(&target), original);
+            assert_eq!(desk.read("Sessions/13.md"), "Nothing planned.\n");
             assert!(texts.waits(desk.campaign().id, &path));
             assert_eq!(files.map(|(path, _)| desk.read(path)), before);
         }
         texts.set_drafts(vec![scene(13, name)]);
         act(desk).expect("a plain name in a scene is not a link");
     };
-    waits(&mut desk, "Hob", &|desk| desk.rename(HOB, "Rook", false));
+    waits(&mut desk, "Hob", "Rename", &|desk| {
+        desk.rename(HOB, "Rook", false)
+    });
     assert!(
         files
             .iter()
@@ -2860,7 +2924,7 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     assert!(desk.exists("NPCs/Rook.md"));
     assert!(refused.is_err_and(|why| why.contains("Canvases/Map.canvas")));
     fs::remove_file(desk.dir.path().join("Canvases/Game.md")).unwrap();
-    waits(&mut desk, "Rook", &|desk| desk.undo_file());
+    waits(&mut desk, "Rook", "Undo", &|desk| desk.undo_file());
     assert_eq!(
         files.map(|(path, _)| desk.read(path)),
         files.map(|(_, words)| words.to_owned())
@@ -2868,11 +2932,37 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     desk.load();
     let note = desk.note(HOB);
     texts.set_drafts(vec![scene(13, "[[Hob]]")]);
+    let why = desk.key_file(true).expect("the link also blocks Redo");
+    assert!(
+        why.contains("unfinished scene “[[Hob]]” in Session 13 (Sessions/13.md)")
+            && why.ends_with("try Redo again."),
+        "{why}"
+    );
     desk.files.delete(&note, true);
     assert!(desk.exists(HOB), "the scene links to the note");
+    assert_eq!(
+        desk.file_error(),
+        "NPCs/Hob.md stays because the unfinished scene “[[Hob]]” in Session 13 (Sessions/13.md) links to it. Remove the link in Scene, then try Delete again."
+    );
+    assert_eq!(desk.read("Sessions/13.md"), "Nothing planned.\n");
     texts.set_drafts(vec![scene(13, "Hob")]);
     desk.files.delete(&note, true);
     assert!(!desk.exists(HOB), "the scene only says the name");
+    let kept = desk.read("Sessions/12.md");
+    texts.set_drafts(vec![scene(12, "Meet at dusk")]);
+    let why = desk
+        .undo_file()
+        .expect_err("Undo would touch the scene’s session file");
+    assert!(
+        why.contains("unfinished scene “Meet at dusk” in Session 12 (Sessions/12.md)")
+            && why.ends_with("try Undo again."),
+        "{why}"
+    );
+    assert!(!desk.exists(HOB));
+    assert_eq!(desk.read("Sessions/12.md"), kept);
+    texts.set_drafts(Vec::new());
+    desk.undo_file().unwrap();
+    assert_eq!(desk.read("Sessions/12.md"), files[0].1);
 }
 
 /// The quotes of a property and of a list end at the apostrophe of the new name, and its comma
@@ -3962,6 +4052,15 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
             words
         );
         assert_eq!(field.suggestion_filter("The Fox; "), "");
+        let kept = r"Fox\; Red;  Old Mill";
+        assert_eq!(
+            field.with_suggestion(kept, "", "Bay".into()),
+            format!("{kept}; Bay")
+        );
+        assert_eq!(
+            field.with_suggestion(r"Fox\; Red;  Old M", "Old M", "Old Mill".into()),
+            kept
+        );
         assert_eq!(
             field.with_suggestion("The Fox; Fo", "Fo", "The Fox".into()),
             "The Fox"

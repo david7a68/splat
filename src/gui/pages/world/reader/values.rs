@@ -18,7 +18,7 @@ use uuid::Uuid;
 pub(super) const AS_TEXT: &str = "Relationships as text";
 
 const LABEL_COLUMN: Pixels = px(88.0);
-const FIELD_WIDTH: Pixels = px(208.0);
+pub(super) const FIELD_WIDTH: Pixels = px(208.0);
 
 /// The values that say by themselves what they are.
 const PLAIN: [&str; 6] = [
@@ -187,7 +187,7 @@ pub(super) fn values(
         } else {
             let control = change_id(host, key);
             let button = match row.value {
-                ValueShown::Link(..) | ValueShown::Groups(_) => {
+                ValueShown::Link(..) | ValueShown::Groups(_) | ValueShown::Missing(_) => {
                     kit::IconButton::link_caret(control, name)
                 }
                 _ => kit::IconButton::new(control, icons::DOWN, name),
@@ -231,7 +231,7 @@ pub(super) fn values(
     let add = writable.then(|| {
         let edit = on_note(cx, host, id, |reader, _| reader.edit_text_fields());
         let button = kit::Button::quiet(host.id("world-add-field"), "Add field");
-        let button = button.icon_after(icons::DOWN).compact().flush();
+        let button = button.icon_after(icons::DOWN).small().compact().flush();
         let stop = kit::focus::own_handle(&host.id("world-add-field"), window, cx);
         let button = button.track(&stop);
         let mut menu = kit::MenuButton::new(host.id("world-fields"), button)
@@ -425,6 +425,23 @@ enum Form {
 pub(super) const NOT_FOUND: &str = " · Not found";
 pub(super) const SEVERAL: &str = " · Several notes have this name";
 
+/// A wrapping link leaves XS before its caret. Keep that inset when words end the value.
+pub(super) fn link_suffix(words: gpui::Div, end: &str) -> gpui::Div {
+    words
+        .min_w_0()
+        .when(end.is_empty(), |words| words.pr(theme::XS))
+}
+
+/// A link warning has the same size and spacing as a status, including in a relationship.
+pub(super) fn link_warning(why: &str, end: &str) -> gpui::Div {
+    let warning = kit::text(
+        theme::Type::Small,
+        theme::colors().result.warning,
+        format!("{why}{end}"),
+    );
+    link_suffix(warning, end)
+}
+
 /// The status qualifies the linked note. The comma separates it from the next note.
 pub(super) fn named_link(link: kit::Link, item: &Item, end: &'static str) -> AnyElement {
     let status = crate::world::status_beside_name(&item.entry);
@@ -435,7 +452,10 @@ pub(super) fn named_link(link: kit::Link, item: &Item, end: &'static str) -> Any
         .min_w_0()
         .items_baseline()
         .child(link)
-        .child(kit::secondary_text(format!("({status}){end}")).min_w_0())
+        .child(link_suffix(
+            kit::secondary_text(format!("({status}){end}")),
+            end,
+        ))
         .into_any_element()
 }
 
@@ -505,7 +525,7 @@ fn shown(
                 }
                 (None, None) => words(ty, c.result.warning, format!("{} {name}", icons::WARN)),
             };
-            let lost = words(Small, c.result.warning, format!("{why}{end}"));
+            let lost = link_warning(why, end);
             let row = kit::wrapping_row().min_w_0().items_baseline();
             return row.child(name).child(lost).into_any_element();
         };
@@ -551,7 +571,7 @@ fn shown(
     div().min_w_0().child(value).into_any_element()
 }
 
-const FACE: Pixels = px(72.0);
+pub(super) const FACE: Pixels = px(72.0);
 const BANNER: Pixels = px(160.0);
 
 /// The picture of the note, as its row has it: at the end of its title, or over the title of a place.
@@ -724,6 +744,21 @@ fn inline_field(
     let reader = host.reader(root);
     let draft = reader.field(key)?;
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
+    // Keep a short value in its line with room for the arrow and both field insets.
+    // Give new values, the form and drafts under comparison the full field width.
+    let original = draft.opened_with();
+    let width = if reader.form
+        || matches!(state, FieldState::Conflict(_))
+        || original.is_empty()
+        || matches!(
+            key,
+            InlineField::Tags | InlineField::Aliases | InlineField::Relationships
+        ) {
+        FIELD_WIDTH
+    } else {
+        let text = kit::measure::width(window, theme::Type::Body, original);
+        (text + kit::IconButton::SIZE + theme::S).clamp(theme::XXL * 3., FIELD_WIDTH)
+    };
     let filter = draft.suggestion_filter();
     let select = reader.focus_field.take_if(|field| *field == key).is_some();
     let links = key == InlineField::Relationships;
@@ -771,7 +806,7 @@ fn inline_field(
         .gap(theme::XS)
         .pr(theme::XS)
         .key_context(context.clone())
-        .child(div().w(FIELD_WIDTH).child(field))
+        .child(div().w(width).child(field))
         .children(links.then(|| relation(host, id, key, cx)));
 
     let conflict = matches!(state, FieldState::Conflict(_));

@@ -84,6 +84,9 @@ pub struct FieldDraft {
     /// The saves of this open field that each have an act, oldest first.
     #[serde(skip)]
     saved: Vec<SavedField>,
+    /// Spellings accepted in this edit, including ones a typing Undo can bring back.
+    #[serde(skip)]
+    picked: HashSet<String>,
 }
 
 /// One save of an open field, for an Undo of its letters that goes back over the save.
@@ -109,14 +112,23 @@ impl SavedField {
 }
 
 impl FieldDraft {
+    pub fn opened_with(&self) -> &str {
+        self.saved.first().map_or(&self.start, |save| &save.before)
+    }
+
     /// A timed save during this edit must not reset the filter.
     pub fn suggestion_filter(&self) -> String {
-        let original = self.saved.first().map_or(&self.start, |save| &save.before);
-        if self.words == *original {
-            String::new()
-        } else {
-            self.field.suggestion_filter(&self.words)
+        let original = self.opened_with();
+        if self.words == original {
+            return String::new();
         }
+        let last = self.field.suggestion_filter(&self.words);
+        if matches!(self.field, InlineField::Tags | InlineField::Aliases)
+            && (self.picked.contains(&last) || details::list_items(original).contains(&last))
+        {
+            return String::new();
+        }
+        last
     }
 
     pub fn dirty(&self) -> bool {
@@ -137,6 +149,7 @@ impl FieldDraft {
         if start != self.start {
             self.words.clone_from(&start);
             self.start = start;
+            self.picked.clear();
             self.state = FieldState::Idle;
         }
     }
@@ -1428,6 +1441,7 @@ impl Reader {
                 name: entry.name.clone(),
                 state: FieldState::Idle,
                 saved: Vec::new(),
+                picked: HashSet::new(),
             });
         }
     }
@@ -1707,6 +1721,17 @@ impl Reader {
 
     pub fn set_field_text(&mut self, field: InlineField, words: &str) {
         self.change_field_text(field, words, false);
+    }
+
+    /// The field performs the replacement so that Undo restores the exact typed words.
+    pub fn suggest_field(&mut self, field: InlineField, value: String) -> Option<String> {
+        let at = self.open_at(field)?;
+        let draft = &mut self.fields[at];
+        let filter = draft.suggestion_filter();
+        if matches!(field, InlineField::Tags | InlineField::Aliases) {
+            draft.picked.insert(value.clone());
+        }
+        Some(field.with_suggestion(&draft.words, &filter, value))
     }
 
     /// `replayed`: an Undo or a Redo in the field made this change.

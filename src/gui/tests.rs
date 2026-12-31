@@ -1795,7 +1795,10 @@ fn a_side_panel_moves_no_list() {
                 }
             }
             let notice = match state {
-                "World search" => Some("Not in results"),
+                "World search" | "World stories" => {
+                    shell.expect_unclipped("Show open note in list");
+                    Some("Open note hidden")
+                }
                 "Library close names" => Some("Close matches only."),
                 _ => None,
             };

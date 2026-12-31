@@ -120,7 +120,7 @@ impl InlineField {
         if !self.is_list() {
             return words.trim().to_owned();
         }
-        let last = split_list(words).pop().unwrap_or_default();
+        let last = split_list(words).0.pop().unwrap_or_default();
         if self == Self::Relationships && last.contains("[[") {
             return String::new();
         }
@@ -132,22 +132,24 @@ impl InlineField {
         if !self.is_list() {
             return value;
         }
-        let mut items = list_items(words);
+        let (mut items, start) = split_list(words);
         if !filter.is_empty() {
             items.pop();
         }
         if self != Self::Relationships && items.contains(&value) {
-            if filter.is_empty() {
-                return words.to_owned();
-            }
-        } else {
-            items.push(value);
+            return match filter.is_empty() {
+                true => words.to_owned(),
+                false => words[..start.saturating_sub(1)].to_owned(),
+            };
         }
-        items
-            .iter()
-            .map(|item| escape_item(item))
-            .collect::<Vec<_>>()
-            .join("; ")
+        let value = escape_item(&value);
+        if !filter.is_empty() || words[start..].trim().is_empty() {
+            let prefix = &words[..words.len() - words[start..].trim_start().len()];
+            return format!("{prefix}{value}");
+        }
+        // A final backslash must not turn the new separator into a literal semicolon.
+        let space = if words.ends_with('\\') { " " } else { "" };
+        format!("{words}{space}; {value}")
     }
 
     pub fn value(self, words: &str) -> Result<Value, String> {
@@ -189,31 +191,34 @@ pub fn add_relationship(words: &str, link: &str) -> Option<String> {
 }
 
 pub(super) fn list_items(words: &str) -> Vec<String> {
-    let mut items = split_list(words);
+    let (mut items, _) = split_list(words);
     items.retain(|word| !word.is_empty());
     items
 }
 
-fn split_list(words: &str) -> Vec<String> {
+/// Decoded items and the start of the final item in the original spelling.
+fn split_list(words: &str) -> (Vec<String>, usize) {
     let mut items = Vec::new();
+    let mut start = 0;
     let mut current = String::new();
-    let mut chars = words.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut chars = words.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
         match ch {
             ';' => {
+                start = at + 1;
                 items.push(current.trim().to_owned());
                 current.clear();
             }
             '\\' => current.push(
                 chars
-                    .next_if(|&next| matches!(next, ';' | '\\'))
-                    .unwrap_or(ch),
+                    .next_if(|&(_, next)| matches!(next, ';' | '\\'))
+                    .map_or(ch, |(_, next)| next),
             ),
             _ => current.push(ch),
         }
     }
     items.push(current.trim().to_owned());
-    items
+    (items, start)
 }
 
 pub fn named_relationship(words: &str) -> Option<(&str, &str)> {

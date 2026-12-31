@@ -858,7 +858,17 @@ pub(super) fn render(
     let outside = (narrowed || searching || !filter.is_empty())
         && open.as_ref().is_some_and(|id| rows.row_of(id).is_none());
     let filter_bar = if outside {
-        let show = kit::Link::new("world-show-in-list", "Show in list")
+        let name = "Show open note in list";
+        // Beside Lookup the list can give some of its width to the note. Keep
+        // the action on the chip line, with its full name on hover and focus.
+        let label = if filter.is_empty() || width < px(super::LIST_WIDTH) {
+            "Show in list"
+        } else {
+            name
+        };
+        let show = kit::Link::new("world-show-in-list", label)
+            .name(name)
+            .when(!filter.is_empty(), |link| link.small().hint(name))
             .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list()));
         filter_bar.below(
             kit::flex_row()
@@ -866,7 +876,7 @@ pub(super) fn render(
                 .items_center()
                 .gap(theme::XS)
                 .when(filter.is_empty(), |row| {
-                    let words = "Not in results";
+                    let words = "Open note hidden";
                     row.child(kit::text::one_line(
                         theme::Type::Small,
                         theme::colors().muted,
@@ -1304,6 +1314,9 @@ fn draw(
         } => {
             let words = match key {
                 (3, folder) => crate::design::folder_heading(folder),
+                _ if matches!(&rows.notes, Notes::Groups(results) if results.groups.get(key).is_some_and(WorldRows::has_unlinked_place)) => {
+                    "No linked place".to_owned()
+                }
                 (_, title) => title.clone(),
             };
             let fold = open.map(|open| {

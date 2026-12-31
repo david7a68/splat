@@ -1422,6 +1422,45 @@ fn plan_scene_field() {
     assert_eq!(words(shell).as_deref(), Some("Cross the bridge"));
     shell.open_session(Some(first));
     assert_eq!(words(shell).as_deref(), Some(before));
+
+    // Closing the field leaves the scene in Drafts. Its session file is already saved.
+    let guide = shell.flat_note("NPCs/Oak guide.md", "splat_type: npc", "Watches the ford.");
+    shell.reload_index(Some(guide));
+    shell.type_in("Link a note", "Oak guide");
+    shell.press("enter");
+    let linked = words(shell).unwrap();
+    assert!(linked.contains("[[Oak guide]]"), "{linked}");
+    shell.press("escape");
+    shell.expect_no_target(field, "the unfinished scene is closed");
+    flush(shell);
+    let session = session_file(shell);
+    let root = shell.campaign().path;
+    let file = crate::world::indexed_path(&root, &session);
+    let owner = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().label());
+    let scene = crate::design::short_name(&linked, "New scene");
+    let note = root.join("NPCs/Oak guide.md");
+    let original = [&note, &session].map(|path| fs::read(path).unwrap());
+    shell.show_page(Page::World);
+    shell.open_note(guide);
+    shell.choose_menu("More actions for Oak guide", "Rename…");
+    shell.replace_in("New name", "Ash guide");
+    shell.press("enter");
+    shell.expect_contains(&format!(
+        "Oak guide.md stays because the unfinished scene “{scene}” in {owner} ({file}) links to it. Remove the link in Scene, then try Rename again."
+    ));
+    shell.capture_step("session-plan-scene__03-rename-refused");
+    assert_eq!(
+        [&note, &session].map(|path| fs::read(path).unwrap()),
+        original
+    );
+    assert!(!root.join("NPCs/Ash guide.md").exists());
+    shell.press("escape");
+    shell.show_page(Page::Sessions);
+    shell.settle();
+    if !shell.has_target(field) {
+        shell.click("Add a scene");
+    }
+    assert_eq!(words(shell), Some(linked));
 }
 
 /// On one page or in two columns, keep writing with the last submission in sight.

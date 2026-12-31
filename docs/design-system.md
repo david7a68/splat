@@ -327,7 +327,7 @@ Read the part's doc comment and its callers. See
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. For an empty line in another fixed header, use `kit::results::spare_line`. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Name the file an action changes | [`button::file_choice`](../src/gui/kit/button.rs) wraps the full path beside a short button and puts its effect below | Give the button a distinct accessible name and supply the path and effect |
-| Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work |
+| Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work. Use `Message::copy_named_draft` to tell drafts apart by their spoken names |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. For a moved file, `DraftRisk::WriteTo` names the new path again. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw. Use [`Button::always_show_focus`](../src/gui/kit/button.rs) when the DM needs to see which button has the keyboard after a click |
@@ -529,7 +529,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.copy_named(id, label, text)` for a named repair value, `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. Actions on the same line start `L` after the message. Each new line starts with a frame or quiet words at the text edge. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
+| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.copy_named(id, label, text)` for a named repair value, `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `copy_named_draft(id, draft, name)` to give **Copy my draft** the full name of its action. Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. Actions on the same line start `L` after the message. Each new line starts with a frame or quiet words at the text edge. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `reading(words)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; `reading` stands for the content of a page or a tile until its read ends; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max).temp(value, whole)`, `Readout::width(window)`, `hp::readout_in_slot(hp, max, slot, scale)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)`, `fact::dotted_line(facts)`, `fact::dotted_facts(facts)`, `fact::dotted_after(control, fact)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
@@ -2878,7 +2878,8 @@ menu of notes with a fault. `N notes cannot be read` opens the one file, or a me
 `Places | Types | Folders | Stories` says how the list groups the notes. **Show details** stands after it. It adds a
 second line to each row with the place, the type and the summary, and leaves out what the group already says.
 
-- **Places** nests each note under its current place. A press on the arrow folds the branch and a press on the
+- **Places** nests each note under its current place. The group **No place** says **No linked place**
+  when a note in it has a Place value. A press on the arrow folds the branch and a press on the
   rest of the row opens the note. The arrow keeps its own 24 px target. The tree is one Tab stop: Left folds a
   branch or goes to the parent, Right opens it or goes to the first child, and Enter opens the note. Fold and
   open keep the list in place.
@@ -2914,8 +2915,8 @@ for the DM to choose, and show the type and path of each. For a search with no s
 **Create “name”…**. The filter menu uses `kit::FilterBar`, and the search also reads terms such as `in:` and
 `type:`. Opening a note or pressing **Show in list** opens its group, scrolls to it and widens a filter that
 hides it with `Filter widened to show <name>.` Back, Forward and a return to a campaign keep the saved
-filter. When a search or filter leaves out the open note, offer **Show in list**. If only the search hides it,
-add `Not in results`. The groups stand beside **Filter**. When the list has no room for the row they are a
+filter. When a filter leaves out the open note, offer **Show open note in list**. When a filter chip leaves too little room, shorten the link to **Show in list**. When a search, story
+view or place hides it, say `Open note hidden` with **Show in list**. The link has the full spoken name in both cases. The groups stand beside **Filter**. When the list has no room for the row they are a
 drop-down, with **Show details** as its last choice. A filter moves neither form. `Journal | Reminders` has
 its own line. An empty list says why: `No notes match “<words>”.` or
 `No notes match. Clear the filters to see all notes.`
@@ -3305,8 +3306,10 @@ put the caret there without a selection. When the source changed, say
 note's own faults and its reminders, then the text, and last the connections when they are short. An empty note
 that the DM can edit shows the editor's hint. An empty note that the DM cannot edit says `Nothing written yet.`
 A plain note's front matter waits in a closed `Properties` section, because Splat does not write it.
+For an unclosed list or group, point to the line with its opening bracket and say how to close it.
 
-**Values.** The line wraps, with `·` between the values. The type is first, then who or what the note is, its
+**Values.** The line uses the pane up to `LIST_MEASURE`, with room beside it for a portrait.
+It wraps, with `·` between the values. The type is first, then who or what the note is, its
 status, its place and its links. A category, an occupation, a species, pronouns, a status and a place say what
 they are, so they have no label. The other values have a muted one. Show the values that the note has. **Add
 field**, at the end, starts with **Edit text fields** and has the unset values that the type offers. Values that
@@ -3341,6 +3344,7 @@ narrow pane has to wrap the open field:
   has writes nothing.
 - A link stays a link. The button after it, `Change <label>`, chooses another note.
   Its caret and the one after a value such as Status have the same size and gap.
+  The last status or warning after a link keeps the link’s `XS` inset before the caret.
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name. In a value of
   one link the name is a link: a press opens the choices with the name in the search and Create at hand.
 - A link whose name several notes have is `<name> · Several notes have this name` in the warning tone. A press on
@@ -3394,8 +3398,9 @@ another pane stays open.
 In World and Lookup, a text field without preset choices has a drop-down when the campaign has
 saved values for that field. Open the arrow to see the saved spellings. Type in the field first
 to show only values that contain those letters, ignoring case. The DM can still type a new value
-or undo a choice in the field. For tags and aliases, a choice adds an item to an unchanged list
-or completes the last item being typed. A relationship suggests its name and leaves the note to the DM.
+or undo a choice in the field. For tags and aliases, a choice completes the last item being typed.
+When that item is intact or came from a choice, show all spellings and append the choice.
+This holds through an edit to an earlier item and a timed save. A relationship suggests its name and leaves the note to the DM.
 
 Words that cannot be saved stay in the field. The reason stands under the line, with **Discard**, which has an
 Undo, and **Save**. This is so for a relationship without a link, a failed write and words that came back after
@@ -3507,7 +3512,8 @@ stays with its note and its session. The draft menu names both. When two session
 number and title, include their paths from the sessions folder in the menu, the thread source, the
 earlier draft, its help and the discard result. Choosing a draft in play puts the keyboard in its field.
 For another session, show the words, explain how to edit them, and put the keyboard
-on **Copy my draft** before **Discard**. Keep the session in play. When several files have that session’s
+on **Copy my draft** before **Discard**. Give both buttons the thread and session in their spoken
+names, including the path when titles repeat. Keep the session in play. When several files have that session’s
 ID, direct the DM to the Session page to choose which file keeps its history.
 
 Back and Forward restore the note or the list with its search and filters. To open another note after Back
@@ -3601,7 +3607,10 @@ alias. When notes use the old name without a link, the dialog says how many, and
 these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
 too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
 wait for unsaved words in each file that they write, and name that file. This includes Library drafts that
-wait to reopen, unfinished scenes and changes to session details. The Undo gives a file that holds the words
+wait to reopen, unfinished scenes and changes to session details. When an unfinished scene blocks
+a file action, name the scene, session and file. If the scene links to the note, tell the DM to
+remove the link in Scene. If the action must write the session file, tell the DM to add the scene
+to the plan or clear the field. Name the action to try again. The Undo gives a file that holds the words
 of the rename its exact words back, if its links then lead to the note. In each other file it takes back only the
 links, and in them only the words that the rename wrote. A file that changed and had a link with the new name
 before the rename keeps its links. Show each file that keeps the new name on the note that came back. Redo is a
@@ -3610,6 +3619,7 @@ Timeline event uses the name as plain text, name that file and move nothing.
 
 **Delete** asks first when a file has a link to the note or its name as a value. Say how many files do, open the
 first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last.
+Check that the file and folder are writable before asking and again before deletion.
 On a disk without Trash, ask about the file first. The last choice then says **Delete for good and keep
 the names as text**. Each
 link that leads only to this note becomes the words that it shows, in the same place, and a canvas card becomes a

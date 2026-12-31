@@ -42,12 +42,8 @@ pub enum Properties {
     Read(Mapping),
     Unread {
         line: Option<usize>,
+        repair: Option<String>,
     },
-}
-
-fn unread_words(line: Option<usize>) -> String {
-    let words = crate::content_workspace::unread_properties(line);
-    format!("{words} Splat shows the note and changes nothing in them. Fix them in Obsidian.")
 }
 
 impl Properties {
@@ -59,16 +55,38 @@ impl Properties {
             Ok(Value::Null) => Self::None,
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,
             Ok(Value::Mapping(map)) => Self::Read(map),
-            Ok(_) => Self::Unread { line: None },
-            Err(error) => Self::Unread {
-                line: error.location().map(|place| place.line() + 1),
+            Ok(_) => Self::Unread {
+                line: None,
+                repair: None,
             },
+            Err(error) => {
+                match crate::content_workspace::bracket_problem(yaml, "", front.unwrap_or_default())
+                {
+                    Some((repair, line)) => Self::Unread {
+                        line: Some(line),
+                        repair: Some(repair),
+                    },
+                    None => Self::Unread {
+                        line: error.location().map(|place| place.line() + 1),
+                        repair: None,
+                    },
+                }
+            }
         }
     }
 
     pub fn unread_words(&self) -> Option<String> {
         match self {
-            Self::Unread { line } => Some(unread_words(*line)),
+            Self::Unread { line, repair } => {
+                let words = crate::content_workspace::unread_properties;
+                let why = match repair {
+                    Some(repair) => format!("{} {repair}", words(None)),
+                    None => words(*line),
+                };
+                Some(format!(
+                    "{why} Splat shows the note and changes nothing in them. Fix them in Obsidian."
+                ))
+            }
             _ => None,
         }
     }
@@ -159,16 +177,19 @@ mod tests {
     #[test]
     fn a_front_matter_that_does_not_parse_names_its_line() {
         let read = Properties::read(Some(&front("aliases: [Old Rook\ntags: x")));
-        assert_eq!(read, Properties::Unread { line: Some(3) });
+        assert!(matches!(read, Properties::Unread { line: Some(2), .. }));
+        let words = read.unread_words().unwrap_or_default();
+        assert!(
+            words.contains("Line 2 opens a list with [ that never closes. Add ] at its end."),
+            "{words}"
+        );
+        let read = Properties::read(Some(&front("name: Rook\ntags: harbor: north\nrole: x")));
+        assert!(matches!(read, Properties::Unread { line: Some(3), .. }));
         let words = read.unread_words().unwrap_or_default();
         assert!(words.contains("cannot be read (line 3)."), "{words}");
-        assert_eq!(
-            Properties::read(Some(&front("name: Rook\ntags: harbor: north\nrole: x"))),
-            Properties::Unread { line: Some(3) }
-        );
-        assert_eq!(
+        assert!(matches!(
             Properties::read(Some(&front("- a list"))),
-            Properties::Unread { line: None }
-        );
+            Properties::Unread { line: None, .. }
+        ));
     }
 }
