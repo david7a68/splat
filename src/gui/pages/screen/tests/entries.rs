@@ -207,6 +207,34 @@ fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
     shell.click("Cancel");
     shell.expect_tile_focus("pins", "back from a refused replacement");
     file.expect_bytes(&held, "Cancel changed nothing");
+
+    // The wheel leaves Gate Mechanics selected. Enter must show it before writing it.
+    for replace in [true, false] {
+        if replace {
+            shell.click("Replace entry");
+        } else {
+            shell.press("alt-2 alt-n");
+        }
+        shell.type_text("g");
+        let gate = shell.target_starting("Gate Mechanics · ");
+        let full = shell.expect_unclipped(&gate);
+        shell.scroll(full.center(), down, Modifiers::default());
+        assert!(shell.expect_bounds(&gate, "scrolled").top() < full.top());
+        shell.press("enter");
+        file.expect_bytes(&held, "the first Enter only reveals the choice");
+        assert_eq!(shell.expect_unclipped(&gate), full);
+        shell.press("enter");
+        if replace {
+            file.expect_pins(&["Gate Mechanics", "Goblin Boss"], "the replacement");
+            shell.click("Undo replace “Gate Mechanics”");
+            file.expect_bytes(&held, "Undo restores the missing entry");
+        } else {
+            file.expect_pins(
+                &["Lost Lantern", "Goblin Boss", "Gate Mechanics"],
+                "the new tab",
+            );
+        }
+    }
 }
 
 fn missing_pin(shell: &mut Shell) {

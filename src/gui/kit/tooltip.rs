@@ -229,15 +229,59 @@ pub(crate) fn forget_on_move() -> impl IntoElement {
     })
 }
 
+/// All labels of one choice report to the same hint during prepaint. The passive
+/// layer runs after the labels, when we know whether any of them lost words.
+pub(super) struct ChoiceHint {
+    words: SharedString,
+    row: Visible,
+    cut: Cell<bool>,
+}
+
+impl ChoiceHint {
+    pub(super) fn new(words: SharedString) -> Rc<Self> {
+        Rc::new(Self {
+            words,
+            row: Visible::default(),
+            cut: Cell::new(false),
+        })
+    }
+
+    pub(super) fn anchor(
+        self: Rc<Self>,
+        keyboard: Option<(gpui::ElementId, super::layer::Side)>,
+    ) -> gpui::Div {
+        let row = self.row.clone();
+        let measure = super::on_prepaint(move |bounds, window, _| {
+            row.set(bounds.intersect(&window.content_mask().bounds));
+        });
+        let hint = keyboard.map(|(id, side)| {
+            super::layer::passive_at(&id, side, move |width, _| {
+                if self.cut.get() {
+                    wrapped(self.words.clone(), width).into_any_element()
+                } else {
+                    div().into_any_element()
+                }
+            })
+        });
+        div().absolute().inset_0().child(measure).children(hint)
+    }
+}
+
 /// The whole of words that were drawn with `…`. `Label` puts it over them, so no page has to.
 pub(super) fn whole_words(
     words: SharedString,
     at: Bounds<Pixels>,
     keyboard: Option<(&gpui::ElementId, Pixels, super::layer::Side)>,
+    choice: Option<&ChoiceHint>,
 ) -> AnyElement {
     // Equal words can be cut twice in one row, so the place is the name.
     let id = format!("whole-words-{:?}", at.origin);
     let place = div().id(SharedString::from(id)).size_full();
+    let picker = choice.map(|choice| {
+        choice.cut.set(true);
+        Place::Picker(choice.row.clone())
+    });
+    let words = choice.map_or(words, |choice| choice.words.clone());
     place
         .when_some(keyboard, |place, (id, gap, side)| {
             let whole = words.clone();
@@ -255,6 +299,7 @@ pub(super) fn whole_words(
             let words = words.clone();
             let whole = |_: &mut Context<Whole>| Whole {
                 words,
+                picker: picker.clone(),
                 y: window.mouse_position().y,
                 selects: false,
             };
@@ -265,6 +310,7 @@ pub(super) fn whole_words(
 
 struct Whole {
     words: SharedString,
+    picker: Option<Place>,
     y: Pixels,
     /// It came during a selection, which it would cover. It stays away until the pointer comes back.
     selects: bool,
@@ -276,6 +322,9 @@ impl Render for Whole {
         self.selects |= super::markdown::select::held(window, cx);
         if self.selects || super::link_card::is_shown(window, cx) {
             return div();
+        }
+        if let Some(place) = &self.picker {
+            return place.show(self.words.clone(), self.y);
         }
         let Some(around) = &super::layer::of(window, cx).hint else {
             return tip_box(self.words.clone());

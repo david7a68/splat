@@ -65,6 +65,7 @@ pub(super) fn dialog(
     let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
     if let Some(index) = root.app.lookup.index() {
         let chosen = search.chosen(&index);
+        let mut mark = chosen.map(|id| search.mark(id));
         for (i, at) in search.rows(&index).iter().enumerate() {
             let entry = &index.items[*at].entry;
             let id = entry.id;
@@ -76,6 +77,10 @@ pub(super) fn dialog(
                 .selected(chosen == Some(id))
                 .blocked((!single).then_some(MORE_THAN_ONE))
                 .on_click(cx.listener(move |root, _, window, cx| choose(root, id, window, cx)));
+            let row = match mark.take_if(|_| chosen == Some(id)) {
+                Some(mark) => row.mark(mark),
+                None => row,
+            };
             dialog = dialog.child(row);
         }
         if search.more() {

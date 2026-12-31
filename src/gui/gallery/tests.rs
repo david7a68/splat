@@ -89,6 +89,27 @@ fn gallery_layouts() {
         assert!(last.bottom() <= list.bottom() && list.bottom() <= clear.top());
         shell.capture_layout("gallery-picker");
         shell.press("escape");
+        shell.type_in("Change next fight", "toll house");
+        shell.press("tab tab home");
+        let name = shell.target_starting(
+            "Toll House · Encounters/The Emberfall Marches/Roads and rivers/North bank",
+        );
+        let row = shell.expect_unclipped(&name);
+        let shown = shell.drawn_in(row);
+        assert!(shown.contains("Toll House") && shown.contains('…'));
+        shell.expect_accessible_focus(&name);
+        let hint = shell.expect_text(name.as_str().into());
+        assert!(!hint.intersects(&row));
+        shell.capture_layout("gallery-picker-detail");
+        let (_, cut) = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(text, at)| row.contains(&at.center()) && text.contains('…'))
+            .expect("a cut folder or roster");
+        shell.hint_at(cut.center(), &name);
+        let hovered = shell.expect_text(name.as_str().into());
+        assert!(!hovered.intersects(&row));
+        shell.press("escape escape");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");
         let editor = shell.expect_unclipped("Session notes");

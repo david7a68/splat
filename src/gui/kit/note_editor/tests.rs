@@ -3045,6 +3045,13 @@ fn the_link_picker() {
     for path in ["Folk/Orsa.md", "Guild/Orsa.md", "Folk/Orsa Vane.md"] {
         bench.world_entry(path, "npc", "");
     }
+    let reports = [
+        "Reports from the watch at East",
+        "Reports from the watch at West",
+    ];
+    for title in reports {
+        bench.world_entry(&format!("Folk/{title}.md"), "npc", "");
+    }
     bench.reload_index(None);
     bench.set("Met ‸");
     bench.type_text("[[orsa");
@@ -3056,6 +3063,27 @@ fn the_link_picker() {
     ] {
         assert!(names.iter().any(|name| name == row), "{row} in {names:?}");
     }
+
+    // Each title fits on its own. The detail shares the line and cuts off the end.
+    bench.press("escape");
+    bench.set("Read ‸");
+    bench.type_text("[[reports from");
+    for (key, title) in [("down", reports[1]), ("up", reports[0])] {
+        bench.press(key);
+        let name = format!("{title} · NPC");
+        let row = bench.expect_unclipped(&name);
+        let width = bench.read_window(|window, _| kit::measure::width(window, Type::Body, title));
+        let inset = crate::gui::theme::ICON_SLOT + crate::gui::theme::S * 2.;
+        assert!(width < row.size.width - inset);
+        assert!(bench.drawn_in(row).contains('…'));
+        let drawn = bench.drawn_words();
+        let tips: Vec<_> = drawn.iter().filter(|(text, _)| text == &name).collect();
+        assert_eq!(tips.len(), 1, "one whole name while typing: {name}");
+        assert!(!tips[0].1.intersects(&row));
+    }
+    bench.capture_step("note-editor__link-end");
+    bench.press("enter");
+    bench.expect("Read [[Reports from the watch at East]]‸");
 }
 
 /// Undo of an addition takes out its file and its own link, and leaves a later one.

@@ -206,6 +206,66 @@ fn pick_card(shell: &mut Shell, name: &str) {
     shell.press("enter");
 }
 
+#[test]
+fn cut_card_titles_keep_their_end_and_number_in_both_pickers() {
+    let mut shell = Shell::new("canvas-card-names", Seed::Campaign);
+    let east = "Reports from the lighthouse on the northern shore — East";
+    let west = "Reports from the lighthouse on the northern shore — West";
+    let nodes =
+        [("east", east, 0), ("west", west, 300), ("copy", west, 600)].map(|(id, text, x)| {
+            json!({
+                "id": id, "type": "text", "text": text,
+                "x": x, "y": 0, "width": 260, "height": 160
+            })
+        });
+    write(
+        &mut shell,
+        BOARD,
+        &json!({"nodes": nodes, "edges": []}).to_string(),
+    );
+    shell.reload_index(None);
+    shell.click_through(&["World", "Canvases"]);
+    shell.screen_reader();
+    shell.type_in("Find a card", "reports");
+    shell.press("tab tab home");
+    shell.expect_accessible_focus(east);
+    let check = |shell: &mut Shell, number| {
+        let name = format!("{west} {number}");
+        shell.expect_accessible_focus(&name);
+        let row = shell.expect_unclipped(&name);
+        assert!(shell.drawn_in(row).contains('…'));
+        let drawn = shell.drawn_words();
+        let hints: Vec<_> = drawn
+            .iter()
+            .filter(|(words, _)| words.starts_with(west) && words.len() > west.len())
+            .collect();
+        assert_eq!(hints.len(), 1, "one hint for the numbered card");
+        assert_eq!(hints[0].0, name);
+        let search = shell.expect_unclipped("Find by name, type or file");
+        assert!(!hints[0].1.intersects(&search));
+        for n in [1, 2] {
+            let other = shell.expect_unclipped(&format!("{west} {n}"));
+            assert!(!hints[0].1.intersects(&other));
+        }
+    };
+    shell.press("down");
+    check(&mut shell, 1);
+    shell.capture_step("canvas-card-names__find");
+    shell.press("up enter");
+    assert_eq!(selected(&mut shell).as_deref(), Some("east"));
+    shell.click_through(&["Draw arrow", "Choose target"]);
+    shell.type_text("reports");
+    shell.press("tab tab home down");
+    check(&mut shell, 2);
+    shell.capture_step("canvas-card-names__target");
+    shell.press("enter");
+    shell.type_text("Copy");
+    shell.press("enter");
+    let saved = board(&mut shell);
+    let edge = saved.edges().last().unwrap();
+    assert_eq!((&*edge.from, &*edge.to), ("east", "copy"));
+}
+
 /// A drag that puts the card exactly under the pointer: Ctrl turns the snap off.
 fn drag_exactly(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
     let ctrl = gpui::Modifiers::control();
@@ -6008,6 +6068,11 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
 fn a_note_joins_a_canvas_from_world_and_by_filter() {
     let mut shell = Shell::new("world-canvas-find", Seed::Campaign);
     low_water(&mut shell);
+    write(
+        &mut shell,
+        "Canvases/Old Nest.canvas",
+        r#"{"nodes":[],"edges":[]}"#,
+    );
     let named = "splat_type: npc\naliases: [The Factor]";
     let words = read(&mut shell, MARA).replace("splat_type: npc", named);
     write(
@@ -6037,6 +6102,14 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     assert_eq!(cards("The ferry"), 1, "a note has one card on a canvas");
     shell.click_through(&["More actions for Mara Venn", "Choose canvas…"]);
     shell.capture("world-canvas__destination__1200x800");
+    shell.insert_text("ne");
+    shell.press("enter");
+    assert_eq!(cards("Old Nest"), 1, "an existing canvas before New canvas");
+    shell.click_through(&[
+        "id:world-view-Notes",
+        "More actions for Mara Venn",
+        "Choose canvas…",
+    ]);
     shell.type_in("New canvas…", "Newt crossing");
     shell.press("enter");
     assert_eq!((cards("Newt crossing"), cards("The ferry")), (1, 1));
