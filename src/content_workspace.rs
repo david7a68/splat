@@ -688,7 +688,8 @@ impl ContentEdits {
             // Other line endings on disk are no change: the write starts from the bytes there.
             let now = held(&change.path, Some(change.after.as_bytes()))
                 .map_err(|why| why.words(&change.path))?;
-            let after = now.and_then(|bytes| String::from_utf8(bytes).ok())
+            let after = now
+                .and_then(|bytes| String::from_utf8(bytes).ok())
                 .ok_or_else(|| format!("{path} has no readable text."))?;
             Ok((root.clone(), path.clone(), after, change.before.clone()))
         });

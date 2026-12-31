@@ -2037,11 +2037,18 @@ fn campaign_copy_registered() {
     use std::os::unix::fs::PermissionsExt;
     let folder = shell.home().join("campaign-copy-registered/settings");
     let settings = folder.join("settings.json");
-    let disk = || crate::persistence::Store::at(settings.clone()).load().unwrap();
+    let disk = || {
+        crate::persistence::Store::at(settings.clone())
+            .load()
+            .unwrap()
+    };
     let registration = disk();
     assert_eq!(registration.active_campaign_id, Some(registered.id));
     assert!(
-        registration.campaigns.iter().any(|c| c.id == registered.id && c.path == registered.path)
+        registration
+            .campaigns
+            .iter()
+            .any(|c| c.id == registered.id && c.path == registered.path)
     );
     let linked = fs::read(&ward).unwrap();
     let undo = |shell: &mut Shell| {

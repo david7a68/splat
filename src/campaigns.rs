@@ -819,7 +819,8 @@ impl Campaigns {
         self.data
             .check_folders(Some((path, FolderKind::Campaign)))?;
         self.check_settings(&self.data)?;
-        let plan = PackageCopy::prepare_campaign(&chosen, source, &self.fields.name, &mut self.seen)?;
+        let plan =
+            PackageCopy::prepare_campaign(&chosen, source, &self.fields.name, &mut self.seen)?;
         let campaign = plan.campaign()?;
         let id = campaign.id;
         let mut data = self.data.clone();

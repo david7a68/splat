@@ -3413,7 +3413,11 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         fs::set_permissions(bench.dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
         let why = bench.undo(&undo);
         fs::set_permissions(bench.dir.path(), permissions).unwrap();
-        assert!(why.as_deref().is_some_and(|why| why.contains("settings.json")), "{why:?}");
+        assert!(
+            why.as_deref()
+                .is_some_and(|why| why.contains("settings.json")),
+            "{why:?}"
+        );
         assert_eq!(bench.files(), kept);
         assert_eq!(fs::read(&settings).unwrap(), saved);
         assert_eq!(bench.campaigns.modules(), registered);
