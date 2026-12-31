@@ -3153,6 +3153,8 @@ the same picker and draws from the side with most room. Save a new card and its 
 is on the canvas, link to its card. Undo leaves the note in World. Escape cancels the drag.
 With an arrow, the first choice of the picker is **Text card**. It opens the editor of a new card at that place,
 and the words in the search are its first text. **Add linked text** in the menu of one card opens the editor at once.
+Beside **Text card**, show the starting card, as in `From Mara Venn`. Include it in the search field’s
+spoken name. Keep the note in the results as **Starting card** and skip it when choosing a target.
 Show the line to the new card before the first save. If the first card is gone by then, save the words without an arrow.
 A new card that the DM empties before the visit or its draft ends leaves the board with its arrow. If another
 program changed that card or added, replaced or changed an arrow on it, the card stays. The local

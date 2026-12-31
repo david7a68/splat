@@ -422,6 +422,9 @@ fn canvas_layout() {
             shell.press("ctrl-a backspace");
             let text = shell.expect_unclipped("Text card");
             let picker = shell.expect_unclipped("Canvas note picker");
+            let source = shell.expect_text("From Mara Venn".into());
+            assert!(source.left() >= text.right() && picker.contains(&source.bottom_right()));
+            shell.expect_unclipped("Find or create a note to link from Mara Venn");
             assert!(text.size.height >= px(24.));
             let mut rows = Vec::new();
             crate::gui::kit::probe::for_each_target(|name, row| {
@@ -1308,7 +1311,7 @@ fn obsidian_canvas_layout() {
                 let gap = group.origin + point(px(330.), px(100.));
                 let before = read(shell, BOARD);
                 shell.drag(dot, gap);
-                shell.expect_unclipped("Find or create a note");
+                shell.expect_unclipped("Find or create a note to link from Setting");
                 shell.press("escape");
                 assert_eq!(read(shell, BOARD), before);
                 shell.drag(dot, gap);
@@ -2325,6 +2328,10 @@ fn a_double_click_places_a_card() {
             "Card Mara Venn"
         });
         shell.click("Add linked note…");
+        let from = if act == "replace" { "The council vote" } else { "Mara Venn" };
+        let field = format!("Find or create a note to link from {from}");
+        shell.expect_focus(&*field);
+        shell.expect_words(&format!("From {from}"));
         let proposed = view(&mut shell);
         let before = shell.expect_unclipped("New card position");
         if act == "resize" {
@@ -2354,7 +2361,7 @@ fn a_double_click_places_a_card() {
                 start
             };
             shell.press("escape");
-            shell.expect_no_target("Find or create a note", "Escape cancels linked placement");
+            shell.expect_no_target(&field, "Escape cancels linked placement");
             assert_eq!(view(&mut shell), expected, "{act}");
             assert_eq!(read(&mut shell, BOARD), original);
         }
@@ -3546,7 +3553,17 @@ fn cards_and_arrows_by_key_and_menu() {
     shell.expect_unclipped(Query::menu("Add linked note…"));
     shell.press("escape");
     shell.press("shift-f10 end up enter");
-    shell.expect_unclipped("Find or create a note");
+    let search = "Find or create a note to link from Mara Venn";
+    shell.expect_unclipped(search);
+    shell.expect_accessible_focus(search);
+    shell.type_text("Mara Venn");
+    shell.press("enter");
+    shell.expect_unclipped("Mara Venn · NPC · Notes/Mara Venn.md · Starting card");
+    shell.expect_words("From Mara Venn");
+    shell.expect_focus(search);
+    assert!(!shell.shows_text("Choose another card for this arrow."));
+    assert_eq!(read(&mut shell, BOARD), file.to_string());
+    shell.press("ctrl-a");
     shell.type_text("Fallow Reach");
     shell.press("enter");
     let linked = board(&mut shell);
@@ -3956,7 +3973,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         let dot = shell.expect_unclipped("Drag from right of The bell");
         let corner = bell.dilate(FOCUS_WIDTH).top_right();
         shell.drag(dot.center(), corner + point(px(160.), px(40.)));
-        shell.expect_focus("Find or create a note");
+        shell.expect_focus("Find or create a note to link from The bell");
     };
     pull(&mut shell);
     shell.press("tab tab");
