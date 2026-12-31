@@ -2406,6 +2406,33 @@ fn the_keyboard_comes_back_to_its_encounter(mut shell: Shell) -> Shell {
     shell
 }
 
+#[test]
+fn discarding_the_last_edit_releases_a_missing_local_copy() {
+    let mut shell = Shell::new("gpui-switcher-missing-copy", Seed::Campaign);
+    let home = shell.campaign().id;
+    shell.click_through(&["Session", "New session"]);
+    shell.type_text("West gate");
+    shell.update_and_notify(|root| root.checkpoint());
+    let local = shell.read_app(|app| app.ui_store.draft_path(Some(home)).unwrap());
+    std::fs::remove_file(&local).unwrap();
+    assert_eq!(switch(&mut shell, HARBOR), home);
+    shell.expect_words("Save your drafts before changing campaigns.");
+    shell.press("escape");
+    assert_eq!(
+        shell.read_app(|app| app.sessions.form.as_ref().unwrap().title.clone()),
+        "West gate"
+    );
+    shell.click("id:session-cancel");
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
+    assert_ne!(
+        switch(&mut shell, HARBOR),
+        home,
+        "there is no draft left to save"
+    );
+    assert_eq!(shell.campaign().name, HARBOR);
+    assert!(!local.exists());
+}
+
 /// Unsent forms belong to their campaign. They wait for its return and do not hold it.
 #[test]
 fn each_campaign_keeps_its_own_drafts() {
