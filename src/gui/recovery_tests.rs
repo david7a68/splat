@@ -146,15 +146,19 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let mut shell = shell.reopen(NAME);
     shell.show_page(crate::Page::Sessions);
     shell.expect_unclipped("Unsaved session Crossing the pass");
+    let resume = shell.expect_unclipped("Continue session draft");
+    assert_eq!(shell.drawn_in(resume), "Continue session draft…");
+    shell.expect_no_target("New session", "the only new form already has words");
     shell.capture("session-new__held__1200x800");
     shell.click_starting("Unsaved session");
     shell.expect_unclipped("Session title");
     shell.press("escape");
-    shell.click("New session");
+    shell.click("Continue session draft");
     let form = shell.update_app(|app| app.sessions.form.clone()).unwrap();
     assert_eq!(form.title, "Crossing the pass");
     assert_eq!(form.date, "2026-03-");
     shell.click("Discard");
+    shell.expect_unclipped("New session");
     shell.expect_words("Discarded the draft of “Crossing the pass”.");
     shell.click("Undo discard of Crossing the pass");
     assert_eq!(

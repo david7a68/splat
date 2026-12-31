@@ -55,7 +55,11 @@ pub(super) fn layer(
     }
     match open.stage.clone() {
         Stage::Npc(Ok(npc)) => {
-            let shortcut = picker.focus.contains_focused(window, cx);
+            let shortcut = if state.read(cx).owns_keys(window, cx) {
+                npc_card::SaveKey::Note
+            } else {
+                npc_card::SaveKey::on_card(picker.focus.contains_focused(window, cx))
+            };
             column = column.children(npc_fields(&mut open, &npc, id, shortcut, cx));
         }
         Stage::Npc(Err(problem)) => {
@@ -251,7 +255,7 @@ fn npc_fields(
     open: &mut Open,
     card: &super::NpcCard,
     id: &ElementId,
-    shortcut: bool,
+    shortcut: npc_card::SaveKey,
     cx: &App,
 ) -> [AnyElement; 2] {
     let (picker, draft) = (&open.picker, card.draft.borrow());

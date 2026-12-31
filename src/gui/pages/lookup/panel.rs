@@ -1193,7 +1193,7 @@ fn card(
     let actions = kit::npc_card::actions(
         ids.map(Into::into),
         &destination,
-        shortcut,
+        kit::npc_card::SaveKey::on_card(shortcut),
         kit::clicked(cx, save),
         kit::clicked(cx, |root| root.app.lookup.reroll_generated(Reroll::All)),
         kit::clicked(cx, |root| root.app.lookup.discard_generated()),

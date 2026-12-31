@@ -49,7 +49,7 @@ pub(crate) fn render(
         }
         NotesPanel::NoSession => {
             let words = format!("{}.", super::planner::no_session(root));
-            let new = kit::Button::primary("notes-panel-new", "New session")
+            let new = kit::Button::primary("notes-panel-new", super::new_label(&root.app.sessions))
                 .opens_form()
                 .on_click(kit::clicked(cx, super::planner::start_new_session));
             kit::Message::new(kit::Tone::Info, words)

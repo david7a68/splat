@@ -206,6 +206,7 @@ pub(crate) fn held_form(
     let color = crate::gui::theme::colors().document.unsaved;
     let status = super::Status::new(crate::gui::icons::DRAFT, words, color);
     super::status_link(id, status)
+        .draft_name(name)
         .hint(format!("Show the unsaved {work}"))
         .on_click(show)
 }

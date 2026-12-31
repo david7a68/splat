@@ -42,8 +42,9 @@ pub(super) fn new_session(
     root: &SplatRoot,
     cx: &Context<SplatRoot>,
 ) -> kit::Link {
-    kit::Link::new(id, "New session…")
-        .name("New session")
+    let label = sessions::new_label(&root.app.sessions);
+    kit::Link::new(id, format!("{label}…"))
+        .name(label)
         .blocked(sessions::locked(root))
         .on_click(kit::clicked(cx, sessions::planner::start_new_session))
 }

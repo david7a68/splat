@@ -200,6 +200,10 @@ impl State {
         self.shown.iter().map(|part| part.found.len()).sum()
     }
 
+    fn no_matches(&self) -> bool {
+        self.shown.iter().all(|part| part.found.is_empty())
+    }
+
     /// Replace looks in the text of a note, and a label is not in it. A reader without such a text
     /// has Find only.
     fn replaces(&self) -> bool {
@@ -379,6 +383,17 @@ impl FindHandle {
         self.state().open
     }
 
+    /// In a stack, share the space left after each editor's Find bar. Budget a
+    /// row for the controls when they wrap below the fields in a narrow view.
+    pub(crate) fn stacked_height(&self) -> Pixels {
+        let state = self.state();
+        if !state.open {
+            return Pixels::ZERO;
+        }
+        let rows = if state.replaces() { 3. } else { 2. };
+        crate::gui::theme::CONTROL_HEIGHT * rows + XS * (rows - 1.) + S * 2.
+    }
+
     /// The bar is open and has words.
     pub(crate) fn searches(&self) -> bool {
         self.query().is_some()
@@ -519,7 +534,7 @@ impl FindHandle {
             return None;
         }
         let words = state.query.clone().zip(state.with.clone())?;
-        let none = state.total() == 0;
+        let none = state.no_matches();
         drop(state);
         if none {
             self.go(true, window);
@@ -1256,11 +1271,14 @@ impl RenderOnce for FindBar {
                         window.refresh();
                     }
                 });
+            let blocked = handle.state().no_matches().then_some("Find a match first.");
             let buttons = [
                 Button::quiet(self.child("replace"), "Replace")
+                    .blocked(blocked)
                     .hint("Replace this match (Enter in the field)")
                     .on_click(on(handle, |f, window, cx| f.replace(false, window, cx))),
                 Button::quiet(self.child("replace-all"), "Replace all")
+                    .blocked(blocked)
                     .hint("Replace every editable match (Ctrl+Alt+Enter)")
                     .on_click(on(handle, |f, window, cx| f.replace(true, window, cx))),
             ];

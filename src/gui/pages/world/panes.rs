@@ -314,7 +314,7 @@ fn card_view(
     let actions = kit::npc_card::actions(
         ids.map(|part| SharedString::from(format!("world-card-{part}")).into()),
         &destination,
-        shortcut,
+        kit::npc_card::SaveKey::on_card(shortcut),
         act_on(cx, CardAct::Save),
         act_on(cx, CardAct::Again),
         act_on(cx, CardAct::Discard),

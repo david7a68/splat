@@ -845,7 +845,12 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
     // During play the bar offers no new session, so Ctrl+N has no act.
     if !matches!(on, OnScreen::Playing(_)) {
         let press = kit::on_act(cx, planner::start_new_session);
-        kit::new_key::claim("New session", press, window, cx);
+        kit::new_key::claim(
+            super::sessions::new_label(&root.app.sessions),
+            press,
+            window,
+            cx,
+        );
     }
     let bar = planner::play_bar(root, on, page, window, cx);
     let height = root.pages.screen.play_height.clone();

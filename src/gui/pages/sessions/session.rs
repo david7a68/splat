@@ -36,6 +36,10 @@ fn editor_column(limit: Pixels) -> kit::EdgeColumn {
     column(least + S, least + L, limit)
 }
 
+fn stacked_height(root: &SplatRoot, view: NoteView, cx: &gpui::App) -> Pixels {
+    super::note::handle(root, view).map_or(Pixels::ZERO, |note| note.search(cx).stacked_height())
+}
+
 /// Keep both handles (including the caret in a second editor) without
 /// exposing the last scan's list, file links or actions.
 pub(super) fn offline(
@@ -51,10 +55,13 @@ pub(super) fn offline(
     if paired {
         let other = left_editor(root, window, cx);
         if is_narrow(width) {
-            body = body
-                .flex_col()
-                .gap(XS)
-                .child(div().flex_1().min_h_0().child(other));
+            body = body.flex_col().gap(XS).child(
+                div()
+                    .flex_1()
+                    .flex_basis(stacked_height(root, NoteView::Left, cx))
+                    .min_h_0()
+                    .child(other),
+            );
         } else {
             let left = editor_column(width);
             columns.first = left.width(width, cx) - S;
@@ -67,6 +74,9 @@ pub(super) fn offline(
         .min_h_0()
         .min_w_0()
         .flex_1()
+        .when(paired && is_narrow(width), |pane| {
+            pane.flex_basis(stacked_height(root, NoteView::Page, cx))
+        })
         .child(div().flex_1().min_h_0().child(note))
         .child(note_tools(root, NoteView::Page, window, cx));
     let pane = kit::Pane::editor("session", warning, body.child(draft));
@@ -230,7 +240,16 @@ pub(super) fn render(
             Panel::List => super::list::render(root, temporary_list, cx),
         };
         if stacked {
-            upper = Some(div().flex_1().min_h_0().child(content));
+            // The upper editor's source button is inside its share. The other
+            // editor's tools are below the stack. Leave both a line to write on
+            // even with two Replace bars and the party visible.
+            let height = stacked_height(root, NoteView::Left, cx);
+            let height = if height > Pixels::ZERO {
+                height + Density::Read.control() + XS
+            } else {
+                height
+            };
+            upper = Some(div().flex_1().flex_basis(height).min_h_0().child(content));
         } else {
             body =
                 body.child(left.render(width, div().size_full().pr(S).child(content), window, cx));
@@ -259,6 +278,9 @@ pub(super) fn render(
     };
     let above = lines.map_or_else(div, |rows| rows.pb(theme::M));
     let note = super::note::render(root, NoteView::Page, Some(above), window, cx).0;
+    let lower = div().flex_1().min_h_0().when(stacked, |pane| {
+        pane.flex_basis(stacked_height(root, NoteView::Page, cx))
+    });
     let writing = kit::v_flex()
         .flex_1()
         .min_h_0()
@@ -268,7 +290,7 @@ pub(super) fn render(
         .child(kit::layer::room_start(super::plan::menu_lane()))
         .children(head)
         .child(kit::layer::room_end())
-        .child(div().flex_1().min_h_0().child(note));
+        .child(lower.child(note));
     let draft = kit::v_flex()
         .size_full()
         .gap(XS)
