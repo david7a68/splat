@@ -331,7 +331,8 @@ fn messages(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement
         let open = kit::Button::secondary("session-open-played", format!("Open {name}"));
         message.action(
             open.density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| root.app.sessions.open(id))),
+                .blocked(sessions.others_wait())
+                .on_click(kit::clicked(cx, move |root| super::choose_draft(root, id))),
         )
     });
     let plan = sessions.agenda_open();

@@ -865,11 +865,11 @@ impl Sessions {
     }
 
     pub fn unsaved_note(&self) -> Option<&Draft> {
-        self.draft.as_ref().filter(|draft| draft.needs_attention())
+        self.draft.as_ref().filter(|draft| draft.locks())
     }
 
     pub fn has_unsaved_words(&self) -> bool {
-        self.draft.as_ref().is_some_and(|draft| draft.unsaved())
+        self.draft.as_ref().is_some_and(Draft::pending_words)
     }
 
     pub(super) fn draft_held(&self) -> bool {
@@ -2354,6 +2354,63 @@ mod tests {
             sessions.flush();
             assert_eq!(read(), latest, "Undo leaves the new file alone");
         }
+    }
+
+    #[test]
+    fn discard_retires_only_the_missing_file_that_the_dm_chose() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, _) = opened(&campaign);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        sessions.select_template("Mine");
+        let note = sessions.gv_selected_note().unwrap().path.clone();
+        let template = sessions.editor_draft(true).unwrap().path.clone();
+        sessions.gv_note_set("Cross at dawn.");
+        typed(sessions.template_draft.as_mut().unwrap(), " The river.");
+        fs::remove_file(&note).unwrap();
+        fs::remove_file(&template).unwrap();
+        sessions.flush();
+        sessions.read_folder();
+        let name = sessions.note_name().unwrap();
+        let discard = |sessions: &mut Sessions, template| {
+            let draft = sessions.editor_draft(template).unwrap();
+            assert!(draft.state.is_missing());
+            sessions.draft_act(template, draft.revision(), DraftAct::Discard);
+        };
+        let check = |sessions: &mut Sessions, drafts: &mut splat_content::recovery::Drafts, note, template| {
+            sessions.recover(drafts);
+            assert_eq!(sessions.busy_with_edit(), note || template);
+            assert_eq!(sessions.has_unsaved_words(), note);
+            assert_eq!(sessions.gv_locked(), note);
+            assert_eq!(sessions.editor_draft(true).unwrap().locks(), template);
+            let count = usize::from(note) + usize::from(template);
+            assert_eq!(sessions.attention_files().count(), count);
+            assert_eq!(sessions.unsaved_work().len(), count);
+            assert_eq!(drafts.is_open(draft_key::SESSION_NOTE), note);
+            assert_eq!(drafts.is_open(draft_key::TEMPLATE_BODY), template);
+        };
+        check(&mut sessions, &mut drafts, true, true);
+        discard(&mut sessions, false);
+        check(&mut sessions, &mut drafts, false, true);
+        discard(&mut sessions, true);
+        check(&mut sessions, &mut drafts, false, false);
+        assert!(drafts.is_empty());
+        assert_eq!(undo(&mut sessions, &format!("Undo discard of {name}")), None);
+        check(&mut sessions, &mut drafts, true, false);
+        assert_eq!(sessions.editor_draft(false).unwrap().body.as_str(), "Cross at dawn.");
+        assert_eq!(sessions.editor_draft(true).unwrap().body.as_str(), "Mine");
+        discard(&mut sessions, false);
+        assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);
+        check(&mut sessions, &mut drafts, false, true);
+        assert_eq!(sessions.editor_draft(true).unwrap().body.as_str(), "Mine The river.");
+        discard(&mut sessions, true);
+        check(&mut sessions, &mut drafts, false, false);
+        assert!(!note.exists() && !template.exists());
+        drafts.restart();
+        let (mut reopened, _) = opened(&campaign);
+        reopened.recover(&mut drafts);
+        assert!(reopened.unsaved_work().is_empty());
+        sessions.gv_note_set("A new crossing.");
+        check(&mut sessions, &mut drafts, true, false);
     }
 
     #[test]
@@ -3929,6 +3986,16 @@ mod tests {
         assert_eq!(line(&sessions), Some((first.id, "Meet the guide".into())));
         sessions.scene_drafts.set_words(String::new());
         sessions.recover(&mut drafts);
+
+        // Even the first scan after a restart can find the folder offline.
+        let folder = second.path.parent().unwrap();
+        let away = folder.with_file_name("Away");
+        fs::rename(folder, &away).unwrap();
+        let mut offline = restart(&mut drafts, &a);
+        assert!(offline.folder_missing());
+        assert_eq!(offline.lost_scene(second.id), Some("Cross the pass"));
+        assert!(offline.drop_lost_scene(second.id, "Cross the pass").is_none());
+        fs::rename(&away, folder).unwrap();
 
         // The second session's file is away: its scene waits and blocks nothing.
         fs::remove_file(&second.path).unwrap();

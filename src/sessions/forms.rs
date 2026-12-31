@@ -123,7 +123,7 @@ fn capture<K: Clone + PartialEq + serde::Serialize>(
     folder: &Path,
 ) {
     let open = open
-        .filter(|(_, draft)| draft.unsaved())
+        .filter(|(_, draft)| draft.pending_words())
         .map(|(key, draft)| {
             let path = draft.path.strip_prefix(folder);
             (key, path.unwrap_or(&draft.path).to_owned(), draft)
@@ -532,9 +532,6 @@ impl Sessions {
 
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let campaign = self.campaign_id();
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
         if campaign.is_none() || drafts.campaign() != campaign {
             return;
         }
@@ -551,6 +548,12 @@ impl Sessions {
             }
             self.scene_drafts.restore(others, self.selected);
         }
+        let Some(folder) = self.folder.clone() else {
+            // Review can read this campaign's scenes before the first scan.
+            // Leave the saved selection and every file-backed draft alone.
+            scenes.unchanged(drafts);
+            return;
+        };
         let (session, work) =
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
@@ -622,7 +625,7 @@ impl Sessions {
             }
             let draft = self.recovered_draft(&path, Some(id), backup);
             self.select(Some(id));
-            if draft.needs_attention() {
+            if draft.locks() {
                 self.gv_cancel_note_jump();
             }
             self.draft = Some(draft);
@@ -649,7 +652,7 @@ impl Sessions {
     fn template_unsaved(&self) -> bool {
         self.template_draft
             .as_ref()
-            .is_some_and(|draft| draft.unsaved())
+            .is_some_and(Draft::pending_words)
     }
 
     fn unsent_form(&self) -> Option<&Form> {
@@ -692,7 +695,7 @@ impl Sessions {
             (CloseWork::Form(form.owner()), name, line, String::new())
         });
         let mut items: Vec<_> = forms.collect();
-        for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
+        for (item, draft) in self.edited_files().filter(|(_, draft)| draft.pending_words()) {
             let name = crate::sessions::file_stem(&draft.path);
             let (label, line) = if item == CloseWork::Note {
                 let title = self.note_name().unwrap_or_else(|| name.clone());
@@ -715,9 +718,7 @@ impl Sessions {
                 DraftState::Conflict { .. } => {
                     "The file changed on disk. Compare both copies before saving.".to_owned()
                 }
-                DraftState::Missing { .. } => {
-                    "The file moved or disappeared. Choose where to save your draft.".to_owned()
-                }
+                DraftState::Missing { .. } => self.recreation_advice(draft),
                 _ => String::new(),
             };
             items.push((item, label, line, advice));
@@ -750,7 +751,7 @@ impl Sessions {
             })
             .collect::<Vec<_>>();
         scenes.into_iter().map(move |(id, words, scene)| {
-            let session = self.gv_name_of(id);
+            let session = self.scene_owner_name(id);
             let session = session.unwrap_or_else(|| format!("Missing session {id}"));
             let line = format!("The new scene for “{session}” is not added to the plan yet.");
             let scene = if let Some(skip) = starts[&scene].1 {
@@ -856,15 +857,14 @@ impl Sessions {
     }
 
     pub fn busy_with_edit(&self) -> bool {
-        self.edited_files()
-            .any(|(_, draft)| draft.needs_attention())
+        self.edited_files().any(|(_, draft)| draft.locks())
     }
 
     pub fn attention_files(
         &self,
     ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str)> {
         let files = self.edited_files();
-        let files = files.filter(|(_, draft)| draft.needs_attention());
+        let files = files.filter(|(_, draft)| draft.locks());
         files.map(|(owner, draft)| {
             let word = match (owner, draft.state.is_conflict()) {
                 (CloseWork::Template, true) => "Template changed",
@@ -872,18 +872,22 @@ impl Sessions {
                 (_, true) => "Notes changed",
                 (_, false) => "Notes not saved",
             };
-            (owner, Self::note_state_status(&draft.state), word)
+            (owner, Self::note_state_status(draft), word)
         })
     }
 
-    pub fn note_state_status(state: &DraftState) -> Status<'static> {
-        match state {
+    pub fn note_state_status(draft: &Draft) -> Status<'static> {
+        match &draft.state {
             DraftState::Clean | DraftState::Saved => Status {
                 color: colors().document.clean,
                 ..SaveWord::Saved.status()
             },
             DraftState::Unsaved => SaveWord::Edited.status(),
             DraftState::Conflict { .. } => SaveWord::ChangedOnDisk.status(),
+            DraftState::Missing { .. } if !draft.pending_words() => Status {
+                word: "File missing",
+                ..SaveWord::CannotSave.status()
+            },
             DraftState::Missing { .. } | DraftState::Failed(_) => SaveWord::NotSaved.status(),
         }
     }

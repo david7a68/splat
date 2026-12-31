@@ -42,13 +42,27 @@ pub(crate) fn render(
     let sessions = &root.app.sessions;
     let waiting = |template| {
         let draft = sessions.editor_draft(template)?;
-        (draft.needs_attention() || draft.autosaves() && sessions.folder_missing())
+        (draft.locks() || draft.autosaves() && sessions.folder_missing())
             .then_some((draft, template))
     };
     let draft = (sessions.on_page && sessions.gv_templates_shown())
         .then(|| waiting(true))
         .flatten()
-        .or_else(|| waiting(false));
+        .or_else(|| waiting(false))
+        .or_else(|| {
+            // Recreating the saved text is optional. Only offer it in its own
+            // editor, after real work, and while the old path is available.
+            let template = sessions.gv_templates_shown();
+            let draft = sessions.editor_draft(template)?;
+            let visible = if template {
+                sessions.on_page && !sessions.gv_new_template_open() && !sessions.templates_list_only
+            } else {
+                sessions.notebook_visible()
+            };
+            (visible && draft.state.is_missing() && !draft.pending_words()
+                && draft.file_text().is_some() && draft.recreate_wait.is_none()
+                && !sessions.folder_missing()).then_some((draft, template))
+        });
     if let Some((draft, template)) = draft {
         let warning = draft_warning(root, draft, template, rows.len(), cx);
         rows.extend(warning.into_iter().map(IntoElement::into_any_element));
@@ -134,7 +148,13 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
     }
     if let Some(copies) = sessions.copies() {
         let copies = std::rc::Rc::new(copies);
-        let words = "These files share a session ID. Choose which file to make a separate session.";
+        let mut words = "These files share a session ID.".to_owned();
+        if let Some(draft) = sessions.editor_draft(false)
+            && copies.choices().any(|(file, _)| file == draft.path)
+        {
+            words.push_str(&format!(" You are editing {}.", sessions.relative_file(&draft.path)));
+        }
+        words.push_str(" Choose which file to make a separate session.");
         let mut choices = kit::v_flex().gap(S);
         for (at, (path, kept)) in copies.choices().enumerate() {
             let file = sessions.relative_file(path);
@@ -281,7 +301,7 @@ fn draft_warning(
                 .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))
         }
         DraftState::Missing { .. } | DraftState::Failed(_) | DraftState::Unsaved
-            if offline && !missing_before && draft.dropped.is_none() =>
+            if offline && !missing_before =>
         {
             let restore = if sessions.on_page {
                 "Restore access to the session folder".to_owned()
@@ -297,30 +317,29 @@ fn draft_warning(
                 message
             }
         }
-        DraftState::Missing { .. } if draft.dropped.is_some() => {
-            warning(format!("{subject} is gone from the folder. The editor shows its last saved words. Save them as a new file to keep them."))
+        DraftState::Missing { .. } if !draft.pending_words() => {
+            let advice = sessions.recreation_advice(draft);
+            kit::Message::new(Tone::Info, format!("{subject} is missing. The editor shows the last saved words. {advice}"))
                 .action(act("Save these words as a new file".to_owned(), DraftAct::SaveAgain))
         }
         DraftState::Missing { moved_to, .. } => {
-            let save = act("Save my draft as a new file".to_owned(), DraftAct::SaveAgain);
-            let message = match moved_to {
-                _ if offline && sessions.folder_fault().is_some() => {
-                    warning(format!("{subject} is missing. Restore the session folder before saving a new file."))
-                        .copy_draft(id(at, "Copy my draft"), draft.body.shared())
-                        .action(save.blocked(Some(super::NO_FOLDER)))
-                }
-                Some(path) => {
-                    let path = path.strip_prefix(&draft.search_folder).unwrap_or(path).display();
-                    warning(format!(
-                        "{subject} was moved or renamed. It is now {path}. Your draft is still here."
-                    ))
+            let folder_wait = offline && sessions.folder_fault().is_some();
+            let blocked = folder_wait.then_some(super::NO_FOLDER).or(draft.recreate_wait.as_deref());
+            let save = act("Save my draft as a new file".to_owned(), DraftAct::SaveAgain)
+                .blocked(blocked.map(|why| format!("Cannot save a new file. {why}")));
+            let advice = sessions.recreation_advice(draft);
+            let message = if folder_wait {
+                warning(format!("{subject} is missing. Restore the session folder before saving a new file."))
+            } else if let Some(path) = moved_to {
+                let path = sessions.relative_file(path);
+                warning(format!("{subject} moved to {path}. {advice}"))
                     .action(act(format!("Save my draft to {path}"), DraftAct::SaveMoved))
-                    .action(save)
-                }
-                None => warning(format!("{subject} is gone from the folder. Your draft is still here. Choose where to save it, or discard it."))
-                    .action(save),
+            } else {
+                warning(format!("{subject} is missing. {advice}"))
             };
-            message.action(discard())
+            message.copy_draft(id(at, "Copy my draft"), draft.body.shared())
+                .action(save)
+                .action(discard())
         }
         DraftState::Failed(_) => {
             let problem = draft.problem().unwrap_or_default();
@@ -332,9 +351,13 @@ fn draft_warning(
         }
         _ => return Vec::new(),
     };
-    let refused = (draft.state.is_missing() || offline)
-        .then(|| draft.problem())
-        .flatten();
+    let refused = if offline {
+        draft.problem()
+    } else if draft.state.is_missing() {
+        draft.problem().or_else(|| draft.recreate_wait.clone())
+    } else {
+        None
+    };
     let refused = refused.map(|why| kit::Message::new(Tone::Error, format!("{subject}: {why}")));
     refused.into_iter().chain([message]).collect()
 }

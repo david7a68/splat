@@ -204,9 +204,18 @@ impl SplatRoot {
         });
     }
 
-    /// The Scene field of a session whose note is gone has no page to show it.
+    /// A failed folder scan leaves the local words available to read and copy.
     pub(super) fn review_lost_scene(&mut self, session: Uuid, words: String) {
-        let label = format!("Scene draft · Session {session}");
+        let sessions = &self.app.sessions;
+        let preview = crate::design::short_name(&words, "New scene");
+        let label = match sessions.scene_owner_name(session) {
+            Some(name) => format!("Scene · {preview} · {name} · {session}"),
+            None => format!("Scene · {preview} · Session {session}"),
+        };
+        if sessions.folder_missing() {
+            let reason = "Splat cannot read the session folder. Restore access to resume this draft.";
+            return self.review_copy(label, reason, words);
+        }
         let reason = "Splat cannot find the session’s note. Restore the note to resume this draft.";
         let seen = words.clone();
         self.review_draft(

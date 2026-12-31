@@ -186,6 +186,10 @@ pub(super) fn render(
     let stage = acts.and_then(|id| root.app.sessions.stage(id, &root.app.timeline));
     let title = if editing {
         super::form::fields(root, cx)
+    } else if folder_missing && root.app.sessions.notebook_visible()
+        && let Some(name) = root.app.sessions.note_name()
+    {
+        kit::text::one_line(Type::Title, colors().text, name).into_any_element()
     } else if browsing {
         picker(root, selected, cx)
     } else {

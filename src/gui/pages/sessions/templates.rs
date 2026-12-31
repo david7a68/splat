@@ -318,7 +318,7 @@ fn template_editor(
     };
     let path = Rc::<std::path::Path>::from(draft.path.as_path());
     let now = draft.body.snapshot();
-    let status = kit::status(&kit::Status::of(&Sessions::note_state_status(&draft.state)));
+    let status = kit::status(&kit::Status::of(&Sessions::note_state_status(draft)));
     let id = id(format!("template-text-{}", path.display()));
     // The draft outlives this page. Keep its caret and scroll for the same scope as its folds.
     let editor = &mut root.pages.sessions.note.template_editor;

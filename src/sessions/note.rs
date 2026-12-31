@@ -338,7 +338,7 @@ impl Sessions {
 
     pub fn gv_note_status(&self) -> Option<Status<'static>> {
         let draft = self.draft.as_ref()?;
-        Some(Self::note_state_status(&draft.state))
+        Some(Self::note_state_status(draft))
     }
 
     pub fn gv_save_note(&mut self) {

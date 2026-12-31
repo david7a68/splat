@@ -640,7 +640,7 @@ impl Splat {
         let sessions = self.sessions.unsaved_work().into_iter();
         rows.extend(sessions.map(|(item, name, line, advice)| {
             let mut files = self.sessions.edited_files();
-            let stuck = files.any(|(of, draft)| of == item && draft.needs_attention());
+            let stuck = files.any(|(of, draft)| of == item && draft.locks());
             let file = if stuck { Lock::Always } else { Lock::Writes };
             let (draft, lock, place) = match item {
                 Session::Form(_) => (key::SESSION_FORM, Lock::Copy, "Session"),

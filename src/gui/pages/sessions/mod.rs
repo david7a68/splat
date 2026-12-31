@@ -320,6 +320,10 @@ pub(crate) fn with_plan<R>(
 fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
     if locked(root).is_none() && root.app.sessions.gv_note_of(id).is_some() {
         root.app.sessions.open(id);
+        // Flushing the previous note can reveal a conflict on this press.
+        if let Some(why) = locked(root) {
+            root.app.sessions.acts.refuse(why);
+        }
     }
 }
 
@@ -468,7 +472,7 @@ fn folder_fault(
     // A note lost with its folder needs the same folder back. A note
     // already absent from the list keeps its separate file choices.
     if !sessions.has_unsaved_words() || sessions.gv_selected_note().is_none() {
-        message = message.action(edit_folder(cx));
+        message = message.action(edit_folder(sessions, cx));
     }
     if !sessions.notebook_visible() || !sessions.gv_has_draft() {
         return (message.into_any_element(), Columns::single(width));
@@ -477,10 +481,12 @@ fn folder_fault(
     session::offline(root, message, width, window, cx)
 }
 
-fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {
-    let edit = kit::Button::secondary("session-choose-folder", "Edit session folder");
-    edit.on_click(kit::clicked(cx, |root| {
-        root.pages.campaigns.focus_session_folder = true;
+fn edit_folder(sessions: &Sessions, cx: &Context<SplatRoot>) -> kit::Button {
+    let locked = sessions.busy_with_edit();
+    let label = if locked { "View session folder settings" } else { "Edit session folder" };
+    let edit = kit::Button::secondary("session-choose-folder", label);
+    edit.on_click(kit::clicked(cx, move |root| {
+        root.pages.campaigns.focus_session_folder = !locked;
         root.app.open_campaign(crate::CampaignTab::Link);
     }))
 }
@@ -640,7 +646,7 @@ fn notes_view(
                 icons::SESSIONS,
                 title,
                 Some(&detail),
-                kit::button::line([button, edit_folder(cx)]),
+                kit::button::line([button, edit_folder(sessions, cx)]),
             )
             .into_any_element()
         } else {

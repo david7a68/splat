@@ -1508,16 +1508,19 @@ impl Sessions {
             .map(|open| (open, words))
     }
 
-    /// The words that wait for `session`, whose note is not in the folder. Nothing when the page
-    /// can show them.
+    /// The page cannot show the field if either the folder or the note is unavailable.
     pub fn lost_scene(&self, session: Uuid) -> Option<&str> {
-        let lost = !self.folder_missing() && self.place_of(session).is_none();
-        let words = self.scene_drafts.words.get(&session).filter(|_| lost);
-        words.map(String::as_str)
+        let words = self.scene_drafts.words.get(&session)?;
+        (self.folder_missing() || self.place_of(session).is_none()).then_some(words)
+    }
+
+    pub fn scene_owner_name(&self, session: Uuid) -> Option<String> {
+        self.gv_name_of(session).or_else(|| self.folder_read.last_file(session))
     }
 
     pub fn drop_lost_scene(&mut self, session: Uuid, seen: &str) -> Option<(Uuid, String)> {
-        let same = self.lost_scene(session) == Some(seen);
+        // A failed scan cannot confirm that the owner is gone.
+        let same = !self.folder_missing() && self.lost_scene(session) == Some(seen);
         same.then(|| self.scene_drafts.words.remove_entry(&session))?
     }
 
@@ -1565,6 +1568,9 @@ impl Sessions {
     /// The words of the Scene field of `session` become a scene, and the field is ready for the
     /// next.
     pub fn add_typed_scene(&mut self, session: Uuid) {
+        if self.folder_missing() {
+            return;
+        }
         let field = self.scene_field().filter(|(owner, _)| *owner == session);
         let words = field.map(|(_, words)| words.trim().to_owned());
         let Some(words) = words.filter(|words| !words.is_empty()) else {
