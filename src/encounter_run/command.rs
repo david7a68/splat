@@ -428,7 +428,10 @@ fn counter(
             let label = StepWords::on(format!("{what} recharge roll"), format!(" for {who}"));
             (label, line)
         }
-        _ => (StepWords::on(format!("{what} spent"), format!(" by {who}")), line),
+        _ => (
+            StepWords::on(format!("{what} spent"), format!(" by {who}")),
+            line,
+        ),
     };
     Ok((did, rolled))
 }

@@ -451,12 +451,13 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             continue;
         }
         // The same title can also say what the action costs in legendary uses.
-        let time = note.split(';').map(str::trim).find_map(|term| {
-            match term.strip_prefix("recharge ") {
-                Some(range) => recharge(range),
-                None => term.split_once("/day").and_then(|(count, _)| uses(count)),
-            }
-        });
+        let time =
+            note.split(';')
+                .map(str::trim)
+                .find_map(|term| match term.strip_prefix("recharge ") {
+                    Some(range) => recharge(range),
+                    None => term.split_once("/day").and_then(|(count, _)| uses(count)),
+                });
         let from = match item {
             0 => format!("action {at}"),
             item => format!("action {at}.{item}"),

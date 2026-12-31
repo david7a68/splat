@@ -511,7 +511,8 @@ fn printed_cost(item: &str) -> Option<usize> {
         // After other words in the brackets, the cost can be of something else.
         let noted = before.rfind('(') > before.rfind(')');
         let mut units = rest.split([';', ')']).next()?.split_whitespace();
-        let noted = noted && units.any(|unit| matches!(unit, "action" | "actions" | "use" | "uses" | "la"));
+        let noted =
+            noted && units.any(|unit| matches!(unit, "action" | "actions" | "use" | "uses" | "la"));
         (noted || before.ends_with('(')).then_some(cost)
     })
 }
@@ -3928,7 +3929,8 @@ mod tests {
                 "Wing Attack ({cost}). Dexterity Saving Throw: DC 14, each creature in a 10-foot Emanation. Failure: 7 (2d6) Bludgeoning damage."
             );
             let mut drake = (*run.row(ACTOR).definition).clone();
-            drake.body = format!("## Legendary Actions\n\nLegendary Action Uses: 4.\n\n{wings}\n").into();
+            drake.body =
+                format!("## Legendary Actions\n\nLegendary Action Uses: 4.\n\n{wings}\n").into();
             run.fixture_row(ACTOR).definition = Arc::new(drake);
         };
         wings_cost(&mut run, "Costs 2 Actions");
@@ -3965,7 +3967,10 @@ mod tests {
             let counters = super::super::effect::from_stat_block(&run.row(ACTOR).definition.body);
             run.fixture_row(ACTOR).conditions = counters;
             let both = |uses, own: &str| {
-                [format!("Legendary actions {uses} of 4"), format!("Wing Attack {own}")]
+                [
+                    format!("Legendary actions {uses} of 4"),
+                    format!("Wing Attack {own}"),
+                ]
             };
             assert_eq!(left(&run), both(4, full));
             let steps = run.step_count();

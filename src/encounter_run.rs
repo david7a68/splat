@@ -3100,8 +3100,14 @@ mod tests {
         assert_eq!(run.notice, None);
         run.fixture_state().random = Random::controlled([5, 1]);
         run.play(Command::Counter(0, 1, Move::Recharge));
-        assert_eq!(run.undo_label(), "Undo: Fire Breath recharge roll for Guard 1");
-        assert_eq!(run.undo_short(), ["Fire Breath recharge roll", " for Guard 1"]);
+        assert_eq!(
+            run.undo_label(),
+            "Undo: Fire Breath recharge roll for Guard 1"
+        );
+        assert_eq!(
+            run.undo_short(),
+            ["Fire Breath recharge roll", " for Guard 1"]
+        );
         assert_eq!(run.notice.as_ref(), Some(run.last_log()));
         assert!(run.last_log().contains("Fire Breath: rolled 5"));
         let rolled = json(&run);
