@@ -31,6 +31,8 @@ pub(super) struct Results {
     undo_buttons: Vec<ResultOrder>,
     /// Refusals and questions that panes show in this frame.
     local: RefCell<Vec<ResultOrder>>,
+    /// The keyboard refusal to bring into view on this draw.
+    reveal: Cell<Option<ResultOrder>>,
     /// The newest one that a pane has shown.
     told: ResultOrder,
     beside: Option<Pixels>,
@@ -100,6 +102,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.results.lines.get_mut().clear();
     layers.results.undo_buttons.clear();
     layers.results.local.get_mut().clear();
+    layers.results.reveal.set(None);
     layers.results.beside = None;
     layers.results.spare = None;
     layers.results.clear.clear();
@@ -372,12 +375,23 @@ pub(crate) fn report(
 }
 
 /// A pane shows a refusal or a question at its foot, where the results lie.
-pub(crate) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) {
+pub(super) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> impl IntoElement + use<> {
     layer::for_root(cx).results.local.borrow_mut().push(order);
+    super::on_prepaint(move |bounds, window, cx| {
+        let results = &layer::of(window, cx).results;
+        if results.reveal.get() == Some(order) && !super::fully_visible(bounds, window) {
+            window.request_autoscroll(bounds);
+        }
+    })
 }
 
-pub(super) fn shown_in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
-    layer::for_root(cx).results.local.borrow().contains(&order)
+pub(super) fn reveal_in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
+    let results = &layer::for_root(cx).results;
+    if !results.local.borrow().contains(&order) {
+        return false;
+    }
+    results.reveal.set(Some(order));
+    true
 }
 
 pub(super) fn addition(

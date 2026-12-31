@@ -342,6 +342,32 @@ fn a_hidden_tracker_undo_asks_first_and_shows_one_refusal_by_the_retry() {
     shell.capture_step("screen-tracker-refusal__undo");
     shell.click("Undo: Crowd loves it");
     assert_eq!(value(&mut shell, "favor", None), 0);
+
+    // Each failed write reads the new rule. Change it again before the next Undo.
+    write_screen(&mut shell, &tiles_file().replace(RACE_ACTIONS, "[]"));
+    shell.press("ctrl-t");
+    let actions = ["Enter room", "Crowd loves it", "Take seal: Old Guard"];
+    for name in actions {
+        press_in_view(&mut shell, name);
+    }
+    shell.press("ctrl-t");
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.resize(960., 640.);
+    shell.press("alt-2");
+    for (at, action) in actions.into_iter().rev().enumerate() {
+        shell.press("ctrl-z");
+        shell.expect_contains("Press again to undo.");
+        let next = rules.replace("goal: 120", &format!("goal: {}", 122 + at));
+        fs::write(note(&mut shell), next).unwrap();
+        shell.press("ctrl-z");
+        shell.settle();
+        let name = format!("Undo: {action}");
+        shell.expect_unclipped(Query::under("screen-results", &name));
+        shell.expect_no_target("Window results", "the reason is beside its retry");
+    }
+    let scroll = shell.update(|root, _, _| root.pages.screen.result_scroll.clone());
+    assert!(scroll.offset().y < px(0.), "the third refusal was below the fold");
+    shell.capture_step("screen-tracker-refusal__third");
 }
 
 /// An amount goes only to the action and the session it was typed for.

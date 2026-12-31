@@ -448,7 +448,7 @@ impl SplatRoot {
             .undo
             .refusal
             .take()
-            .is_some_and(|id| super::results::shown_in_pane(cx, id))
+            .is_some_and(|id| super::results::reveal_in_pane(cx, id))
         {
             self.undo.notice = None;
         }
@@ -698,9 +698,12 @@ impl SplatRoot {
         if matches!(site, Trackers) && why.is_none() {
             pages::trackers::show_changed(self, &step.owner);
         }
-        // A visible owner already shows the reason.
-        let (order, why) = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
+        // Even a visible owner can have a scrolling footer.
+        let (order, why) = why?;
         self.undo.refusal = Some(order);
+        if !covered && site.location(self, &step, cx).1 {
+            return None;
+        }
         // A refused Undo keeps its button in its own pane, outside Recent actions.
         if !redo
             && matches!(site, Trackers | History)
