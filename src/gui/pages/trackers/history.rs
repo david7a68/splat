@@ -154,10 +154,11 @@ fn session_words(root: &mut SplatRoot, session: Option<Uuid>) -> String {
     match session {
         None => "No session".into(),
         Some(_) if session == root.app.trackers.played => "This session".into(),
-        Some(id) => match root.app.sessions.gv_note_of(id) {
-            Some(note) => format!("Session {}", note.number),
-            None => "Missing session".into(),
-        },
+        Some(id) => root
+            .app
+            .sessions
+            .added_to_name(Some(id))
+            .unwrap_or_else(|| "Missing session".into()),
     }
 }
 

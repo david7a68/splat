@@ -126,12 +126,13 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.wait(SECOND);
 }
 
-fn middle_drag(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, by: gpui::Point<gpui::Pixels>) {
+fn middle_drag(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    let half = from + point(px(60.), px(40.)) * 0.5;
     for (input, at) in [
         (MouseInput::Down, from),
-        (MouseInput::Move, from + by * 0.5),
-        (MouseInput::Move, from + by),
-        (MouseInput::Up, from + by),
+        (MouseInput::Move, half),
+        (MouseInput::Move, to),
+        (MouseInput::Up, to),
     ] {
         let event = input.event(at, Default::default(), gpui::MouseButton::Middle);
         shell.pointer_batch(vec![event]);
@@ -312,6 +313,27 @@ fn canvas_layout() {
             let picker = picker.dilate(HAIRLINE_WIDTH);
             let beside = whole_targets_where("Card ", area, |title| !picker.intersects(&title));
             shell.click("Cancel");
+            // With an arrow, the picker also offers a text card, clear of the notes that it found.
+            shell.right_click("Card Mara Venn");
+            shell.click(Query::menu("Add linked note…"));
+            shell.press("ctrl-a backspace");
+            let text = shell.expect_unclipped("Text card");
+            let picker = shell.expect_unclipped("Canvas note picker");
+            assert!(text.size.height >= px(24.));
+            let mut rows = Vec::new();
+            crate::gui::kit::probe::for_each_target(|name, row| {
+                let note =
+                    name.contains(" · Notes/") && row.size.height == Density::Glance.row() + S;
+                if note && picker.contains(&row.bottom_right()) {
+                    rows.push(row.top());
+                }
+            });
+            assert!(rows.iter().all(|top| *top >= text.bottom()), "{rows:?}");
+            assert!(rows.len() >= 3, "whole notes under the text card: {rows:?}");
+            let picker = picker.dilate(HAIRLINE_WIDTH);
+            let linked = whole_targets_where("Card ", area, |title| !picker.intersects(&title));
+            shell.capture_step("world-canvas__linked-picker");
+            shell.click("Cancel");
             shell.type_in("New canvas", "Low water");
             let name = shell.expect_unclipped("Canvas name");
             shell.capture_step("world-canvas-26__name");
@@ -356,12 +378,17 @@ fn canvas_layout() {
             shell.choose_menu("More actions for The crossing", "Reload canvases");
             let switch = shell.expect_unclipped("Choose canvas");
             shell.capture_step("world-canvas-28__overflow");
+            let around = (around, linked);
             (titles, beside, name.size.width, switch.size.width, around)
         },
     );
     assert!(
-        views.minimum.4 < views.desktop.4 && views.desktop.4 < views.full_4k.4,
+        views.minimum.4.0 < views.desktop.4.0 && views.desktop.4.0 < views.full_4k.4.0,
         "more neighbours stay visible while writing: {views:?}"
+    );
+    assert!(
+        views.minimum.4.1 < views.desktop.4.1 && views.desktop.4.1 < views.full_4k.4.1,
+        "and beside the search for the end of an arrow: {views:?}"
     );
     let titles = [&views.minimum, &views.narrow, &views.desktop].map(|view| view.0);
     assert!(views.full_4k.2 <= px(240.), "canvas name spans the page");
@@ -2237,11 +2264,11 @@ fn a_double_click_places_a_card() {
     shell.expect_no_target("Text card editor", "the key acts");
     assert_eq!(read(&mut shell, BOARD), moved);
     shell.press("escape");
-    shell.type_text("A second idea");
+    shell.type_text("@ dusk, a second idea");
     let typed = shell.read(|root| root.pages.canvas.unsaved_text().map(|c| c.words.clone()));
     assert_eq!(
         typed.as_deref(),
-        Some("A second idea"),
+        Some("@ dusk, a second idea"),
         "every letter counts"
     );
     shell.advance_clock(SECOND * 2);
@@ -3398,6 +3425,170 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         .last()
         .map(|card| (card.x, card.y));
     assert_eq!(at, Some((276 + 120, 0)));
+    // An arrow to empty space goes on with a text card.
+    let original = file.to_string();
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    let bell = shell.expect_unclipped("Canvas item The bell");
+    let pull = |shell: &mut Shell| {
+        hover(shell, bell.center());
+        let dot = shell.expect_unclipped("Drag from right of The bell");
+        let corner = bell.dilate(FOCUS_WIDTH).top_right();
+        shell.drag(dot.center(), corner + point(px(160.), px(40.)));
+        shell.expect_focus("Find or create a note");
+    };
+    pull(&mut shell);
+    shell.press("tab tab");
+    shell.expect_focus("Text card");
+    shell.press("enter");
+    shell.expect_unclipped("Text card editor");
+    shell.press("escape");
+    shell.expect_no_target("Text card editor", "Escape ends the visit");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "an empty card and no arrow"
+    );
+    pull(&mut shell);
+    shell.insert_text("The abbot");
+    shell.capture("world-canvas__linked-text-picker__1200x800");
+    shell.resize(960., 640.);
+    shell.expect_unclipped("Text card");
+    shell.capture("world-canvas__linked-text-picker__960x640");
+    shell.resize(1200., 800.);
+    shell.click("Text card");
+    let editor = shell.expect_unclipped("Text card editor");
+    let picture = shell.capture_pixels("world-canvas__linked-text-pending__1200x800");
+    assert_eq!(read(&mut shell, BOARD), original, "nothing is saved yet");
+    let gap = gpui::Bounds::from_corners(
+        point(bell.right() + px(40.), bell.top()),
+        point(editor.left() - px(40.), bell.bottom()),
+    );
+    let line = shell.paints(&picture, gap, crate::gui::theme::colors().accent);
+    assert!(line, "a line goes to the card before its first save");
+    shell.insert_text(" listens");
+    shell.press("escape");
+    use crate::canvas::Side;
+    let joined_from = |shell: &mut Shell, start: Side, words: &str| {
+        let saved = board(shell);
+        let card = saved.cards().last().unwrap();
+        let [edge] = saved.edges() else {
+            panic!("one arrow, got {:?}", saved.edges());
+        };
+        assert_eq!(
+            (&*edge.from, &*edge.to, card.caption()),
+            ("bell", &*card.id, words)
+        );
+        let sides = (edge.from_side, edge.to_side);
+        let expected = (Some(start), Some(Side::Left));
+        assert_eq!(format!("{sides:?}"), format!("{expected:?}"));
+        (card.x, card.y)
+    };
+    let joined = |shell: &mut Shell, words: &str| joined_from(shell, Side::Right, words);
+    assert_eq!(joined(&mut shell, "The abbot listens"), (276 + 160, 40));
+    shell.expect_contains("Added text card and arrow.");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original, "one Undo takes both");
+    // The menu puts it where a linked note goes.
+    shell.right_click("Canvas item The bell");
+    shell.capture("world-canvas__linked-text-menu__1200x800");
+    shell.click(Query::menu("Add linked text"));
+    shell.type_text("The monks");
+    shell.press("escape");
+    assert_eq!(joined(&mut shell, "The monks"), (276 + 120, 0));
+    shell.press("ctrl-z");
+    // The DM empties the saved card, and another program changes the board. The empty card goes with
+    // its arrow, also after a later review. A label or an arrow from the other program keeps it.
+    let mut expected = file.clone();
+    expected["nodes"][0]["color"] = json!("4");
+    for way in ["now", "later", "label", "arrow"] {
+        pull(&mut shell);
+        shell.click("Text card");
+        shell.type_text("Never mind");
+        shell.press("ctrl-s");
+        joined(&mut shell, "Never mind");
+        shell.press("ctrl-a backspace");
+        let mut outside: serde_json::Value =
+            serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        outside["nodes"][0]["color"] = json!("4");
+        match way {
+            "label" => outside["edges"][0]["label"] = json!("Heard at dawn"),
+            "arrow" => {
+                let mut back = outside["edges"][0].clone();
+                back["id"] = json!("back");
+                (back["fromNode"], back["toNode"]) =
+                    (back["toNode"].clone(), back["fromNode"].clone());
+                outside["edges"].as_array_mut().unwrap().push(back);
+            }
+            _ => {}
+        }
+        write(&mut shell, BOARD, &outside.to_string());
+        shell.focus_window_again();
+        if way == "later" {
+            shell.click_through(&["Keep draft", "Review text"]);
+            // A removal that is refused keeps the choice.
+            outside["nodes"][0]["color"] = json!("5");
+            write(&mut shell, BOARD, &outside.to_string());
+            shell.click(crate::design::OVERWRITE_DRAFT);
+            assert_eq!(read(&mut shell, BOARD), outside.to_string());
+            expected["nodes"][0]["color"] = json!("5");
+        }
+        shell.click(crate::design::OVERWRITE_DRAFT);
+        let left: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        if ["now", "later"].contains(&way) {
+            assert_eq!(left["nodes"], expected["nodes"], "{way}");
+            assert_eq!(left["edges"], json!([]), "{way}");
+        } else {
+            assert_eq!(left["edges"], outside["edges"], "{way}");
+            assert_eq!(
+                left["nodes"].as_array().unwrap().last().unwrap()["text"],
+                ""
+            );
+        }
+        shell.press("ctrl-z");
+        assert_eq!(
+            read(&mut shell, BOARD),
+            outside.to_string(),
+            "{way}: one Undo"
+        );
+        write(&mut shell, BOARD, &original);
+        shell.focus_window_again();
+    }
+    // A card from another program can take the place that the picker had, so the arrow starts again.
+    pull(&mut shell);
+    write(&mut shell, BOARD, &expected.to_string());
+    shell.click("Text card");
+    shell.expect_contains("Low water.canvas changed. Draw the arrow again.");
+    shell.expect_no_target("Text card editor", "the place is old");
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    // The first card goes before the first save: the words stay, without an arrow.
+    pull(&mut shell);
+    shell.click("Text card");
+    shell.type_text("Keep these words");
+    let mut gone = file.clone();
+    gone["nodes"].as_array_mut().unwrap().remove(0);
+    write(&mut shell, BOARD, &gone.to_string());
+    shell.focus_window_again();
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    let saved = board(&mut shell);
+    assert_eq!(saved.cards().last().unwrap().caption(), "Keep these words");
+    assert!(saved.edges().is_empty(), "{:?}", saved.edges());
+    // The arrow comes back with a draft, from the side that the DM chose.
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    hover(&mut shell, bell.center());
+    let dot = shell.expect_unclipped("Drag from bottom of The bell");
+    shell.drag(dot.center(), bell.bottom_right() + point(px(200.), px(60.)));
+    shell.click("Text card");
+    shell.type_text("Nine rings");
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart("canvas-text-page", crate::gui::harness::Exit::Crash);
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.open_draft("Text card · Low water · Nine rings · World");
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    joined_from(&mut shell, Side::Bottom, "Nine rings");
     // The link opens its note.
     shell.click(Query::link("Mara Venn"));
     assert!(shell.read_app(|app| app.lookup.drawn()));
@@ -3412,11 +3603,16 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         shell.read_app(|app| matches!(app.lookup.showing(), Showing::Entry(_)))
     };
     let by = point(px(60.), px(40.));
-    middle_drag(&mut shell, link, by);
+    middle_drag(&mut shell, link, link + by);
     let moved = shell.expect_unclipped(Query::link("Mara Venn")).center();
     assert_eq!(moved, link + by);
     assert!(!shown(&mut shell), "a drag only pans");
-    middle_drag(&mut shell, moved, point(px(0.), px(0.)));
+    middle_drag(&mut shell, moved, moved);
+    assert!(
+        !shown(&mut shell),
+        "also a drag that comes back to the link"
+    );
+    shell.button_at(moved, gpui::MouseButton::Middle, Default::default());
     assert!(shown(&mut shell), "a click opens the note");
 }
 
@@ -3727,6 +3923,13 @@ fn selected_cards_move_and_leave_together() {
     assert_eq!(added.len(), 10);
     shell.expect_focus("Canvas item Far bank");
     shell.expect_target("Resize Far bank", "ready to resize");
+    // Shift+2 shows the group that has the keyboard, and leaves the keyboard there.
+    let ends = ["Resize the top left of Far bank", "Resize Far bank"];
+    shell.press("shift-2");
+    let [start, end] = ends.map(|name| shell.expect_unclipped(name).center());
+    let middle = shell.expect_unclipped("Canvas area").center();
+    assert!(((start + end) * 0.5 - middle).magnitude() <= 8.);
+    shell.expect_focus("Canvas item Far bank");
     shell.press("ctrl-z ctrl-z");
     assert_eq!(read(&mut shell, BOARD), before);
 
@@ -3767,6 +3970,15 @@ fn selected_cards_move_and_leave_together() {
         shell.click_at_with(empty, held);
         shell.expect_unclipped("Remove 3 cards");
     }
+    // The selected cards, not the group, and clear of their actions.
+    shell.right_click("Canvas item over");
+    shell.click(Query::menu("Fit these cards"));
+    let actions = shell.expect_unclipped("Canvas actions");
+    for id in ["one", "two", "over"] {
+        let card = shell.expect_unclipped(format!("Canvas item {id}").as_str());
+        assert!(!card.intersects(&actions), "{id}");
+    }
+    shell.click("Fit");
     let line = shell.expect_unclipped("Canvas item one").center().x;
     shell.click_at(point(line, name.center().y));
     shell.expect_target("Remove arrow", "the arrow takes the click on the name");
@@ -4693,13 +4905,44 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     );
     // The middle button pans over a card.
     let by = point(px(60.), px(40.));
-    middle_drag(&mut shell, part.center(), by);
+    middle_drag(&mut shell, part.center(), part.center() + by);
     assert_eq!(quay(&mut shell).origin, part.origin + by);
     assert_eq!(
         read(&mut shell, BOARD),
         original,
         "the card stays in its place"
     );
+    shell.press("@");
+    assert_eq!(quay(&mut shell), part, "some layouts send @ for Shift+2");
+    shell.press("shift-1");
+    assert_eq!(quay(&mut shell), fit);
+    // At a low zoom the cards keep their least size, and the furthest one stays whole.
+    let card = |id: &str, x: i32, y: i32| json!({"id":id,"type":"text","text":id,"x":x,"y":y,"width":200,"height":120});
+    let far =
+        json!({"nodes": [card("near", 0, 0), card("east", 20000, 0), card("south", 0, 20000)]});
+    write(&mut shell, BOARD, &far.to_string());
+    shell.focus_window_again();
+    shell.press("ctrl-a shift-2");
+    for id in ["near", "east", "south"] {
+        shell.expect_unclipped(format!("Canvas item {id}").as_str());
+    }
+    // A card with the shape of the board leaves no side free. Its actions stay above it.
+    let (width, height) = (
+        area.size.width.as_f32() * 2.,
+        area.size.height.as_f32() * 2.,
+    );
+    let mut large = card("large", 0, 0);
+    (large["width"], large["height"]) = (json!(width as i32), json!(height as i32));
+    write(&mut shell, BOARD, &json!({"nodes": [large]}).to_string());
+    shell.focus_window_again();
+    shell.press("ctrl-a shift-1 ctrl-- ctrl-- ctrl-- shift-2");
+    let large = shell.expect_unclipped("Canvas item large");
+    let actions = shell.expect_unclipped("Canvas actions");
+    assert!(actions.bottom() <= large.top() && large.top() > area.top());
+    assert!(large.size.height > area.size.height * 0.8);
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    shell.click("Card Old quay");
     shell.press("shift-1");
     assert_eq!(quay(&mut shell), fit);
     shell.expect_unclipped("Canvas card Nell");
@@ -6394,6 +6637,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         "Edit text",
         "Make a World note…",
         "Draw arrow",
+        "Add linked text",
         "Add linked note…",
     ] {
         shell.expect_no_target(one, "an action of one card");

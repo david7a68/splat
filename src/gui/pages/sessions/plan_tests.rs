@@ -4487,6 +4487,51 @@ fn choose_the_session_before_starting_a_planned_fight() {
 }
 
 #[test]
+fn a_long_session_leaves_room_for_initiative() {
+    let views = crate::gui::harness::layouts("plan-setup-title", Seed::Campaign, |shell| {
+        let title = "Wolves at the Ford Below the Burning Shrine Road";
+        plan_open(shell, title);
+        set_plan_text(shell, "- [[Shrine of Cinders]]\n");
+        let first = shell.selected_session().unwrap();
+        let south = south_session(shell);
+        shell.play_shown(first);
+        shell.open_session(Some(south.id));
+        shell.click_through(&["Start fight: Shrine of Cinders", "Use plan"]);
+        assert_eq!(shell.explicit_play(), Some(south.id));
+        let label = format!(
+            "Session 1: {title} (South/{})",
+            crate::sessions::path_name(&south.path)
+        );
+        let name = shell.expect_unclipped(Query::under("run-setup-session", &label));
+        let why = shell.read_app(|app| app.encounters.run().unwrap().setup_blocked().unwrap());
+        let ready = shell.expect_unclipped(Query::under("run-setup-ready", &why));
+        shell.capture_layout("plan-setup-title");
+        let message = shell.drawn_in(ready);
+        assert!(
+            message.contains("Brannoch Vale"),
+            "initiative reason: {message}"
+        );
+        assert!(!name.intersects(&ready), "session and readiness overlap");
+        let shown = shell.drawn_in(name);
+        assert!(shown.starts_with("South/Session 1 - Wolves"), "{shown}");
+        shell.hint_at(name.center(), &label);
+        (
+            shown.chars().count(),
+            message.chars().count(),
+            message == why,
+        )
+    });
+    // Wide rosters move the destination beside the title and give readiness its own line.
+    assert!(views.minimum.0 < views.compact.0, "{views:?}");
+    assert!(views.compact.1 < views.desktop.1, "{views:?}");
+    assert!(
+        views.desktop.2 && views.tall.2 && views.full_4k.2,
+        "{views:?}"
+    );
+    assert!(views.desktop.0 <= views.full_4k.0, "{views:?}");
+}
+
+#[test]
 fn the_fight_choice_distinguishes_identically_named_sessions() {
     let mut shell = Shell::sized("plan-fight-folders", Seed::Campaign, 960., 640.);
     plan_open(&mut shell, "Harbor");

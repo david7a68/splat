@@ -509,10 +509,10 @@ impl Sessions {
         dated: Option<&str>,
         settings: &ProcessingSettings,
     ) -> Option<String> {
-        let label = self.label_of(request.session)?;
+        let label = self.distinct_name(request.session)?;
         let other = match request.switch_from {
             Some(id) => {
-                let active = self.label_of(id).map(|name| format!("“{name}”"));
+                let active = self.distinct_name(id).map(|name| format!("“{name}”"));
                 let active = active.as_deref().unwrap_or("the missing session");
                 match request.fight {
                     Some(_) => format!(
@@ -698,7 +698,7 @@ impl Sessions {
     }
 
     fn recording_session_label(&self, session: Uuid) -> String {
-        self.label_of(session)
+        self.distinct_name(session)
             .unwrap_or_else(|| "this session".to_owned())
     }
 
@@ -747,7 +747,11 @@ impl Sessions {
             return None;
         };
         let file = || crate::sessions::path_name(&draft.path);
-        let label = self.label_of(session).unwrap_or_else(file);
+        // Keep the folder path out of the speech hint and the processing context.
+        let label = self
+            .gv_selected_note()
+            .map(Note::label)
+            .unwrap_or_else(file);
         let events = recorded_events(book, session);
         let context = recording_context(&label, draft.body.as_str(), &events);
         Some((label, context))

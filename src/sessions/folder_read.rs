@@ -22,10 +22,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(super) fn relative_to(path: &Path, root: Option<&Path>) -> String {
-    let short = root.and_then(|root| path.strip_prefix(root).ok());
-    short.unwrap_or(path).display().to_string()
-}
+pub(super) use splat_content_ui::session_notes::relative_note_path as relative_to;
 
 fn changed(any: bool) -> Changed {
     if any { Changed::Yes } else { Changed::No }
@@ -421,6 +418,10 @@ impl SessionFolder {
 
     pub(super) fn matches(&self, words: &str) -> super::search::Matches {
         self.words.find(words)
+    }
+
+    pub(super) fn rows(&self) -> &HashMap<Uuid, usize> {
+        self.words.rows()
     }
 
     pub(super) fn shared_number(&self, number: u32) -> bool {

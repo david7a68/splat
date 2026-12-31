@@ -16,7 +16,7 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, S, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{FILTERS, Session, short_session};
+use crate::timeline::page::{FILTERS, Session};
 use crate::timeline::{Insertion, Kind, Shape};
 use crate::{Page, timeline};
 use gpui::{
@@ -563,11 +563,9 @@ fn added(root: &mut SplatRoot, id: String) {
     app.timeline_page.reveal_new(&id, &mut app.timeline);
     let at = app.timeline.position(&id);
     let to = at.and_then(|at| app.timeline.events()[at].session);
-    let to = to.and_then(|id| pickers::session_words(root, id));
-    let app = &mut root.app;
+    let to = app.sessions.added_to_name(to);
     let runs = &app.timeline_page.plan_names.saved_runs;
-    let to = to.as_deref().map(short_session);
-    app.timeline.record_added(&id, to, runs);
+    app.timeline.record_added(&id, to.as_deref(), runs);
     app.timeline.offer_full_hp(&id);
 }
 
@@ -815,13 +813,21 @@ pub(super) fn choices(
 }
 
 fn session_name(root: &SplatRoot, id: Option<uuid::Uuid>) -> String {
-    let words = id.and_then(|id| pickers::session_words(root, id));
-    words.map_or("No session".to_owned(), |words| {
-        short_session(&words).to_owned()
-    })
+    root.app
+        .sessions
+        .added_to_name(id)
+        .unwrap_or_else(|| "No session".to_owned())
 }
 
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
+
+/// A shared number needs more room. Let a long choice wrap before it crowds out the search.
+fn session_width(window: &Window, label: &str, minimum: Pixels, width: Pixels) -> Pixels {
+    let words = kit::measure::width(window, crate::gui::theme::Type::Body, label);
+    (words + crate::gui::theme::ICON_SLOT + S * 2. + XS)
+        .min(width / 2.)
+        .max(minimum)
+}
 
 fn no_sessions(root: &SplatRoot) -> &'static str {
     let sessions = &root.app.sessions;
@@ -829,7 +835,11 @@ fn no_sessions(root: &SplatRoot) -> &'static str {
 }
 
 /// The session of new events, with the way back to the one that plays.
-fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn destination(
+    root: &mut SplatRoot,
+    picker_width: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
         let new = pickers::new_session("timeline-create-session", root, cx);
         let none = kit::secondary_text(no_sessions(root));
@@ -853,16 +863,19 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         cx,
     )
     .clear("No session")
-    .width(DESTINATION_WIDTH)
+    .width(picker_width)
     .chosen(name(current), current.map(Session::Named));
     let back = (current != playing).then(|| {
-        kit::Link::new("timeline-return-to-play", format!("Use {}", name(playing))).on_click(
-            kit::clicked(cx, |root| root.app.sessions.follow_play_for_events()),
-        )
+        kit::Link::new("timeline-return-to-play", format!("Use {}", name(playing)))
+            .wrap()
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.follow_play_for_events()
+            }))
     });
     kit::h_flex()
         .id("timeline-destination")
-        .flex_none()
+        .flex_wrap()
+        .max_w_full()
         .with_tooltip(
             "New events go here until you leave Timeline. Play stays in the same session.",
         )
@@ -874,7 +887,7 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
 }
 
 /// The room of `destination` on its line.
-fn destination_width(root: &mut SplatRoot, window: &Window) -> Pixels {
+fn destination_width(root: &mut SplatRoot, picker_width: Pixels, window: &Window) -> Pixels {
     use crate::gui::theme::Type;
     use kit::measure::width;
     if root.app.timeline_page.session_choices.is_empty() {
@@ -892,7 +905,7 @@ fn destination_width(root: &mut SplatRoot, window: &Window) -> Pixels {
         let back = format!("Use {}", session_name(root, playing));
         S + width(window, Type::Body, &back)
     });
-    to + DESTINATION_WIDTH + back.unwrap_or_default()
+    to + picker_width + back.unwrap_or_default()
 }
 
 fn add_controls(
@@ -914,7 +927,13 @@ fn add_controls(
     };
     let blocked = root.app.timeline.add_blocked();
     let session = destination_id(root, None);
-    let destination_room = destination_width(root, window) + M;
+    let picker_width = session_width(
+        window,
+        &session_name(root, session),
+        DESTINATION_WIDTH,
+        width,
+    );
+    let destination_room = destination_width(root, picker_width, window) + M;
     let button = |kind: Kind| {
         let button = match kind {
             Kind::Day => {
@@ -979,7 +998,7 @@ fn add_controls(
         )
         .children(more)
         .children(popup.map(|menu| div().absolute().bottom_0().child(menu)));
-    let destination = destination(root, cx);
+    let destination = destination(root, picker_width, cx);
     if empty {
         return super::page_empty(
             Page::Timeline,
@@ -1016,10 +1035,16 @@ fn filters(
             root.app.timeline_page.filters.kind = *index;
         }),
     );
+    let key = filters.session;
+    let words = key.map_or_else(
+        || "All sessions".to_owned(),
+        |key| session_name(root, key.id()),
+    );
+    let session_width = session_width(window, &words, SESSION_WIDTH, width);
     let reserved = if page.session_choices.is_empty() {
         px(0.)
     } else {
-        S + SESSION_WIDTH
+        S + session_width
     };
     // The tabs give way to one button before the search is too short for its words.
     let (tabs, _) = tabs.fit(width - L - SEARCH_LEAST - reserved, window);
@@ -1031,11 +1056,6 @@ fn filters(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.timeline_page.filters.search = words.to_owned();
         }));
-    let listed = filters.session;
-    let listed = listed.and_then(|key| Some((page.session_choices.get(&key)?.words, key)));
-    let (words, key) = listed.map_or(("All sessions".to_owned(), None), |(words, key)| {
-        (short_session(&words).to_owned(), Some(key))
-    });
     let session = (!page.session_choices.is_empty()).then(|| {
         pickers::session(
             "timeline-session-filter",
@@ -1047,7 +1067,7 @@ fn filters(
             cx,
         )
         .clear("All sessions")
-        .width(SESSION_WIDTH)
+        .width(session_width)
         .chosen(words, key)
     });
     let search = div().flex_1().min_w_0().child(keys.field(search, cx));

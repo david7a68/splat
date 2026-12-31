@@ -2272,6 +2272,48 @@ fn the_log_of_a_resumed_fight_has_its_own_lines() {
 }
 
 #[test]
+fn choose_the_session_file_for_rewards_and_undo_from_world() {
+    let mut shell = Shell::sized("run-reward-folders", Seed::Loot, 960., 1080.);
+    sessions::new_session_on_page(&mut shell, "Harbor");
+    let first = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    let south = sessions::south_session(&mut shell);
+    let name = crate::sessions::path_name(&first.path);
+    let root = format!("Session 1: Harbor ({name})");
+    let target = format!("Session 1: Harbor (South/{name})");
+    let read = || [&first.path, &south.path].map(|path| fs::read(path).unwrap());
+    let before = read();
+    open_saved(&mut shell, crate::fixtures::RUN_VAULT);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+    shell.update_app(|app| {
+        let id = app.encounters.run().unwrap().id();
+        let event = app.timeline.of_run(id).next().unwrap().1.id.clone();
+        app.timeline.edit_event(&event, |event| {
+            event.move_run_to(first.id);
+            event.record_play(Some(south.id), 10);
+        });
+        app.timeline.save();
+    });
+    shell.click("Session for rewards");
+    shell.expect_unclipped(Query::menu(&root));
+    shell.expect_unclipped(Query::menu(&target));
+    shell.capture_step("run-reward-folders__choose");
+    shell.click(Query::menu(&target));
+    let value = shell.expect_unclipped("Session for rewards value");
+    assert_eq!(shell.drawn_in(value), target);
+    shell.capture_step("run-reward-folders__chosen");
+    shell.click("Add rewards");
+    let added = read();
+    assert_eq!(added[0], before[0]);
+    assert_ne!(added[1], before[1]);
+    shell.click("World");
+    shell.press("ctrl-z");
+    shell.expect_contains(&format!("{target} · Rewards for"));
+    assert_eq!(read(), added, "the first press only names the change");
+    shell.press("ctrl-z");
+    assert_eq!(read(), before);
+}
+
+#[test]
 fn loot_and_xp_go_to_the_session_note_and_back() {
     let mut shell = Shell::new("run-loot", Seed::Loot);
     sessions::new_session_on_page(&mut shell, "Below the lake");

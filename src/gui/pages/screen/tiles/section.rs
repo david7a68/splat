@@ -357,14 +357,9 @@ fn source(
     // Sessions owns the file of the note open there, also when it could not open it.
     let file = campaign.path.join(path);
     if let Some(session) = root.app.sessions.gv_selected()
-        && let Some(note) = root.app.sessions.gv_note_of(session)
+        && let Some((note, name)) = root.app.sessions.gv_labeled_note(session)
         && note.path == file
     {
-        let label = note.label();
-        let name = match (&index, at) {
-            (Some(index), Some(at)) => index.items[at].entry.name.clone(),
-            _ => label,
-        };
         let words = root.app.sessions.gv_note_snapshot();
         let words = words.ok_or_else(|| not_opened(root, session))?;
         return Ok(Source::of(NoteDraft::Session(session), Some(name), words));
@@ -373,7 +368,11 @@ fn source(
         return Err(no_file());
     };
     let item = &index.items[at];
-    let name = item.entry.name.clone();
+    let name = if item.note_role() == Some(crate::world::Role::Session) {
+        index.reader_title(item).to_owned()
+    } else {
+        item.entry.name.clone()
+    };
     let texts = &root.app.world_notes;
     let editable = crate::world::edit::editable(item, &index);
     let file = NoteFile::of(&item.entry);
@@ -428,9 +427,9 @@ fn source(
 }
 
 fn not_opened(root: &mut SplatRoot, session: Uuid) -> Stop {
-    let note = root.app.sessions.gv_note_of(session);
-    note.map_or(Stop::NoNote, |note| {
-        Stop::NotOpened(note.label(), note.path.clone())
+    let note = root.app.sessions.gv_labeled_note(session);
+    note.map_or(Stop::NoNote, |(note, label)| {
+        Stop::NotOpened(label, note.path.clone())
     })
 }
 
@@ -772,9 +771,9 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             let named = match (&source.note, &source.name) {
                 (NoteId::Read(file), Some(name)) => Some((name.clone(), file.clone())),
                 _ => session.and_then(|session| {
-                    let note = app.sessions.gv_note_of(session)?;
+                    let (note, label) = app.sessions.gv_labeled_note(session)?;
                     let file = sessions::note::document(&app.campaigns, &note.path)?;
-                    Some((note.label(), file))
+                    Some((label, file))
                 }),
             };
             if let Some((name, file)) = named {

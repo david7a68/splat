@@ -233,8 +233,9 @@ pub(super) fn render(
     let source = choices(root, Some(owner.1).filter(|id| *id != NEW));
     let sessions = &root.app.sessions;
     let note = &sessions.gv_notes()[place];
+    let label = sessions.distinct_label(note);
     let picker = kit::Picker::new("comparison-session", "Comparison session", source, cx)
-        .chosen(note.label(), Some(note.id));
+        .chosen(label.clone(), Some(note.id));
     let picker = if room < theme::PANEL_MIN_WIDTH + theme::L * 2. {
         picker.stacked_rows(theme::READER_MEASURE)
     } else {
@@ -288,7 +289,7 @@ pub(super) fn render(
                     kit::Button::quiet("comparison-open", "Open")
                         .density(crate::gui::theme::Density::Read)
                         .name("Open compared session")
-                        .hint(format!("Open {} to edit", note.label()))
+                        .hint(format!("Open {label} to edit"))
                         .blocked(super::locked(root))
                         .on_click(kit::clicked(cx, move |root| {
                             if page(root).is_some_and(|page| page.owner == owner)
@@ -338,10 +339,7 @@ pub(super) fn render(
         }
         None => kit::Message::new(
             kit::Tone::Error,
-            format!(
-                "Splat could not read {}. The file changed or is unavailable.",
-                note.label()
-            ),
+            format!("Splat could not read {label}. The file changed or is unavailable."),
         )
         .action(
             kit::Button::secondary("retry-comparison", "Try again")

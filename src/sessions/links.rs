@@ -154,14 +154,14 @@ impl Sessions {
         let file = |path| Path::strip_prefix(path, folder).unwrap_or(path);
         let notes = self.notes.iter();
         notes
-            .map(|note| (note.id, file(&note.path), note.label()))
+            .map(|note| (note.id, file(&note.path), self.distinct_label(note)))
             .collect()
     }
 
     pub fn links(&self) -> Vec<SessionLink> {
         let link = |note: &Note| SessionLink {
             id: note.id,
-            label: note.label(),
+            label: self.distinct_label(note),
         };
         self.notes.iter().map(link).collect()
     }
@@ -193,7 +193,7 @@ impl Sessions {
             for note in self.notes.iter() {
                 for id in self.mentions_of(note.id) {
                     let mentioned = events.entry(id.clone()).or_default();
-                    mentioned.notes.push((note.id, note.label()));
+                    mentioned.notes.push((note.id, self.distinct_label(note)));
                 }
                 let open = self.open_draft(note.id);
                 let edited =
@@ -365,9 +365,10 @@ impl Sessions {
         );
     }
 
-    fn file_name_of(&mut self, id: Uuid) -> String {
-        let note = self.gv_note_of(id);
-        note.map_or_else(String::new, |note| crate::sessions::path_name(&note.path))
+    fn file_name_of(&self, id: Uuid) -> String {
+        self.place_of(id)
+            .map(|at| self.relative_file(&self.notes[at].path))
+            .unwrap_or_default()
     }
 
     /// Unsent notes, forms, scenes and Timeline events that a file action must leave alone.
@@ -380,7 +381,6 @@ impl Sessions {
             .map(|(_, draft)| of(&draft.path, draft.body.as_str().to_owned()))
             .collect();
         // A parked form can outlive a move. Resolve each owner in the current folder.
-        self.note_places();
         let session = |id: Option<Uuid>, words: String| {
             let at = id.and_then(|id| self.place_of(id));
             let path = at.map_or(Path::new(""), |at| &self.notes[at].path);
@@ -456,7 +456,7 @@ impl Sessions {
         let rename = |note: &&Note| crate::sessions::rename_links_in_file(&note.path, old, new);
         let kept: Vec<_> = others
             .filter(|note| rename(note).is_err())
-            .map(Note::label)
+            .map(|note| self.distinct_label(note))
             .collect();
         if !kept.is_empty() {
             let kept = kept.join(", ");
@@ -524,12 +524,17 @@ impl Sessions {
         let body = self.open_draft(note.id).map(|draft| draft.body.as_str());
         let body = body.or_else(|| self.folder_read.body_of(note.id))?;
         let body = without_own_heading(body, note, self.campaign_names());
+        // Keep the title for heading matches. Recent shows the detail beside equal titles.
+        let file = self
+            .shares_label(note.id)
+            .then(|| self.relative_file(&note.path));
         Some(Written {
             title: note.label(),
-            detail: match &*note.date {
-                "" => "Session note".to_owned(),
-                date => format!("Session note · {date}"),
-            },
+            detail: design::joined([
+                file.as_deref().unwrap_or_default(),
+                "Session note",
+                &note.date,
+            ]),
             text: words_to_read(body).into(),
             place: WrittenIn::Session(note.id),
         })

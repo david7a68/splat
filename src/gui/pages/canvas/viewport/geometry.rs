@@ -3,6 +3,7 @@
 use super::{CARD_HEIGHT, CARD_WIDTH};
 use crate::canvas::{Board, Card, Edge, Frame};
 use crate::design::memo::Revision;
+use crate::gui::kit;
 use crate::gui::theme::{self, S, Type, TypeFace};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
 use std::collections::HashMap;
@@ -12,6 +13,11 @@ type Rect = Bounds<Pixels>;
 
 pub(super) fn minimum() -> Pixels {
     theme::MIN_TARGET + theme::FOCUS_WIDTH * 2.
+}
+
+/// The height of the actions that float beside the selected cards.
+pub(super) fn bar() -> Pixels {
+    kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.
 }
 
 #[derive(Clone)]
@@ -31,9 +37,47 @@ pub(super) struct Layout {
     pub arrow_checks: std::cell::Cell<usize>,
 }
 
-struct Grid {
+/// The room that some cards take in the file.
+#[derive(Clone, Copy, Default)]
+pub(in crate::gui::pages::canvas) struct Part {
     spread: Rect,
+    /// The furthest left and top edges. At a low zoom a card there keeps its minimum size.
     last: Point<Pixels>,
+}
+
+impl Part {
+    pub fn of<'a>(cards: impl IntoIterator<Item = &'a Card>) -> Option<Self> {
+        let parts = cards.into_iter().map(|card| {
+            let spread = bounds(card);
+            let last = spread.origin;
+            Self { spread, last }
+        });
+        parts.reduce(|a, b| Self {
+            spread: a.spread.union(&b.spread),
+            last: a.last.max(&b.last),
+        })
+    }
+
+    /// The largest zoom that shows all of it in this room, up to 100%.
+    fn scale(&self, room: Size<Pixels>) -> f32 {
+        let last = self.last - self.spread.origin;
+        (room.width / self.spread.size.width)
+            .min(room.height / self.spread.size.height)
+            .min((room.width - minimum()) / last.x)
+            .min((room.height - minimum()) / last.y)
+            .min(1.)
+    }
+
+    /// As drawn at this zoom, before the shift of the plane.
+    fn drawn(&self, scale: f32) -> Rect {
+        let last = self.last * scale + point(minimum(), minimum());
+        let end = (self.spread.bottom_right() * scale).max(&last);
+        Rect::from_corners(self.spread.origin * scale, end)
+    }
+}
+
+struct Grid {
+    all: Part,
     cell: Size<Pixels>,
     cards: HashMap<(i32, i32), Vec<usize>>,
     groups: Vec<usize>,
@@ -53,20 +97,15 @@ fn in_file(frame: Frame) -> Rect {
 
 impl Grid {
     fn new(board: &Board) -> Self {
-        let mut spread = board.cards().first().map(bounds).unwrap_or_default();
-        let mut last = spread.origin;
         let mut cell = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         for card in board.cards() {
             let rect = bounds(card);
-            spread = spread.union(&rect);
-            last = last.max(&rect.origin);
             if !card.is_group() {
                 cell = cell.max(&rect.size);
             }
         }
         let mut layout = Self {
-            spread,
-            last,
+            all: Part::of(board.cards()).unwrap_or_default(),
             cell,
             cards: HashMap::new(),
             groups: Vec::new(),
@@ -87,7 +126,7 @@ impl Grid {
     }
 
     fn cell_of(&self, at: Point<Pixels>) -> (i32, i32) {
-        let at = at - self.spread.origin;
+        let at = at - self.all.spread.origin;
         (
             (at.x / self.cell.width) as i32,
             (at.y / self.cell.height) as i32,
@@ -142,10 +181,9 @@ impl Layout {
         }
         self.scale = scale;
         let margin = point(S, S);
-        let spread = self.grid.spread;
-        self.shift = (margin - spread.origin * scale).max(&origin);
-        let targets = self.grid.last * scale + point(minimum(), minimum());
-        let mut end = (spread.bottom_right() * scale).max(&targets);
+        let drawn = self.grid.all.drawn(scale);
+        self.shift = (margin - drawn.origin).max(&origin);
+        let mut end = drawn.bottom_right();
         if let Some(tree) = self.routes.get()
             && !self.grid.edges.is_empty()
         {
@@ -159,32 +197,28 @@ impl Layout {
 
     pub fn zoom(&mut self, act: super::Zoom, anchor: Point<Pixels>, scroll: &ScrollHandle) {
         use super::Zoom;
-        let spread = self.grid.spread;
-        let room = self
-            .room
-            .map(|side| (side - S * 2.).max(minimum() + px(1.)));
-        let last = self.grid.last - spread.origin;
-        let fit = (room.width / spread.size.width)
-            .min(room.height / spread.size.height)
-            .min((room.width - minimum()) / last.x)
-            .min((room.height - minimum()) / last.y)
-            .min(1.);
+        // The actions of the cards in a part float above them. Without that room the actions take a
+        // line of their own under the board, and the board gets smaller.
+        let room = |above: Pixels| {
+            let room = self.room - size(px(0.), above);
+            room.map(|side| (side - S * 2.).max(minimum() + px(1.)))
+        };
+        let all = self.grid.all;
+        let fit = all.scale(room(px(0.)));
         let under = self.world(anchor - scroll.offset());
         let scale = match act {
             Zoom::Fit => fit,
-            Zoom::Part(frame) => {
-                let part = in_file(frame).size;
-                (room.width / part.width)
-                    .min(room.height / part.height)
-                    .min(1.)
-            }
+            Zoom::Part(part) => part.scale(room(bar())),
             Zoom::Actual => 1.,
             Zoom::By(factor) => (self.scale * factor).clamp(0.25_f32.min(fit).min(self.scale), 1.),
         };
         let origin = match act {
-            Zoom::Fit => point(S, S) - spread.origin * scale,
-            Zoom::Part(frame) => {
-                Rect::new(Point::default(), self.room).center() - in_file(frame).center() * scale
+            Zoom::Fit => point(S, S) - all.spread.origin * scale,
+            Zoom::Part(part) => {
+                let drawn = part.drawn(scale);
+                let middle = Rect::new(Point::default(), self.room).center();
+                let at = middle - Point::from(drawn.size) * 0.5;
+                at.max(&point(S, S + bar())) - drawn.origin
             }
             _ => anchor - under * scale,
         };
@@ -198,7 +232,7 @@ impl Layout {
         // Card sizes scale, but the label, arrowhead and separation do not.
         // Measure the actual routes again if the outermost one needs more room.
         let room = self.room.map(|v| (v - S * 2.).max(minimum()));
-        let spread = self.grid.spread;
+        let spread = self.grid.all.spread;
         for attempt in 0..3 {
             let routes = self
                 .routes

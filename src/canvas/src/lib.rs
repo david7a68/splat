@@ -357,6 +357,12 @@ pub struct TextCard {
     pub id: String,
     pub at: Option<(i32, i32)>,
     pub words: String,
+    /// The card and the side that an arrow to this new card starts from.
+    #[serde(default)]
+    pub from: Option<(String, Side)>,
+    /// This draft made the card. It stays true after the first save.
+    #[serde(default)]
+    pub made: bool,
     base: Print,
     #[serde(skip)]
     pub wrote: Option<Wrote>,
@@ -369,6 +375,8 @@ impl TextCard {
             id: crate::hermetic::new_uuid().simple().to_string(),
             at: Some(at),
             words,
+            from: None,
+            made: true,
             base: Print::of(&board.bytes),
             wrote: None,
         }
@@ -383,9 +391,27 @@ impl TextCard {
             id: id.to_owned(),
             at: None,
             words: words.clone(),
+            from: None,
+            made: false,
             base: Print::of(&board.bytes),
             wrote: None,
         })
+    }
+
+    /// This draft made the card and has no words now, and the card has no arrow but the one that came
+    /// with it. An arrow or a label from another program keeps the card.
+    pub fn emptied(&self, board: &Board) -> bool {
+        let from = self.from.as_ref().map(|(from, _)| from.as_str());
+        let mut edges = board.layout.document.edges.iter();
+        self.made
+            && self.words.is_empty()
+            && board.card(&self.id).is_some()
+            && edges.all(|edge| {
+                let ends = [&edge["fromNode"], &edge["toNode"]].map(Value::as_str);
+                let label = edge["label"].as_str().unwrap_or_default();
+                !ends.contains(&Some(&self.id))
+                    || label.is_empty() && from.is_some() && ends == [from, Some(&self.id)]
+            })
     }
 
     pub fn current(&self, board: &Board) -> bool {
@@ -412,12 +438,24 @@ impl TextCard {
             return Ok(());
         }
         match (board.card(id), self.at) {
-            (None, Some((x, y))) => board.change(("Added", "add"), "text card", |doc| {
-                doc.nodes.push(Item::new(json!({
-                    "type": "text", "id": id, "text": words, "x": x, "y": y,
-                    "width": width, "height": height
-                })));
-            })?,
+            (None, Some((x, y))) => {
+                // Without its first card there is no arrow. The words stay.
+                let arrow = self.from.as_ref().and_then(|(from, side)| {
+                    let to = (x, y, width, height);
+                    board.arrow(from, id, "", Some(*side), to).ok()
+                });
+                let object = match arrow {
+                    Some(_) => "text card and arrow",
+                    None => "text card",
+                };
+                board.change(("Added", "add"), object, |doc| {
+                    doc.nodes.push(Item::new(json!({
+                        "type": "text", "id": id, "text": words, "x": x, "y": y,
+                        "width": width, "height": height
+                    })));
+                    doc.edges.extend(arrow);
+                })?;
+            }
             (
                 Some(Card {
                     content: Content::Text(old),
@@ -1558,8 +1596,10 @@ mod tests {
             assert_eq!(TextCard::open(&board, &card.id).unwrap().words, card.words);
             assert_eq!(board.card(&card.id).unwrap().height, height);
         }
-        let mut recovered: TextCard =
-            serde_json::from_value(serde_json::to_value(&card).unwrap()).unwrap();
+        let mut draft = serde_json::to_value(&card).unwrap();
+        // A draft from before an arrow could start a text card.
+        draft.as_object_mut().unwrap().remove("from").unwrap();
+        let mut recovered: TextCard = serde_json::from_value(draft).unwrap();
         card.wrote.unwrap().act.undo().unwrap();
         board.refresh().unwrap();
         assert_eq!(
