@@ -4650,8 +4650,10 @@ give each conflict a `Review <name>` link to that participant. Show shared advic
 
 A session folder can have notes that Splat did not make, for example in an Obsidian vault. While the campaign has
 no session, the Session page lists them all in a box that scrolls: number, date, title and the file with its
-folder. The list uses the width of the page. A long path keeps its end, so the file name
-stays in view. Below the list, before `New session…`, the button counts only the numbered notes,
+folder. The list uses the width of the page and fits as many whole rows as it can above the buttons.
+Page Up and Page Down move by that many rows. A long path keeps its end, so the file name
+stays in view. The screen reader names the file and gives the number, any repeat count, date and title
+from the row, or says `World note`. Below the list, before `New session…`, the button counts only the numbered notes,
 even after they scroll out of view (`Use 2 numbered notes as sessions`). Splat writes only on the press.
 
 - The file name determines which notes can become sessions (`sessions/old_notes.rs`). The list uses the
@@ -4668,7 +4670,9 @@ even after they scroll out of view (`Use 2 numbered notes as sessions`). Splat w
   before it goes along. A file that changed after that read takes no part: Splat says why, and offers
   `Use the rest as sessions`. This retries only files left from that review. If a repair changes a number,
   title or date, show the file and the new values before the DM tries again. Keep the button after another
-  failed attempt while files remain.
+  failed attempt while files remain. If only new or renamed numbered notes remain, explain how to use
+  `Undo use as sessions` before editing to review them. Never include a new path in a retry.
+  When a file stops the change, a retry, Undo or Redo, name it with its path in the session folder.
 - Undo gives all the exact files back. If a file changed or a new session has work that needs its ID,
   keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
   words typed while the files change.
@@ -5585,6 +5589,7 @@ one session that every tile reads:
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
   of today or the newest.
 - The bar is one line in each state, so the name of the session gives way and shows whole on hover.
+  For a session without a date, leave out the date and its separator.
   Under 1,000 px of page width, `⋯` also has the paused fight and the **End play** of a session that
   waits. Show **Paused N** beside the dots while the menu holds paused fights.
   In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of

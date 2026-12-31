@@ -521,9 +521,14 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     };
     let index = root.pages.sessions.old_index.of(rows, ids);
     let height = theme::Density::Scan.row();
+    // The introduction can wrap. Measure the space between the headings and the
+    // actions, then give Page Down and the list the same number of whole rows.
+    let page = window.use_keyed_state("old-notes-page", cx, move |window, _| {
+        (window.viewport_size().height / height) as usize
+    });
     let keys = kit::Keys::new(
-        rows.len(),
-        (window.viewport_size().height * 0.4 / height) as usize,
+        total,
+        *page.read(cx),
         |root: &mut SplatRoot| &mut root.pages.sessions.old_keys,
         move |_| std::rc::Rc::clone(&index),
         |_, _, _, _| true,
@@ -532,25 +537,34 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let draw = move |_: &mut SplatRoot, at: usize, _: &mut Window, _: &mut Context<_>| {
         let row = visible.get(at)?;
         let (c, file) = (theme::colors(), row.file.clone());
-        let cell = |words: String| kit::text::one_line(theme::Type::Small, c.muted, words);
-        let number = match row.number {
-            None => cell("World note".to_owned()),
-            Some(n) if row.uses > 1 => {
-                let words = match row.uses {
-                    2 => format!("{n} · twice"),
-                    count => format!("{n} · {count} files"),
-                };
-                kit::text::one_line(theme::Type::Body, c.result.warning, words)
-            }
-            Some(n) => kit::text::one_line(theme::Type::Body, c.text, n.to_string()),
+        let (number, face, ink) = match (row.number, row.uses) {
+            (None, _) => ("World note".to_owned(), theme::Type::Small, c.muted),
+            (Some(n), 2) => (format!("{n} · twice"), theme::Type::Body, c.result.warning),
+            (Some(n), count) if count > 2 => (
+                format!("{n} · {count} files"),
+                theme::Type::Body,
+                c.result.warning,
+            ),
+            (Some(n), _) => (n.to_string(), theme::Type::Body, c.text),
         };
-        let date = cell(row.date.clone().unwrap_or_else(|| "No date".to_owned()));
+        let date = row.date.as_deref().unwrap_or("No date");
+        let detail = match row.number {
+            None => number.clone(),
+            Some(_) if row.title.is_empty() => format!("Session {number} · {date}"),
+            Some(_) => format!("Session {number} · {date} · {}", row.title),
+        };
+        let number = kit::text::one_line(face, ink, number);
+        let date = kit::text::one_line(theme::Type::Small, c.muted, date.to_owned());
         let title = kit::text::one_line(theme::Type::Body, c.text, row.title.clone());
         // A long folder leaves the name of the file in view.
         let path = kit::text::path_line(theme::Type::Small, c.muted, file.clone());
         let cells = [number, date, title, path];
         let line = old_note_line(kit::h_flex(), cells);
-        Some(kit::Row::new(id(format!("old-note:{file}")), file).child(line))
+        Some(
+            kit::Row::new(id(format!("old-note:{file}")), file)
+                .detail(detail, false)
+                .child(line),
+        )
     };
     let list = keys.list(
         "old-notes",
@@ -560,6 +574,20 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         draw,
         cx,
     );
+    let list = kit::v_flex()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .max_h(kit::KeyList::height_for_rows(height, total))
+        .child(kit::on_prepaint(move |bounds, window, cx| {
+            let room = bounds.size.height - kit::KeyList::height_for_rows(height, 0);
+            let whole = ((room / height).floor() as usize).max(1);
+            if *page.read(cx) != whole {
+                page.update(cx, |page, _| *page = whole);
+                kit::refresh_next_frame(window);
+            }
+        }))
+        .child(list);
     let words = ["Number", "Date", "Title", "File"].map(kit::secondary_text);
     // The cells stand in a row, inside the focus frame and the scroll bar of the list.
     let edge = theme::S + theme::FOCUS_WIDTH;
@@ -609,7 +637,13 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .child(intro.pb(theme::S))
         .child(heads)
         .child(list)
-        .child(acts.pt(theme::S).min_h(theme::Density::Read.control()))
+        .child(
+            acts.relative()
+                .flex_none()
+                .pt(theme::S)
+                .min_h(theme::Density::Read.control())
+                .child(kit::results::keep_clear()),
+        )
         .into_any_element()
 }
 
