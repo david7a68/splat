@@ -43,6 +43,13 @@ pub(super) struct Editor {
     handle: kit::NoteHandle,
 }
 
+impl super::State {
+    /// The pointer holds an entry over the words of the open note, which take it as a link.
+    pub(super) fn takes_link(&self, cx: &App) -> bool {
+        matches!(self.editor(), Some(State::Open(editor)) if editor.handle.holds_drop(cx))
+    }
+}
+
 pub(super) fn save_key(root: &SplatRoot, window: &Window, cx: &App) -> bool {
     let Some(State::Open(editor)) = root.pages.canvas.editor() else {
         return false;

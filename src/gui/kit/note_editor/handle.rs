@@ -36,6 +36,11 @@ impl NoteHandle {
         self.0.read(cx).search.clone()
     }
 
+    /// The pointer holds an entry or a file over the text, which takes it.
+    pub(crate) fn holds_drop(&self, cx: &App) -> bool {
+        self.0.read(cx).holds_drop()
+    }
+
     /// Opens the bar as from the note, so that its Escape goes to the match there.
     pub(crate) fn find(&self, replace: bool, window: &mut Window, cx: &mut App) {
         self.search(cx).in_editor(self, replace, window, cx);
@@ -340,10 +345,6 @@ impl NoteHandle {
 impl NoteHandle {
     pub(crate) fn marked(&self, cx: &App) -> Option<Range<usize>> {
         self.0.read(cx).passage(cx)
-    }
-
-    pub(crate) fn holds_drop(&self, cx: &App) -> bool {
-        self.0.read(cx).holds_drop()
     }
 
     pub(crate) fn link_rows(&self, cx: &mut App) -> Option<usize> {

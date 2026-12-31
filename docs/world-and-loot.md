@@ -165,6 +165,7 @@ For an NPC with the built-in headings, type the summary first.
 A World event leaves the play Timeline unchanged.
 
 You can also open **⋯** on a World note or its row and choose **Add to canvas**.
+Lookup has the same choice, and you can drag a World note from its results to the place on the board.
 Right-click empty space and choose **Add note here…** to put its top left corner there.
 An outline shows where the card will go when it fits. You can double-click
 another point while searching. After a detour to another card, **Add note**

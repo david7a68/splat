@@ -539,6 +539,21 @@ impl State {
         }
     }
 
+    fn name_waits(&self) -> bool {
+        matches!(&self.mode, Mode::Form(form) if form.unfinished())
+    }
+
+    /// False if a form holds an unsaved name. The form then says what to do first.
+    fn name_settled(&mut self) -> bool {
+        let waits = self.name_waits();
+        if let Mode::Form(form) = &mut self.mode
+            && waits
+        {
+            form.name_error = Some("Save or cancel the name first.".into());
+        }
+        !waits
+    }
+
     fn form_error(&mut self) -> &mut Option<String> {
         match &mut self.mode {
             Mode::Form(form) => &mut form.name_error,
@@ -1280,14 +1295,7 @@ pub(crate) fn guard() -> kit::acts::Guard {
                 root.pages.canvas.finish_text();
             }
             super::world::protect(root);
-            let Mode::Form(form) = &mut root.pages.canvas.mode else {
-                return true;
-            };
-            let waits = form.unfinished();
-            if waits {
-                form.name_error = Some("Save or cancel the name first.".into());
-            }
-            !waits
+            root.pages.canvas.name_settled()
         },
     }
 }
@@ -1494,13 +1502,25 @@ impl Add {
         self.canvas.is_some()
     }
 
+    /// The entry of a row in Lookup, if it can go on a canvas.
+    pub(super) fn of_entry(root: &mut SplatRoot, file: &kit::drag::Entry) -> Option<Self> {
+        let (index, at) = placeable(root, file).ok()?;
+        let note = Note::of(&index, index.items[at].entry.id)?;
+        // Lookup can offer this before the DM visits a canvas.
+        visit(root);
+        Some(Self::new(root, root.app.campaigns.active_id()?, &note))
+    }
+
     fn show(&self, root: &mut SplatRoot) -> bool {
-        let here = root.app.page == crate::Page::World
+        let beside = shown(root);
+        let here = (beside || root.app.page == crate::Page::World)
             && root.app.campaigns.active_id() == Some(self.campaign);
         if here {
-            root.app
-                .world_page
-                .open_view(crate::world::page::View::Canvases);
+            if !beside {
+                root.app
+                    .world_page
+                    .open_view(crate::world::page::View::Canvases);
+            }
             root.pages.canvas.reset();
         }
         here
@@ -1513,11 +1533,24 @@ impl Add {
         }
     }
 
-    pub(super) fn press(&self, root: &mut SplatRoot, window: &Window) {
-        if root.pages.canvas.active.current != self.canvas || !self.show(root) {
+    /// A board on screen stays there. From another page, the canvas opens in World, and Back returns.
+    pub(super) fn press(&self, root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+        if root.pages.canvas.active.current != self.canvas
+            || root.app.campaigns.active_id() != Some(self.campaign)
+            || !root.pages.canvas.name_settled()
+        {
+            return;
+        }
+        if !shown(root) && root.app.page != crate::Page::World {
+            root.app.world_page.follow_campaign(self.campaign);
+            root.show_page(crate::Page::World, cx);
+        }
+        if !self.show(root) {
             return;
         }
         if self.canvas.is_some() {
+            // The file can have changed while no board was on screen.
+            root.pages.canvas.refresh(true);
             from_world(root, &self.note, window);
         } else {
             let field = Field::Name(Some(Box::new(self.note.clone())));
@@ -1534,11 +1567,78 @@ fn from_world(root: &mut SplatRoot, note: &Note, window: &Window) {
     let item = at.map(|at| &index.items[at]);
     match item.filter(|item| item.entry.id == note.id && crate::world::is_world(item)) {
         Some(item) => place_note(root, item, None, window),
-        None => {
-            let why = format!("{} changed or moved. Choose the note again.", note.path);
-            error(root, why);
-        }
+        None => error(root, changed_note(&note.path)),
     }
+}
+
+/// A board is on screen, and this note can go on it.
+pub(super) fn takes(root: &SplatRoot, file: &kit::drag::Entry) -> bool {
+    shown(root) && board(root).is_some() && placeable(root, file).is_ok()
+}
+
+/// The World note of this entry, or why it cannot go on a canvas.
+fn placeable(
+    root: &SplatRoot,
+    file: &kit::drag::Entry,
+) -> Result<(Arc<crate::lookup::ContentIndex>, usize), String> {
+    const ONLY_WORLD: &str = "Only a World note of this campaign can go on a canvas.";
+    if file.folder != crate::lookup::Folder::Campaign {
+        return Err(ONLY_WORLD.into());
+    }
+    let Some((_, index)) = super::world::world(root) else {
+        return Err("The campaign’s notes are still loading. Try again in a moment.".into());
+    };
+    // The card shows the whole note, also for a result that is one section of it.
+    let whole = kit::drag::Entry {
+        heading: None,
+        ..file.clone()
+    };
+    let Ok(at) = index.at_entry_file(&whole) else {
+        return Err(changed_note(&file.path));
+    };
+    let item = &index.items[at];
+    if index.duplicate_copies(item).is_some() {
+        return Err(shared_id(&file.path));
+    }
+    if !crate::world::is_world(item) || !crate::world::edit::editable_text(item, &index) {
+        return Err(ONLY_WORLD.into());
+    }
+    Ok((index, at))
+}
+
+/// The file on disk still holds the note that Lookup read.
+fn same_note(root: &SplatRoot, item: &Item) -> bool {
+    root.app
+        .campaigns
+        .active_campaign()
+        .is_some_and(|campaign| {
+            crate::world::file_fault::read_campaign_note(&campaign, &item.entry.path)
+                .is_ok_and(|text| item.is_still(&text))
+        })
+}
+
+fn changed_note(path: &str) -> String {
+    format!("{path} changed or moved. Choose the note again.")
+}
+
+fn shared_id(path: &str) -> String {
+    format!("{path} shares an ID with another file. Repair the copies in World first.")
+}
+
+/// A note that the DM let go over the board. The card has its top left at this point of the file.
+fn drop_note(root: &mut SplatRoot, file: &kit::drag::Entry, at: (i32, i32), window: &Window) {
+    if !root.pages.canvas.name_settled() {
+        return;
+    }
+    let (index, note) = match placeable(root, file) {
+        Ok(found) => found,
+        Err(why) => return error(root, why),
+    };
+    root.pages.canvas.reset();
+    root.pages.canvas.refresh(true);
+    let site = Site { at, pan: None };
+    let placement = Placement::Add { site, from: None };
+    place_note(root, &index.items[note], Some(placement), window);
 }
 
 fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, window: &Window) {
@@ -1555,6 +1655,9 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         }
         root.pages.canvas.search().placed();
         return go_to(root, &id);
+    }
+    if !same_note(root, item) {
+        return error(root, changed_note(&entry.path));
     }
     let height = note::fitted(root, item, window);
     let Some(tab) = root.pages.canvas.tab_mut() else {

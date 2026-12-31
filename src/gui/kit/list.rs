@@ -107,6 +107,7 @@ pub struct Row {
     children: Vec<AnyElement>,
     object: Option<(super::link_card::Destination, bool)>,
     drag: Option<(super::drag::Entry, super::drag::Ghost)>,
+    whole_note: Option<(super::drag::WholeNote, super::drag::Ghost)>,
 }
 
 impl Row {
@@ -130,6 +131,7 @@ impl Row {
             children: Vec::new(),
             object: None,
             drag: None,
+            whole_note: None,
         }
     }
 
@@ -192,6 +194,15 @@ impl Row {
 
     pub fn drags(mut self, drag: Option<(super::drag::Entry, super::drag::Ghost)>) -> Self {
         self.drag = drag;
+        self
+    }
+
+    /// For a row that has no entry to drag.
+    pub fn drags_note(
+        mut self,
+        drag: Option<(super::drag::WholeNote, super::drag::Ghost)>,
+    ) -> Self {
+        self.whole_note = drag;
         self
     }
 }
@@ -259,7 +270,10 @@ impl RenderOnce for Row {
                     .when_some(open, |row, open| row.aria_expanded(open));
             }
         }
-        row = super::drag::source(row, self.drag);
+        row = match self.drag {
+            None => super::drag::source(row, self.whole_note),
+            drag => super::drag::source(row, drag),
+        };
         if let Some((to, keyboard)) = self.object {
             let to = super::link_card::Subject::Link(to);
             row = super::link_card::with_card(row, &id, to, keyboard, window, cx);
