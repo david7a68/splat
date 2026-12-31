@@ -504,10 +504,12 @@ impl Run {
             ));
         }
         if !ready.is_empty() {
-            let label = if notes.is_empty() {
-                "Not applied"
-            } else {
+            let label = if !waiting.is_empty() {
                 "Ready on their rows"
+            } else if !corrections.is_empty() {
+                "Ready"
+            } else {
+                "Not applied"
             };
             notes.push(format!("{label}: {}.", splat_campaign::name_list(&ready)));
         }
@@ -1334,14 +1336,14 @@ mod tests {
                 run.leave_amount();
             }
             assert_eq!(run.unapplied(1).as_deref(), Some("7 damage"));
-            let ready = "Ready on their rows: 7 damage for Guard 2.";
-            assert!(run.unapplied_note().unwrap().ends_with(ready));
+            let ready = "Check “5-” for Guard 2. Ready: 7 damage for Guard 2.";
+            assert_eq!(run.unapplied_note().as_deref(), Some(ready));
             run.settle_unapplied(row, true);
             assert_eq!(run.row(1).hp(), Some(10));
             assert!(run.unapplied_note().unwrap().contains("“5-”"));
             run.undo();
             assert_eq!(run.row(1).hp(), Some(17));
-            assert!(run.unapplied_note().unwrap().ends_with(ready));
+            assert_eq!(run.unapplied_note().as_deref(), Some(ready));
             run.redo();
             assert_eq!(run.row(1).hp(), Some(10));
             assert!(run.unapplied_note().unwrap().contains("“5-”"));
