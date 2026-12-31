@@ -116,6 +116,9 @@ fn gallery_layouts() {
         let rows = shell.whole_rows("g-session-");
         shell.tab_to_active_row("Find a session");
         shell.expect_accessible_focus("Session 1");
+        shell.press("alt-up");
+        shell.expect_words("Already first.");
+        shell.capture_layout("gallery-blocked-move");
         shell.press("down");
         shell.expect_accessible_focus("Session 2");
         shell.capture_layout("gallery-active-row");

@@ -3218,6 +3218,11 @@ fn moving_and_adding_follow_the_event_on_disk() {
                 shell.press(key);
                 if at == 0 {
                     shell.expect_words("Already first.");
+                    let hint = shell.expect_text("Already first.".into());
+                    let title = shell.expect_text("Stop 02".into());
+                    let row = shell.expect_unclipped("Keyboard row");
+                    assert!(hint.left() > title.right(), "{hint:?} over {title:?}");
+                    assert!(hint.left() > row.center().x && hint.right() <= row.right());
                     shell.capture_step("timeline-move__already-first");
                     // A key clears the reason, and so does a press in another place.
                     shell.click("Title");

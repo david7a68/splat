@@ -46,7 +46,7 @@ pub struct KeyList {
     id: Option<ElementId>,
     copied: Option<super::Copied<SharedString>>,
     /// The row whose command could not act on the last key, and why.
-    refused: Option<(SharedString, SharedString)>,
+    refused: Option<(SharedString, SharedString, RowAction)>,
     measured: Option<gpui::ListState>,
     columns: Option<(Rc<RowIndex>, Rc<[Line]>)>,
     /// The place of a strip, and the card that it shows next.
@@ -1142,7 +1142,7 @@ impl<V: 'static> Keys<V> {
                 return false;
             };
             match command.blocked {
-                Some(why) => (self.owner)(view).refused = Some((id, why)),
+                Some(why) => (self.owner)(view).refused = Some((id, why, key)),
                 None => (command.act)(view, window, cx),
             }
             return true;
@@ -1477,10 +1477,14 @@ impl<V: 'static> Keys<V> {
                 frame = frame.child(super::target(mark, "Keyboard row"));
                 let refused = refused
                     .as_ref()
-                    .filter(|(id, _)| object.as_ref() == Some(id));
-                frame = frame.children(refused.map(|(_, why)| {
+                    .filter(|(id, ..)| object.as_ref() == Some(id));
+                frame = frame.children(refused.map(|(_, why, key)| {
                     let id = (list_id.clone(), "refused");
-                    super::tooltip::anchored(id, why.clone())
+                    let side = match key {
+                        Earlier | Later => super::layer::Side::Trailing,
+                        _ => super::layer::Side::Below,
+                    };
+                    super::tooltip::anchored_at(id, why.clone(), "", side)
                 }));
             }
             let Some(object) = object else {
