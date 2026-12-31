@@ -2960,6 +2960,13 @@ pub(super) fn render(
             }),
         )
         .capture_key_up(cx.listener(key_release))
+        // Ctrl and Shift change where a drag lands, also while the pointer is still.
+        .on_modifiers_changed(cx.listener(|root, _, _, cx| {
+            let state = root.pages.canvas.viewport();
+            if state.motion.is_some() || matches!(state.hand.get(), Some(Hand::Resize(_))) {
+                cx.notify();
+            }
+        }))
         .w_full()
         .flex_1()
         .min_h_0()

@@ -4555,6 +4555,19 @@ fn the_pointer_moves_a_card_and_the_view() {
         assert_eq!(shown, held == none, "a line shows where the cards meet");
         if held == none {
             shell.capture("world-canvas__snap__1200x800");
+            // The picture follows the key also while the pointer is still.
+            for modifiers in [ctrl, none] {
+                let key = gpui::ModifiersChangedEvent {
+                    modifiers,
+                    ..Default::default()
+                };
+                let key = gpui::PlatformInput::ModifiersChanged(key);
+                // Only the frames that the board asks for.
+                shell.hurry(|shell| {
+                    shell.pointer_batch(vec![key]);
+                    assert_eq!(shell.has_target("Alignment line"), modifiers == none);
+                });
+            }
         }
         shell.mouse(MouseInput::Up, end, held);
         assert_eq!(quay(&mut shell), to, "{held:?}");
