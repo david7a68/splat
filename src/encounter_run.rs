@@ -1816,11 +1816,10 @@ mod tests {
         let file = dir.path().join("a file");
         fs::write(&file, "").unwrap();
         let error = Run::list(&file.join("runs"), Uuid::nil()).err().unwrap();
-        assert!(
-            error
-                .message()
-                .contains(": A folder in its path is a file.")
-        );
+        let message = error.message();
+        assert!(message.contains(": A folder in its path is a file."));
+        assert!(message.contains("Move the file out of the folder’s path, then press F5."));
+        assert!(!message.contains("permission"));
 
         let campaign = dir.path().join("Campaign");
         fs::create_dir_all(&campaign).unwrap();

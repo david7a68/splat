@@ -9,12 +9,12 @@ use crate::{
     design::{self, HasUndo, ResultOrder, count, reader::human_label},
     library::presentation::Section,
     persistence::{Campaign, Module},
-    requests::LibraryRepair,
+    requests::{LibraryRepair, RepairLink, RepairPlace},
     state_context::StateContext,
 };
 use splat::character::campaign_package::{self, Applied, Move, Outcome, Proposal, Undone};
 use splat::content::{
-    Requirements, formats::Readable, layout::FlagKind, list_formats, list_formats::Take,
+    Requirements, formats::Readable, layout::FlagKind, list_formats::Take,
     package_names::PackageNames, required_references,
 };
 use splat_content::recovery::{Drafts, Editor, Kind};
@@ -426,13 +426,17 @@ impl Snapshot {
                 .into_iter()
                 .filter_map(|(id, name)| {
                     let path = catalogue.file_path_of(id)?.to_path_buf();
-                    let target = issue.target.as_ref();
-                    let line = target.and_then(|target| {
-                        list_formats::row_linking(&catalogue.entries[&id].entry, target)
+                    let link = issue.target.clone().map(|target| RepairLink {
+                        owner: id,
+                        target,
+                        words: issue.message.clone(),
                     });
-                    let place =
-                        line.map_or_else(|| issue.reference.clone(), |at| format!("line {at}"));
-                    let link = target.map(|target| (target.clone(), issue.message.clone()));
+                    let entry = &catalogue.entries[&id].entry;
+                    let place = match link.as_ref().and_then(|link| link.place(entry)) {
+                        Some(RepairPlace::StatBlock) => "Stat block".into(),
+                        Some(RepairPlace::Row(at)) => format!("line {at}"),
+                        None => issue.reference.clone(),
+                    };
                     let label = format!("Repair {name} in Library · {place}");
                     Some((label, LibraryRepair { path, link }))
                 });
@@ -1134,8 +1138,9 @@ impl CampaignContent {
             return;
         };
         let name = snapshot.missing_name(campaigns, choice);
-        if let Err(why) = use_folder(campaigns, &choice.package, &name, folder) {
-            self.acts.refuse(why);
+        match use_folder(campaigns, &choice.package, &name, folder) {
+            Ok(()) => drop(self.acts.take_refusal()),
+            Err(why) => self.acts.refuse(why),
         }
     }
 

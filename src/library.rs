@@ -18,7 +18,7 @@ use crate::{
     content_workspace::{CatalogueChange, CatalogueRead, Made},
     design::{
         self, Acts,
-        memo::{Kept, Revision, kept},
+        memo::{Kept, Memo, Revision, kept},
         text_draft::TextDraft,
     },
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
@@ -33,11 +33,12 @@ pub use forms::{NewEntry, NewPackage, PackageFocus, PackageRemoval, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
-use splat::content::{self, Entry, Reference, SharedText};
+use splat::content::{self, Entry, SharedText};
 use splat_content::recovery::Editor;
 use splat_content_ui::copy_dialog::Copied;
 use splat_content_ui::library::facts::Sort;
 pub use splat_content_ui::library::*;
+use splat_content_ui::requests::{LibraryRepair, RepairLink, RepairPlace};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -125,7 +126,7 @@ enum Wanted {
 }
 
 enum RepairTarget {
-    File(PathBuf),
+    File(LibraryRepair),
     Campaign(FileId),
 }
 
@@ -133,6 +134,12 @@ enum RepairTarget {
 pub enum LookupTarget {
     Match(ReaderMatch),
     Heading(Uuid, String),
+}
+
+struct MissingLink {
+    file: FileId,
+    link: RepairLink,
+    line: Memo<Revision, Option<usize>>,
 }
 
 /// An entry to show beside the open draft.
@@ -207,7 +214,7 @@ pub struct Library {
     campaign_links: Option<((FileId, Revision, u64), Vec<CampaignLink>)>,
     /// Obsidian can open the entry.
     pub obsidian: bool,
-    missing_link: Option<(PathBuf, Reference, String)>,
+    missing_link: Option<MissingLink>,
     pub link_choices: Option<LinkChoices>,
     /// The editor takes the focus: at a line, at the body, or where it was.
     pub focus: Option<Focus>,
@@ -1076,10 +1083,9 @@ impl Library {
         self.want(Wanted::Edit { campaign, id });
     }
 
-    /// Open a file at the line to repair. `link` names the link that leads nowhere.
-    pub fn repair_file_link(&mut self, path: PathBuf, link: Option<(Reference, String)>) {
-        self.missing_link = link.map(|(target, words)| (path.clone(), target, words));
-        self.want(Wanted::Repair(RepairTarget::File(path)));
+    /// Open the named file, even when this entry also has a page of its own.
+    pub fn repair_file_link(&mut self, repair: LibraryRepair) {
+        self.want(Wanted::Repair(RepairTarget::File(repair)));
         self.stale = true;
     }
 
@@ -1088,6 +1094,17 @@ impl Library {
         let file = (OwnerKey::Campaign(campaign), path);
         self.want(Wanted::Repair(RepairTarget::Campaign(file)));
         self.stale = true;
+    }
+
+    fn repair_at(&self, repair: &LibraryRepair) -> Option<usize> {
+        let (owner, file) = self.file_id(&repair.path)?;
+        let at = self.file_at(owner, &file)?;
+        if let Some(link) = &repair.link
+            && self.note(at)?.entry.as_ref()?.id != link.owner
+        {
+            return None;
+        }
+        Some(at)
     }
 
     fn open_wanted(&mut self, campaign: Option<Uuid>) {
@@ -1134,30 +1151,37 @@ impl Library {
             },
             Some(Wanted::Repair(target)) => {
                 let at = match target {
-                    RepairTarget::File(path) => loaded.notes.iter().position(|note| {
-                        note.owner
-                            .root()
-                            .is_some_and(|root| root.join(&note.path) == path)
-                    }),
+                    RepairTarget::File(repair) => {
+                        let Some(at) = self.repair_at(&repair) else {
+                            return self.acts.refuse(format!(
+                                "Splat cannot find the same entry in {}. Check the file and press F5.",
+                                repair.path.display()
+                            ));
+                        };
+                        self.missing_link = repair.link.map(|link| MissingLink {
+                            file: loaded.notes[at].file(),
+                            link,
+                            line: Memo::new(),
+                        });
+                        at
+                    }
                     RepairTarget::Campaign(file) => match loaded.campaign_to_repair(&file) {
-                        Some(at) if self.load_error.is_none() => Some(at),
+                        Some(at) if self.load_error.is_none() => at,
                         _ => return self.acts.refuse(format!(
                             "Splat cannot confirm that {} is the campaign file. Check Packages again.",
                             file.1
                         )),
                     },
                 };
-                if let Some(at) = at {
-                    let note = &loaded.notes[at];
-                    self.view.scope = match &note.owner {
-                        Owner::Package(package) if note.is_manifest() => Scope::Package(package.id),
-                        _ => Scope::All,
-                    };
-                    self.open_entry(at);
-                    self.set_source(true);
-                    if let Some(line) = self.problem_line() {
-                        self.focus_line(line);
-                    }
+                let note = &loaded.notes[at];
+                self.view.scope = match &note.owner {
+                    Owner::Package(package) if note.is_manifest() => Scope::Package(package.id),
+                    _ => Scope::All,
+                };
+                self.open_entry(at);
+                self.set_source(true);
+                if let Some(line) = self.problem_line() {
+                    self.focus_line(line);
                 }
             }
         }
