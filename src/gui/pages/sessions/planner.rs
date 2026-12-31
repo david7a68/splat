@@ -1338,10 +1338,11 @@ pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 }
 
 fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
-    kit::Button::secondary("screen-new-session", "New session")
+    let label = super::new_label(&root.app.sessions);
+    kit::Button::secondary("screen-new-session", label)
         .opens_form()
         .icon(icons::ADD)
-        .hint(kit::new_key::hint("New session"))
+        .hint(kit::new_key::hint(label))
         .density(Density::Read)
         .blocked(super::locked(root))
         .on_click(kit::clicked(cx, start_new_session))

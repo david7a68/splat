@@ -925,7 +925,8 @@ fn destination_width(root: &mut SplatRoot, picker_width: Pixels, window: &Window
         if let Some(warning) = root.pages.timeline.missing_folder {
             return width(window, Type::Small, warning);
         }
-        let words = format!("{}  New session…", no_sessions(root));
+        let label = super::sessions::new_label(&root.app.sessions);
+        let words = format!("{}  {label}…", no_sessions(root));
         return width(window, Type::Body, &words) + S * 2.;
     }
     let current = destination_id(root, None);

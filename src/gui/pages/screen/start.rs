@@ -1,5 +1,5 @@
 //! What a new campaign shows in place of the grid: three steps, each with what the campaign has.
-use super::super::sessions::planner;
+use super::super::sessions::{new_label, planner};
 use crate::Page;
 use crate::gui::theme::{L, M, S, Type, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -62,6 +62,7 @@ fn steps(root: &SplatRoot, cx: &Context<SplatRoot>) -> [Step; 3] {
     let next = done.iter().position(Option::is_none);
     // A vault can have its sessions already. The Session page says how to use them.
     let old = root.app.sessions.old_notes().count();
+    let label = new_label(&root.app.sessions);
     let button = |at, id, label| kit::Button::primary_when(next == Some(at), id, label);
     let [party, encounter, session] = done;
     let built = encounter.is_some();
@@ -89,9 +90,9 @@ fn steps(root: &SplatRoot, cx: &Context<SplatRoot>) -> [Step; 3] {
         match old {
             0 => Step {
                 done: session,
-                button: button(2, "screen-start-session", "New session")
+                button: button(2, "screen-start-session", label)
                     .opens_form()
-                    .hint(kit::new_key::hint("New session"))
+                    .hint(kit::new_key::hint(label))
                     .on_click(kit::clicked(cx, planner::start_new_session)),
                 help: "Write the plan. Then this page shows it while you play.",
             },
@@ -112,7 +113,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let press = kit::on_act(cx, planner::start_new_session);
-    kit::new_key::claim("New session", press, window, cx);
+    kit::new_key::claim(new_label(&root.app.sessions), press, window, cx);
     let steps = steps(root, cx);
     let next = steps.iter().position(|step| step.done.is_none());
     let rows = steps.into_iter().enumerate().map(|(at, step)| {

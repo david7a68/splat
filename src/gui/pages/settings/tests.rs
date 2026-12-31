@@ -877,7 +877,31 @@ fn the_first_campaign_from_its_page() {
         let [party, build, session] = steps(shell, "a new campaign", PARTY);
         assert_eq!(build - party, session - build, "the rows are even");
         shell.capture_layout("first-campaign__03-steps");
-        shell.expect_unclipped("New session")
+        let new = shell.expect_unclipped("New session");
+        shell.click("New session");
+        shell.type_in("Session title", "Over the pass");
+        shell.press("escape");
+        let resume = "Continue session draft";
+        let reopen = |shell: &mut Shell, view: &str| {
+            shell.expect_unclipped(resume);
+            shell.capture_layout(&format!("first-campaign__draft-{view}"));
+            shell.click(resume);
+            shell.expect_unclipped("Session title");
+            let form = shell.read_app(|app| app.sessions.form.clone()).unwrap();
+            assert_eq!(form.title, "Over the pass");
+            shell.press("escape");
+        };
+        shell.click("DM screen");
+        let step = shell.expect_unclipped(resume);
+        assert_eq!(step.center().y, new.center().y);
+        assert_eq!(shell.drawn_in(step), "Continue session draft…");
+        reopen(shell, "step");
+        shell.click("Timeline");
+        reopen(shell, "timeline");
+        shell.click("Party");
+        shell.press("ctrl-j");
+        reopen(shell, "notes");
+        new
     });
     // The page has three steps and no more, so they keep their place under the title.
     assert_eq!(sizes.minimum.top(), sizes.full_4k.top());

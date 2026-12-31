@@ -4806,7 +4806,8 @@ of **Compare**.
 Above the buttons stands the new file's path, or the reason that the form must wait. Enter or **Create session**
 creates the note from the template as it is on disk and puts the caret in it. Escape keeps the fields; after an
 edit, **Discard** takes the place of **Cancel** and has an Undo. While the first session waits,
-**Continue session draft…** on the empty Session page and in its menu opens the same draft as Ctrl+N.
+**Continue session draft…** opens the same draft as Ctrl+N on the empty Session page.
+Its menu, the DM screen, Timeline and the Notes panel use that name too.
 
 **Left panel.** One control has two buttons: the icon shows or hides the panel (Ctrl+Shift+\\), and the menu
 chooses its view. The menu names the open view, and says **Panel** while the panel is closed. The view and its

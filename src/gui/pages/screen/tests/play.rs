@@ -425,7 +425,7 @@ fn the_page_in_each_state_of_play() {
     shell.click("New session");
     shell.type_in("Session title", "Harbor raid");
     shell.replace_in("Date", "2025-12-24");
-    shell.click_through(&["DM screen", "New session"]);
+    shell.click_through(&["DM screen", "Continue session draft"]);
     let form = shell
         .update_app(|app| app.sessions.form.clone())
         .expect("the form");

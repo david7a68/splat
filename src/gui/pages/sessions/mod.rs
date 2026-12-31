@@ -506,8 +506,13 @@ fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) ->
         .child(file.flex_1().flex_grow(2.).min_w_0())
 }
 
-fn new_label(sessions: &Sessions) -> &'static str {
-    if sessions.gv_none_yet() && sessions.held_new().is_some() {
+pub(super) fn new_label(sessions: &Sessions) -> &'static str {
+    // Switching pages can leave the form open. Escape parks it in held_new.
+    let open = sessions.form.as_ref();
+    if sessions.gv_none_yet()
+        && (sessions.held_new().is_some()
+            || open.is_some_and(|form| form.owner().is_none() && form.changed()))
+    {
         "Continue session draft"
     } else {
         "New session"
