@@ -464,6 +464,23 @@ fn plain_evening_states() {
     shell.expect_no_target("Whole run", "two saves have this ID");
 
     // List one file, then change it between listing and opening the row.
+    shell.screen_reader();
+    let xp = format!("Include XP: {PLAIN_PLAYED}");
+    let add = format!("Add rewards: {PLAIN_PLAYED}");
+    let blocked = |shell: &mut Shell| {
+        let why = "Splat cannot check these rewards. Press F5 to reload the saved fights.";
+        let choice = shell.accessible("CheckBox", &xp);
+        assert_eq!(choice["description"], why);
+        assert_eq!(shell.accessible("Button", &add)["description"], why);
+        let latest = |shell: &mut Shell| {
+            shell.read_app(|app| app.sessions.acts.newest_first().next().map(|act| act.id))
+        };
+        let before = latest(shell);
+        shell.click_through(&[&xp, &add]);
+        shell.settle();
+        assert_eq!(shell.accessible("CheckBox", &xp)["toggled"], choice["toggled"]);
+        assert_eq!(latest(shell), before, "a blocked press sends no request");
+    };
     shell.click(PLAIN_PLAYED);
     fs::remove_file(twin).unwrap();
     shell.update_app(|app| app.check_files());
@@ -473,6 +490,7 @@ fn plain_evening_states() {
     shell.capture_message("plain-evening__06-changed", ink.warning, |line| {
         line.contains("changed. Reload the saved fights.")
     });
+    blocked(&mut shell);
     shell.click(PLAIN_PLAYED);
     shell.update_app(|app| app.check_files());
     shell.settle();
@@ -482,6 +500,7 @@ fn plain_evening_states() {
     shell.capture_message("plain-evening__07-gone", ink.error, |line| {
         line.contains(&why)
     });
+    blocked(&mut shell);
     shell.update_app(|app| app.check_files());
     shell.settle();
     let folder = path.parent().unwrap().display().to_string();
@@ -496,6 +515,11 @@ fn plain_evening_states() {
     shell.press("f5");
     assert!(hp(&mut shell, "58"), "repair brings back the fight");
     shell.expect_unclipped("Whole run");
+    let before = shell.accessible("CheckBox", &xp);
+    shell.click(&xp);
+    assert_ne!(shell.accessible("CheckBox", &xp)["toggled"], before["toggled"]);
+    shell.click(&add);
+    shell.expect_in_note(&format!("|{PLAIN_PLAYED}]]"), "the repaired fight can give rewards");
 }
 
 #[test]

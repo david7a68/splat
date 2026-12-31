@@ -5364,7 +5364,8 @@ The result and Undo name the fight and the destination. Splat writes one block u
 with the fight, the XP and the loot. Then the row says `In notes`, also after a restart,
 because Splat reads it from the note. The result counts loot lines marked as not rolled and
 awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot
-read blocks the act.
+read blocks the act. When the open fight row reports a file error, block **Include XP**
+and the button to add rewards. Give **F5** to reload the saved fights in both hints.
 
 **Results.** Each plan action names the item in the window's result and in its Undo. An act on
 the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the
