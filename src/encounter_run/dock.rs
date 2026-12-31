@@ -480,14 +480,24 @@ impl Run {
         let mut corrections = Vec::new();
         let mut ready = Vec::new();
         for (row, p) in self.rows().iter().enumerate() {
+            let name = p.shown_name();
+            let amount = self.unapplied(row);
             if let Some(words) = self.incomplete(row) {
-                corrections.push(self.waiting_for(words, Some(&p.key), false));
+                // Name the owner just once when these entries share a single row.
+                if let Some(hit) = &amount
+                    && self
+                        .waits()
+                        .all(|n| n.row.as_ref() == Some(&p.key) && n.waiting_for() != Wait::Save)
+                {
+                    return Some(format!("{name} · Check {words}. {hit} ready."));
+                }
+                corrections.push(format!("{words} for {name}"));
             }
             if let Some(words) = self.unruled(row) {
-                waiting.push(self.waiting_for(words, Some(&p.key), true));
+                waiting.push(format!("{words} for {name} (save needed)"));
             }
-            if let Some(words) = self.unapplied(row) {
-                ready.push(self.waiting_for(words, Some(&p.key), false));
+            if let Some(words) = amount {
+                ready.push(format!("{words} for {name}"));
             }
         }
         let mut notes = Vec::new();
@@ -1336,7 +1346,7 @@ mod tests {
                 run.leave_amount();
             }
             assert_eq!(run.unapplied(1).as_deref(), Some("7 damage"));
-            let ready = "Check “5-” for Guard 2. Ready: 7 damage for Guard 2.";
+            let ready = "Guard 2 · Check “5-”. 7 damage ready.";
             assert_eq!(run.unapplied_note().as_deref(), Some(ready));
             run.settle_unapplied(row, true);
             assert_eq!(run.row(1).hp(), Some(10));

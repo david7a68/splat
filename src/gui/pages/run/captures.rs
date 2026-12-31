@@ -2417,12 +2417,20 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
 
         // The menu separates an unfinished entry from the ready hit even at minimum width.
         select(shell, HERO);
+        let before = shell.expect_unclipped(HERO);
         on_run(shell, |run| {
             for words in ["5-", "7"] {
                 run.edit_amount(words.into());
                 run.leave_amount();
             }
         });
+        shell.settle();
+        assert_eq!(
+            shell.expect_unclipped(HERO),
+            before,
+            "an amount warning moves no row"
+        );
+        shell.expect_words(&format!("{HERO} · Check “5-”. 7 damage ready."));
         shell.right_click(HERO);
         for choice in ["Apply 7 damage", "Correct “5-”", "Drop “5-”…"] {
             shell.expect_unclipped(Query::menu(choice));
