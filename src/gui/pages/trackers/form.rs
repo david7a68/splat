@@ -102,7 +102,9 @@ pub(super) fn menu(
     let resume = state.resume.get();
     let handle = state.stop(&id, window, cx);
     let back = resume && !state.resume.get();
-    let button = kit::IconButton::more(id, name).hint_above().track(&handle);
+    let button = kit::IconButton::more(id, name)
+        .hint_beside_pane()
+        .track(&handle);
     let action = |delete| {
         let next = neighbour.map_or_else(|| NEW.into(), |next| trigger(next));
         let key = key.to_owned();
@@ -201,10 +203,9 @@ pub(crate) fn dialog(
             .min_w_0()
             .child(kit::field(label, None, None, input))
     };
-    let title = if form.original.is_none() {
-        "New tracker"
-    } else {
-        "Edit tracker"
+    let title = match form.saved_name() {
+        Some(name) => format!("Edit tracker · {name}"),
+        None => "New tracker".to_owned(),
     };
     let mut numbers = kit::h_flex().gap(S);
     if form.fields.get(START).is_some() {

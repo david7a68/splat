@@ -9,7 +9,7 @@ pub(crate) mod tests;
 use crate::design::Tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
-    CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, M, PANEL_MIN_WIDTH, RADIUS_CONTROL, S,
+    CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, RADIUS_CONTROL, S,
     SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
@@ -1008,7 +1008,7 @@ impl View<'_> {
             .density(Density::Read)
             .name(label.clone())
             .hint(label)
-            .hint_above()
+            .hint_beside_pane()
             .track(&focus)
             .on_click(kit::clicked(cx, move |root| {
                 root.app.lookup.open_tracker_history(note, member.clone());
@@ -1053,7 +1053,8 @@ impl View<'_> {
         let mut block = kit::v_flex().pb(S);
         let grouped = !def.per.is_empty();
         let (room, aside, gap) = if grouped {
-            (self.room - XS, None, XS)
+            block = block.max_w(LIST_MEASURE);
+            (self.room.min(LIST_MEASURE) - XS, None, XS)
         } else {
             (self.room, Some(history_width + kit::IconButton::SIZE), S)
         };
@@ -1062,6 +1063,14 @@ impl View<'_> {
             let name = title(&def.name).flex_1().min_w_0();
             block = block.child(row().child(name).children(history.take()));
         }
+        // With no actions, line up the counts just beyond the longest visible name.
+        let name_width = (grouped && def.quick.is_empty()).then(|| {
+            lines
+                .iter()
+                .flatten()
+                .map(|line| kit::measure::width(window, Type::Strong, line))
+                .fold(px(0.), Pixels::max)
+        });
         for line in lines {
             let (value, width, problem) = self.value(key, def, *line, window, cx);
             let (buttons, widths, focused) = self.actions(key, *line, window, cx);
@@ -1075,11 +1084,16 @@ impl View<'_> {
             let words = line.unwrap_or(&def.name);
             let name = title(words).min_w_0();
             if measure::value_in_heading(window, words, &widths, gap, room, aside, width) {
+                let name = if actions.is_none() {
+                    name.when_some(name_width, |name, width| name.w(width))
+                } else {
+                    name.flex_1()
+                };
                 let head = row()
                     .gap(XS)
-                    .child(name.flex_1())
+                    .child(name)
                     .child(value)
-                    .children(history.take());
+                    .children(history.take().map(|tools| tools.ml_auto()));
                 let line = kit::v_flex()
                     .gap(XS)
                     .child(head)
@@ -1165,7 +1179,15 @@ impl View<'_> {
                     Some(typed) => format!("Could not set “{typed}”. Current value · {current}"),
                     None => format!("The value is empty. Current value · {current}"),
                 };
-                warning(words).detail(kit::secondary_text(why.to_owned()))
+                let mut message = warning(words);
+                if ask.retry_after_read() {
+                    message = message
+                        .detail(kit::secondary_text(
+                            "Trackers.md is readable again. Press Enter to retry.",
+                        ))
+                        .detail(kit::secondary_text("Earlier error"));
+                }
+                message.detail(kit::secondary_text(why.to_owned()))
             });
             return (
                 number_slot(window, field, width, ask, self.focus_field).into_any_element(),
@@ -1247,8 +1269,9 @@ impl View<'_> {
                 .compact()
                 .suffix(action.suffix.clone())
                 .hint(hint)
+                .hint_beside_pane()
                 .track(&focus)
-                .name(action.button_name.clone())
+                .name(action.button_name())
                 .on_click(kit::clicked(cx, move |root| {
                     root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)

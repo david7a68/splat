@@ -548,6 +548,27 @@ fn undo_names_the_discarded_tracker() {
     shell.click("Undo discard of Tide");
     shell.expect_unclipped("Draft · Tide");
     shell.expect_no_target("Draft · Moon", "only Tide was restored");
+
+    // A blank rename and a new, unnamed tracker are different drafts.
+    shell.click_through(&["Draft · Tide", "Save tracker"]);
+    shell.choose_menu("More actions for Tide", "Edit tracker…");
+    shell.press("ctrl-a delete escape");
+    shell.click("New tracker");
+    shell.replace_in("Start", "7");
+    shell.press("escape");
+    shell.expect_unclipped("Draft · Tide");
+    shell.expect_unclipped("Draft · New tracker");
+    shell.open_draft("Tide · Trackers");
+    shell.expect_words("Edit tracker · Tide");
+    shell.click("Discard draft");
+    shell.expect_no_target("Draft · Tide", "the rename was discarded");
+    shell.expect_unclipped("Draft · New tracker");
+    shell.click("Undo discard of Tide");
+    shell.expect_unclipped("Draft · New tracker");
+    shell.click("Draft · Tide");
+    shell.expect_words("Edit tracker · Tide");
+    shell.click("Save tracker");
+    shell.expect_words("Give the tracker a name.");
 }
 
 #[test]
@@ -1408,6 +1429,11 @@ fn quick_actions_amounts_and_values() {
             "“9” was not saved for Crowd Favor. Closing Trackers will not retry. Fix the file and choose Try again. Then press Enter in the field.",
         ));
         repair_ledger(&mut shell, &before, "9");
+        shell.expect_text(Query::under(
+            "trackers-scroll",
+            "Trackers.md is readable again. Press Enter to retry.",
+        ));
+        shell.expect_text(Query::under("trackers-scroll", "Earlier error"));
         if retry {
             press_in_view(&mut shell, field);
             shell.expect_text(Query::under("trackers-scroll", why));
@@ -1489,6 +1515,9 @@ fn quick_actions_amounts_and_values() {
     shell.expect_words("Nothing was recorded for Crowd Favor. The house rule note changed. Check it. If the field still shows your number, press Enter to try again.");
     assert_eq!(typed(&mut shell).as_deref(), Some("+07"));
     shell.capture_step("trackers__rule-value-open");
+    let hint = shell.expect_text("History of Crowd Favor".into());
+    let collect = shell.expect_unclipped("Collect soul");
+    assert!(!hint.intersects(&collect), "{hint:?} over {collect:?}");
     shell.press("ctrl-t ctrl-t");
     shell.settle();
     shell.expect_words("You entered “+07”. Nothing was recorded for Crowd Favor. The house rule note changed. Check it. Enter the value again.");
@@ -1672,6 +1701,9 @@ fn a_tracker_moves_between_two_house_rule_notes() {
     assert_eq!(fs::read(&ledger).unwrap(), before);
     shell.expect_unclipped("Fight minute…");
     shell.capture_step("trackers__moved-amount");
+    let hint = shell.expect_text("Fight minute… · Elapsed race time +amount".into());
+    let favor = shell.expect_text(Query::under("trackers-scroll", "Crowd Favor"));
+    assert!(!hint.intersects(&favor), "{hint:?} over {favor:?}");
     shell.type_in("Fight minute…", "3");
     shell.press("enter");
     assert_eq!(value(&mut shell, "race_clock", None), 3);
@@ -2384,6 +2416,51 @@ fn histories_in_the_readers() {
     );
 }
 
+#[test]
+fn history_names_the_session_before_a_single_delete() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, south_session};
+
+    let mut shell = Shell::new("tracker-history-folders", Seed::Campaign);
+    race_in_play(&mut shell);
+    new_session_on_page(&mut shell, "Harbor");
+    let first = shell.selected_session().unwrap();
+    let south = south_session(&mut shell);
+    let file = crate::sessions::path_name(&south.path);
+    let press = |id: &str, session| Entry {
+        session: Some(session),
+        ..change(id, "favor", None, 1, "Crowd loves it")
+    };
+    write_ledger(
+        &mut shell,
+        vec![
+            press("c-00000001", first),
+            press("c-00000002", south.id),
+            press("c-00000003", south.id),
+        ],
+    );
+    shell.click("DM screen");
+    shell.resize(960., 640.);
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "History of Crowd Favor");
+    shell.expect_focus("Crowd Favor history");
+    for (row, folder) in [(1, ""), (2, "South/"), (3, "South/")] {
+        shell.tab_into(&format!("id:tracker-history-c-{row:08}-more"), 3);
+        shell.press("enter");
+        let item = shell.expect_unclipped(Query::menu("Delete tracker change"));
+        let words = format!("Session 1: Harbor ({folder}{file}) · Crowd loves it: Crowd Favor +1");
+        let detail = shell.expect_text((&words).into());
+        assert!(
+            item.contains(&detail.center()),
+            "{detail:?} outside {item:?}"
+        );
+        if row == 3 {
+            shell.capture_step("tracker-history__shared-session");
+        }
+        shell.press("escape");
+    }
+    assert_eq!(value(&mut shell, "favor", None), 3);
+}
+
 /// A deletion that takes a later roll with it asks first.
 #[test]
 fn delete_a_press_with_its_roll() {
@@ -2515,6 +2592,8 @@ fn tracker_panel_layout() {
             shell.expect_focus(more);
             shell.capture_layout("tracker-panel-menu-hint");
             let hint = shell.expect_text(more.into());
+            let pane = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+            assert!(hint.right() <= pane.left(), "{hint:?} over {pane:?}");
             let count = shell.expect_unclipped("Set value: Elapsed race time");
             assert!(!hint.intersects(&count), "{hint:?} over {count:?}");
             let button = shell.expect_unclipped(more);
@@ -2554,6 +2633,17 @@ fn tracker_panel_layout() {
             shell.capture_layout("tracker-refused");
             shell.click("Undo: Crowd loves it");
             refused(shell, 0);
+            // Correct the refusal back to the opening value after another press.
+            press_in_view(shell, "Crowd loves it");
+            refused(shell, 1);
+            shell.replace_in(field, "0");
+            shell.press("enter");
+            assert_eq!(value(shell, "favor", None), 0);
+            shell.press("ctrl-z");
+            assert_eq!(value(shell, "favor", None), 1);
+            shell.press("ctrl-z");
+            assert_eq!(value(shell, "favor", None), 0);
+            press_in_view(shell, field);
             shell.replace_in(field, "3");
             shell.press("escape");
             let pending = pending_team_value(shell, "tracker-panel-pending");
@@ -2660,6 +2750,18 @@ fn tracker_panel_layout() {
             shell.expect_no_target("Check rules", "Gold has no marks");
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
+            let [party, keyring] = ["Party", "Keyring"]
+                .map(|team| shell.expect_unclipped(&format!("Set value: Seals · {team}")));
+            let name = shell.expect_text(Query::under("trackers-scroll", "Keyring"));
+            let end = shell.update(|_, window, _| {
+                use crate::gui::{kit::measure::width, theme::Type};
+                name.left() + width(window, Type::Strong, "Keyring")
+            });
+            assert_eq!(party.left(), keyring.left());
+            assert!(
+                (keyring.left() - end - super::XS - crate::gui::theme::FOCUS_WIDTH).abs() <= px(1.),
+                "{name:?} to {keyring:?}"
+            );
             // The number stands beside its buttons, as in a tracker with several lines.
             let [number, buy] =
                 ["Set value: Rations", "Buy"].map(|part| shell.expect_unclipped(part));

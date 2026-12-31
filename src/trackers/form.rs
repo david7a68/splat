@@ -240,9 +240,14 @@ impl Form {
         self.fields.get(NAME).unwrap_or_default().trim()
     }
 
+    pub fn saved_name(&self) -> Option<&str> {
+        self.original.as_ref()?;
+        self.initial.get(NAME)
+    }
+
     pub fn title(&self) -> &str {
         match self.name() {
-            "" => "New tracker",
+            "" => self.saved_name().unwrap_or("New tracker"),
             name => name,
         }
     }

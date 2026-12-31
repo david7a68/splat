@@ -170,6 +170,8 @@ pub struct Trackers {
     /// The ledger's bytes as read or written last.
     baseline: Option<Option<Vec<u8>>>,
     revision: Revised<u64>,
+    /// Ticking a proposal can change the height of a Due row without changing the ledger.
+    due_revision: Revised<()>,
     pub rules: Rules,
     pub ledger: Ledger,
     /// Why `Trackers.md` cannot be read.
@@ -358,6 +360,10 @@ impl Trackers {
         self.revision.revision()
     }
 
+    pub fn due_revision(&self) -> Revision {
+        self.due_revision.revision()
+    }
+
     /// The changes of a session, for the Undo of its start.
     pub fn written_in(&self, session: Uuid) -> Vec<String> {
         let entries = self.ledger.changes.iter();
@@ -407,6 +413,7 @@ impl Trackers {
     }
 
     fn revise(&mut self) {
+        self.due_revision.revise(|_| Changed::Yes);
         self.revision.revise(|settles| {
             *settles += 1;
             Changed::Yes
@@ -471,6 +478,13 @@ impl Trackers {
         self.line_actions
             .get(key)
             .map(|tracker| tracker.name.as_str())
+    }
+
+    // A tile can still hold the original amount after a change to this button's effect.
+    fn action_name(&self, action: &ActionRef) -> String {
+        self.actions_of(&action.tracker, action.line.as_deref())
+            .find(|current| current.reference.label == action.label)
+            .map_or_else(|| action.words(), |current| current.name.clone())
     }
 
     /// The actions of one line of a tracker.
@@ -606,7 +620,10 @@ impl Trackers {
         self.presses.retain(|_, press| press.strong_count() > 0);
         self.presses.insert(made.id, Rc::downgrade(&step));
         let mut removed = None;
-        let label = step.quick.as_ref().map_or(label, ActionRef::words);
+        let label = step
+            .quick
+            .as_ref()
+            .map_or(label, |action| self.action_name(action));
         let undo = format!("Undo: {label}");
         self.acts
             .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
@@ -762,7 +779,7 @@ impl Trackers {
                 action,
                 asked: None,
             };
-            self.act((object, &action.label), None, act);
+            self.act((object, &self.action_name(action)), None, act);
         }
     }
 
@@ -798,6 +815,16 @@ impl Trackers {
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
         if let Some(asking) = self.asking.as_mut().filter(|asking| asking.from == *from) {
             asking.update_advice(&mut self.acts, None);
+            // A press or Undo can change the count under a refused value. Compare a
+            // fresh edit with the count the DM sees when typing. A later sync alone
+            // must not turn a different spelling of that count into a write.
+            if let Asked::Value(line) = &asking.asked {
+                asking.original = Some(self.state.value(
+                    &self.rules,
+                    &line.tracker,
+                    line.line.as_deref(),
+                ));
+            }
             words.clone_into(&mut asking.typed);
             asking.state = view::InputState::Editing;
         }
@@ -856,7 +883,7 @@ impl Trackers {
         let (key, instance) = asking.asked.line();
         let name = match &asking.asked {
             Asked::Value(_) => place_name(&self.rules, key, instance),
-            Asked::Amount(action) => action.words(),
+            Asked::Amount(action) => self.action_name(action),
         };
         let field = match (&end, amount) {
             (Finish::RuleLost(field, _), _) => *field,
@@ -877,12 +904,15 @@ impl Trackers {
                     return;
                 };
                 let field = asking.refresh(&self.rules);
-                let refusal = view::Refusal::new(&name, &why, field);
                 // A visible amount reports in the results and always waits for Enter.
-                asking.state = if matches!(asking.asked, Asked::Amount(_)) && field.open() {
-                    refusal.report(&mut self.acts)
-                } else {
-                    view::InputState::Refused(refusal)
+                asking.state = match &asking.asked {
+                    Asked::Amount(_) if field.open() => {
+                        view::Refusal::new(&name, &why, field).report(&mut self.acts)
+                    }
+                    Asked::Value(_) if self.unreadable.is_some() => {
+                        view::InputState::LedgerRefused(view::not_recorded(&name, &why))
+                    }
+                    _ => view::InputState::Refused(view::Refusal::new(&name, &why, field)),
                 };
                 field
             }
@@ -899,6 +929,12 @@ impl Trackers {
             return;
         }
         let mut words = match &asking.state {
+            view::InputState::LedgerRefused(reason) => {
+                format!(
+                    "You entered “{}”. The earlier error was “{reason}”",
+                    asking.typed
+                )
+            }
             view::InputState::Refused(refusal) => refusal.closed(&asking.typed, field),
             _ => {
                 let why = match end {

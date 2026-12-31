@@ -485,6 +485,25 @@ fn an_action_that_is_not_in_play_keeps_its_slot() {
     );
     shell.capture_step("screen-quick-missing__same-label-closed");
     assert_eq!(clock(&mut shell), 10);
+
+    // Restore both buttons. Their results must still identify the press in Recent actions.
+    changed(&mut shell, &twins);
+    shell.screen_reader();
+    shell.press("alt-1 1 3");
+    shell.type_text("5");
+    shell.press("enter");
+    assert_eq!(clock(&mut shell), 15);
+    assert_eq!(value(&mut shell, "favor", None), 1);
+    shell.click("id:older-results");
+    for tracker in ["Crowd Favor", "Elapsed race time"] {
+        let undo = format!("Undo: {tracker} · Fight minute");
+        shell.accessible("Button", &undo);
+        let button = shell.expect_unclipped(&undo);
+        shell.hint_at(button.center(), &undo);
+    }
+    shell.click("Undo: Crowd Favor · Fight minute");
+    assert_eq!(value(&mut shell, "favor", None), 0);
+    assert_eq!(clock(&mut shell), 15);
 }
 
 /// The form of a Quick actions tab: order, nine at most, a draft, and an outside change.
@@ -609,6 +628,11 @@ fn review_is_the_only_button_to_open_a_pending_roll() {
         let review = "Review in Trackers: Bell";
         let button = shell.expect_unclipped(in_table("due", review));
         let notice = shell.expect_unclipped(in_table("due", "Open in Trackers: Bell"));
+        let words = shell.read_app(|app| app.trackers.due_rows[0].words.clone());
+        let body = shell.expect_text(in_table("due", &words));
+        let summary = shell.expect_text(in_table("due", "4 rolls to make"));
+        let remaining = tile_box(shell, "due").bottom() - notice.bottom();
+        assert!(body.bottom() <= summary.top() && notice.bottom() >= summary.bottom());
         assert!(
             !words_in(shell, "due")
                 .lines()
@@ -620,11 +644,28 @@ fn review_is_the_only_button_to_open_a_pending_roll() {
         shell.press("enter");
         shell.expect_focus("Roll Rival Track");
         assert_eq!(shell.due_count(), 1);
-        (button.top() - notice.top(), notice.size.height)
+        (
+            button.top() - notice.top(),
+            notice.size.height,
+            body.size.height,
+            remaining,
+        )
     });
+    assert!(sizes.minimum.3 < sizes.narrow.3, "{sizes:?}");
+    assert!(sizes.desktop.3 < sizes.tall.3, "{sizes:?}");
+    // At the default width the controls must not squeeze the text into more lines.
+    assert!(sizes.compact.2 < sizes.narrow.2, "{sizes:?}");
+    assert!(sizes.compact.1 < sizes.minimum.1, "{sizes:?}");
     // In a wider tile Review stands beside the notice and the same words take fewer lines.
     assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
+    assert!(sizes.compact.1 > sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.1 > sizes.full_4k.1, "{sizes:?}");
+    for (_, height, words, _) in [sizes.desktop, sizes.tall, sizes.full_4k] {
+        assert_eq!(
+            height + crate::gui::theme::FOCUS_WIDTH * 2.,
+            words + Type::Small.line_px() + crate::gui::theme::S
+        );
+    }
 }
 
 #[test]
@@ -707,6 +748,31 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_unclipped(in_table("due", "Open in Trackers"));
     shell.capture("screen-due__01-notice__1920x1080");
     narrow(&mut shell, false);
+    // The proposal is too long to show. Unticking it adds a link, without a file change.
+    let long = original.replace(
+        "name: Crowd Favor",
+        &format!("name: {}", "Market crowd ".repeat(10)),
+    );
+    changed(&mut shell, &long);
+    let tick = shell.read_app(|app| app.trackers.due_rows[0].checks[0].1.clone());
+    let height = |shell: &mut Shell| {
+        shell
+            .expect_unclipped(in_table("due", "Open in Trackers: Bell"))
+            .size
+            .height
+    };
+    shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
+    let review = height(&mut shell);
+    shell.update_and_notify(|root| root.app.trackers.set_ticked(&tick, false));
+    shell.settle();
+    shell.expect_unclipped(in_table("due", "Done: Bell"));
+    shell.expect_unclipped(in_table("due", "Open in Trackers"));
+    assert_ne!(height(&mut shell), review);
+    shell.update_and_notify(|root| root.app.trackers.set_ticked(&tick, true));
+    shell.settle();
+    shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
+    assert_eq!(height(&mut shell), review);
+    changed(&mut shell, &original);
     rows::PLACED.set(0);
     shell.display_frame(std::time::Duration::from_millis(16));
     assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
@@ -908,16 +974,17 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.expect_unclipped(in_table("all", "Fight minute…"));
     shell.press("enter");
     shell.settle();
-    shell.expect_words(NEW_EFFECT);
+    let reason = "Nothing was recorded for Elapsed race time · Fight minute. The house rule note changed. Check it.";
+    shell.expect_words(&format!(
+        "{reason} The action has a new effect. Escape cancels the old amount."
+    ));
     amount_field(&mut shell, "wide", "Fight minute", "Esc");
     shell.capture_step("screen-trackers-tile__changed-effect");
     assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
     shell.press("escape");
     shell.settle();
     assert_eq!(typed(&mut shell), None);
-    shell.expect_words(
-        "Nothing was recorded for Fight minute. The house rule note changed. Check it.",
-    );
+    shell.expect_words(reason);
     assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
     assert_eq!(fs::read(&ledger).unwrap(), before);
     assert_eq!(clock(&mut shell), 25);
@@ -926,6 +993,7 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.type_text("2");
     shell.settle();
     assert_eq!(typed(&mut shell).as_deref(), Some("2"));
+    shell.expect_words(reason);
     assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
     shell.capture_step("screen-trackers-tile__fresh-amount");
     shell.press("enter");
@@ -972,6 +1040,9 @@ fn a_fixed_change_does_not_move_an_open_amount() {
             .unwrap()
             .replace("label: Crowd loves it", "label: Fight minute");
         changed(shell, &original);
+        shell.screen_reader();
+        shell.accessible("Button", "Elapsed race time · Fight minute…");
+        shell.accessible("Button", "Crowd Favor · Fight minute");
         let fixed = original.replace(
             "Fight minute\n>       add: ask",
             "Fight minute\n>       add: 3",
@@ -1419,11 +1490,23 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         write_screen(shell, tile);
         shell.press("ctrl-t");
         shell.capture_layout("tracker-tile-actions");
+        let party = shell.expect_text(Query::under("trackers-scroll", "Party"));
+        let take = shell.expect_bounds("Take seal: Party", "the team action");
+        let seals = shell.expect_bounds("Set value: Seals · Party", "the team value");
+        assert!(seals.right() - party.left() <= crate::gui::theme::LIST_MEASURE);
+        assert_eq!(take.center().y, seals.center().y);
+        let team_height = seals.bottom() - party.top();
         let souls = shell.expect_text(Query::under("trackers-scroll", "Souls in the jar"));
         let count = shell.expect_unclipped("Set value: Souls in the jar");
         assert!(
             souls.top() < count.center().y && count.center().y < souls.bottom(),
             "no actions between {souls:?} and {count:?}"
+        );
+        let end = shell
+            .update(|_, window, _| souls.left() + width(window, Type::Strong, "Souls in the jar"));
+        assert!(
+            (count.left() - end - XS - crate::gui::theme::FOCUS_WIDTH).abs() <= px(1.),
+            "{souls:?} to {count:?}"
         );
         for label in [
             "Enter room",
@@ -1453,6 +1536,15 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         let first = shell.expect_unclipped("Enter room");
         let span = shell.expect_unclipped("Collect soul").bottom() - first.top();
         let visible = shell.whole_rows("trackers-action-");
+        // This Lookup tile is on the left, with room for the hint on its right.
+        shell.tab_into("Fight minute…", 16);
+        let hint = shell.expect_text("Fight minute… · Elapsed race time +amount".into());
+        let more = shell.expect_unclipped("More actions for Elapsed race time");
+        assert!(
+            hint.left() >= more.right(),
+            "{hint:?} over the tile at {more:?}"
+        );
+        shell.capture_layout("tracker-tile-action-hint");
         shell.click("Cistern or Sands");
         assert_eq!(clock(shell), 20);
         shell.capture_layout("tracker-tile-result");
@@ -1489,13 +1581,15 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         shell.expect_words("Next Keyring · 1 of 3 rolled");
         let pending =
             crate::gui::pages::trackers::tests::pending_team_value(shell, "tracker-tile-pending");
-        (span, visible, pending)
+        (span, visible, pending, team_height)
     });
     assert!(sizes.minimum.1 < sizes.narrow.1, "{sizes:?}");
     assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
     assert!(sizes.compact.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.0 > sizes.full_4k.0, "{sizes:?}");
     assert!(sizes.minimum.2 > sizes.desktop.2, "{sizes:?}");
+    assert!(sizes.narrow.3 > sizes.compact.3, "{sizes:?}");
+    assert_eq!(sizes.desktop.3, sizes.full_4k.3);
 }
 
 #[test]
@@ -1522,6 +1616,11 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
     shell.expect_text(Query::under("trackers-sign", "Bell is due"));
     shell.expect_unclipped("id:trackers-show-due");
+    let party = shell.expect_text(Query::under("trackers-scroll", "Party"));
+    let take = shell.expect_unclipped(Query::under("trackers-scroll", "Take seal: Party"));
+    let seals = shell.expect_unclipped("Set value: Seals · Party");
+    assert!(party.center().y >= take.top() && party.center().y <= take.bottom());
+    assert!(seals.right() - party.left() <= crate::gui::theme::LIST_MEASURE);
     shell.capture("screen-trackers-lookup__hidden__1920x1080");
     let narrow = lookup.replace("\"cols\": 8", "\"cols\": 4");
     shell.resize(960., 640.);

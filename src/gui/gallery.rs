@@ -401,6 +401,7 @@ fn controls<V: Host>(
             .key_slot("10", effect.is_focused(window))
             .suffix(Some("+10"))
             .hint("Elapsed race time +10")
+            .hint_beside_pane()
             .on_click(press(cx, "Enter room")),
     ]);
     let field = |label: &'static str, width, control: AnyElement| {

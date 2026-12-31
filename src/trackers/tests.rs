@@ -170,6 +170,24 @@ fn delete(t: &mut Trackers, entry: &Entry) -> String {
 }
 
 #[test]
+fn repeated_actions_name_the_tracker_and_team() {
+    let mut race = race();
+    race.edit_note(|words| words.replace("label: Lose member", "label: Lose seal"));
+    let t = &mut race.trackers;
+    let line = Some("Old Guard");
+    press(t, "seals", line, "Lose seal");
+    assert!(said(t).starts_with("Nothing was recorded for Seals · Lose seal: Old Guard."));
+    press(t, "members", line, "Lose seal");
+    let undo = "Undo: Team members left · Lose seal: Old Guard";
+    assert_eq!(
+        t.acts.newest_first().next().unwrap().undo.as_deref(),
+        Some(undo)
+    );
+    assert_eq!(undo_act(t, undo), None);
+    assert_eq!(value(t, "members", line), 3);
+}
+
+#[test]
 fn a_race_runs_between_fights() {
     // An unrelated press still anchors Keyring in the file, but it cannot supply Old Guard's turn.
     let mut turns = race();

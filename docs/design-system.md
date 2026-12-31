@@ -335,7 +335,8 @@ Read the part's doc comment and its callers. See
 | Keep an act from a stray Enter | [`Button::no_return`](../src/gui/kit/button.rs) is for a button that acts again on each press: it ends a turn or a fight, or takes a rest. The keyboard never comes back to it by itself, also not from a menu, the find bar or the close prompt | Add it to each such button: no check finds one without it. Leave it out where a next Enter is meant (quick actions, the steps of a tracker, **Undo** in a fight) |
 | Keep a double click to one control | The window does it: the later presses of a double click act only on the control that took the first press, not on one that came to its place. Quick presses on one control (**Next turn**, a stepper) each act | When the id is a place in a list and the act takes its line out, name the line with [`Button::of_line`](../src/gui/kit/button.rs), also on a `Checkbox`. [`kit::once`](../src/gui/kit/mod.rs) makes a double click one act where the button stays and a second act is not meant: a rest, an add button of the Timeline |
 | Give a short effect beside a button label | [`Button::suffix`](../src/gui/kit/button.rs) shows the amount in small muted type, separate from the shortcut | Give the full effect in the hint |
-| Keep values below a heading visible | [`Button::hint_above`](../src/gui/kit/button.rs) puts the keyboard hint above the button when it fits. This leaves the pointer hint unchanged | Use this on tracker headings, tile tab controls and the Rest party button above the players |
+| Keep values below a heading visible | [`Button::hint_above`](../src/gui/kit/button.rs) puts the keyboard hint above the button when it fits. This leaves the pointer hint unchanged | Use this on tile tab controls and the Rest party button above the players |
+| Keep nearby rows visible | [`Button::hint_beside_pane`](../src/gui/kit/button.rs) puts the keyboard hint outside the pane when there is room on either side. The pointer hint stays by the button | Use this for tracker actions, History and the tracker menu |
 | Keep a warning below a button visible | [`Button::warning_below`](../src/gui/kit/button.rs) puts the hint above the button on hover and keyboard focus | Use this for Undo and Redo on fight results. `MenuButton::in_field` does this for a field with a warning |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a wrapping link and opens the choices under it from `IconButton::link_caret` | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, options, match marks, navigation, Edit match and Replace. When a roll changes, the active field takes the keyboard back. Replace ignores an Enter meant for that roll or a preview. Both fields let the input method finish first. The kit distinguishes each match from the passage below it and keeps the marks visible through a selection. [`Pane::reads`](../src/gui/kit/panes.rs) names the document when the reader takes the keyboard. `panes::on_read` reports when the DM uses a preview | The title of the open document, which documents share the same `FindHandle` and when a preview counts as a visit |
@@ -495,7 +496,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::file_hint(Hsla, file, detail, name)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `file_hint` keeps the filename or a single folder at the end. For a longer path, it shows the path before other details. If the line would lose the first folder or file name, omit the folders between them. Cut a long folder in the middle so its last word stays in view. A short name beside it leaves more room for those folders. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)`, `wrapped_rows(widths, gap, room)` | Measure the widest line of text or count rows of controls in display order |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.hint_above()`, `.warning_below()`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.key_slot(words, shown)`, `.no_return()`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.always_show_focus()`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. A framed button keeps its full press target and focus ring at fractional display scales. On hover a hint or blocked reason stays clear of the button row. `button::visual_hint(control, words, focused)` shares hover and focus placement with a control that supplies its own accessible description. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `always_show_focus` a button shows its ring whenever it has the keyboard, even after a mouse click. `focus_handle` also does this for a handle supplied by the page. Use `hint_above` on a heading button if its keyboard hint would hide a value below it. Use `warning_below` when a warning under the button needs to stay visible on hover and keyboard focus. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.hint_above()`, `.hint_beside_pane()`, `.warning_below()`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.key_slot(words, shown)`, `.no_return()`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.always_show_focus()`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. A framed button keeps its full press target and focus ring at fractional display scales. On hover a hint or blocked reason stays clear of the button row. `button::visual_hint(control, words, focused)` shares hover and focus placement with a control that supplies its own accessible description. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `always_show_focus` a button shows its ring whenever it has the keyboard, even after a mouse click. `focus_handle` also does this for a handle supplied by the page. Use `hint_above` on a heading button if its keyboard hint would hide a value below it. Use `hint_beside_pane` to keep adjacent rows clear. The keyboard hint goes to the left of the pane, then the right if needed, then above the button if it fits. Use `warning_below` when a warning under the button needs to stay visible on hover and keyboard focus. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `file_choice(button, path, help)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::link_caret(id, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Use `link_caret` after a wrapping link. Its target starts at the link’s edge and the caret has the same gap as on a value button. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -2359,7 +2360,9 @@ With no campaign, say `No campaign open` and offer the way to one. Offer `New tr
 Trackers or in its empty state. Ask for a name, start, optional goal, up to two buttons and an optional
 reminder. Use a campaign house rule note in play, or make one and put it in play. Each tracker has one
 menu with `Edit tracker…`, `Open note` and `Delete tracker`. Keep advanced rules in the note. Show unfinished
-drafts above the trackers. A draft blocks Delete and Undo for its own note and tracker key.
+drafts above the trackers. Identify the saved tracker in the edit dialog. When its name field is
+blank, use the saved name for the draft, the list of unsaved work and Undo. Reserve `New tracker`
+for a new, unnamed draft. A draft blocks Delete and Undo for its own note and tracker key.
 Name the discarded draft in its result and Undo.
 Create, edit and delete have an Undo and a Redo. Redo of a new tracker brings back its exact words, with the note
 that Splat made for it, and after that its counts.
@@ -2373,6 +2376,7 @@ and show no tracker. Offer `Try again` and `Show file` for `Trackers.md`. If the
 edited value, show the tracker, the number as entered and whether closing Trackers will try to save it.
 Say when the field is empty. If the ledger refused the write, tell the DM to fix `Trackers.md`
 and choose `Try again`. This reads the file. Enter in the restored field retries the write.
+When the field returns, say that the file is readable again and how to retry. Label the old error.
 If a house rule or the campaign file takes away the field, keep the number and the reason
 in the result. Say that the DM can enter the value or amount again when the tracker or action
 returns. When the same button in the panel has a new effect, close the old amount field.
@@ -2418,15 +2422,20 @@ the notice that can act.
 **Values and actions.** The value button has `NumeralLarge`, `/ goal` and the edit icon. Enter, Space or a
 press opens its field with the number selected, at the same width and height. A tracker with `per` has a line
 for each name, `XS` under its heading. Fit its actions between the name and the value, wrapping when necessary.
+Keep the heading and its lines within `LIST_MEASURE` in Lookup, so the actions stay near each team.
 Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
-Keep the value beside the name when there are no actions. Leave no gap for absent buttons.
+With no actions, keep the value beside the name. Align a group's values after the longest
+visible name. Leave spare width after the value, before History and the menu.
 Put the value with the name and give the actions the full width below when that saves height
 or keeps a button label whole. Count all the rows and include any extra lines of the name.
-Include the tracker in the spoken names of repeated actions in the panel and tiles.
+When two trackers have the same action label, include the tracker in the spoken button name,
+the refusal and the Undo name and hint. Compare labels before adding the line or the amount prompt.
+Keep the line in each name.
 An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
+Keep keyboard hints for actions, History and the menu beside the pane when they fit.
 Show a fixed change beside the label when the label has no number and the action changes only this line. Enter applies the number and Escape cancels.
 Leaving a changed value, including closing Trackers, applies it once. On a click, apply it when the
 button comes up, before the action runs. Switching programs keeps the field open. An unchanged number
@@ -2434,7 +2443,8 @@ closes the field without a write, even if the spelling changed. An action with a
 Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
 Show the rejected number and the current value with the reason. Update the current value after a press
 or an Undo, even while the rejected number stays in the field. If the field goes away first,
-name the value, tracker and reason in the results. After a rule change, offer Enter in a field
+name the value, tracker and reason in the results. Compare a correction with the count shown
+when the DM types it. After a rule change, offer Enter in a field
 that stays open. If the field closes and the tracker remains, ask for the value again.
 A tile can keep an old amount when its action changes. On each rule refresh, update the visible
 refusal. Offer Enter for the original effect and Escape for a different effect. Retire the
@@ -2473,7 +2483,9 @@ history. Back or Escape returns to the button in the panel or Lookup tile, even 
 If the tile has nothing left to close, Escape closes Notes. Under the note's words,
 each tracker and day mark in play has a fold, `<name> history <N>`, with its start value and one row
 for each entry: its session where that changes,
-its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.
+its words, the value it left, and a menu with `Delete tracker change`. Repeat the full session label
+in every row's menu, including the path when two sessions share a number and title.
+The note's problems stand first.
 Build only the rows in view. A deletion takes the rest of its press and the entries of a notice that it
 raised. When it takes more than one entry, even from the same press, ask first. Name each change,
 its session and the value it left, including the selected entry. Use the values in the history when the
@@ -6133,6 +6145,8 @@ preview do not count.
   After Enter in an amount field, the tile has the keyboard. Keep the result clear of the same row.
   A link to what is due comes after them, so a press that makes a notice due leaves its button in place.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row
+  puts the controls beside the words or below them. Use the shorter layout that keeps `Done`
+  available when possible. Allow a separate line only for controls or a link below the words. The row
   opens the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits
   and the row shows all of the changes; otherwise the button is `Review`, which opens Trackers.
   Show the link to Trackers beside `Done` only. The row says

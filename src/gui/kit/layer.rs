@@ -213,6 +213,7 @@ pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement 
 pub(super) enum Side {
     Below,
     Above,
+    BesidePane,
     /// Leave the other choices visible when the hint fits beyond them.
     List {
         beside: bool,
@@ -330,6 +331,9 @@ fn placed_layer(
                 at_point,
             } = trigger_of(&id, window, cx)?;
             let beside = match origin {
+                Origin::Passive(Side::BesidePane) => {
+                    super::tooltip::beside_pane(trigger, room, window)
+                }
                 Origin::Passive(Side::List { beside: true, .. }) => super::tooltip::beside(trigger),
                 _ => None,
             };
@@ -368,7 +372,7 @@ fn placed_layer(
                     before: Some(before),
                     ..
                 }) if before + size.height <= above => up - before,
-                Origin::Passive(Side::Above) if size.height <= above => up,
+                Origin::Passive(Side::Above | Side::BesidePane) if size.height <= above => up,
                 _ if at_point && size.height > below.max(above) => {
                     (room.bottom() - size.height).max(room.top())
                 }

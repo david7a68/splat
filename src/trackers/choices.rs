@@ -123,6 +123,8 @@ impl Trackers {
         if answered && let Some(row) = self.due_rows.iter_mut().find(|row| row.notice.id == *id) {
             row.ask_again(false);
             self.revise();
+        } else {
+            self.due_revision.revise(|_| super::Changed::Yes);
         }
     }
 
