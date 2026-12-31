@@ -477,11 +477,11 @@ impl Run {
         if let Some(words) = self.unapplied_words(None, Wait::Target) {
             waiting.push(self.waiting_for(words, None, false));
         }
+        let mut corrections = Vec::new();
         let mut ready = Vec::new();
         for (row, p) in self.rows().iter().enumerate() {
             if let Some(words) = self.incomplete(row) {
-                let entry = self.waiting_for(words, Some(&p.key), false);
-                waiting.push(format!("{entry} (check amount)"));
+                corrections.push(self.waiting_for(words, Some(&p.key), false));
             }
             if let Some(words) = self.unruled(row) {
                 waiting.push(self.waiting_for(words, Some(&p.key), true));
@@ -490,18 +490,28 @@ impl Run {
                 ready.push(self.waiting_for(words, Some(&p.key), false));
             }
         }
-        // A save or a number without a target must not crowd ready rows out of the list.
-        if waiting.is_empty() {
-            waiting = ready;
-        } else if !ready.is_empty() {
-            let waiting = splat_campaign::name_list(&waiting);
-            let ready = splat_campaign::name_list(&ready);
-            return Some(format!(
-                "Not applied: {waiting}. Ready on their rows: {ready}."
+        let mut notes = Vec::new();
+        if !corrections.is_empty() {
+            notes.push(format!(
+                "Check {}.",
+                splat_campaign::name_list(&corrections)
             ));
         }
-        (!waiting.is_empty())
-            .then(|| format!("Not applied: {}.", splat_campaign::name_list(&waiting)))
+        if !waiting.is_empty() {
+            notes.push(format!(
+                "Not applied: {}.",
+                splat_campaign::name_list(&waiting)
+            ));
+        }
+        if !ready.is_empty() {
+            let label = if notes.is_empty() {
+                "Not applied"
+            } else {
+                "Ready on their rows"
+            };
+            notes.push(format!("{label}: {}.", splat_campaign::name_list(&ready)));
+        }
+        (!notes.is_empty()).then(|| notes.join(" "))
     }
 
     pub(super) fn untargeted(&self) -> Option<&Number> {
@@ -556,16 +566,16 @@ impl Run {
             .waits_for(Some(key))
             .into_iter()
             .filter(|number| number.waiting_for() == Wait::Correction);
-        for (at, number) in corrections.enumerate() {
-            let correction = at + 1;
+        let mut choices = Vec::new();
+        for number in corrections {
             let words = amount_words(&number.words);
             let edit = RowChoice::Correct(number.clone());
             let drop = RowChoice::Rule(number.clone(), Share::Zero);
-            let choices = vec![
-                (format!("Correct {words}"), edit),
-                (format!("Drop {words}"), drop),
-            ];
-            sections.push((format!("Check amount {correction}"), choices));
+            choices.push((format!("Correct {words}"), edit));
+            choices.push((format!("Drop {words}"), drop));
+        }
+        if !choices.is_empty() {
+            sections.push(("Check amount".into(), choices));
         }
         let own = self
             .save_sources()
