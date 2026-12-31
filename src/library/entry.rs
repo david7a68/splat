@@ -1995,8 +1995,8 @@ impl Library {
                     Err(why) => why.clone(),
                 };
                 let words = format!(
-                    "{} links to {} ({}), which is in this campaign only. {effect}",
-                    entry.name, linked.name, linked.path
+                    "Only this campaign has {} ({}). {effect}",
+                    linked.name, linked.path
                 );
                 let label = format!("Copy {} to {place}", linked.path);
                 CampaignLink {
