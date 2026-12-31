@@ -1482,12 +1482,14 @@ impl Sessions {
             let bytes = runs::read_saved_bytes(&path).map_err(error)?;
             let saved = runs::reopen_file(&path, &bytes, campaign).map_err(|why| {
                 let why = why.trim_end_matches('.');
-                error(format!("{why}. Fix the file and reload the saved fights."))
+                error(format!(
+                    "{why}. Fix the file, then press F5 to reload the saved fights."
+                ))
             })?;
             let seen = plan.saved_runs.at(&path).and_then(|row| row.seen);
             if seen.is_some_and(|seen| Print::of(&bytes) != seen) {
                 let name = splat_content::file_fault::shown(&path);
-                let why = format!("{name} changed. Reload the saved fights.");
+                let why = format!("{name} changed. Press F5 to reload the saved fights.");
                 return Err((Tone::Warning, why));
             }
             Ok(saved.state.summary(saved.id, &saved.spent_inspiration))

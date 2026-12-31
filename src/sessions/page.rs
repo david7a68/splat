@@ -718,7 +718,14 @@ impl Sessions {
     }
 
     pub fn folder_missing(&self) -> bool {
-        self.folder_read_failed() || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
+        self.folder_read_failed() || self.absent_folder_warning().is_some()
+    }
+
+    /// A folder we cannot list may still exist. Keep the route to a new draft there.
+    pub fn absent_folder_warning(&self) -> Option<&'static str> {
+        let absent = matches!(self.folder_error, Some(FolderFault::Missing(_)))
+            || self.folder.as_ref().is_some_and(|folder| !folder.is_dir());
+        absent.then(|| self.folder_warning())
     }
 
     /// Splat could not open the session folder.

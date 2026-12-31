@@ -96,8 +96,10 @@ impl Sessions {
             return;
         }
         self.links_of = revision;
-        let links = self.notes.iter().map(|note| (note.id, note.link()));
-        book.session_links = links.collect();
+        book.link_sessions(self.notes.iter().map(|note| {
+            let file = self.relative_file(&note.path);
+            (note.id, note.link(), format!("{} ({file})", note.label()))
+        }));
     }
 
     pub fn current_link(&mut self) -> Option<String> {

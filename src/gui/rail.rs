@@ -274,7 +274,10 @@ fn work_items(works: Vec<Work>, cx: &Context<SplatRoot>) -> impl Iterator<Item =
             "" => item,
             advice => item.detail(advice.to_owned()),
         };
-        item.on_click(clicked(cx, move |root| work.open(root)))
+        item.on_click(cx.listener(move |root, _, window, cx| {
+            work.open(root, window, cx);
+            cx.notify();
+        }))
     })
 }
 

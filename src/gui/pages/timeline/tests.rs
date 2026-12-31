@@ -733,13 +733,21 @@ fn adding_an_event_waits_for_session_undo() {
     );
     shell.expect_contains("Restore the session");
     shell.expect_unclipped(undo);
+    shell.expect_contains("Session 101: The ford (Session 101 - The ford.md)");
+    shell.expect_unclipped("Copy session ID");
     shell.capture("timeline-vault__deleted-session-gone__1200x800");
+    shell.click("Copy session ID");
+    shell.expect_clipboard(
+        &ford.to_string(),
+        "the original session of the deleted event",
+    );
     assert_eq!(fs::read(&timeline).unwrap(), kept);
     fs::write(path, converted).unwrap();
     shell.refresh_sessions();
     undo_result(&mut shell, undo);
     shell.press("ctrl-s");
     assert_eq!(event(&mut shell, &old), saved);
+    shell.expect_no_target("Copy session ID", "the original link is back");
     assert_eq!(on_disk(&timeline, &old), saved);
     assert_eq!(on_disk(&timeline, &day).session, None);
 }
@@ -782,19 +790,28 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
         shell.has_target(recover),
         "the deleted notes have no way back"
     );
-    for (width, height) in [
+    shell.expect_contains("Session 1: Ford (Session 1 - Ford.md)");
+    let [minimum, narrow, desktop, tall, full, compact] = [
         (960., 640.),
         (960., 1080.),
         (1920., 1080.),
         (1920., 2160.),
         (3840., 2160.),
         (1200., 800.),
-    ] {
+    ]
+    .map(|(width, height)| {
         shell.resize(width, height);
         shell.capture_layout("timeline-vault-recover");
         shell.expect_unclipped(undo);
         shell.expect_unclipped(recover);
-    }
+        shell.expect_unclipped("Copy session ID");
+        shell.read(|root| root.pages.timeline.form.bounds().size)
+    });
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && desktop.width < full.width);
+    assert!(compact.height < desktop.height && desktop.height < full.height);
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&ford.to_string(), "the new conversion has another ID");
     shell.click(recover);
     shell.press("ctrl-s");
     assert_eq!(event(&mut shell, &day.id), day);
@@ -804,7 +821,68 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
     assert_eq!(recovered.session, None);
     assert_eq!(event(&mut shell, &id), recovered);
     assert!(!shell.has_target(recover));
+    shell.expect_no_target("Copy session ID", "the DM chose to leave out the link");
     shell.capture("timeline-vault__recovered-event__1200x800");
+}
+
+#[test]
+fn undo_a_deleted_fight_identifies_each_missing_session() {
+    let mut shell = Shell::new("timeline-missing-links", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    let [north, south] = [71, 72].map(Uuid::from_u128);
+    let write = |place: &str, id: Uuid| {
+        let dir = folder.join(place);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Watch.md");
+        fs::write(
+            &path,
+            format!("---\nsession_id: {id}\nsession_number: 7\nsession_title: Watch\n---\n"),
+        )
+        .unwrap();
+        path
+    };
+    let paths = [write("North", north), write("South", south)];
+    shell.refresh_sessions();
+    shell.click("Timeline");
+    let fight = shell.update_app(|app| {
+        let book = &mut app.timeline;
+        book.add(Kind::Day, None);
+        let id = book.add(Kind::Encounter, Some(north));
+        book.edit_event(&id, |event| {
+            event.title = "First light".into();
+            event.run = Some(Uuid::from_u128(73));
+            event.record_play(Some(south), 1);
+        });
+        assert!(book.remove(&id, &[]));
+        book.save();
+        id
+    });
+    for path in paths {
+        fs::remove_file(path).unwrap();
+    }
+    shell.refresh_sessions();
+    shell.settle();
+    let undo = "Undo delete First light";
+    undo_result(&mut shell, undo);
+    shell.capture_step("timeline-vault__two-missing-sessions");
+    for (number, place, id) in [(1, "North", north), (2, "South", south)] {
+        shell.expect_contains(&format!("{number}. Session 7: Watch ({place}/Watch.md)"));
+        let copy = format!("Copy session ID {number}");
+        shell.expect_unclipped(&copy);
+        shell.click(&copy);
+        shell.expect_clipboard(&id.to_string(), "the ID matches the numbered file");
+    }
+    write("North", north);
+    shell.refresh_sessions();
+    shell.settle();
+    undo_result(&mut shell, undo);
+    shell.expect_no_target("Copy session ID 2", "one link is back");
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&south.to_string(), "only the southern session is missing");
+    shell.click("Restore without missing links");
+    let restored = event(&mut shell, &fight);
+    assert_eq!(restored.session, Some(north));
+    assert!(!restored.is_in(Some(south)));
 }
 
 #[test]
@@ -872,7 +950,11 @@ fn changing_an_events_session_waits_for_session_undo() {
     );
     shell.expect_contains("Restore the session");
     shell.expect_unclipped(undo);
+    shell.expect_contains("Session 101: The ford (Session 101 - The ford.md)");
+    shell.expect_unclipped("Copy session ID");
     shell.capture("timeline-vault__moved-session-gone__1200x800");
+    shell.click("Copy session ID");
+    shell.expect_clipboard(&ford.to_string(), "the old session, not the new one");
     assert_eq!(on_disk(&timeline, &old).session, Some(mill));
     assert_eq!(on_disk(&timeline, &day).title, "At the mill");
     assert_eq!(fs::read_to_string(path).unwrap(), words);
@@ -1232,11 +1314,23 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     shell.expect_target("1 draft", "the unreadable Timeline still has a local draft");
     shell.open_draft("Timeline");
     shell.expect_contains("Unsupported timeline version");
+    let repair = "The timeline file must be repaired first.";
+    assert!(!shell.has_text(|s| s.contains(repair)));
+    shell.press("ctrl-n");
+    shell.expect_contains(repair);
+    assert!(events(&mut shell).is_empty());
+    shell.expect_contains("Line 2: Unsupported timeline version (expected 3). Found 2.");
     shell.expect_no_target("Overwrite with my draft", "the file must be repaired first");
     let review = "Your timeline draft";
+    let show = "Show file: Timeline.md";
     recovery_layout(&mut shell, "timeline-waiting-draft", |shell| {
+        shell.expect_unclipped(show);
+        shell.expect_unclipped("Edit in Obsidian: Timeline.md");
         shell.expect_unclipped(review).size
     });
+    shell.click(show);
+    let url = crate::gui::kit::file::file_url(&path).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files.clone()), [url]);
     shell.clip("before".to_owned());
     shell.click(review);
     shell.press("ctrl-a delete ctrl-a ctrl-c");
@@ -1249,6 +1343,8 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
 
     fs::write(&path, &river).unwrap();
     keep_draft_after_repair(&mut shell, &path, river.as_bytes(), &draft);
+    assert!(!shell.has_text(|s| s.contains(repair)));
+    shell.expect_no_target(show, "the disk file is readable again");
     assert_eq!(event(&mut shell, &rest).notes, notes);
 }
 
@@ -3186,6 +3282,11 @@ fn moving_and_adding_follow_the_event_on_disk() {
                 shell.press(key);
                 if at == 0 {
                     shell.expect_words("Already first.");
+                    let hint = shell.expect_text("Already first.".into());
+                    let title = shell.expect_text("Stop 02".into());
+                    let row = shell.expect_unclipped("Keyboard row");
+                    assert!(hint.left() > title.right(), "{hint:?} over {title:?}");
+                    assert!(hint.left() > row.center().x && hint.right() <= row.right());
                     shell.capture_step("timeline-move__already-first");
                     // A key clears the reason, and so does a press in another place.
                     shell.click("Title");
@@ -3786,7 +3887,7 @@ fn the_result_opens_the_ended_fights_log() {
         fs::write(&path, &saved).unwrap();
         shell.click("Open the log");
         shell.capture_message("timeline-log__changed", ink.warning, |line| {
-            line.contains("changed. Reload the saved fights.")
+            line.contains("changed. Press F5 to reload the saved fights.")
         });
         shell.click("Close the log");
         refresh(shell);
@@ -3794,7 +3895,8 @@ fn the_result_opens_the_ended_fights_log() {
         shell.click("Open the log");
         let why = format!("{name}: Invalid saved run");
         shell.capture_message("timeline-log__invalid", ink.error, |line| {
-            line.contains(&why) && line.contains("Fix the file and reload the saved fights.")
+            line.contains(&why)
+                && line.contains("Fix the file, then press F5 to reload the saved fights.")
         });
         shell.click("Close the log");
         // Neither an unreadable file nor two files with this ID identify one log.
@@ -4510,7 +4612,21 @@ fn a_conflict_whose_file_goes_offers_to_save_it_again() {
     ));
     recovery_layout(&mut shell, "timeline-missing-folder", |shell| {
         shell.expect_unclipped(save);
-        shell.read(|root| root.pages.timeline.form.bounds().size)
+        assert!(!shell.shows_text("No sessions yet"));
+        shell.expect_no_target("New session", "the session folder moved");
+        let form = shell.read(|root| root.pages.timeline.form.bounds());
+        if shell.size() == size(px(1920.), px(2160.)) {
+            let search = shell.expect_unclipped("Search the timeline");
+            let mut shown = [false; 2];
+            for (words, at) in shell.drawn_words() {
+                if words == "Session folder not found" {
+                    shown[0] |= at.bottom() < search.top();
+                    shown[1] |= form.contains(&at.center());
+                }
+            }
+            assert_eq!(shown, [true; 2], "Add to and Session both warn");
+        }
+        form.size
     });
     shell.click("Copy my draft");
     let draft = shell.clipboard_text().unwrap();
@@ -4520,4 +4636,8 @@ fn a_conflict_whose_file_goes_offers_to_save_it_again() {
     fs::rename(moved, folder).unwrap();
     keep_draft_after_repair(&mut shell, &path, &kept, &draft);
     shell.expect_no_target(save, "the repaired folder took the save");
+    shell.refresh_sessions();
+    shell.settle();
+    shell.expect_words("No sessions yet");
+    shell.expect_unclipped("New session");
 }

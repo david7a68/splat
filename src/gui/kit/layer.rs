@@ -220,6 +220,8 @@ pub(super) enum Side {
         before: Option<Pixels>,
         after: Pixels,
     },
+    /// Keep the start of the adjacent row clear when a move is blocked.
+    Trailing,
 }
 
 pub(super) fn passive_at(
@@ -361,7 +363,13 @@ fn placed_layer(
             let parent = std::mem::replace(&mut of(window, cx).placing_layer, true);
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
             let right = room.right() - size.width;
-            let x = trigger.left().min(right).max(room.left());
+            let start = match origin {
+                Origin::Passive(Side::Trailing) => {
+                    (trigger.right() - XS - size.width).max(trigger.left())
+                }
+                _ => trigger.left(),
+            };
+            let x = start.min(right).max(room.left());
             let down = trigger.bottom() + XS;
             let up = trigger.top() - XS - size.height;
             let y = match origin {

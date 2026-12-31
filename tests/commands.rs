@@ -69,13 +69,23 @@ fn check_reports_each_unreadable_file_and_writes_nothing() {
     for line in [
         "Rook.md:1: splat_schema must be 2, the format that Splat reads.",
         "Broken.md:",
-        "Timeline.md:2: Unsupported timeline version (expected 3).",
+        "Timeline.md:2: Unsupported timeline version (expected 3). Found 1.",
     ] {
         assert!(output.contains(line), "{output}");
     }
     for (name, text) in files {
         assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), text);
     }
+    fs::write(
+        dir.path().join("Timeline.md"),
+        "---\r\n# Story\r\n\"timeline_version\": 2 # Old copy\r\n---\r\n",
+    )
+    .unwrap();
+    let output = failed(dir.path());
+    assert!(
+        output.contains("Timeline.md:3: Unsupported timeline version (expected 3). Found 2."),
+        "{output}"
+    );
 }
 
 /// A saved flag names its line once, with the entry it came from.

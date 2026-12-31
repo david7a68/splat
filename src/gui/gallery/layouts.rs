@@ -93,11 +93,16 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         else {
             return Vec::new();
         };
-        vec![kit::RowCommand::copy(
+        let mut commands = vec![kit::RowCommand::copy(
             id.to_owned().into(),
             format!("[[{title}]]"),
             |root: &mut V| &mut root.gallery_mut().layouts.list,
-        )]
+        )];
+        if id == "0" {
+            let up = kit::RowCommand::keyed(kit::RowAction::Earlier, "Move up", |_, _, _| {});
+            commands.push(up.blocked(kit::key_list::move_blocked(true, true)));
+        }
+        commands
     });
     let search = kit::TextField::search_for(
         "g-find",

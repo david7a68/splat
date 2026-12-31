@@ -491,7 +491,7 @@ fn plain_evening_states() {
     fs::write(&path, &read).unwrap();
     shell.click(PLAIN_PLAYED);
     shell.capture_message("plain-evening__06-changed", ink.warning, |line| {
-        line.contains("changed. Reload the saved fights.")
+        line.contains("changed. Press F5 to reload the saved fights.")
     });
     blocked(&mut shell);
     shell.click(PLAIN_PLAYED);

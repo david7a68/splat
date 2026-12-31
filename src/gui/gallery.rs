@@ -895,6 +895,13 @@ fn controls<V: Host>(
             "Added text card.",
             "Follow the river at dusk.".into(),
         ))
+        .child(
+            kit::Message::new(kit::Tone::Warning, "Restore the session ID in Ford.md.").copy_named(
+                "g-copy-session",
+                "Copy session ID",
+                uuid::Uuid::from_u128(1).to_string(),
+            ),
+        )
         .child(v_flex().child(bar).child(reason))
         .child(kit::selected_look(kit::list::control_row(lina)))
         .child(

@@ -215,6 +215,8 @@ pub struct ResultLine<W: ?Sized> {
     pub attention: Option<super::Tone>,
     replaced: bool,
     pub offers: Offers<W>,
+    /// Named values needed for a repair. They belong to this attempt alone.
+    pub refusal_copies: Vec<(String, String)>,
     /// The one button that takes something away.
     pub removal: Option<(String, OfferFn<W>)>,
     /// The result that has the next steps now, and the steps that come back with its Undo.
@@ -486,6 +488,7 @@ impl<W: ?Sized> Acts<W> {
             attention: None,
             replaced: false,
             offers: Vec::new(),
+            refusal_copies: Vec::new(),
             removal: None,
             handed: None,
             kind,
@@ -805,6 +808,7 @@ impl<W: ?Sized> Acts<W> {
             id
         } else {
             let owner = act.owner.clone();
+            let copies = std::mem::take(&mut act.refusal_copies);
             if let Some(words) = &act.redo_words
                 && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
                 && act.live()
@@ -829,6 +833,7 @@ impl<W: ?Sized> Acts<W> {
                 self.here.remove(at);
             }
             self.refuse(why.as_str());
+            self.here.last_mut().unwrap().refusal_copies = copies;
             if let Some(owner) = owner {
                 self.owned_by(owner);
             }
@@ -924,7 +929,11 @@ pub fn undo_result<W: ?Sized>(
         State::RefusedRedo { .. } => a.retry_redo(),
         _ => a.waiting.is_none(),
     });
-    let parts = ready.and_then(|a| Some((a.run.take()?, a.owner.clone(), !a.applied())));
+    let parts = ready.and_then(|a| {
+        let run = a.run.take()?;
+        a.refusal_copies.clear();
+        Some((run, a.owner.clone(), !a.applied()))
+    });
     let Some((mut run, owner, redo)) = parts else {
         return Some((id, "That change is no longer available.".into()));
     };
