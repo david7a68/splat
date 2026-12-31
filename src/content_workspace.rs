@@ -313,17 +313,17 @@ pub struct NewIdentities {
 
 impl NewIdentities {
     /// `notes` have the folder, the note, its text as the page showed it, and its new id.
-    fn write(
+    fn prepare(
         notes: Vec<(PathBuf, Entry, String, Uuid)>,
         change: impl Fn(&Entry, &str, Uuid) -> Result<String, String>,
-    ) -> Result<Self, String> {
+    ) -> Result<(PendingEdits, Redirects), String> {
         let redirects = Redirects::new(notes.iter().map(|(_, entry, _, id)| (entry, *id)));
         let files = notes.into_iter().map(|(root, entry, seen, id)| {
             let after = redirects.apply(&change(&entry, &seen, id)?)?;
             Ok((root, entry.path.clone(), seen, after))
         });
-        let edits = ContentEdits::write(files.collect::<Result<_, String>>()?)?;
-        Ok(Self { edits, redirects })
+        let edits = PendingEdits::new(files.collect::<Result<_, String>>()?)?;
+        Ok((edits, redirects))
     }
 
     pub fn separate(copies: &[(DuplicateCopy, content::SharedText)]) -> Result<Self, String> {
@@ -331,8 +331,13 @@ impl NewIdentities {
             let (root, id) = (copy.key.root.clone(), crate::hermetic::new_uuid());
             Ok((root, copy.entry(seen)?, seen.to_string(), id))
         });
-        Self::write(notes.collect::<Result<_, String>>()?, |entry, seen, id| {
+        let notes = notes.collect::<Result<_, String>>()?;
+        let (edits, redirects) = Self::prepare(notes, |entry, seen, id| {
             new_note_identity(seen, &entry.path, id)
+        })?;
+        Ok(Self {
+            edits: edits.write()?,
+            redirects,
         })
     }
 
@@ -417,30 +422,87 @@ pub struct PackageCopy {
     pub module: Module,
     pub notes: NewIdentities,
 }
-impl PackageCopy {
-    pub fn register(campaigns: &mut Campaigns, root: &Path, name: &str) -> Result<Self, String> {
-        campaigns.check_package(root, None)?;
-        let copy = Self::write_owner(root, name, None)?;
-        if let Err(error) = campaigns.register_module(copy.module.clone()) {
-            return Err(copy.roll_back(error));
-        }
-        Ok(copy)
+
+/// The registration and optional package choice must use the manifest that the batch will write.
+pub(crate) struct FolderCopyPlan {
+    module: Module,
+    manifest: Entry,
+    edits: PendingEdits,
+    redirects: Redirects,
+}
+
+impl FolderCopyPlan {
+    pub(crate) fn campaign(&self) -> Result<Campaign, String> {
+        campaign_metadata(&self.manifest, &self.module.path)
     }
 
-    pub(crate) fn write_campaign(
+    pub(crate) fn changes(&self) -> &[Change<String, String>] {
+        &self.edits.changes
+    }
+
+    /// Start watching the copied files only after the whole batch succeeds.
+    pub(crate) fn completed(self) -> PackageCopy {
+        PackageCopy {
+            module: self.module,
+            notes: NewIdentities {
+                edits: self.edits.completed(),
+                redirects: self.redirects,
+            },
+        }
+    }
+
+    fn choice(
+        &self,
+        campaigns: &Campaigns,
+        owner: Uuid,
+    ) -> Result<(ChoiceWrite, PendingEdits), String> {
+        let campaign = campaigns.choice_campaign(owner)?;
+        let document = CampaignDocument::load(&campaign)?;
+        let modules = campaigns.modules().iter().chain([&self.module]);
+        let names = PackageNames::with_copy(registered(modules), &self.manifest);
+        let package = (Some(self.module.id), self.module.name.as_str());
+        document.prepare_choice(package, Take::All, &Default::default(), &names)
+    }
+}
+
+impl PackageCopy {
+    pub fn register(
+        campaigns: &mut Campaigns,
+        root: &Path,
+        name: &str,
+        use_in: Option<Uuid>,
+    ) -> Result<(Self, Option<ChoiceWrite>), String> {
+        campaigns.check_package(root, None)?;
+        let plan = Self::prepare_owner(root, name, None)?;
+        let choice = use_in
+            .map(|owner| plan.choice(campaigns, owner))
+            .transpose()
+            .map_err(|why| format!("Could not use the copy: {why}"))?;
+        let related = choice.iter().flat_map(|(_, edits)| &edits.changes);
+        let changes = plan.changes().iter().chain(related);
+        let namespace = plan
+            .manifest
+            .fields
+            .get("splat_namespace")
+            .and_then(Value::as_str);
+        campaigns.register_copy_module(plan.module.clone(), namespace, changes)?;
+        Ok((plan.completed(), choice.map(|(write, _)| write)))
+    }
+
+    pub(crate) fn prepare_campaign(
         chosen: &Path,
         source: &Campaign,
         name: &str,
         seen: &mut content::SeenCampaigns,
-    ) -> Result<Self, String> {
-        Self::write_owner(chosen, name, Some((source, seen)))
+    ) -> Result<FolderCopyPlan, String> {
+        Self::prepare_owner(chosen, name, Some((source, seen)))
     }
 
-    fn write_owner(
+    fn prepare_owner(
         chosen: &Path,
         name: &str,
         mut source: Option<(&Campaign, &mut content::SeenCampaigns)>,
-    ) -> Result<Self, String> {
+    ) -> Result<FolderCopyPlan, String> {
         let (root, kind) = match &source {
             Some((campaign, _)) => (campaign.path.as_path(), "campaign"),
             None => (chosen, "package"),
@@ -495,7 +557,7 @@ impl PackageCopy {
             Ok((root.clone(), entry.clone(), seen, ids[&entry.id]))
         });
         let notes = notes.collect::<Result<_, String>>()?;
-        let notes = NewIdentities::write(notes, |entry, seen, new| {
+        let (edits, redirects) = NewIdentities::prepare(notes, |entry, seen, new| {
             let key = format!("{namespace}:{}", new.simple());
             let mut fields = vec![
                 ("splat_id", Some(new.to_string().into())),
@@ -517,65 +579,51 @@ impl PackageCopy {
             };
             Ok(rename_first_heading(after, &entry.name, name))
         })?;
-        Ok(Self {
+        let manifest = edits.entry(&manifest.path)?;
+        Ok(FolderCopyPlan {
             module: Module {
                 id,
                 name: name.into(),
                 path: root,
             },
-            notes,
+            manifest,
+            edits,
+            redirects,
         })
     }
 
-    pub(crate) fn undo_campaign(&self, campaigns: &Campaigns) -> Result<(), String> {
+    pub(crate) fn campaign_undo_changes(
+        &self,
+        campaigns: &Campaigns,
+    ) -> Result<Vec<Change<String, String>>, String> {
         campaigns.still_open(&Some((self.module.id, self.module.path.clone())))?;
         let edits = &self.notes.edits;
         let paths = edits.files.iter().map(|(_, path)| Path::new(path));
         content::check_campaign_files(&self.module.path, self.module.id, paths)?;
-        edits.undo()
+        Ok(PendingEdits::new(edits.inverse_files()?)?.changes)
     }
 
-    pub fn roll_back(&self, error: String) -> String {
-        match self.notes.edits.undo() {
-            Ok(()) => error,
-            Err(words) => format!("{error} {words}"),
-        }
+    pub fn undo_package(
+        &self,
+        campaigns: &mut Campaigns,
+        mut related: Vec<FileEdit>,
+    ) -> Result<(), String> {
+        let mut files = self.notes.edits.inverse_files()?;
+        files.append(&mut related);
+        campaigns.unregister_module_with(&self.module, &PendingEdits::new(files)?.changes)
     }
 }
 
 pub type FileEdit = (PathBuf, String, String, String);
 
-pub struct ContentEdits {
+/// Validated note edits, before a write either alone or with the local registration.
+struct PendingEdits {
     files: Vec<(PathBuf, String)>,
-    act: FileAct<String, String>,
+    changes: Vec<Change<String, String>>,
 }
 
-impl ContentEdits {
-    /// The files that these edits wrote, and that their Undo writes.
-    pub fn paths(&self) -> Vec<PathBuf> {
-        let files = self.act.files().iter();
-        files.map(|file| file.path.clone()).collect()
-    }
-
-    pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
-        if self.act.superseded() {
-            let why = "A file changed on disk after this change. Undo is no longer available.";
-            return Err(why.into());
-        }
-        let files = self.files.iter().zip(self.act.files());
-        let inverse = files.map(|((root, path), change)| {
-            // Other line endings on disk are no change: the write starts from the bytes there.
-            let now = held(&change.path, Some(change.after.as_bytes()))
-                .ok()
-                .flatten();
-            let now = now.and_then(|now| String::from_utf8(now).ok());
-            let after = now.unwrap_or_else(|| change.after.clone());
-            (root.clone(), path.clone(), after, change.before.clone())
-        });
-        Ok(inverse.collect())
-    }
-
-    pub fn write(files: Vec<FileEdit>) -> Result<Self, String> {
+impl PendingEdits {
+    fn new(files: Vec<FileEdit>) -> Result<Self, String> {
         let mut names = Vec::with_capacity(files.len());
         let mut changes = Vec::with_capacity(files.len());
         for (root, path, before, after) in files {
@@ -592,8 +640,63 @@ impl ContentEdits {
             });
             names.push((root, path));
         }
-        let act = FileAct::write(changes)?;
-        Ok(Self { files: names, act })
+        Ok(Self {
+            files: names,
+            changes,
+        })
+    }
+
+    fn entry(&self, path: &str) -> Result<Entry, String> {
+        let mut files = self.files.iter().zip(&self.changes);
+        let (_, change) = files
+            .find(|((_, file), _)| file == path)
+            .ok_or_else(|| format!("The copy has no {path}."))?;
+        Entry::parse(path, &change.after)
+    }
+
+    fn completed(self) -> ContentEdits {
+        ContentEdits {
+            files: self.files,
+            act: FileAct::completed(self.changes),
+        }
+    }
+
+    fn write(self) -> Result<ContentEdits, String> {
+        Ok(ContentEdits {
+            files: self.files,
+            act: FileAct::write(self.changes)?,
+        })
+    }
+}
+
+pub struct ContentEdits {
+    files: Vec<(PathBuf, String)>,
+    act: FileAct<String, String>,
+}
+
+impl ContentEdits {
+    /// The files that these edits wrote, and that their Undo writes.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let files = self.act.files().iter();
+        files.map(|file| file.path.clone()).collect()
+    }
+
+    pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
+        self.act.check_receipts()?;
+        let files = self.files.iter().zip(self.act.files());
+        let inverse = files.map(|((root, path), change)| {
+            // Other line endings on disk are no change: the write starts from the bytes there.
+            let now = held(&change.path, Some(change.after.as_bytes()))
+                .map_err(|why| why.words(&change.path))?;
+            let after = now.and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or_else(|| format!("{path} has no readable text."))?;
+            Ok((root.clone(), path.clone(), after, change.before.clone()))
+        });
+        inverse.collect()
+    }
+
+    pub fn write(files: Vec<FileEdit>) -> Result<Self, String> {
+        PendingEdits::new(files)?.write()
     }
 
     pub fn undo(&self) -> Result<(), String> {
@@ -821,8 +924,8 @@ pub fn builtin_manifest() -> Entry {
         .clone()
 }
 
-fn registered(modules: &[Module]) -> Vec<Registered> {
-    let modules = modules.iter().cloned();
+fn registered<'a>(modules: impl IntoIterator<Item = &'a Module>) -> Vec<Registered> {
+    let modules = modules.into_iter().cloned();
     let registered = modules.map(|Module { id, name, path }| Registered { id, name, path });
     registered.collect()
 }
@@ -2840,6 +2943,20 @@ impl CampaignDocument {
         entries: &content::formats::Readable,
         names: &PackageNames,
     ) -> Result<ChoiceWrite, String> {
+        let (write, edits) = self.prepare_choice(package, take, entries, names)?;
+        if write.changed() {
+            edits.write()?;
+        }
+        Ok(write)
+    }
+
+    fn prepare_choice(
+        &self,
+        package: (Option<Uuid>, &str),
+        take: Take,
+        entries: &content::formats::Readable,
+        names: &PackageNames,
+    ) -> Result<(ChoiceWrite, PendingEdits), String> {
         let Taken { text, row } = take_package(&self.text, package, take, entries, names)?;
         let write = ChoiceWrite {
             campaign: self.campaign.clone(),
@@ -2849,6 +2966,7 @@ impl CampaignDocument {
             text,
             row,
         };
+        let mut files = Vec::new();
         if write.changed() {
             let now = self.checked(package, &write.text, &names.known)?;
             let wrong = match take {
@@ -2861,10 +2979,9 @@ impl CampaignDocument {
                 return Err(cannot_choose(package.1));
             }
             let (root, path) = (write.campaign.path.clone(), write.path.clone());
-            let (before, after) = (self.text.clone(), write.text.clone());
-            ContentEdits::write(vec![(root, path, before, after)])?;
+            files.push((root, path, self.text.clone(), write.text.clone()));
         }
-        Ok(write)
+        Ok((write, PendingEdits::new(files)?))
     }
 
     fn with_text(&self, text: &str) -> Result<Self, String> {
@@ -3950,7 +4067,10 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let path = folder.join("Broken.md");
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", None);
+        let settings = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+        let mut register = || PackageCopy::register(&mut campaigns, temp.path(), "Copy", None);
+        let copy = register();
         assert!(copy.is_err_and(|why| why.contains("Broken.md")));
         let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();
         assert_eq!(kept, manifest);
@@ -3958,7 +4078,7 @@ mod tests {
         // A campaign can arrive after Add folder and before Add package.
         let other = note_text("Other", "campaign", Some("other"));
         fs::write(&path, &other).unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", None);
+        let copy = register();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             other,
@@ -4675,9 +4795,18 @@ mod tests {
         fs::copy(&file, &other).unwrap();
         let source = CampaignDocument::discover(copy.path()).unwrap().unwrap();
         assert_eq!(source.dndbeyond_campaign_id.as_deref(), Some("42"));
-        let copy =
-            PackageCopy::write_campaign(&source.path, &source, "Copy", &mut Default::default())
-                .unwrap();
+        let settings = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+        let original = CampaignDocument::discover(temp.path()).unwrap().unwrap();
+        campaigns.open_for_test(&original);
+        campaigns.set_form_path(&source.path.to_string_lossy());
+        campaigns.set_form_name("Copy");
+        campaigns.inspect_folder(&Default::default());
+        campaigns.wait_for_folder();
+        campaigns.commit_form();
+        campaigns.register_copy();
+        let id = campaigns.active_id().unwrap();
+        assert_ne!(id, original.id, "{:?}", campaigns.error());
         let saved = fs::read_to_string(&other).unwrap();
         assert!(
             saved.contains(&format!("splat_payload:\n{clear}  note: Friday\n")),
@@ -4690,7 +4819,11 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        copy.notes.edits.undo().unwrap();
+        let undo = campaigns.acts.of(id).unwrap().id;
+        assert_eq!(
+            crate::design::acts::undo(&mut campaigns, |c| &mut c.acts, undo),
+            None
+        );
         assert_eq!(fs::read_to_string(&other).unwrap(), text);
         let before = CampaignDocument::load(&campaign).unwrap().campaign;
         CampaignDocument::save_metadata(&campaign, Some(&before)).unwrap();

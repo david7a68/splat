@@ -3300,6 +3300,18 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             b.library.register_copied_package(&mut b.campaigns);
             b.refusal().map(str::to_owned)
         });
+        // A failed choice must not leave a removed package in the local settings.
+        let settings = bench.dir.path().join("settings.json");
+        let saved = fs::read(&settings).unwrap();
+        let registered = bench.campaigns.modules().to_owned();
+        let permissions = fs::metadata(&file).unwrap().permissions();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        bench.library.register_copied_package(&mut bench.campaigns);
+        fs::set_permissions(&file, permissions).unwrap();
+        assert!(bench.refusal().unwrap().contains("Campaign.md"));
+        assert_eq!(bench.campaigns.modules(), registered);
+        assert_eq!(bench.files(), files);
+        assert_eq!(fs::read(&settings).unwrap(), saved);
         bench.library.register_copied_package(&mut bench.campaigns);
         let module = bench.campaigns.modules().last().unwrap();
         let (copied, undo) = (module.id, format!("Undo add {}", module.name));
@@ -3393,7 +3405,21 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             assert_eq!(read(&pack), group);
         }
         fs::write(&file, read(&file) + prose).unwrap();
+        // Refusing the settings write must leave the package, choice and roster Undos live.
+        let saved = fs::read(&settings).unwrap();
+        let registered = bench.campaigns.modules().to_owned();
+        let kept = bench.files();
+        let permissions = fs::metadata(bench.dir.path()).unwrap().permissions();
+        fs::set_permissions(bench.dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let why = bench.undo(&undo);
+        fs::set_permissions(bench.dir.path(), permissions).unwrap();
+        assert!(why.as_deref().is_some_and(|why| why.contains("settings.json")), "{why:?}");
+        assert_eq!(bench.files(), kept);
+        assert_eq!(fs::read(&settings).unwrap(), saved);
+        assert_eq!(bench.campaigns.modules(), registered);
+        assert!(chosen(&bench, copied));
         assert_eq!(bench.undo(&undo), None);
+        assert!(bench.campaigns.registered_module(copied).is_none());
         assert!(!chosen(&bench, copied) && read(&file).ends_with(prose));
         assert_eq!(read(&old), ford);
         fs::remove_file(game).unwrap();
