@@ -438,6 +438,11 @@ impl Drafts {
         self.entries.is_empty()
     }
 
+    /// A form we cannot open still has words that must survive a close.
+    pub fn needs_copy(&self) -> bool {
+        !self.is_empty() || !self.unread.is_empty()
+    }
+
     pub fn unread_forms(&self) -> &[String] {
         &self.unread_forms
     }

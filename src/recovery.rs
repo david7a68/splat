@@ -110,7 +110,7 @@ impl File {
     /// Before a close or a switch: a copy that is gone or replaced is a failed write.
     pub fn confirm_copy(&mut self) {
         if self.failure().is_none()
-            && !self.drafts.is_empty()
+            && self.drafts.needs_copy()
             && let Err(why) = file_batch::holds(&self.path, self.before.as_deref())
         {
             self.write_error = Some(why.words(&self.path));
@@ -124,15 +124,30 @@ impl File {
         let forms = self.drafts.unread_forms().join(", ");
         self.unread = (!forms.is_empty()).then(|| {
             let path = self.path.display();
-            format!("Splat cannot read the last draft of: {forms}. Its text is kept in {path}.")
+            format!("Splat cannot read the last draft of: {forms}. Check {path}.")
         });
         if self.writing.is_some() || !self.drafts.changed() {
             return;
         }
-        if self.before.is_none() && self.drafts.is_empty() {
-            self.drafts.saved();
-            self.write_error = None;
-            return;
+        if self.drafts.is_empty() {
+            // A missing file can be recreated for an older form. A replacement
+            // must still block that write, even with no visible edits.
+            let clear = !self.drafts.needs_copy();
+            if let Some(before) = &self.before {
+                match file_batch::holds(&self.path, Some(before)) {
+                    Err(why) if why.missing() => self.before = None,
+                    Err(why @ file_batch::Refusal::Changed) if clear => {
+                        self.read_error = Some(why.words(&self.path));
+                        self.before = None;
+                    }
+                    _ => {}
+                }
+            }
+            if clear && self.before.is_none() {
+                self.drafts.saved();
+                self.write_error = None;
+                return;
+            }
         }
         let (encode, path) = (self.drafts.writer(), self.path.clone());
         let before = self.before.take();
@@ -323,6 +338,66 @@ mod tests {
         let editor = Editor::default();
         let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_SCENES);
         let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
+        let discard_last = |copy: &mut File, replaced: bool| {
+            first(&mut copy.drafts).0.update(&mut copy.drafts, "draft");
+            copy.save(None);
+            assert!(copy.saved());
+            let saved = fs::read(&copy.path).unwrap();
+            if replaced {
+                fs::write(&copy.path, "outside").unwrap();
+            } else {
+                fs::remove_file(&copy.path).unwrap();
+            }
+            copy.confirm_copy();
+            assert!(copy.at_risk());
+            first(&mut copy.drafts).0.resolved(&mut copy.drafts);
+            copy.save(None);
+            assert!(copy.drafts.is_empty());
+            saved
+        };
+        // A missing file needs no cleanup. Never clear a replacement.
+        for replaced in [false, true] {
+            let mut copy = File::read(&store, b).unwrap();
+            discard_last(&mut copy, replaced);
+            assert!(!copy.at_risk(), "nothing remains to copy");
+            assert_eq!(copy.failure().is_some(), replaced);
+            first(&mut copy.drafts)
+                .0
+                .update(&mut copy.drafts, "a later edit");
+            copy.save(None);
+            if replaced {
+                assert!(copy.at_risk());
+                assert_eq!(fs::read_to_string(&copy.path).unwrap(), "outside");
+            } else {
+                assert!(copy.saved());
+                let mut read = File::read(&store, b).unwrap();
+                assert_eq!(first(&mut read.drafts).1.as_deref(), Some("a later edit"));
+            }
+            fs::remove_file(&copy.path).unwrap();
+        }
+        // The last visible edit can share its file with text from an older form.
+        for replaced in [true, false] {
+            let mut copy = File::read(&store, b).unwrap();
+            copy.drafts
+                .claim::<String>(&editor, "package-repairs")
+                .0
+                .update(&mut copy.drafts, "handwritten repair");
+            copy.save(None);
+            let mut copy = File::read(&store, b).unwrap();
+            let saved = discard_last(&mut copy, replaced);
+            if replaced {
+                assert!(copy.at_risk(), "the old form still needs a copy");
+                assert_eq!(fs::read_to_string(&copy.path).unwrap(), "outside");
+                fs::write(&copy.path, saved).unwrap();
+                copy.save(None);
+            }
+            assert!(copy.saved());
+            let bytes = fs::read(&copy.path).expect("keep the old form after discard");
+            let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(data["unread"]["package-repairs"], "handwritten repair");
+            assert_eq!(data["entries"], serde_json::json!({}));
+            fs::remove_file(&copy.path).unwrap();
+        }
         let incomplete = serde_json::json!([Uuid::from_u128(3), "Note.md", {
             "source": "original", "displaced": false, "words": "keep these words"
         }]);
