@@ -2431,6 +2431,28 @@ fn discarding_the_last_edit_releases_a_missing_local_copy() {
     );
     assert_eq!(shell.campaign().name, HARBOR);
     assert!(!local.exists());
+
+    // On a later visit, only the text from an older form is left.
+    let kept = serde_json::json!({
+        "campaign": home, "entries": {}, "unread": {"package-repairs": "handwritten repair"}
+    });
+    std::fs::write(&local, kept.to_string()).unwrap();
+    assert_eq!(switch(&mut shell, EMBERFALL), home);
+    std::fs::write(&local, "outside").unwrap();
+    assert!(!shell.close_window(), "the last copy is in memory");
+    assert!(shell.asks_before_closing());
+    shell.press("escape");
+    assert_eq!(switch(&mut shell, HARBOR), home);
+    shell.expect_words("Save your drafts before changing campaigns.");
+    shell.press("escape");
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), "outside");
+    std::fs::remove_file(&local).unwrap();
+    assert_ne!(switch(&mut shell, HARBOR), home);
+    let bytes = std::fs::read(&local).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        kept
+    );
 }
 
 /// Unsent forms belong to their campaign. They wait for its return and do not hold it.
