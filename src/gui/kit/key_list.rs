@@ -46,13 +46,20 @@ pub struct KeyList {
     id: Option<ElementId>,
     copied: Option<super::Copied<SharedString>>,
     /// The row whose command could not act on the last key, and why.
-    refused: Option<(SharedString, SharedString, RowAction)>,
+    refused: Option<Refusal>,
     measured: Option<gpui::ListState>,
     columns: Option<(Rc<RowIndex>, Rc<[Line]>)>,
     /// The place of a strip, and the card that it shows next.
     strip: Option<(gpui::ScrollHandle, Option<usize>)>,
     /// The columns changed: keep the active row in view.
     reflow: bool,
+}
+
+struct Refusal {
+    command: RowAction,
+    object: SharedString,
+    why: SharedString,
+    reveal: bool,
 }
 
 #[derive(Default, PartialEq)]
@@ -740,6 +747,12 @@ struct Toggle<V> {
     stop: std::cell::Cell<Option<usize>>,
 }
 
+/// A measured row has room below its content for the reason a key could not act.
+pub(crate) fn measured_refusal(why: SharedString) -> Div {
+    use crate::gui::theme::{S, Type, XS};
+    super::text(Type::Small, colors().result.warning, why).px(S).pb(XS)
+}
+
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
     act: Choose<V>,
@@ -1142,7 +1155,14 @@ impl<V: 'static> Keys<V> {
                 return false;
             };
             match command.blocked {
-                Some(why) => (self.owner)(view).refused = Some((id, why, key)),
+                Some(why) => {
+                    (self.owner)(view).refused = Some(Refusal {
+                        command: key,
+                        object: id,
+                        why,
+                        reveal: true,
+                    });
+                }
                 None => (command.act)(view, window, cx),
             }
             return true;
@@ -1384,7 +1404,12 @@ impl<V: 'static> Keys<V> {
             .clone()
             .filter(|_| !matches!(keys.follow, Follow::Each(..)));
         let copied = list.copied_row().map(str::to_owned);
-        let refused = list.refused.clone();
+        let refused = list.refused.as_mut().map(|reason| {
+            (reason.object.clone(), reason.why.clone(), std::mem::take(&mut reason.reveal))
+        });
+        // Move keys keep the list still and leave the next title clear.
+        let moving = list.refused.as_ref().is_some_and(|r| matches!(r.command, Earlier | Later));
+        let measured = list.measured.is_some() && !moving;
         let active = list.active(self.count);
         let index = (self.index)(view);
         move |at, row, stop, window, cx| {
@@ -1457,12 +1482,18 @@ impl<V: 'static> Keys<V> {
             }
             let due = ring && super::focus::due(&focus, window, cx);
             let row = (row.draw)(stop.then(|| (focus.clone(), due)));
+            let refusal = refused.as_ref().filter(|(id, ..)| ring && object.as_ref() == Some(id));
             let mut frame = super::menu::shows_on_hover(div())
                 .id((list_id.clone(), format!("row-{at}")))
                 .relative()
-                .w_full()
-                .child(row)
-                .child(super::row_control(end));
+                .w_full();
+            let end = super::row_control(end);
+            frame = if measured && refusal.is_some() {
+                // The menu still ends the original row, clear of the reason below it.
+                frame.child(div().relative().w_full().child(row).child(end))
+            } else {
+                frame.child(row).child(end)
+            };
             if ring {
                 frame = frame.child(super::results::keep_clear_of_keyboard(due));
                 // The frame shows where the keys go. While they go to the search field, the row
@@ -1475,17 +1506,18 @@ impl<V: 'static> Keys<V> {
                     mark.child(super::list::selected_mark().bg(c.focus))
                 };
                 frame = frame.child(super::target(mark, "Keyboard row"));
-                let refused = refused
-                    .as_ref()
-                    .filter(|(id, ..)| object.as_ref() == Some(id));
-                frame = frame.children(refused.map(|(_, why, key)| {
-                    let id = (list_id.clone(), "refused");
-                    let side = match key {
-                        Earlier | Later => super::layer::Side::Trailing,
-                        _ => super::layer::Side::Below,
+                if let Some((_, why, reveal)) = refusal {
+                    frame = if measured {
+                        frame.child(measured_refusal(why.clone()))
+                            .when(*reveal, |frame| {
+                                frame.child(super::reveal::reveal(super::reveal::Align::Least))
+                            })
+                    } else {
+                        let id = (list_id.clone(), "refused");
+                        let side = if moving { super::layer::Side::Trailing } else { super::layer::Side::Below };
+                        frame.child(super::tooltip::anchored_at(id, why.clone(), "", side))
                     };
-                    super::tooltip::anchored_at(id, why.clone(), "", side)
-                }));
+                }
             }
             let Some(object) = object else {
                 return frame.into_any_element();

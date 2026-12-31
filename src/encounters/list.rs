@@ -70,6 +70,19 @@ pub struct RowItem {
     pub removes: bool,
 }
 
+impl RowItem {
+    /// The draft's details already give the fight ID and every conflicting path.
+    pub fn key_blocked(&self) -> Option<&str> {
+        let reason = self.blocked.as_deref()?;
+        if matches!(self.action, ListAction::StartDraft(_))
+            && reason.ends_with(splat_session_records::encounter_run::KEEP_ONE_SAVE)
+        {
+            return Some("Several files hold this fight. See the encounter details.");
+        }
+        Some(reason)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ItemKey {
     Enter,

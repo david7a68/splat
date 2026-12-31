@@ -59,11 +59,6 @@ impl Creature {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
 
-    pub(super) fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
-        rows.iter()
-            .any(|row| row.roster_identity(snapshot) == Some(self.id))
-    }
-
     fn in_run(&self, snapshot: &Snapshot) -> Arc<RunCreature> {
         let entry = |id| snapshot.run_source(id);
         Arc::new(RunCreature {
@@ -275,6 +270,10 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 }
 
 impl Snapshot {
+    pub(super) fn person_rows<'a>(&'a self, rows: &'a [Row], id: Uuid) -> impl Iterator<Item = &'a Row> {
+        rows.iter().filter(move |row| row.roster_identity(self) == Some(id))
+    }
+
     /// `since` is what the page knows of the notes, or `None` at the first read.
     pub fn load(
         campaign: &Campaign,

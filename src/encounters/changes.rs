@@ -518,14 +518,6 @@ impl Snapshot {
                 format!("Party slot “{slot}”. Edit this row in Library → Made for this campaign.")
             })
         });
-        let can_repeat = creature.is_some_and(|c| row.can_repeat(c));
-        // Unavailable group members still have an editable count. A linked
-        // person with a bad count can only move down towards one.
-        let count_limit = if can_repeat || !group.is_empty() && row.npc_id().is_none() {
-            content::encounter_group::MAX_COUNT
-        } else {
-            row.number()
-        };
         RowLine {
             key: row.key.clone(),
             base: row.base_name(self),
@@ -535,8 +527,8 @@ impl Snapshot {
             creature: entry.map(|entry| entry.id),
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
             count: row.number(),
-            can_repeat,
-            count_limit,
+            can_repeat: row.can_repeat(self),
+            count_limit: row.count_limit(self, !group.is_empty()),
             party: row_count::is_party(side),
             needs_cr: own.is_some()
                 && entry.is_some_and(|entry| crate::difficulty::creature_xp(entry).is_none()),
@@ -559,7 +551,7 @@ impl Encounters {
         let live = live.filter(|_| draft.more.combat_sync);
         let copy_at = self.copy_target();
         let mut characters = BTreeSet::new();
-        let mut people = Npcs::default();
+        let mut people = Npcs::roster([]);
         let typed: Vec<_> = draft
             .typed_fields(draft.more.combat_sync.then_some(snapshot))
             .collect();
@@ -578,7 +570,7 @@ impl Encounters {
                 let name = &line.name;
                 if !characters.insert(id) {
                     line.fault = Some(format!(
-                        "{name} is already in this fight. Remove the extra row."
+                        "{name} is already in this roster. Remove the extra row."
                     ));
                 } else if line.count > 1 {
                     line.fault = Some(format!(
@@ -600,7 +592,7 @@ impl Encounters {
             return Vec::new();
         };
         let typed: Vec<_> = group.typed_fields(None).collect();
-        let mut people = Npcs::default();
+        let mut people = Npcs::group();
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
             let mut line = snapshot.row_line(
                 row,

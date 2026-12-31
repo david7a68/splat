@@ -18,6 +18,7 @@ pub enum At {
     Note,
     Empty,
     BelongsTo,
+    Group(Uuid),
     Row(String),
     /// A row whose creature is gone: another one can take its place.
     Replace(String),
@@ -162,14 +163,6 @@ pub(super) fn unreadable(note: Option<&crate::content_workspace::UnreadableNote>
     note.is_some_and(|note| note.copies == 1)
 }
 
-fn add_creature(group: &Doc<Team>) -> String {
-    let name = match group.title() {
-        "" => "the new group",
-        name => name,
-    };
-    format!("Add a creature to {name} first.")
-}
-
 impl Row {
     pub(super) fn npc_fault(&self, people: &mut Npcs, snapshot: &Snapshot) -> Option<String> {
         let id = self.npc_id()?;
@@ -180,14 +173,18 @@ impl Row {
 impl Encounter {
     pub(super) fn fault(&self, snapshot: &Snapshot) -> Option<Fault> {
         let own = self.own_fault(snapshot).err();
-        let groups = self.groups.iter().filter(|group| group.dirty());
-        let groups = groups.filter_map(|group| {
+        let groups = self.cards().filter(|(group, _)| group.dirty());
+        let groups = groups.filter_map(|(group, label)| {
             let mut fault = group.fault(snapshot, Some(self.id))?;
             fault.words = match (&fault.at, group.title()) {
-                (At::Empty, _) => add_creature(group),
-                (_, "") => fault.words,
-                (_, name) => format!("Group {name}: {}", fault.words),
+                (_, "") => format!("{} See {label}.", fault.words),
+                _ if label != group.title() => format!("{label}: {}", fault.words),
+                (At::Empty, _) => format!("Add a creature to {label} first."),
+                _ => format!("Group {label}: {}", fault.words),
             };
+            if !matches!(fault.at, At::Row(_) | At::Replace(_)) {
+                fault.at = At::Group(group.id);
+            }
             Some(fault)
         });
         worst(groups.chain(own))
@@ -213,7 +210,7 @@ impl Encounter {
         }
         let mut keys = BTreeSet::new();
         let mut characters = BTreeSet::new();
-        let mut people = Npcs::default();
+        let mut people = Npcs::roster([]);
         for (index, row) in self.rows.iter().enumerate() {
             let at = |words: String| Fault {
                 at: At::Row(row.key.clone()),
@@ -401,7 +398,7 @@ impl Doc<Team> {
                 at: At::BelongsTo,
             }),
         ];
-        let mut people = Npcs::default();
+        let mut people = Npcs::group();
         let rows = self.rows.iter().filter_map(|row| {
             if let Some(words) = row.npc_fault(&mut people, snapshot) {
                 return Some(Fault {

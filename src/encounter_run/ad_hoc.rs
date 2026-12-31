@@ -294,12 +294,22 @@ impl AdHoc {
 
 /// The World notes already in one roster, group or fight. Check an entire
 /// addition before changing any rows, including other members of the group.
-#[derive(Default)]
-pub(crate) struct Npcs(HashSet<Uuid>);
+pub(crate) struct Npcs {
+    ids: HashSet<Uuid>,
+    place: &'static str,
+}
 
 impl Npcs {
-    pub(crate) fn here(ids: impl Iterator<Item = Uuid>) -> Self {
-        Self(ids.collect())
+    pub(crate) fn group() -> Self {
+        Self { ids: HashSet::new(), place: "group" }
+    }
+
+    pub(crate) fn roster(ids: impl IntoIterator<Item = Uuid>) -> Self {
+        Self { ids: ids.into_iter().collect(), place: "roster" }
+    }
+
+    pub(super) fn fight(ids: impl IntoIterator<Item = Uuid>) -> Self {
+        Self { ids: ids.into_iter().collect(), place: "fight" }
     }
 
     pub(crate) fn add(&mut self, id: Uuid, name: &str, count: u64) -> Result<(), String> {
@@ -308,8 +318,8 @@ impl Npcs {
                 "Set the count for {name} to 1. An NPC can join only once."
             ));
         }
-        if !self.0.insert(id) {
-            return Err(format!("{name} is already in this fight."));
+        if !self.ids.insert(id) {
+            return Err(format!("{name} is already in this {}.", self.place));
         }
         Ok(())
     }
@@ -360,7 +370,7 @@ impl Run {
     }
 
     fn npcs(&self) -> Npcs {
-        Npcs::here(self.arrivals_in_run().into_keys())
+        Npcs::fight(self.arrivals_in_run().into_keys())
     }
 
     pub(super) fn check_people(&self, group: &RunGroup) -> Result<(), String> {
