@@ -2862,7 +2862,9 @@ selected, the first letter opens the card and is in it. A card shows its Markdow
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
-Double-click a text card, press Enter or choose **Edit text**. The pointer puts the caret at the word under it.
+Double-click a text card, press Enter or choose **Edit text**. The pointer puts the caret at the word under it, also in a
+table cell. A card that shows only its caption puts it after the last word. A click on a link in the words follows
+the link and selects the card.
 **Done** or Escape closes the editor.
 Give **Done** the primary fill. Keep its background opaque so card text cannot show through.
 Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
@@ -2915,7 +2917,7 @@ title, the type, the Place and the prose. Show a quiet **Set place** only on sel
 Show the full name on hover when cut. After a drop on the title, wait for the pointer to leave first.
 Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer, and so does a second click in a row on its words, however slow.
-After a key, a drag or a press on anything else, the next click only selects the card and gives it the keyboard, because
+After a key, a drag, a link or a press on anything else, the next click only selects the card and gives it the keyboard, because
 the DM can want its keys. A quick pair on the selected card opens the editor and does not also select a word.
 A card too small for its editor opens in World, so it needs the double-click. Enter on the title gives the keyboard to the editor,
 and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
@@ -2998,7 +3000,7 @@ including both names of a rename. A later write that was undone does not prevent
 Keep an outside edit and name the file on refusal. A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
-clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
+clear the selection. Allow up to 4 px of pointer movement for a click. A pan keeps the selection.
 After a rename, a change of Place or closing the editor, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
@@ -3022,7 +3024,8 @@ With an arrow, the first choice of the picker is **Text card**. It opens the edi
 and the words in the search are its first text. **Add linked text** in the menu of one card opens the editor at once.
 Show the line to the new card before the first save. If the first card is gone by then, save the words without an arrow.
 A new card that the DM empties before the visit or its draft ends leaves the board with its arrow. If another
-program gave it an arrow or a label by then, the card stays.
+program changed that card or added, replaced or changed an arrow on it, the card stays. The local
+draft keeps the card and arrow it wrote. Without that record, it leaves the card in place.
 
 On a board with one card, **Draw arrow** in the bar and menu and the A key all say
 `Add a second card first.` Keep **Add linked text** and **Add linked note…** available.
@@ -5199,8 +5202,8 @@ When there are no choices, **Add to** and the **Session** field of an unassigned
 until the next good read.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
-Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of 4 px
-shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
+Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of more
+than 4 px shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
 the next event is hidden. Check that the same two events still surround the gap in the file. The session
 filter comes first, then the row’s session, then **Add to** for a toolbar entry. Show the destination in
 the menu. A moved event keeps its session. Keep the list in place when the new row fits. A new event opens

@@ -280,6 +280,15 @@ pub(super) struct Editable {
     pub map: Rc<Map>,
 }
 
+/// The words of a table cell that has no editor.
+pub(super) struct ReadCell {
+    pub line: usize,
+    pub visible: Bounds<Pixels>,
+    pub layout: TextLayout,
+    pub words: SharedString,
+    pub map: Rc<Map>,
+}
+
 /// A block, a row and a column.
 type CellPlace = (usize, usize, usize);
 
@@ -304,6 +313,7 @@ pub(super) struct Presses {
     links: RefCell<Vec<(Bounds<Pixels>, usize, FocusHandle)>>,
     cells: RefCell<Vec<(CellPlace, Bounds<Pixels>)>>,
     editable: RefCell<Vec<Editable>>,
+    read_only: RefCell<Vec<ReadCell>>,
     control: cell::Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
     placement: RefCell<Option<Placement>>,
@@ -328,6 +338,10 @@ impl Recorder {
 
     pub fn editable(&self, hit: Editable) {
         self.presses.editable.borrow_mut().push(hit);
+    }
+
+    pub fn read_only(&self, cell: ReadCell) {
+        self.presses.read_only.borrow_mut().push(cell);
     }
 
     pub fn cell(&self, bounds: Bounds<Pixels>, row: usize, column: usize) {
@@ -612,12 +626,33 @@ impl Presses {
                     let at = map.at(shown, left).unwrap_or(hit.range.start);
                     return Some(at.clamp(hit.range.start, hit.range.end));
                 }
-                Kind::Row(row, _) => return Some(row.start),
+                Kind::Row(row, _) => {
+                    return Some(self.in_read_only_row(row, position).unwrap_or(row.start));
+                }
                 Kind::Mark { .. } => {}
             }
         }
         let first = hits.iter().map(|hit| hit.range.start).min();
         above.map(|hit| hit.range.end).or(first).or(Some(0))
+    }
+
+    /// The byte in the nearest cell of a table row that has no editor.
+    fn in_read_only_row(&self, row: &Range<usize>, position: Point<Pixels>) -> Option<usize> {
+        let cells = self.read_only.borrow();
+        let away = |cell: &&ReadCell| {
+            let (left, right) = (cell.visible.left(), cell.visible.right());
+            f32::from((left - position.x).max(position.x - right).max(px(0.0)))
+        };
+        let shown = cells.iter().filter(|cell| cell.line == row.start);
+        let shown = shown.filter(|cell| !cell.visible.is_empty());
+        let cell = shown.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        let (byte, left) = Line::closest(&cell.layout, &cell.words, position);
+        cell.map.at(byte, left)
+    }
+
+    /// Whether the press that ends now was on a control in the words, such as a link.
+    pub fn took_press(&self) -> bool {
+        self.control.replace(false)
     }
 
     /// The letters of `range` in the one drawn cell that holds it.
@@ -808,9 +843,16 @@ pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Pre
     let Some(presses) = presses.cloned() else {
         return element;
     };
-    element.capture_any_mouse_down(move |event, _, _| {
+    let released = presses.clone();
+    let element = element.capture_any_mouse_down(move |event, _, _| {
         if event.button == gpui::MouseButton::Left {
             presses.control.set(true);
+        }
+    });
+    // A frame between the press and the release has new presses.
+    element.capture_any_mouse_up(move |event, _, _| {
+        if event.button == gpui::MouseButton::Left {
+            released.control.set(true);
         }
     })
 }

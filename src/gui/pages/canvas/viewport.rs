@@ -633,7 +633,9 @@ fn landing(
     let Some(slide) = slide else {
         return Some((to, Vec::new()));
     };
-    let near = neighbours(root, card, |card| slide.position(card).is_some());
+    let mut lead = card.clone();
+    (lead.x, lead.y) = to;
+    let near = neighbours(root, &lead, |card| slide.position(card).is_some());
     // Several cards snap by the frame around all of them. A group has its cards inside it.
     let around = match card.is_group() {
         true => None,
@@ -1326,6 +1328,11 @@ impl Words {
             Self::Text(probe) => probe.at(point),
         }
     }
+
+    /// Whether the click was on a control in the words, such as a link.
+    fn took_press(&self) -> bool {
+        matches!(self, Self::Text(probe) if probe.took_press())
+    }
 }
 
 fn card_click(
@@ -1340,6 +1347,9 @@ fn card_click(
     cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
         let enter = matches!(event, gpui::ClickEvent::Keyboard(key)
             if matches!(key.button, gpui::KeyboardButton::Enter));
+        let mouse = matches!(event, gpui::ClickEvent::Mouse(_));
+        // A link in the words has its own action. The click selects the card, and does not edit it.
+        let taken = mouse && words.as_ref().is_some_and(Words::took_press);
         let before = root.pages.canvas.viewport().before.take();
         let again = before.as_ref() == Some(&click)
             && super::selection(root).is_some_and(|selection| selection.only(&click));
@@ -1347,7 +1357,7 @@ fn card_click(
             press_card(root, &click, window, cx);
         } else if keeps_selection(event, cx) {
             toggle(root, &click);
-        } else if !(enter || event.click_count() > 1 || words.is_some() && again) {
+        } else if taken || !(enter || event.click_count() > 1 || words.is_some() && again) {
             root.pages.canvas.select(Some(click.clone()));
         } else if text {
             let at = words.as_ref().filter(|_| !enter);
@@ -1361,7 +1371,7 @@ fn card_click(
         } else {
             super::reconnect(root, &click);
         }
-        let first = !enter && event.click_count() < 2 && super::chosen(root, &click);
+        let first = mouse && !taken && event.click_count() < 2 && super::chosen(root, &click);
         root.pages.canvas.viewport().clicked = first.then(|| click.clone());
         cx.stop_propagation();
         cx.notify();
