@@ -159,6 +159,8 @@ pub struct Encounters {
 
     // Fights.
     run: Option<crate::encounter_run::Run>,
+    /// The first read can find the last fight under a new name after a failed restart.
+    missed_fight: Option<Uuid>,
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
     pub carry: Revised<Carry>,
@@ -221,6 +223,7 @@ impl Encounters {
         self.ledger.forget();
         // Recovery reopens the campaign's local drafts, also after a folder change.
         self.reveal = None;
+        self.missed_fight = None;
         self.open = Open::default();
         self.pending_save = None;
         self.waiting.clear();
@@ -373,8 +376,12 @@ impl Encounters {
         }
         self.settings.read(&new.options);
         self.note_words.follow(new.notes_read.take(), &new);
+        if let Some(id) = self.missed_fight.take() {
+            let row = new.runs.rows.unique(id);
+            self.reveal =
+                Some(row.map_or(Reveal::NoRow, |row| Reveal::Row(run_row_id(&row.target()))));
+        }
         self.snapshot = Some(new);
-        self.share_run_index();
         self.basis = Some(basis);
         self.note_run_folder();
     }

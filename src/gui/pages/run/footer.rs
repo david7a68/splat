@@ -22,8 +22,9 @@ pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Butto
 }
 
 pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let run = root.app.encounters.run_mut();
-    if run.is_some_and(Run::request_close) {
+    let pending = root.app.run_has_pending_forms();
+    let page = &mut root.app.encounters;
+    if !page.review_pause(pending, None) && page.run_mut().is_some_and(Run::request_close) {
         super::closed(root, false, cx);
     }
     cx.notify();
@@ -101,7 +102,8 @@ fn render_notes(
             let mut message = kit::Message::new(note.tone, reason.clone());
             match note.link {
                 Some(Link::Folder(path)) => {
-                    message = message.action(kit::OpenFile::Folder(path).link("run-open-folder"));
+                    let link = named(format!("{id}-folder-{at}"));
+                    message = message.action(kit::OpenFile::Folder(path).link(link));
                 }
                 Some(Link::ReviewSave { key, name }) => {
                     let label = format!("Review {name}’s save");
@@ -259,6 +261,15 @@ fn close_dialog(
         None => format!("{verb} this fight?"),
     };
     let mut words: Vec<String> = Vec::new();
+    let pending = root.app.run_has_pending_forms();
+    let outside = root.app.encounters.pause_outside_folder(pending);
+    if let Some(path) = outside {
+        let name = &run.name;
+        let path = root.app.encounters.saved_files().display_path(path);
+        words.push(format!(
+            "The run folder changed. {name} uses {path}. To resume this fight, save its original folder in Campaign."
+        ));
+    }
     if let Some(problem) = &not_saved {
         words.extend(run.copy_failure.clone());
         words.push(format!("{problem} {closing} loses {}.", run.unsaved_acts()));
@@ -268,7 +279,7 @@ fn close_dialog(
             stranded.join(", ")
         ));
     } else if !unsent {
-        words.push(run.close_note(root.app.run_has_pending_forms()).to_owned());
+        words.push(run.close_note(pending).to_owned());
     }
     if loses_draft {
         words.push(format!(
@@ -295,6 +306,9 @@ fn close_dialog(
     let mut dialog = kit::Dialog::new("run-close-dialog", title)
         .on_escape(on_run_plain(cx, Run::dismiss_dialog))
         .children(words.into_iter().map(kit::body_text));
+    if let Some(folder) = outside.and_then(|path| path.parent()) {
+        dialog = dialog.child(kit::OpenFile::Folder(folder.to_owned()).link("run-pause-folder"));
+    }
     if !recovery.is_empty() {
         dialog = dialog
             .child(kit::gap(theme::S))
@@ -305,7 +319,7 @@ fn close_dialog(
     let lose = (not_saved || loses).then(|| {
         kit::Button::destructive("run-close-lose", format!("{verb} and lose changes"))
             .blocked(block)
-            .on_click(close(not_saved, true, cx))
+            .on_click(close(not_saved, true, outside, cx))
     });
     let keep = kit::Button::secondary("run-close-keep", crate::encounters::BACK_TO_FIGHT);
     let keep = keep.on_click(on_run(cx, move |run| {
@@ -320,8 +334,13 @@ fn close_dialog(
             root.app.with_run_file(|run| run.fix(Fix::SaveAsNew));
         })))
     } else {
-        let button = kit::Button::secondary("run-close-now", format!("{verb} now"));
-        (!loses).then(|| button.on_click(close(false, false, cx)))
+        let label = if outside.is_some() {
+            format!("{verb} and edit run folder")
+        } else {
+            format!("{verb} now")
+        };
+        let button = kit::Button::secondary("run-close-now", label);
+        (!loses).then(|| button.on_click(close(false, false, outside, cx)))
     };
     let last = last.map(|button| button.blocked(block));
     let actions = lose.into_iter().chain([keep]).chain(last);
@@ -330,13 +349,36 @@ fn close_dialog(
         .present(window, cx)
 }
 
-fn close(unsaved: bool, discard: bool, cx: &Context<SplatRoot>) -> super::OnClick {
+fn close(
+    unsaved: bool,
+    discard: bool,
+    outside: Option<&std::path::Path>,
+    cx: &Context<SplatRoot>,
+) -> super::OnClick {
+    let reviewed = outside.map(std::path::Path::to_owned);
     Box::new(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+        let pending = root.app.run_has_pending_forms();
+        if root
+            .app
+            .encounters
+            .review_pause(pending, reviewed.as_deref())
+        {
+            cx.notify();
+            return;
+        }
+        let outside = root.app.encounters.pause_outside_folder(pending).is_some();
         let done = root
             .app
             .with_run_file(|run| run.close_run().is_ok() || unsaved);
         if done == Some(true) {
             super::closed(root, discard, cx);
+            if outside
+                && !root.app.encounters.has_run()
+                && let Some(path) = &reviewed
+            {
+                root.app.encounters.suggest_run_folder(path);
+                root.app.edit_run_folder();
+            }
         }
         cx.notify();
     }))

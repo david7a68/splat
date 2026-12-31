@@ -1296,12 +1296,14 @@ fn a_refused_fight_write_keeps_the_named_retry_for_each_direction() {
         let label = format!("{act}: 4 damage to {CASTER}");
         shell.expect_words(&format!("Use “{label}” to try again."));
         shell.expect_contains(refused);
+        expect_file_retry(&mut shell, &path, refused);
         shell.capture_step(&format!("run-history-retry__{}", act.to_lowercase()));
         assert_eq!(state(&mut shell), before);
         assert_eq!(fs::read(&path).unwrap(), saved);
         shell.click(&label);
         assert_eq!(hp(&mut shell, CASTER), after);
         assert!(!shell.has_text(|text| text.contains(refused)));
+        shell.expect_no_target("Open folder", "the manual retry succeeded");
         let written = fs::read(&path).unwrap();
         assert_ne!(written, saved);
         assert_eq!(
@@ -1309,6 +1311,20 @@ fn a_refused_fight_write_keeps_the_named_retry_for_each_direction() {
             serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
         );
     }
+}
+
+fn expect_file_retry(shell: &mut Shell, path: &std::path::Path, cause: &str) {
+    assert!(shell.has_text(|text| text.contains(RUN) && text.contains(cause)));
+    shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    assert!(!shell.has_text(|text| text.contains("Splat will try to save again.")));
+    shell.expect_unclipped("Open folder");
+    let before = shell.read(|root| root.opened_files.len());
+    shell.click("Open folder");
+    let url = crate::gui::kit::file::file_url(path.parent().unwrap()).unwrap();
+    assert_eq!(
+        shell.read(|root| root.opened_files[before..].to_vec()),
+        [url]
+    );
 }
 
 #[test]
@@ -1457,10 +1473,16 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.expect_contains("could not save a new file");
     shell.expect_contains("put it back");
     assert!(!shell.has_text(|line| line.contains("Choose its new place")));
+    assert!(!shell.read_run(|run| {
+        run.notes()
+            .iter()
+            .any(|note| note.words.contains("could not save a new file"))
+    }));
     shell.capture_step("run-edge-states__06b-missing-folder");
     assert!(shell.read_run(|run| run.has_disk_conflict() && run.closing()));
     sessions::move_run_outside(&moved, directory);
     shell.press("escape");
+    shell.expect_contains("could not save a new file");
     shell.click(REPLACE_FIGHT);
     shell.settle();
     assert!(shell.read_run(Run::has_disk_conflict), "Replace asks first");
@@ -1474,6 +1496,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.expect_contains("Fix the run folder");
     shell.expect_focus(REPLACE_FIGHT);
     shell.expect_unclipped("Save as a new file");
+    expect_file_retry(&mut shell, &path, "Fix the run folder");
     shell.capture("run-edge-states__07-replace-failed__1200x800");
     assert!(shell.read_run(Run::has_disk_conflict));
     assert_eq!(
@@ -1484,6 +1507,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.choose_menu(REPLACE_FIGHT, "Replace file");
     shell.expect_focus("Amount");
     assert!(!shell.read_run(Run::has_disk_conflict));
+    shell.expect_no_target("Open folder", "the replacement succeeded");
 
     let first = change_run_file(&mut shell, &path);
     shell.click("Save as a new file");
@@ -2094,6 +2118,13 @@ fn fight_timeline(
     })
 }
 
+fn expect_copy_advice(shell: &mut Shell, path: &std::path::Path) {
+    let original = path.file_name().unwrap().to_string_lossy();
+    shell.expect_contains(&format!("Keep {original} here."));
+    shell.expect_contains("Move Twin.json out of this folder");
+    shell.expect_unclipped("Open folder");
+}
+
 /// Keep the results open while a second file arrives, both in Run and in History.
 fn continue_waits_for_one_file(shell: &mut Shell) {
     wait_for_fight_save(shell);
@@ -2112,6 +2143,9 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
         splat_campaign::file_batch::remove_read(&copy, &bytes).unwrap();
         refresh(shell);
         shell.expect_unclipped("Continue fight");
+        if shell.page() == Page::Run {
+            shell.expect_no_target("Open folder", "only one save remains");
+        }
     };
     let results = shell.page() == Page::Run;
     if results {
@@ -2120,6 +2154,7 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
         assert!(shell.read_app(|app| app.encounters.saved_files().duplicate_on_disk(id)));
         shell.expect_no_target("Continue fight", "both files are already known");
         shell.expect_words("Keep one file for this fight.");
+        expect_copy_advice(shell, &path);
         shell.capture("run-loot__09-two-saves__960x1080");
         retry(shell);
     }
@@ -2134,11 +2169,60 @@ fn continue_waits_for_one_file(shell: &mut Shell) {
     );
     if results {
         shell.expect_words("Keep one file for this fight.");
+        expect_copy_advice(shell, &path);
     } else {
         shell.expect_contains("Keep one file for this fight.");
         shell.capture("run-continue__03-copy-in-history__1200x800");
     }
     retry(shell);
+}
+
+#[test]
+fn a_restart_checks_the_fight_even_when_its_old_filename_is_in_use() {
+    crate::hermetic::closed::repeatable_uuids(1);
+    let (home, world) = crate::gui::harness::open_fixture("run-reused-path", Seed::Campaign);
+    let mut previous = world.app();
+    super::tests_open::resume_saved(&mut previous, RUN);
+    let state = previous.ui_state_now(Default::default(), None, Default::default());
+    assert!(previous.ui_store.save(&state));
+    drop(previous);
+    let open = state.open_run.unwrap();
+    let path = open.path;
+    let id = open.owner.0;
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    file["name"] = "Second crossing".into();
+    let edited = serde_json::to_vec(&file).unwrap();
+    outside::write(&path, &edited).unwrap();
+    let mut same = world.app();
+    same.restore();
+    let run = same.encounters.run().unwrap();
+    assert_eq!(run.id(), id);
+    assert_eq!(run.name, "Second crossing", "an edit keeps the owner");
+    drop(same);
+
+    let moved = path.with_file_name("Renamed.json");
+    sessions::move_run_outside(&path, &moved);
+    file["id"] = crate::hermetic::new_uuid().to_string().into();
+    let other = serde_json::to_vec(&file).unwrap();
+    outside::write(&path, &other).unwrap();
+    let mut shell = Shell::over(world.app(), home, gpui::size(px(1200.), px(800.)));
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "wrong fight reopened"
+    );
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    shell.expect_contains("now holds a different fight");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.listed.clone()),
+        Some(crate::encounters::Listed::Fight(moved.clone(), Some(id)))
+    );
+    assert_eq!(fs::read(&path).unwrap(), other);
+    assert_eq!(fs::read(&moved).unwrap(), edited);
+    shell.capture_step("run-reused-path__original-selected");
+    shell.press("enter");
+    assert_eq!(shell.read_run(Run::id), id);
+    assert_eq!(run_path(&mut shell), moved);
 }
 
 #[test]
@@ -2199,6 +2283,10 @@ fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     shell.capture_message("run-restored__01-two-saves", ink.warning, |line| {
         line.contains("Keep one file for this fight.")
     });
+    expect_copy_advice(&mut shell, &path);
+    shell.click("Open folder");
+    let url = crate::gui::kit::file::file_url(path.parent().unwrap()).unwrap();
+    assert_eq!(shell.read(|root| root.opened_files.clone()), [url]);
     assert_eq!(fs::read(&path).unwrap(), saved);
     // Only the other path still has this ID. Never switch to it.
     splat_campaign::file_batch::remove_read(&path, &saved).unwrap();
@@ -2270,6 +2358,7 @@ fn a_restored_fight_checks_its_folder_before_the_campaign_loads() {
     assert_eq!(fs::read(&copy).unwrap(), saved);
     assert_eq!(fight_timeline(&mut shell), timeline);
     shell.expect_contains("Keep one file for this fight.");
+    expect_copy_advice(&mut shell, &path);
     shell.capture_step("run-restored__06-redo-before-load");
     splat_campaign::file_batch::remove_read(&copy, &saved).unwrap();
     shell.press("ctrl-shift-z");
@@ -2381,6 +2470,7 @@ fn an_ending_can_be_left_taken_back_and_closed() {
         "only Undo of the ending can go on"
     );
     shell.expect_words("Keep one file for this fight.");
+    expect_copy_advice(&mut shell, &path);
     shell.expect_unclipped("Undo: end fight");
     shell.capture_step("run-continue__04-redo-beside-undo");
     splat_campaign::file_batch::remove_read(&copy, &ended).unwrap();

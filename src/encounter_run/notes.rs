@@ -20,6 +20,28 @@ pub enum Link {
     Folder(std::path::PathBuf),
 }
 
+pub(crate) enum ContinueRefusal {
+    Message(Tone, String),
+    Copies(String),
+}
+
+impl ContinueRefusal {
+    /// The short reason also appears in the header and in Undo away from Run.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Message(_, why) => why,
+            Self::Copies(_) => splat_session_records::encounter_run::KEEP_ONE_SAVE,
+        }
+    }
+
+    pub fn words(&self) -> String {
+        match self {
+            Self::Message(_, why) => why.clone(),
+            Self::Copies(detail) => format!("{} {detail}", self.reason()),
+        }
+    }
+}
+
 /// The file named by the warning and by its confirmation menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
@@ -64,43 +86,87 @@ impl Note {
 }
 
 impl Run {
+    fn file_note(&self, tone: Tone, words: String) -> Note {
+        let mut note = Note::new(tone, words);
+        note.link = self
+            .path()
+            .and_then(|path| path.parent())
+            .map(|dir| Link::Folder(dir.to_owned()));
+        note
+    }
+
+    /// Undo of the ending can still work when Redo of Continue has to wait.
+    pub fn show_continue_reason(&self) -> bool {
+        !self.undo_continues() || self.continue_redo().is_some()
+    }
+
     pub fn notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
-        if let Some(words) = &self.copy_failure {
-            notes.push(Note::new(Tone::Error, words));
-        }
-        if let Some((tone, why)) = &self.continue_refusal {
-            notes.push(Note::new(*tone, why).dismiss());
-        }
         let problem = self.save_problem();
+        // The dialog shows a failed copy itself. On the roster, give the
+        // folder link to the choice so all three actions share one line.
+        let copy_error = self
+            .copy_failure
+            .as_ref()
+            .filter(|_| !self.closing() || problem.is_none());
+        if let Some(words) = copy_error {
+            let message = format!("{} · {words}", self.name);
+            notes.push(if problem.is_some() {
+                Note::new(Tone::Error, message)
+            } else {
+                self.file_note(Tone::Error, message)
+            });
+        }
+        if self.ended()
+            && self.show_continue_reason()
+            && let Some(detail) = &self.listed_copies
+        {
+            notes.push(self.file_note(Tone::Warning, detail.clone()));
+        }
+        if let Some(problem) = &self.continue_refusal {
+            let note = match problem {
+                ContinueRefusal::Message(tone, why) => Note::new(*tone, why),
+                ContinueRefusal::Copies(_) => self.file_note(Tone::Warning, problem.words()),
+            };
+            notes.push(note.dismiss());
+        }
         // A refused act ends with the reason: one note says both.
         let says = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
         let refused = self.error.as_ref().filter(says);
         if let Some(problem) = &problem {
             let words = refused.unwrap_or(problem);
-            let keep = |note: Note| note.choice(self.save_fix(), Fix::SaveAsNew);
+            let keep = |tone| {
+                let note = if copy_error.is_some() {
+                    self.file_note(tone, words.clone())
+                } else {
+                    Note::new(tone, words)
+                };
+                note.choice(self.save_fix(), Fix::SaveAsNew)
+            };
             notes.push(match &self.fault {
-                Some(Fault::Changed { file, .. }) => keep(Note::new(Tone::Warning, words)).choice(
+                Some(Fault::Changed { file, .. }) => keep(Tone::Warning).choice(
                     "Replace the file with this fight",
                     Fix::Replace(file.clone()),
                 ),
-                Some(Fault::Gone) => keep(Note::new(Tone::Error, words)),
+                Some(Fault::Gone) => keep(Tone::Error),
                 _ => {
                     let name = &self.name;
                     let words = format!(
                         "Splat could not save {name}. {words} Splat will try to save again."
                     );
-                    let mut note = Note::new(Tone::Error, words);
-                    note.link = self
-                        .path()
-                        .and_then(|path| path.parent())
-                        .map(|dir| Link::Folder(dir.to_owned()));
-                    note
+                    self.file_note(Tone::Error, words)
                 }
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
-            let mut note = Note::new(Tone::Error, error);
+            let file_retry = [false, true].into_iter().any(|redo| {
+                self.next_step(redo).and_then(|step| step.refused.as_ref()) == Some(error)
+            });
+            let mut note = if file_retry {
+                self.file_note(Tone::Error, format!("{} · {error}", self.name))
+            } else {
+                Note::new(Tone::Error, error)
+            };
             if error == super::dock::SAVE_FIRST
                 && let Some(p) = self.blocking_save()
             {

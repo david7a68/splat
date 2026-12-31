@@ -558,6 +558,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.press("end enter");
     let open = shell.read_run(|run| run.path().map(ToOwned::to_owned));
     assert_eq!((shell.page(), open), (Page::Run, Some(path)));
+    pause_after_folder_change(&mut shell);
 
     let mut shell = Shell::sized("resume-pick", Seed::LargeRosters, 960., 1080.);
     new_session_on_page(&mut shell, "The ferry");
@@ -589,6 +590,63 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.choose_menu("Paused fights 3", RUN_12);
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, RUN_12));
+}
+
+fn pause_after_folder_change(shell: &mut Shell) {
+    let id = shell.read_run(|run| run.id());
+    let path = shell.read_run(|run| run.path().unwrap().to_owned());
+    let campaign = shell.campaign();
+    let file = campaign.path.join("Campaign.md");
+    let folder = campaign.path.join("Other fights");
+    fs::create_dir(&folder).unwrap();
+    let original = fs::read_to_string(&file).unwrap();
+    let synced = original.replacen(
+        "splat_schema: 2",
+        "splat_schema: 2\nsplat_run_folder: Other fights",
+        1,
+    );
+    fs::write(&file, &synced).unwrap();
+    shell.update_app(read_fights);
+    assert_eq!(
+        shell.read_app(|app| app.encounters.run_directory(&campaign)),
+        Some(folder.clone())
+    );
+    let before = fs::read(&path).unwrap();
+    shell.click_through(&["Fight menu", "Pause fight"]);
+    assert!(
+        shell.read_app(|app| app.encounters.has_run()),
+        "Pause hid the saved fight"
+    );
+    shell.expect_contains(
+        &path
+            .strip_prefix(&campaign.path)
+            .unwrap()
+            .display()
+            .to_string(),
+    );
+    shell.expect_unclipped("Open folder");
+    shell.expect_unclipped("Pause and edit run folder");
+    shell.capture_step("resume-bar__folder-changed");
+    shell.press("escape");
+    assert_eq!(shell.read_run(|run| run.id()), id);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    shell.click_through(&["Fight menu", "Pause fight", "Pause and edit run folder"]);
+    assert_eq!(shell.page(), Page::Campaign);
+    assert_eq!(fs::read_to_string(&file).unwrap(), synced, "wait for Save");
+    assert!(shell.read_app(|app| {
+        app.encounters.folder(crate::CombatFolder::Runs) == Some("Encounter Runs")
+    }));
+    shell.resize(SIZES[1].0, SIZES[1].1);
+    shell.click("Save run folder");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    let target = shell.read_app(|app| app.encounters.paused_run().unwrap().target());
+    assert_eq!((&target.path, target.id), (&path, Some(id)));
+    shell.show_page(Page::Encounters);
+    shell.expect_unclipped(&format!("Resume fight for {RUN}"));
+    shell.show_page(Page::Screen);
+    shell.click("id:play-resume");
+    assert_eq!(shell.read_run(|run| run.id()), id);
+    assert_eq!(shell.read_run(|run| run.path().unwrap().to_owned()), path);
 }
 
 /// One row of tiles, with free room below.

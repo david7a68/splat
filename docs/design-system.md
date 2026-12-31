@@ -3553,6 +3553,9 @@ with the same fight ID blocks Resume. Use the draft’s roster even from History
 The plan and DM screen mark a draft with `Draft` and show its name, difficulty and roster. A paused
 fight keeps its own state. The selected draft says why a start is blocked. Below its actions, show
 the draft’s own read-aloud text and notes. Resume opens the editor for repairs.
+On restart, reopen a fight only when the saved path still holds its campaign and fight ID.
+Accept edits to that fight. If the file now holds another fight, name it in Encounters.
+Select the original fight by ID when exactly one save matches. Let the DM resume it.
 A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 
@@ -4453,7 +4456,8 @@ after.
 | Changed again before confirmation | `<file> changed again. No file was replaced.` | Choose again. Splat keeps the fight open and the outside file intact |
 | Gone | `The run file is gone. Save it again, or close the fight without it.` | `Save it again`, or close |
 | Ordinary save failed | The fight name, file, cause, how to fix it and a notice that Splat will try again | `Open folder` goes to the folder of this run file. Restore write access or fix the other cause. The message stays without `Dismiss` until the save succeeds |
-| Copy or replacement failed after a change on disk | The error stays with the file choices, without `Dismiss` | Fix the cause and choose again. Splat never retries either action on its own. Each replacement needs confirmation |
+| Undo or Redo could not write | The fight name, failed step, file and cause | `Open folder` leads to the fight’s folder. Fix the cause and retry the named step |
+| Copy or replacement failed after a change on disk | The fight name and error stay with the file choices, without `Dismiss` | Use `Open folder`, fix the cause and choose again. Splat never retries either action on its own. Each replacement needs confirmation |
 
 The confirmation for `Replace file` repeats the filename and the reason for the choice, even when the menu
 covers the original message. `Save as a new file` keeps the other file and goes on in the new one. It is a copy with a number (`Copy 2`), and
@@ -4466,12 +4470,19 @@ an unsaved run. Name the unfinished fields and each character whose changes were
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
 go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
+If sync changed the run folder, ask before pausing a fight or closing a setup that will stay on disk.
+Name the original file with its path and offer `Open folder`. Let the DM go back or pause and edit
+the run folder in Campaign. Suggest the original folder unless the DM has already edited the field.
+Keep the file in place. Only Save changes the folder that Encounters and the DM screen use for Resume.
+
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
 **The results** have the title, the outcome with the XP, `Continue fight` and `Close fight`. While the
 ending is the newest step, `Undo: end fight` takes the place of Continue. After Continue from History
 and its Undo, show why Redo waits even when the DM can undo the ending. When two saves share the fight ID, show
-`Keep one file for this fight.` under the header in place of `Continue fight`. On Continue and its
+`Keep one file for this fight.` under the header in place of `Continue fight`. Under the results,
+name the file to keep and the copies to move out of the folder. Offer `Open folder`. Give the
+same advice if Continue or its Redo finds the copies before the list loads. On Continue and its
 Redo, check that the original file is the only save for this fight, even while the campaign loads
 after a restart. If the folder is missing or unreadable, ask the DM to put it back or restore
 access to it. An open fight keeps its original path. Give the reason under the results and allow

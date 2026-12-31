@@ -360,8 +360,10 @@ pub struct Run {
     pub copy_label: Option<String>,
     pub account_status: Option<crate::design::Status<'static>>,
     pub continue_blocked: Option<&'static str>,
+    /// Recovery advice from the matching folder, rebuilt when the list or fight changes.
+    pub(crate) listed_copies: Option<String>,
     /// The last refused Continue on this fight, until a new step, file check or dismissal.
-    pub(crate) continue_refusal: Option<(crate::design::Tone, String)>,
+    pub(crate) continue_refusal: Option<notes::ContinueRefusal>,
     pub content: Option<Arc<crate::lookup::ContentIndex>>,
     pub sheet: Option<Arc<splat::character::EntitySnapshot>>,
     pub sheet_for: Option<usize>,
@@ -517,7 +519,7 @@ impl Run {
         }
     }
 
-    fn untouched_setup(&self, pending_forms: bool) -> bool {
+    pub(crate) fn untouched_setup(&self, pending_forms: bool) -> bool {
         let as_prepared = |rows: &Vec<Participant>| {
             let on = |row| self.syncs.get(&row).filter(|sync| sync.ready());
             // A value that waits for its sheet is something that was done.

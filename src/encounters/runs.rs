@@ -1,6 +1,7 @@
 //! Fights: starting one from an encounter, and the saved ones in the run folder.
 
 use super::*;
+use crate::encounter_run::notes::ContinueRefusal;
 use crate::encounter_run::{
     CarryHp, Participant as Fighter, Phase, PlanPlace, PlannedGroups, Run, RunFolderFault,
     RunTarget, SETUP_HEADING, SavedRunInfo,
@@ -41,6 +42,23 @@ struct Participants {
 }
 
 const EMPTY: &str = "Add participants first.";
+
+/// Only the saves with this fight ID matter. A missing original cannot be
+/// replaced by choosing one of the other files on the DM's behalf.
+fn copy_advice(files: &SavedRuns, id: Uuid, path: &Path) -> String {
+    let name = splat_content::file_fault::shown(path);
+    let others = files
+        .with_id(id)
+        .filter(|row| row.path != path)
+        .map(|row| splat_content::file_fault::shown(&row.path))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.at(path).is_some_and(|row| row.id == Some(id)) {
+        format!("Keep {name} here. Move {others} out of this folder and try again.")
+    } else {
+        format!("{name} no longer holds this fight. Check {others} and put the original file back.")
+    }
+}
 
 /// The start button of the open encounter, and what stands beside it.
 pub struct Start {
@@ -161,6 +179,56 @@ impl Encounters {
         self.snapshot.as_ref()?.runs_directory(active).ok()
     }
 
+    /// The campaign's Resume lists read one folder. The open fight always writes
+    /// to its own file, even after sync changes that setting.
+    pub fn pause_outside_folder(&self, pending_forms: bool) -> Option<&Path> {
+        let active = self.active.as_ref()?;
+        let run = self.run()?;
+        let path = run.path_in(active.id)?;
+        if run.ended() || run.untouched_setup(pending_forms) {
+            return None;
+        }
+        let selected = self.snapshot.as_ref()?.runs_directory(active);
+        (selected.as_deref().ok() != path.parent()).then_some(path)
+    }
+
+    /// A change can arrive after the last draw, or while a close question is open.
+    pub fn review_pause(&mut self, pending_forms: bool, reviewed: Option<&Path>) -> bool {
+        if let Some(active) = &self.active
+            && self.snapshot.as_ref().is_none_or(|snapshot| {
+                let path = active.path.join(&snapshot.campaign_path);
+                fs::read_to_string(path).ok().as_ref() != Some(&snapshot.campaign_text)
+            })
+            && let Err(error) = self.read_now()
+        {
+            self.fail(error);
+        }
+        if let Some(path) = self.pause_outside_folder(pending_forms)
+            && Some(path) != reviewed
+            && let Some(run) = self.run_mut()
+        {
+            run.leave_amount();
+            run.ask_close();
+            return true;
+        }
+        false
+    }
+
+    /// Suggest the paused fight’s folder without replacing another edit or saving it.
+    pub fn suggest_run_folder(&mut self, file: &Path) {
+        let kind = crate::encounter_settings::CombatFolder::Runs;
+        if !self.folder_unsaved(kind)
+            && let Some(active) = &self.active
+            && let Some(folder) = file.parent()
+        {
+            let relative = folder.strip_prefix(&active.path).ok();
+            let path = relative
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or(folder);
+            self.set_folder(kind, &path.to_string_lossy());
+        }
+    }
+
     /// The fights that can go on, the latest one first. None while a fight is open.
     pub fn paused_runs(&self) -> impl Iterator<Item = &SavedRunInfo> {
         self.saved_files().paused().filter(|_| !self.has_run())
@@ -191,12 +259,19 @@ impl Encounters {
 
     /// The campaign list and the open fight can arrive in either order.
     /// Only share the index if both read the same folder for the same campaign.
-    pub(super) fn share_run_index(&mut self) {
-        let index = self
+    fn share_run_index(&mut self) {
+        let shared = self
             .matching_run_list()
             .map(|(_, files)| files.index.clone());
-        if let (Some(run), Some(index)) = (&mut self.run, index) {
-            run.run_index = index;
+        let copies = self.open_duplicate_reason().and_then(|_| {
+            let run = self.run()?;
+            Some(copy_advice(self.saved_files(), run.id(), run.path()?))
+        });
+        if let Some(run) = self.run_mut() {
+            run.listed_copies = copies;
+            if let Some(index) = shared {
+                run.run_index = index;
+            }
         }
     }
 
@@ -266,7 +341,7 @@ impl Encounters {
     /// Return the same reason for a key press away from the results.
     pub fn open_continue_refusal(&mut self, campaigns: &Campaigns) -> Option<String> {
         let problem = self.check_open_continue(campaigns.active_campaign().as_ref());
-        let reason = problem.as_ref().map(|(_, why)| why.clone());
+        let reason = problem.as_ref().map(|problem| problem.reason().to_owned());
         let named = self.open_duplicate_reason().is_some();
         if let Some(run) = self.run_mut() {
             run.continue_refusal = problem.filter(|_| !named);
@@ -275,12 +350,12 @@ impl Encounters {
     }
 
     /// The open fight can have newer saves than its row. Its ID must still name just its own file.
-    fn check_open_continue(&mut self, active: Option<&Campaign>) -> Option<(Tone, String)> {
+    fn check_open_continue(&mut self, active: Option<&Campaign>) -> Option<ContinueRefusal> {
         let run = self.run()?;
         let id = run.id();
         let place = active.and_then(|c| Some((c, run.path_in(c.id)?.to_owned())));
         let Some((active, path)) = place else {
-            return Some((
+            return Some(ContinueRefusal::Message(
                 Tone::Warning,
                 "Open the campaign that holds this fight.".into(),
             ));
@@ -302,21 +377,27 @@ impl Encounters {
             &own
         };
         if let Some(why) = files.unread.as_ref().or(files.missing.as_ref()) {
-            return Some((Tone::Error, why.open_fight_message()));
+            return Some(ContinueRefusal::Message(
+                Tone::Error,
+                why.open_fight_message(),
+            ));
         }
-        if let Some(why) = files.rows.duplicate_reason(id) {
-            return Some((Tone::Warning, why.into()));
+        if files.rows.duplicate_on_disk(id) {
+            return Some(ContinueRefusal::Copies(copy_advice(&files.rows, id, &path)));
         }
         if let Some(bad) = files.unread_files.get(&path).filter(|file| !file.foreign) {
             let why = bad.detail.trim_end_matches('.');
-            return Some((Tone::Error, format!("{why}. Fix the file and try again.")));
+            return Some(ContinueRefusal::Message(
+                Tone::Error,
+                format!("{why}. Fix the file and try again."),
+            ));
         }
         if files.rows.at(&path).is_some_and(|row| row.id == Some(id)) {
             return None;
         }
         let name = splat_content::file_fault::shown(&path);
         let why = format!("{name} no longer holds this fight. Put the original file back.");
-        Some((Tone::Warning, why))
+        Some(ContinueRefusal::Message(Tone::Warning, why))
     }
 
     /// Open an ended fight and ask to take its end away.
@@ -329,8 +410,8 @@ impl Encounters {
                 Ok(run) => self.install_run(run, RunEntry::Open),
                 Err(error) => return self.fail(error),
             }
-        } else if let Some((_, why)) = self.check_open_continue(Some(active)) {
-            return self.fail(why);
+        } else if let Some(problem) = self.check_open_continue(Some(active)) {
+            return self.fail(problem.words());
         } else {
             self.go_to_run = Some(RunEntry::Return);
         }
@@ -346,14 +427,36 @@ impl Encounters {
         self.asks.len() < asks
     }
 
-    pub fn restore_run(&mut self, path: &Path, campaign: &Campaign) {
+    /// A saved window names a fight as well as its last path. A sync or rename can
+    /// leave a different fight there, even with the same encounter and title.
+    pub fn restore_owned_run(&mut self, path: &Path, owner: Uuid, campaign: &Campaign) {
         if self.run.is_some() {
             return;
         }
-        match Run::open(path, campaign.id) {
-            Ok(run) => self.install_run(run, RunEntry::Open),
-            Err(error) => self.fail(format!("The last open fight did not reopen: {error}")),
+        let error = match Run::open(path, campaign.id) {
+            Ok(run) if run.id() == owner => return self.install_run(run, RunEntry::Open),
+            Ok(_) => {
+                let name = splat_content::file_fault::shown(path);
+                format!("{name} now holds a different fight.")
+            }
+            Err(error) => error,
+        };
+        // The first campaign read must keep this warning and find the row by ID.
+        if self.active.is_none() {
+            self.change_campaign(Some(campaign.clone()));
         }
+        self.missed_fight = Some(owner);
+        self.fail(format!(
+            "The last open fight did not reopen. {error} Check the saved fights in Encounters."
+        ));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restore_run(&mut self, path: &Path, campaign: &Campaign) {
+        let owner = splat_combat::encounter_run::read_saved(path, campaign.id)
+            .unwrap()
+            .id;
+        self.restore_owned_run(path, owner, campaign);
     }
 
     /// Whether the open fight and the one shown in History can go on, by the timeline.
@@ -473,6 +576,7 @@ impl Encounters {
                 self.runs_known = campaign;
             }
         }
+        self.share_run_index();
         self.note_run_facts();
     }
 
