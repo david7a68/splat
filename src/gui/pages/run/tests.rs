@@ -740,6 +740,33 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert_eq!(waits, (String::new(), None));
     shell.press("5 enter ctrl-z 4 enter");
     assert_eq!(hp(&mut shell, CASTER), before - 4);
+
+    // Each incomplete entry can come back or be dropped without taking the ready amount.
+    for words in ["5-", "3+", "7"] {
+        shell.click(CASTER);
+        shell.replace_in("Amount", words);
+        shell.click(WOLF);
+    }
+    let ready = format!("Apply 7 damage to {CASTER}");
+    shell.expect_unclipped(&*ready);
+    shell.right_click(CASTER);
+    shell.expect_unclipped(Query::menu("Correct “5-”"));
+    shell.capture("encounter-run__15b-check-amount__1200x800");
+    shell.click(Query::menu("Drop “3+”…"));
+    shell.expect_focus("Cancel");
+    shell.expect_words(&format!("“3+” for {CASTER}"));
+    shell.click("Drop amount");
+    shell.expect_unclipped(&*ready);
+    shell.right_click(CASTER);
+    shell.click(Query::menu("Correct “5-”"));
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "5-");
+    assert_eq!(selected(&mut shell), CASTER);
+    shell.expect_unclipped(&*ready);
+    shell.replace_in("Amount", "5");
+    shell.press("enter");
+    assert_eq!(hp(&mut shell, CASTER), before - 9);
+    shell.expect_unclipped(&*ready);
 }
 
 #[test]

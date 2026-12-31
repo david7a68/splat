@@ -186,7 +186,8 @@ impl Run {
         if let Some(words) = self.unapplied_note() {
             let mut note = Note::new(Tone::Warning, words);
             let pending = || self.waits().filter(|it| !self.left_with_its_row(it));
-            if pending().any(|it| it.row.is_some()) {
+            use super::dock::Wait;
+            if pending().any(|it| matches!(it.waiting_for(), Wait::Ready | Wait::Save)) {
                 note = note.choice("Apply", Fix::Unapplied(true));
             }
             if let Some(number) = self.untargeted() {

@@ -220,7 +220,7 @@ impl Plan {
         let name = if beside {
             let (mut waits, mut states) = (0.0, STATES);
             for &index in order {
-                let widths = States::new(run, index).widths(scale, window);
+                let widths = States::measured(run, index).widths(scale, window);
                 waits = f32::max(waits, f32::from(widths.waits));
                 // Wide HP leaves too little room for the count. The last change of HP is not in it, so
                 // a hit moves names only when it takes temporary HP.
@@ -282,7 +282,7 @@ impl Plan {
             return (0.0, room);
         }
         let hp = Reading::of(run, index).column(self.scale, window);
-        let own = States::new(run, index).widths(self.scale, window).own;
+        let own = States::measured(run, index).widths(self.scale, window).own;
         let least = (self.states - f32::from(own)).min(0.0);
         let more = (hp - self.hp).clamp(least, self.states);
         (more, self.states - more)
@@ -661,6 +661,8 @@ struct Part {
     /// The press opens the rule's card here.
     card: Option<ElementId>,
     joined: bool,
+    /// A saved death count can give way to the failed count that precedes it.
+    secondary_count: bool,
     /// It belongs to `Save? Failed · Saved`. A press between the answers does not reach the row, and
     /// a double click is one act.
     ruling: bool,
@@ -759,6 +761,16 @@ pub(super) struct States {
 
 impl States {
     pub(super) fn new(run: &Run, index: usize) -> Self {
+        Self::with_answers(run, index, run.save_open(index))
+    }
+
+    /// Replacing the answers with a result must not move the name, AC or HP columns.
+    fn measured(run: &Run, index: usize) -> Self {
+        let reserve = run.save_caster().is_some() && run.is_target(index);
+        Self::with_answers(run, index, reserve)
+    }
+
+    fn with_answers(run: &Run, index: usize, answers: bool) -> Self {
         let c = colors();
         let p = &run.rows()[index];
         let who = p.shown_name();
@@ -856,7 +868,7 @@ impl States {
                 },
             );
         }
-        if run.save_open(index) {
+        if answers {
             // The question goes first where there is no room: the answers have presses.
             let asks = Part {
                 said: true,
@@ -885,6 +897,13 @@ impl States {
                 run.request_unapplied(Some(index), true);
             }));
         }
+        if let Some(words) = run.incomplete(index) {
+            let part = Part {
+                short: Some("Check".into()),
+                ..part(format!("Check {words}"), c.result.warning)
+            };
+            first.push(part.menu(format!("Check {words} for {who}"), p));
+        }
         if let Some(words) = run.unruled(index) {
             let part = Part {
                 short: Some(format!("Save: {}", words.replace(" damage", ""))),
@@ -912,6 +931,7 @@ impl States {
             first.push(count(icons::CLOSE, p.failures, "failed"));
             first.push(Part {
                 joined: true,
+                secondary_count: p.failures > 0,
                 ..count(icons::OK, p.successes, "saved")
             });
         }
@@ -1116,6 +1136,9 @@ impl States {
             }
         }
         tight |= wants(&first, tight);
+        if wants(&first, tight) {
+            first.retain(|part| !part.secondary_count);
+        }
         // A mark never stands without its word: what does not fit is counted.
         let mut groups: Vec<Vec<Part>> = Vec::new();
         for part in first {
@@ -1611,12 +1634,13 @@ fn badge(
     run: &Run,
     index: usize,
     words: String,
+    shown: String,
     live: bool,
     line: Pixels,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
     let p = &run.rows()[index];
-    let text = kit::text::one_line(Type::Small, colors().accent, words.clone());
+    let text = kit::text::one_line(Type::Small, colors().accent, shown);
     let line = text.line_height(line);
     let name = format!("{} · {words}", p.shown_name());
     let id = named(format!("run-row-roll-{}", p.key));
@@ -1742,8 +1766,24 @@ fn row(
     } else {
         UNDER
     };
+    let result = result.map(|words| {
+        let free = if stacked || !has_states {
+            room
+        } else {
+            let used = parts.iter().map(|part| part.width(scale, window));
+            room - theme::S - used.fold(-dot(scale, window), |total, width| total + width)
+        };
+        let fits = |label: &str| measure::width(window, Type::Small, label).ceil() <= free;
+        let shown = match run.save_preview(index) {
+            Some((ruling, damage)) if !fits(&words) => {
+                let short = ruling.map(|word| format!("{damage} · {word}"));
+                short.filter(|label| fits(label)).unwrap_or_else(|| damage.to_string())
+            }
+            _ => words.clone(),
+        };
+        badge(run, index, words, shown, live, line, cx)
+    });
     let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
-    let result = result.map(|words| badge(run, index, words, live, line, cx));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
     } else {

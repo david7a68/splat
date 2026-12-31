@@ -105,6 +105,8 @@ pub enum Share {
     Full,
     Half,
     Zero,
+    /// The DM chose No damage after typing this amount. Another edit ends its priority.
+    RuledZero,
     Defended(i64),
 }
 
@@ -113,7 +115,7 @@ impl Share {
         match self {
             Self::Full => amount,
             Self::Half => amount / 2,
-            Self::Zero => 0,
+            Self::Zero | Self::RuledZero => 0,
             Self::Defended(amount) => amount,
         }
     }
@@ -379,6 +381,8 @@ pub enum RowChoice {
     Counter(Move<'static>, Condition),
     /// Apply the numbers that wait on the row, or drop them.
     Unapplied(bool),
+    /// Bring one incomplete entry back to Amount for correction.
+    Correct(Number),
     /// The DM's ruling on a number whose save was open.
     Rule(Number, Share),
 }
@@ -1313,6 +1317,7 @@ impl Run {
                 return self.follow_with_keyboard();
             }
             RowChoice::Unapplied(apply) => return self.request_unapplied(Some(row), apply),
+            RowChoice::Correct(number) => return self.correct_amount(row, number),
             RowChoice::Rule(number, share) => return self.settle_numbers(vec![number], share),
             RowChoice::Damage(index) => match self.dock.asking.take() {
                 Some(asking) if asking.row == row => self.answer(asking, index),
@@ -1331,6 +1336,10 @@ impl Run {
                 Ok(())
             }
             RowChoice::Share(share) if saves && self.is_target(row) => {
+                let share = match share {
+                    Share::Zero if self.amount_typed() => Share::RuledZero,
+                    share => share,
+                };
                 self.set_share(row, share);
                 Ok(())
             }
@@ -1879,18 +1888,14 @@ impl Run {
                 }
                 if targets.is_empty() {
                     "Click each target.".to_owned()
+                } else if let Some(hint) = self.save_amount_hint(targets.len()) {
+                    hint
                 } else {
                     let count = crate::design::count(targets.len(), "target", "targets");
-                    let hint = if let Some(keys) = self.save_keys() {
-                        let more = if self.has_save_amount() {
-                            ""
-                        } else {
-                            "Click more. "
-                        };
-                        format!("{more}{keys}")
-                    } else if self.has_save_amount() {
-                        let each = "Enter applies the damage shown for each target.";
-                        self.pending_save().unwrap_or_else(|| each.to_owned())
+                    let hint = if self.has_save_amount() {
+                        "Enter applies the damage shown for each target.".to_owned()
+                    } else if let Some(keys) = self.save_keys() {
+                        format!("Click more. {keys}")
                     } else if damage.is_empty() {
                         "Click more or stop.".to_owned()
                     } else {
@@ -2010,24 +2015,29 @@ impl Run {
         self.page.focus = Some(FocusTarget::Amount);
     }
 
-    /// What Enter gives this target of the armed save.
-    fn save_result(&self, row: usize) -> Option<String> {
+    /// The ruling and the exact damage, also for a row too narrow for the explanation.
+    pub fn save_preview(&self, row: usize) -> Option<(Option<&'static str>, i64)> {
         let RollLink::SaveDc { dc, .. } = self.armed()?.link else {
             return None;
         };
+        if !self.is_target(row) || self.save_question(row).is_some() {
+            return None;
+        }
         let amount = Amount::read(self.amount()).ok()?.damage()?;
         let save = self.dock.saves.get(&row);
-        let made = match save.and_then(|save| save.made(dc)) {
-            Some(true) => "Saved · ",
-            Some(false) => "Failed · ",
-            None => "",
-        };
+        let made = save.and_then(|save| save.made(dc));
+        let ruling = made.map(|made| SAVES[usize::from(made)].0);
+        Some((ruling, self.damage_share(row, amount)))
+    }
+
+    fn save_result(&self, row: usize) -> Option<String> {
+        let (ruling, share) = self.save_preview(row)?;
+        let made = ruling.map(|word| format!("{word} · ")).unwrap_or_default();
         let why = match self.share(row) {
             Share::Defended(_) => " (defence)",
             Share::Half => " (half)",
             _ => "",
         };
-        let share = self.damage_share(row, amount);
         Some(format!("{made}{share} damage{why}"))
     }
 
@@ -2169,8 +2179,8 @@ impl Run {
         };
         Some(match self.dock.saves.get(&row)? {
             // The DM can choose the damage before the save has a result.
-            Save::Pending => match self.dock.shares.get(&row)? {
-                Share::Zero => "No damage".into(),
+            Save::Pending => match self.dock.shares.get(&row).map(|_| self.share(row))? {
+                Share::Zero | Share::RuledZero => "No damage".into(),
                 Share::Full => "Full damage".into(),
                 Share::Half => "Half damage".into(),
                 Share::Defended(_) => return None,
@@ -2835,6 +2845,25 @@ mod tests {
         run.enter();
         let lost = [0, 1, 2, 3].map(|row| before[row].unwrap() - run.hps()[row].unwrap());
         assert_eq!(lost, [0, 0, 8, 2], "3 of each from temporary HP");
+
+        // A ruling after typing wins. Undo restores both the words and the ruling.
+        let mut run = started();
+        run.use_link(breath());
+        run.add_save_target(1);
+        run.edit_amount("10".into());
+        run.choose(1, "No damage");
+        assert_eq!(run.badge_of(1), "0 damage");
+        let life = |run: &Run| (run.row(1).hp(), run.row(1).temporary_hp);
+        let before = life(&run);
+        run.enter();
+        assert_eq!(life(&run), before);
+        assert_eq!(run.logged("0 damage to Guard 2"), 1);
+        run.undo();
+        assert_eq!((run.amount(), run.badge_of(1)), ("10", "0 damage".into()));
+        run.edit_amount("9".into());
+        assert_eq!(run.badge_of(1), "9 damage");
+        run.enter();
+        assert_eq!(life(&run), (Some(11), 0));
     }
 
     #[test]
@@ -2894,6 +2923,19 @@ mod tests {
         run.choose(1, "Half: apply 4 damage");
         let done = (run.hps()[1], run.row(1).temporary_hp, run.unapplied_note());
         assert_eq!(done, (Some(16), 0, None));
+
+        // Correcting an entry left on the row does not settle the action's open save.
+        run.use_link(breath());
+        run.add_save_target(1);
+        run.edit_amount("5-".into());
+        run.leave_amount();
+        assert!(run.choice(1, "Correct “5-”").is_some());
+        run.choose(1, "Correct “5-”");
+        assert_eq!(run.amount(), "5-");
+        run.edit_amount("5".into());
+        run.enter();
+        assert!(run.amount_refusal().unwrap().contains("Save needed"));
+        assert_eq!(run.hps()[1], Some(16));
     }
 
     type Owed = BTreeMap<String, i64>;
@@ -3552,6 +3594,23 @@ mod tests {
         // A sheet update that dropped the step also drops its cast.
         run.end_steps([2].into());
         assert!(run.steps.iter().all(|step| step.cast.is_none()));
+
+        // A sign changes what Enter does, both on the action and beside the Log.
+        for (words, hint, hp) in [
+            ("+5", "Enter heals 2 targets.", 15),
+            ("=12", "Enter sets current HP on 2 targets.", 12),
+        ] {
+            let mut run = started();
+            for row in [1, 2] {
+                run.fixture_row(row).set_hp(Some(10));
+            }
+            run.saves(breath(), &[(1, 15), (2, 9)], &[1, 2, 3, 4]);
+            run.edit_amount(words.into());
+            assert_eq!(run.armed_view().unwrap().status, hint);
+            assert_eq!(run.target_hint(Panel::Log).as_deref(), Some(hint));
+            run.enter();
+            assert_eq!([1, 2].map(|row| run.row(row).hp()), [Some(hp); 2]);
+        }
     }
 
     #[test]

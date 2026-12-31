@@ -147,9 +147,29 @@ impl By {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wait {
+    Target,
+    Correction,
+    Save,
+    Ready,
+}
+
 impl Number {
     pub(super) fn typed(&self) -> bool {
         self.by != By::Roll
+    }
+
+    pub(super) fn waiting_for(&self) -> Wait {
+        if self.row.is_none() {
+            Wait::Target
+        } else if Amount::read(&self.words).is_err() {
+            Wait::Correction
+        } else if self.open.is_some() {
+            Wait::Save
+        } else {
+            Wait::Ready
+        }
     }
 }
 
@@ -197,6 +217,10 @@ impl Run {
 
     pub fn amount(&self) -> &str {
         self.held().map_or("", |number| &number.words)
+    }
+
+    pub fn amount_action(&self) -> Option<Act> {
+        Amount::read(self.amount()).ok()?.act(None).ok().map(|(act, _)| act)
     }
 
     /// What the number in Amount does: `14 damage`.
@@ -399,27 +423,31 @@ impl Run {
         !self.left_with_its_row(wanted) && self.waits().any(|number| number == wanted)
     }
 
-    fn unapplied_words(&self, row: Option<usize>, open: bool) -> Option<String> {
+    fn unapplied_words(&self, row: Option<usize>, kind: Wait) -> Option<String> {
         let waits = self.waits_for(row.map(|row| &self.rows()[row].key));
         let waits = waits
             .into_iter()
-            .filter(|number| number.open.is_some() == open);
+            .filter(|number| number.waiting_for() == kind);
         let words: Vec<_> = waits.map(|number| amount_words(&number.words)).collect();
         let running = self.state.phase == super::Phase::Running;
         (running && !words.is_empty()).then(|| splat_campaign::and_list(&words))
     }
 
     pub fn unapplied(&self, row: usize) -> Option<String> {
-        self.unapplied_words(Some(row), false)
+        self.unapplied_words(Some(row), Wait::Ready)
+    }
+
+    pub fn incomplete(&self, row: usize) -> Option<String> {
+        self.unapplied_words(Some(row), Wait::Correction)
     }
 
     /// The numbers that wait for the DM's ruling on the row's save.
     pub fn unruled(&self, row: usize) -> Option<String> {
-        self.unapplied_words(Some(row), true)
+        self.unapplied_words(Some(row), Wait::Save)
     }
 
     pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
-        let mut saves = self.waits().filter(|it| it.open.is_some());
+        let mut saves = self.waits().filter(|it| it.waiting_for() == Wait::Save);
         let row = saves.find_map(|it| self.row_of(it.row.as_deref()?))?;
         Some(&self.rows()[row])
     }
@@ -437,11 +465,15 @@ impl Run {
 
     pub fn unapplied_note(&self) -> Option<String> {
         let mut waiting = Vec::new();
-        if let Some(words) = self.unapplied_words(None, false) {
+        if let Some(words) = self.unapplied_words(None, Wait::Target) {
             waiting.push(self.waiting_for(words, None, false));
         }
         let mut ready = Vec::new();
         for (row, p) in self.rows().iter().enumerate() {
+            if let Some(words) = self.incomplete(row) {
+                let entry = self.waiting_for(words, Some(&p.key), false);
+                waiting.push(format!("{entry} (check amount)"));
+            }
             if let Some(words) = self.unruled(row) {
                 waiting.push(self.waiting_for(words, Some(&p.key), true));
             }
@@ -484,7 +516,20 @@ impl Run {
             let choices = vec![choice("Apply", true), choice("Drop", false)];
             sections.push(("Not applied".into(), choices));
         }
+        let mut correction = 0;
         for number in self.waits_for(Some(&self.rows()[row].key)) {
+            if number.waiting_for() == Wait::Correction {
+                correction += 1;
+                let words = amount_words(&number.words);
+                let edit = RowChoice::Correct(number.clone());
+                let drop = RowChoice::Rule(number.clone(), Share::Zero);
+                let choices = vec![
+                    (format!("Correct {words}"), edit),
+                    (format!("Drop {words}"), drop),
+                ];
+                sections.push((format!("Check amount {correction}"), choices));
+                continue;
+            }
             let Some((open, amount)) = number.open.zip(Amount::read(&number.words).ok()) else {
                 continue;
             };
@@ -502,6 +547,34 @@ impl Run {
         sections
     }
 
+    /// Move only this entry to Amount. Other targets can have shares with the same id.
+    pub(super) fn correct_amount(&mut self, row: usize, mut number: Number) {
+        if number.row.as_ref() != Some(&self.rows()[row].key)
+            || number.waiting_for() != Wait::Correction
+            || !self.share_still_waits(&number)
+        {
+            return;
+        }
+        // Escape can leave the action armed. Put its number back with its targets
+        // and rulings if all the shares still wait, just as Resume does.
+        if self.armed().is_some_and(|armed| armed.id == number.id) {
+            self.take_back(number.id);
+            if self.held().is_some_and(|held| held.id == number.id) {
+                self.page.focus = Some(FocusTarget::Amount);
+                return;
+            }
+        }
+        if self.armed().is_some() {
+            self.put_action_aside();
+        }
+        self.select(row);
+        self.let_go(std::slice::from_ref(&number));
+        if self.number_of(number.id).is_some() {
+            number.id = self.next_id();
+        }
+        self.hold(number);
+    }
+
     /// Apply the ready amounts on this row or ask before dropping them. A batch drop
     /// also includes open saves and amounts without a target.
     pub fn request_unapplied(&mut self, row: Option<usize>, apply: bool) {
@@ -517,8 +590,8 @@ impl Run {
             .chain(rows)
             .flat_map(|row| self.waits_for(row));
         let mut waits: Vec<_> = waits.cloned().collect();
-        if row.is_some() {
-            waits.retain(|number| number.open.is_none());
+        if row.is_some() || apply {
+            waits.retain(|number| number.waiting_for() == Wait::Ready);
         }
         self.settle_numbers(waits, if apply { Share::Full } else { Share::Zero });
     }
@@ -700,6 +773,11 @@ impl Run {
 
     fn type_words(&mut self, words: String) {
         self.dock.forget_defended();
+        for share in self.dock.shares.values_mut() {
+            if *share == Share::RuledZero {
+                *share = Share::Zero;
+            }
+        }
         self.dock.refused = None;
         let held = self.held().map(|number| number.id);
         let mut numbers = self.numbers.iter_mut();
@@ -788,7 +866,7 @@ impl Run {
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
         }
-        if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
+        if let Some(reason) = self.damage_waits(act) {
             return Err(reason);
         }
         let mut number = number.clone();
@@ -808,10 +886,8 @@ impl Run {
                 number,
                 also: self.page.also.clone(),
                 // As the act applied them: Undo puts the save aside, and its marks count no more.
-                shares: match self.typed_for_one() {
-                    true => BTreeMap::new(),
-                    false => self.dock.shares.clone(),
-                },
+                shares: self.dock.shares.keys()
+                    .map(|&row| (row, self.share(row))).collect(),
             },
         };
         let shares = self.amount_shares(press);
@@ -823,12 +899,51 @@ impl Run {
         let (_, reason) = refused.filter(|(words, _)| *words == self.amount())?;
         // It names first the row that F and H act on, also after an arrow key.
         let saves = reason.starts_with(SAVE_NEEDED);
-        let saves = saves.then(|| self.pending_save()).flatten();
-        Some(saves.unwrap_or_else(|| reason.clone()))
+        if saves && let Some(mut reason) = self.pending_save() {
+            if let Some(keys) = self.save_keys() {
+                reason.push(' ');
+                reason.push_str(&keys);
+            }
+            return Some(reason);
+        }
+        Some(reason.clone())
+    }
+
+    pub fn damage_waits(&self, act: Act) -> Option<String> {
+        if act != Act::Damage {
+            return None;
+        }
+        self.save_caster()?;
+        self.pending_save()
+    }
+
+    /// The action above the card, the compact strip and the other panels give the same next step.
+    pub(super) fn save_amount_hint(&self, count: usize) -> Option<String> {
+        if !self.has_save_amount() || count == 0 {
+            return None;
+        }
+        let count = crate::design::count(count, "target", "targets");
+        Some(match self.amount_action() {
+            Some(Act::Heal) => format!("Enter heals {count}."),
+            Some(Act::SetHp) => format!("Enter sets current HP on {count}."),
+            Some(Act::Damage) => {
+                let hint = self.save_keys().or_else(|| self.pending_save())?;
+                format!("{count}. {hint}")
+            }
+            _ => format!("{count}. Check Amount."),
+        })
     }
 
     pub fn target_hint(&self, panel: Panel) -> Option<String> {
         let armed = self.armed().is_some() && panel == Panel::Reference;
+        if self.has_save_amount() {
+            if armed {
+                return None;
+            }
+            if let Some(hint) = self.save_amount_hint(self.targets().len()) {
+                return Some(hint);
+            }
+        }
         let (row, words) = (self.page.selected, self.amount().trim_start());
         let set = words.starts_with('=');
         let count = self.page.also.len() + 1;
@@ -1142,5 +1257,28 @@ mod tests {
         assert_eq!(run.row(2).hp(), Some(before - 7));
         assert_eq!(run.unapplied(2), None);
         assert_eq!(run.unapplied(0).as_deref(), Some("7 damage"));
+
+        // The row and the footer apply only the valid hit. Undo keeps the unfinished one.
+        for row in [Some(1), None] {
+            let mut run = started();
+            run.fixture_row(1).temporary_hp = 0;
+            for words in ["5-", "7"] {
+                run.select(1);
+                run.edit_amount(words.into());
+                run.leave_amount();
+            }
+            assert_eq!(run.unapplied(1).as_deref(), Some("7 damage"));
+            let ready = "Ready on their rows: 7 damage for Guard 2.";
+            assert!(run.unapplied_note().unwrap().ends_with(ready));
+            run.settle_unapplied(row, true);
+            assert_eq!(run.row(1).hp(), Some(10));
+            assert!(run.unapplied_note().unwrap().contains("“5-”"));
+            run.undo();
+            assert_eq!(run.row(1).hp(), Some(17));
+            assert!(run.unapplied_note().unwrap().ends_with(ready));
+            run.redo();
+            assert_eq!(run.row(1).hp(), Some(10));
+            assert!(run.unapplied_note().unwrap().contains("“5-”"));
+        }
     }
 }
