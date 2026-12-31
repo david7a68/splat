@@ -994,7 +994,11 @@ fn controls<V: Host>(
         .size(theme::XXL * 2.0)
         .child(kit::markdown::framed_error(map));
     let error = kit::secondary_text(kit::markdown::image_error(map));
-    let page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)));
+    let skipped = kit::Message::new(
+        kit::Tone::Warning,
+        "Splat skipped 1 image (“Bridge.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
+    );
+    let page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)).child(skipped));
     let dialog = if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

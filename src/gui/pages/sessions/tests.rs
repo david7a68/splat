@@ -8031,6 +8031,7 @@ fn a_pasted_image_has_its_own_undo() {
             window.dispatch_keystroke(key, cx);
         }
     });
+    shell.expect_contains("Splat skipped 1 image from the later request");
     shell.expect_contains("The previous import was still in progress.");
     shell.expect_unclipped("Window results");
     shell.expect_note(&both, "only the first request was accepted");
@@ -8124,6 +8125,7 @@ fn a_paste_at_a_new_caret_can_start_before_the_old_copy_finishes() {
         shell.expect_note(&expected, "only the second paste reaches the new place");
         assert_eq!(std::fs::read(&copy).unwrap(), second);
         assert!(!folder.join(format!("Pasted image {stamp} 1.png")).exists());
+        shell.expect_contains("Splat skipped 1 image from the earlier request");
         shell.expect_contains("The note or selection changed before the next import.");
         shell.click("id:older-results");
         assert!(!shell.has_text(|s| s.contains("The previous import was still in progress.")));
