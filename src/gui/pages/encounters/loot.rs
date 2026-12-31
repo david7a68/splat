@@ -31,47 +31,14 @@ pub(crate) struct State {
     results: Option<std::sync::Weak<ItemRows>>,
     filter: Filter,
     page: usize,
-    /// The line with its words in a text field: its place, its count and the words.
+    /// The line with its words in a text field: its field number, its count and the words.
     editing: Option<(usize, u32, String)>,
     focus_line: Cell<bool>,
-    fields: Fields,
-    /// The chosen table. A roll with results is part of the draft.
-    roll: Option<Roll>,
     find_table: Option<String>,
     focus_table: Cell<bool>,
     /// Escape closed the suggestions of these words. A letter or an arrow key opens them again.
     closed: bool,
     reason: Option<String>,
-}
-
-/// The number of each line's field. A line keeps its number when another line comes or goes, so the
-/// keyboard stays with the line.
-#[derive(Default)]
-struct Fields {
-    lines: Vec<String>,
-    numbers: Vec<usize>,
-    next: usize,
-}
-
-impl Fields {
-    /// `changed`: the line that an act took away or replaced.
-    fn follow(&mut self, lines: &[String], changed: Option<usize>) {
-        if self.lines.len() != lines.len() {
-            let least = self.lines.len().min(lines.len());
-            let same = |(a, b): &(&String, &String)| a == b;
-            let first = self.lines.iter().zip(lines).take_while(same).count();
-            let first = changed.unwrap_or(first).min(least);
-            let last = self.lines.iter().rev().zip(lines.iter().rev());
-            let last = last.take(least - first).take_while(same).count();
-            let new = lines.len() - first - last;
-            let end = self.numbers.len() - last;
-            self.numbers.splice(first..end, self.next..self.next + new);
-            self.next += new;
-        }
-        if self.lines != lines {
-            self.lines = lines.to_vec();
-        }
-    }
 }
 
 /// What the DM typed or rolled and did not add yet. The draft keeps it under these names.
@@ -146,16 +113,11 @@ impl List {
     }
 
     fn roll(&self, root: &mut SplatRoot) -> Option<Roll> {
-        let rolled = root.app.encounters.typed(&self.key, ROLL);
-        let rolled = rolled.and_then(|words| serde_json::from_str(words).ok());
-        rolled.or_else(|| self.state(root).roll.clone())
+        root.app.encounters.loot_roll(&self.key)
     }
 
     fn set_roll(&self, root: &mut SplatRoot, roll: Option<Roll>) {
-        let pending = roll.as_ref().filter(|roll| !roll.results.is_empty());
-        let pending = pending.and_then(|roll| serde_json::to_string(roll).ok());
-        self.state(root).roll = roll.filter(|_| pending.is_none());
-        root.app.encounters.set_typed(&self.key, ROLL, pending);
+        root.app.encounters.set_loot_roll(&self.key, roll);
     }
 
     /// How many of the typed item, or the words that the stepper rejected.
@@ -223,15 +185,16 @@ impl List {
         let page = &mut root.app.encounters;
         let changed = page.change_loot(&self.key, at, rewards, words, undo);
         if changed {
-            let lines = page.loot(&self.key);
             let state = self.state(root);
-            state.fields.follow(&lines, at);
             (state.editing, state.reason) = (None, None);
         }
         changed
     }
 
-    fn remove(&self, root: &mut SplatRoot, at: usize, what: &str) {
+    fn remove(&self, root: &mut SplatRoot, number: usize, what: &str) {
+        let Some(at) = root.app.encounters.loot_position(&self.key, number) else {
+            return;
+        };
         let words = format!("Removed {what} from {}.", self.destination());
         self.change(root, words, "Undo remove loot", Some(at), Vec::new());
     }
@@ -240,14 +203,8 @@ impl List {
         &self,
         root: &mut SplatRoot,
         rewards: Vec<String>,
-        replace: Option<&(usize, String)>,
+        at: Option<usize>,
     ) -> bool {
-        let lines = root.app.encounters.loot(&self.key);
-        let at = replace.map(|(at, line)| {
-            let same = lines.get(*at) == Some(line);
-            same.then_some(*at)
-                .or_else(|| lines.iter().position(|other| other == line))
-        });
         if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
             self.state(root).reason = Some(loot_editor::NO_SEPARATOR.into());
             return false;
@@ -268,7 +225,7 @@ impl List {
                 )
             }
         };
-        self.change(root, words, undo, at.flatten(), rewards)
+        self.change(root, words, undo, at, rewards)
     }
 
     fn pager(&self, kind: &str, start: usize, len: usize, cx: &Context<SplatRoot>) -> Option<Div> {
@@ -297,11 +254,9 @@ pub(super) fn list(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let list = List::new(root, key, name, window);
-    let lines = root.app.encounters.loot(key);
+    let lines = root.app.encounters.loot_lines(key);
     let catalogue = loot_editor::catalogue(&root.ctx);
-    let state = list.state(root);
-    state.fields.follow(&lines, None);
-    let mode = state.mode;
+    let mode = list.state(root).mode;
     let mut actions = kit::wrapping_row().gap(XS);
     for (part, act, icon, opens) in [
         ("generate", ROLL_TABLE, icons::DICE, Mode::Tables),
@@ -425,13 +380,14 @@ fn row(
     root: &mut SplatRoot,
     list: &List,
     at: usize,
-    line: &str,
+    (number, line): &(usize, String),
     catalogue: Option<&Catalogue>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
+    let number = *number;
     let name = format!("{} loot line {}", list.name, at + 1);
-    let id = |part: &str| list.id(&format!("{part}:{at}"));
+    let id = |part: &str| list.id(&format!("{part}:{number}"));
     let parsed = Loot::parse(line);
     let reward = Reward::parse(line);
     let (count, most, label) = match &parsed {
@@ -439,22 +395,17 @@ fn row(
         Loot::Text(_) => (reward.count, MAX_QTY, format!("Quantity for {name}")),
     };
     // A count that is not finished stays with its line, not with its place.
-    let what = with_count(line, 1);
-    let lines = root.app.encounters.loot(&list.key);
-    let same = lines.iter().take(at);
-    let nth = same.filter(|line| with_count(line, 1) == what).count();
-    let own = what.clone();
-    let commit = list.edit(cx, move |root, list, number: &i64| {
+    let commit = list.edit(cx, move |root, list, count: &i64| {
         let page = &mut root.app.encounters;
         let mut lines = page.loot(&list.key);
-        let mut mine = lines.iter_mut().filter(|line| with_count(line, 1) == own);
-        if let Some(line) = mine.nth(nth) {
-            *line = with_count(line, *number as u32);
+        if let Some(at) = page.loot_position(&list.key, number)
+            && let Some(line) = lines.get_mut(at)
+        {
+            *line = with_count(line, *count as u32);
             page.set_loot(&list.key, lines);
         }
     });
-    let count_id = list.id(&format!("count:{nth}:{what}"));
-    let stepper = kit::Stepper::new(count_id, label, i64::from(count), 1..=i64::from(most))
+    let stepper = kit::Stepper::new(id("count"), label, i64::from(count), 1..=i64::from(most))
         .well(kit::stepper::well_for(window, 3))
         .on_enter_or_leave(commit);
     let mut row = kit::h_flex()
@@ -463,7 +414,7 @@ fn row(
         .child(stepper);
     let removed = named_loot(catalogue, line);
     let remove = list.press(cx, move |root, list| {
-        list.remove(root, at, &removed);
+        list.remove(root, number, &removed);
     });
     let field = format!("loot line {at}");
     let pending = root
@@ -482,9 +433,9 @@ fn row(
         .editing
         .clone()
         .filter(|(row, count, words)| {
-            *row == at && Reward::new(words).line(*count).trim() == line.trim()
+            *row == number && Reward::new(words).line(*count).trim() == line.trim()
         })
-        .or_else(|| pending.map(|words| (at, reward.count, words)));
+        .or_else(|| pending.map(|words| (number, reward.count, words)));
     let mut below = None;
     let waits = list.roll(root).is_some_and(|roll| !roll.results.is_empty());
     let waits = waits.then_some("Finish or clear the pending roll first.");
@@ -498,6 +449,9 @@ fn row(
             let open = |now: bool, cx: &mut Context<SplatRoot>| {
                 let (table, line, times) = (key.clone(), line.to_owned(), *times);
                 list.press(cx, move |root, list| {
+                    let Some(at) = root.app.encounters.loot_position(&list.key, number) else {
+                        return;
+                    };
                     list.state(root).show(Mode::Tables);
                     let roll = Roll {
                         table: table.clone(),
@@ -543,7 +497,7 @@ fn row(
             let one = reward.line(1);
             let (count, words) = (reward.count, one.clone());
             let edit = list.set(cx, move |state| {
-                state.editing = Some((at, count, words.clone()));
+                state.editing = Some((number, count, words.clone()));
                 state.focus_line.set(true);
             });
             let items = vec![
@@ -559,10 +513,14 @@ fn row(
         }
         _ => {
             let active = editing.is_some();
-            let (_, count, words) = editing.unwrap_or_else(|| (at, reward.count, reward.line(1)));
+            let (_, count, words) = editing.unwrap_or_else(|| (number, reward.count, reward.line(1)));
             let change = list.edit(cx, move |root, list, words: &str| {
+                let Some(at) = root.app.encounters.loot_position(&list.key, number) else {
+                    return;
+                };
+                let field = format!("loot line {at}");
                 let state = list.state(root);
-                state.editing = Some((at, count, words.to_owned()));
+                state.editing = Some((number, count, words.to_owned()));
                 let split = list.in_cell && words.contains(SEPARATOR);
                 state.reason = split.then(|| loot_editor::NO_SEPARATOR.into());
                 let pending = split || words.trim().is_empty();
@@ -576,14 +534,12 @@ fn row(
             });
             let leaving = list.clone();
             let finish = move |root: &mut SplatRoot| {
-                let edited = leaving.state(root).editing.take();
-                if edited.is_some_and(|(row, _, words)| row == at && words.trim().is_empty()) {
-                    leaving.remove(root, at, "an empty line");
+                let edited = leaving.state(root).editing.take_if(|(row, _, _)| *row == number);
+                if edited.is_some_and(|(_, _, words)| words.trim().is_empty()) {
+                    leaving.remove(root, number, "an empty line");
                 }
             };
-            let field = list.state(root).fields.numbers[at];
-            let field = list.id(&format!("field:{field}"));
-            let mut field = kit::TextField::new(field, words)
+            let mut field = kit::TextField::new(id("field"), words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
@@ -1110,7 +1066,7 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool) {
         return;
     };
     let lines = root.app.encounters.loot(&list.key);
-    let gone = |(_, line): &mut (usize, String)| !lines.contains(line);
+    let gone = |(at, line): &mut (usize, String)| lines.get(*at) != Some(line);
     if roll.replace.take_if(gone).is_some() {
         list.set_roll(root, Some(roll));
         list.state(root).reason = Some("The loot changed. Review the roll as new loot.".into());
@@ -1130,9 +1086,8 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool) {
         list.state(root).reason = Some(why.into());
         return;
     }
-    if list.add(root, rewards, roll.replace.as_ref()) {
+    if list.add(root, rewards, roll.replace.take().map(|(at, _)| at)) {
         roll.results.clear();
-        roll.replace = None;
         list.set_roll(root, Some(roll));
     }
 }

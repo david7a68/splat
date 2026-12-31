@@ -217,7 +217,7 @@ impl Encounters {
         }
     }
 
-    fn result_owner(&self, owner: Owner) -> Option<Uuid> {
+    pub(super) fn result_owner(&self, owner: Owner) -> Option<Uuid> {
         Some(match owner {
             Owner::Rows(Table::Roster) => self.open.draft.as_ref()?.key,
             Owner::Rows(Table::Group(id)) => self.group(id)?.key,
@@ -238,7 +238,7 @@ impl Encounters {
         self.open.row_acts.shown(|owner| self.owns_row_act(owner))
     }
 
-    /// The one way to leave a result of the open editor. A later act on the object takes the
+    /// A one-way Undo in the open editor. A later act on the object takes the
     /// place of the result on screen, and Ctrl+Z still goes back through both. So `undo` compares
     /// the object with what this act left, and answers `None` when it changed since.
     pub(super) fn row_done(
@@ -272,7 +272,7 @@ impl Encounters {
     /// The row is gone with the act that made it: no step of it can work.
     fn row_gone(&mut self, table: Table, row: &str) {
         if let Some(key) = self.result_owner(Owner::Rows(table)) {
-            for object in [row.to_owned(), place_of(row)] {
+            for object in [row.to_owned(), place_of(row), format!("loot:{row}")] {
                 self.open.row_acts.end(format!("{key}:{object}"));
             }
         }

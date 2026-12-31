@@ -151,7 +151,7 @@ pub(super) fn row(
     }
     let detail = kit::fact::dotted_facts(detail);
     let title = if open && line.gone.is_none() {
-        format!("Changes for {}", line.name)
+        format!("Changes for {}", line.owner)
     } else {
         line.title()
     };
@@ -221,7 +221,7 @@ pub(super) fn row(
             let act = edit.trim_end_matches('…');
             let (label, name) = match open {
                 true => ("Done", "Done with changes".to_owned()),
-                false => (edit, format!("{act} {}", line.name)),
+                false => (edit, format!("{act} {}", line.owner)),
             };
             kit::Button::quiet(id("edit"), label)
                 .name(name)
@@ -542,8 +542,8 @@ fn form(
     let expanded = matches!(shown.read(cx), Fold::Open);
     if expanded {
         let owner = match line.count {
-            1 => line.name.clone(),
-            count => format!("{} (each of {count})", line.name),
+            1 => line.owner.clone(),
+            count => format!("{} (each of {count})", line.owner),
         };
         let loot = loot::list(root, key, &owner, false, window, cx);
         more = more.child(div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot));

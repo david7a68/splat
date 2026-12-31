@@ -2,7 +2,52 @@
 
 use super::*;
 use crate::difficulty::Difficulty;
+use crate::loot_editor::Roll;
 use splat_content_ui::roster::GroupXp;
+
+/// The field for a line survives changes to its description, quantity and position.
+/// Only a roll with results belongs in the saved draft. A table choice waits here.
+#[derive(Clone, Default)]
+pub(super) struct LootFields {
+    numbers: Vec<usize>,
+    next: usize,
+    choice: Option<Roll>,
+    removed: Option<usize>,
+}
+
+#[derive(Clone, PartialEq)]
+struct LootLine {
+    number: usize,
+    line: String,
+    typed: Option<String>,
+}
+
+impl LootFields {
+    /// A table chosen before the read cannot replace a line from the new file.
+    /// Pending results return separately, after the draft checks the file.
+    pub(super) fn reread(&mut self) {
+        self.choice = None;
+        self.removed = None;
+    }
+
+    fn fresh(&mut self) -> usize {
+        let number = self.next;
+        self.next += 1;
+        number
+    }
+
+    /// The saved roll records a position in this exact list. If Remove took its
+    /// line, keep the field number for Undo, but no valid position for a restart.
+    fn follow(&mut self, lines: &[LootLine], roll: Option<&mut Roll>) {
+        if let Some((at, _)) = roll.and_then(|roll| roll.replace.as_mut()) {
+            let target = self.numbers.get(*at).copied().or(self.removed);
+            let found = target.and_then(|id| lines.iter().position(|line| line.number == id));
+            self.removed = target.filter(|_| found.is_none());
+            *at = found.unwrap_or(usize::MAX);
+        }
+        self.numbers = lines.iter().map(|line| line.number).collect();
+    }
+}
 
 /// The HP or temporary HP that a row starts with, and what the creature has without it.
 pub struct Starting {
@@ -235,6 +280,51 @@ impl Encounters {
         }
     }
 
+    fn loot_fields(&mut self, key: &str) -> Option<&mut LootFields> {
+        let lists = if self.open.draft.as_ref().is_some_and(|draft| draft.owns_input(key)) {
+            &mut self.open.draft.as_mut()?.doc.loot_fields
+        } else {
+            &mut self.open.all_groups_mut().find(|group| group.owns_input(key))?.loot_fields
+        };
+        Some(lists.entry(key.to_owned()).or_default())
+    }
+
+    pub fn loot_lines(&mut self, key: &str) -> Vec<(usize, String)> {
+        let lines = self.loot(key);
+        let Some(fields) = self.loot_fields(key) else {
+            return Vec::new();
+        };
+        // First read, or a different list read from the file.
+        if fields.numbers.len() != lines.len() {
+            fields.numbers = (fields.next..fields.next + lines.len()).collect();
+            fields.next += lines.len();
+        }
+        fields.numbers.iter().copied().zip(lines).collect()
+    }
+
+    pub fn loot_position(&mut self, key: &str, number: usize) -> Option<usize> {
+        self.loot_fields(key)?.numbers.iter().position(|n| *n == number)
+    }
+
+    pub fn loot_roll(&mut self, key: &str) -> Option<Roll> {
+        self.typed(key, ROLL)
+            .and_then(|words| serde_json::from_str(words).ok())
+            .or_else(|| self.loot_fields(key)?.choice.clone())
+    }
+
+    pub fn set_loot_roll(&mut self, key: &str, roll: Option<Roll>) {
+        let Some(fields) = self.loot_fields(key) else {
+            return;
+        };
+        let pending = roll.as_ref().filter(|roll| !roll.results.is_empty());
+        let pending = pending.and_then(|roll| serde_json::to_string(roll).ok());
+        if roll.as_ref().is_none_or(|roll| roll.replace.is_none()) {
+            fields.removed = None;
+        }
+        fields.choice = roll.filter(|_| pending.is_none());
+        self.set_typed(key, ROLL, pending);
+    }
+
     /// What the DM types in a line. An act on the loot uses `change_loot`. The loot of the encounter
     /// is no row, so the steps of the rows stay.
     pub fn set_loot(&mut self, key: &str, lines: Vec<String>) -> bool {
@@ -255,6 +345,9 @@ impl Encounters {
                 draft.loot = lines;
             }
             _ => {
+                if self.row(key).is_none_or(|row| Overrides::parse(&row.overrides).is_err()) {
+                    return false;
+                }
                 let joined = content::loot::parts(&lines.join(";")).join("; ");
                 self.write_row(key, |row| {
                     row.change(|values| values.loot = (!joined.is_empty()).then_some(joined));
@@ -273,32 +366,38 @@ impl Encounters {
     }
 
     /// An unfinished description moves with its line, including on Undo.
-    fn loot_draft(&self, key: &str) -> Vec<(String, Option<String>)> {
-        self.loot(key)
+    fn loot_draft(&mut self, key: &str) -> Vec<LootLine> {
+        self.loot_lines(key)
             .into_iter()
             .enumerate()
-            .map(|(at, line)| {
-                let words = self.typed(key, &format!("loot line {at}"));
-                (line, words.map(str::to_owned))
+            .map(|(at, (number, line))| LootLine {
+                number,
+                line,
+                typed: self.typed(key, &format!("loot line {at}")).map(str::to_owned),
             })
             .collect()
     }
 
-    fn put_loot(&mut self, key: &str, draft: Vec<(String, Option<String>)>) -> bool {
-        let old = self.loot(key).len();
-        let (lines, mut typed): (Vec<_>, Vec<_>) = draft.into_iter().unzip();
+    fn put_loot(&mut self, key: &str, draft: &[LootLine]) -> bool {
+        let lines = draft.iter().map(|line| line.line.clone()).collect();
         if !self.write_loot(key, lines) {
             return false;
         }
-        typed.resize(old.max(typed.len()), None);
-        for (at, next) in typed.into_iter().enumerate() {
+        let mut roll = self.loot_roll(key);
+        let fields = self.loot_fields(key).expect("the list just written");
+        let old = fields.numbers.len();
+        fields.follow(draft, roll.as_mut());
+        if roll.is_some() {
+            self.set_loot_roll(key, roll);
+        }
+        for at in 0..old.max(draft.len()) {
             let field = format!("loot line {at}");
-            self.set_typed(key, &field, next);
+            self.set_typed(key, &field, draft.get(at).and_then(|line| line.typed.clone()));
         }
         true
     }
 
-    /// Replace one line or append rewards in one step that Undo takes back.
+    /// Replace one line or append rewards. Undo and Redo exchange just this list.
     pub fn change_loot(
         &mut self,
         key: &str,
@@ -311,32 +410,47 @@ impl Encounters {
         // Blurring an empty description commits the removal. Undo restores the line
         // before that deletion, including unfinished text on every other line.
         if rewards.is_empty()
-            && let Some((_, typed)) = at.and_then(|at| before.get_mut(at))
+            && let Some(line) = at.and_then(|at| before.get_mut(at))
         {
-            typed.take_if(|words| words.trim().is_empty());
+            line.typed.take_if(|words| words.trim().is_empty());
+        }
+        if at.is_some_and(|at| at >= before.len()) {
+            return false;
         }
         let mut lines = before.clone();
         let start = at.unwrap_or(lines.len());
         let end = start + usize::from(at.is_some());
-        if end > lines.len() {
+        let owner = edit::Owner::Rows(self.loot_table(key));
+        let Some(opening) = self.result_owner(owner) else {
+            return false;
+        };
+        let Some(fields) = self.loot_fields(key) else {
+            return false;
+        };
+        lines.splice(start..end, rewards.into_iter().map(|line| LootLine {
+            number: fields.fresh(),
+            line,
+            typed: None,
+        }));
+        if !self.put_loot(key, &lines) {
             return false;
         }
-        lines.splice(start..end, rewards.into_iter().map(|line| (line, None)));
-        if !self.put_loot(key, lines) {
-            return false;
-        }
-        let (after, owner) = (self.loot_draft(key), key.to_owned());
-        let (table, object) = (self.loot_table(key), format!("loot:{key}"));
-        self.row_done(
-            edit::Owner::Rows(table),
-            &object,
-            words,
-            undo.into(),
-            move |world| {
-                (world.loot_draft(&owner) == after).then_some(())?;
-                world.put_loot(&owner, before.clone()).then_some(())
-            },
-        );
+        let mut after = self.loot_draft(key);
+        let key = key.to_owned();
+        let object = format!("{opening}:loot:{key}");
+        let id = design::ResultOrder::step(design::HasUndo::Now);
+        self.open.row_acts.swap_at(id, object, words, undo, move |world| {
+            if world.result_owner(owner) != Some(opening)
+                || world.loot_draft(&key) != after
+                || !world.put_loot(&key, &before)
+            {
+                return Err("The loot changed. Splat kept the current list.".into());
+            }
+            std::mem::swap(&mut before, &mut after);
+            world.open.row_acts.show_result(id);
+            Ok(())
+        });
+        self.open.row_acts.owned_by(opening);
         true
     }
 }
