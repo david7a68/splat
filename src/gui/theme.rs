@@ -235,8 +235,8 @@ pub fn install(cx: &mut App) {
         t.popover = k.raised;
         t.popover_foreground = k.text;
         t.scrollbar = k.page;
-        t.scrollbar_thumb = k.rule;
-        t.scrollbar_thumb_hover = k.field_border;
+        t.scrollbar_thumb = k.field_border;
+        t.scrollbar_thumb_hover = k.faint;
         theme.font_family = SharedString::new_static(family::UI);
         theme.font_size = Type::Body.size_px();
         theme.mono_font_family = SharedString::new_static(family::MONO);

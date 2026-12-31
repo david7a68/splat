@@ -992,7 +992,7 @@ fn controls<V: Host>(
         None
     };
     let feedback = gallery.receipt.as_ref().map_or_else(
-        || "Try an action to see its name here.".to_owned(),
+        || "Try an action to see its name here. Point at the scroll bar to widen it.".to_owned(),
         |label| format!("Last action · {label}"),
     );
 

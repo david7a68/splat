@@ -791,6 +791,34 @@ mod tests {
             let foot = whole(end) - 1;
             let mut rows = whole(place.top())..foot;
             let bar = rows.any(|y| lane.clone().any(|x| picture.get_pixel(x, y) != empty));
+            if kind == Kind::Column && words == 203. && !result {
+                use crate::design::tokens::{Color, contrast};
+                use crate::gui::harness::pointer;
+
+                // A little overflow puts the middle of the lane well inside the thumb.
+                let y = whole(place.center().y);
+                let visible_width = |shot: &image::RgbaImage| {
+                    let color = |x| {
+                        let [r, g, b, _] = shot.get_pixel(x, y).0;
+                        Color(u32::from_be_bytes([0, r, g, b]))
+                    };
+                    let track = color(lane.start - 1);
+                    lane.clone()
+                        .filter(|&x| contrast(color(x), track) >= 3.)
+                        .count()
+                };
+                let width = lane.len();
+                assert_eq!(visible_width(&picture), width / 2, "resting thumb at 3:1");
+                let at = gpui::point(place.right() - SCROLL_BAR_WIDTH / 2., place.center().y);
+                shell.pointer_batch(vec![pointer::hover(at)]);
+                shell.settle();
+                assert_eq!(
+                    visible_width(&shell.screenshot()),
+                    width,
+                    "hovered thumb at 3:1"
+                );
+                shell.pointer_batch(vec![pointer::hover(place.center())]);
+            }
             (
                 bar,
                 picture.get_pixel(whole(place.left()) + 50, foot) != empty,
