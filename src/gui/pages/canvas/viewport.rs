@@ -108,6 +108,35 @@ impl Drag {
     }
 }
 
+/// Read the file again before a drop writes to it.
+fn unchanged(root: &mut SplatRoot, revision: Revision, again: &str) -> Result<(), String> {
+    root.pages.canvas.refresh(true);
+    if super::at_revision(root, revision) && root.pages.canvas.read_error.is_none() {
+        return Ok(());
+    }
+    let name = root.pages.canvas.active.current.as_deref();
+    Err(format!(
+        "{}.canvas changed. {again}",
+        name.unwrap_or_default()
+    ))
+}
+
+/// The start or the end of an arrow, by its place in the layout that the DM saw.
+#[derive(Clone, Copy)]
+struct End {
+    index: usize,
+    start: bool,
+}
+
+/// A line that the pointer draws from a card.
+#[derive(Clone, Copy)]
+enum Pulled {
+    /// A new arrow from this side.
+    New(Side),
+    /// An arrow on the board. The card holds its other end.
+    Moved(End),
+}
+
 #[derive(Clone)]
 pub(super) struct Pull {
     source: Drag,
@@ -120,19 +149,12 @@ impl Pull {
     }
 
     pub(super) fn check(&self, root: &mut SplatRoot) -> Result<(), String> {
-        let state = &mut root.pages.canvas;
-        state.refresh(true);
-        if super::at_revision(root, self.source.revision) && root.pages.canvas.read_error.is_none()
-        {
-            return Ok(());
-        }
+        let checked = unchanged(root, self.source.revision, "Draw the arrow again.");
         // No choice of the open note picker can end this arrow.
-        if matches!(root.pages.canvas.mode, Mode::Search(_)) {
+        if checked.is_err() && matches!(root.pages.canvas.mode, Mode::Search(_)) {
             super::cancel(root);
         }
-        let name = root.pages.canvas.active.current.as_deref();
-        let name = name.unwrap_or_default();
-        Err(format!("{name}.canvas changed. Draw the arrow again."))
+        checked
     }
 
     fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
@@ -191,18 +213,19 @@ enum Via {
     Pointer {
         _scroll: gpui::Task<()>,
         title: Rc<Cell<Bounds<Pixels>>>,
-        side: Option<Side>,
+        pulled: Option<Pulled>,
     },
     Keys(gpui::FocusHandle, String, (i32, i32)),
 }
 
 impl State {
-    fn pull(&self) -> Option<(&Drag, Side)> {
+    fn pull(&self) -> Option<(&Drag, Pulled)> {
         let motion = self.motion.as_ref()?;
         match motion.via {
             Via::Pointer {
-                side: Some(side), ..
-            } => Some((&motion.drag, side)),
+                pulled: Some(pulled),
+                ..
+            } => Some((&motion.drag, pulled)),
             _ => None,
         }
     }
@@ -1303,14 +1326,14 @@ fn draggable(
 fn begin(
     root: &mut SplatRoot,
     drag: &Drag,
-    side: Option<Side>,
+    pulled: Option<Pulled>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     let card = super::board(root).and_then(|board| board.card(&drag.id));
     let group = card.is_some_and(Card::is_group);
     let held = root.pages.canvas.viewport().grab.is_some();
-    if group && (window.modifiers().shift || !held) {
+    if pulled.is_none() && group && (window.modifiers().shift || !held) {
         // The name of a group is a part of the board. Shift draws a box there, and an arrow over it
         // takes the press. The drag starts after this call.
         return window.defer(cx, |window, cx| {
@@ -1343,7 +1366,7 @@ fn begin(
         via: Via::Pointer {
             _scroll: timer,
             title: Default::default(),
-            side,
+            pulled,
         },
     });
 }
@@ -2259,7 +2282,7 @@ pub(super) fn render(
         Via::Keys(title, ..) => !title.is_focused(window),
         Via::Pointer { .. } => !cx.has_active_drag(),
     });
-    let pulling = state.pull().map(|(drag, side)| (drag.clone(), side));
+    let pulling = state.pull().map(|(drag, pulled)| (drag.clone(), pulled));
     let moving = state
         .motion
         .as_ref()
@@ -2342,29 +2365,33 @@ pub(super) fn render(
     let pulling = pulling.filter(|(drag, _)| drag.revision == layout.revision);
     // The keyboard chooses the target from the list, not with the pointer.
     let listed = super::controls::lists_cards(window, cx);
+    let at = tab.view.point(window.mouse_position());
+    let over = pulling.as_ref().and_then(|(drag, _)| {
+        let target = arrows::card_at(&layout, &cards, at, window)?;
+        (drag.id != target.id && view.contains(&at)).then(|| layout.rect(target))
+    });
     let source = pulling
         .as_ref()
-        .map(|(drag, side)| (drag.id.as_str(), Some(*side)))
+        .map(|(drag, pulled)| (drag.id.as_str(), Some(*pulled)))
         .or_else(|| {
             super::selected(root)
                 .filter(|_| super::connect_mode(root))
                 .map(|id| (id, None))
         })
-        .and_then(|(id, side)| Some((layout.rect(board.card(id)?), side)));
-    let marked = pulling.as_ref().and_then(|(drag, _)| {
-        let at = tab.view.point(window.mouse_position());
-        let target = arrows::card_at(&layout, &cards, at, window)?;
-        if drag.id == target.id || !view.contains(&at) {
-            return None;
-        }
-        let rect = layout.rect(target);
-        Some(
-            kit::placed(div(), rect)
-                .rounded(theme::RADIUS_LAYER)
-                .border(theme::FOCUS_WIDTH)
-                .border_color(colors().accent)
-                .bg(colors().accent.alpha(0.1)),
-        )
+        .and_then(|(id, pulled)| {
+            let from = layout.rect(board.card(id)?);
+            Some(arrows::Preview::new(board, from, pulled, over, at))
+        });
+    let moved = pulling.as_ref().and_then(|(_, pulled)| match pulled {
+        Pulled::Moved(end) => Some(end.index),
+        Pulled::New(_) => None,
+    });
+    let marked = over.map(|rect| {
+        kit::placed(div(), rect)
+            .rounded(theme::RADIUS_LAYER)
+            .border(theme::FOCUS_WIDTH)
+            .border_color(colors().accent)
+            .bg(colors().accent.alpha(0.1))
     });
     let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
@@ -2380,6 +2407,7 @@ pub(super) fn render(
         window,
         cx,
     );
+    let ends = arrows::ends(root, &visible, layout.revision, view, cx);
     let mut labels = Vec::new();
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
@@ -2387,7 +2415,7 @@ pub(super) fn render(
             let from = line.edge(super::board(root).unwrap()).from.clone();
             let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
             targets.entry(from).or_default().push(stop);
-            labels.extend(label);
+            labels.extend(label.filter(|_| moved != Some(line.index())));
         }
     }
     let board = super::board(root).unwrap();
@@ -2401,7 +2429,11 @@ pub(super) fn render(
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }
-    let mut arrows = Some(arrows::paint(visible.clone(), source.is_some()));
+    let drawing = source.is_some();
+    let preview = source.filter(|_| !listed);
+    let preview = preview.map(|line| arrows::preview(line, at, view, window));
+    let preview = preview.into_iter().flatten();
+    let mut arrows = Some(arrows::paint(visible.clone(), drawing, moved));
     let start = "Type or double-click to add text, or choose Add note.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => vec![state.box_at(start, window.mouse_position())],
@@ -2479,8 +2511,9 @@ pub(super) fn render(
         .children(edges.into_iter().flatten())
         .children(handles)
         .children(labels)
+        .children(ends)
         .children(marked)
-        .children(source.filter(|_| !listed).map(arrows::preview))
+        .children(preview)
         .children(corner)
         .children(selection);
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
