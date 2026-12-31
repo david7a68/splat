@@ -148,7 +148,11 @@ impl TileProse {
         if !edits {
             return Self::show(words.read_note(), size);
         }
-        words.written().tile_editor().wide_tables().into_any_element()
+        words
+            .written()
+            .tile_editor()
+            .wide_tables()
+            .into_any_element()
     }
 
     pub(crate) fn editor(

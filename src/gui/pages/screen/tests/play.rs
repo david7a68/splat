@@ -222,15 +222,17 @@ fn fight_tile_keeps_the_copy_number_and_the_condition() {
                 ("Round 2 · ", "Round 2 · Cinder Wolf 2’s turn"),
                 ("Next: ", "Next: Iselle Marrowind"),
             ] {
-                let (short, at) = labels.iter().find(|(text, at)| {
-                    tile.contains(&at.center()) && text.starts_with(prefix)
-                }).unwrap();
+                let (short, at) = labels
+                    .iter()
+                    .find(|(text, at)| tile.contains(&at.center()) && text.starts_with(prefix))
+                    .unwrap();
                 assert!(short.contains('…'), "{short}");
                 if prefix.starts_with("Round") {
                     assert!(short.ends_with(" 2"), "{short}");
                 }
                 // The strip can already have the full Next line.
-                let count = |shell: &mut Shell| shell.visible_words().filter(|s| s == whole).count();
+                let count =
+                    |shell: &mut Shell| shell.visible_words().filter(|s| s == whole).count();
                 let before = count(shell);
                 shell.hint_at(at.center(), whole);
                 assert_eq!(count(shell), before + 1, "hint for {short}");
@@ -1381,9 +1383,16 @@ fn starter_grid_layout() {
         shell.click("Play session");
         shell.expect_no_target("Tasks locked", "the task can change");
         shell.capture_layout("screen-section-writing");
-        assert_eq!(positions(shell), reading, "play keeps the first two lines in place");
+        assert_eq!(
+            positions(shell),
+            reading,
+            "play keeps the first two lines in place"
+        );
         let section = tile_box(shell, "log").size;
-        let prose = shell.expect_text(in_table("log", "Where is the ferry?")).size.height;
+        let prose = shell
+            .expect_text(in_table("log", "Where is the ferry?"))
+            .size
+            .height;
         shell.click("Arrange");
         shell.capture_layout("screen-section-arranging");
         assert_eq!(positions(shell), reading, "Arrange shows the same editor");
@@ -1408,12 +1417,17 @@ fn starter_grid_layout() {
         assert_eq!(edited, section_strip(shell, "log", "Open threads", "Saved"));
 
         let (scene, lookup) = (scene.size.width, scene.size.height);
-        (scene, lookup, whole, below, rests, type_sizes, insight, section, prose)
+        (
+            scene, lookup, whole, below, rests, type_sizes, insight, section, prose,
+        )
     });
     assert!(views.minimum.7.height < views.narrow.7.height);
     assert!(views.compact.7.width < views.desktop.7.width);
     assert!(views.desktop.7.height < views.full_4k.7.height);
-    assert!(views.compact.8 < views.full_4k.8, "a wide section has larger words");
+    assert!(
+        views.compact.8 < views.full_4k.8,
+        "a wide section has larger words"
+    );
     let [small, medium, large] =
         [&views.compact, &views.desktop, &views.full_4k].map(|view| view.5);
     assert!(

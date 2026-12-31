@@ -970,7 +970,9 @@ fn controls<V: Host>(
                     .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
                     .child(task)
                     .child(receipt)
-                    .child(kit::help("The same section in Arrange while the session is in play"))
+                    .child(kit::help(
+                        "The same section in Arrange while the session is in play",
+                    ))
                     .child(still)
                     .child(passage),
             )
@@ -1002,7 +1004,11 @@ fn controls<V: Host>(
         kit::Tone::Warning,
         "Splat skipped 1 image (“Bridge.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
     );
-    let page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)).child(skipped));
+    let page = page.child(
+        example
+            .child(kit::h_flex().gap(S).child(thumbnail).child(error))
+            .child(skipped),
+    );
     let dialog = if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

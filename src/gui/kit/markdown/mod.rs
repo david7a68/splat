@@ -704,7 +704,10 @@ impl Markdown {
         if self.mode == Mode::Reader && self.view.is_reader() && width.is_some_and(narrow) {
             self.mode = Mode::Compact;
         }
-        let prose = matches!(self.mode, Mode::Reader | Mode::Compact | Mode::Tile | Mode::TileEditor);
+        let prose = matches!(
+            self.mode,
+            Mode::Reader | Mode::Compact | Mode::Tile | Mode::TileEditor
+        );
         if !prose {
             self.on_press_source = None;
         }

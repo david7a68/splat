@@ -847,14 +847,7 @@ fn item(
     let target = format!("{} row {at}", key.tile.tile);
     let content = match layout.lines {
         1 => table_row(parts, layout, live, &target, conditions),
-        lines => wrapped(
-            parts,
-            live.hp,
-            lines == 3,
-            &target,
-            conditions,
-            live.place,
-        ),
+        lines => wrapped(parts, live.hp, lines == 3, &target, conditions, live.place),
     };
     let one = Who::One(glance.id.clone());
     let blocked = root.app.rest_blocker(&one);
@@ -957,7 +950,11 @@ fn wrapped(
         .gap(S)
         .children(parts.stats)
         .children(by_scores.map(|words| div().flex_1().min_w_0().ml(-S).child(words)));
-    let name = kit::h_flex().w_full().min_w_0().children(parts.name).children(by_name);
+    let name = kit::h_flex()
+        .w_full()
+        .min_w_0()
+        .children(parts.name)
+        .children(by_name);
     let column = kit::v_flex().w_full().gap(XS);
     let column = match third {
         true => column

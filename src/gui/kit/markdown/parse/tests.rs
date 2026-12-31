@@ -144,7 +144,11 @@ fn a_heading_stands_with_its_own_words() {
     // keeps its own gap, and the two empty lines remain part of the source.
     let start = "# Ash\n".len();
     let note = "# Ash\n## Road\n### Pier\n\n\nElm";
-    let inputs = Inputs { mode: Mode::Tile, start, ..of(Source::Visual) };
+    let inputs = Inputs {
+        mode: Mode::Tile,
+        start,
+        ..of(Source::Visual)
+    };
     let prepared = read(note, inputs);
     let before = paragraphs(&prepared.blocks)
         .filter(|p| p.heading.is_some())

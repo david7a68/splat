@@ -761,7 +761,11 @@ impl Images {
 
     fn add(&mut self, images: &Self) {
         self.count += images.count;
-        self.name = if self.count == 1 { images.name.clone() } else { None };
+        self.name = if self.count == 1 {
+            images.name.clone()
+        } else {
+            None
+        };
     }
 
     fn description(&self, unnamed: &str) -> String {
@@ -868,7 +872,11 @@ impl<T> Waiting<T> {
             ));
         }
         if skipped.moved.count > 0 {
-            let count = skipped.moved.description(if moved { "" } else { " from the earlier request" });
+            let count = skipped.moved.description(if moved {
+                ""
+            } else {
+                " from the earlier request"
+            });
             let retry = if moved { " Try again." } else { "" };
             messages.push(format!(
                 "Splat skipped {count} for “{note}”. Lookup moved between its tile and the side panel.{retry}"

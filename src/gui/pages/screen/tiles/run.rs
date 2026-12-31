@@ -40,10 +40,7 @@ pub(super) fn view(room: &mut Room) -> View {
     if let Some(whole) = hint {
         title = title.with_tooltip(whole);
     }
-    let head = kit::h_flex()
-        .h(MIN_TARGET)
-        .w_full()
-        .child(title);
+    let head = kit::h_flex().h(MIN_TARGET).w_full().child(title);
     let reminders = run.turn_reminders().filter(|_| running).map(|reminders| {
         if room.arranging {
             return line(Type::Strong, reminders.whole).into_any_element();

@@ -243,7 +243,9 @@ fn image_import(name: &str, from: Place, to: Place) {
     let copy = path.with_file_name(added);
     assert_eq!(fs::read(&copy).unwrap(), fs::read(source).unwrap());
     assert!(!path.with_file_name(skipped).exists());
-    shell.expect_words(&format!("Splat skipped 1 image (“{skipped}”) for “{file}”. {why}"));
+    shell.expect_words(&format!(
+        "Splat skipped 1 image (“{skipped}”) for “{file}”. {why}"
+    ));
     shell.expect_absent(if from == to { moved } else { busy }, "the correct reason");
     shell.expect_unclipped("Window results");
     shell.capture_step(name);
