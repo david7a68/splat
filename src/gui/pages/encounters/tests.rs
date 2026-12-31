@@ -7332,6 +7332,7 @@ pub(crate) fn add_rook_to_new_encounter(shell: &mut Shell, name: &str) -> String
         "{names:?}"
     );
     shell.expect_no_target("Add Rook Ambry", "the NPC is already in the roster");
+    shell.expect_no_target("How many of Rook Ambry", "one turn for this person");
     text
 }
 

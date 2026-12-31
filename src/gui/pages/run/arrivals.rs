@@ -35,12 +35,16 @@ struct Arrivals;
 impl kit::PickerSource<SplatRoot> for Arrivals {
     type Key = Arrival;
     type Matches = Option<FoundArrivals>;
-    type Revision = Option<(Revision, u64, usize)>;
+    type Revision = Option<(Revision, u64, Revision)>;
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
         let run = root.app.encounters.run()?;
         let creatures = run.creatures.rows().revision();
-        Some((creatures, run.arrival_offer.serial, run.rows().len()))
+        Some((
+            creatures,
+            run.arrival_offer.serial,
+            run.revision().revision(),
+        ))
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
@@ -71,14 +75,25 @@ impl kit::PickerSource<SplatRoot> for Arrivals {
             return Vec::new();
         };
         let offer = &run.arrival_offer;
+        let here = run.arrivals_in_run();
         range
             .filter_map(|row| {
                 let key = found.key(run, row)?;
                 let (words, detail) = match key {
+                    Arrival::Creature(id) if run.creatures.get(id).is_none() => {
+                        let (at, _) = here.get(&id)?;
+                        let row = run.rows().get(*at)?;
+                        (
+                            format!("Show {}", row.shown_name()),
+                            Detail::Words("In the fight now".into()),
+                        )
+                    }
                     Arrival::Creature(id) => {
                         let creature = run.creatures.get(id)?;
                         let name = &creature.entry.name;
-                        let name = if found.again() {
+                        let name = if here.contains_key(&id) {
+                            format!("Show {name}")
+                        } else if found.again() {
                             format!("Another {name}")
                         } else {
                             name.clone()

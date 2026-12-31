@@ -57,8 +57,21 @@ impl Row {
         }
     }
 
+    pub(super) fn set_npc(&mut self, id: Uuid, name: &str) {
+        self.overrides.insert("name".into(), name.into());
+        self.set_npc_id(id);
+    }
+
+    pub(super) fn set_npc_id(&mut self, id: Uuid) {
+        self.extra.insert("npc_id".into(), id.to_string().into());
+    }
+
     pub(super) fn npc_id(&self) -> Option<Uuid> {
         content::encounter_group::npc_id(&self.extra)
+    }
+
+    pub(super) fn can_repeat(&self, creature: &Creature) -> bool {
+        self.npc_id().is_none() && creature.can_repeat()
     }
 
     /// A row of a group has no side of its own: it takes the group's.

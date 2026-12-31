@@ -319,6 +319,7 @@ impl Run {
                 (format!("add {who}").into(), lines.join(" "))
             }
             C::Join(group, total, how) => {
+                self.check_people(&group)?;
                 let first = next.participants.len();
                 let by_hand = !matches!(how, Joins::Group);
                 let initiative = join_group(next, &group, total, &self.initiative, &how)?;

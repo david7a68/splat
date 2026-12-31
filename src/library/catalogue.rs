@@ -170,22 +170,20 @@ struct SameName {
     ends: HashMap<usize, String>,
 }
 
-/// An encounter lists this creature, or the slot of this NPC.
-pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
-    let fights = entry.kind == "world" && crate::world::fights(entry);
-    let world = entry.fields.get("splat_world").filter(|_| fights);
-    let npc = world.and_then(|world| world["creature"]["id"].as_str());
-    let setup = encounter.fields.get("splat_encounter");
-    let mut slots = setup
+fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    encounter
+        .fields
+        .get("splat_encounter")
         .and_then(|setup| setup["roster"].as_sequence())
         .into_iter()
-        .flatten();
+        .flatten()
+        .filter_map(|slot| content::encounter_group::npc_id(slot.as_mapping()?))
+}
+
+/// An encounter lists this creature, or the slot of this NPC.
+pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
     needs(encounter).is_some_and(|needs| needs.contains(&content::Reference::Id(entry.id)))
-        || npc.is_some()
-            && slots.any(|slot| {
-                slot["creature"]["id"].as_str() == npc
-                    && slot["overrides"]["name"].as_str() == Some(&entry.name)
-            })
+        || roster_npcs(encounter).any(|id| id == entry.id)
 }
 
 /// The entries that this one cannot do without, if they can be known.
@@ -392,6 +390,8 @@ enum What {
     Alias,
     /// An id or key that it cannot do without.
     Needs,
+    /// A World note in a roster. Its stat block is the required entry.
+    RosterNpc,
     /// An id or key in its World fields.
     Points,
     CopyOf,
@@ -479,6 +479,7 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         Some(needs) => keys.extend(needs.iter().map(|need| (What::Needs, named(need)))),
         None => drop(keys.insert((What::Unread, String::new()))),
     }
+    keys.extend(roster_npcs(entry).map(|id| (What::RosterNpc, id.to_string())));
     let world = entry.fields.get("splat_world").into_iter();
     let fields = world.flat_map(content::uses::world_references);
     for target in fields
@@ -1158,10 +1159,11 @@ impl Loaded {
             .iter()
             .filter_map(|&at| self.notes[at].entry.as_ref())
         {
-            let world = entry.fields.get("splat_world");
-            let npc = world.and_then(|world| world["creature"]["id"].as_str());
-            let ids = [Some(entry.id.to_string()), npc.map(str::to_owned)];
-            let users = ids.iter().flatten().flat_map(|id| self.at(What::Needs, id));
+            let id = entry.id.to_string();
+            let users = self
+                .at(What::Needs, &id)
+                .iter()
+                .chain(self.at(What::RosterNpc, &id));
             let users = users.filter(|user| copied.binary_search(user).is_err());
             let users = users.filter_map(|&user| self.notes[user].entry.as_ref());
             let users =

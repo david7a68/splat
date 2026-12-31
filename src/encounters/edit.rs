@@ -108,8 +108,7 @@ impl Creature {
     pub(super) fn new_row(&self, table: Table) -> Row {
         let mut row = new_row(table, self.stat.unwrap_or(self.id), self.party);
         if self.stat.is_some() {
-            row.overrides
-                .insert("name".into(), self.name.as_str().into());
+            row.set_npc(self.id, &self.name);
         }
         row
     }
@@ -329,7 +328,11 @@ impl Encounters {
     pub fn set_count(&mut self, key: &str, count: &Result<i64, String>) {
         if let Ok(count) = count {
             let count = RowCount::new(u64::try_from(*count).unwrap_or(1));
-            self.edit_row(key, |row| row.count = count);
+            self.edit_row(key, |row| {
+                if row.npc_id().is_none() || count.get() <= row.number() {
+                    row.count = count;
+                }
+            });
         }
         self.type_in(key, "count", count.clone().err());
     }
@@ -420,6 +423,13 @@ impl Encounters {
             .collect();
         // Half-typed words go and come back with their row.
         let gone = |key: &str| index(&before, key).is_some() && index(rows, key).is_none();
+        // A fresh Add after Remove must not give the person two rows on
+        // Undo. A duplicate already in the file can still be restored.
+        let removed_npc = was
+            .iter()
+            .find(|(_, row)| row.key == changed && gone(&row.key))
+            .and_then(|(_, row)| row.npc_id())
+            .filter(|id| !rows.iter().any(|row| row.npc_id() == Some(*id)));
         let half: Typed = typed
             .extract_if(.., |name, _| {
                 name.rsplit_once(':').is_some_and(|(key, _)| gone(key))
@@ -434,6 +444,11 @@ impl Encounters {
             let as_made =
                 |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
             made.iter().all(as_made).then_some(())?;
+            if let Some(id) = removed_npc
+                && rows.iter().any(|row| row.npc_id() == Some(id))
+            {
+                return None;
+            }
             // A count or a replacement changes a row in place. Only a removed row
             // needs its neighbours to find its old place.
             rows.retain(|row| {
@@ -523,7 +538,7 @@ impl Encounters {
         let row = &self.rows(table)[at];
         let snapshot = self.snapshot.as_ref()?;
         let creature = snapshot.creature(row.id_in(&snapshot.catalogue)?)?;
-        if !creature.can_repeat()
+        if !row.can_repeat(creature)
             || split && (row.count.is_one() || self.typed(key, "count").is_some())
         {
             return None;
@@ -632,7 +647,7 @@ impl Encounters {
         let table = offer.table;
         let source = &offer.rows[offer.source];
         let chosen = self.snapshot.as_ref().and_then(|s| s.creature(creature));
-        let Some(chosen) = chosen.filter(|c| !c.linked && c.unavailable.is_none()) else {
+        let Some(chosen) = chosen.filter(|c| c.can_repeat()) else {
             self.acts
                 .refuse("That creature is no longer available. Choose another.");
             return false;
@@ -642,7 +657,7 @@ impl Encounters {
                 .refuse("The rows changed. Check them before choosing a replacement.");
             return false;
         }
-        let to = EntryRef::id(chosen.stat_id());
+        let to = EntryRef::id(chosen.id);
         let name = &source.name;
         let targets = if all {
             &offer.rows[..]
@@ -706,7 +721,10 @@ impl Encounters {
             snapshot.is_some_and(|snapshot| creature.in_rows(self.rows(table), snapshot))
         };
         creature.unavailable.clone().or_else(|| {
-            (table == Table::Roster && on_roster()).then(|| "Already in the roster.".into())
+            on_roster().then(|| match table {
+                Table::Roster => "Already in the roster.".into(),
+                Table::Group(_) => "Already in the group.".into(),
+            })
         })
     }
 
@@ -828,7 +846,7 @@ impl Encounters {
             return;
         };
         let mut rows = self.rows(Table::Roster).iter();
-        let row = rows.find(|row| row.id_in(&snapshot.catalogue) == Some(id));
+        let row = rows.find(|row| row.roster_identity(snapshot) == Some(id));
         match (include, row.map(|row| row.key.clone())) {
             (false, Some(key)) => self.remove_row(&key),
             (true, None) => {
@@ -842,8 +860,15 @@ impl Encounters {
         }
     }
 
+    pub fn saved_group_blocked(&self, group: &RunGroup) -> Option<String> {
+        group.problem.clone().or_else(|| {
+            let here = self.rows(Table::Roster).iter().filter_map(Row::npc_id);
+            Npcs::here(here).add_group(group).err()
+        })
+    }
+
     pub fn add_saved_group(&mut self, group: &RunGroup) {
-        if group.problem.is_some() || self.open.draft.is_none() {
+        if self.saved_group_blocked(group).is_some() || self.open.draft.is_none() {
             return;
         }
         let name = self.group_label(group);
@@ -879,15 +904,7 @@ impl Encounters {
             group.notes.loaded(&source.notes);
             group.more.side.clone_from(&source.side);
             group.more.sides.clone_from(&source.sides);
-            group.rows = source
-                .members
-                .iter()
-                .map(|member| Row {
-                    count: RowCount::new(member.count),
-                    overrides: member.overrides.to_mapping(),
-                    ..Row::member(member.entry.id)
-                })
-                .collect();
+            group.rows = rows_from_group(source, Row::member);
         }
         draft.add_to = source.is_none().then_some(id);
         let made = group.clone();
@@ -1110,14 +1127,26 @@ impl Encounters {
 
 /// What a saved group brings to a roster.
 pub(super) fn group_rows(group: &RunGroup) -> Vec<Row> {
+    rows_from_group(group, |id| Row {
+        side: group.side.clone(),
+        ..Row::slot(id, "enemies")
+    })
+}
+
+fn rows_from_group(group: &RunGroup, make: impl Fn(Uuid) -> Row) -> Vec<Row> {
     group
         .members
         .iter()
-        .map(|member| Row {
-            side: group.side.clone(),
-            count: RowCount::new(member.count),
-            overrides: member.overrides.to_mapping(),
-            ..Row::slot(member.entry.id, "enemies")
+        .map(|member| {
+            let mut row = Row {
+                count: RowCount::new(member.count),
+                overrides: member.overrides.to_mapping(),
+                ..make(member.entry.id)
+            };
+            if let Some(id) = crate::world::run_npc_id(&member.entry) {
+                row.set_npc_id(id);
+            }
+            row
         })
         .collect()
 }
