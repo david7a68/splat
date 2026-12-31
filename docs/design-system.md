@@ -2807,16 +2807,23 @@ With no canvases, centre an example and **New canvas**. Offer Reload if the fold
 Centre the first hint on an empty board. Put the canvas names and **New canvas** in one row.
 When the column is at least 610 px wide, put **Add note**, the card picker and zoom on that row too.
 Double-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
-Right-click a tab or press Shift+F10 there for **Rename…** and **Remove canvas**. The menu acts on that tab.
+Right-click a tab or press Shift+F10 there for **Rename…**, **Duplicate…** and **Remove canvas**. The menu acts
+on that tab.
 After the removal of another canvas, the open one stays.
 A link such as `[[Harbour.canvas]]` or `[map](../Canvases/Harbour.canvas)` opens the canvas. A rename changes each link to the canvas file too, by the
 rules of a [note](#files-and-repairs). The result counts the files and names each one that keeps the old name.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
 a missing board, leave the keyboard on the picker. Put a name error just under the name
 field, which is at most 240 px wide. Say which name is taken or which character cannot be used.
-The canvas menu has **Rename canvas…**, **Reload canvases**
+The canvas menu has **Rename canvas…**, **Duplicate canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
 is open.
+
+**Duplicate canvas…** makes a second file with the exact contents of the saved canvas and opens it. The name starts
+as `Harbour copy`, or `Harbour copy 2` when that name is taken. The cards of the copy show the same World notes.
+Save an open text card first, as for a rename. A draft that cannot be saved stays with the first canvas.
+The copy has what the board shows. A change from another program that the board does not show yet stops it.
+Undo removes the copy only while its file is unchanged.
 
 **Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V on the board. When a new card at
 the pointer would cover another card, it goes beside that card. With no card

@@ -4845,6 +4845,80 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         shell.press("escape");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+    // A copy has the saved words of a card and the fields that Splat does not read.
+    let copy = shell.campaign().path.join("Canvases/Low water copy.canvas");
+    let plugin = original.replacen('{', "{ \"plugin\" : { \"slot\" : 1.00 },", 1);
+    write(&mut shell, BOARD, &plugin);
+    shell.focus_window_again();
+    shell.click("Card Mara Venn");
+    shell.press("escape");
+    shell.type_text("Ask the ferryman");
+    shell.right_click("Low water");
+    shell.expect_unclipped(Query::menu("Remove canvas"));
+    shell.capture("world-canvas__duplicate-tab-menu__1200x800");
+    shell.click(Query::menu("Duplicate…"));
+    shell.expect_focus("Canvas name");
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy", "the free name is selected");
+    shell.press("escape");
+    shell.expect_no_target("Canvas name", "Escape closes the form");
+    assert!(!copy.exists());
+    let synced = ["copy", "COPY 2", "copy 4"].map(|end| format!("Canvases/Low water {end}.canvas"));
+    for file in &synced {
+        write(&mut shell, file, "{}");
+    }
+    shell.right_click("Low water");
+    shell.click(Query::menu("Duplicate…"));
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy 3", "the first name that sync left free");
+    shell.press("escape");
+    let folder = shell.campaign().path;
+    for file in synced {
+        splat_campaign::file_batch::remove_read(&folder.join(file), b"{}").unwrap();
+    }
+    let source = read(&mut shell, BOARD);
+    assert!(source.contains("Ask the ferryman") && source.contains(r#"{ "slot" : 1.00 }"#));
+    for (width, height) in [(960., 640.), (1200., 800.)] {
+        shell.resize(width, height);
+        shell.click("More actions for Low water");
+        shell.expect_unclipped(Query::menu("Remove canvas"));
+        shell.capture(&format!("world-canvas__duplicate-menu__{width}x{height}"));
+        shell.click(Query::menu("Duplicate canvas…"));
+        shell.expect_unclipped("Canvas name");
+        shell.expect_unclipped("Duplicate");
+        shell.capture(&format!("world-canvas__duplicate__{width}x{height}"));
+        shell.click("Cancel");
+        assert!(!copy.exists());
+    }
+    shell.choose_menu("More actions for Low water", "Duplicate canvas…");
+    shell.replace_in("Canvas name", "Low water");
+    shell.press("enter");
+    shell.expect_contains("You already have a canvas named Low water.");
+    shell.replace_in("Canvas name", "Low water copy");
+    write(&mut shell, BOARD, &original);
+    shell.press("enter");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert!(!copy.exists() && read(&mut shell, BOARD) == original);
+    // The board shows this change, so the copy has it, to the byte.
+    let source = format!("\r\n {source}\r\n");
+    write(&mut shell, BOARD, &source);
+    shell.focus_window_again();
+    shell.press("enter");
+    shell.expect_unclipped("More actions for Low water copy");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), source);
+    shell.expect_unclipped("Undo create canvas “Low water copy”");
+    shell.right_click("Low water");
+    shell.click(Query::menu("Duplicate…"));
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy 2", "the first copy has its name");
+    shell.press("escape");
+    shell.click("Low water copy");
+    shell.press("ctrl-z");
+    assert!(!copy.exists() && read(&mut shell, BOARD) == source);
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    // The new card moved the board.
+    pick_card(&mut shell, "Mara Venn");
     shell.click("Card Mara Venn");
     // Five separate releases make five steps, with one result on the canvas.
     let mut positions = vec![original.clone()];

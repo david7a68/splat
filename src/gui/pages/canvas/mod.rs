@@ -326,6 +326,7 @@ enum Field {
     MakeNote { id: String, revision: Revision },
     Group(String),
     Rename,
+    Duplicate,
     Arrow { ends: Ends, edge: Option<String> },
 }
 
@@ -437,11 +438,12 @@ impl State {
         &mut self.reconnect
     }
 
-    fn renaming(&self) -> bool {
+    /// A name form that the tab or the menu of this canvas opened.
+    fn names_file(&self) -> bool {
         matches!(
             self.mode,
             Mode::Form(Form {
-                field: Field::Rename,
+                field: Field::Rename | Field::Duplicate,
                 ..
             })
         )
@@ -721,6 +723,12 @@ impl State {
         self.switch(Some(name));
     }
 
+    fn show_new(&mut self, board: Board) {
+        self.put_tab(Tab::new(board));
+        self.viewport().focus_board();
+        self.wrote(None);
+    }
+
     fn resume(&mut self) {
         let text = matches!(self.mode, Mode::Text(_));
         self.reset();
@@ -966,9 +974,7 @@ impl State {
                     return Ok(None);
                 };
                 let board = Board::create((*id, folder), &words)?;
-                self.put_tab(Tab::new(board));
-                self.viewport().focus_board();
-                self.wrote(None);
+                self.show_new(board);
                 return Ok(note);
             }
             (_, None) => return Err("Open the canvas again.".into()),
@@ -1000,6 +1006,10 @@ impl State {
                 let old = tab.board.name().to_owned();
                 tab.board.rename(files, &words)?;
                 self.renamed(&old);
+            }
+            (Field::Duplicate, Some(tab)) => {
+                let copy = tab.board.copy(&words)?;
+                self.show_new(copy);
             }
             (Field::Arrow { ends, edge }, Some(tab)) => {
                 if let Some(why) = tab.refresh(true) {
@@ -1170,7 +1180,7 @@ fn cancel(root: &mut SplatRoot) {
         .error
         .take()
         .filter(|_| matches!(state.mode, Mode::Form(_)));
-    if state.renaming() {
+    if state.names_file() {
         // The tab or its menu takes the keyboard back. The selected card stays put.
         state.reset();
     } else if let Mode::Form(Form {
