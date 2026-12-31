@@ -10402,6 +10402,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
     };
     let before = files(&mut shell);
     drop_on_title(&mut shell, "Varra", &[&copy, &from], None);
+    shell.expect_contains("Splat skipped 1 image (“Face.png”) for “NPCs/Varra.md”.");
     shell.expect_contains("The previous import was still in progress.");
     shell.expect_unclipped("Window results");
     assert_eq!(read_note(&file), with, "the first portrait wins");
@@ -10422,10 +10423,10 @@ fn a_relationship_and_a_portrait_are_chosen() {
     assert_eq!(files(&mut shell), before);
     drop_on_title(&mut shell, "Pell", &[&from], Some(varra));
     shell.expect_world_note(varra, "back on Varra");
-    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.expect_contains("Splat did not add 1 image (“Face.png”) to “NPCs/Pell.md”");
     shell.click("Recent actions");
-    shell.expect_contains("Splat did not add 1 image to “NPCs/Varra.md”");
-    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.expect_contains("Splat did not add 1 image (“Face.png”) to “NPCs/Varra.md”");
+    shell.expect_contains("Splat did not add 1 image (“Face.png”) to “NPCs/Pell.md”");
     shell.capture("world-portrait-warnings__1200x800");
     shell.press("escape");
     expect_disk(&file, &saved, "both interrupted portraits stay out");
@@ -10434,7 +10435,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
     drop_on_title(&mut shell, "Varra", &[&copy], None);
     expect_disk(&file, &with, "a retry replaces only Varra’s warning");
     shell.click("Recent actions");
-    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.expect_contains("Splat did not add 1 image (“Face.png”) to “NPCs/Pell.md”");
     assert!(!shell.has_text(|s| s.contains("NPCs/Varra.md")));
     shell.press("escape ctrl-z");
     expect_disk(&file, &saved, "Undo of the retry");

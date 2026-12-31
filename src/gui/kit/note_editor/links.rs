@@ -1027,7 +1027,7 @@ impl Ed<'_, '_> {
         let (campaign, origin) = links.image_target(&editor, self.cx)?;
         let kept = (self.cache, target(&self.model));
         let importing = &mut self.picker.importing;
-        let waiting = importing.start(campaign.id, &file, origin, kept, images.len())?;
+        let waiting = importing.start(campaign.id, &file, origin, kept, &images)?;
         let preparing = links::prepare_images(&campaign, &file, images, self.cx);
         let typing = self.owns_keys(self.window, self.cx);
         self.cx

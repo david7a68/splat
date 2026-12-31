@@ -145,11 +145,12 @@ fn set(
         words,
     };
     let picture = &mut host.jump(root).picture;
-    let waiting = match picture.start(campaign.id, Path::new(&note), Portrait, target, 1) {
+    let images = vec![image];
+    let waiting = match picture.start(campaign.id, Path::new(&note), Portrait, target, &images) {
         Ok(waiting) => waiting,
         Err(why) => return host.reader(root).acts.refuse(why),
     };
-    let preparing = links::prepare_images(&campaign, Path::new(&note), vec![image], cx);
+    let preparing = links::prepare_images(&campaign, Path::new(&note), images, cx);
     cx.spawn(async move |this, cx| {
         let Some((_, image)) = preparing.await.pop() else {
             return;

@@ -734,17 +734,61 @@ impl ImagePlace {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+fn image_name(image: &kit::NewImage) -> Option<String> {
+    match image {
+        kit::NewImage::File(path) => Some(path.file_name()?.to_string_lossy().into_owned()),
+        kit::NewImage::Pasted { .. } => None,
+    }
+}
+
+/// A report keeps only the file name of a single image, never its source folder or bytes.
+#[derive(Default)]
+struct Images {
+    count: usize,
+    name: Option<String>,
+}
+
+impl Images {
+    fn of(images: &[kit::NewImage]) -> Self {
+        Self {
+            count: images.len(),
+            name: match images {
+                [image] => image_name(image),
+                _ => None,
+            },
+        }
+    }
+
+    fn add(&mut self, images: &Self) {
+        self.count += images.count;
+        self.name = if self.count == 1 {
+            images.name.clone()
+        } else {
+            None
+        };
+    }
+
+    fn description(&self, unnamed: &str) -> String {
+        let count = crate::design::count(self.count, "image", "images");
+        match &self.name {
+            Some(name) => format!("{count} (“{name}”)"),
+            None if self.count == 1 => format!("{count}{unnamed}"),
+            None => count,
+        }
+    }
+}
+
+#[derive(Default)]
 struct Skipped {
-    busy: usize,
-    changed: usize,
-    moved: usize,
+    busy: Images,
+    changed: Images,
+    moved: Images,
 }
 
 pub(crate) struct Waiting<T> {
     campaign: Uuid,
     note: PathBuf,
-    count: usize,
+    images: Images,
     pub(crate) place: ImagePlace,
     pub(crate) target: T,
     /// A retry at a changed target takes the report. Only the last request can show it.
@@ -758,8 +802,9 @@ impl<T: PartialEq> ImageImport<T> {
         note: &Path,
         place: ImagePlace,
         target: T,
-        count: usize,
+        images: &[kit::NewImage],
     ) -> Result<Rc<Waiting<T>>, String> {
+        let images = Images::of(images);
         let mut skipped = Skipped::default();
         if let Some(first) = self.0.upgrade()
             && first.campaign == campaign
@@ -768,19 +813,20 @@ impl<T: PartialEq> ImageImport<T> {
         {
             skipped = prior;
             if first.place.lookup_moved(place) {
-                skipped.moved += first.count;
+                skipped.moved.add(&first.images);
             } else if first.place == place && first.target == target {
-                skipped.busy += count;
+                skipped.busy.add(&images);
+                let why = first.busy(&skipped.busy);
                 first.skipped.set(Some(skipped));
-                return Err(first.busy(skipped.busy));
+                return Err(why);
             } else {
-                skipped.changed += first.count;
+                skipped.changed.add(&first.images);
             }
         }
         let waiting = Rc::new(Waiting {
             campaign,
             note: note.to_owned(),
-            count,
+            images,
             place,
             target,
             skipped: Cell::new(Some(skipped)),
@@ -795,8 +841,8 @@ impl<T: PartialEq> ImageImport<T> {
 }
 
 impl<T> Waiting<T> {
-    fn busy(&self, busy: usize) -> String {
-        let count = crate::design::count(busy, "image", "images");
+    fn busy(&self, busy: &Images) -> String {
+        let count = busy.description(" from the later request");
         let note = splat_content::file_fault::shown(&self.note);
         format!(
             "Splat skipped {count} for “{note}”. The previous import was still in progress. Try again."
@@ -813,9 +859,9 @@ impl<T> Waiting<T> {
         let note = splat_content::file_fault::shown(&self.note);
         let moved = at.is_some_and(|now| self.place.lookup_moved(now));
         if moved {
-            skipped.moved += self.count;
+            skipped.moved.add(&self.images);
         } else if at != Some(self.place) {
-            let count = crate::design::count(self.count, "image", "images");
+            let count = self.images.description("");
             let why = if root.app.campaigns.active_id() == Some(self.campaign) {
                 "The note is no longer open for this import."
             } else {
@@ -825,21 +871,25 @@ impl<T> Waiting<T> {
                 "Splat did not add {count} to “{note}”. {why} Open the note and try again."
             ));
         }
-        if skipped.moved > 0 {
-            let count = crate::design::count(skipped.moved, "image", "images");
+        if skipped.moved.count > 0 {
+            let count = skipped.moved.description(if moved {
+                ""
+            } else {
+                " from the earlier request"
+            });
             let retry = if moved { " Try again." } else { "" };
             messages.push(format!(
                 "Splat skipped {count} for “{note}”. Lookup moved between its tile and the side panel.{retry}"
             ));
         }
-        if skipped.changed > 0 {
-            let count = crate::design::count(skipped.changed, "image", "images");
+        if skipped.changed.count > 0 {
+            let count = skipped.changed.description(" from the earlier request");
             messages.push(format!(
                 "Splat skipped {count} for “{note}”. The note or selection changed before the next import."
             ));
         }
-        if skipped.busy > 0 {
-            messages.push(self.busy(skipped.busy));
+        if skipped.busy.count > 0 {
+            messages.push(self.busy(&skipped.busy));
         }
         root.image_warnings
             .retain(|warning| warning.campaign != self.campaign || warning.note != self.note);
@@ -895,11 +945,7 @@ pub(crate) fn prepare_images(
         images
             .into_iter()
             .map(|image| {
-                let name = match &image {
-                    kit::NewImage::File(path) => path.file_name(),
-                    kit::NewImage::Pasted { .. } => None,
-                };
-                let name = name.map(|name| name.to_string_lossy().into_owned());
+                let name = image_name(&image);
                 (name, prepare(campaign, &note, owners, image, &mut taken))
             })
             .collect()

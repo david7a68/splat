@@ -704,7 +704,10 @@ impl Markdown {
         if self.mode == Mode::Reader && self.view.is_reader() && width.is_some_and(narrow) {
             self.mode = Mode::Compact;
         }
-        let prose = matches!(self.mode, Mode::Reader | Mode::Compact | Mode::Tile);
+        let prose = matches!(
+            self.mode,
+            Mode::Reader | Mode::Compact | Mode::Tile | Mode::TileEditor
+        );
         if !prose {
             self.on_press_source = None;
         }
@@ -1268,7 +1271,7 @@ const fn line_gap(mode: Mode) -> Pixels {
     match mode {
         Mode::Dense => px(3.0),
         Mode::Tile => px(0.0),
-        Mode::Reader | Mode::Compact | Mode::Card => LINE_GAP,
+        Mode::Reader | Mode::Compact | Mode::Card | Mode::TileEditor => LINE_GAP,
     }
 }
 

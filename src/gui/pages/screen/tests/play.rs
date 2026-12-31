@@ -210,7 +210,35 @@ fn fight_tile_keeps_the_copy_number_and_the_condition() {
         let short = NO_LOOKUP.replace(r#""cols": 3"#, r#""cols": 2"#);
         write_screen(shell, &short);
         shell.capture_layout("screen-fight-short");
-        (drawn.contains("Kestrel Dunmoor"), turns(shell).len())
+        let rows = turns(shell).len();
+        if shell.size().width == px(960.) {
+            let one = short.replace(r#""rows": 2"#, r#""rows": 1"#);
+            write_screen(shell, &one);
+            shell.update_app(|app| app.screen_kept.row_height = Some(112));
+            shell.settle();
+            let tile = tile_box(shell, "fight");
+            let labels = shell.drawn_words();
+            for (prefix, whole) in [
+                ("Round 2 · ", "Round 2 · Cinder Wolf 2’s turn"),
+                ("Next: ", "Next: Iselle Marrowind"),
+            ] {
+                let (short, at) = labels
+                    .iter()
+                    .find(|(text, at)| tile.contains(&at.center()) && text.starts_with(prefix))
+                    .unwrap();
+                assert!(short.contains('…'), "{short}");
+                if prefix.starts_with("Round") {
+                    assert!(short.ends_with(" 2"), "{short}");
+                }
+                // The strip can already have the full Next line.
+                let count =
+                    |shell: &mut Shell| shell.visible_words().filter(|s| s == whole).count();
+                let before = count(shell);
+                shell.hint_at(at.center(), whole);
+                assert_eq!(count(shell), before + 1, "hint for {short}");
+            }
+        }
+        (drawn.contains("Kestrel Dunmoor"), rows)
     });
     assert!(
         !views.narrow.0 && views.desktop.0,
@@ -251,12 +279,35 @@ fn the_next_turn_stays_in_the_tile_as_it_grows() {
                 "{step} {height}: missing {next} in {drawn}"
             );
             assert_eq!(turns(&mut shell).len(), rows);
-            if rows == 1 {
-                assert!(drawn.contains("6 more"), "{drawn}");
-            }
+            assert!(drawn.contains("6 more"), "{step} {height}: {drawn}");
             shell.capture_step(&format!("screen-next-turn__{step}-{height}"));
         }
     }
+    // Only two left. When one sits out, the same participant has both turns.
+    shell.update_app(|app| {
+        app.screen_kept.row_height = Some(112);
+        let run = app.encounters.run_mut().unwrap();
+        let keep = [run.current().unwrap(), run.next_up().unwrap()];
+        for at in run.state().listed() {
+            if !keep.contains(&at) {
+                run.run_command(Command::Remove(at));
+            }
+        }
+    });
+    shell.settle();
+    let tile = tile_box(&mut shell, "fight");
+    let next = shell.read_run(|run| run.next_words().unwrap());
+    let drawn = shell.drawn_in(tile);
+    assert!(drawn.contains(&next) && !drawn.contains("more"), "{drawn}");
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.run_command(Command::Presence(run.next_up().unwrap(), false));
+        assert_eq!(run.current(), run.next_up());
+    });
+    shell.settle();
+    let next = shell.read_run(|run| run.next_words().unwrap());
+    let drawn = shell.drawn_in(tile);
+    assert!(drawn.contains(&format!("{next} · 1 more")), "{drawn}");
 }
 
 /// A hit and three conditions on one player change only that player's row. The conditions have
@@ -1203,6 +1254,20 @@ fn starter_grid_layout() {
 
         write_screen(shell, NARROW);
         shell.capture_layout("screen-party-source");
+        if shell.size().width == px(1200.) {
+            let row = row_press(shell, "table", "party", 2);
+            let row = shell.expect_unclipped(&row);
+            let drawn = shell.drawn_in(row);
+            for part in ["Kestrel", "11/41", "Poisoned", "PP 11", "AC 15"] {
+                assert!(drawn.contains(part), "missing {part} in {drawn}");
+            }
+            let name = shell.expect_text("Kestrel".into());
+            let condition = shell.expect_unclipped("conditions Poisoned");
+            assert!(name.right() <= condition.left() && condition.top() < name.bottom());
+            for part in ["Kestrel Dunmoor AC", "Kestrel Dunmoor PP"] {
+                assert!(row.contains(&shell.expect_unclipped(part).center()));
+            }
+        }
         let title = shell.expect_unclipped("tab Party");
         let source = shell.text_bounds(|text| text.ends_with(" ago"));
         let source = source.expect("where the HP is from");
@@ -1276,10 +1341,8 @@ fn starter_grid_layout() {
 
         shell.press("escape");
         let words = note_words(shell).replace("The tide is turning.", "- [ ] Ring the bell.");
-        load_note(
-            shell,
-            &format!("{words}\n\n## Open threads\n\nWhere is the ferry?\n"),
-        );
+        let words = format!("{words}\n\n## Open threads\n### At the quay\n\nWhere is the ferry?\n");
+        load_note(shell, &words);
         write_screen(shell, SECTIONS);
         shell.click_through(&["End play", "DM screen"]);
         shell.capture_layout("screen-section-locks");
@@ -1305,8 +1368,48 @@ fn starter_grid_layout() {
                 shell.expect_unclipped(in_table("live", button));
             }
         }
+        // A pinned section starts with a subheading immediately under the hidden parent.
+        click_in(shell, "log", "tab Open threads");
+        let positions = |shell: &mut Shell| {
+            let tile = tile_box(shell, "log");
+            ["At the quay", "Where is the ferry?"].map(|text| {
+                let at = shell.expect_text(in_table("log", text));
+                assert!(tile.contains(&at.center()));
+                at.top() - tile.top()
+            })
+        };
+        shell.capture_layout("screen-section-reading");
+        let reading = positions(shell);
         shell.click("Play session");
         shell.expect_no_target("Tasks locked", "the task can change");
+        shell.capture_layout("screen-section-writing");
+        assert_eq!(
+            positions(shell),
+            reading,
+            "play keeps the first two lines in place"
+        );
+        let section = tile_box(shell, "log").size;
+        let prose = shell
+            .expect_text(in_table("log", "Where is the ferry?"))
+            .size
+            .height;
+        shell.click("Arrange");
+        shell.capture_layout("screen-section-arranging");
+        assert_eq!(positions(shell), reading, "Arrange shows the same editor");
+        shell.click("Done");
+        let handle = editor(shell, "log").unwrap();
+        let blank = words.find("\nWhere is the ferry?").unwrap();
+        shell.update(|_, window, cx| {
+            handle.focus(window, cx);
+            handle.set_caret(blank, window, cx);
+        });
+        shell.type_text("Ask Hobb.");
+        let mut typed = words.clone();
+        typed.insert_str(blank, "Ask Hobb.");
+        shell.expect_note(&typed, "the real blank below the heading is editable");
+        shell.press("ctrl-z escape");
+        shell.expect_note(&words, "Undo puts back the blank line");
+        click_in(shell, "log", "tab What happened");
         shell.press("ctrl-j");
         shell.type_text("Storm.");
         let edited = section_strip(shell, "log", "Open threads", "Edited");
@@ -1314,8 +1417,17 @@ fn starter_grid_layout() {
         assert_eq!(edited, section_strip(shell, "log", "Open threads", "Saved"));
 
         let (scene, lookup) = (scene.size.width, scene.size.height);
-        (scene, lookup, whole, below, rests, type_sizes, insight)
+        (
+            scene, lookup, whole, below, rests, type_sizes, insight, section, prose,
+        )
     });
+    assert!(views.minimum.7.height < views.narrow.7.height);
+    assert!(views.compact.7.width < views.desktop.7.width);
+    assert!(views.desktop.7.height < views.full_4k.7.height);
+    assert!(
+        views.compact.8 < views.full_4k.8,
+        "a wide section has larger words"
+    );
     let [small, medium, large] =
         [&views.compact, &views.desktop, &views.full_4k].map(|view| view.5);
     assert!(

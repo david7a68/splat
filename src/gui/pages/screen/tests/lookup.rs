@@ -243,7 +243,9 @@ fn image_import(name: &str, from: Place, to: Place) {
     let copy = path.with_file_name(added);
     assert_eq!(fs::read(&copy).unwrap(), fs::read(source).unwrap());
     assert!(!path.with_file_name(skipped).exists());
-    shell.expect_words(&format!("Splat skipped 1 image for “{file}”. {why}"));
+    shell.expect_words(&format!(
+        "Splat skipped 1 image (“{skipped}”) for “{file}”. {why}"
+    ));
     shell.expect_absent(if from == to { moved } else { busy }, "the correct reason");
     shell.expect_unclipped("Window results");
     shell.capture_step(name);
@@ -263,7 +265,7 @@ fn image_import(name: &str, from: Place, to: Place) {
         assert_eq!(shell.page(), page);
         shell.expect_lookup(from, "back where the first drop started");
         shell.expect_words(&format!(
-            "Splat skipped 1 image for “{file}”. {moved} Try again."
+            "Splat skipped 1 image (“Ford.png”) for “{file}”. {moved} Try again."
         ));
         shell.expect_unclipped("Window results");
         shell.capture_step(&format!("{name}-return"));

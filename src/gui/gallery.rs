@@ -842,11 +842,13 @@ fn controls<V: Host>(
     let (bar, reason) = kit::SaveBar::new("g-draft", "Save encounter", &save)
         .on_discard(press(cx, "Discard"))
         .reason_line(Some(review));
-    let title = "# The crossing\n\n";
+    let title = "# The crossing\n";
     let words = format!("{title}## At the pier\n\n- [ ] Check the ferry toll.");
     let section = title.len()..words.len();
     let hint = "Play this session to change tasks.";
     let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
+    let still = kit::TileProse::new("g-section-editor".into(), words.clone(), Default::default())
+        .still(section.clone(), true);
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
@@ -968,6 +970,10 @@ fn controls<V: Host>(
                     .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
                     .child(task)
                     .child(receipt)
+                    .child(kit::help(
+                        "The same section in Arrange while the session is in play",
+                    ))
+                    .child(still)
                     .child(passage),
             )
             .child(controls.flex_1().min_w_0()),
@@ -994,7 +1000,15 @@ fn controls<V: Host>(
         .size(theme::XXL * 2.0)
         .child(kit::markdown::framed_error(map));
     let error = kit::secondary_text(kit::markdown::image_error(map));
-    let page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)));
+    let skipped = kit::Message::new(
+        kit::Tone::Warning,
+        "Splat skipped 1 image (“Bridge.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
+    );
+    let page = page.child(
+        example
+            .child(kit::h_flex().gap(S).child(thumbnail).child(error))
+            .child(skipped),
+    );
     let dialog = if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

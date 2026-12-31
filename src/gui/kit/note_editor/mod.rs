@@ -493,6 +493,9 @@ impl NoteEditor {
             .sized(self.size)
             .prose_width(self.prose_measure)
             .wide_tables();
+        if self.in_tile {
+            reader = reader.tile_editor();
+        }
         if let Some(line) = frame.writing {
             reader = reader.writing(line);
         }

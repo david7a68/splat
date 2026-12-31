@@ -139,6 +139,27 @@ fn a_heading_stands_with_its_own_words() {
     let gap = page::above(HeadingLevel::H2) - S;
     assert_eq!(gaps(0), [Pixels::ZERO, gap, gap]);
     assert_eq!(gaps("# Ash\n".len()), [Pixels::ZERO, Pixels::ZERO, gap]);
+
+    // In an editor the heading's paragraph owns the gap. The second heading
+    // keeps its own gap, and the two empty lines remain part of the source.
+    let start = "# Ash\n".len();
+    let note = "# Ash\n## Road\n### Pier\n\n\nElm";
+    let inputs = Inputs {
+        mode: Mode::Tile,
+        start,
+        ..of(Source::Visual)
+    };
+    let prepared = read(note, inputs);
+    let before = paragraphs(&prepared.blocks)
+        .filter(|p| p.heading.is_some())
+        .map(|p| p.before)
+        .collect::<Vec<_>>();
+    assert_eq!(before, [Pixels::ZERO, Pixels::ZERO, L - page::BELOW]);
+    let blanks = prepared.blocks.iter().filter_map(|block| match block {
+        Block::Blank(height) => Some(*height),
+        _ => None,
+    });
+    assert_eq!(blanks.collect::<Vec<_>>(), [Type::Prose.line_px() * 2.]);
 }
 
 /// The look of the stretch that is exactly `words`.

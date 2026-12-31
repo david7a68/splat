@@ -21,25 +21,26 @@ pub(super) fn view(room: &mut Room) -> View {
     let running = run::is_running(run);
     let width = room.content_width();
     let round = run.state_words(false);
-    let head = match run.current_name().filter(|_| running) {
+    let (head, hint) = match run.current_name().filter(|_| running) {
         Some(turn) => {
             let whole = format!("{round} · {turn}’s turn");
             if measure::width(room.window, Type::Strong, &whole) <= width {
-                whole
+                (whole, None)
             } else {
                 let lead = format!("{round} · ");
                 let left = width - measure::width(room.window, Type::Strong, &lead);
                 let short = run::fit_name(room.window, Type::Strong, &turn, left);
-                format!("{lead}{short}")
+                (format!("{lead}{short}"), Some(whole))
             }
         }
-        None if running => round,
-        None => format!("{round} · {}", run.name),
+        None if running => (round, None),
+        None => (format!("{round} · {}", run.name), None),
     };
-    let head = kit::h_flex()
-        .h(MIN_TARGET)
-        .w_full()
-        .child(line(Type::Strong, head));
+    let mut title = line(Type::Strong, head).id(room.id("round"));
+    if let Some(whole) = hint {
+        title = title.with_tooltip(whole);
+    }
+    let head = kit::h_flex().h(MIN_TARGET).w_full().child(title);
     let reminders = run.turn_reminders().filter(|_| running).map(|reminders| {
         if room.arranging {
             return line(Type::Strong, reminders.whole).into_any_element();
@@ -116,25 +117,38 @@ fn order(room: &Room, run: &Run, height: Pixels) -> Option<AnyElement> {
     if left < MIN_TARGET {
         rows.pop();
     }
-    let hidden = listed.len() - rows.len();
+    // The heading can be the only mention of the current participant. The same
+    // participant may also act next. Count each remaining roster row once.
+    let hidden = listed[rows.len()..]
+        .iter()
+        .filter(|&&at| Some(at) != current && Some(at) != next)
+        .count();
     let name_next = next.is_some_and(|at| !listed[..rows.len()].contains(&at));
+    let show_next = name_next || (rows.is_empty() && running);
     let column = column.children(rows.into_iter().map(|row| row.content));
     let width = room.content_width();
     let muted = |words| kit::text::one_line(Type::Small, colors().muted, words);
     let footer = kit::h_flex().h(MIN_TARGET).w_full();
-    let footer = if name_next || (hidden == listed.len() && running) {
+    let footer = if show_next {
         let words = run.next_words()?;
-        let more = format!(" · {} more", hidden - 1);
+        let more = format!(" · {hidden} more");
         let need = measure::width(room.window, Type::Small, &more);
-        let words = if name_next
-            && hidden > 1
+        if name_next
+            && hidden > 0
             && width >= need + measure::width(room.window, Type::Small, &words)
         {
-            format!("{words}{more}")
+            footer.child(muted(format!("{words}{more}")))
         } else {
-            run::fit_name(room.window, Type::Small, &words, width)
-        };
-        footer.child(muted(words))
+            let short = run::fit_name(room.window, Type::Small, &words, width);
+            let cut = short != words;
+            let mut label = muted(short).id(room.id("next"));
+            if cut {
+                label = label.with_tooltip(words);
+            }
+            footer.child(label)
+        }
+    } else if hidden == 0 {
+        return Some(column.into_any_element());
     } else {
         footer.pl(ICON_SLOT).child(muted(format!("{hidden} more")))
     };
