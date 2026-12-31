@@ -6394,6 +6394,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
 - **Stat block** has Actions, Spellcasting and Traits. It fills up to four columns of at least 360 px
   (`stat_block::columns`). From two columns Equipment stands beside them, and from four Background too; a page
   that stands there has no tab. A filter moves no column.
+- An equipment heading and its quantity use at most one 360 px sheet column. The name and item details
+  wrap within the heading. Keep the quantity a separate target when the DM can change it. The open
+  description can use the full reading measure.
 - Name each group in a gold heading. An attack is one `kit::action_tile`; an attack that belongs to a spell shows
   with the spell. An action or a trait is its text after its name (`text::run_in`). Leave out an action when
   the trait of its name says its words, as one run of whole words (`plain_words`). A text over 420 characters

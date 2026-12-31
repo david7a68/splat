@@ -195,6 +195,26 @@ fn list_and_sheet() {
             shell.expect_unclipped("Roll result");
             shell.capture("party__04b-attack-preview__1200x800");
         }
+        if tab == "Equipment" {
+            let title = "Spellbook of the Silver Order of the Watchers at the Northern Gate";
+            let rename = |shell: &mut Shell, name: &str| {
+                shell.read_changed(&members[1], |sheet| {
+                    sheet.source.raw["inventory"][0]["definition"]["name"] = name.into();
+                });
+            };
+            rename(&mut shell, title);
+            let heading = shell.expect_unclipped(&format!("{title} · Equipped"));
+            let quantity = shell.expect_unclipped(&format!("Change {title}"));
+            assert!(heading.right() <= quantity.left());
+            let words = shell.drawn_in(heading);
+            assert!(words.contains("Spellbook") && words.contains("Gate"), "{words}");
+            shell.capture("party-equipment-long-name__1200x800");
+            let edge = gpui::point(heading.right() - crate::gui::theme::S, heading.center().y);
+            shell.click_at(edge);
+            shell.expect_words("Holds your Wizard spells.");
+            shell.click_at(edge);
+            rename(&mut shell, "Spellbook");
+        }
     }
     shell.click("Stat block");
     // Eight attacks, one with no roll, and actions of which a trait says one in the same words.
@@ -488,6 +508,25 @@ fn linked_sheet_layout() {
                 assert_eq!((group.is_some(), tab), (beside, !beside), "{width}");
                 group
             });
+            let check_items = |shell: &mut Shell| {
+                let ends = ["Quarterstaff", "Spellbook"].map(|item| {
+                    let heading = shell.expect_unclipped(&format!("{item} · Equipped"));
+                    let quantity = shell.expect_unclipped(&format!("Change {item}"));
+                    assert!(heading.right() <= quantity.left());
+                    assert!(
+                        quantity.right() - heading.left() <= px(360.),
+                        "the item and quantity share one sheet column: {heading:?}, {quantity:?}"
+                    );
+                    let words = shell.drawn_in(heading);
+                    assert!(words.contains(item) && words.contains("Equipped"), "{words}");
+                    assert!(shell.drawn_in(quantity).contains("Qty 1"));
+                    quantity.right()
+                });
+                assert_eq!(ends[0], ends[1]);
+            };
+            if pages[0].is_some() {
+                check_items(shell);
+            }
             let groups = [Some(actions), Some(casting), Some(traits)];
             let whole = groups.into_iter().chain(pages).flatten();
             let whole = whole.filter(|group| view.contains(&group.bottom_right()));
@@ -523,6 +562,9 @@ fn linked_sheet_layout() {
                 if shell.has_target(&id) {
                     shell.click(&id);
                     shell.capture_step(&format!("party-sheet-{}__layout", tab.to_lowercase()));
+                    if tab == "Equipment" {
+                        check_items(shell);
+                    }
                 }
             }
             let cards = shell.whole_rows("party-member-");
