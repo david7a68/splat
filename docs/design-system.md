@@ -2429,7 +2429,9 @@ With no actions, keep the value beside the name. Align a group's values after th
 visible name. Leave spare width after the value, before History and the menu.
 Put the value with the name and give the actions the full width below when that saves height
 or keeps a button label whole. Count all the rows and include any extra lines of the name.
-Include the tracker in the spoken names of repeated actions in the panel and tiles.
+When two trackers have the same action label, include the tracker in the spoken button name,
+the refusal and the Undo name and hint. Compare labels before adding the line or the amount prompt.
+Keep the line in each name.
 An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
 Keep keyboard hints for actions, History and the menu beside the pane when they fit.

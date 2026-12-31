@@ -485,6 +485,25 @@ fn an_action_that_is_not_in_play_keeps_its_slot() {
     );
     shell.capture_step("screen-quick-missing__same-label-closed");
     assert_eq!(clock(&mut shell), 10);
+
+    // Restore both buttons. Their results must still identify the press in Recent actions.
+    changed(&mut shell, &twins);
+    shell.screen_reader();
+    shell.press("alt-1 1 3");
+    shell.type_text("5");
+    shell.press("enter");
+    assert_eq!(clock(&mut shell), 15);
+    assert_eq!(value(&mut shell, "favor", None), 1);
+    shell.click("id:older-results");
+    for tracker in ["Crowd Favor", "Elapsed race time"] {
+        let undo = format!("Undo: {tracker} · Fight minute");
+        shell.accessible("Button", &undo);
+        let button = shell.expect_unclipped(&undo);
+        shell.hint_at(button.center(), &undo);
+    }
+    shell.click("Undo: Crowd Favor · Fight minute");
+    assert_eq!(value(&mut shell, "favor", None), 0);
+    assert_eq!(clock(&mut shell), 15);
 }
 
 /// The form of a Quick actions tab: order, nine at most, a draft, and an outside change.
@@ -908,16 +927,15 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.expect_unclipped(in_table("all", "Fight minute…"));
     shell.press("enter");
     shell.settle();
-    shell.expect_words(NEW_EFFECT);
+    let reason = "Nothing was recorded for Elapsed race time · Fight minute. The house rule note changed. Check it.";
+    shell.expect_words(&format!("{reason} The action has a new effect. Escape cancels the old amount."));
     amount_field(&mut shell, "wide", "Fight minute", "Esc");
     shell.capture_step("screen-trackers-tile__changed-effect");
     assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
     shell.press("escape");
     shell.settle();
     assert_eq!(typed(&mut shell), None);
-    shell.expect_words(
-        "Nothing was recorded for Fight minute. The house rule note changed. Check it.",
-    );
+    shell.expect_words(reason);
     assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
     assert_eq!(fs::read(&ledger).unwrap(), before);
     assert_eq!(clock(&mut shell), 25);
@@ -926,6 +944,7 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.type_text("2");
     shell.settle();
     assert_eq!(typed(&mut shell).as_deref(), Some("2"));
+    shell.expect_words(reason);
     assert!(!shell.has_text(|words| words.contains("Escape cancels the old amount")));
     shell.capture_step("screen-trackers-tile__fresh-amount");
     shell.press("enter");
@@ -972,6 +991,9 @@ fn a_fixed_change_does_not_move_an_open_amount() {
             .unwrap()
             .replace("label: Crowd loves it", "label: Fight minute");
         changed(shell, &original);
+        shell.screen_reader();
+        shell.accessible("Button", "Elapsed race time · Fight minute…");
+        shell.accessible("Button", "Crowd Favor · Fight minute");
         let fixed = original.replace(
             "Fight minute\n>       add: ask",
             "Fight minute\n>       add: 3",

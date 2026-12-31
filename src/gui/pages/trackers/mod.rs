@@ -1266,7 +1266,7 @@ impl View<'_> {
                 .hint(hint)
                 .hint_beside_pane()
                 .track(&focus)
-                .name(action.button_name.clone())
+                .name(action.button_name())
                 .on_click(kit::clicked(cx, move |root| {
                     root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)

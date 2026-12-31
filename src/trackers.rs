@@ -473,6 +473,13 @@ impl Trackers {
             .map(|tracker| tracker.name.as_str())
     }
 
+    // A tile can still hold the original amount after a change to this button's effect.
+    fn action_name(&self, action: &ActionRef) -> String {
+        self.actions_of(&action.tracker, action.line.as_deref())
+            .find(|current| current.reference.label == action.label)
+            .map_or_else(|| action.words(), |current| current.name.clone())
+    }
+
     /// The actions of one line of a tracker.
     pub fn actions_of<'a>(
         &'a self,
@@ -606,7 +613,7 @@ impl Trackers {
         self.presses.retain(|_, press| press.strong_count() > 0);
         self.presses.insert(made.id, Rc::downgrade(&step));
         let mut removed = None;
-        let label = step.quick.as_ref().map_or(label, ActionRef::words);
+        let label = step.quick.as_ref().map_or(label, |action| self.action_name(action));
         let undo = format!("Undo: {label}");
         self.acts
             .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
@@ -762,7 +769,7 @@ impl Trackers {
                 action,
                 asked: None,
             };
-            self.act((object, &action.label), None, act);
+            self.act((object, &self.action_name(action)), None, act);
         }
     }
 
@@ -866,7 +873,7 @@ impl Trackers {
         let (key, instance) = asking.asked.line();
         let name = match &asking.asked {
             Asked::Value(_) => place_name(&self.rules, key, instance),
-            Asked::Amount(action) => action.words(),
+            Asked::Amount(action) => self.action_name(action),
         };
         let field = match (&end, amount) {
             (Finish::RuleLost(field, _), _) => *field,

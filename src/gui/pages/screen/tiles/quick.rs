@@ -214,7 +214,7 @@ pub(super) fn press(
         Some((n, _)) => format!("{words} ({n}) · {}", action.effects),
         None => format!("{words} · {}", action.effects),
     };
-    let button = plain(room, action, words).name(action.button_name.clone());
+    let button = plain(room, action, words).name(action.button_name());
     let button = digit.into_iter().fold(button, |button, (n, shown)| {
         button.key_slot(n.to_string(), shown)
     });

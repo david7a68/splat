@@ -561,12 +561,22 @@ fn suffix(action: &ActionRef, changes: &[Change]) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
     pub reference: ActionRef,
-    /// The control name includes its tracker when two quick actions sound alike.
-    pub button_name: String,
+    /// The button, a refusal and Undo all identify the same tracker and line.
+    pub(super) name: String,
     pub asks: bool,
     pub tracker: String,
     pub effects: String,
     pub suffix: Option<String>,
+}
+
+impl QuickAction {
+    pub fn button_name(&self) -> String {
+        let mut name = self.name.clone();
+        if self.asks {
+            name.push('…');
+        }
+        name
+    }
 }
 
 /// A tracker can still name a saved choice after it loses its last action.
@@ -577,6 +587,14 @@ pub(super) struct TrackerActions {
 
 /// The actions of each line, by the key of its tracker.
 pub(super) fn line_actions(rules: &Rules) -> HashMap<String, TrackerActions> {
+    // Each definition has unique labels. Count them before adding lines or an amount prompt.
+    let mut names = HashMap::new();
+    for tracker in &rules.trackers {
+        let Ok(def) = &tracker.def else { continue };
+        for quick in &def.quick {
+            *names.entry(&quick.label).or_insert(0) += 1;
+        }
+    }
     let of = rules.trackers.iter().filter_map(|tracker| {
         let def = tracker.def.as_ref().ok()?;
         let lines = def.instances().into_iter();
@@ -588,13 +606,9 @@ pub(super) fn line_actions(rules: &Rules) -> HashMap<String, TrackerActions> {
         Some((tracker.key.clone(), entry))
     });
     let mut lines: HashMap<_, _> = of.collect();
-    let mut names = HashMap::new();
-    for action in lines.values().flat_map(|tracker| &tracker.actions) {
-        *names.entry(action.button_name.clone()).or_insert(0) += 1;
-    }
     for action in lines.values_mut().flat_map(|tracker| &mut tracker.actions) {
-        if names[&action.button_name] > 1 {
-            action.button_name = format!("{} · {}", action.tracker, action.button_name);
+        if names[&action.reference.label] > 1 {
+            action.name = format!("{} · {}", action.tracker, action.name);
         }
     }
     lines
@@ -609,7 +623,7 @@ fn actions_of(rules: &Rules, key: &str, def: &Definition, line: Option<&str>) ->
             .map(|change| change_words(rules, key, line, change));
         let roll = table.map(|key| format!("Roll on {}", rules.table_name(key)));
         QuickAction {
-            button_name: reference.button_words(quick.asks()),
+            name: reference.words(),
             effects: effects.chain(roll).collect::<Vec<_>>().join(", "),
             suffix: suffix(&reference, &changes),
             asks: quick.asks(),
