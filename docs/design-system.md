@@ -6377,6 +6377,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
 - The checks stay at the left in their own scroll: six rows of abilities with score, check and save, then the
   facts, with the skills in one list beside them. A check, save or skill is a `RollNumber`. Mark proficiency,
   expertise, half proficiency, advantage and disadvantage, with their full words for the keyboard and hover.
+  Keep each table within `PANEL_MIN_WIDTH` so numbers stay near their labels. Keep the whole skill row
+  and the ability name and score inside their roll targets. When a third column fits beside the two
+  tables, use it for the facts.
 - The facts start with the HP (below 720 px it stands above the sheet), the conditions, or `Conditions: None`,
   and the three passive scores, then initiative, speed, proficiency bonus and inspiration, then
   **Resources left**, the defenses and senses, and the languages and training. Short facts stand in one line that

@@ -1,7 +1,7 @@
 //! The checks, saves, skills and field notes that stay beside the sheet's pages.
 use super::*;
 use crate::design::ordinal;
-use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP};
+use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP, PANEL_MIN_WIDTH};
 
 const SCORE: Pixels = px(46.);
 const CHECK: Pixels = px(48.);
@@ -66,12 +66,20 @@ impl Stats<'_> {
         } else {
             Density::Read.row()
         };
-        let skill_width = (self.room - gap) * 0.44;
-        let left = kit::v_flex()
-            .when(!stacked, |col| col.flex_1())
-            .min_w_0()
-            .child(self.abilities(pitch, !stacked && self.room < px(410.)))
-            .child(self.facts());
+        // Keep each roll close to its label. The extra room belongs to the facts.
+        let tables = self.room.min(super::super::STATS_MAX);
+        let beside = self.room >= tables + gap + PANEL_MIN_WIDTH;
+        let skill_width = (tables - gap) * 0.44;
+        let abilities = self.abilities(pitch, !stacked && self.room < px(410.));
+        let left = if beside {
+            abilities.w(tables - gap - skill_width).flex_none()
+        } else {
+            kit::v_flex()
+                .when(!stacked, |col| col.flex_1())
+                .min_w_0()
+                .child(abilities.max_w(PANEL_MIN_WIDTH))
+                .child(self.facts(false))
+        };
         let right = self
             .skills(pitch, stacked || skill_width >= px(190.))
             .when(!stacked, |col| col.w(skill_width).flex_none());
@@ -83,6 +91,7 @@ impl Stats<'_> {
             .child(kit::markdown::select::entry(selection, None))
             .child(left)
             .child(right)
+            .children(beside.then(|| self.facts(true).flex_1().min_w_0().max_w(LIST_MEASURE)))
             .child(kit::markdown::select::end());
         kit::target(columns, format!("{}-stats", self.host.key())).into_any_element()
     }
@@ -200,7 +209,7 @@ impl Stats<'_> {
     }
 
     /// What the DM asks for most stands first: who notices, then what is left.
-    fn facts(&self) -> gpui::Div {
+    fn facts(&self, beside: bool) -> gpui::Div {
         let (record, character) = (self.record, &self.record.character);
         let gap = if self.compact { XS } else { M };
         let flow = |facts: Vec<gpui::Div>| {
@@ -301,9 +310,9 @@ impl Stats<'_> {
             self.opens(SheetValue::Conditions, "Change conditions".into(), lines)
         });
         kit::v_flex()
-            .mt(gap)
-            .border_t(HAIRLINE_WIDTH)
-            .border_color(colors().rule)
+            .when(!beside, |facts| {
+                facts.mt(gap).border_t(HAIRLINE_WIDTH).border_color(colors().rule)
+            })
             .pt(XS)
             .children(life)
             .children(conditions)

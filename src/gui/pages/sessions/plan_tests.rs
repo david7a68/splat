@@ -4951,6 +4951,30 @@ fn a_long_session_leaves_room_for_initiative() {
         let why = shell.read_app(|app| app.encounters.run().unwrap().setup_blocked().unwrap());
         let ready = shell.expect_unclipped(Query::under("run-setup-ready", &why));
         shell.capture_layout("plan-setup-title");
+        if shell.size().width >= px(1920.) {
+            use crate::gui::theme::PANEL_MIN_WIDTH;
+            let ability = shell.expect_unclipped("run-ability-strength");
+            let score = shell.expect_unclipped("run-score-strength");
+            let check = shell.expect_unclipped("Strength +4");
+            let skill = shell.expect_unclipped("Acrobatics +1");
+            assert!(
+                ability.size.width <= PANEL_MIN_WIDTH && skill.size.width <= PANEL_MIN_WIDTH,
+                "keep both roll tables compact: {ability:?}, {skill:?}"
+            );
+            assert_eq!(score.left(), shell.expect_unclipped("run-score-dexterity").left());
+            assert!(check.left() == ability.left() && check.right() >= score.right());
+            assert!(shell.drawn_in(check).contains("Strength"));
+            assert!(shell.drawn_in(skill).contains("Acrobatics"));
+            let handling = shell.expect_unclipped("Animal Handling +1");
+            assert_eq!(skill.right(), handling.right());
+            assert!(shell.drawn_in(handling).contains("Animal Handling"));
+            let facts = shell.expect_text("Perception 14".into());
+            if shell.size().width >= px(3840.) {
+                assert!(facts.left() > skill.right(), "facts use the third column");
+            } else {
+                assert!(facts.top() > ability.bottom(), "facts follow abilities");
+            }
+        }
         let message = shell.drawn_in(ready);
         assert!(
             message.contains("Brannoch Vale"),
