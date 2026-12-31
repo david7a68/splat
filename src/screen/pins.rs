@@ -1,6 +1,6 @@
 //! A pinned entry, and the one rule that finds its file in the index.
 use super::resolved::Resolved;
-use crate::lookup::ContentIndex;
+use crate::lookup::{ContentIndex, EntryFile};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use splat_content::content::Reference;
@@ -28,6 +28,20 @@ impl Found {
     pub fn path(self, index: &ContentIndex) -> &str {
         &index.items[self.at].entry.path
     }
+
+    /// At the press, a file can be gone before Lookup has heard from its watcher.
+    pub fn check(self, index: &ContentIndex) -> Result<(), String> {
+        let item = &index.items[self.at];
+        if index.still_holds(item) {
+            Ok(())
+        } else {
+            Err(changed(&item.entry.path))
+        }
+    }
+}
+
+fn changed(path: &str) -> String {
+    format!("{path} changed or moved. Check the file and try again.")
 }
 
 pub fn resolve(index: &ContentIndex, reference: &Reference) -> Resolved<Found> {
@@ -89,6 +103,20 @@ impl Pin {
             entry: PinRef::of(index, one),
             name: index.items[one.at].name_with_file(),
             later: Map::new(),
+        }
+    }
+
+    /// A saved key can follow a new version. An open map is for the file the DM picked.
+    pub fn check(&self, index: &ContentIndex, file: &EntryFile) -> Result<(), String> {
+        match self.entry.resolve(index) {
+            Resolved::One(one) if index.entry_file(one.at()).as_ref() == Some(file) => {
+                one.check(index)
+            }
+            Resolved::Many(files) => {
+                let paths = files.iter().map(|one| one.path(index)).collect::<Vec<_>>();
+                Err(format!("More than one file has “{}”: {}.", self.name, paths.join(", ")))
+            }
+            _ => Err(changed(&file.path)),
         }
     }
 }

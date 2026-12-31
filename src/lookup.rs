@@ -1282,11 +1282,30 @@ impl ContentIndex {
 
     /// Whether the index read this file of the campaign as it is now.
     pub(crate) fn is_current(&self, path: &str) -> bool {
-        self.campaign.as_ref().is_some_and(|campaign| {
-            let file = campaign.path.join(path);
-            let now = world::Stamp::at(&file);
-            now.is_some() && now.as_ref() == self.files_seen.get(&file)
+        self.current_in(Folder::Campaign, path)
+    }
+
+    fn current_in(&self, owner: Folder, path: &str) -> bool {
+        let root = match owner {
+            Folder::Builtin => return true,
+            Folder::Campaign => self.campaign.as_ref().map(|campaign| &campaign.path),
+            Folder::Package(id) => self.modules.iter().find(|m| m.id == id).map(|m| &m.path),
+        };
+        root.is_some_and(|root| {
+            let file = root.join(path);
+            world::Stamp::at(&file).is_some_and(|now| self.stamp_of(&file) == Some(now))
         })
+    }
+
+    /// Check only the chosen file. A restored note or an external session can have
+    /// the same text without a matching stamp in the campaign folder.
+    pub(crate) fn still_holds(&self, item: &Item) -> bool {
+        let path = &item.entry.path;
+        self.current_in(item.folder, path)
+            || item.is_private() && self.campaign.as_ref().is_some_and(|campaign| {
+                world::file_fault::read_indexed_note(campaign, path)
+                    .is_ok_and(|text| item.is_still(&text))
+            })
     }
 
     /// The stamp that a file of the campaign or a package had at this read.

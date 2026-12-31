@@ -6073,6 +6073,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   dragged, and a drag selects no words of the reader. In Play a drop near an edge splits the tile if both
   parts fit. The rest of the tile takes a tab. A drop in free space adds a tile. When the tiles
   stack in one column, a drop adds a tab only. Use the map to choose free space.
+- At confirmation, check that the chosen file still holds the entry. If the file is gone, name it,
+  leave the grid as it was and keep the map or search open. Enter never chooses a different result
+  after a scan removes the selection.
 - A pin to a section of a named note needs one heading of that name. Check it again when the DM pins it.
   A Section tile for this session can name a heading before the DM writes it. When the layout changed, say
   `The grid changed. Refresh the map and choose again.`

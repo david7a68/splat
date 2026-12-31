@@ -208,6 +208,38 @@ fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
     shell.expect_tile_focus("pins", "back from a refused replacement");
     file.expect_bytes(&held, "Cancel changed nothing");
 
+    // A vanished choice must not make Enter take its neighbour after the next scan.
+    let path = shell.campaign().path.join("Harbour light.md");
+    shell.flat_note("Harbour light.md", "splat_type: location", "At the gate.");
+    shell.flat_note("Harbour light keeper.md", "splat_type: npc", "At the gate.");
+    let saved = fs::read(&path).unwrap();
+    for replace in [true, false] {
+        shell.reload_index(None);
+        if replace {
+            shell.click("Replace entry");
+        } else {
+            shell.press("alt-2 alt-n");
+        }
+        shell.type_text("Harbour light");
+        let first = shell.target_starting("Harbour light · ");
+        shell.expect_unclipped(&first);
+        fs::remove_file(&path).unwrap();
+        shell.press("enter");
+        file.expect_bytes(&held, "a missing choice changes no tab");
+        shell.expect_contains("Harbour light.md");
+        shell.reload_index(None);
+        shell.press("enter enter");
+        file.expect_bytes(&held, "the keeper has not been chosen");
+        let other = shell.target_starting("Harbour light keeper · ");
+        shell.expect_unclipped(&other);
+        shell.expect_contains("Harbour light.md");
+        shell.click("Cancel");
+        fs::write(&path, &saved).unwrap();
+    }
+    fs::remove_file(&path).unwrap();
+    fs::remove_file(shell.campaign().path.join("Harbour light keeper.md")).unwrap();
+    shell.reload_index(None);
+
     // The wheel leaves Gate Mechanics selected. Enter must show it before writing it.
     for replace in [true, false] {
         if replace {
@@ -611,6 +643,15 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.reload_index(None);
     let framed = pins_of(&mut shell, &["Frame", "Setting"]);
     show(&mut shell, &framed, 6, 8);
+    let vault = link_named(&mut shell, "pins", "the vault");
+    let held = file.read().unwrap();
+    let keep = folder.join("Keep.md");
+    let saved = fs::read(&keep).unwrap();
+    fs::remove_file(&keep).unwrap();
+    shell.click_at_with(vault, Modifiers::control());
+    file.expect_bytes(&held, "a Ctrl-click also checks the file");
+    shell.expect_contains("Keep.md");
+    fs::write(&keep, saved).unwrap();
     let vault = link_named(&mut shell, "pins", "the vault");
     shell.click_at_with(vault, Modifiers::control());
     shell.expect_tab("Keep", "Ctrl in an embedded note pins too");

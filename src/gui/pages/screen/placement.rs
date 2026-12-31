@@ -366,6 +366,8 @@ impl Rows {
 pub(super) struct Picker {
     shown: ShownGrid,
     kind: Kind,
+    /// The original entry, even after a new index or a refresh of the grid.
+    file: Option<crate::lookup::EntryFile>,
     zones: Vec<Zone>,
     rows: Rows,
     pub(super) at: usize,
@@ -455,6 +457,7 @@ pub(crate) fn open(
     };
     let mut picker = Picker {
         shown: shown.clone(),
+        file: super::pinned_entry(root, &kind).and_then(|(index, at)| index.entry_file(at)),
         kind,
         zones: Vec::new(),
         rows: Rows::default(),
@@ -663,8 +666,14 @@ fn pin(
     };
     let (kind, shown) = (picker.kind.clone(), picker.shown.clone());
     let zone = picker.selection(root)?.clone();
-    if let Kind::Section(section) = &kind {
-        super::tiles::section::check_pin(root, section)?;
+    match &kind {
+        Kind::Section(section) => super::tiles::section::check_pin(root, section)?,
+        Kind::Entry(pin) => {
+            let file = picker.file.as_ref().ok_or("Choose the entry again in Lookup.")?;
+            let index = root.app.lookup.index().ok_or_else(|| format!("Wait for Lookup to read {}.", file.path))?;
+            pin.check(&index, file)?;
+        }
+        _ => {}
     }
     let side = zone.side;
     let on = zone.tile.as_deref().map(|id| shown.key(id));
@@ -930,11 +939,16 @@ pub(crate) fn dialog(
     let words = kit::text::one_line(Type::Strong, colors().text, words);
     let help = "Arrows move. Page Up and Page Down step through places.";
     let refresh = (selection.err() == Some(CHANGED)).then(|| {
-        let kind = picker.kind.clone();
         let refresh = kit::Button::secondary("pin-refresh", "Refresh map");
-        refresh.on_click(cx.listener(move |root, _, window, cx| {
-            close(root, window, cx);
-            open(root, kind.clone(), window, cx);
+        refresh.on_click(cx.listener(|root, _, window, cx| {
+            if let Some(shown) = super::grid_to_pin(root)
+                && let Some(mut picker) = root.pages.screen.placement.take()
+            {
+                picker.show(root, shown, window, cx);
+                window.focus(&picker.focus, cx);
+                root.pages.screen.placement = Some(picker);
+                cx.notify();
+            }
         }))
     });
     let cancel = kit::Button::secondary("pin-cancel", "Cancel")
