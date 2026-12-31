@@ -5277,7 +5277,10 @@ taken name. A group needs a creature, so it opens in
 Encounters with that name and the keyboard in the search, and its first save adds it to the plan.
 **Scene** opens a field under the Add strip. Enter writes `- [ ] <words>` in the plan section.
 The note shows that line while the keyboard stays in the field for the next scene.
-Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
+Unfinished words stay with their session. Undo of a note created here takes back its link
+while the scene is unchanged. If an unfinished scene still needs the note, name the scene
+and its session and tell the DM to remove the link in **Scene** before retrying Undo.
+**Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
 Timeline.

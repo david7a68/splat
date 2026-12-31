@@ -1396,8 +1396,16 @@ fn plan_scene_field() {
     let undo = "Undo create Night sentry";
     let changed = format!("{linked} by the gate");
     shell.replace_in(field, &changed);
+    let refused = |shell: &mut Shell, words: &str| {
+        let file = crate::world::indexed_path(&shell.campaign().path, &session_file(shell));
+        let owner = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().label());
+        let scene = crate::design::short_name(words, "New scene");
+        shell.expect_contains(&format!(
+            "Night sentry.md stays because the unfinished scene “{scene}” in {owner} ({file}) links to it. Remove the link in Scene, then try Undo again."
+        ));
+    };
     shell.click(undo);
-    shell.expect_contains("Night sentry.md stays because you have unsaved changes");
+    refused(shell, &changed);
     assert!(sentry.exists());
     assert_eq!(words(shell), Some(changed));
     shell.capture_step("session-plan-scene__01-linked-undo-refused");
@@ -1406,8 +1414,7 @@ fn plan_scene_field() {
     shell.replace_in(field, &linked);
     shell.click(undo);
     assert!(sentry.exists(), "another scene has the same link");
-    let other_file = crate::world::indexed_path(&shell.campaign().path, &session_file(shell));
-    shell.expect_contains(&format!("unsaved changes in {other_file}"));
+    refused(shell, &linked);
     shell.capture_step("session-plan-scene__02-other-undo-refused");
     shell.replace_in(field, "Cross the bridge");
     shell.click(undo);
