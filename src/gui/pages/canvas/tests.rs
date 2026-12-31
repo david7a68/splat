@@ -4665,6 +4665,20 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     for id in ["near", "east", "south"] {
         shell.expect_unclipped(format!("Canvas item {id}").as_str());
     }
+    // A card with the shape of the board leaves no side free. Its actions stay above it.
+    let (width, height) = (
+        area.size.width.as_f32() * 2.,
+        area.size.height.as_f32() * 2.,
+    );
+    let mut large = card("large", 0, 0);
+    (large["width"], large["height"]) = (json!(width as i32), json!(height as i32));
+    write(&mut shell, BOARD, &json!({"nodes": [large]}).to_string());
+    shell.focus_window_again();
+    shell.press("ctrl-a shift-1 ctrl-- ctrl-- ctrl-- shift-2");
+    let large = shell.expect_unclipped("Canvas item large");
+    let actions = shell.expect_unclipped("Canvas actions");
+    assert!(actions.bottom() <= large.top() && large.top() > area.top());
+    assert!(large.size.height > area.size.height * 0.8);
     write(&mut shell, BOARD, &original);
     shell.focus_window_again();
     shell.click("Card Old quay");
@@ -6031,10 +6045,6 @@ fn a_card_larger_than_the_pane_keeps_its_words_clear() {
         assert!(visible.contains(&at));
         shell.expect_unclipped("Draw arrow");
         shell.expect_unclipped("Remove from canvas");
-        shell.press("shift-2");
-        let card = shell.expect_unclipped("Canvas item Ferry times");
-        let actions = shell.expect_unclipped("Canvas actions");
-        assert!(!card.intersects(&actions), "{card:?} {actions:?}");
         assert_eq!(read(shell, BOARD), file);
         (visible, bar)
     });
