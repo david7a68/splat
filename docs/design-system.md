@@ -3126,7 +3126,7 @@ Save both sides of a new arrow. Use the edge the DM dragged from and choose faci
 Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
 `→`, `←`, `↔` or, without a head, `–`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. An arrow with a colour
-of its own keeps it then, inside an accent outline. Separate
+of its own keeps it then, inside an accent outline, also while an end moves. The label takes the accent. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
 a card, look along the curve for a gap that fits the label. If none fits, keep it near the middle,
 clear of titles. Try just above or below the curve if needed. Move the target with the words.
@@ -3148,8 +3148,8 @@ Double-click or Enter edits the label. The bar and menu also offer **Go to targe
 **Arrow colour…** opens the colours of **Card colour…**. **Heads…** offers **One end**, **Both ends** and **No heads**.
 A tick marks the present choice. An imported RGB colour has no tick and stays until the DM picks another. A single head
 at the start also counts as **One end**, and choosing that leaves it there. From both ends or none, **One end** puts the head
-at the end. Write only the field that changes, and leave out a JSON Canvas default. The arrow stays selected, in the
-accent, so its new colour shows when the selection ends. If the file changed outside Splat, write nothing and say so.
+at the end. Write only the field that changes, and leave out a JSON Canvas default. The arrow stays selected
+and shows its new colour at once. If the file changed outside Splat, write nothing and say so.
 The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`. Number the
 second of two equal rows: `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
 in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.

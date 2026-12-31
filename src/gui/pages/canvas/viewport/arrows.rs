@@ -224,13 +224,17 @@ pub(super) struct Visible {
 }
 
 impl Line {
-    fn tint(&self) -> gpui::Hsla {
-        let plain = if self.lit {
+    /// Of the line, when it is not lit.
+    fn quiet(&self) -> gpui::Hsla {
+        self.color.unwrap_or(colors().muted)
+    }
+    /// Of the words. The accent is readable beside any colour of the line.
+    fn ink(&self) -> gpui::Hsla {
+        if self.lit {
             colors().accent
         } else {
-            colors().muted
-        };
-        self.color.unwrap_or(plain)
+            self.quiet()
+        }
     }
     fn seen(&self, revision: Revision) -> Seen {
         let index = self.route.edge;
@@ -441,6 +445,28 @@ pub(super) fn visible(
 
 fn stroke(curve: [P; 4], offset: P, tint: gpui::Hsla, heads: [bool; 2], window: &mut Window) {
     stroke_as(theme::FOCUS_WIDTH, curve, offset, tint, heads, window);
+}
+
+/// An arrow that is lit keeps its own colour inside an accent outline. Without one it is accent.
+fn stroke_lit(
+    curve: [P; 4],
+    offset: P,
+    color: Option<gpui::Hsla>,
+    heads: [bool; 2],
+    window: &mut Window,
+) {
+    let accent = colors().accent;
+    if color.is_some() {
+        stroke_as(
+            theme::FOCUS_WIDTH * 3.,
+            curve,
+            offset,
+            accent,
+            heads,
+            window,
+        );
+    }
+    stroke(curve, offset, color.unwrap_or(accent), heads, window);
 }
 
 fn stroke_as(
@@ -884,12 +910,10 @@ pub(super) fn paint(arrows: Rc<Visible>, drawing: bool, moved: Option<usize>) ->
             let [p, q] = line.route.controls;
             let points = &line.route.points;
             let curve = [points[0], p, q, points[16]];
-            if line.lit && line.color.is_some() {
-                // The arrow keeps its own colour inside an accent outline.
-                let (width, accent) = (theme::FOCUS_WIDTH * 3., colors().accent);
-                stroke_as(width, curve, bounds.origin, accent, line.heads, window);
+            match line.lit {
+                true => stroke_lit(curve, bounds.origin, line.color, line.heads, window),
+                false => stroke(curve, bounds.origin, line.quiet(), line.heads, window),
             }
-            stroke(curve, bounds.origin, line.tint(), line.heads, window);
         }
         let hover = move |mouse| arrows.hover(mouse - bounds.origin);
         let was = hover(window.mouse_position());
@@ -918,6 +942,7 @@ pub(super) struct Preview {
     moved: Option<End>,
     /// At the start and at the end of the arrow.
     heads: [bool; 2],
+    color: Option<gpui::Hsla>,
     label: String,
 }
 
@@ -935,6 +960,7 @@ impl Preview {
             landing: None,
             moved: None,
             heads: [false, true],
+            color: None,
             label: String::new(),
         };
         match pulled {
@@ -950,6 +976,7 @@ impl Preview {
                 preview.landing = over.map(|rect| (rect, side_at(rect, at)));
                 preview.moved = Some(end);
                 preview.heads = edge.heads();
+                preview.color = edge.color().map(theme::color);
                 preview.label.clone_from(&edge.label);
             }
         }
@@ -1063,7 +1090,7 @@ pub(super) fn preview(line: Preview, mouse: P, view: Rect, window: &Window) -> V
         if line.moved.is_some_and(|end| end.start) {
             curve.reverse();
         }
-        stroke(curve, bounds.origin, colors().accent, line.heads, window);
+        stroke_lit(curve, bounds.origin, line.color, line.heads, window);
     });
     parts.insert(0, stroke.into_any_element());
     parts
@@ -1393,7 +1420,7 @@ pub(super) fn target(
         .justify_center()
         .cursor_pointer()
         .on_any_mouse_down(click)
-        .child(label_words(words, line.tint()));
+        .child(label_words(words, line.ink()));
     (stop.into_any_element(), Some(label.into_any_element()))
 }
 
@@ -1584,6 +1611,7 @@ mod tests {
                     landing: Some((to, other)),
                     moved: None,
                     heads: [false, true],
+                    color: None,
                     label: String::new(),
                 };
                 let curve = line.curve(P::default());

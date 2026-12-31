@@ -7939,6 +7939,21 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_without_a_click() {
     );
     assert_eq!(frame(&mut shell), [0, 0, 276, 280], "no resize");
     assert_eq!(board(&mut shell).card("near").unwrap().y, 308);
+    // At most zooms the handle is not on whole pixels, and GPUI rounds it. Its last pixels count.
+    shell.press("ctrl-z");
+    shell.click("Card Fallow Reach");
+    for _ in 0..6 {
+        shell.press("ctrl--");
+        let handle = shell.expect_bounds("Resize the height of Fallow Reach", "the edge");
+        let near = shell.expect_bounds("Canvas item Near", "the card below");
+        let last = handle.bottom_right() - point(px(0.1), px(0.1));
+        for at in [point(handle.left(), last.y), last] {
+            assert!(near.contains(&at) && handle.contains(&at));
+            hover(&mut shell, at);
+            let cursor = shell.cursor();
+            assert_ne!(cursor, "ResizeUpDown", "at {at:?} of {handle:?}");
+        }
+    }
 }
 
 #[test]
@@ -8580,6 +8595,11 @@ fn the_ends_of_an_arrow_move_by_drag() {
     let from = shell.expect_unclipped(end).center();
     shell.hold_and_move(from, left);
     shell.capture("world-canvas__arrow-end-pull__1200x800");
+    // The line keeps its colour in an accent outline. The words have the accent.
+    let picture = shell.screenshot();
+    let line = gpui::Bounds::from_corners(low.top_right(), left);
+    let green = crate::gui::theme::color(board(&mut shell).edges()[0].color().unwrap());
+    assert!(shell.paints(&picture, line, green), "a green line");
     shell.release(left);
     assert_eq!(edge(&mut shell), with(&[("toNode", "Moon")]));
     shell.expect_focus("Low → Moon, Six hours");
