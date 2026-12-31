@@ -3818,7 +3818,7 @@ fn the_result_opens_the_ended_fights_log() {
         fs::write(&path, &saved).unwrap();
         shell.click("Open the log");
         shell.capture_message("timeline-log__changed", ink.warning, |line| {
-            line.contains("changed. Reload the saved fights.")
+            line.contains("changed. Press F5 to reload the saved fights.")
         });
         shell.click("Close the log");
         refresh(shell);
@@ -3826,7 +3826,7 @@ fn the_result_opens_the_ended_fights_log() {
         shell.click("Open the log");
         let why = format!("{name}: Invalid saved run");
         shell.capture_message("timeline-log__invalid", ink.error, |line| {
-            line.contains(&why) && line.contains("Fix the file and reload the saved fights.")
+            line.contains(&why) && line.contains("Fix the file, then press F5 to reload the saved fights.")
         });
         shell.click("Close the log");
         // Neither an unreadable file nor two files with this ID identify one log.

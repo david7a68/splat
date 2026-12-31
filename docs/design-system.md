@@ -5483,6 +5483,7 @@ A fight shows its result under the title. **Open the log** leads to the live fig
 ended fight it shows the saved log here without resuming play. If the list has no save or several
 saves for the fight, keep the recorded result and omit the log. Here and in **Session**, show an
 error if Splat cannot read the file. Warn if the file changed and Splat can still read it.
+In both places, name F5 when the DM needs to reload the saved fights.
 **Add long rest after this fight** stands on its own line. Notes that mention the event and fields in
 the file that Splat does not know come last.
 
