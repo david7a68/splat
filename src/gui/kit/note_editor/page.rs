@@ -138,7 +138,10 @@ impl NoteState {
         // Keep a visible caret when the other editor takes space. If the DM is
         // reading the plan above the note, leave that in view instead.
         let reading_plan = !typing && page.is_some_and(|page| page.text_top() > column.top());
-        let reveal = self.reveal.take().or((smaller && !reading_plan).then_some(Reveal::Nearest));
+        let reveal = self
+            .reveal
+            .take()
+            .or((smaller && !reading_plan).then_some(Reveal::Nearest));
         let room = page.map_or(px(0.), Page::room);
         let drawn = page.map_or(offset.y, |page| page.drawn);
         let asked = page.is_some_and(|page| page.asked);

@@ -108,8 +108,8 @@ pub(crate) fn actions(
         SaveKey::Card => button.key("Ctrl+S"),
         SaveKey::Hidden => button.key_when("Ctrl+S", false),
     }
-        .blocked(path.as_ref().err().cloned())
-        .on_click(save);
+    .blocked(path.as_ref().err().cloned())
+    .on_click(save);
     let again = kit::Button::secondary(again_id, "Reroll all").icon(icons::DICE);
     let discard = kit::Button::quiet(discard_id, "Discard").on_click(discard);
     let undo = undo.map(|undo| kit::Button::quiet(undo_id, UNDO_REROLL).on_click(undo));

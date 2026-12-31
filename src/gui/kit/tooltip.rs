@@ -282,7 +282,9 @@ impl ChoiceHint {
             super::layer::passive_at(&id, side, move |width, height| {
                 if self.cut.get() {
                     wrapped(self.words.clone(), width)
-                        .when(self.after.is_some(), |tip| tip.line_clamp(title_lines(height)))
+                        .when(self.after.is_some(), |tip| {
+                            tip.line_clamp(title_lines(height))
+                        })
                         .into_any_element()
                 } else {
                     div().into_any_element()
@@ -315,7 +317,9 @@ pub(super) fn whole_words(
                 .relative()
                 .child(super::layer::passive_at(id, side, move |width, height| {
                     // The label's ellipsis also applies here. Let the hint use every line that fits.
-                    wrapped(whole, width).line_clamp(title_lines(height)).into_any_element()
+                    wrapped(whole, width)
+                        .line_clamp(title_lines(height))
+                        .into_any_element()
                 }))
         })
         .tooltip(move |window, cx| {

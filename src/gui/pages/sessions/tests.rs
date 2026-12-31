@@ -1037,9 +1037,10 @@ fn discarded_npc_layout() {
             let card = expect_draft_picker(shell);
             let save_key = |shell: &mut Shell, key: &str| {
                 let save = shell.expect_unclipped("Save NPC");
-                let shown = shell.texts().into_iter().any(|(words, at)| {
-                    words == key && save.intersect(&at) == at
-                });
+                let shown = shell
+                    .texts()
+                    .into_iter()
+                    .any(|(words, at)| words == key && save.intersect(&at) == at);
                 assert!(shown, "Save NPC must show {key}");
             };
             save_key(shell, "Enter");
@@ -1267,7 +1268,10 @@ fn notebook_layout() {
             let shown = shell.drawn_in(held);
             assert!(shown.contains("The drown"), "the draft title in {shown:?}");
             shell.screen_reader();
-            assert_eq!(shell.accessible("Link", name)["description"], "Show the unsaved session The drowned bell");
+            assert_eq!(
+                shell.accessible("Link", name)["description"],
+                "Show the unsaved session The drowned bell"
+            );
             capture(shell, "held");
             shell.click_starting("Unsaved session");
             shell.click("Create session");
@@ -1458,7 +1462,10 @@ fn notebook_layout() {
             shell.expect_unclipped("Replace all");
             shell.expect_words("No matches");
             for action in ["Replace", "Replace all"] {
-                assert_eq!(shell.accessible("Button", action)["description"], "Find a match first.");
+                assert_eq!(
+                    shell.accessible("Button", action)["description"],
+                    "Find a match first."
+                );
             }
             let stacked = left.bottom() < main.top();
             let upper_now = shell.expect_unclipped("Left note text");
@@ -1475,7 +1482,10 @@ fn notebook_layout() {
             shell.expect_words("1 of 1");
             for (action, hint) in [
                 ("Replace", "Replace this match (Enter in the field)"),
-                ("Replace all", "Replace every editable match (Ctrl+Alt+Enter)"),
+                (
+                    "Replace all",
+                    "Replace every editable match (Ctrl+Alt+Enter)",
+                ),
             ] {
                 assert_eq!(shell.accessible("Button", action)["description"], hint);
             }
@@ -1483,18 +1493,26 @@ fn notebook_layout() {
             shell.settle();
             let party = shell.expect_unclipped("party-bar-items");
             shell.expect_unclipped("Hide the party");
-            let hit = shell.current_match().expect("the bell between the two headings");
+            let hit = shell
+                .current_match()
+                .expect("the bell between the two headings");
             let reading = shell.inspect(|cx| {
                 for note in [&upper, &lower] {
                     let area = note.scroll(cx).bounds();
                     let caret = note.caret_bounds(cx).expect("a caret in each editor");
-                    assert!(area.top() <= caret.top() && caret.bottom() <= area.bottom(), "{caret:?} in {area:?}");
+                    assert!(
+                        area.top() <= caret.top() && caret.bottom() <= area.bottom(),
+                        "{caret:?} in {area:?}"
+                    );
                     assert!(area.bottom() <= party.top());
                 }
                 upper.scroll(cx).bounds()
             });
             assert_eq!(reading.intersect(&hit), hit);
-            assert!(reading.size.height >= Type::Prose.line_px() * 3., "{reading:?}");
+            assert!(
+                reading.size.height >= Type::Prose.line_px() * 3.,
+                "{reading:?}"
+            );
             capture(shell, "editor-match-party");
             shell.update_and_notify(|root| root.app.sessions.party_bar = None);
             shell.press("escape ctrl-a");
@@ -3939,7 +3957,12 @@ fn the_comparison_picker_shows_the_end_of_long_titles() {
             let date = if n == 3 { "2030-01-17" } else { "2030-01-24" };
             let row = shell.expect_unclipped(&format!("{} · Planned · {date}", label(n)));
             for (fact, area) in [("Planned", row), (date, row), ("2024-01-03", list)] {
-                assert!(drawn.iter().any(|(words, at)| words == fact && area.contains(&at.center())), "{fact}");
+                assert!(
+                    drawn
+                        .iter()
+                        .any(|(words, at)| words == fact && area.contains(&at.center())),
+                    "{fact}"
+                );
             }
             hint.is_some_and(|(_, at)| at.top() >= list.bottom())
         };
@@ -3970,7 +3993,10 @@ fn the_comparison_picker_shows_the_end_of_long_titles() {
     assert!(views.minimum.2.width < views.compact.2.width);
     assert!(views.compact.2.width < views.desktop.2.width);
     assert!(views.desktop.2.width < views.full_4k.2.width);
-    assert_eq!(views.minimum.2.height, views.narrow.2.height, "all three rows fit");
+    assert_eq!(
+        views.minimum.2.height, views.narrow.2.height,
+        "all three rows fit"
+    );
     assert_eq!(views.desktop.2.height, views.tall.2.height);
     for view in [
         views.minimum,

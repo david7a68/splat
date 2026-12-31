@@ -5,9 +5,7 @@ use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, child, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors,
-};
+use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -1236,7 +1234,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                             || (!choices.popup && super::field::typing(window)));
                     Some(DetailHint::Choice { focused })
                 } else if matches!(choices.form, RowForm::Wide | RowForm::Stacked) {
-                    Some(DetailHint::Title { after, focused: keyboard })
+                    Some(DetailHint::Title {
+                        after,
+                        focused: keyboard,
+                    })
                 } else if keyboard {
                     width
                         .filter(|_| state.list.focused(window) || super::field::typing(window))
@@ -1430,7 +1431,15 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let line = flex_row().items_baseline().gap(XS);
         let anchor = choice_hint.or(title_hint).map(|hint| {
             let keyboard = active
-                .filter(|_| matches!(detail_hint, Some(DetailHint::Choice { focused: true } | DetailHint::Title { focused: true, .. })))
+                .filter(|_| {
+                    matches!(
+                        detail_hint,
+                        Some(
+                            DetailHint::Choice { focused: true }
+                                | DetailHint::Title { focused: true, .. }
+                        )
+                    )
+                })
                 .map(|side| (child(&self.choices.id, "active-detail"), side));
             hint.anchor(keyboard)
         });

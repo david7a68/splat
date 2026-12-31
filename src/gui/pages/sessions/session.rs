@@ -37,8 +37,7 @@ fn editor_column(limit: Pixels) -> kit::EdgeColumn {
 }
 
 fn stacked_height(root: &SplatRoot, view: NoteView, cx: &gpui::App) -> Pixels {
-    super::note::handle(root, view)
-        .map_or(Pixels::ZERO, |note| note.search(cx).stacked_height())
+    super::note::handle(root, view).map_or(Pixels::ZERO, |note| note.search(cx).stacked_height())
 }
 
 /// Keep both handles (including the caret in a second editor) without
@@ -56,10 +55,13 @@ pub(super) fn offline(
     if paired {
         let other = left_editor(root, window, cx);
         if is_narrow(width) {
-            body = body
-                .flex_col()
-                .gap(XS)
-                .child(div().flex_1().flex_basis(stacked_height(root, NoteView::Left, cx)).min_h_0().child(other));
+            body = body.flex_col().gap(XS).child(
+                div()
+                    .flex_1()
+                    .flex_basis(stacked_height(root, NoteView::Left, cx))
+                    .min_h_0()
+                    .child(other),
+            );
         } else {
             let left = editor_column(width);
             columns.first = left.width(width, cx) - S;
@@ -72,7 +74,9 @@ pub(super) fn offline(
         .min_h_0()
         .min_w_0()
         .flex_1()
-        .when(paired && is_narrow(width), |pane| pane.flex_basis(stacked_height(root, NoteView::Page, cx)))
+        .when(paired && is_narrow(width), |pane| {
+            pane.flex_basis(stacked_height(root, NoteView::Page, cx))
+        })
         .child(div().flex_1().min_h_0().child(note))
         .child(note_tools(root, NoteView::Page, window, cx));
     let pane = kit::Pane::editor("session", warning, body.child(draft));
