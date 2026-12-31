@@ -685,10 +685,11 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
 pub fn check_version(text: &str) -> Result<(), String> {
     use serde_yaml_ng::Value;
     let yaml = splat_content::properties_yaml(text).ok_or("Missing timeline properties.")?;
-    let fields: Value =
-        serde_yaml_ng::from_str(yaml).map_err(|e| format!("Invalid YAML: {e}"))?;
+    let fields: Value = serde_yaml_ng::from_str(yaml).map_err(|e| format!("Invalid YAML: {e}"))?;
     let Some(version) = fields.get("timeline_version") else {
-        return Err(format!("Missing timeline_version. Splat expects {VERSION}."));
+        return Err(format!(
+            "Missing timeline_version. Splat expects {VERSION}."
+        ));
     };
     if version.as_u64() == Some(VERSION) {
         return Ok(());
@@ -704,7 +705,9 @@ pub fn check_version(text: &str) -> Result<(), String> {
     };
     let line = splat_content::normalise_line_endings(yaml)
         .lines()
-        .position(|line| splat_content::content::line_key(line).as_deref() == Some("timeline_version"))
+        .position(|line| {
+            splat_content::content::line_key(line).as_deref() == Some("timeline_version")
+        })
         .map_or_else(String::new, |at| format!("Line {}: ", at + 2));
     Err(format!(
         "{line}Unsupported timeline version (expected {VERSION}). Found {found}."

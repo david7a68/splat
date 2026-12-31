@@ -79,9 +79,13 @@ fn check_reports_each_unreadable_file_and_writes_nothing() {
     fs::write(
         dir.path().join("Timeline.md"),
         "---\r\n# Story\r\n\"timeline_version\": 2 # Old copy\r\n---\r\n",
-    ).unwrap();
+    )
+    .unwrap();
     let output = failed(dir.path());
-    assert!(output.contains("Timeline.md:3: Unsupported timeline version (expected 3). Found 2."), "{output}");
+    assert!(
+        output.contains("Timeline.md:3: Unsupported timeline version (expected 3). Found 2."),
+        "{output}"
+    );
 }
 
 /// A saved flag names its line once, with the entry it came from.

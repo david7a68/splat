@@ -737,7 +737,10 @@ fn adding_an_event_waits_for_session_undo() {
     shell.expect_unclipped("Copy session ID");
     shell.capture("timeline-vault__deleted-session-gone__1200x800");
     shell.click("Copy session ID");
-    shell.expect_clipboard(&ford.to_string(), "the original session of the deleted event");
+    shell.expect_clipboard(
+        &ford.to_string(),
+        "the original session of the deleted event",
+    );
     assert_eq!(fs::read(&timeline).unwrap(), kept);
     fs::write(path, converted).unwrap();
     shell.refresh_sessions();
@@ -795,7 +798,8 @@ fn undo_delete_can_keep_the_event_after_a_new_conversion() {
         (1920., 2160.),
         (3840., 2160.),
         (1200., 800.),
-    ].map(|(width, height)| {
+    ]
+    .map(|(width, height)| {
         shell.resize(width, height);
         shell.capture_layout("timeline-vault-recover");
         shell.expect_unclipped(undo);
@@ -833,7 +837,8 @@ fn undo_a_deleted_fight_identifies_each_missing_session() {
         fs::write(
             &path,
             format!("---\nsession_id: {id}\nsession_number: 7\nsession_title: Watch\n---\n"),
-        ).unwrap();
+        )
+        .unwrap();
         path
     };
     let paths = [write("North", north), write("South", south)];
@@ -3890,7 +3895,8 @@ fn the_result_opens_the_ended_fights_log() {
         shell.click("Open the log");
         let why = format!("{name}: Invalid saved run");
         shell.capture_message("timeline-log__invalid", ink.error, |line| {
-            line.contains(&why) && line.contains("Fix the file, then press F5 to reload the saved fights.")
+            line.contains(&why)
+                && line.contains("Fix the file, then press F5 to reload the saved fights.")
         });
         shell.click("Close the log");
         // Neither an unreadable file nor two files with this ID identify one log.

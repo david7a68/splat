@@ -9519,7 +9519,10 @@ fn unfinished_answers_return_from_the_rail() {
     });
     shell.choose_menu("id:active-campaign", crate::fixtures::QUIET_CAMPAIGN);
     shell.show_page(Page::Library);
-    shell.update(|root, window, cx| { stale.open(root, window, cx); cx.notify(); });
+    shell.update(|root, window, cx| {
+        stale.open(root, window, cx);
+        cx.notify();
+    });
     assert_eq!(
         shell.page(),
         Page::Library,

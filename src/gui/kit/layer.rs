@@ -364,7 +364,9 @@ fn placed_layer(
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
             let right = room.right() - size.width;
             let start = match origin {
-                Origin::Passive(Side::Trailing) => (trigger.right() - XS - size.width).max(trigger.left()),
+                Origin::Passive(Side::Trailing) => {
+                    (trigger.right() - XS - size.width).max(trigger.left())
+                }
                 _ => trigger.left(),
             };
             let x = start.min(right).max(room.left());

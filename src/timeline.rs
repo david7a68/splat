@@ -1165,7 +1165,8 @@ impl Book {
 
     /// Splat could open this file and read the bytes, but could not parse them.
     pub fn invalid_file(&self) -> Option<&Path> {
-        self.path().filter(|_| matches!(self.read, FileRead::Unreadable(_)) && self.baseline.is_some())
+        self.path()
+            .filter(|_| matches!(self.read, FileRead::Unreadable(_)) && self.baseline.is_some())
     }
 
     /// Why the DM cannot add or move an event now.
@@ -2282,13 +2283,16 @@ impl Book {
                     {
                         return Err(why.into());
                     }
-                    if added.is_none() && let Some(act) = book.acts.show_result(order) {
+                    if added.is_none()
+                        && let Some(act) = book.acts.show_result(order)
+                    {
                         act.offers.retain(|(label, _)| label != RECOVER_EVENT);
                     }
                     let missing = book.missing_event_links(links.keys().copied())?;
                     // Undo of Delete needs approval to omit missing links.
                     // Redo of Add already has permission to restore the event without them.
-                    if !missing.is_empty() && added.is_none() && approved.as_ref() != Some(&missing) {
+                    if !missing.is_empty() && added.is_none() && approved.as_ref() != Some(&missing)
+                    {
                         let why = book.missing_session_warning(order, links, &missing, true);
                         let choice = choice.clone();
                         let restore = move |book: &mut Book| {
@@ -2317,7 +2321,8 @@ impl Book {
                     if !missing.is_empty() && added.is_some() {
                         let label = book.label(at);
                         if let Some(act) = book.acts.show_result(order) {
-                            act.words = format!("Restored “{label}” without the missing session links.");
+                            act.words =
+                                format!("Restored “{label}” without the missing session links.");
                             act.attention = Some(crate::design::Tone::Warning);
                             act.offers.clear();
                         }

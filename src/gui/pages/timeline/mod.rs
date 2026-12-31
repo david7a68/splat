@@ -491,7 +491,9 @@ fn unread_message(root: &SplatRoot, why: &str, cx: &Context<SplatRoot>) -> kit::
         _ => why.to_owned(),
     };
     // A waiting draft takes the place of the panes that usually show the refusal.
-    if book.waiting_draft().is_some() && let Some(reason) = book.acts.refusal() {
+    if book.waiting_draft().is_some()
+        && let Some(reason) = book.acts.refusal()
+    {
         words.push(' ');
         words.push_str(reason);
     }
@@ -851,7 +853,9 @@ fn session_width(window: &Window, label: &str, minimum: Pixels, width: Pixels) -
 }
 
 fn no_sessions(root: &SplatRoot) -> &'static str {
-    root.pages.timeline.missing_folder
+    root.pages
+        .timeline
+        .missing_folder
         .or_else(|| root.app.sessions.folder_read_warning())
         .unwrap_or("No sessions yet")
 }
@@ -863,7 +867,11 @@ fn destination(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
-        let new = root.pages.timeline.missing_folder.is_none()
+        let new = root
+            .pages
+            .timeline
+            .missing_folder
+            .is_none()
             .then(|| pickers::new_session("timeline-create-session", root, cx));
         let none = kit::secondary_text(no_sessions(root));
         return kit::h_flex()
