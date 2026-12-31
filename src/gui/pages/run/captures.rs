@@ -1154,6 +1154,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.press("ctrl-2");
     dice(&mut shell, &[3, 14, 3, 4]);
     shell.click_through(&[WOLF, OTHER]);
+    shell.expect_unclipped(&ember_result(OTHER, "Saved (16)"));
     shell.capture("run-rolls__07-save-targets__1200x800");
     let chosen = shell.expect_unclipped(OTHER).center();
     let words = shell.texts().len();
@@ -1246,7 +1247,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     let beside = shell.bounds(&name).unwrap().center();
     shell.hint_at(beside, "Ctrl+click removes this target.");
     // The result asks again, and F answers for its row.
-    shell.click(&format!("{hero} · Save failed"));
+    shell.click(&ember_result(hero, "Save failed"));
     assert_eq!(ruling(&mut shell, hero), (true, None));
     whole(&mut shell, &[&*failed, &*saved]);
     shell.expect_contains(&format!("{hero}: F failed, H saved."));
@@ -1254,7 +1255,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     assert_eq!(ruling(&mut shell, hero), ruled("Save made"));
     // `Save?` or an answer comes under the pointer. A double click asks again, and no more.
     let twice = |shell: &mut Shell, words: &str| {
-        let result = shell.bounds(&format!("{hero} · {words}"));
+        let result = shell.bounds(&ember_result(hero, words));
         let at = result.unwrap().center();
         shell.click_at(at);
         shell.click_at_count(at, 2);
@@ -1281,16 +1282,26 @@ fn a_save_hits_each_target_by_its_own_result() {
     );
     // The keys answer for the first player again.
     shell.click("Failed: the save of Sable Harrowgate");
-    shell.click("Sable Harrowgate · Save failed");
+    shell.click(&ember_result("Sable Harrowgate", "Save failed"));
     shell.click("Roll damage");
     shell.expect_unclipped("All failed");
+    let next_save = "4 targets. Sable Harrowgate: F failed, H saved.";
+    shell.expect_words(next_save);
+    assert!(!shell.shows_text("Enter"), "Apply waits for the saves");
+    shell.click_through(&["Log", "Amount"]);
+    shell.expect_words(next_save);
+    assert!(!shell.shows_text("Enter"), "the Log has the same next step");
+    shell.capture("run-rolls__07d2-saves-before-apply__1200x800");
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
+    shell.click("Amount");
     shell.press("enter");
     // The first name is the player that F and H act on, also below the others in the list.
     let asks = |shell: &mut Shell, who: &str| {
         let asks = shell.texts().into_iter();
         let mut asks: Vec<_> = asks.map(|(words, _)| words).collect();
         asks.retain(|words| words.contains("Save needed"));
-        let ask = format!("Save needed: {who} and 1 more.");
+        let first = who.split(',').next().unwrap();
+        let ask = format!("Save needed: {who} and 1 more. {first}: F failed, H saved.");
         assert_eq!(asks, [&*ask], "one refusal names them");
         shell.expect_unclipped(&*ask);
     };
@@ -1326,7 +1337,7 @@ fn a_save_hits_each_target_by_its_own_result() {
     let mark = |shell: &mut Shell, who: &str| {
         let row = index(shell, who);
         let words = shell.read_run(|run| run.row_badge(row)).unwrap();
-        whole(shell, &[&*format!("{who} · {words}")]);
+        whole(shell, &[&ember_result(who, &words)]);
         words
     };
     let was = mark(&mut shell, hero);
@@ -1335,12 +1346,12 @@ fn a_save_hits_each_target_by_its_own_result() {
     assert!(was.ends_with("(half)"));
     twice(&mut shell, &was);
     assert_eq!(mark(&mut shell, hero), was);
-    shell.click(&format!("{hero} · {was}"));
+    shell.click(&ember_result(hero, &was));
     shell.click(&*failed);
     assert_eq!(ruling(&mut shell, hero), ruled("Save failed"));
     assert_ne!(mark(&mut shell, hero), was, "the share follows the ruling");
     let now = mark(&mut shell, hero);
-    shell.click(&format!("{hero} · {now}"));
+    shell.click(&ember_result(hero, &now));
     shell.click(&*saved);
     assert_eq!(mark(&mut shell, hero), was);
     ctrl_click(&mut shell, &name);
@@ -1371,10 +1382,18 @@ fn a_save_hits_each_target_by_its_own_result() {
     ));
     let outcome = shell.read_run(|run| (run.save_outcome(other), run.conc_save_dc(other)));
     assert_eq!(outcome, (Some("Save made".into()), Some(10)));
+    let result = ember_result(OTHER, "DEX save made");
+    shell.accessible("Button", &result);
+    let at = shell.expect_unclipped(&result);
+    shell.hint_at(at.center(), "Dexterity save against Ember Burst, DC 12");
     // The middle of the row chose the target. The link under it rolls, and the action still waits.
     shell.click_starting(&format!("Roll the concentration save of {OTHER}"));
     let save = shell.read_run(|run| (run.is_target(other), run.conc_save_dc(other)));
     assert_eq!(save, (true, None));
+}
+
+fn ember_result(who: &str, result: &str) -> String {
+    format!("{who} · {result} · Dexterity save against Ember Burst, DC 12")
 }
 
 /// Beside a fight, a reader's roll is a preview. A drag over a roll selects words.
@@ -2304,6 +2323,37 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
         let result = shell.expect_unclipped(&*result);
         let off = f32::from(result.center().y - row.center().y).abs();
         shell.capture_step("fight-words__03-result");
+        let after = shell.expect_unclipped("Name of Sable Harrowgate");
+        assert_eq!(
+            row.right(),
+            after.right(),
+            "the last ruling moved the columns"
+        );
+
+        // The target bounds alone cannot tell us if the text inside them was cut.
+        let rolled = amount(shell);
+        let half = index(shell, "Oren Thistlewick");
+        on_run(shell, |run| {
+            run.edit_amount("24".into());
+            run.toggle_half(half);
+        });
+        let shares = [("Sable Harrowgate", "24"), ("Oren Thistlewick", "12")];
+        let shown = shares.map(|(who, amount)| {
+            let target = shell.target_starting(&format!("{who} · Failed · {amount} damage"));
+            let at = shell.expect_unclipped(&*target);
+            let words = shell.drawn_in(at);
+            assert!(
+                words.contains(amount) && !words.contains('…'),
+                "{who}: {words}"
+            );
+            words
+        });
+        let roster = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+        shell.capture_step("fight-words__03b-unequal-shares");
+        on_run(shell, |run| {
+            run.toggle_half(half);
+            run.edit_amount(rolled);
+        });
         shell.press("enter escape");
 
         let enemies = shell.read_run(|run| {
@@ -2364,12 +2414,38 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
         assert_eq!(shell.read_run(|run| run.turn_reminders().unwrap().more), 10);
         total(shell, "eleven");
         shell.capture_step("fight-words__06-high-roll");
-        (asks, off)
+
+        // The menu separates an unfinished entry from the ready hit even at minimum width.
+        select(shell, HERO);
+        let before = shell.expect_unclipped(HERO);
+        on_run(shell, |run| {
+            for words in ["5-", "7"] {
+                run.edit_amount(words.into());
+                run.leave_amount();
+            }
+        });
+        shell.settle();
+        assert_eq!(
+            shell.expect_unclipped(HERO),
+            before,
+            "an amount warning moves no row"
+        );
+        shell.expect_words(&format!("{HERO} · Check “5-”. 7 damage ready."));
+        shell.right_click(HERO);
+        for choice in ["Apply 7 damage", "Correct “5-”", "Drop “5-”…"] {
+            shell.expect_unclipped(Query::menu(choice));
+        }
+        shell.capture_step("fight-words__10-check-amount");
+        (asks, off, shown[1].contains("damage (half)"), roster)
     });
-    for (size, (asks, off)) in [("compact", &views.compact), ("desktop", &views.desktop)] {
+    for (size, (asks, off, ..)) in [("compact", &views.compact), ("desktop", &views.desktop)] {
         assert!(asks, "{size}: the save asks");
         assert!(*off <= 1.5, "{size}: the result is {off} px off its line");
     }
+    assert!(views.minimum.3.height < views.narrow.3.height);
+    assert!(views.compact.3.width < views.desktop.3.width);
+    assert!(views.desktop.3.height < views.tall.3.height);
+    assert!(!views.minimum.2 && views.desktop.2 && views.full_4k.2);
 }
 
 /// Silence still saves audio. The advice works without leaving the fight or stopping the recorder.
@@ -2662,8 +2738,8 @@ fn fight_layouts() {
             &[
                 "Reroll damage",
                 "Half damage for Cinder Wolf 2",
-                "Cinder Wolf 1 · Failed · 7 damage",
-                "Cinder Wolf 2 · Saved · 3 damage (half)",
+                &ember_result(WOLF, "Failed · 7 damage"),
+                &ember_result(OTHER, "Saved · 3 damage (half)"),
             ],
         );
         shell.capture_step("fight-phases__04-save");
@@ -2705,6 +2781,7 @@ fn fight_layouts() {
         whole(shell, &[&save, review]);
         shell.capture_step("fight-phases__04e-apply-waits");
         shell.click(&save);
+        shell.expect_words("Save needed for 6 damage · Ember Cultist, Ember Burst");
         shell.expect_unclipped(Query::menu("Full: apply 6 damage"));
         shell.expect_words(&format!("For {HERO}"));
         shell.press("escape");
@@ -2729,7 +2806,7 @@ fn fight_layouts() {
         shell.expect_unclipped("Drop 4 amounts");
         for line in [
             "9 damage with no target".to_owned(),
-            format!("6 damage for {HERO} (save needed)"),
+            format!("6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"),
             format!("7 damage for {WOLF}"),
             format!("3 damage for {OTHER}"),
         ] {
@@ -2749,7 +2826,9 @@ fn fight_layouts() {
         shell.click(Query::menu("Drop 6 damage…"));
         shell.expect_focus("Cancel");
         shell.expect_unclipped("Drop amount");
-        shell.expect_words(&format!("6 damage for {HERO} (save needed)"));
+        shell.expect_words(&format!(
+            "6 damage for {HERO} (save needed) · Ember Cultist, Ember Burst"
+        ));
         shell.capture_step("fight-phases__04c-review-save");
         shell.press("escape");
         assert_eq!(shell.read_run(Run::unapplied_note), before);
@@ -3026,6 +3105,13 @@ fn fight_layouts() {
             "a due save shows"
         );
         shell.capture_step("fight-phases__14-crowded");
+        let down = shell.expect_unclipped(HERO);
+        let failed = format!("{} 2", icons::CLOSE);
+        let text = shell.drawn_in(down);
+        assert!(
+            text.contains(&failed),
+            "the failed death saves must stay visible: {text}"
+        );
         let many = (shell.size().width == px(1920.0)).then(|| name_of(shell, HERO).size.height);
         let at = shell.expect_unclipped("Name of Cinder Wolf 7").center();
         shell.hint_at(at, "Cinder Wolf 7");
@@ -3052,6 +3138,18 @@ fn fight_layouts() {
         assert_eq!(rolled, (true, Some("Saved (16)".into())));
         let due = shell.target_starting("Roll the concentration save of Cinder Wolf 6");
         shell.expect_unclipped(&*due);
+        if shell.size().width >= px(1920.0) {
+            shell.expect_words("DEX saved (16)");
+            shell.expect_unclipped(&ember_result("Cinder Wolf 6", "DEX saved (16)"));
+        } else if shell.size().width == px(960.0) && shell.size().height == px(1080.0) {
+            // Naming the ability must not displace the button for changing the ruling.
+            let result = if shell.shows_text("DEX saved (16)") {
+                "DEX saved (16)"
+            } else {
+                "Saved (16)"
+            };
+            shell.expect_unclipped(&ember_result("Cinder Wolf 6", result));
+        }
         shell.capture_step("fight-phases__17-target-with-a-save");
         // The last condition shows, or a count says that there is more: also beside a result.
         dice(shell, &[14]);

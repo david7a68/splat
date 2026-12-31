@@ -154,12 +154,9 @@ impl Card {
         matches!(self.content, Content::Note)
     }
 
+    /// It has words that Splat edits. Each card can be selected, moved, resized and removed.
     pub fn editable(&self) -> bool {
         matches!(self.content, Content::Note | Content::Text(_))
-    }
-
-    pub fn resizes(&self) -> bool {
-        self.editable() || self.is_group()
     }
 
     pub fn caption(&self) -> &str {
@@ -976,7 +973,7 @@ impl Board {
 
     fn require(&self, id: &str) -> Result<&Card, String> {
         self.card(id)
-            .filter(|card| card.editable())
+            .filter(|card| !card.is_group())
             .ok_or_else(|| "Choose a card on this canvas.".into())
     }
 
@@ -1009,8 +1006,7 @@ impl Board {
         let mut changed = false;
         let mut group = false;
         for (id, frame) in frames {
-            let card = self.card(id).filter(|card| card.resizes());
-            let card = card.ok_or("Choose a card on this canvas.")?;
+            let card = self.card(id).ok_or("Choose a card on this canvas.")?;
             changed |= card.frame() != *frame;
             group |= card.is_group();
         }
@@ -1037,15 +1033,12 @@ impl Board {
 
     /// Why these cards cannot be duplicated.
     pub fn duplicate_blocked(&self, ids: &HashSet<String>) -> Option<&'static str> {
-        let text = |id: &String| {
-            self.card(id)
-                .is_some_and(|card| matches!(card.content, Content::Text(_)))
-        };
-        (!ids.iter().all(text))
-            .then_some("Duplicate only text cards. A note has one card on each canvas.")
+        let copies = |id: &String| self.require(id).is_ok_and(|card| !card.note());
+        (!ids.iter().all(copies))
+            .then_some("A note has one card on each canvas. Duplicate only the other cards.")
     }
 
-    /// Second text cards with every field of the first ones, also those that Splat does not read.
+    /// Second cards with every field of the first ones, also those that Splat does not read.
     /// The arrows between them get a copy too. Answers the new ID of each card.
     pub fn duplicate(
         &mut self,
@@ -1088,8 +1081,8 @@ impl Board {
         document.nodes.extend(nodes);
         document.edges.extend(edges);
         let object = match ids.len() {
-            1 => "text card".to_owned(),
-            n => format!("{n} text cards"),
+            1 => "card".to_owned(),
+            n => format!("{n} cards"),
         };
         self.change(("Duplicated", "duplicate"), &object, |file| {
             *file = document;

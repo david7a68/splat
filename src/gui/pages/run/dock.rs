@@ -1,7 +1,7 @@
 //! The selected participant's fixed controls, and the free dice.
 use super::{measure, named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
-use crate::encounter_run::dock::{Act, Amount};
+use crate::encounter_run::dock::Act;
 use crate::encounter_run::dying::Fate;
 use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -65,10 +65,7 @@ pub(super) fn render(
         .w(px(if narrow { 76.0 } else { 84.0 }))
         .flex_none()
         .child(field);
-    let enter = Amount::read(run.amount())
-        .and_then(|amount| amount.act(None))
-        .ok()
-        .map(|(act, _)| act);
+    let enter = run.amount_action();
     let button = |id, words: &'static str, hint: &'static str, press, cx: &Context<SplatRoot>| {
         kit::Button::secondary(id, words)
             .density(Density::Glance)
@@ -82,6 +79,11 @@ pub(super) fn render(
     let saves = run.save_caster().is_some();
     let player = run.player(run.panel_row());
     let (words, hint, goes_on) = match run.enter_does() {
+        Some(Enter::Apply) if run.review_damage() => (
+            "Review",
+            "Return this damage to the row to decide the save.",
+            true,
+        ),
         Some(Enter::Pass) => ("Go on", "The attack deals nothing.", true),
         Some(Enter::MarkSave) => ("Mark", "Mark the result of the death save.", true),
         Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),
@@ -100,13 +102,21 @@ pub(super) fn render(
             false,
         ),
     };
+    let waits = enter.and_then(|act| run.damage_waits(act));
     let damage = kit::Button::secondary(named(format!("run-damage-{words}")), words)
         .reserve_label("Damage")
         .density(Density::Glance)
         .hint(hint)
-        .blocked((empty && !goes_on).then_some("Type an amount first."))
+        .blocked(
+            waits
+                .as_deref()
+                .or((empty && !goes_on).then_some("Type an amount first.")),
+        )
         .when(narrow, kit::Button::compact)
-        .key_when("Enter", goes_on || enter == Some(Act::Damage))
+        .key_when(
+            "Enter",
+            goes_on || (enter == Some(Act::Damage) && waits.is_none()),
+        )
         .on_click(on_run(cx, move |run| match goes_on {
             true => run.enter(),
             false => run.use_amount(Some(Act::Damage)),

@@ -360,7 +360,7 @@ Read the part's doc comment and its callers. See
 | Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight, and the current, the maximum and the temporary HP on one baseline. Use `Readout::width` to fit the words beside them. `hp::beside` puts another word on it. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, headings and tables. A section can start with a heading at its top edge. A task shows its hint on focus and hover | Supply the note, its actions and the reason when a task must wait |
-| Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Zoom waits for the picture to load. A read error names the file and tells the DM how to try again. In a fixed frame, hover for these details. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
+| Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. When a first click selects its host, pass `opens: false` until then: the second click of a pair still opens the picture. Both open the same viewer as a Markdown figure. Zoom waits for the picture to load. A read error names the file and tells the DM how to try again. In a fixed frame, hover for these details. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. While composing, the input method keeps Escape in both editors. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal. It loads images in the background and reports an interrupted import. A drop follows the same open Notes or Lookup panel when the page changes. Moving Lookup between a tile and the side panel stops the drop. If the page shows the note’s title, give `Snapshot.header` the start of the text below it. A double click stays on the same word when the title hides. Use `NoteEditor::rows(n)` for a short scrolling field. Give `NoteHandle` a hint for a specific task. For a link from a card, give the handle the default place in the draft | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens. A linked attachment has no note card. Its label stays plain even when it names a spell or a roll. A missing canvas still offers a repair | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
@@ -560,7 +560,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.ends_flush()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. A Level column needs an explicit marker to roll. With `.in_row()` a preview of one source line keeps its width between draws, even when the words wrap. A link to a handout or media file shows its label or file name in the usual text colour, even while editing the paragraph. Its label offers no note repair, Lookup link or roll, even in bold or in a rule. A missing canvas keeps its repair action and counts as a broken link. An explicit `.md` ending names a note. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit. It reveals the passage and marks it briefly with the same underline as a search result. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words, size)`, `.section(body, scroll, follow)`, `.on_task_press(hint, act)`, `::show(markdown, size)`, `::editor(id, snapshot, links, size)`, `::preview(words, width, height)`, `::heading(title, first, size)` | A note, an entry or an editor in a DM screen tile. A section reader omits the space above a heading on its first row, also in Arrange. A task's optional hint is also its accessible description. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
-| Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control. The note and viewer use the same loaded picture for its size and its controls. A read error stays inside a fixed frame and gives the details on hover |
+| Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name, opens)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control. A framed picture is a control only while `opens`, and it leaves a click with Shift or Ctrl to its host. The note and viewer use the same loaded picture for its size and its controls. A read error stays inside a fixed frame and gives the details on hover |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty search (`empty`) | `NoMatches::new(field_id, things, words)`, then `.line(words)`, `.act(Option<Button>)` and `.link(Option<Link>)` | A search of a page that found nothing: the line with the DM’s words, then `Clear search`, which empties the field with that id and gives it the keyboard. `act` and `link` come after it: **Create “words”**, or a link to a wider search. `line` is for a line that names the place too |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
@@ -2937,8 +2937,9 @@ the note before doing either. A change of campaign folder ends the canvas histor
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
-**Duplicate** (Ctrl+D) puts copies of the selected text cards in the next free space, with every field of the
-first ones, the same places to each other and the arrows between them.
+**Duplicate** (Ctrl+D) puts copies of the selected cards in the next free space, with every field of the
+first ones, the same places to each other and the arrows between them. A note has one card on each canvas, so a
+selection with a note card has no copy.
 
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, with 120 px for the words of an arrow or else with 36 px, then below it, then as close to the middle of the view as possible. If the view
@@ -2981,10 +2982,14 @@ than four lines for the editor, or a file card is narrow, show its title and typ
 whole lines of the note as fit. Enter opens the note in World.
 Keep all note actions and a row for each arrow in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
-their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
-editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths.
-**Card colour…**, or **Group colour…** on a group, offers the six JSON Canvas colours and **No colour**. On an item
-with no other actions, open the colours directly. Use the title or border of a group.
+their contents. Keep web links, pictures, other files and references to part of a note at every zoom. The DM
+selects, moves, resizes, duplicates, joins and removes them as the other cards, and the file on disk stays. They have
+no words to edit and no Reconnect. The first click on a picture selects its card, and a click on the picture of the
+selected card opens it at full size, so a double-click opens it too. Shift+click and Ctrl+click change only the
+selection. A click on a web link opens the page and selects the card. A drag of the picture
+or the link moves the card. Pictures and group backgrounds use exact campaign paths.
+**Card colour…**, or **Group colour…** on a group, offers the six JSON Canvas colours and **No colour**. Use the
+title or border of a group.
 Keep an imported RGB colour until the DM changes it. Keep the colour visible inside the selection border.
 **Group** in the menu and the bar of several cards puts a frame around them, behind them and over a group that has
 them all, and asks for its name. Double-click the name of a group, press Enter on the group or choose **Rename
@@ -3001,8 +3006,9 @@ needed to show the place of its name, and the bar of the selected cards leaves t
 Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
-Drag the right edge, the bottom edge or the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
-and an arrow key on the title. Save the size on release. Escape cancels a drag.
+Drag an edge or a corner of the selected card to resize it, or press Ctrl+Shift and an arrow key on the title. The
+opposite edge stays. The handles lie almost wholly outside the card, so its title, its words and its scroll bar stay
+clear, and each corner has a mark. Where a handle lies over another card, that card keeps its press. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet.
 A dragged card also snaps to a gap: 36 px, or 120 px at its side, as a new card gets, the gap that its row or column
@@ -3013,10 +3019,10 @@ that is drawn larger than it is snaps by its left and top edges only. A card who
 does not snap, and nothing snaps to it. Ctrl
 turns the snap off, and Shift keeps the drag on one axis. **Align…** in the menu of several cards lines up their edges
 or middles, or spaces three or more evenly, with one Undo.
-Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
+Drag a card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click or Ctrl+click adds or removes a card
-from the selection. Shift+drag on empty space adds the note and text cards the box touches to the
-selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all note and text cards. A drag,
+from the selection. Shift+drag on empty space adds the cards that the box touches to the
+selection. Shift+click or Ctrl+click there keeps the selection. Ctrl+A selects all cards, but no group. A drag,
 an arrow key, a resize, **Card colour…**, **Duplicate** or Delete acts on the whole selection with one Undo. With
 several cards selected, the menu has only actions for all of them. Save a move on
 release and cancel on Escape or a release outside the canvas.
@@ -3061,7 +3067,7 @@ in view when the card is partly outside. Keep the selected title and focus ring 
 When a single card fills the view with no room on any side, put the actions just below the board.
 If an arrow label is in the way, look above and below it. Prefer a position clear of other card
 and group names. For several cards, show the removal count at the group.
-On hover or selection, show a dot at each edge of a note card where a 24 px target fits clear of
+On hover or selection, show a dot at each edge of a card where a 24 px target fits clear of
 controls, other cards, the names of groups, arrows and their labels. Try the middle of the edge, then each quarter
 point. Reserve space for a label that appears on hover. Drag from a dot to preview an arrow
 from that side. Mark the top card under the pointer.
@@ -3941,7 +3947,9 @@ its icon alone. The first states, one condition and the count keep their room be
 in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
-room before the other states. When there is no room for the result of a roll too, the hint has it.
+room before the other states. Beside a pending save, keep the failed death save count even if
+the successful count has to move to the hint. When there is no room for the result of a roll too,
+the hint has it.
 Last come the facts: a side of its own, `as <creature>`, changes, loot and the
 sync state. They have their room before the words of the note. The accessible name holds every word. While an action
 takes targets, the conditions, the note, the count and the facts of a possible target are a part of it, so a click on
@@ -4149,6 +4157,11 @@ Dropping has no Undo. A dialog lists every affected share, target, open save and
 target, including those behind a count in the footer. `Cancel` has the keyboard. Confirming drops
 only the reviewed shares. The number in Amount stays.
 
+- If Splat cannot read an entry, its row says `Check “5-”`. The row menu lets the DM correct
+  that entry in Amount or drop it after confirmation. Apply on the row and in the footer skips
+  incomplete entries. The footer lists them separately from the ready amounts.
+  Correct resumes an action put aside with all its targets and rulings. After Stop or recovery,
+  the action is gone. Enter or Review puts the corrected damage on the row for a fresh ruling.
 - An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes
   how much it is and adds no second one. A number that the DM types while the action's own waits on its row is a
   number of its own, and it adds a second hit. The next turn waits for none of them.
@@ -4168,6 +4181,8 @@ only the reviewed shares. The number in Amount stays.
   names.
 - A number whose target still needs a save waits for the ruling, also after `Stop action`. The row says
   `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
+  Give each waiting save its caster and action in the menu heading, the accessible choices and the
+  Drop dialog. Number several saves on the same target in the order of the actions, oldest first.
   The refusal offers `Review Brannoch Vale’s save` to open that menu. The footer lists ready amounts
   separately so the DM can still apply each one on its row.
 - It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
@@ -4340,8 +4355,15 @@ without one shows `Save? Failed · Saved` on its row. `F` and `H` answer for the
 the keyboard goes to the next one. With Notes open, a letter outside Amount
 is a word for the note, so the hint names no key there (`Run::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
-own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them,
-first the one that `F` and `H` answer for. The result on a row is a button that asks for the ruling again. A click
+own share, and Enter applies them all. For a single target the DM types the exact damage. A later
+`No damage` ruling sets that share to zero until the DM types again. A narrow row keeps the room
+of the answers for the result, with the number first and the full explanation in the hint.
+While damage waits for a ruling, Apply has no Enter key. The card, strip and Log name the next
+save and show the keys that can answer it. A refused Enter lists the names and keeps the keys.
+For `+` and `=` the instruction says what Enter does to the targets even during a save.
+The result on a row is a button that asks for the ruling again.
+Its hint and accessible name give the ability, action and DC. When a concentration save also waits,
+show the ability with the result where it fits (`DEX saved (16)`). A click
 on the rest of a row that the DM ruled on does nothing, and the row's hint says so: only Ctrl+click and Space take
 that target out. A click still takes out a target whose save Splat rolled. While a save action waits, a double click
 on a row, an answer or a result is one act. A press on `Save?` or between its answers does nothing.

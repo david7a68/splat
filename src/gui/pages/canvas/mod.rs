@@ -222,7 +222,7 @@ impl Tab {
         let Some(selection) = &self.selection else {
             return false;
         };
-        let missing = |id: &String| !self.board.card(id).is_some_and(canvas::Card::editable);
+        let missing = |id: &String| self.board.card(id).is_none_or(canvas::Card::is_group);
         match &selection.mode {
             Selected::Arrow(ends) => ends.edge(&self.board, &selection.id).is_none(),
             Selected::Cards(ids) if !ids.is_empty() => {
@@ -1004,7 +1004,7 @@ impl State {
 
     fn mark(&mut self, mut ids: HashSet<String>, preferred: Option<&str>) {
         let Some(tab) = self.tab_mut() else { return };
-        ids.retain(|id| tab.board.card(id).is_some_and(canvas::Card::editable));
+        ids.retain(|id| tab.board.card(id).is_some_and(|card| !card.is_group()));
         let first = tab
             .board
             .cards()
@@ -1140,6 +1140,11 @@ fn selection(root: &SplatRoot) -> Option<&Selection> {
 
 fn chosen(root: &SplatRoot, id: &str) -> bool {
     selection(root).is_some_and(|selection| selection.contains(id))
+}
+
+/// The card is selected, and no other one is.
+fn selected_alone(root: &SplatRoot, id: &str) -> bool {
+    selection(root).is_some_and(|selection| selection.only(id))
 }
 
 fn group(root: &SplatRoot, id: &str) -> HashSet<String> {

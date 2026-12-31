@@ -1,5 +1,6 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
+use crate::content::dice_text::RollLink;
 use crate::design::{HpState, hp_state, hp_word};
 use crate::encounter_run::effect::{self, Move, Time};
 use crate::encounter_run::rolling::{RowChoice, SAVES, Share};
@@ -220,7 +221,7 @@ impl Plan {
         let name = if beside {
             let (mut waits, mut states) = (0.0, STATES);
             for &index in order {
-                let widths = States::new(run, index).widths(scale, window);
+                let widths = States::measured(run, index).widths(scale, window);
                 waits = f32::max(waits, f32::from(widths.waits));
                 // Wide HP leaves too little room for the count. The last change of HP is not in it, so
                 // a hit moves names only when it takes temporary HP.
@@ -282,7 +283,7 @@ impl Plan {
             return (0.0, room);
         }
         let hp = Reading::of(run, index).column(self.scale, window);
-        let own = States::new(run, index).widths(self.scale, window).own;
+        let own = States::measured(run, index).widths(self.scale, window).own;
         let least = (self.states - f32::from(own)).min(0.0);
         let more = (hp - self.hp).clamp(least, self.states);
         (more, self.states - more)
@@ -661,6 +662,8 @@ struct Part {
     /// The press opens the rule's card here.
     card: Option<ElementId>,
     joined: bool,
+    /// A saved death count can give way to the failed count that precedes it.
+    secondary_count: bool,
     /// It belongs to `Save? Failed · Saved`. A press between the answers does not reach the row, and
     /// a double click is one act.
     ruling: bool,
@@ -759,6 +762,16 @@ pub(super) struct States {
 
 impl States {
     pub(super) fn new(run: &Run, index: usize) -> Self {
+        Self::with_answers(run, index, run.save_open(index))
+    }
+
+    /// Replacing the answers with a result must not move the name, AC or HP columns.
+    fn measured(run: &Run, index: usize) -> Self {
+        let reserve = run.save_caster().is_some() && run.is_target(index);
+        Self::with_answers(run, index, reserve)
+    }
+
+    fn with_answers(run: &Run, index: usize, answers: bool) -> Self {
         let c = colors();
         let p = &run.rows()[index];
         let who = p.shown_name();
@@ -856,7 +869,7 @@ impl States {
                 },
             );
         }
-        if run.save_open(index) {
+        if answers {
             // The question goes first where there is no room: the answers have presses.
             let asks = Part {
                 said: true,
@@ -885,6 +898,13 @@ impl States {
                 run.request_unapplied(Some(index), true);
             }));
         }
+        if let Some(words) = run.incomplete(index) {
+            let part = Part {
+                short: Some("Check".into()),
+                ..part(format!("Check {words}"), c.result.warning)
+            };
+            first.push(part.menu(format!("Check {words} for {who}"), p));
+        }
         if let Some(words) = run.unruled(index) {
             let part = Part {
                 short: Some(format!("Save: {}", words.replace(" damage", ""))),
@@ -912,6 +932,7 @@ impl States {
             first.push(count(icons::CLOSE, p.failures, "failed"));
             first.push(Part {
                 joined: true,
+                secondary_count: p.failures > 0,
                 ..count(icons::OK, p.successes, "saved")
             });
         }
@@ -1116,6 +1137,9 @@ impl States {
             }
         }
         tight |= wants(&first, tight);
+        if wants(&first, tight) {
+            first.retain(|part| !part.secondary_count);
+        }
         // A mark never stands without its word: what does not fit is counted.
         let mut groups: Vec<Vec<Part>> = Vec::new();
         for part in first {
@@ -1594,7 +1618,7 @@ fn tools(
     })
 }
 
-fn row_result(run: &Run, index: usize) -> Option<String> {
+fn row_result(run: &Run, index: usize, fits: impl Fn(&str) -> bool) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
@@ -1602,7 +1626,32 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
     if run.row_chance(index).is_some() || run.save_open(index) {
         return None;
     }
-    run.row_badge(index).or_else(|| run.save_outcome(index))
+    if let Some(words) = run.row_badge(index) {
+        return Some(words);
+    }
+    let words = run.save_outcome(index)?;
+    if run.conc_save_dc(index).is_some()
+        && let RollLink::SaveDc { ability, .. } = &run.armed()?.link
+    {
+        let short = ability.chars().take(3).collect::<String>().to_uppercase();
+        let named = format!("{short} {}", words.to_lowercase());
+        if fits(&named) {
+            return Some(named);
+        }
+    }
+    Some(words)
+}
+
+/// The whole ruling, also when only the row's hint has room for it.
+fn describe_result(run: &Run, index: usize, words: String) -> String {
+    if run.save_ruled(index)
+        && let Some(RollLink::SaveDc {
+            label, ability, dc, ..
+        }) = run.armed().map(|it| &it.link)
+    {
+        return format!("{words} · {ability} save against {label}, DC {dc}");
+    }
+    words
 }
 
 /// On the line of the states, so that both stand on one baseline. The result of a save is a button
@@ -1611,13 +1660,15 @@ fn badge(
     run: &Run,
     index: usize,
     words: String,
+    shown: String,
     live: bool,
     line: Pixels,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
     let p = &run.rows()[index];
-    let text = kit::text::one_line(Type::Small, colors().accent, words.clone());
+    let text = kit::text::one_line(Type::Small, colors().accent, shown);
     let line = text.line_height(line);
+    let words = describe_result(run, index, words);
     let name = format!("{} · {words}", p.shown_name());
     let id = named(format!("run-row-roll-{}", p.key));
     if !(live && run.save_ruled(index)) {
@@ -1706,16 +1757,25 @@ fn row(
                 .child(life(run, index, scale, Some(hp), moving, window)),
         );
 
-    let mut result = row_result(run, index);
     let stacked = plan.stacked;
     let room = px(room);
+    let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
+    let mut result = row_result(run, index, |label| {
+        let width = measure::width(window, Type::Small, label);
+        // Keep the shorter ruling if adding the ability would cost the row a control.
+        if stacked {
+            width <= room
+        } else {
+            let need = theme::S + width;
+            need <= room * 0.5 && fitted(room - need).2 == 0
+        }
+    });
     let words = States::new(run, index).colored();
     let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
     let beside = result.as_ref().filter(|_| !stacked);
     let mut taken = beside.map_or(px(0.0), |words| {
         (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
     });
-    let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
     let (mut parts, mut whole, lost) = fitted(room - taken);
     // The result of a roll goes before the mark of the note, the first condition, the count and what
     // waits. The hint has it then.
@@ -1723,7 +1783,11 @@ fn row(
         let (more, _, less) = fitted(room);
         if less < lost {
             (parts, taken, whole) = (more, px(0.0), false);
-            state_words.extend(result.take());
+            state_words.extend(
+                result
+                    .take()
+                    .map(|words| describe_result(run, index, words)),
+            );
         }
     }
     if !whole {
@@ -1742,8 +1806,26 @@ fn row(
     } else {
         UNDER
     };
+    let result = result.map(|words| {
+        let free = if stacked || !has_states {
+            room
+        } else {
+            let used = parts.iter().map(|part| part.width(scale, window));
+            room - theme::S - used.fold(-dot(scale, window), |total, width| total + width)
+        };
+        let fits = |label: &str| measure::width(window, Type::Small, label).ceil() <= free;
+        let shown = match run.save_preview(index) {
+            Some((ruling, damage)) if !fits(&words) => {
+                let short = ruling.map(|word| format!("{damage} · {word}"));
+                short
+                    .filter(|label| fits(label))
+                    .unwrap_or_else(|| damage.to_string())
+            }
+            _ => words.clone(),
+        };
+        badge(run, index, words, shown, live, line, cx)
+    });
     let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
-    let result = result.map(|words| badge(run, index, words, live, line, cx));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
     } else {
@@ -1878,15 +1960,22 @@ fn row_menu(
     for (heading, items) in run.row_menu(index) {
         for (at, (words, choice)) in items.into_iter().enumerate() {
             use RowChoice as C;
-            let id = format!("{key}:{heading}:{at}:{words}");
+            let id = match &choice {
+                C::Rule(number, _) => format!("{key}:save:{}:{at}", number.id()),
+                _ => format!("{key}:{heading}:{at}:{words}"),
+            };
             let mut item = match choice {
                 C::Unapplied(false) | C::Rule(_, Share::Zero) => {
+                    let action = match choice {
+                        C::Rule(..) => format!("{heading} · {words}"),
+                        _ => words.clone(),
+                    };
                     kit::MenuItem::keyed(id, format!("{words}…"))
-                        .accessible_name(format!("{words} after confirmation"))
+                        .accessible_name(format!("{action} after confirmation"))
                         .destructive()
                         .detail(format!("For {name}"))
                 }
-                C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) => {
+                C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) | C::Rule(..) => {
                     let full = format!("{heading} · {words}");
                     kit::MenuItem::keyed(id, words).accessible_name(full)
                 }
