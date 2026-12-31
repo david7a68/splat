@@ -18,7 +18,7 @@ use uuid::Uuid;
 pub(super) const AS_TEXT: &str = "Relationships as text";
 
 const LABEL_COLUMN: Pixels = px(88.0);
-const FIELD_WIDTH: Pixels = px(208.0);
+pub(super) const FIELD_WIDTH: Pixels = px(208.0);
 
 /// The values that say by themselves what they are.
 const PLAIN: [&str; 6] = [
@@ -745,9 +745,10 @@ fn inline_field(
     let draft = reader.field(key)?;
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
     // Keep a short value in its line with room for the arrow and both field insets.
-    // A new value and the form have the full field width.
+    // Give new values, the form and drafts under comparison the full field width.
     let original = draft.opened_with();
     let width = if reader.form
+        || matches!(state, FieldState::Conflict(_))
         || original.is_empty()
         || matches!(
             key,

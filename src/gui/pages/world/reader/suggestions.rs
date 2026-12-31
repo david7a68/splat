@@ -47,6 +47,7 @@ impl Target {
         kit::Picker::new(self.id(host, note), label, Existing(key), cx)
             .chosen(edit.words.clone(), chosen)
             .in_field(field, filter)
+            .wide_rows(super::values::FIELD_WIDTH)
             .on_pick(move |root, pick, window, cx| {
                 if let kit::Pick::Row(value) = pick {
                     let reader = host.reader(root);

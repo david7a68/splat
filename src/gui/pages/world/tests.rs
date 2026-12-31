@@ -2952,6 +2952,7 @@ fn world_edit_round_trip() {
         "The new note takes the keyboard"
     );
     shell.choose_menu("Add field", "Status");
+    let new_status_width = shell.expect_unclipped("Status").size.width;
     let editing = |shell: &mut Shell| {
         shell.read_app(|app| app.world_page.reader.open_fields().next().is_some())
     };
@@ -3001,6 +3002,11 @@ fn world_edit_round_trip() {
     shell.reload_index(None);
     shell.press("ctrl-s");
     shell.expect_bounds("Use disk version", "a disk edit waits for the DM's choice");
+    assert_eq!(
+        shell.expect_unclipped("Status").size.width,
+        new_status_width,
+        "the conflict gives the longer draft the full field again"
+    );
     shell.capture("world-edit-round-trip__01-other-value__1200x800");
     expect_disk(&path, &outside, "nothing written");
     let outside = outside.replace("fled", "returned");
@@ -3916,6 +3922,10 @@ fn world_facts_layout() {
         shell.expect_no_target("Find a value", "one input for typing and filtering");
         let first_choice = shell.expect_unclipped("ferryman");
         let suggestions = probe::layout::menu_bounds().expect("the occupation dropdown");
+        assert!(
+            shell.drawn_in(suggestions).contains("watch captain"),
+            "the checked spelling fits beside its tick"
+        );
         assert!(
             first_choice.top() - suggestions.top() < crate::gui::theme::MIN_TARGET,
             "the choices start at the top with no second field above them"
