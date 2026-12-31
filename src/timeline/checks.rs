@@ -157,10 +157,21 @@ fn first_table(events: &[Event], id: &str, tables: &Tables) -> String {
     last.filter(known).cloned().unwrap_or_default()
 }
 
+pub fn saved_key(event: &Event) -> Option<&str> {
+    event.checks_table.as_deref().filter(|key| !key.is_empty())
+}
+
 fn chosen<'a>(event: &Event, tables: &'a Tables) -> Option<&'a Table> {
-    let key = event.checks_table.as_deref();
-    let key = key.filter(|key| !key.is_empty())?;
-    tables.table(key)
+    tables.table(saved_key(event)?)
+}
+
+fn unavailable(event: &Event) -> String {
+    match saved_key(event) {
+        Some(key) => format!(
+            "Restore the table with key “{key}” in World or choose another table for new rolls."
+        ),
+        _ => "Choose a table first.".into(),
+    }
 }
 
 /// The hours of the checks of a journey, or their count when they are too many.
@@ -271,7 +282,7 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &Tables) -> Result<bo
             )
         }
         Act::Roll(wanted) => {
-            let table = chosen(event, tables).ok_or("Choose a table first.")?;
+            let table = chosen(event, tables).ok_or_else(|| unavailable(event))?;
             let schedule = offsets(&event.duration, table.per.hours()).unwrap_or_default();
             let open = waiting(event, &schedule);
             let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
@@ -333,6 +344,7 @@ pub struct State {
     typed: BTreeMap<u64, String>,
     /// The check that the problem is about, if it is about one.
     pub problem: Option<(Option<u64>, String)>,
+    reveal: Option<u64>,
 }
 
 impl State {
@@ -344,18 +356,46 @@ impl State {
                 ..Default::default()
             };
         }
+        // A saved check takes the place of its input, even after Redo or a disk edit.
+        for at in journey.checks.iter().filter_map(|check| check.at) {
+            self.clear(at);
+        }
     }
 
-    pub fn failed(&mut self, act: &Act, error: String) {
-        let at = match act {
-            Act::Roll(rolls) if let [(at, typed)] = rolls[..] => {
-                let typed = typed.map(|typed| (at, typed.to_string()));
-                self.typed.extend(typed);
-                Some(at)
+    /// Both hosts apply the same outcome, including when removing a table hides the block.
+    pub fn accepted(&mut self, act: &Act, result: Result<(), String>) -> bool {
+        let Err(error) = result else {
+            if matches!(act, Act::Choose(None)) {
+                *self = Self::default();
+            } else {
+                self.problem = None;
+                self.reveal = None;
             }
+            return true;
+        };
+        let at = match act {
+            Act::Roll(rolls) if let [(at, _)] = rolls[..] => Some(at),
             _ => None,
         };
-        self.problem = Some((at, error));
+        self.refuse(at, error);
+        false
+    }
+
+    fn refuse(&mut self, at: Option<u64>, words: String) {
+        self.problem = Some((at, words));
+        self.reveal = at;
+    }
+
+    pub fn take_reveal(&mut self) -> Option<u64> {
+        self.reveal.take()
+    }
+
+    fn clear(&mut self, at: u64) {
+        self.typed.remove(&at);
+        if matches!(self.problem, Some((Some(place), _)) if place == at) {
+            self.problem = None;
+            self.reveal = None;
+        }
     }
 
     pub fn typed(&self, at: u64) -> &str {
@@ -363,18 +403,19 @@ impl State {
     }
 
     pub fn set_typed(&mut self, at: u64, words: &str) {
-        self.problem = None;
-        self.typed.insert(at, words.to_owned());
+        self.clear(at);
+        if !words.is_empty() {
+            self.typed.insert(at, words.to_owned());
+        }
     }
 
     pub fn roll(&mut self, at: u64) -> Option<Act> {
         let typed = self.typed.get(&at).map_or("", |typed| typed.trim());
         let value = design::parse_signed(typed);
         if value.is_none() && !typed.is_empty() {
-            self.problem = Some((Some(at), "Type a whole number.".into()));
+            self.refuse(Some(at), "Type a whole number.".into());
             return None;
         }
-        self.typed.remove(&at);
         Some(Act::Roll(vec![(at, value)]))
     }
 
@@ -390,7 +431,7 @@ pub struct Block<'a> {
     pub rows: Vec<(String, Option<&'a Check>, u64)>,
     /// Results at hours that the journey no longer has.
     pub outside: Vec<(String, &'a Check)>,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
     pub too_many: Option<usize>,
     pub waiting: Vec<u64>,
 }
@@ -401,8 +442,8 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let every = per.hours();
     let length = read_duration(view.event.duration.trim());
     let blocked = match table {
-        None => Some("Choose a table first."),
-        Some(table) if table.problem.is_some() => Some("Cannot roll"),
+        None => Some(unavailable(view.event)),
+        Some(table) if table.problem.is_some() => Some("Cannot roll".into()),
         Some(_) => None,
     };
     let named = |at: u64| match length {
@@ -465,9 +506,9 @@ pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
         let dice = format!("{} {}", table.dice, table.per.words());
         return (label, Some(dice));
     }
-    let word = match view.event.checks_table.as_deref() {
+    let word = match saved_key(view.event) {
         None if !shown(view.event) => "No checks",
-        Some(key) if !key.is_empty() => "Table not found",
+        Some(_) => "Table not found",
         _ => "Choose a table",
     };
     (word.to_owned(), None)
@@ -795,6 +836,9 @@ mod tests {
         state.follow(&book.events()[0]);
         state.set_typed(48, "x");
         assert!(state.roll(48).is_none() && state.problem.is_some());
+        state.set_typed(0, "9");
+        assert!(state.problem.is_some(), "the refusal belongs to the last field");
+        state.set_typed(0, "");
         let two = Act::Roll(state.empty(&[0, 24, 48]));
         assert_eq!(act(&mut book, two.clone()), Ok(true));
         assert_eq!(words(&book), "Travel (event 1) · 2 travel checks rolled.");

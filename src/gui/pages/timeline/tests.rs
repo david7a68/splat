@@ -1962,6 +1962,34 @@ fn a_journeys_checks() {
         shell.press("ctrl-z");
         assert!(checks(&mut shell).is_empty(), "one Undo for both rolls");
         edit(&mut shell, &journey, |e| e.duration = "3 days".into());
+        if host == "plan" {
+            let first = "Enter a roll for Day 1";
+            let second = "Enter a roll for Day 2";
+            shell.type_in(first, "17");
+            shell.click(&format!("id:plan-event-timeline-{journey}"));
+            shell.expect_target("Use roll for Day 1", "Timeline has the pending roll");
+            shell.click("Roll empty rows (2)");
+            assert_eq!(checks(&mut shell), [Some(24), Some(48)]);
+            shell.press("ctrl-z");
+            assert!(checks(&mut shell).is_empty());
+            shell.type_in(second, "9");
+            shell.click("id:nav-Session");
+            if !shell.has_target(first) {
+                shell.click(&format!("id:plan-row-{journey}"));
+            }
+            shell.expect_target("Use roll for Day 2", "Events has the pending roll");
+            shell.click("Roll empty rows (1)");
+            assert_eq!(checks(&mut shell), [Some(48)]);
+            shell.press("ctrl-z");
+            assert!(checks(&mut shell).is_empty());
+            shell.click("Use roll for Day 1");
+            assert!(event(&mut shell, &journey).checks[0].words.starts_with("17 ·"));
+            shell.click("Clear the check for Day 1");
+            shell.expect_target("Roll for Day 1", "the submitted number is gone");
+            shell.expect_target("Use roll for Day 2", "the other entry stays");
+            shell.replace_in(second, "");
+            dismiss(&mut shell);
+        }
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
         let last = "Enter a roll for Day 3";
@@ -1974,6 +2002,12 @@ fn a_journeys_checks() {
         shell.capture(&format!("travel-checks__{host}-filled__1200x800"));
         shell.press("backspace");
         assert_eq!(shell.expect_unclipped(last), position, "{host}: cleared");
+        shell.type_text("x");
+        shell.press("enter");
+        shell.expect_unclipped("Type a whole number.");
+        let all = shell.expect_unclipped("Roll empty rows (0)");
+        shell.hint_at(all.center(), "No fields are empty. Clear a field to roll it.");
+        shell.press("backspace");
         shell.click("Roll empty rows (1)");
         assert_eq!(
             checks(&mut shell),
@@ -2002,7 +2036,12 @@ fn a_journeys_checks() {
         assert_eq!(checks(&mut shell), [Some(0), Some(48)], "{host}: Ctrl+Z");
         shell.click_through(&["Clear the check for Day 1", "Clear the check for Day 3"]);
         dismiss(&mut shell);
+        edit(&mut shell, &journey, |e| e.checks_table = Some("old-road".into()));
         shell.scroll_into_view(&table);
+        shell.expect_contains("Restore the table with key “old-road” in World or choose another table for new rolls.");
+        shell.capture_step(&format!("journey-{host}-missing-table"));
+        shell.click_through(&[&table, "On the road"]);
+        assert_eq!(event(&mut shell, &journey).checks_table.as_deref(), Some("road"));
         shell.click_through(&[&table, "No checks"]);
         assert_eq!(event(&mut shell, &journey).checks_table, None);
     }
@@ -2518,6 +2557,20 @@ fn journey_checks_fit_between_the_panels() {
             shell.expect_unclipped(last);
             shell.click(last);
             shell.expect_focus(last);
+            if shell.size() == size(px(960.), px(640.)) {
+                for (typed, why) in [
+                    ("x", "Type a whole number.".to_owned()),
+                    ("99", format!("{dice} rolled 99, and no row has it.")),
+                ] {
+                    shell.replace_in(last, typed);
+                    shell.press("enter");
+                    shell.expect_focus(last);
+                    let reason = shell.expect_unclipped(&why);
+                    assert!(reason.top() >= shell.expect_unclipped(last).bottom());
+                    shell.capture_step(&format!("journey-{host}-refused-{typed}"));
+                }
+                shell.replace_in(last, "");
+            }
             shell.click(input);
             shell.press("enter");
             dismiss(shell);
@@ -2533,6 +2586,10 @@ fn journey_checks_fit_between_the_panels() {
             shell.scroll_into_view(&field);
             shell.capture_layout(&format!("journey-{host}-earlier"));
             shell.expect_words(&north);
+            let clear = shell.expect_unclipped("Clear the check for Day 1");
+            let rolled = shell.expect_text("17 · A ferry arrives.".into());
+            assert!(clear.right() - rolled.left() <= crate::gui::theme::READER_MEASURE,
+                    "Clear stays beside its result on {host}");
             let batch = shell.expect_unclipped("Roll all 19");
             assert!(shell.expect_unclipped(&field).bottom() <= batch.top());
             let changed = on_disk(&path, &id);

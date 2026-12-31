@@ -18,7 +18,7 @@ use splat_session_records::encounters::NextSession;
 use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
-/// The checks block of the open journey.
+/// Events and Timeline share the checks of the open journey.
 #[derive(Default)]
 pub struct Travel {
     pub block: checks::State,
@@ -458,7 +458,6 @@ impl Sessions {
 
     /// An act on the checks of a journey, from its row in the plan.
     pub fn travel_act(&mut self, book: &mut Book, id: &str, act: checks::Act, plan: &Plan<'_>) {
-        self.travel.block.problem = None;
         self.scenes.reveal = Some(Reveal::Row(id.to_owned()));
         let done = match &act {
             checks::Act::Plan(chosen) => self.plan_check(book, id, chosen, plan.files()),
@@ -469,8 +468,11 @@ impl Sessions {
             let empty = |at: usize| book.events()[at].duration.trim().is_empty();
             self.travel.focus_length = book.position(id).is_some_and(empty);
         }
-        if let Err(why) = done {
-            self.travel.block.failed(&act, why);
+        if !self.travel.block.accepted(&act, done) {
+            // The field and its warning must stay together, even far below the row heading.
+            if matches!(act, checks::Act::Roll(_)) {
+                self.scenes.reveal = None;
+            }
         } else if let checks::Act::Plan(chosen) = act
             && let Some(mark) = checks::RoadMark::new(id, &chosen.check)
         {

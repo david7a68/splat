@@ -5438,12 +5438,17 @@ tables**. In the form, show the checks just below the clock. Bring them into vie
 Use the same searchable picker for **Table for new rolls** here and in **Events**. Show the file and
 key for tables with the same heading. Keep the difference between keys visible even when it falls
 in the middle. Put the file and key below the heading until there is room for the full form.
-Keep the chosen key when a heading changes. If the DM chooses **No checks** while there are results,
+Keep the chosen key when a heading changes. If a table goes missing, name its saved key by the picker.
+Explain how to restore it in World or choose a table for future rolls. If the DM chooses **No checks** while there are results,
 ask them to clear the results first. Let the dice and interval wrap below the chosen table.
 Keep the dot before the dice only when they fit beside the table.
 Put **Roll all** or **Roll empty rows** after the table and dice, before the individual checks.
 Tab from the table reaches it first. Size it to its words. Explain that earlier rolls stay only once there is a roll.
-While several checks await a result, keep the button in place. Disable it when every field has a number.
+While several checks await a result, keep the button in place. Disable it when no field is empty.
+**Events** and **Timeline** share the entries for the open journey and table. Skip every field that
+contains text, even an invalid number. A saved check replaces its entry. Clearing it opens an empty field.
+When a roll fails, show its field and reason together. Editing another field leaves the reason in place.
+Keep a result and its **Clear** button within one reading measure.
 The form and the **Events** row show each check on one line when it fits. Wrap the controls below
 the day when space is short. Keep the input in place when **Roll** becomes **Use roll**.
 Before the first day, use
