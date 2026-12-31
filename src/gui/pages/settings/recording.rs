@@ -8,6 +8,7 @@ use crate::processing::settings::{
     Setting,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use std::{cell::RefCell, rc::Rc};
 #[derive(Default)]
 pub struct State {
     /// None: open where the instructions have their own column.
@@ -15,6 +16,7 @@ pub struct State {
     services_open: bool,
     /// The services whose address and model the DM opened or closed.
     other_open: [Option<bool>; 2],
+    visible_warnings: Rc<RefCell<Vec<Setting>>>,
     reveal_key: bool,
     edited_key: Option<KeySlot>,
     pub(super) shown: bool,
@@ -99,7 +101,9 @@ pub(crate) fn render(
         |root| &mut root.app.processing,
         |processing: &mut ProcessingSettings| &mut processing.acts,
     );
-    for (tone, words, choices) in root.app.processing.notes() {
+    let warnings = root.pages.settings.recording.visible_warnings.clone();
+    let previous = warnings.take();
+    for (tone, words, choices) in root.app.processing.notes(&previous) {
         let mut message = Message::new(tone, words);
         for &(label, press) in choices {
             let button = if matches!(press, Press::Replace | Press::UseFile) {
@@ -116,6 +120,11 @@ pub(crate) fn render(
     div()
         .size_full()
         .child(pane.messages(footer))
+        .child(kit::on_prepaint(move |_, window, _| {
+            if *warnings.borrow() != previous {
+                kit::refresh_next_frame(window);
+            }
+        }))
         .children(dialog(root, window, cx))
         .into_any_element()
 }
@@ -411,6 +420,16 @@ fn setting_field(
             root.app.processing.edit_service(change);
         }));
     let field = field.field(label, blocks.then(|| reason.into()), help.map(Into::into));
+    let field = if blocks {
+        let warnings = root.pages.settings.recording.visible_warnings.clone();
+        field.child(kit::on_prepaint(move |bounds, window, _| {
+            if kit::fully_visible(bounds, window) {
+                warnings.borrow_mut().push(setting);
+            }
+        }))
+    } else {
+        field
+    };
     kit::reveal::revealed(field, focus.then_some(kit::reveal::Align::Least))
 }
 
