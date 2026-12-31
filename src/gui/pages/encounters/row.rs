@@ -201,7 +201,11 @@ pub(super) fn row(
 
     let rejected = root.app.encounters.typed(key, "count");
     let stepper = (line.count_limit > 1 || rejected.is_some()).then(|| {
-        let focus = root.pages.encounters.focus.take_if(|(row, field)| row == key && *field == "count");
+        let focus = root
+            .pages
+            .encounters
+            .focus
+            .take_if(|(row, field)| row == key && *field == "count");
         let most = line.count_limit;
         let change = on_row(key, cx, |page, key, count| page.set_count(key, count));
         let name = format!("How many of {choice}");
@@ -279,7 +283,11 @@ pub(super) fn row(
             );
         }
         let copy = act(key, cx, |page, key| page.duplicate_row(key));
-        items.push(kit::MenuItem::new("Duplicate").blocked(blocked).on_click(copy));
+        items.push(
+            kit::MenuItem::new("Duplicate")
+                .blocked(blocked)
+                .on_click(copy),
+        );
     }
     if let Some(own) = line.own.filter(|_| table == Table::Roster) {
         let words = if own {
@@ -1069,7 +1077,9 @@ pub(super) fn packages_link(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::
 /// What stops a save or a start, with the way to the row.
 pub(super) fn fault_button(fault: &Fault, cx: &mut Context<SplatRoot>) -> Option<kit::Button> {
     use splat_encounters_ui::encounters::At;
-    let button = |words: &'static str| kit::Button::quiet("review-encounter-choice", words).density(Density::Read);
+    let button = |words: &'static str| {
+        kit::Button::quiet("review-encounter-choice", words).density(Density::Read)
+    };
     let (words, key) = match &fault.at {
         At::Group(id) => {
             let id = *id;

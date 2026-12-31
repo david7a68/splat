@@ -240,7 +240,8 @@ impl Encounters {
         let Some(draft) = &self.open.draft else {
             return Vec::new();
         };
-        draft.cards()
+        draft
+            .cards()
             .map(|(group, label)| (group.id, label, draft.add_to == Some(group.id)))
             .collect()
     }
@@ -329,7 +330,10 @@ impl Encounters {
         if let Some(group) = self.open.group.as_ref().filter(|group| group.id == id) {
             return Some(shown_name(group.title()).to_owned());
         }
-        self.open.draft.as_ref()?.cards()
+        self.open
+            .draft
+            .as_ref()?
+            .cards()
             .find_map(|(group, label)| (group.id == id).then_some(label))
     }
 

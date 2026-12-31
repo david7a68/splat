@@ -662,7 +662,9 @@ fn roster(
     let rows = lines.iter().enumerate();
     let heroes = rows.clone().filter(|(_, line)| line.party);
     for (at, line) in heroes.chain(rows.filter(|(_, line)| !line.party)) {
-        let quiet = line.gone.is_none() && line.fault.is_none() && line.changed.is_none()
+        let quiet = line.gone.is_none()
+            && line.fault.is_none()
+            && line.changed.is_none()
             && !root.app.encounters.row_unfinished(&line.key);
         if line.party && !open && quiet && expanded.as_ref() != Some(&line.key) {
             continue;
@@ -904,7 +906,12 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
     };
     let (own, target) = (draft.id, draft.add_to);
     let groups = draft.cards().map(|(group, label)| {
-        (group.owner() != Some(own), group.id, group.name.clone(), label)
+        (
+            group.owner() != Some(own),
+            group.id,
+            group.name.clone(),
+            label,
+        )
     });
     let mut groups: Vec<_> = groups.collect();
     groups.sort_by_key(|(moving, ..)| *moving);

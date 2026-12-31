@@ -904,8 +904,12 @@ fn controls<V: Host>(
         )
         .child(v_flex().child(bar).child(reason))
         .child(kit::selected_look(
-            v_flex().relative().child(kit::list::control_row(lina))
-                .child(kit::key_list::measured_refusal("Finish editing the open group first.".into())),
+            v_flex()
+                .relative()
+                .child(kit::list::control_row(lina))
+                .child(kit::key_list::measured_refusal(
+                    "Finish editing the open group first.".into(),
+                )),
         ))
         .child(
             div().h(px(160.)).child(

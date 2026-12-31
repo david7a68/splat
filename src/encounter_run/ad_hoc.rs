@@ -301,15 +301,24 @@ pub(crate) struct Npcs {
 
 impl Npcs {
     pub(crate) fn group() -> Self {
-        Self { ids: HashSet::new(), place: "group" }
+        Self {
+            ids: HashSet::new(),
+            place: "group",
+        }
     }
 
     pub(crate) fn roster(ids: impl IntoIterator<Item = Uuid>) -> Self {
-        Self { ids: ids.into_iter().collect(), place: "roster" }
+        Self {
+            ids: ids.into_iter().collect(),
+            place: "roster",
+        }
     }
 
     pub(super) fn fight(ids: impl IntoIterator<Item = Uuid>) -> Self {
-        Self { ids: ids.into_iter().collect(), place: "fight" }
+        Self {
+            ids: ids.into_iter().collect(),
+            place: "fight",
+        }
     }
 
     pub(crate) fn add(&mut self, id: Uuid, name: &str, count: u64) -> Result<(), String> {

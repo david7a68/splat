@@ -71,9 +71,11 @@ impl Row {
     }
 
     pub(super) fn can_repeat(&self, snapshot: &Snapshot) -> bool {
-        self.npc_id().is_none() && self.entry(&snapshot.catalogue)
-            .and_then(|entry| snapshot.creature(entry.id))
-            .is_some_and(|creature| creature.can_repeat())
+        self.npc_id().is_none()
+            && self
+                .entry(&snapshot.catalogue)
+                .and_then(|entry| snapshot.creature(entry.id))
+                .is_some_and(|creature| creature.can_repeat())
     }
 
     /// A missing ordinary member of a group still has a count. A person

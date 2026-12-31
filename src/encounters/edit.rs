@@ -374,7 +374,9 @@ impl Encounters {
     }
 
     pub fn set_count(&mut self, key: &str, count: &Result<i64, String>) {
-        let Some(table) = self.table_of(key) else { return };
+        let Some(table) = self.table_of(key) else {
+            return;
+        };
         let mut changed = false;
         if let Ok(count) = count {
             let count = RowCount::new(u64::try_from(*count).unwrap_or(1));
@@ -389,13 +391,17 @@ impl Encounters {
         }
         if self.set_typed(key, "count", count.clone().err()) || changed {
             self.unrecorded_edit();
-            self.open.count_edit = self.result_owner(Owner::Rows(table)).map(|owner| (owner, key.to_owned()));
+            self.open.count_edit = self
+                .result_owner(Owner::Rows(table))
+                .map(|owner| (owner, key.to_owned()));
         }
     }
 
     pub fn count_stops_undo(&self) -> bool {
         self.open.count_edit.as_ref().is_some_and(|(owner, key)| {
-            self.table_of(key).and_then(|table| self.result_owner(Owner::Rows(table))) == Some(*owner)
+            self.table_of(key)
+                .and_then(|table| self.result_owner(Owner::Rows(table)))
+                == Some(*owner)
         })
     }
 
@@ -494,11 +500,16 @@ impl Encounters {
             .collect();
         // A person may already have two slots in the file. Only a fresh slot
         // for that person blocks Undo of the removal.
-        let lost = was.iter().find(|(_, row)| row.key == changed && gone(changed));
+        let lost = was
+            .iter()
+            .find(|(_, row)| row.key == changed && gone(changed));
         let removed = lost
             .and_then(|(_, row)| row.roster_identity(self.snapshot.as_ref()?))
             .map(|id| {
-                let existing: Vec<_> = self.person_rows(table, id).map(|row| row.key.clone()).collect();
+                let existing: Vec<_> = self
+                    .person_rows(table, id)
+                    .map(|row| row.key.clone())
+                    .collect();
                 (id, existing)
             });
         let brought = self.include_sides(from);
@@ -506,7 +517,9 @@ impl Encounters {
         self.row_changed(Owner::Rows(table), &place_of(changed));
         self.row_done(Owner::Rows(table), changed, words, label, move |world| {
             if let Some((id, existing)) = &removed
-                && world.person_rows(table, *id).any(|row| !existing.contains(&row.key))
+                && world
+                    .person_rows(table, *id)
+                    .any(|row| !existing.contains(&row.key))
             {
                 return None;
             }
@@ -548,7 +561,9 @@ impl Encounters {
     }
 
     fn person_rows(&self, table: Table, id: Uuid) -> impl Iterator<Item = &Row> {
-        self.snapshot.iter().flat_map(move |snapshot| snapshot.person_rows(self.rows(table), id))
+        self.snapshot
+            .iter()
+            .flat_map(move |snapshot| snapshot.person_rows(self.rows(table), id))
     }
 
     fn close_lost_row(&mut self) {
@@ -609,7 +624,8 @@ impl Encounters {
         let row = &self.rows(table)[at];
         let snapshot = self.snapshot.as_ref()?;
         if !row.can_repeat(snapshot)
-            || self.copy_row_blocked(key).is_some() || split && row.count.is_one()
+            || self.copy_row_blocked(key).is_some()
+            || split && row.count.is_one()
         {
             return None;
         }
@@ -788,10 +804,12 @@ impl Encounters {
             return Some("A group cannot include a party member or a linked sheet.".into());
         }
         creature.unavailable.clone().or_else(|| {
-            self.person_rows(table, creature.id).next().map(|_| match table {
-                Table::Roster => "Already in the roster.".into(),
-                Table::Group(_) => "Already in the group.".into(),
-            })
+            self.person_rows(table, creature.id)
+                .next()
+                .map(|_| match table {
+                    Table::Roster => "Already in the roster.".into(),
+                    Table::Group(_) => "Already in the group.".into(),
+                })
         })
     }
 
@@ -928,7 +946,10 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        let key = self.person_rows(Table::Roster, id).next().map(|row| row.key.clone());
+        let key = self
+            .person_rows(Table::Roster, id)
+            .next()
+            .map(|row| row.key.clone());
         match (include, key) {
             (false, Some(key)) => self.remove_row(&key),
             (true, None) => {
