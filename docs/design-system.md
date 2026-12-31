@@ -6524,7 +6524,8 @@ apply](#how-settings-apply) for saving.
   Keep that protection when the DM chooses another folder, discards the form or starts a D&D Beyond
   import. An empty file alone does not identify a campaign. `Cancel` closes an empty form. After
   `Discard`, `Undo clear` brings back the name and folder. It starts no copy.
-- **The first campaign.** Before it, each page that needs a campaign shows one start page without a page header:
+- **The first campaign.** Before it, the rail marks Campaign while the welcome form is on screen.
+  Back and Forward keep the page the DM asked for. Each page that needs a campaign shows one start page without a page header:
   `Welcome to Splat`, what Splat is for, and the form without `Cancel`. The form asks for a name only. `Folder`
   comes with the first letter of the name, or with a folder that the DM chose. Three other ways in stand below
   it, one on a line: `Open an existing folder…`, `Look at the Library first` and `Connect to D&D Beyond…`. When

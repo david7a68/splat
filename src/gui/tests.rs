@@ -1045,7 +1045,8 @@ fn each_page_says_what_it_is_for() {
     fn says(shell: &mut Shell, page: Page, step: &str) {
         shell.show_page(page);
         // Before the first campaign each page is one start page.
-        let purpose = match shell.read_app(|app| app.campaigns.all().is_empty()) {
+        let first = shell.read_app(|app| app.campaigns.all().is_empty());
+        let purpose = match first {
             true => "Prepare sessions, run fights and keep your world in one place.".to_owned(),
             false => page.says(None),
         };
@@ -1055,9 +1056,15 @@ fn each_page_says_what_it_is_for() {
             shell.texts()
         );
         shell.expect_unclipped(step);
+        let shown = if first { Page::Campaign } else { page };
+        assert_eq!(shell.accessible("Button", shown.name())["selected"], true);
+        if shown != page {
+            assert_eq!(shell.accessible("Button", page.name())["selected"], false);
+        }
     }
     for (w, h) in [super::WINDOW_MIN_SIZE, super::WINDOW_SIZE] {
         let mut shell = Shell::sized("gpui-empty", Seed::Empty, w, h);
+        shell.screen_reader();
         assert_eq!(shell.page(), Page::Encounters, "a first launch");
         for page in PAGES {
             says(&mut shell, page, "id:no-campaign-library");
@@ -1076,10 +1083,13 @@ fn each_page_says_what_it_is_for() {
         ] {
             shell.press(key);
             assert_eq!(shell.page(), page, "{key}");
+            let library = shell.accessible("Button", "Library");
+            assert_eq!(library["selected"], page == Page::Library, "{key}");
         }
         assert!(shell.read_app(|app| app.campaigns.form_words().0 == "East Hill"));
 
         let mut shell = Shell::sized("gpui-none-open", Seed::Campaign, w, h);
+        shell.screen_reader();
         shell.update_app(|app| app.campaigns.choose(None));
         for page in PAGES {
             says(&mut shell, page, "id:no-campaign-library");
@@ -1096,6 +1106,7 @@ fn each_page_says_what_it_is_for() {
         assert!(shell.read_app(|app| app.campaigns.active_id().is_some()));
 
         let mut shell = Shell::sized("gpui-empty-pages", Seed::Campaign, w, h);
+        shell.screen_reader();
         shell.expect_index();
         let new_world = format!("New {}", super::icons::DOWN);
         for (page, first, primary) in [
