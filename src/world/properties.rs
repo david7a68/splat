@@ -55,14 +55,23 @@ impl Properties {
             Ok(Value::Null) => Self::None,
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,
             Ok(Value::Mapping(map)) => Self::Read(map),
-            Ok(_) => Self::Unread { line: None, repair: None },
-            Err(error) => match crate::content_workspace::bracket_problem(yaml, "", front.unwrap_or_default()) {
-                Some((repair, line)) => Self::Unread { line: Some(line), repair: Some(repair) },
-                None => Self::Unread {
-                    line: error.location().map(|place| place.line() + 1),
-                    repair: None,
-                },
+            Ok(_) => Self::Unread {
+                line: None,
+                repair: None,
             },
+            Err(error) => {
+                match crate::content_workspace::bracket_problem(yaml, "", front.unwrap_or_default())
+                {
+                    Some((repair, line)) => Self::Unread {
+                        line: Some(line),
+                        repair: Some(repair),
+                    },
+                    None => Self::Unread {
+                        line: error.location().map(|place| place.line() + 1),
+                        repair: None,
+                    },
+                }
+            }
         }
     }
 
@@ -74,7 +83,9 @@ impl Properties {
                     Some(repair) => format!("{} {repair}", words(None)),
                     None => words(*line),
                 };
-                Some(format!("{why} Splat shows the note and changes nothing in them. Fix them in Obsidian."))
+                Some(format!(
+                    "{why} Splat shows the note and changes nothing in them. Fix them in Obsidian."
+                ))
             }
             _ => None,
         }
@@ -168,7 +179,10 @@ mod tests {
         let read = Properties::read(Some(&front("aliases: [Old Rook\ntags: x")));
         assert!(matches!(read, Properties::Unread { line: Some(2), .. }));
         let words = read.unread_words().unwrap_or_default();
-        assert!(words.contains("Line 2 opens a list with [ that never closes. Add ] at its end."), "{words}");
+        assert!(
+            words.contains("Line 2 opens a list with [ that never closes. Add ] at its end."),
+            "{words}"
+        );
         let read = Properties::read(Some(&front("name: Rook\ntags: harbor: north\nrole: x")));
         assert!(matches!(read, Properties::Unread { line: Some(3), .. }));
         let words = read.unread_words().unwrap_or_default();

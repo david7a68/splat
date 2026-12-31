@@ -156,7 +156,10 @@ enum WorldOrder {
     Flat(Arc<Vec<(usize, WorldRows)>>),
     List(Arc<Vec<(usize, usize)>>),
     /// A plain addition can enter this group without changing the place tree.
-    Unplaced { notes: imbl::Vector<usize>, has_place: bool },
+    Unplaced {
+        notes: imbl::Vector<usize>,
+        has_place: bool,
+    },
 }
 
 impl From<Vec<(usize, usize)>> for WorldRows {
@@ -191,8 +194,13 @@ impl WorldRows {
 
     pub fn unplaced(index: &ContentIndex, mut notes: Vec<usize>) -> Self {
         index.sort_positions(&mut notes);
-        let has_place = notes.iter().any(|&at| world::reader_field(&index.items[at].entry, "in").is_some());
-        Self(WorldOrder::Unplaced { notes: notes.into_iter().collect(), has_place })
+        let has_place = notes
+            .iter()
+            .any(|&at| world::reader_field(&index.items[at].entry, "in").is_some());
+        Self(WorldOrder::Unplaced {
+            notes: notes.into_iter().collect(),
+            has_place,
+        })
     }
 
     pub fn is_unplaced(&self) -> bool {
@@ -200,7 +208,13 @@ impl WorldRows {
     }
 
     pub fn has_unlinked_place(&self) -> bool {
-        matches!(self.0, WorldOrder::Unplaced { has_place: true, .. })
+        matches!(
+            self.0,
+            WorldOrder::Unplaced {
+                has_place: true,
+                ..
+            }
+        )
     }
 
     pub fn insert_unplaced(&mut self, index: &ContentIndex, at: usize) {
@@ -335,7 +349,9 @@ impl WorldRows {
                 .iter()
                 .find_map(|(first, rows)| Some(first + rows.first_in(of)?)),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| of.contains(number(note))),
-            WorldOrder::Unplaced { notes: rows, .. } => rows.iter().position(|&note| of.contains(number(note))),
+            WorldOrder::Unplaced { notes: rows, .. } => {
+                rows.iter().position(|&note| of.contains(number(note)))
+            }
         }
     }
 }

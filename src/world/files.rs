@@ -451,7 +451,10 @@ impl texts::Unsaved {
         } else {
             format!(" in {path}")
         };
-        format!("{target} stays because you have unsaved changes{place}. {}", self.next_step())
+        format!(
+            "{target} stays because you have unsaved changes{place}. {}",
+            self.next_step()
+        )
     }
 }
 
@@ -1149,7 +1152,8 @@ impl Files {
                 let note = note.filter(|note| note.name == moved.name);
                 let note =
                     note.ok_or_else(|| batch::Refusal::Changed.words(Path::new(&moved.from)))?;
-                moved = files.make_move(&campaign, &index, &note, &moved.to, moved.retitle, "Redo")?;
+                moved =
+                    files.make_move(&campaign, &index, &note, &moved.to, moved.retitle, "Redo")?;
                 files.follow_move(&campaign, [from, id], &moved);
                 files.say_kept(now.clone(), &moved.links.report);
                 undone = false;

@@ -427,7 +427,9 @@ pub(super) const SEVERAL: &str = " · Several notes have this name";
 
 /// A wrapping link leaves XS before its caret. Keep that inset when words end the value.
 pub(super) fn link_suffix(words: gpui::Div, end: &str) -> gpui::Div {
-    words.min_w_0().when(end.is_empty(), |words| words.pr(theme::XS))
+    words
+        .min_w_0()
+        .when(end.is_empty(), |words| words.pr(theme::XS))
 }
 
 /// The status qualifies the linked note. The comma separates it from the next note.
@@ -440,7 +442,10 @@ pub(super) fn named_link(link: kit::Link, item: &Item, end: &'static str) -> Any
         .min_w_0()
         .items_baseline()
         .child(link)
-        .child(link_suffix(kit::secondary_text(format!("({status}){end}")), end))
+        .child(link_suffix(
+            kit::secondary_text(format!("({status}){end}")),
+            end,
+        ))
         .into_any_element()
 }
 
@@ -732,7 +737,12 @@ fn inline_field(
     // Keep a short value in its line with room for the arrow and both field insets.
     // A new value and the form have the full field width.
     let original = draft.opened_with();
-    let width = if reader.form || original.is_empty() || matches!(key, InlineField::Tags | InlineField::Aliases | InlineField::Relationships) {
+    let width = if reader.form
+        || original.is_empty()
+        || matches!(
+            key,
+            InlineField::Tags | InlineField::Aliases | InlineField::Relationships
+        ) {
         FIELD_WIDTH
     } else {
         let text = kit::measure::width(window, theme::Type::Body, original);

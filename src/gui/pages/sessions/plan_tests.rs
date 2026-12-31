@@ -1449,7 +1449,10 @@ fn plan_scene_field() {
         "Oak guide.md stays because the unfinished scene “{scene}” in {owner} ({file}) links to it. Remove the link in Scene, then try Rename again."
     ));
     shell.capture_step("session-plan-scene__03-rename-refused");
-    assert_eq!([&note, &session].map(|path| fs::read(path).unwrap()), original);
+    assert_eq!(
+        [&note, &session].map(|path| fs::read(path).unwrap()),
+        original
+    );
     assert!(!root.join("NPCs/Ash guide.md").exists());
     shell.press("escape");
     shell.show_page(Page::Sessions);

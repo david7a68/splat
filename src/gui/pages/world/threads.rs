@@ -254,7 +254,11 @@ pub(super) fn render(
             }));
         let message = kit::Message::new(kit::Tone::Warning, said).detail(kit::secondary_text(help));
         column = column
-            .child(message.copy_named_draft(part("copy"), words, copy).action(discard))
+            .child(
+                message
+                    .copy_named_draft(part("copy"), words, copy)
+                    .action(discard),
+            )
             .child(kit::gap(theme::S));
     }
     let Some(key) = key else {

@@ -2765,7 +2765,10 @@ fn world_facts_questions_tick_and_undo() {
             why.contains("Charts.md") && why.contains("properties"),
             "{why}"
         );
-        assert!(why.contains("Line 2 opens a list with [ that never closes. Add ] at its end."), "{why}");
+        assert!(
+            why.contains("Line 2 opens a list with [ that never closes. Add ] at its end."),
+            "{why}"
+        );
         shell.hint_at(at.center(), "Fix them in Obsidian.");
         shell.capture_step(&format!("world-facts__{view}"));
         shell.click(name);
@@ -3340,7 +3343,11 @@ fn world_fields_are_written_in_place() {
 
         shell.press("enter");
         shell.flat_note("Wharf.md", "splat_type: location\ntags: [harbor, bridgekeeper]\naliases: [Harbor, Bridgekeeper, River]", "");
-        let pier = shell.flat_note("Pier.md", "splat_type: location\ntags: [coast, bridge]\naliases: [Coast, Bridge]", "");
+        let pier = shell.flat_note(
+            "Pier.md",
+            "splat_type: location\ntags: [coast, bridge]\naliases: [Coast, Bridge]",
+            "",
+        );
         shell.reload_index(Some(pier));
         open(shell, pier);
         edit(shell);
@@ -3349,7 +3356,10 @@ fn world_fields_are_written_in_place() {
         timer(shell);
         let file = root.join("Pier.md");
         let saved = read_note(&file);
-        assert!(!saved.contains("coast") && saved.contains("bridge"), "{saved}");
+        assert!(
+            !saved.contains("coast") && saved.contains("bridge"),
+            "{saved}"
+        );
         shell.click("Suggestions for Tags");
         shell.expect_unclipped("bridgekeeper");
         shell.click("harbor");
@@ -3370,7 +3380,10 @@ fn world_fields_are_written_in_place() {
         shell.click("Suggestions for Aliases");
         shell.click("Harbor");
         shell.press("ctrl-a ctrl-c");
-        shell.expect_clipboard("Shore;  Bridge; Harbor", "the corrected prefix keeps its spacing");
+        shell.expect_clipboard(
+            "Shore;  Bridge; Harbor",
+            "the corrected prefix keeps its spacing",
+        );
         shell.press("ctrl-z ctrl-a ctrl-c");
         shell.expect_clipboard("Shore;  Bridge", "Undo keeps the correction");
     }
@@ -3662,24 +3675,39 @@ fn world_link_status_layout() {
         let status_y = shell.expect_unclipped("Change Status").center().y;
         let warning_y = shell.expect_unclipped("Change Relationships").center().y;
         if shell.size() == default_size() {
-            check_fact_carets(shell, &[], &[
-                ("(Abandoned)", "Change Place"),
-                (" · Not found", "Change Member of"),
-                (" · Several notes have this name", "Change Relationships"),
-            ]);
+            check_fact_carets(
+                shell,
+                &[],
+                &[
+                    ("(Abandoned)", "Change Place"),
+                    (" · Not found", "Change Member of"),
+                    (" · Several notes have this name", "Change Relationships"),
+                ],
+            );
             for folder in ["North", "South"] {
-                shell.flat_note(&format!("{folder}/Guild.md"), "splat_type: organization", "");
+                shell.flat_note(
+                    &format!("{folder}/Guild.md"),
+                    "splat_type: organization",
+                    "",
+                );
             }
             let fields = "splat_type: npc\nsplat_status: alive\nsplat_part_of: ['[[Guild]]']";
             let guide = shell.flat_note("Guide.md", fields, "Keeps watch.");
             shell.open_note(guide);
             shell.settle();
-            check_fact_carets(shell, &[], &[(" · Several notes have this name", "Change Member of")]);
+            check_fact_carets(
+                shell,
+                &[],
+                &[(" · Several notes have this name", "Change Member of")],
+            );
         }
         (rows, beside, fault, lengths, warning_y - status_y)
     });
     let wrap = views.map(|view| view.4);
-    assert!(wrap.minimum > XS && wrap.full_4k.abs() <= px(1.), "a wider line fits both warnings: {wrap:?}");
+    assert!(
+        wrap.minimum > XS && wrap.full_4k.abs() <= px(1.),
+        "a wider line fits both warnings: {wrap:?}"
+    );
     let status = views.map(|&(_, _, fault, status, _)| {
         assert!(
             fault,
@@ -3762,7 +3790,10 @@ fn check_fact_carets(shell: &mut Shell, links: &[(&str, &str)], suffixes: &[(&st
             .unwrap_or_else(|| panic!("missing {words} at {button:?}"))
             .1;
         if suffix {
-            assert!((button.left() - label.right() - XS).abs() <= px(1.), "{words}: {label:?}, {button:?}");
+            assert!(
+                (button.left() - label.right() - XS).abs() <= px(1.),
+                "{words}: {label:?}, {button:?}"
+            );
         }
         let start = pixel(label.right() + XS);
         let ink = (start..pixel(button.right())).find(|&x| {
@@ -3773,7 +3804,10 @@ fn check_fact_carets(shell: &mut Shell, links: &[(&str, &str)], suffixes: &[(&st
         x - pixel(label.right())
     };
     let status = gap("Alive", shell.expect_unclipped("Change Status"), false);
-    let checks = links.iter().map(|pair| (pair, false)).chain(suffixes.iter().map(|pair| (pair, true)));
+    let checks = links
+        .iter()
+        .map(|pair| (pair, false))
+        .chain(suffixes.iter().map(|pair| (pair, true)));
     for (&(words, control), suffix) in checks {
         let button = shell.expect_unclipped(control);
         assert!(button.size.width >= crate::gui::theme::MIN_TARGET);
@@ -3827,10 +3861,14 @@ fn world_facts_layout() {
         shell.open_note(pell);
         shell.capture_layout("world-facts");
         if shell.size() == default_size() {
-            check_fact_carets(shell, &[
-                ("Emberfall", "Change Place"),
-                ("Emberfall Watch", "Change Member of"),
-            ], &[]);
+            check_fact_carets(
+                shell,
+                &[
+                    ("Emberfall", "Change Place"),
+                    ("Emberfall Watch", "Change Member of"),
+                ],
+                &[],
+            );
         }
         let text = shell.expect_bounds("Text", "the text of the note").top();
         let first = shell.expect_unclipped("Change type");
@@ -3909,7 +3947,13 @@ fn world_facts_layout() {
         shell.capture_layout("world-facts-form");
         let rows = ["Occupation", "Species"].map(|name| shell.expect_unclipped(name).top());
         shell.expect_unclipped("Done");
-        (text, text - line, moved, rows[0] == rows[1], add.center().y - first.center().y)
+        (
+            text,
+            text - line,
+            moved,
+            rows[0] == rows[1],
+            add.center().y - first.center().y,
+        )
     });
     let text = views.map(|view| view.0);
     assert!(
@@ -8683,7 +8727,9 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.capture_layout("world-thread-twins");
         shell.press("escape");
         // Alternate the words so a missed copy cannot pass with the previous clipboard.
-        for (draft, session, folder, words) in [(north, fog, "North", thread), (south, day, "South", later)] {
+        for (draft, session, folder, words) in
+            [(north, fog, "North", thread), (south, day, "South", later)]
+        {
             shell.open_draft(draft);
             shell.expect_focus(&format!("id:world-thread-copy-{session}"));
             let name = format!("thread on Ira in Session 1: Fog ({folder}/Fog.md)");
@@ -8707,9 +8753,7 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.open_draft(north);
         shell.expect_focus(COPY_NORTH);
         // The probe measures inside a button’s frame.
-        let copy = shell
-            .expect_unclipped(COPY_NORTH)
-            .dilate(HAIRLINE_WIDTH);
+        let copy = shell.expect_unclipped(COPY_NORTH).dilate(HAIRLINE_WIDTH);
         shell.expect_unclipped("Thread");
         shell.expect_contains(&format!(
             "Unfinished thread for Session 1: Fog (North/Fog.md): {thread}"
@@ -8958,7 +9002,10 @@ fn world_continuity() {
     shell.expect_no_target("Clear world search", "a place shows all its notes");
     shell.capture("world-within__direct__1200x800");
     shell.show_note(pilot);
-    shell.expect_bounds("Show open note in list", "the apprentice is in a nested place");
+    shell.expect_bounds(
+        "Show open note in list",
+        "the apprentice is in a nested place",
+    );
     shell.click("Show open note in list");
     assert!(row_shown(&mut shell, "Esen"));
     shell.click("id:nav-back");
