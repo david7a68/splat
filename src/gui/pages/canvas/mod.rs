@@ -8,7 +8,7 @@ mod properties;
 pub(crate) mod tests;
 mod text;
 mod viewport;
-pub(crate) use viewport::{key_sections, takes_zoom_keys, zoom_key};
+pub(crate) use viewport::{drag_modifiers, key_sections, takes_zoom_keys, zoom_key};
 
 use crate::canvas::{self, Board};
 use crate::design::ResultOrder;
@@ -91,6 +91,10 @@ impl Selection {
 
     fn single(&self) -> bool {
         !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
+    }
+
+    fn pair(&self) -> bool {
+        matches!(&self.mode, Selected::Cards(ids) if ids.len() == 1)
     }
 
     /// The card is selected, and no other one is.
@@ -181,6 +185,12 @@ impl Tab {
         self.selection_with(id)
             .map(Selection::members)
             .unwrap_or_else(|| HashSet::from([id.to_owned()]))
+    }
+
+    /// An act on the first card also changes the other one.
+    fn moves_with(&self, id: &str, other: &str) -> bool {
+        let chosen = Self::cards(self.selection.as_ref());
+        id == other || chosen.is_some_and(|chosen| chosen.contains(id) && chosen.contains(other))
     }
 
     fn selected(&self) -> Option<&str> {

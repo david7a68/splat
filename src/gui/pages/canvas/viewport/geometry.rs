@@ -260,6 +260,14 @@ impl Layout {
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
 
+    /// A guide has no width of its own.
+    pub fn line(&self, line: Frame) -> Rect {
+        let rect = in_file(line);
+        let size = (rect.size.map(|v| v * self.scale))
+            .max(&size(theme::HAIRLINE_WIDTH, theme::HAIRLINE_WIDTH));
+        Rect::new(rect.origin * self.scale + self.shift, size)
+    }
+
     /// An open editor uses the original card size. At an edge bring the editor
     /// inside the viewport without moving its card in the document.
     pub fn editor(&self, card: &Card, view: Rect) -> Rect {

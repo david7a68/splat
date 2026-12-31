@@ -2950,6 +2950,11 @@ Tab into long text to use the reading keys.
 
 Drag the right edge, the bottom edge or the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
 and an arrow key on the title. Save the size on release. Escape cancels a drag.
+While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
+their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet. At a low zoom, a card
+that is drawn larger than it is snaps by its left and top edges only. Ctrl
+turns the snap off, and Shift keeps the drag on one axis. **Align…** in the menu of several cards lines up their edges
+or middles, or spaces three or more evenly, with one Undo.
 Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click or Ctrl+click adds or removes a card
 from the selection. Shift+drag on empty space adds the note and text cards the box touches to the

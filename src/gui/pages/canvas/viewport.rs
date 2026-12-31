@@ -1,4 +1,5 @@
 //! The scrolling plane of a canvas and its cards.
+mod align;
 mod arrows;
 mod geometry;
 
@@ -9,6 +10,7 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
+use align::Neighbours;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
@@ -502,9 +504,9 @@ impl State {
         Some(&group.0)
     }
 
-    fn destination(&self, window: &Window) -> (i32, i32) {
+    fn destination(&self, window: &Window) -> Option<(i32, i32)> {
         let at = self.point(window.mouse_position()) - self.grab.unwrap_or_default();
-        self.layout.as_ref().expect("a drawn card").position(at)
+        Some(self.layout.as_ref()?.position(at))
     }
 }
 
@@ -562,6 +564,78 @@ impl<'a> Slide<'a> {
             )
         })
     }
+}
+
+/// Ctrl puts a card or an edge exactly where the pointer is.
+fn snaps(window: &Window, cx: &gpui::App) -> bool {
+    let held = window.modifiers();
+    !(held.control || held.secondary(cx))
+}
+
+/// The other visible cards, or groups for a group. A sync can change the file during the drag, and
+/// the last layout is for the cards before it.
+fn neighbours(tab: &super::Tab, group: bool, moves: impl Fn(&Card) -> bool) -> Neighbours {
+    let layout = tab.view.layout.as_ref();
+    let Some(layout) = layout.filter(|layout| layout.revision == tab.board.revision()) else {
+        return Neighbours::default();
+    };
+    let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
+    let cards = layout.visible(&tab.board, view, None, None);
+    let others = cards
+        .iter()
+        .filter(|card| card.is_group() == group && !moves(card));
+    let in_file = |shown: Pixels| f32::from(shown) / layout.scale;
+    Neighbours {
+        frames: others.map(Card::frame).collect(),
+        reach: in_file(theme::FOCUS_WIDTH * 3.).round() as i32,
+        least: in_file(geometry::minimum()).ceil() as i32,
+    }
+}
+
+/// Where the card that the pointer holds lands, and the lines that it snaps to. Shift keeps the
+/// drag on one axis.
+fn landing(
+    root: &SplatRoot,
+    drag: &Drag,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<((i32, i32), Vec<Frame>)> {
+    let tab = root.pages.canvas.tab()?;
+    let mut to = tab.view.destination(window)?;
+    let Some(card) = tab.board.card(&drag.id) else {
+        return Some((to, Vec::new()));
+    };
+    let mut free = [true; 2];
+    if window.modifiers().shift {
+        if to.0.abs_diff(card.x) >= to.1.abs_diff(card.y) {
+            (to.1, free[1]) = (card.y, false);
+        } else {
+            (to.0, free[0]) = (card.x, false);
+        }
+    }
+    let slide = Slide::new(root, drag, to).filter(|_| snaps(window, cx));
+    let Some(slide) = slide else {
+        return Some((to, Vec::new()));
+    };
+    let near = neighbours(tab, card.is_group(), |card| slide.position(card).is_some());
+    let frame = |to: (i32, i32)| Frame {
+        x: to.0,
+        y: to.1,
+        ..card.frame()
+    };
+    let start = frame(to);
+    if free[0] {
+        to.0 = to.0.saturating_add(near.snap_all(start, false));
+    }
+    if free[1] {
+        to.1 = to.1.saturating_add(near.snap_all(start, true));
+    }
+    let axes = [false, true]
+        .into_iter()
+        .zip(free)
+        .filter(|(_, free)| *free);
+    let guides = axes.flat_map(|(down, _)| near.guides(frame(to), down));
+    Some((to, guides.collect()))
 }
 
 fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
@@ -646,18 +720,49 @@ fn all_resized(
 }
 
 impl Grip {
-    /// The card of this handle, and how far it moves.
+    /// The card of this handle, how far its edges move, and the lines that they snap to.
     fn moved<'a>(
         &self,
         tab: &'a super::Tab,
         mouse: Point<Pixels>,
-    ) -> Option<(&'a Card, (i32, i32))> {
+        snaps: bool,
+    ) -> Option<(&'a Card, (i32, i32), Vec<Frame>)> {
         if tab.board.revision() != self.revision {
             return None;
         }
         let card = tab.board.cards().get(self.index)?;
-        let by = (mouse - self.start).map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
-        Some((card, (by.x, by.y)))
+        let moved = mouse - self.start;
+        // A click of the handle changes nothing.
+        if moved.magnitude() <= DRAG_THRESHOLD {
+            return Some((card, (0, 0), Vec::new()));
+        }
+        let by = moved.map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
+        let mut by = (by.x, by.y);
+        let mut guides = Vec::new();
+        if snaps {
+            let near = neighbours(tab, card.is_group(), |other| {
+                tab.moves_with(&card.id, &other.id)
+            });
+            let axis = |down| if down { self.axes.1 } else { self.axes.0 };
+            let frame = |by: (i32, i32)| resized(card, self.axes, by.0, by.1);
+            let edge = |by, down| near.edge(frame(by), down, axis(down));
+            // A snap must not make the card so small that its edge is no longer where it is drawn.
+            let snapped = |by: (i32, i32), down| {
+                let more = near.snap(edge(by, down), down);
+                let to = match down {
+                    true => (by.0, by.1.saturating_add(more)),
+                    false => (by.0.saturating_add(more), by.1),
+                };
+                edge(to, down).map_or(by, |_| to)
+            };
+            by = snapped(snapped(by, false), true);
+            let frame = frame(by);
+            for down in [false, true] {
+                let edge = near.edge(frame, down, axis(down));
+                guides.extend(edge.and_then(|edge| near.guide(frame, down, edge)));
+            }
+        }
+        Some((card, by, guides))
     }
 
     /// The part of an edge or a corner that takes the drag.
@@ -893,7 +998,7 @@ pub(crate) fn key_sections() -> [key_table::Section; 3] {
         key_table::Section::in_mode("On the canvas", board, BOARD_KEYS)
             .orders(&[Chord::Ctrl("+"), Chord::Ctrl("-"), Chord::Ctrl("0")])
             .note(
-                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space, or drag anywhere with the middle button, to pan. Ctrl+wheel or a pinch zooms.",
+                "Type to start a text card. Enter on a group edits its name, the arrow keys move it with its cards, Ctrl+Shift+arrows resize its frame and Delete removes only the frame. Drag empty space, or drag anywhere with the middle button, to pan. Ctrl+wheel or a pinch zooms. While you drag a card, hold Ctrl to stop it snapping to the others, or Shift to keep it on one axis.",
             ),
     ]
 }
@@ -965,6 +1070,22 @@ pub(crate) fn zoom_key(
     zoom(root, act, Some(window.mouse_position()), window);
     cx.stop_propagation();
     cx.notify();
+}
+
+/// Ctrl and Shift change where a drag lands, also while the pointer is still. The keyboard can be
+/// outside the board during a drag.
+pub(crate) fn drag_modifiers(
+    root: &mut SplatRoot,
+    _: &gpui::ModifiersChangedEvent,
+    _: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(tab) = root.pages.canvas.tab() else {
+        return;
+    };
+    if tab.view.motion.is_some() || matches!(tab.view.hand.get(), Some(Hand::Resize(_))) {
+        cx.notify();
+    }
 }
 
 fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
@@ -1585,6 +1706,36 @@ fn colors_menu(
     layer
 }
 
+fn align_menu(
+    root: &SplatRoot,
+    menu: ElementId,
+    id: &str,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> kit::LayerMenu {
+    let two = super::selection(root).is_some_and(super::Selection::pair);
+    let items = align::Align::ALL.map(|(align, name)| {
+        let id = id.to_owned();
+        let click = seen(cx, revision, move |root| {
+            let chosen = super::group(root, &id);
+            root.pages.canvas.change(|board| {
+                let cards = board.cards().iter();
+                let cards = cards.filter(|card| chosen.contains(&card.id)).collect();
+                board.move_cards(&align.places(cards))
+            });
+        });
+        let few = align.spaces() && two;
+        let item = kit::MenuItem::new(name).on_click(click);
+        let item = item.blocked(few.then_some("Select three or more cards."));
+        match align {
+            align::Align::Top | align::Align::Across => item.rule_before(),
+            _ => item,
+        }
+    });
+    let layer = kit::LayerMenu::new(menu);
+    items.into_iter().fold(layer, kit::LayerMenu::item)
+}
+
 fn fit_item(
     name: &'static str,
     cx: &Context<SplatRoot>,
@@ -1691,6 +1842,11 @@ fn with_menu(
         let layer = colors_menu(root, palette, drawn.card, revision, cx);
         return frame.child(layer.at(root.pages.canvas.viewport().menu_at));
     }
+    let align = named(&format!("align-{:?}", layout.revision), id);
+    if kit::menu::is_open(&align, window, cx) {
+        let layer = align_menu(root, align, id, revision, cx);
+        return frame.child(layer.at(root.pages.canvas.viewport().menu_at));
+    }
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         if group {
@@ -1703,11 +1859,11 @@ fn with_menu(
         if super::selection(root).is_some_and(|s| s.contains(id) && !s.single()) {
             let blocked = root.pages.canvas.viewport().several.blocked;
             let fit = fit_item("Fit these cards", cx, chosen_part);
-            let actions = vec![
-                duplicate_item(id, revision, cx).blocked(blocked),
-                color,
-                fit,
-            ];
+            let line_up = kit::MenuItem::new("Align…").on_click(move |_, window, cx| {
+                kit::menu::open_popup(align.clone(), window, cx);
+            });
+            let copy = duplicate_item(id, revision, cx).blocked(blocked);
+            let actions = vec![copy, color, line_up, fit];
             let links = std::iter::empty();
             return super::controls::card_menu(
                 root, menu, drawn.card, revision, actions, links, cx,
@@ -2317,7 +2473,7 @@ fn background(
             state.hand.set(Some(Hand::pan(event)));
         }
     });
-    let release = cx.listener(|root, event: &gpui::MouseUpEvent, _, cx| {
+    let release = cx.listener(|root, event: &gpui::MouseUpEvent, window, cx| {
         let Some(tab) = root.pages.canvas.tab() else {
             return;
         };
@@ -2331,7 +2487,8 @@ fn background(
             }
             Some(Hand::Resize(grip)) => {
                 if tab.view.scroll.bounds().contains(&event.position) {
-                    if let Some((card, by)) = grip.moved(tab, event.position) {
+                    if let Some((card, by, _)) = grip.moved(tab, event.position, snaps(window, cx))
+                    {
                         let sizes = all_resized(tab, &card.id, grip.axes, by);
                         root.pages.canvas.change(|board| board.resize(&sizes));
                     } else {
@@ -2417,17 +2574,23 @@ pub(super) fn render(
         Via::Pointer { .. } => !cx.has_active_drag(),
     });
     let pulling = state.pull().map(|(drag, pulled)| (drag.clone(), pulled));
-    let moving = state
-        .motion
-        .as_ref()
-        .filter(|_| pulling.is_none())
-        .map(|motion| {
-            let to = match motion.via {
-                Via::Keys(.., to) => to,
-                Via::Pointer { .. } => state.destination(window),
-            };
-            (motion.drag.clone(), to)
-        });
+    let moving = state.motion.as_ref().filter(|_| pulling.is_none());
+    let moving = moving.map(|motion| {
+        let to = match motion.via {
+            Via::Keys(.., to) => Some(to),
+            Via::Pointer { .. } => None,
+        };
+        (motion.drag.clone(), to)
+    });
+    let mut guides = Vec::new();
+    let moving = moving.and_then(|(drag, to)| {
+        if let Some(to) = to {
+            return Some((drag, to));
+        }
+        let (to, lines) = landing(root, &drag, window, cx)?;
+        guides = lines;
+        Some((drag, to))
+    });
     let proposal = root.pages.canvas.proposal();
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return div().into_any_element();
@@ -2573,7 +2736,12 @@ pub(super) fn render(
         Some(Hand::Box(start)) => vec![state.box_at(start, window.mouse_position())],
         Some(Hand::Resize(grip)) => {
             let tab = root.pages.canvas.tab();
-            let moved = tab.and_then(|tab| grip.moved(tab, window.mouse_position()));
+            let mouse = window.mouse_position();
+            let moved = tab.and_then(|tab| grip.moved(tab, mouse, snaps(window, cx)));
+            let moved = moved.map(|(lead, by, lines)| {
+                guides = lines;
+                (lead, by)
+            });
             // The other cards are out of view. They change on release.
             let all = moved.into_iter().flat_map(|(lead, (dx, dy))| {
                 let others = tab.and_then(|tab| tab.selection_with(&lead.id));
@@ -2652,7 +2820,11 @@ pub(super) fn render(
         .children(marked)
         .children(preview)
         .children(corner)
-        .children(selection);
+        .children(selection)
+        .children(guides.into_iter().map(|line| {
+            let line = kit::placed(div(), layout.line(line)).bg(colors().accent);
+            kit::target(line, "Alignment line")
+        }));
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
     let plane = kit::scroll::plane("canvas-scroll", &scroll, &gesture, true, help, S, plane);
     let scroll = scroll.clone();
@@ -2669,7 +2841,9 @@ pub(super) fn render(
         drop,
         move |drag: &Drag, _| (drag.revision == revision).then_some(kit::drag::Mark::Into),
         cx.listener(|root, drag: &Drag, window, cx| {
-            let to = root.pages.canvas.viewport().destination(window);
+            let Some((to, _)) = landing(root, drag, window, cx) else {
+                return;
+            };
             place(root, drag, to);
             if super::chosen(root, &drag.id) {
                 let state = root.pages.canvas.viewport();
