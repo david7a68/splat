@@ -168,7 +168,8 @@ impl CreatureDraft {
     /// Keep the destination visible after an edit clears the refusal, or after a restart.
     pub fn alternate_path(&self) -> Option<&str> {
         self.copy.as_ref()?;
-        (self.path.strip_suffix(".md") != Some(self.saved.name.as_str())).then_some(self.path.as_str())
+        (self.path.strip_suffix(".md") != Some(self.saved.name.as_str()))
+            .then_some(self.path.as_str())
     }
 
     fn title(&self) -> &str {
@@ -222,7 +223,11 @@ impl CreatureDraft {
     /// Compare and write the same version. A field the DM did not touch comes
     /// from the reviewed file, even when that file moved.
     fn proposed(&self) -> Result<String, String> {
-        let file = self.disk.change.as_ref().and_then(|change| change.text.as_deref());
+        let file = self
+            .disk
+            .change
+            .as_ref()
+            .and_then(|change| change.text.as_deref());
         self.text_on(file.unwrap_or(&self.source))
     }
 
@@ -372,7 +377,8 @@ impl Encounters {
                 .into_iter()
                 .filter_map(|(changed, label)| changed.then_some(label))
                 .collect();
-            view.facts.push(format!("Replace {} in {path}.", edited.join(", ")));
+            view.facts
+                .push(format!("Replace {} in {path}.", edited.join(", ")));
         }
         Some(view.with_error(form.error.as_deref()))
     }
@@ -500,7 +506,10 @@ impl Encounters {
                 if note_path(root, &form.path)?.exists() {
                     let stem = CopyPlan::free_stem(root, &form.saved.name)?;
                     let taken = std::mem::replace(&mut form.path, format!("{stem}.md"));
-                    return Err(format!("{taken} already exists. Save again to use {}.", form.path));
+                    return Err(format!(
+                        "{taken} already exists. Save again to use {}.",
+                        form.path
+                    ));
                 }
                 None
             }
@@ -593,7 +602,10 @@ impl Encounters {
 
     pub fn take_disk_creature(&mut self) {
         let check = self.review_files().and_then(|(open, files)| {
-            let form = open.creature.as_mut().ok_or("Open the original creature first.")?;
+            let form = open
+                .creature
+                .as_mut()
+                .ok_or("Open the original creature first.")?;
             form.confirmed(&files)
         });
         if let Err(why) = check {

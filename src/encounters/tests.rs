@@ -4090,14 +4090,21 @@ fn two_unwritten_copies_keep_their_rows_and_ids_in_either_save_order() {
         let mut desk = Desk::new();
         let mut drafts = Drafts::new(Some(desk.active.id));
         let catalogue = &desk.page.snapshot.as_ref().unwrap().catalogue;
-        let source = catalogue.entries.values().find(|e| {
-            e.entry.name == "Aboleth" && e.entry.kind == "creature"
-        }).unwrap().entry.id;
+        let source = catalogue
+            .entries
+            .values()
+            .find(|e| e.entry.name == "Aboleth" && e.entry.kind == "creature")
+            .unwrap()
+            .entry
+            .id;
         let copies = ["East", "West"].map(|name| {
             desk.page.new_encounter();
             desk.draft().name = name.into();
             let owner = desk.draft().id;
-            assert_eq!(desk.page.add_creature(Roster::Encounter, source, true), None);
+            assert_eq!(
+                desk.page.add_creature(Roster::Encounter, source, true),
+                None
+            );
             let key = desk.keys().pop().unwrap();
             desk.page.make_it_yours(&key, CreatureField::Name);
             let form = desk.page.creature_mut().unwrap();
@@ -4111,7 +4118,10 @@ fn two_unwritten_copies_keep_their_rows_and_ids_in_either_save_order() {
             desk.page.save_creature();
             assert!(desk.page.creature_form().is_none());
             assert_eq!(desk.text(path), *text);
-            assert_eq!(desk.page.row(key).unwrap().creature, Some(EntryRef::id(*id)));
+            assert_eq!(
+                desk.page.row(key).unwrap().creature,
+                Some(EntryRef::id(*id))
+            );
         };
         assert!(desk.page.resume_draft(copies[first].0));
         save(&mut desk, first, "Aboleth copy.md");
@@ -4269,8 +4279,15 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(desk.text("Moved.md"), outside);
     let view = desk.page.creature_disk().unwrap();
     assert_eq!(view.disk.unwrap().0, "Moved.md");
-    assert_eq!(view.draft, outside.replace("| Hit Points | 19 |", "| Hit Points | 20 |"));
-    assert!(view.facts.iter().any(|line| line.contains("Hit points in Moved.md")));
+    assert_eq!(
+        view.draft,
+        outside.replace("| Hit Points | 19 |", "| Hit Points | 20 |")
+    );
+    assert!(
+        view.facts
+            .iter()
+            .any(|line| line.contains("Hit points in Moved.md"))
+    );
     let fields = desk.page.creature_mut().unwrap().fields.clone();
     desk.page.creature_mut().unwrap().fields.hp = "3d".into();
     desk.page.creature_mut().unwrap().fields.body = "Wait for the signal.".into();

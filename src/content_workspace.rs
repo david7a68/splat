@@ -3775,7 +3775,13 @@ impl CopyPlan {
         stem: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
-        Self::single(source, destination, None, (&source.entry.name, stem), catalogue)
+        Self::single(
+            source,
+            destination,
+            None,
+            (&source.entry.name, stem),
+            catalogue,
+        )
     }
 
     fn single(
@@ -3785,7 +3791,14 @@ impl CopyPlan {
         file: (&str, &str),
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
-        let plan = Self::build(source, destination, destination_campaign, file, "", catalogue)?;
+        let plan = Self::build(
+            source,
+            destination,
+            destination_campaign,
+            file,
+            "",
+            catalogue,
+        )?;
         match plan.only_in_campaign {
             Some(needed) => Err(format!(
                 "{} needs {needed}, which is in this campaign only.",
@@ -3804,7 +3817,14 @@ impl CopyPlan {
         folder: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, CopyRefusal> {
-        Self::build(source, destination, destination_campaign, (name, name), folder, catalogue)
+        Self::build(
+            source,
+            destination,
+            destination_campaign,
+            (name, name),
+            folder,
+            catalogue,
+        )
     }
 
     fn build(
@@ -3885,7 +3905,8 @@ impl CopyPlan {
             .map(|id| (label(id), *id))
             .collect();
         dependencies.sort();
-        let (id, file) = Self::copy_file(&source.entry, &source.text, destination, name, stem, folder)?;
+        let (id, file) =
+            Self::copy_file(&source.entry, &source.text, destination, name, stem, folder)?;
         let mut plan = Self {
             root: destination.into(),
             shared: Vec::new(),
@@ -3941,7 +3962,8 @@ impl CopyPlan {
                 )),
                 check => check,
             })?;
-            let (id, mut file) = Self::copy_file(entry, text, &self.root, &entry.name, &entry.name, folder)?;
+            let (id, mut file) =
+                Self::copy_file(entry, text, &self.root, &entry.name, &entry.name, folder)?;
             mapping.push((entry, id));
             file.source = label;
             file.required_by = parents;

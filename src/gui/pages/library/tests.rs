@@ -6767,7 +6767,10 @@ fn share_to_package() {
     let replacement = crate::content_workspace::note_id(&western).unwrap();
     assert!(western.contains("West gate.") && western.contains(&west.to_string()));
     let one = read(&file);
-    assert_eq!(one, both.replace(&west.to_string(), &replacement.to_string()));
+    assert_eq!(
+        one,
+        both.replace(&west.to_string(), &replacement.to_string())
+    );
     shell.expect_contains("Copied West/Guard.md to Ashen Marches/Guard 2.md");
     shell.expect_contains("Copy to Ashen Marches/Guard 3.md");
     shell.click("Copy East/Guard.md to Ashen Marches");
@@ -6776,7 +6779,10 @@ fn share_to_package() {
     let eastern = read(&third);
     let replacement = crate::content_workspace::note_id(&eastern).unwrap();
     assert!(eastern.contains("East gate.") && eastern.contains(&east.to_string()));
-    assert_eq!(read(&file), one.replace(&east.to_string(), &replacement.to_string()));
+    assert_eq!(
+        read(&file),
+        one.replace(&east.to_string(), &replacement.to_string())
+    );
     shell.click("Undo copy East/Guard.md to Ashen Marches/Guard 3.md");
     loaded(&mut shell);
     assert!(!third.exists());

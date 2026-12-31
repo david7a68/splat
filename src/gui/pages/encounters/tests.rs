@@ -7667,7 +7667,10 @@ fn encounter_copy_layout() {
             assert_eq!(std::fs::read_to_string(taken).unwrap(), "Outside words.");
             let row = shell.roster_lines().pop().unwrap();
             assert_eq!(row.name, "Ember Cultist copy");
-            shell.click_through(&[&format!("id:roster-menu:{}-button", row.key), "Edit creature"]);
+            shell.click_through(&[
+                &format!("id:roster-menu:{}-button", row.key),
+                "Edit creature",
+            ]);
             shell.replace_in("Hit points", "77");
             let outside = std::fs::read_to_string(&copy).unwrap() + "\nThe gate opens.\n";
             std::fs::write(&copy, &outside).unwrap();

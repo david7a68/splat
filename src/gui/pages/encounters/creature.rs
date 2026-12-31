@@ -206,7 +206,9 @@ pub(super) fn disk(
         }
     });
     let risk = match &disk.disk {
-        Some((path, _)) if owner.is_none() && !edit => kit::message::DraftRisk::WriteTo(path.clone().into()),
+        Some((path, _)) if owner.is_none() && !edit => {
+            kit::message::DraftRisk::WriteTo(path.clone().into())
+        }
         Some(_) if !edit => kit::message::DraftRisk::Write,
         _ => kit::message::DraftRisk::Undo,
     };

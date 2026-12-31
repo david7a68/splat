@@ -1999,7 +1999,12 @@ impl Library {
                     entry.name, linked.name, linked.path
                 );
                 let label = format!("Copy {} to {place}", linked.path);
-                CampaignLink { source, stem, words, label }
+                CampaignLink {
+                    source,
+                    stem,
+                    words,
+                    label,
+                }
             })
             .collect();
         let shown = links.iter().map(CampaignLink::shown).collect();
@@ -2025,8 +2030,12 @@ impl Library {
         };
         let package = package.clone();
         let changed = "The link changed. Check the entry and try again.";
-        let link = self.campaign_links.as_ref()
-            .filter(|((file, revision, _), _)| *file == note.file() && *revision == loaded.index().revision())
+        let link = self
+            .campaign_links
+            .as_ref()
+            .filter(|((file, revision, _), _)| {
+                *file == note.file() && *revision == loaded.index().revision()
+            })
             .and_then(|(_, links)| links.iter().find(|link| link.source.id == id))
             .ok_or(changed)?;
         let at = self.entry_at(&link.source).ok_or(changed)?;
@@ -2049,7 +2058,9 @@ impl Library {
         let relative = format!("{stem}.md");
         if note_path(&package.path, &relative)?.exists() {
             self.campaign_links = None;
-            return Err(format!("{relative} already exists. Check the new destination and try again."));
+            return Err(format!(
+                "{relative} already exists. Check the new destination and try again."
+            ));
         }
         let catalogue = Catalogue::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
         let plan = CopyPlan::linked(&source, &package.path, &stem, &catalogue)?;
