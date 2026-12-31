@@ -443,6 +443,20 @@ impl State {
         let Some(tab) = self.tab() else { return };
         let board = &tab.board;
         let Mode::Text(v) = &self.mode else { return };
+        let made = self.new_text();
+        // A card that this visit made and emptied leaves the board, with its arrow.
+        if v.card.words.is_empty()
+            && let Some(id) = made.clone().filter(|id| board.card(id).is_some())
+        {
+            self.take_text();
+            if self
+                .change(|board| board.remove_cards(&[id].into()))
+                .is_some()
+            {
+                self.leave(made);
+            }
+            return;
+        }
         let new = || {
             let mut card = TextCard::new(board, v.card.at?, String::new());
             card.from.clone_from(&v.card.from);
@@ -454,7 +468,7 @@ impl State {
         fresh.words.clone_from(&v.card.words);
         let mut visit = Visit::new(fresh, Save::Dirty(SaveDeadline::edited_now(None)));
         visit.measure(board.card(&visit.card.id), window);
-        let made = self.new_text();
+        let made = made.map(|_| visit.card.id.clone());
         visit.new = made.is_some();
         self.take_text();
         self.mode = Mode::Text(Box::new(visit));

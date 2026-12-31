@@ -120,6 +120,11 @@ fn write_card(root: &mut SplatRoot, window: &Window) {
         return;
     };
     let (site, from) = (site.clone(), from.clone());
+    // Another program can have put a card at this place.
+    if let Err(why) = from.check(root) {
+        return super::error(root, why);
+    }
+    let state = &mut root.pages.canvas;
     let words = Query::parse(&state.search().query).text.trim().to_owned();
     state.search().placed();
     state.link_text(site, from.start(), words, window);

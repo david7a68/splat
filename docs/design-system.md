@@ -2965,6 +2965,7 @@ is on the canvas, link to its card. Undo leaves the note in World. Escape cancel
 With an arrow, the first choice of the picker is **Text card**. It opens the editor of a new card at that place,
 and the words in the search are its first text. **Add linked text** in the menu of one card opens the editor at once.
 Show the line to the new card before the first save. If the first card is gone by then, save the words without an arrow.
+A new card that the DM empties in the same visit leaves the board with its arrow, also after a draft review.
 
 On a board with one card, **Draw arrow** in the bar and menu and the A key all say
 `Add a second card first.` Keep **Add linked text** and **Add linked note…** available.
