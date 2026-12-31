@@ -3775,6 +3775,19 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     assert!(separated.ends_with("Later words.\n"));
     desk.load();
     assert!(desk.index.duplicate_world.is_empty());
+    // A path still names the separated file. A link by ID has only one target again.
+    let from = NoteFile::new(Uuid::from_u128(7), "NPCs/Watch.md");
+    let Go::Item(at, _) = desk.index.resolve_link("./Hob copy", Some(&from)) else {
+        panic!("a relative path still opens the copy");
+    };
+    assert_eq!(desk.index.items[at].entry.id, entry.id);
+    assert_eq!(
+        desk.index.items[desk.index.one_file(Uuid::from_u128(1)).unwrap()]
+            .entry
+            .path,
+        HOB
+    );
+
     // A link to the new id keeps it.
     desk.put("Canvases/Map.canvas", &format!(r#"{{"nodes":[{{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"{copy}","splatNoteId":"{}"}}],"edges":[]}}"#, entry.id));
     assert!(desk.undo().is_err());
@@ -3805,6 +3818,36 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     assert_eq!(log.unwrap().words, "Arrived at dusk.");
     desk.reader.save_log();
     assert!(desk.read(HOB).contains("Arrived at dusk."));
+
+    // A rule counts in the review even though only Library can separate it.
+    let rule =
+        typed(1, "Watch", "splat_rule: {}", "").replace("splat_kind: world", "splat_kind: rule");
+    let mut desk = Desk::hob(&[]);
+    desk.reader.add_to_log();
+    desk.reader.set_log_words("Keep the gate open.");
+    desk.put("A rule.md", &rule);
+    desk.load();
+    let choices = reader::separations(desk.item(HOB), &desk.index);
+    assert_eq!(choices.len(), 1);
+    let (note, ..) = &choices[0];
+    assert_eq!(note.path(), HOB);
+    desk.put("A rule.md", &rule.replace("Watch", "Scout"));
+    desk.reader.separate(note);
+    assert_eq!(desk.read(HOB), hob());
+    assert!(desk.reader.acts.refusal().unwrap().contains("A rule.md"));
+    desk.put("A rule.md", &rule);
+    desk.reader.separate(note);
+    assert_ne!(
+        Entry::parse(HOB, &desk.read(HOB)).unwrap().id,
+        Uuid::from_u128(1)
+    );
+    assert_eq!(desk.read("A rule.md"), rule);
+    desk.load();
+    assert!(desk.index.duplicate_world.is_empty());
+    let waiting = desk.reader.waiting();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].words, "Keep the gate open.");
+    assert!(waiting[0].message.contains("A rule.md"));
 }
 
 #[test]

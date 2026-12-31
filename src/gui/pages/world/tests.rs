@@ -5597,17 +5597,66 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             shell.click(check);
             let separate = "Make Garrow Watch copy.md a separate note";
             shell.scroll_into_view(separate);
-            for action in [separate, "Make Garrow Watch.md a separate note"] {
-                shell.expect_unclipped(action);
-                shell.expect_unclipped(&format!("label:{action}"));
+            shell.expect_contains("2 files share this ID.");
+            shell.expect_contains("Path links still open the same files.");
+            shell.expect_contains("A name can match several notes.");
+            for (at, action, changed, kept) in [
+                (0usize, separate, other, file),
+                (1, "Make Garrow Watch.md a separate note", file, other),
+            ] {
+                let button = shell.expect_unclipped(action);
+                let key = host.id(("world-separate", at));
+                shell.expect_unclipped(Query::under(key, "label:Separate"));
+                assert_eq!(shell.drawn_in(button), "Separate");
+                assert!(
+                    shell.drawn_words().iter().any(|(words, bounds)| {
+                        words == changed
+                            && bounds.left() >= button.right()
+                            && bounds.top() < button.bottom()
+                            && bounds.bottom() > button.top()
+                    }),
+                    "show the whole path beside {action}"
+                );
+                shell.expect_contains(&format!("{kept} keeps the ID. Save the Log draft there."));
             }
             // The message follows the content, even when no note is open. Measure the
             // reader once Check copies has opened the long note above the message.
             shell.capture_layout(&format!("{name}-repair"));
             let room = shell.update(|root, _, _| {
                 let shown = host.reader(root).showing().expect("a copy is open");
-                host.jump(root).scroll(shown).bounds().size.height
+                host.jump(root).scroll(shown).bounds().size
             });
+            // The file the reader opened now has a third claimant. Separate a file
+            // with the same name and keep the other two choices in this reader.
+            let third = "South/Garrow Watch.md";
+            outside::create(root.join(third), &before).unwrap();
+            shell.reload_index(None);
+            shell.settle();
+            shell.screen_reader();
+            shell.expect_contains("3 files share this ID.");
+            shell.expect_contains("2 files will still share the ID. The Log draft waits.");
+            for path in [file, third] {
+                let action = format!("Make {path} a separate note");
+                shell.scroll_into_view(&action);
+                let button = shell.expect_unclipped(&action);
+                shell.accessible("Button", &action);
+                assert_eq!(shell.drawn_in(button), "Separate");
+                assert!(shell.drawn_words().iter().any(|(words, bounds)| {
+                    words == path
+                        && bounds.left() >= button.right()
+                        && bounds.top() < button.bottom()
+                        && bounds.bottom() > button.top()
+                }));
+            }
+            shell.capture_layout(&format!("{name}-three"));
+            shell.click("Make South/Garrow Watch.md a separate note");
+            shell.reload_index(None);
+            shell.settle();
+            shell.expect_contains("2 files share this ID.");
+            shell.expect_target(separate, "the remaining repairs stay in the reader");
+            expect_disk(&original, &before, "the Log still waits");
+            expect_disk(&copy, &before, "the second file still has the shared ID");
+            assert_ne!(read_note(root.join(third)), before);
             shell.click(separate);
             shell.reload_index(Some(id));
             expect_disk(&original, &before, "repair does not submit the draft");
@@ -5634,8 +5683,12 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             room
         });
         assert!(
-            rooms.minimum < rooms.narrow && rooms.desktop < rooms.tall,
+            rooms.minimum.height < rooms.narrow.height && rooms.desktop.height < rooms.tall.height,
             "{name}: a taller reader shows more of the copy above the draft: {rooms:?}"
+        );
+        assert!(
+            rooms.minimum.width < rooms.desktop.width && rooms.desktop.width <= rooms.full_4k.width,
+            "{name}: a wider reader gives the paths more room: {rooms:?}"
         );
     }
 }

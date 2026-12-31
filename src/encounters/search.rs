@@ -7,7 +7,6 @@ use crate::content_workspace::DuplicateCopy;
 use crate::lookup::{ContentIndex, EntryFile, Folder, Origin};
 use crate::matching::shelf::Shelf;
 use crate::matching::{Rank, SearchIndex, asked};
-use crate::world::IdentityNoun;
 pub(super) use creatures::CreatureIndex;
 use creatures::ResultRows;
 use splat::content::creature_filter::FactIndex;
@@ -92,6 +91,7 @@ fn counted(typed: &str) -> Option<(u64, &str)> {
 }
 
 type FileList = Vec<(DuplicateCopy, String, Option<String>)>;
+type RepairSearch = (u64, String, Option<Uuid>);
 
 /// Files that share one identity, and the button that gives each its own.
 #[derive(Clone)]
@@ -112,7 +112,9 @@ pub(super) struct Finder {
     asked: Option<Asked>,
     found: Arc<Found>,
     replacing: Kept<(Revision, String), ResultRows>,
-    repairs: Kept<(u64, String), Arc<Vec<DuplicateRepair>>>,
+    repairs: Kept<RepairSearch, Arc<Vec<DuplicateRepair>>>,
+    // The only matching name can leave a group that still needs a choice.
+    pub(super) continuing: Option<(Uuid, Uuid, String)>,
 }
 
 fn starting_words(after: crate::difficulty::Difficulty) -> String {
@@ -470,12 +472,27 @@ impl Encounters {
         let Some(index) = index.filter(|index| index.campaign.is_some()) else {
             return Arc::default();
         };
-        let key = (index.generation(), self.search.trim().to_lowercase());
-        let find = |(_, words): &(_, String)| Arc::new(duplicate_repairs(&index, words));
-        kept(&mut self.finder.repairs, key, find).clone()
+        let words = self.search.trim().to_lowercase();
+        let continuing = &mut self.finder.continuing;
+        if let Some((owner, id, query)) = continuing
+            && (index.campaign.as_ref().map(|c| c.id) != Some(*owner)
+                || query.as_str() != words
+                || index.world_copies(*id).is_none())
+        {
+            *continuing = None;
+        }
+        let key = (
+            index.generation(),
+            words,
+            continuing.as_ref().map(|(_, id, _)| *id),
+        );
+        kept(&mut self.finder.repairs, key, |(_, words, id)| {
+            Arc::new(duplicate_repairs(&index, words, *id))
+        })
+        .clone()
     }
 
-    /// Give the note of one of two files with the same identity an identity of its own.
+    /// Give one file its own ID.
     pub fn separate_copy(&mut self, copy: &DuplicateCopy) {
         let Some(active) = self.active.clone() else {
             return;
@@ -487,6 +504,8 @@ impl Encounters {
             Ok(made) => made,
             Err(error) => return self.fail(error),
         };
+        self.finder.continuing =
+            (copy.count() > 2).then(|| (active.id, copy.id(), self.search.trim().to_lowercase()));
         self.acts.done(
             format!("identity:{id}"),
             change.word.clone(),
@@ -507,7 +526,11 @@ thread_local! {
     pub(super) static REPAIR_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn duplicate_repairs(index: &ContentIndex, words: &str) -> Vec<DuplicateRepair> {
+fn duplicate_repairs(
+    index: &ContentIndex,
+    words: &str,
+    continuing: Option<Uuid>,
+) -> Vec<DuplicateRepair> {
     let mut seen = BTreeSet::new();
     let mut repairs = Vec::new();
     let files = index.duplicate_world.keys();
@@ -521,35 +544,44 @@ fn duplicate_repairs(index: &ContentIndex, words: &str) -> Vec<DuplicateRepair> 
         let item = &index.items[at];
         let entry = &item.entry;
         let fights = || entry.kind == "world" && crate::world::fights(entry);
-        if !entry.name.to_lowercase().contains(words) || !(entry.kind == "creature" || fights()) {
-            continue;
-        }
         let Some(copies) = index.duplicate_copies(item) else {
             continue;
         };
-        if !seen.insert(copies.first().map(|copy| copy.path())) {
+        let id = copies[0].id();
+        if !(entry.kind == "creature" || fights())
+            || (continuing != Some(id) && !entry.name.to_lowercase().contains(words))
+            || !seen.insert(id)
+        {
             continue;
         }
-        let encounters = index.items.iter().filter(|other| {
-            other.entry.kind == "encounter"
-                && crate::library::encounter_uses_entry(&other.entry, entry)
-        });
-        let users: Vec<_> = encounters.map(|other| other.entry.name.clone()).collect();
-        let noun = IdentityNoun::of(entry).word();
-        let file = |copy: &DuplicateCopy| {
-            let path = copy.path();
-            path.rsplit('/').next().unwrap_or(path).to_owned()
-        };
-        let files = copies.iter().enumerate().map(|(at, copy)| {
-            let kept = copies.iter().find(|other| *other != copy);
-            let help = kept
-                .filter(|_| !users.is_empty())
-                .map(|kept| crate::world::duplicate_consequence(&users, &file(kept), at == 0));
-            let label = format!("Make {} a separate {noun}", file(copy));
-            (copy.clone(), label, help)
-        });
+        let count = copies.len();
+        let users = index.repair_users(id);
+        let files = copies
+            .iter()
+            .enumerate()
+            .filter(|(_, copy)| matches!(copy.kind(), "world" | "creature"))
+            .map(|(at, copy)| {
+                let help = match copies {
+                    [a, b] => {
+                        let kept = if a.path() == copy.path() { b } else { a };
+                        if users.is_empty() || kept.kind() != copy.kind() {
+                            format!("{} keeps the ID.", kept.path())
+                        } else {
+                            crate::world::duplicate_consequence(&users, kept.short_path(), at == 0)
+                        }
+                    }
+                    _ => crate::world::remaining_copies(count),
+                };
+                let kind = if copy.kind() == "world" {
+                    "note"
+                } else {
+                    "entry"
+                };
+                let label = format!("Make {} a separate {kind}", copy.short_path());
+                (copy.clone(), label, Some(help))
+            });
         repairs.push(DuplicateRepair {
-            warning: format!("These two files claim to be the same {noun}."),
+            warning: format!("{count} files share this ID."),
             files: files.collect(),
         });
     }

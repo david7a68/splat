@@ -668,6 +668,10 @@ impl Reader {
             .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str())))
     }
 
+    pub fn waiting_log(&self, id: Uuid) -> bool {
+        self.dirty().1.any(|log| log.note == id)
+    }
+
     pub fn unsaved(&self, id: Uuid) -> bool {
         self.unsaved_in(id, self.place())
     }
@@ -747,7 +751,9 @@ impl Reader {
             Waiting {
                 note,
                 part,
-                repair: copies.map(|_| format!("Check copies of {name}")),
+                repair: copies
+                    .filter(|copies| copies.iter().any(|copy| copy.kind() == "world"))
+                    .map(|_| format!("Check copies of {name}")),
                 message,
                 words,
             }
@@ -762,9 +768,22 @@ impl Reader {
             let what = format!("{} was not saved", field.name());
             lost(draft.note, Part::Field(field), name, what, &draft.words)
         });
-        let logs = logs.filter(|log| gone(&log.note)).map(|log| {
-            let what = "The Log line was not added".to_owned();
-            lost(log.note, Part::Log(log.id), &log.name, what, &log.words)
+        let logs = logs.filter_map(|log| {
+            let part = Part::Log(log.id);
+            if gone(&log.note) {
+                let what = "The Log line was not added".to_owned();
+                return Some(lost(log.note, part, &log.name, what, &log.words));
+            }
+            let item = &index.items[index.position(log.note)?];
+            if edit::editable(item, index) {
+                return None;
+            }
+            let path = &item.entry.path;
+            let message = format!(
+                "{path} now has the ID for “{}”. Copy the Log draft to a World note.",
+                log.name
+            );
+            Some(wait(log.note, part, &log.name, log.words.clone(), message))
         });
         let mut waiting: Vec<_> = fields.chain(logs).collect();
         for (&(owner, note), draft) in self.texts.links.borrow().iter() {
@@ -1067,15 +1086,29 @@ impl Reader {
         }
     }
 
-    /// Gives one of two files with one id its own id.
+    /// Keep the repair open on a remaining World note until only one file has the ID.
     pub fn separate(&mut self, copy: &DuplicateCopy) {
         let Some(campaign) = self.campaign.clone() else {
             return;
         };
         match new_identity(&self.texts, &campaign, copy) {
             Ok((change, id)) => {
-                self.record(&campaign, id, change);
-                self.nav = Some(Nav::Show(id));
+                let object = self.record(&campaign, id, change);
+                let next = self
+                    .index
+                    .as_ref()
+                    .and_then(|index| index.world_copies(copy.id()))
+                    .filter(|copies| copies.len() > 2)
+                    .and_then(|copies| {
+                        copies
+                            .iter()
+                            .find(|other| other.kind() == "world" && other.path() != copy.path())
+                    });
+                let show = next.map_or(id, |other| note_id(other.path()));
+                if show != id {
+                    self.elsewhere.push((object, show));
+                }
+                self.nav = Some(Nav::Show(show));
             }
             Err(why) => {
                 self.reload.add(Changed::Everything);
@@ -2701,30 +2734,24 @@ impl Reader {
     }
 }
 
-/// The buttons that give one of two files with one id its own id, first the one to choose.
+/// The path and the shared ID are different ways to reach a note.
 pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, String, String)> {
-    let mut copies = index
-        .duplicate_copies(item)
-        .map(<[_]>::to_vec)
-        .unwrap_or_default();
-    let file = |copy: &DuplicateCopy| copy.root().join(copy.path());
-    let first = crate::content_workspace::duplicate_repair_path(copies.iter().map(file));
-    copies.sort_by_key(|copy| Some(file(copy)) != first);
-    let paths: Vec<_> = copies.iter().map(|copy| copy.path().to_owned()).collect();
-    let consequence = |at: usize| match (at, paths.as_slice()) {
-        (0, [_, other, ..]) => format!("Existing links keep {other}."),
-        (_, [other, ..]) => format!("Existing links will then use {other}."),
-        _ => String::new(),
+    let Some(copies) = index.duplicate_copies(item) else {
+        return Vec::new();
     };
-    copies
-        .into_iter()
-        .enumerate()
-        .map(|(at, copy)| {
-            let file = copy.path().rsplit('/').next().unwrap_or(copy.path());
-            let label = format!("Make {file} a separate note");
-            (copy, label, consequence(at))
-        })
-        .collect()
+    let mut choices = Vec::new();
+    for copy in copies.iter().filter(|copy| copy.kind() == "world") {
+        let help = match copies {
+            [a, b] => {
+                let other = if a.path() == copy.path() { b } else { a };
+                format!("{} keeps the ID.", other.path())
+            }
+            _ => remaining_copies(copies.len()),
+        };
+        let label = format!("Make {} a separate note", copy.short_path());
+        choices.push((copy.clone(), label, help));
+    }
+    choices
 }
 
 pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown {

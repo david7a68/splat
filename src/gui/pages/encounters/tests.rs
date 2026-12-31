@@ -6526,6 +6526,62 @@ splat_encounter: {slots: {actor_one: {party_slot: lead}, actor_two: {party_slot:
 }
 
 #[test]
+fn creature_copies_keep_their_paths_and_the_next_choice_in_the_finder() {
+    let views = crate::gui::harness::layouts("creature-copies", Seed::Campaign, |shell| {
+        let id = splat::character::stable_id("watch-hound");
+        let campaign = shell.campaign().path;
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: creature\nsplat_name: Watch Hound\nsplat_creature: {{size: medium, type: beast}}\nsplat_stats:\n  max_hp: {{value: 9}}\n  armor_class: {{value: 12}}\n"
+        );
+        for folder in ["North", "South", "East"] {
+            let path = format!("{folder}/Watch Hound.md");
+            let name = if folder == "East" {
+                "East Watch"
+            } else {
+                "Watch Hound"
+            };
+            let fields = fields.replace("Watch Hound", name);
+            let text = splat::content::formats::fixture(&path, &fields, "").unwrap();
+            crate::test_support::write_note_fixture(&campaign, &path, None, &text).unwrap();
+        }
+        shell.focus_window_again();
+        shell.reload_index(None);
+        ready(shell);
+        open_encounter(shell, "Shrine of Cinders");
+        shell.screen_reader();
+        shell.type_in("Find a creature or party member", "East Watch");
+        reads_done(shell);
+        shell.expect_contains("3 files share this ID.");
+        shell.expect_contains("2 files will still share the ID.");
+        shell.capture_layout("encounter-creature-copies");
+        let roster = shell.expect_unclipped("id:encounter-roster-drop").size;
+        let action = |folder: &str| format!("Make {folder}/Watch Hound.md a separate entry");
+        for folder in ["North", "South", "East"] {
+            let button = action(folder);
+            shell.scroll_into_view(&button);
+            let bounds = shell.expect_unclipped(&button);
+            shell.accessible("Button", &button);
+            assert_eq!(shell.drawn_in(bounds), "Separate");
+            shell.expect_words(&format!("{folder}/Watch Hound.md"));
+        }
+        shell.click(&action("East"));
+        reads_done(shell);
+        shell.expect_contains("2 files share this ID.");
+        shell.expect_target(&action("North"), "keep repairing the group");
+        shell.expect_target(&action("South"), "keep repairing the group");
+        shell.expect_no_target(&action("East"), "this copy now has its own ID");
+        shell.replace_in("Find a creature or party member", "Guard");
+        shell.expect_no_target(&action("North"), "a different search ends the repair");
+        roster
+    });
+    assert!(views.minimum.height < views.narrow.height);
+    assert!(views.desktop.height < views.tall.height);
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
+}
+
+#[test]
 fn same_named_creatures_show_their_files_for_add_and_replacement() {
     use crate::gui::pages::run::tests::{HOUND_ATTACKS, twin_hounds};
 

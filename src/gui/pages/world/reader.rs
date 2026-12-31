@@ -630,7 +630,7 @@ pub(crate) fn render_reader(
     let log = host.reader(root).log_view(item, index);
     host.reader(root).form_focused = (log.is_some() && log_focused) || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
-    column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
+    column = column.child(faults(root, host, item, index, facts.warnings.clone(), cx));
     if !stories::is_story(item) && !duplicate {
         column = column.children(super::stories::for_note(index, at, host, cx));
     }
@@ -1559,6 +1559,7 @@ fn log_field(
 
 /// What is wrong with the file of a note, and the acts that repair it.
 fn faults(
+    root: &SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
@@ -1602,22 +1603,42 @@ fn faults(
         }
         column = column.child(message);
     }
-    let copies = crate::world::reader::separations(item, index);
-    if !copies.is_empty() {
-        column = column.child(warning("These two files claim to be the same note."));
-    }
-    for (at, (copy, label, consequence)) in copies.into_iter().enumerate() {
-        let separate = button(("world-separate", at).into(), label);
-        let separate = separate.on_click(on_note(cx, host, id, move |reader, _| {
-            reader.separate(&copy)
-        }));
-        column = column.child(
-            kit::v_flex()
-                .pl(theme::S + theme::ICON_SLOT)
-                .gap(theme::XS)
-                .child(kit::button::line([separate]))
-                .child(kit::help(consequence)),
+    if let Some(group) = index.duplicate_copies(item) {
+        let count = group.len();
+        let shared = group[0].id();
+        let log = root.app.world_page.reader.waiting_log(shared)
+            || root.app.lookup.reader.waiting_log(shared);
+        let mut words = format!(
+            "{count} files share this ID. Path links still open the same files. A name can match several notes."
         );
+        if group.iter().any(|copy| copy.kind() != "world") {
+            words.push_str(" Repair other kinds of entries in Library.");
+        }
+        column = column.child(warning(words));
+        for (at, (copy, label, mut consequence)) in crate::world::reader::separations(item, index)
+            .into_iter()
+            .enumerate()
+        {
+            if log {
+                if count > 2 {
+                    consequence.push_str(" The Log draft waits.");
+                } else if group.iter().all(|file| file.kind() == "world") {
+                    consequence.push_str(" Save the Log draft there.");
+                } else {
+                    consequence.push_str(" Copy the Log draft to a World note.");
+                }
+            }
+            let path = copy.path().to_owned();
+            let separate = button(("world-separate", at).into(), "Separate".to_owned())
+                .name(label)
+                .on_click(on_note(cx, host, id, move |reader, _| {
+                    reader.separate(&copy)
+                }));
+            column = column.child(
+                kit::button::file_choice(separate, path, Some(consequence))
+                    .pl(theme::S + theme::ICON_SLOT),
+            );
+        }
     }
     column.children(warnings.into_iter().map(warning))
 }
