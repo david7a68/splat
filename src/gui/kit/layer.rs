@@ -211,6 +211,11 @@ pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement 
 pub(super) enum Side {
     Below,
     Above,
+    /// Leave the other choices visible when the hint fits beyond them.
+    List {
+        before: Option<Pixels>,
+        after: Pixels,
+    },
 }
 
 pub(super) fn passive_at(
@@ -323,11 +328,19 @@ fn placed_layer(
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
             let right = room.right() - size.width;
             let x = trigger.left().min(right).max(room.left());
-            let prefer_above = origin == Origin::Passive(Side::Above) && size.height <= above;
-            let y = if !prefer_above && (size.height <= below || below >= above) {
-                trigger.bottom() + XS
-            } else {
-                trigger.top() - XS - size.height
+            let down = trigger.bottom() + XS;
+            let up = trigger.top() - XS - size.height;
+            let y = match origin {
+                Origin::Passive(Side::List { after, .. }) if after + size.height <= below => {
+                    down + after
+                }
+                Origin::Passive(Side::List {
+                    before: Some(before),
+                    ..
+                }) if before + size.height <= above => up - before,
+                Origin::Passive(Side::Above) if size.height <= above => up,
+                _ if size.height <= below || below >= above => down,
+                _ => up,
             };
             let position = point(x.round(), y.round());
             if at_line {

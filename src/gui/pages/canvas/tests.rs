@@ -3518,6 +3518,7 @@ fn selected_cards_move_and_leave_together() {
     shell.expect_contains("Duplicate only text cards.");
     assert_eq!(shell.expect_unclipped("Edit Mara Venn").center(), mara);
     assert_eq!(read(&mut shell, BOARD), before);
+    let rest = shell.expect_unclipped("Group").center();
     shell.click("Group");
     let area = shell.expect_unclipped("Canvas area");
     let frame = shell.bounds("Canvas item ").unwrap();
@@ -3557,6 +3558,17 @@ fn selected_cards_move_and_leave_together() {
         .map(|node| node["id"].as_str().unwrap())
         .collect();
     assert_eq!(held, ["mara", "reach"]);
+    // The cards are still selected. A resize of the group shows and changes the group alone.
+    let grip = shell.expect_bounds("Resize the height of The ferry", "the lower edge");
+    let grip = area.intersect(&grip).origin + point(px(18.), px(8.));
+    shell.hold_and_move(grip, grip + point(px(0.), px(20.)));
+    let previews = crate::gui::kit::probe::names();
+    let previews = previews.iter().filter(|name| *name == "Selection preview");
+    assert_eq!(previews.count(), 1, "the preview of the group");
+    shell.press("escape");
+    shell.release(grip);
+    // The zoom below keeps the point under the pointer.
+    hover(&mut shell, rest);
     shell.capture("world-canvas__group__1200x800");
     // The cards leave the name free in a small view too.
     shell.press("ctrl-- ctrl-- ctrl-- ctrl-- ctrl--");
@@ -3773,6 +3785,133 @@ fn selected_cards_move_and_leave_together() {
     assert_eq!(nodes(&mut shell)[0]["label"], "The ferry");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), changed);
+    // Two groups, with the name of the lower one on the ground of the upper one.
+    let group = |id: &str, label: &str, x: i32, width: i32| json!({"id":id,"type":"group","label":label,"x":x,"y":0,"width":width,"height":120});
+    let groups = json!({"nodes": [
+        group("low", "South ferry", 120, 400), group("up", "A", 0, 300), text("one", 300, 300)
+    ]});
+    write(&mut shell, BOARD, &groups.to_string());
+    shell.focus_window_again();
+    shell.press("escape ctrl-0");
+    let ids = |shell: &mut Shell| -> Vec<String> {
+        let ids = nodes(shell).into_iter();
+        ids.map(|node| node["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let name = shell.text_bounds(|text| text == "South ferry").unwrap();
+    let name = name.center();
+    for way in ["click", "menu", "Find a card", "ctrl-alt-up"] {
+        match way {
+            "click" => shell.click_at(name),
+            "menu" => shell.button_at(name, gpui::MouseButton::Right, Default::default()),
+            "Find a card" => pick_card(&mut shell, "South ferry"),
+            keys => {
+                shell.click("Canvas item one");
+                shell.press(keys);
+            }
+        }
+        if way == "menu" {
+            shell.click(Query::menu("Remove group"));
+        } else {
+            shell.expect_focus("Canvas item South ferry");
+            assert_eq!(
+                selected(&mut shell),
+                None,
+                "{way}: a group has the keyboard only"
+            );
+            shell.press("delete");
+        }
+        assert_eq!(ids(&mut shell), ["up", "one"], "{way}");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), groups.to_string(), "{way}");
+    }
+    // A new group takes in no card, so a move of it moves nothing else.
+    let one = shell.expect_unclipped("Canvas item one").origin - point(px(20.), px(20.));
+    shell.button_at(one, gpui::MouseButton::Right, Default::default());
+    shell.click("Add group here…");
+    shell.type_text("Far bank");
+    shell.press("enter right");
+    let mut moved = nodes(&mut shell);
+    moved.retain(|node| node["label"] != "Far bank");
+    assert_eq!(json!(moved), groups["nodes"]);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), groups.to_string());
+    // The top handle of a group lies over the name of another one, which keeps its click.
+    let near = json!({"nodes": [
+        group("north", "North ferry", 0, 400), group("south", "South ferry", 0, 400),
+        text("one", 0, 300), text("two", 200, 300)
+    ]});
+    let shifted = |down: i32| {
+        let mut near = near.clone();
+        near["nodes"][1]["y"] = json!(down);
+        near.to_string()
+    };
+    write(&mut shell, BOARD, &shifted(24));
+    shell.focus_window_again();
+    pick_card(&mut shell, "South ferry");
+    let name = shell.text_bounds(|text| text == "North ferry").unwrap();
+    let handle = shell.expect_unclipped("Resize the top of South ferry");
+    assert!(handle.contains(&name.center()), "{handle:?} over {name:?}");
+    shell.click_at(name.center());
+    shell.expect_focus("Canvas item North ferry");
+    shell.press("delete");
+    assert_eq!(ids(&mut shell), ["south", "one", "two"]);
+    shell.press("ctrl-z");
+    // An arrow goes to the group whose name shows under the pointer.
+    write(&mut shell, BOARD, &shifted(-16));
+    shell.focus_window_again();
+    shell.click("Canvas item one");
+    shell.click("Draw arrow");
+    let name = shell.text_bounds(|text| text == "North ferry").unwrap();
+    shell.click_at(name.center());
+    shell.expect_unclipped("Arrow label (optional)");
+    shell.press("enter");
+    let saved = board(&mut shell);
+    assert_eq!(&*saved.edges()[0].to, "north");
+    shell.press("ctrl-z escape");
+    // A second Delete does not reach the cards that made the group.
+    shell.click("Canvas item one");
+    let two = shell.expect_unclipped("Canvas item two").center();
+    shell.click_at_with(two, shift);
+    shell.click("Group");
+    shell.type_text("Pier");
+    shell.press("enter delete delete");
+    assert_eq!(ids(&mut shell), ["north", "south", "one", "two"]);
+    shell.press("ctrl-z ctrl-z");
+    // The handles of the smallest group are full targets, and none is on another.
+    let small = json!({"nodes": [
+        {"id":"small","type":"group","label":"Isle","x":400,"y":400,"width":120,"height":60}
+    ]});
+    write(&mut shell, BOARD, &small.to_string());
+    shell.focus_window_again();
+    shell.press("escape");
+    for _ in 0..8 {
+        shell.press("ctrl--");
+    }
+    pick_card(&mut shell, "Isle");
+    let handles = [
+        "Resize the left of",
+        "Resize the top of",
+        "Resize the width of",
+        "Resize the height of",
+        "Resize the top left of",
+        "Resize the top right of",
+        "Resize the bottom left of",
+        "Resize",
+    ];
+    let handles = handles.map(|name| shell.expect_unclipped(&*format!("{name} Isle")));
+    for (n, handle) in handles.iter().enumerate() {
+        let size = handle.size;
+        assert!(size.width >= px(24.) && size.height >= px(24.), "{size:?}");
+        let next = &handles[n + 1..];
+        assert!(
+            !next
+                .iter()
+                .any(|other| handle.inset(px(0.1)).intersects(other)),
+            "{n}"
+        );
+    }
+    shell.capture("world-canvas__small-group__1200x800");
     let mut shell = world("canvas-clipped-box", 1200., 800.);
     let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), S);
     shell.drag(gap, gap - point(px(300.), px(0.)));
@@ -4798,6 +4937,80 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         shell.press("escape");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+    // A copy has the saved words of a card and the fields that Splat does not read.
+    let copy = shell.campaign().path.join("Canvases/Low water copy.canvas");
+    let plugin = original.replacen('{', "{ \"plugin\" : { \"slot\" : 1.00 },", 1);
+    write(&mut shell, BOARD, &plugin);
+    shell.focus_window_again();
+    shell.click("Card Mara Venn");
+    shell.press("escape");
+    shell.type_text("Ask the ferryman");
+    shell.right_click("Low water");
+    shell.expect_unclipped(Query::menu("Remove canvas"));
+    shell.capture("world-canvas__duplicate-tab-menu__1200x800");
+    shell.click(Query::menu("Duplicate…"));
+    shell.expect_focus("Canvas name");
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy", "the free name is selected");
+    shell.press("escape");
+    shell.expect_no_target("Canvas name", "Escape closes the form");
+    assert!(!copy.exists());
+    let synced = ["copy", "COPY 2", "copy 4"].map(|end| format!("Canvases/Low water {end}.canvas"));
+    for file in &synced {
+        write(&mut shell, file, "{}");
+    }
+    shell.right_click("Low water");
+    shell.click(Query::menu("Duplicate…"));
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy 3", "the first name that sync left free");
+    shell.press("escape");
+    let folder = shell.campaign().path;
+    for file in synced {
+        splat_campaign::file_batch::remove_read(&folder.join(file), b"{}").unwrap();
+    }
+    let source = read(&mut shell, BOARD);
+    assert!(source.contains("Ask the ferryman") && source.contains(r#"{ "slot" : 1.00 }"#));
+    for (width, height) in [(960., 640.), (1200., 800.)] {
+        shell.resize(width, height);
+        shell.click("More actions for Low water");
+        shell.expect_unclipped(Query::menu("Remove canvas"));
+        shell.capture(&format!("world-canvas__duplicate-menu__{width}x{height}"));
+        shell.click(Query::menu("Duplicate canvas…"));
+        shell.expect_unclipped("Canvas name");
+        shell.expect_unclipped("Duplicate");
+        shell.capture(&format!("world-canvas__duplicate__{width}x{height}"));
+        shell.click("Cancel");
+        assert!(!copy.exists());
+    }
+    shell.choose_menu("More actions for Low water", "Duplicate canvas…");
+    shell.replace_in("Canvas name", "Low water");
+    shell.press("enter");
+    shell.expect_contains("You already have a canvas named Low water.");
+    shell.replace_in("Canvas name", "Low water copy");
+    write(&mut shell, BOARD, &original);
+    shell.press("enter");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert!(!copy.exists() && read(&mut shell, BOARD) == original);
+    // The board shows this change, so the copy has it, to the byte.
+    let source = format!("\r\n {source}\r\n");
+    write(&mut shell, BOARD, &source);
+    shell.focus_window_again();
+    shell.press("enter");
+    shell.expect_unclipped("More actions for Low water copy");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), source);
+    shell.expect_unclipped("Undo create canvas “Low water copy”");
+    shell.right_click("Low water");
+    shell.click(Query::menu("Duplicate…"));
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Low water copy 2", "the first copy has its name");
+    shell.press("escape");
+    shell.click("Low water copy");
+    shell.press("ctrl-z");
+    assert!(!copy.exists() && read(&mut shell, BOARD) == source);
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    // The new card moved the board.
+    pick_card(&mut shell, "Mara Venn");
     shell.click("Card Mara Venn");
     // Five separate releases make five steps, with one result on the canvas.
     let mut positions = vec![original.clone()];

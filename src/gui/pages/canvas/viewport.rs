@@ -248,6 +248,14 @@ impl State {
         self.layout.as_ref().map_or(1., |layout| layout.scale)
     }
 
+    /// Free space of this size. The view stays.
+    fn vacancy(&self, board: &Board, selected: Option<&str>, size: (i32, i32)) -> (i32, i32) {
+        self.layout.as_ref().map_or((0, 0), |layout| {
+            let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
+            layout.vacancy(board, selected, view, size)
+        })
+    }
+
     pub(super) fn suggest(
         &mut self,
         board: &Board,
@@ -271,7 +279,7 @@ impl State {
             };
         };
         let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
-        let at = layout.vacancy(board, selected, view, size);
+        let at = self.vacancy(board, selected, size);
         let (rect, _) = layout.overlay(view, Some(at), size);
         let shift = rect.origin
             - (point(px(at.0 as f32), px(at.1 as f32)) * layout.scale
@@ -621,7 +629,17 @@ impl Grip {
         };
         let edge = self.axes.0 == 0 || self.axes.1 == 0;
         let arrows = arrows.clone();
-        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+            // The name of another group keeps its press. The board under the handle takes it.
+            if let Some(tab) = root.pages.canvas.tab()
+                && let Some(layout) = &tab.view.layout
+                && let cards = tab.board.cards()
+                && let Some(own) = cards.get(self.index).filter(|card| card.is_group())
+                && let at = tab.view.point(event.position)
+                && group_named_at(cards, layout, at, window).is_some_and(|card| card.id != own.id)
+            {
+                return;
+            }
             let state = root.pages.canvas.viewport();
             // An arrow that leaves the card keeps its own target.
             if edge && let Some(arrow) = arrows.pressed(state.point(event.position), self.revision)
@@ -712,10 +730,15 @@ fn group_grips(
     };
     let rect = layout.rect(card);
     let target = theme::MIN_TARGET;
-    let span = |axis: i32, from: Pixels, to: Pixels| match axis {
-        -1 => (from + XS - target, from + XS),
-        0 => (from + XS, to - XS),
-        _ => (to - XS, to - XS + target),
+    let span = |axis: i32, from: Pixels, to: Pixels| {
+        // The edge of a small frame goes past it, and the corners go with it.
+        let more = ((target - (to - from - XS * 2.)) / 2.).max(px(0.));
+        let (from, to) = (from + XS - more, to - XS + more);
+        match axis {
+            -1 => (from - target, from),
+            0 => (from, to),
+            _ => (to, to + target),
+        }
     };
     let title = card.caption();
     let axes = [
@@ -1408,17 +1431,27 @@ fn seen(
     })
 }
 
-fn card_hit(r: Bounds<Pixels>, group: bool, at: Point<Pixels>) -> bool {
-    r.contains(&at)
-        && (!group
-            || at.y < r.top() + Type::Strong.line_px() + XS * 2.
-            || !r.inset(S).contains(&at))
+/// The group whose name or border is at this point. A name goes before the border of another group,
+/// as it does for a drag.
+fn group_at<'a>(
+    cards: &'a [Card],
+    layout: &geometry::Layout,
+    at: Point<Pixels>,
+    window: &Window,
+) -> Option<&'a Card> {
+    let border = |card: &&Card| {
+        let rect = layout.rect(card);
+        card.is_group() && rect.contains(&at) && !rect.inset(S).contains(&at)
+    };
+    let named = group_named_at(cards, layout, at, window);
+    named.or_else(|| cards.iter().rfind(border))
 }
 
 fn remove_group(root: &mut SplatRoot, id: &str) {
     let state = &mut root.pages.canvas;
     if state.change(|board| board.remove_group(id)).is_some() {
-        state.resume();
+        // A second Delete must not reach a selected card.
+        state.select(None);
     }
 }
 
@@ -1470,16 +1503,18 @@ fn group_name(card: &Card, layout: &geometry::Layout, window: &Window) -> Option
 }
 
 /// The group whose name is at this point of the board.
-fn group_named_at(
-    board: &Board,
+fn group_named_at<'a>(
+    cards: &'a [Card],
     layout: &geometry::Layout,
     at: Point<Pixels>,
     window: &Window,
-) -> Option<String> {
-    let mut cards = board.cards().iter().rev();
-    let found =
-        cards.find(|card| group_name(card, layout, window).is_some_and(|name| name.contains(&at)));
-    found.map(|card| card.id.clone())
+) -> Option<&'a Card> {
+    cards.iter().rfind(|card| {
+        // Only a group under the point has its name measured.
+        card.is_group()
+            && layout.rect(card).contains(&at)
+            && group_name(card, layout, window).is_some_and(|name| name.contains(&at))
+    })
 }
 
 fn colors_menu(
@@ -1581,8 +1616,14 @@ fn with_menu(
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         let state = root.pages.canvas.viewport();
         let at = state.point(event.position);
-        if !card_hit(rect, group, at) {
-            return;
+        if group {
+            // Another group can have its name or its border here.
+            let tab = root.pages.canvas.tab();
+            let hit = tab.zip(tab.and_then(|tab| tab.view.layout.as_ref()));
+            let hit = hit.and_then(|(tab, layout)| group_at(tab.board.cards(), layout, at, window));
+            if hit.is_none_or(|card| card.id != target) {
+                return;
+            }
         }
         // A pending placement owns the pan that Escape must reverse.
         if matches!(root.pages.canvas.mode, Mode::Browse)
@@ -1763,7 +1804,7 @@ fn imported(
             if let Some(preview) = background.as_deref().and_then(image) {
                 group = group.child(div().absolute().inset_0().child(preview));
             }
-            let (ty, inset) = group_caption(if choosing { 0. } else { layout.scale });
+            let (ty, inset) = group_caption(layout.scale);
             let caption = kit::text::one_line(ty, colors().text, label.clone()).px(inset);
             let caption = caption.when(ty == Type::Strong, |name| name.py(XS));
             // The name is the handle of the group.
@@ -2047,12 +2088,24 @@ fn background(
         let group =
             kit::MenuItem::new("Add group here…").on_click(seen(cx, revision, move |root| {
                 // Room for the name and two cards side by side.
-                let frame = Frame {
+                let mut frame = Frame {
                     x: at.0,
                     y: at.1,
                     width: CARD_WIDTH * 2 + GAP * 3,
                     height: CARD_HEIGHT + GAP * 3,
                 };
+                // A card in the frame would go with the group, so a new group has none.
+                if let Some(tab) = root.pages.canvas.tab()
+                    && tab
+                        .board
+                        .cards()
+                        .iter()
+                        .any(|card| frame.holds(card.frame()))
+                {
+                    (frame.x, frame.y) =
+                        tab.view
+                            .vacancy(&tab.board, None, (frame.width, frame.height));
+                }
                 super::controls::add_group(root, |board| board.add_group(frame, frame));
             }));
         let paste = kit::MenuItem::new("Paste")
@@ -2107,7 +2160,13 @@ fn background(
             && !event.modifiers.shift
             && let Some(tab) = canvas.tab()
             && let Some(layout) = &tab.view.layout
-            && group_named_at(&tab.board, layout, tab.view.point(event.position), window).is_some()
+            && group_named_at(
+                tab.board.cards(),
+                layout,
+                tab.view.point(event.position),
+                window,
+            )
+            .is_some()
         {
             return;
         }
@@ -2149,8 +2208,9 @@ fn background(
             && current
             && matches!(state.mode, Mode::Browse)
             && let Some(tab) = state.tab()
-            && let Some(group) = group_named_at(&tab.board, &layout, point, window)
+            && let Some(group) = group_named_at(tab.board.cards(), &layout, point, window)
         {
+            let group = group.id.clone();
             state.open_group(&group);
             cx.notify();
         } else if event.click_count() == 2 && free && current {
@@ -2178,8 +2238,7 @@ fn background(
             state.select(None);
             // The name or the border of a group gives it the keyboard, and shows its handles.
             let cards = state.tab().map_or(&[][..], |tab| tab.board.cards());
-            let hit = |card: &&Card| card.is_group() && card_hit(layout.rect(card), true, point);
-            let group = cards.iter().rfind(hit).filter(|_| current);
+            let group = group_at(cards, &layout, point, window).filter(|_| current);
             if let Some(group) = group.map(|card| card.id.clone()) {
                 state.viewport().resume(&group);
             }
@@ -2401,7 +2460,7 @@ pub(super) fn render(
         .and_then(|(id, side)| Some((layout.rect(board.card(id)?), side)));
     let marked = pulling.as_ref().and_then(|(drag, _)| {
         let at = tab.view.point(window.mouse_position());
-        let target = arrows::card_at(&layout, &cards, at)?;
+        let target = arrows::card_at(&layout, &cards, at, window)?;
         if drag.id == target.id || !view.contains(&at) {
             return None;
         }
@@ -2443,7 +2502,7 @@ pub(super) fn render(
     let empty = board.cards().is_empty() && matches!(root.pages.canvas.mode, Mode::Browse);
     let state = root.pages.canvas.viewport();
     let at = state.point(window.mouse_position());
-    state.pointed = arrows::card_at(&layout, &cards, at)
+    state.pointed = arrows::card_at(&layout, &cards, at, window)
         .filter(|_| view.contains(&at))
         .map(|card| card.id.clone());
     if room.width == Pixels::ZERO {
@@ -2458,8 +2517,10 @@ pub(super) fn render(
             let moved = tab.and_then(|tab| grip.moved(tab, window.mouse_position()));
             // The other cards are out of view. They change on release.
             let all = moved.into_iter().flat_map(|(lead, (dx, dy))| {
-                let seen = cards.iter();
-                let seen = seen.filter(|card| card.id == lead.id || super::chosen(root, &card.id));
+                let others = tab.and_then(|tab| tab.selection_with(&lead.id));
+                let seen = cards.iter().filter(move |card| {
+                    card.id == lead.id || others.is_some_and(|others| others.contains(&card.id))
+                });
                 seen.map(move |card| resized(card, grip.axes, dx, dy))
             });
             all.map(|frame| layout.frame(frame)).collect()

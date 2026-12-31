@@ -167,17 +167,17 @@ pub(crate) fn forget_on_move() -> impl IntoElement {
 pub(super) fn whole_words(
     words: SharedString,
     at: Bounds<Pixels>,
-    keyboard: Option<(&gpui::ElementId, Pixels)>,
+    keyboard: Option<(&gpui::ElementId, Pixels, super::layer::Side)>,
 ) -> AnyElement {
     // Equal words can be cut twice in one row, so the place is the name.
     let id = format!("whole-words-{:?}", at.origin);
     let place = div().id(SharedString::from(id)).size_full();
     place
-        .when_some(keyboard, |place, (id, gap)| {
+        .when_some(keyboard, |place, (id, gap, side)| {
             let whole = words.clone();
             place
                 .relative()
-                .child(super::layer::passive(id, move |width, height| {
+                .child(super::layer::passive_at(id, side, move |width, height| {
                     // The label's ellipsis also applies here. Let the hint use every line that fits.
                     let room = height - (gap + XS + HAIRLINE_WIDTH) * 2.;
                     let lines = (room / Type::Small.line_px()).max(1.) as usize;

@@ -6,7 +6,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
@@ -185,15 +185,18 @@ fn tabs(
         };
         let remove = std::rc::Rc::new(on_tab(|root, _, open| remove_canvas(root, open)));
         let edit = std::rc::Rc::new(on_tab(|root, name, _| rename(root, name)));
+        let copy = std::rc::Rc::new(on_tab(|root, name, _| duplicate_canvas(root, name)));
         let ask = on_tab(|root, name, _| rename(root, name));
         let tabs = tabs.on_select(select).on_rename(ask);
         return tabs
             .menus(move |at, _, _| {
-                let (edit, remove) = (edit.clone(), remove.clone());
+                let (edit, copy, remove) = (edit.clone(), copy.clone(), remove.clone());
                 vec![
                     kit::MenuItem::new("Rename…")
                         .key("F2")
                         .on_click(move |_, window, cx| edit(&at, window, cx)),
+                    kit::MenuItem::new("Duplicate…")
+                        .on_click(move |_, window, cx| copy(&at, window, cx)),
                     removal_item().on_click(move |_, window, cx| remove(&at, window, cx)),
                 ]
             })
@@ -218,6 +221,20 @@ fn tabs(
 
 fn rename(root: &mut SplatRoot, name: &str) {
     root.pages.canvas.open_form(Field::Rename, name.to_owned());
+}
+
+fn duplicate_canvas(root: &mut SplatRoot, name: &str) {
+    use splat::content::links;
+    let state = &mut root.pages.canvas;
+    // Another program can have added a canvas since Splat read the folder.
+    let now = state.owner.as_ref();
+    let now = now.and_then(|(_, folder)| crate::canvas::list(folder).ok());
+    let names = now.as_ref().unwrap_or(&state.names);
+    let taken: HashSet<_> = names.iter().map(|name| links::fold(name)).collect();
+    let free = crate::encounters::matching_name(&format!("{name} copy"), |name| {
+        taken.contains(&links::fold(name))
+    });
+    state.open_form(Field::Duplicate, free);
 }
 
 /// The DM stays on the canvas that was `open`, unless it is the one that goes.
@@ -311,6 +328,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
         Field::Rename => (format!("Rename {}", board(root)?.name()), "Rename"),
+        Field::Duplicate => (format!("Duplicate {}", board(root)?.name()), "Duplicate"),
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
@@ -934,6 +952,10 @@ pub(super) fn render(
     };
     let (name, revision) = (board.name().to_owned(), board.revision());
     let menu = kit::MenuButton::more("canvas-actions", "canvas-more", &name);
+    let source = name.clone();
+    let copy = kit::clicked(cx, move |root: &mut SplatRoot| {
+        duplicate_canvas(root, &source)
+    });
     let rename = kit::clicked(cx, move |root: &mut SplatRoot| rename(root, &name));
     let remove = kit::clicked(cx, move |root: &mut SplatRoot| {
         if super::at_revision(root, revision) {
@@ -942,6 +964,7 @@ pub(super) fn render(
     });
     let menu = menu
         .item(kit::MenuItem::new("Rename canvas…").on_click(rename))
+        .item(kit::MenuItem::new("Duplicate canvas…").on_click(copy))
         .item(kit::MenuItem::new("Reload canvases").on_click(reload))
         .item(removal_item().on_click(remove));
     if kit::menu::is_open(&CARDS.into(), window, cx) {

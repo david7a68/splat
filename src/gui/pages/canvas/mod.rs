@@ -172,9 +172,13 @@ impl Tab {
     }
 
     /// All the selected cards if this card is one of them, else this card alone.
+    /// The selected cards, if this card is one of them.
+    fn selection_with(&self, id: &str) -> Option<&Selection> {
+        Self::cards(self.selection.as_ref()).filter(|selection| selection.contains(id))
+    }
+
     fn with_selected(&self, id: &str) -> HashSet<String> {
-        Self::cards(self.selection.as_ref())
-            .filter(|selection| selection.contains(id))
+        self.selection_with(id)
             .map(Selection::members)
             .unwrap_or_else(|| HashSet::from([id.to_owned()]))
     }
@@ -322,6 +326,7 @@ enum Field {
     MakeNote { id: String, revision: Revision },
     Group(String),
     Rename,
+    Duplicate,
     Arrow { ends: Ends, edge: Option<String> },
 }
 
@@ -433,11 +438,12 @@ impl State {
         &mut self.reconnect
     }
 
-    fn renaming(&self) -> bool {
+    /// A name form that the tab or the menu of this canvas opened.
+    fn names_file(&self) -> bool {
         matches!(
             self.mode,
             Mode::Form(Form {
-                field: Field::Rename,
+                field: Field::Rename | Field::Duplicate,
                 ..
             })
         )
@@ -717,6 +723,12 @@ impl State {
         self.switch(Some(name));
     }
 
+    fn show_new(&mut self, board: Board) {
+        self.put_tab(Tab::new(board));
+        self.viewport().focus_board();
+        self.wrote(None);
+    }
+
     fn resume(&mut self) {
         let text = matches!(self.mode, Mode::Text(_));
         self.reset();
@@ -962,9 +974,7 @@ impl State {
                     return Ok(None);
                 };
                 let board = Board::create((*id, folder), &words)?;
-                self.put_tab(Tab::new(board));
-                self.viewport().focus_board();
-                self.wrote(None);
+                self.show_new(board);
                 return Ok(note);
             }
             (_, None) => return Err("Open the canvas again.".into()),
@@ -996,6 +1006,10 @@ impl State {
                 let old = tab.board.name().to_owned();
                 tab.board.rename(files, &words)?;
                 self.renamed(&old);
+            }
+            (Field::Duplicate, Some(tab)) => {
+                let copy = tab.board.copy(&words)?;
+                self.show_new(copy);
             }
             (Field::Arrow { ends, edge }, Some(tab)) => {
                 if let Some(why) = tab.refresh(true) {
@@ -1166,7 +1180,7 @@ fn cancel(root: &mut SplatRoot) {
         .error
         .take()
         .filter(|_| matches!(state.mode, Mode::Form(_)));
-    if state.renaming() {
+    if state.names_file() {
         // The tab or its menu takes the keyboard back. The selected card stays put.
         state.reset();
     } else if let Mode::Form(Form {
@@ -1249,7 +1263,9 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
             state.open_form(field, String::new());
         }
         None => {
-            tab.selection = Some(Selection::new(id.to_owned()));
+            // A group is never selected. It has the keyboard only.
+            let group = tab.board.card(id).is_some_and(canvas::Card::is_group);
+            tab.selection = (!group).then(|| Selection::new(id.to_owned()));
             state.reset();
         }
     }
@@ -1257,7 +1273,8 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
 
 fn go_to(root: &mut SplatRoot, id: &str) {
     choose_card(root, id);
-    if matches!(root.pages.canvas.mode, Mode::Browse) && selected(root) == Some(id) {
+    let there = board(root).is_some_and(|board| board.card(id).is_some());
+    if matches!(root.pages.canvas.mode, Mode::Browse) && there {
         root.pages.canvas.viewport().return_to(id);
     }
 }
