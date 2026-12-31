@@ -281,11 +281,12 @@ pub(super) fn render(
     let lower = div().flex_1().min_h_0().when(stacked, |pane| {
         pane.flex_basis(stacked_height(root, NoteView::Page, cx))
     });
+    let strip_gap = super::plan::strip_gap(plan_width);
     let writing = kit::v_flex()
         .flex_1()
         .min_h_0()
         .relative()
-        .gap(XS)
+        .gap(strip_gap)
         .children(upper)
         .child(kit::layer::room_start(super::plan::menu_lane()))
         .children(head)
@@ -293,10 +294,15 @@ pub(super) fn render(
         .child(lower.child(note));
     let draft = kit::v_flex()
         .size_full()
-        .gap(XS)
-        .children(line.map(|line| kit::flex_row().flex_none().pl(inset).child(line)))
+        .children(line.map(|line| {
+            kit::flex_row()
+                .flex_none()
+                .pl(inset)
+                .mb(strip_gap)
+                .child(line)
+        }))
         .child(writing)
-        .child(note_tools(root, NoteView::Page, window, cx));
+        .child(note_tools(root, NoteView::Page, window, cx).mt(XS));
     let draft = kit::Pane::new("session-draft")
         .fixed()
         .child(draft)

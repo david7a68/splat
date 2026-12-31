@@ -603,7 +603,6 @@ fn log_ends(
         root.app.sessions.asks.push(Ask::SceneLog(log.clone()));
     }));
     Some(Rc::new(move |task, window, _| {
-        use kit::markdown::AtEnd;
         let mut logs = scene_logs(task.words, &task.links, &session, &index);
         if logs.is_empty() {
             return None;
@@ -612,31 +611,28 @@ fn log_ends(
         let to = to.collect::<Vec<_>>().join("-");
         let id = format!("{editor}-log-{}-{}-{to}", task.start, task.words);
         let button = kit::Button::quiet(ElementId::Name(id.clone().into()), "Add to Log")
-            .in_line()
-            .name(format!("Add to Log: {}", task.words.trim_end()))
-            .track(&task.focus);
+            .name(format!("Add to Log: {}", task.words.trim_end()));
         let one = logs.len() == 1;
         let button = if one {
             button
         } else {
             button.icon_after(icons::DOWN)
         };
-        if !task.done {
-            return Some(AtEnd::Room(button.width(window)));
-        }
-        let press = |to: SceneLog| {
-            let log = log.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| log(&to, window, cx)
-        };
-        if one {
-            let button = button.on_click(press(logs.remove(0).1));
-            return Some(AtEnd::Control(button.into_any_element()));
-        }
-        let menu = kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
-        let menu = logs.into_iter().fold(menu, |menu, (choice, log)| {
-            menu.item(kit::MenuItem::keyed(log.name.clone(), choice).on_click(press(log)))
-        });
-        Some(AtEnd::Control(menu.into_any_element()))
+        Some(task.action(button, window, |button| {
+            let press = |to: SceneLog| {
+                let log = log.clone();
+                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| log(&to, window, cx)
+            };
+            if one {
+                return button.on_click(press(logs.remove(0).1)).into_any_element();
+            }
+            let menu =
+                kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
+            let menu = logs.into_iter().fold(menu, |menu, (choice, log)| {
+                menu.item(kit::MenuItem::keyed(log.name.clone(), choice).on_click(press(log)))
+            });
+            menu.into_any_element()
+        }))
     }))
 }
 

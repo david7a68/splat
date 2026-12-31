@@ -492,7 +492,14 @@ impl Markdown {
     }
 
     pub fn written(self) -> Self {
-        self.editor(View::Formatted(Visual::default()))
+        self.written_with_tasks(None)
+    }
+
+    pub(crate) fn written_with_tasks(self, task_end: Option<TaskEnd>) -> Self {
+        self.editor(View::Formatted(Visual {
+            task_end,
+            ..Default::default()
+        }))
     }
 
     pub(super) fn editor(mut self, mut view: View) -> Self {

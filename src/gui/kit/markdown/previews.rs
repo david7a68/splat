@@ -1,5 +1,6 @@
 //! Read-only content that a page shows in place of whole blocks of an editable note.
 use crate::design::memo::Revised;
+use crate::gui::kit::Button;
 use crate::lookup::{NoteFile, card::Destination};
 use gpui::{AnyElement, App, FocusHandle, Pixels, SharedString, Window};
 use splat_content_ui::note_editor::history::BodyRevision;
@@ -49,13 +50,30 @@ pub(crate) type EditEmbed = Rc<dyn Fn(Range<usize>, &mut Window, &mut App)>;
 pub(crate) struct DrawnTask<'a> {
     /// The start of its line in the note.
     pub start: usize,
-    pub done: bool,
+    pub(super) done: bool,
     /// The DM's words, with no mark that Splat drew.
     pub words: &'a str,
     /// The place of each link in `words`, and where a press on it goes.
     pub links: Vec<(Range<usize>, Destination)>,
     /// The keyboard stop for a control at its end.
-    pub focus: FocusHandle,
+    pub(super) focus: FocusHandle,
+}
+
+impl DrawnTask<'_> {
+    /// Reserve the same width for a task to come as for its button or menu when done.
+    pub(crate) fn action(
+        &self,
+        button: Button,
+        window: &Window,
+        control: impl FnOnce(Button) -> AnyElement,
+    ) -> AtEnd {
+        let button = button.in_line().track(&self.focus);
+        if self.done {
+            AtEnd::Control(control(button))
+        } else {
+            AtEnd::Room(button.width(window))
+        }
+    }
 }
 
 /// What the page puts at the end of a task's first line.

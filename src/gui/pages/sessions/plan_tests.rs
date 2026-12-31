@@ -422,6 +422,7 @@ fn the_note_shows_its_plan() {
                 assert_eq!(shown.count(), 1, "{words}");
             }
             shell.expect_unclipped(&*format!("Add to Log: {told}"));
+            expect_log_beside_task(shell, &told);
             let note = shell.expect_unclipped("Note text");
             let lines = shell.texts().into_iter();
             let whole = |at: &gpui::Bounds<gpui::Pixels>| {
@@ -1466,7 +1467,19 @@ fn plan_scene_field() {
 /// On one page or in two columns, keep writing with the last submission in sight.
 #[test]
 fn plan_scene_entry_layout() {
+    use crate::gui::theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
     let field = SCENE_FIELD;
+    let form = |shell: &mut Shell| {
+        // The probes measure inside the borders. Compare the outer edges of the frames.
+        let [title, link, add] = [field, "Link a note", "id:plan-scene-add"]
+            .map(|name| shell.expect_unclipped(name).dilate(HAIRLINE_WIDTH));
+        let close = shell.expect_unclipped("id:plan-scene-cancel");
+        assert_eq!(link.center().y, add.center().y);
+        assert_eq!(link.right() + S, add.left());
+        assert!(add.right() - title.left() <= READER_MEASURE);
+        assert!(close.top() >= title.bottom());
+        (title, link)
+    };
     let title =
         |side| format!("Reports from the lighthouse on the northern shore of the island — {side}");
     let views = crate::gui::harness::layout(
@@ -1492,13 +1505,12 @@ fn plan_scene_entry_layout() {
         },
         |shell| {
             shell.expect_focus(field);
-            shell.expect_unclipped("Link a note");
+            let (bounds, _) = form(shell);
             let scene = shell.expect_unclipped("Open task: Meet the ferryman");
             let undo = shell.expect_unclipped("Undo add scene “Meet the ferryman”");
             assert!(!scene.intersects(&undo));
             let results = shell.expect_unclipped("Window results");
             assert!(!scene.intersects(&results));
-            let bounds = shell.expect_unclipped(field);
             let note = shell.expect_unclipped("Note text");
             shell.screen_reader();
             shell.type_in("Link a note", "reports from");
@@ -1535,13 +1547,30 @@ fn plan_scene_entry_layout() {
             shell.press("enter");
             let draft = shell.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
             assert_eq!(draft, format!("Hunt the [[{}]]", title("West")));
-            (bounds.right() <= note.left(), note.size.height, cut)
+            shell.choose_menu("Left panel view", "Outline");
+            shell.press("ctrl-k");
+            shell.capture_layout("session-scene-beside-lookup");
+            let (title, link) = form(shell);
+            let stacked = title.bottom() <= link.top();
+            shell.click("id:plan-scene-add");
+            shell.expect_in_note(&format!("- [ ] {draft}"), "Add keeps the chosen link");
+            shell.expect_focus(field);
+            (
+                bounds.right() <= note.left(),
+                note.size.height,
+                cut,
+                stacked,
+            )
         },
     );
     assert!(!views.minimum.0 && !views.compact.0);
     assert!(views.desktop.0 && views.full_4k.0);
     assert!(views.narrow.1 > views.minimum.1);
     assert!(views.tall.1 > views.desktop.1);
+    assert!(
+        views.narrow.3 && !views.desktop.3,
+        "a wider plan fits both fields in one row"
+    );
     assert_eq!(
         views.minimum.2, 2,
         "both endings need the hint in the small window"
@@ -4341,6 +4370,7 @@ fn a_scene_with_two_entries_asks_for_one() {
                     "- [x] [[../North/Rowan|Scout]] [[../South/Rowan|Smith]]\n- [ ] [[{VARRA}]]\n"
                 ),
             );
+            expect_log_beside_task(shell, "Scout Smith");
             shell.click(ADD);
         },
         |shell| {
@@ -5218,6 +5248,13 @@ fn planner_moves_through_the_sections() {
         shell.press("ctrl-k");
         shell.click("Tower");
         assert!(shell.lookup_open());
+        let cursor = shell.expect_text("At the cursor".into());
+        let link = shell.expect_unclipped("Link a note at the cursor");
+        let story = shell.expect_unclipped("Make storyline…");
+        let pin = shell.expect_unclipped("Pin selected section");
+        let tower = shell.expect_unclipped(Query::under("outline-scroll", "Tower"));
+        assert!(cursor.bottom() <= link.top() && link.right() <= story.left());
+        assert!(story.bottom() <= tower.top() && tower.bottom() <= pin.top());
         let up = shell.expect_unclipped("Move section up");
         assert_eq!(
             up.center().y,
