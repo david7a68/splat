@@ -362,17 +362,17 @@ impl ContentIndex {
         let mut claimed = HashMap::new();
         if let Some(campaign) = campaign {
             let mut groups: HashMap<Uuid, Vec<&Entry>> = HashMap::new();
-            for entry in catalogue.duplicate_world() {
-                groups.entry(entry.entry.id).or_default().push(&entry.entry);
+            for entry in catalogue.world_claims() {
+                groups.entry(entry.id).or_default().push(entry);
             }
             for (id, entries) in groups {
                 claimed.insert(id, DuplicateCopy::campaign(campaign, &entries));
             }
         }
         let mut duplicate_world = BTreeMap::new();
-        for group in claimed.values() {
-            for copy in group.iter() {
-                duplicate_world.insert(copy.path().to_owned(), group.clone());
+        for item in catalogue.duplicate_world() {
+            if let Some(group) = claimed.get(&item.entry.id) {
+                duplicate_world.insert(item.entry.path.clone(), group.clone());
             }
         }
         let mut items: Vec<Item> = catalogue

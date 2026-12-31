@@ -747,7 +747,7 @@ impl Reader {
             Waiting {
                 note,
                 part,
-                repair: copies.map(|_| format!("Check copies of {name}")),
+                repair: copies.filter(|copies| copies.iter().any(|copy| copy.kind() == "world")).map(|_| format!("Check copies of {name}")),
                 message,
                 words,
             }
@@ -2719,6 +2719,7 @@ pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, Str
     copies
         .into_iter()
         .enumerate()
+        .filter(|(_, copy)| copy.kind() == "world")
         .map(|(at, copy)| {
             let file = copy.path().rsplit('/').next().unwrap_or(copy.path());
             let label = format!("Make {file} a separate note");

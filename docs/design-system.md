@@ -2522,7 +2522,9 @@ folder it also offers `Make all <N> files in <folder>/ separate entries`.
 
 A repair writes only a file that still holds what Splat read, and only while its campaign or package is the
 one that the DM saw. Before separating notes or entries, check that the same files still claim the ID or
-key. If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
+key. Include every campaign file with that ID in the check. World offers to change World notes,
+and the encounter finder offers World notes and creatures. Repair other kinds in Library.
+If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
 ID and first heading against the ones shown. Keep unrelated comments. A confirmed repair gives the file
 a new id and the name of the file. Each result names its file and has its own Undo. An Undo that is
 refused keeps the result and says why.

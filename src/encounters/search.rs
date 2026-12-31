@@ -540,12 +540,13 @@ fn duplicate_repairs(index: &ContentIndex, words: &str) -> Vec<DuplicateRepair> 
             let path = copy.path();
             path.rsplit('/').next().unwrap_or(path).to_owned()
         };
-        let files = copies.iter().enumerate().map(|(at, copy)| {
+        let files = copies.iter().enumerate().filter(|(_, copy)| matches!(copy.kind(), "world" | "creature")).map(|(at, copy)| {
             let kept = copies.iter().find(|other| *other != copy);
             let help = kept
                 .filter(|_| !users.is_empty())
                 .map(|kept| crate::world::duplicate_consequence(&users, &file(kept), at == 0));
-            let label = format!("Make {} a separate {noun}", file(copy));
+            let kind = if copy.kind() == "world" { "note" } else { "entry" };
+            let label = format!("Make {} a separate {kind}", file(copy));
             (copy.clone(), label, help)
         });
         repairs.push(DuplicateRepair {

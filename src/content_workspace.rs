@@ -380,6 +380,10 @@ impl DuplicateCopy {
         &self.file.path
     }
 
+    pub fn kind(&self) -> &str {
+        &self.file.seen.kind
+    }
+
     pub fn root(&self) -> &Path {
         &self.key().root
     }
@@ -1809,6 +1813,12 @@ impl Catalogue {
 
     pub fn duplicate_world(&self) -> impl Iterator<Item = &IndexedEntry> {
         self.claimed(&["world", "creature"])
+    }
+
+    /// Review every campaign claim on an ID, including kinds repaired only in Library.
+    pub(crate) fn world_claims(&self) -> impl Iterator<Item = &Entry> {
+        let ids: HashSet<_> = self.duplicate_world().map(|item| item.entry.id).collect();
+        self.claimed.iter().map(|item| &item.entry).filter(move |entry| ids.contains(&entry.id))
     }
 
     /// Only a duplicate World note uses its path in place of its shared ID.
