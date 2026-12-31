@@ -27,7 +27,7 @@ use gpui::{
 };
 use splat_combat::encounter_run::FightRow;
 use splat_party::party::{Member as PartyMember, sheet_conditions};
-use splat_party::party_bar::{Glance, HpFrom, Measured, Source, Sources};
+use splat_party::party_bar::{Glance, Measured, Source, Sources};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -35,7 +35,8 @@ use uuid::Uuid;
 pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
 pub(crate) use member::{
-    Member, line as member_line, preview as member_preview, shown as shown_member,
+    Member, armor as member_armor, line as member_line, preview as member_preview,
+    result as member_result, shown as shown_member,
 };
 pub(crate) use rest::{lines as rest_lines, menu as rest_menu};
 pub(super) use splat_party::members::NEW_CHARACTER;
@@ -69,6 +70,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn has_fighters(&self) -> bool {
+        !self.fight.is_empty()
+    }
+
     fn reveals(&self, part: &str) -> bool {
         let asked = self.reveal.take();
         let here = asked.as_deref() == Some(part);
@@ -467,23 +472,23 @@ pub(crate) fn render(
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
-    let showing_sheet = !reviewing
-        && (!narrow(room)
-            || (root.app.party_sheet_open && root.pages.party.inventory.shown.is_none()));
-    let (members, sources) = read(root);
     let party = &root.app.party;
-    // Below the ribbon's width the open sheet has no card to name its own source.
-    let alone = party.selected_sheet();
-    let alone = alone.filter(|_| narrow(room) && showing_sheet);
-    let from = alone.map_or_else(
-        || sources.common.clone(),
-        |id| {
-            party.sheet(id).map_or(HpFrom::Sheet, |record| {
-                party.sheet_hp(&root.pages.party.fight, record).from
-            })
-        },
-    );
-    let from = from.words();
+    let single = narrow(room)
+        && !root.pages.party.comparing
+        && root.pages.party.inventory.shown.is_none()
+        && (root.app.party_sheet_open || party.by_hand.form.is_some());
+    let showing_sheet = !reviewing && (!narrow(room) || single);
+    let (members, sources) = read(root);
+    // A lone sheet has no card. A manual form names the source beside its HP.
+    let from = if single && showing_sheet {
+        party
+            .selected_sheet()
+            .and_then(|id| party.sheet(id))
+            .and_then(|sheet| party.member_of(sheet.definition.splat_id))
+            .and_then(|(at, _)| members.get(at)?.source_label(true))
+    } else {
+        sources.common.label()
+    };
     let run = root.app.encounters.run();
     let apart = run.is_some_and(|run| !run.ended() && run.party_sync_off());
     let (icon, words) =

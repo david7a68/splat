@@ -1834,12 +1834,20 @@ impl Lookup {
     }
 
     pub fn result_row(&self, row: usize) -> Option<ResultRow> {
+        self.result_row_with_member(row, |_| None)
+    }
+
+    pub fn result_row_with_member(
+        &self,
+        row: usize,
+        member: impl FnOnce(&Item) -> Option<String>,
+    ) -> Option<ResultRow> {
         let (found, hit) = self.hit(row).filter(|_| row < self.result_count())?;
         let index = &found.source.index;
         let mut shown = ResultRow {
             title: String::new(),
             detail: String::new(),
-            line: found.second_line(row),
+            line: found.second_line(row, member),
             folder: false,
             terms: found.terms(row),
             selected: Some(row) == self.here.highlight,

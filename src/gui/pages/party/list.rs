@@ -371,12 +371,11 @@ impl<'a> Member<'a> {
             .unwrap_or_default();
         let conflict = party.combat_for(&glance.id);
         let conflict = conflict.is_some_and(|sync| matches!(sync.state(), SyncState::Conflict));
-        let from = &glance.hp_from;
-        let source = match from.words() {
-            None if conflict => Some("the last full sheet"),
-            words => glance.hp_apart.then(|| words.unwrap_or("the sheet")),
+        let source = if conflict && glance.hp_from.words().is_none() {
+            Some("HP from the last full sheet".to_owned())
+        } else {
+            glance.source_label(false)
         };
-        let source = source.map(|source| format!("HP from {source}"));
         let class = match (by_hand, record) {
             (Some(member), _) => {
                 let level = member.facts.level.map(|level| level.to_string());

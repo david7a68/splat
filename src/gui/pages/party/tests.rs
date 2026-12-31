@@ -1284,6 +1284,19 @@ fn a_new_character_form_stands_still() {
             shell.replace_in(Query::under("party-hand-scroll:new", field), words);
         }
         shell.press("ctrl-s");
+        shell.press("ctrl-k");
+        shell.capture_step("party-by-hand__source");
+        let alone = shell.size().width <= px(1200.);
+        assert_eq!(shell.has_target("Back to the party"), alone);
+        if alone {
+            let heading = shell.expect_unclipped("party-hand-heading");
+            let words = shell.drawn_in(heading);
+            assert!(words.contains("HP is the maximum"), "{words}");
+        } else {
+            let card = shell.target_starting("Ana Brightwater · ");
+            shell.expect_unclipped(&card);
+        }
+        shell.press("escape");
         // Beside the fields, the open conditions are whole where the window has the room.
         shell.scroll_into_view("Conditions");
         shell.click("Conditions");
@@ -3933,12 +3946,24 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
 
     shell.new_member("Nim Tansy", "15", "41");
     shell.press("ctrl-s");
+    shell.press("ctrl-k");
+    shell.expect_contains("HP is the maximum");
+    shell.press("escape");
+    assert!(shows_hp(&mut shell, "41"));
     shell.click("Change HP");
     shell.type_text("-9");
     shell.capture("party-own-hp__02-by-hand__1200x800");
     shell.press("enter");
     assert!(shows_hp(&mut shell, "32"));
     shell.target_starting("Nim Tansy · ");
+    // With no ribbon, the form must show Nim’s own source even if the page status is cut.
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Change HP");
+    let heading = shell.expect_unclipped("party-hand-heading");
+    let words = shell.drawn_in(heading);
+    assert!(words.contains("HP from the Party page"), "{words}");
+    shell.capture("party-own-hp__02a-narrow-form__1200x800");
+    shell.press("escape");
     let hp = |shell: &mut Shell| {
         let party = shell.read_app(|app| app.party.glances(&Default::default()));
         let of = |name: &str| party.iter().find(|glance| glance.name == name).unwrap().hp;
@@ -4661,12 +4686,38 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     assert!(brenna.contains("AC 16"), "{brenna}");
     shell.expect_contains("In this fight: AC 16");
     shell.capture("party-guest__fight__1200x800");
+    // Before Enter, the row and its accessible name follow changes under the same query.
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Brenna");
+    shell.press("down");
+    let result = |shell: &mut Shell, stats: &str| {
+        shell.settle();
+        assert!(shell.read_app(|app| app.lookup.results_shown()));
+        let row = shell.target_starting("Brenna · ");
+        assert!(row.contains(stats), "{row}");
+        let area = shell.expect_unclipped(&row);
+        assert!(shell.drawn_in(area).contains(stats), "{stats}");
+    };
+    let before = "Fight AC 16 · HP 17/24";
+    result(&mut shell, before);
+    shell.capture("party-guest__lookup-result__1200x800");
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let brenna = index_in(run, "Brenna");
+        run.run_command(Command::Health(brenna, Some(9), Some(24)));
+    });
+    result(&mut shell, "Fight AC 16 · HP 9/24");
+    shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
+    result(&mut shell, before);
     shell.update_app(|app| {
         app.encounters
             .run_mut()
             .unwrap()
             .run_command(crate::encounter_run::Command::End("Victory".into()));
     });
+    result(&mut shell, "AC 14 · HP 26/26");
+    shell.press("escape");
     assert!(shell.target_starting("Brenna · Guest · ").contains("AC 14"));
     let card = shell.target_starting("Iselle Marrowind · ");
     assert!(!card.contains("AC 21"));
@@ -4685,6 +4736,18 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         shows(&mut shell, "27"),
         "the fight's HP goes with the fight"
     );
+    // A later correction in Party can replace just the temporary HP in the open reader.
+    shell.update_app(|app| {
+        let member = app.party.sheet("9100002").unwrap().definition.splat_id;
+        app.party
+            .set_own(member, splat_party::party::Health::Temp, 5);
+        app.party.end_edit();
+    });
+    shell.settle();
+    shell.expect_words(
+        "HP from the sheet · Temp HP 5 from the Party page · Sheet last read 3 h ago",
+    );
+    shell.capture("party-guest__lookup-split-hp__1200x800");
 }
 /// Asks Find in Lookup for these words. The first match is the current one.
 fn finds(shell: &mut Shell, words: &str) -> bool {

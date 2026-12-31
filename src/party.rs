@@ -19,7 +19,7 @@ pub fn page_status(
     party: &Party,
     (connected, linked, apart): (bool, bool, bool),
     showing_sheet: bool,
-    hp_from: Option<&str>,
+    hp: Option<String>,
 ) -> (&'static str, String) {
     let reader = &party.reader;
     let wishes = party.combat_sync() && linked && !reader.members.is_empty();
@@ -44,7 +44,6 @@ pub fn page_status(
     let paused = (!connected && wishes).then(|| SYNC_PAUSED.to_owned());
     let writer = reader.writer_elsewhere.as_ref();
     let writer = writer.map(|name| format!("Sheets save on {name}"));
-    let hp = hp_from.map(|source| format!("HP from {source}"));
     // The icon says that Splat is connected, so a narrow header has room for the age or the HP.
     let said = word == CONNECTED && (read.is_some() || hp.is_some());
     let words = (!said).then(|| word.to_owned()).into_iter().chain(read);

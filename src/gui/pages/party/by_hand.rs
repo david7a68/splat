@@ -102,7 +102,10 @@ pub(super) fn pane(
     };
     let column = kit::v_flex()
         .gap(XS)
-        .child(kit::target(heading(root, &draft, cx), "party-hand-heading"))
+        .child(kit::target(
+            heading(root, &draft, super::narrow(room), cx),
+            "party-hand-heading",
+        ))
         .child(bar);
     let column = kit::PaneStop::new(named("form", &place))
         .surface(column)
@@ -125,7 +128,7 @@ pub(super) fn pane(
     Some(form.size_full().child(column).into_any_element())
 }
 
-fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Div {
+fn heading(root: &SplatRoot, draft: &Draft, alone: bool, cx: &Context<SplatRoot>) -> gpui::Div {
     let c = colors();
     let party = &root.app.party;
     let size = px(splat_party::party::SHEET_PORTRAIT);
@@ -133,6 +136,10 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     let title = draft.title();
     let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
     let hp = member.and_then(|member| super::values::of_hand(root, member, cx));
+    let source = member.filter(|_| alone).and_then(|member| {
+        let (at, _) = party.member_of(member.id)?;
+        super::glances(root).get(at)?.source_label(true)
+    });
     // The form has the conditions of the note.
     let fight = draft.id().and_then(|id| root.pages.party.fight.get(&id));
     let changes = fight.zip(member).and_then(|(row, member)| {
@@ -162,6 +169,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
                 .child(kit::secondary_text("Made by hand"))
                 .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
         )
+        .children(source.map(|words| kit::text::one_line(Type::Small, c.muted, words)))
         .children(changes)
         .children(conditions.into_iter().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
