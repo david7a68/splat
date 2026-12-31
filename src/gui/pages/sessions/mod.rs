@@ -483,7 +483,11 @@ fn folder_fault(
 
 fn edit_folder(sessions: &Sessions, cx: &Context<SplatRoot>) -> kit::Button {
     let locked = sessions.busy_with_edit();
-    let label = if locked { "View session folder settings" } else { "Edit session folder" };
+    let label = if locked {
+        "View session folder settings"
+    } else {
+        "Edit session folder"
+    };
     let edit = kit::Button::secondary("session-choose-folder", label);
     edit.on_click(kit::clicked(cx, move |root| {
         root.pages.campaigns.focus_session_folder = !locked;

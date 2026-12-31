@@ -441,7 +441,10 @@ impl SessionFolder {
 
     /// A label for a missing owner, never a destination for a write.
     pub(super) fn last_file(&self, session: Uuid) -> Option<String> {
-        self.known.paths.get(&session).map(|path| path.display().to_string())
+        self.known
+            .paths
+            .get(&session)
+            .map(|path| path.display().to_string())
     }
 
     pub(super) fn excerpt(&self, note: &Note, query: &str) -> Option<String> {

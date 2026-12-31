@@ -1515,7 +1515,8 @@ impl Sessions {
     }
 
     pub fn scene_owner_name(&self, session: Uuid) -> Option<String> {
-        self.gv_name_of(session).or_else(|| self.folder_read.last_file(session))
+        self.gv_name_of(session)
+            .or_else(|| self.folder_read.last_file(session))
     }
 
     pub fn drop_lost_scene(&mut self, session: Uuid, seen: &str) -> Option<(Uuid, String)> {

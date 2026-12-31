@@ -2513,7 +2513,10 @@ fn a_missing_session_keeps_discard_when_sync_replaces_its_folder() {
     assert!(!file.exists());
     shell.click("Discard");
     assert_eq!(shell.read_app(|app| app.campaign_lock(true)), None);
-    shell.expect_no_target("Save these words as a new file", "the path belongs to another campaign");
+    shell.expect_no_target(
+        "Save these words as a new file",
+        "the path belongs to another campaign",
+    );
     shell.click_starting("Undo discard of ");
     shell.expect_note(&mine, "Undo gives back the whole draft");
     assert!(shell.read_app(|app| app.campaign_lock(true).is_some()));
@@ -4934,8 +4937,10 @@ fn a_parked_scene_can_be_read_while_the_session_folder_is_away() {
         let before = fs::read(&note.path).unwrap();
         let folder = note.path.parent().unwrap();
         let away = folder.with_file_name("Away");
-        let words = format!("Find the ferryman. {}Ask about the bell.",
-            "The last boat left the north bank before the storm. ".repeat(110));
+        let words = format!(
+            "Find the ferryman. {}Ask about the bell.",
+            "The last boat left the north bank before the storm. ".repeat(110)
+        );
         if !shell.has_target("Add a scene") {
             shell.click("Events");
         }
@@ -4956,14 +4961,19 @@ fn a_parked_scene_can_be_read_while_the_session_folder_is_away() {
         let copy = shell.expect_unclipped("Copy draft");
         let start = shell.expect_text(Query::from(&words));
         shell.click("Copy draft");
-        shell.expect_clipboard(&words, "copy the entire line, including the part below the fold");
+        shell.expect_clipboard(
+            &words,
+            "copy the entire line, including the part below the fold",
+        );
         shell.press("escape");
         assert!(!folder.exists());
         fs::rename(&away, folder).unwrap();
         shell.refresh_sessions();
         shell.click("id:rail-saved-drafts-trigger");
         shell.click_starting("Find the ferryman.");
-        shell.read_app(|app| assert_eq!(app.sessions.scene_field(), Some((note.id, words.as_str()))));
+        shell.read_app(|app| {
+            assert_eq!(app.sessions.scene_field(), Some((note.id, words.as_str())))
+        });
         assert_eq!(fs::read(&note.path).unwrap(), before);
         (copy.top() - start.top(), start.size.width)
     });
@@ -5010,7 +5020,10 @@ fn scene_drafts_outlast_both_kinds_of_session_delete() {
     }
     shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Review Find the miller · Session");
-    let label = format!("Scene · Find the miller · Session 2 - Mill.md · {}", mill.id);
+    let label = format!(
+        "Scene · Find the miller · Session 2 - Mill.md · {}",
+        mill.id
+    );
     shell.expect_words(&label);
     shell.click("Discard draft");
     shell.expect_unclipped(&format!("Undo discard of {label}"));

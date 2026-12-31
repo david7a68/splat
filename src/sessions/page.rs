@@ -2376,7 +2376,10 @@ mod tests {
             assert!(draft.state.is_missing());
             sessions.draft_act(template, draft.revision(), DraftAct::Discard);
         };
-        let check = |sessions: &mut Sessions, drafts: &mut splat_content::recovery::Drafts, note, template| {
+        let check = |sessions: &mut Sessions,
+                     drafts: &mut splat_content::recovery::Drafts,
+                     note,
+                     template| {
             sessions.recover(drafts);
             assert_eq!(sessions.busy_with_edit(), note || template);
             assert_eq!(sessions.has_unsaved_words(), note);
@@ -2394,14 +2397,23 @@ mod tests {
         discard(&mut sessions, true);
         check(&mut sessions, &mut drafts, false, false);
         assert!(drafts.is_empty());
-        assert_eq!(undo(&mut sessions, &format!("Undo discard of {name}")), None);
+        assert_eq!(
+            undo(&mut sessions, &format!("Undo discard of {name}")),
+            None
+        );
         check(&mut sessions, &mut drafts, true, false);
-        assert_eq!(sessions.editor_draft(false).unwrap().body.as_str(), "Cross at dawn.");
+        assert_eq!(
+            sessions.editor_draft(false).unwrap().body.as_str(),
+            "Cross at dawn."
+        );
         assert_eq!(sessions.editor_draft(true).unwrap().body.as_str(), "Mine");
         discard(&mut sessions, false);
         assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);
         check(&mut sessions, &mut drafts, false, true);
-        assert_eq!(sessions.editor_draft(true).unwrap().body.as_str(), "Mine The river.");
+        assert_eq!(
+            sessions.editor_draft(true).unwrap().body.as_str(),
+            "Mine The river."
+        );
         discard(&mut sessions, true);
         check(&mut sessions, &mut drafts, false, false);
         assert!(!note.exists() && !template.exists());
@@ -3994,7 +4006,11 @@ mod tests {
         let mut offline = restart(&mut drafts, &a);
         assert!(offline.folder_missing());
         assert_eq!(offline.lost_scene(second.id), Some("Cross the pass"));
-        assert!(offline.drop_lost_scene(second.id, "Cross the pass").is_none());
+        assert!(
+            offline
+                .drop_lost_scene(second.id, "Cross the pass")
+                .is_none()
+        );
         fs::rename(&away, folder).unwrap();
 
         // The second session's file is away: its scene waits and blocks nothing.

@@ -213,7 +213,8 @@ impl SplatRoot {
             None => format!("Scene · {preview} · Session {session}"),
         };
         if sessions.folder_missing() {
-            let reason = "Splat cannot read the session folder. Restore access to resume this draft.";
+            let reason =
+                "Splat cannot read the session folder. Restore access to resume this draft.";
             return self.review_copy(label, reason, words);
         }
         let reason = "Splat cannot find the session’s note. Restore the note to resume this draft.";

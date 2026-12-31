@@ -326,7 +326,8 @@ impl Sessions {
                 draft.save_again();
                 // The optional offer after Discard disappears when the path
                 // becomes unavailable. Keep the reason for a refused press.
-                if !draft.pending_words() && draft.recreate_wait.is_some()
+                if !draft.pending_words()
+                    && draft.recreate_wait.is_some()
                     && let Some(why) = draft.problem()
                 {
                     self.acts.refuse(why);
