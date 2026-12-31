@@ -4907,7 +4907,8 @@ session's Timeline events with their results, else the first written line. **Car
 - unfinished plan items, with their nested directions. An open scene leaves its completed tasks and
   played fights behind. Count directions left with played fights, including top-level directions.
   Name the fights in the result or by **Last time** when there is nothing to carry.
-  Point to the source session so the DM can copy any words still needed. When its number
+  In both places, say to copy any words still needed from the named source session.
+  The **Last time** link can be hidden while Compare shows that session. When its number
   repeats, include the title. When the title also repeats, include the relative file path.
   If a fight on the same line is still to come, keep the words and remove only the played link’s brackets.
   A pending fight or group can outlive its parent. Its directions follow it.

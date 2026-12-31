@@ -195,7 +195,7 @@ impl Omitted {
             .extend(fights.drain(..).map(|name| format!("“{name}”")));
     }
 
-    fn notice(self, name: &str, previous: bool) -> Option<String> {
+    fn notice(self, name: &str) -> Option<String> {
         let what = match self.directions {
             0 => return None,
             1 => "The direction".to_owned(),
@@ -203,13 +203,8 @@ impl Omitted {
         };
         let names = self.names.into_iter().collect::<Vec<_>>();
         let fights = splat_campaign::name_list(&names);
-        let open = if previous {
-            "Last time"
-        } else {
-            "that session"
-        };
         Some(format!(
-            "{what} with {fights} stayed in {name}. Open {open} to copy any words you need."
+            "{what} with {fights} stayed in {name}. Copy any words you need from there."
         ))
     }
 }
@@ -281,7 +276,7 @@ impl Source {
         plan: &Plan<'_>,
         book: &Book,
     ) -> Result<Self, String> {
-        Self::read_in(note, folder, plan, book, None, note.id)
+        Self::read_in(note, folder, plan, book, None)
     }
 
     fn read_in(
@@ -290,7 +285,6 @@ impl Source {
         plan: &Plan<'_>,
         book: &Book,
         sessions: Option<&Sessions>,
-        previous: Uuid,
     ) -> Result<Self, String> {
         let campaign = sessions.and_then(|page| page.campaign.as_ref());
         if let Some(campaign) = campaign {
@@ -320,7 +314,7 @@ impl Source {
         threads.retain(|unit| !carry_task(unit).is_some_and(|(done, _)| done));
         Ok(Self {
             id: note.id,
-            omitted: omitted.notice(&name, note.id == previous),
+            omitted: omitted.notice(&name),
             name,
             link: note.link(),
             processed: processed_recap(folder, note.id, campaign),
@@ -916,14 +910,7 @@ impl Sessions {
             Some(id) => &self.notes[self.place_of(id)?],
             None => previous,
         };
-        Some(Source::read_in(
-            note,
-            folder,
-            plan,
-            book,
-            Some(self),
-            previous.id,
-        ))
+        Some(Source::read_in(note, folder, plan, book, Some(self)))
     }
 
     pub(super) fn carry_offer(&mut self) -> Option<Result<OfferText, String>> {
@@ -1671,7 +1658,7 @@ mod tests {
                 said.contains("The direction with “Ford Ambush” stayed in Session 4."),
                 "{said}"
             );
-            assert!(said.contains("Open Last time"), "{said}");
+            assert!(said.contains("Session 4. Copy any words you need from there."), "{said}");
             assert_eq!(read(&last.path), original);
             let unplayed = Source::read(&last, dir.path(), plan, &Book::default()).unwrap();
             let (written, said) = carry_without_fights(&before, &unplayed).unwrap();
@@ -2006,7 +1993,7 @@ mod tests {
             assert_eq!(
                 view.carry_warning.as_deref(),
                 Some(
-                    "The direction with “Bridge Ambush” stayed in Session 1. Open Last time to copy any words you need."
+                    "The direction with “Bridge Ambush” stayed in Session 1. Copy any words you need from there."
                 )
             );
         });
@@ -2064,7 +2051,7 @@ mod tests {
             ),
             "{result}"
         );
-        assert!(result.contains("Open Last time"), "{result}");
+        assert!(result.contains("Session 1: The Road. Copy any words you need from there."), "{result}");
         assert_eq!(fs::read_to_string(&last.path).unwrap(), old);
         let action = act.undo.clone().unwrap();
         assert_eq!(action, "Undo carry over from Session 1: The Road");
@@ -2340,7 +2327,7 @@ mod tests {
                 .map(|line| line.words)
                 .collect::<Vec<_>>()
                 .join("\n");
-            (pending, omitted.notice("Session 1", true))
+            (pending, omitted.notice("Session 1"))
         };
         let pending = |plan: &str, played| carry_plan(plan, played).0;
         let ford = "- [[Ford Ambush]]";
@@ -2401,7 +2388,7 @@ mod tests {
         );
         assert_eq!(pending("1. [ ] [[Ford Ambush]]", 1), "");
         assert_eq!(pending("1. [x] Cross at [[Ford Ambush]]", 1), "");
-        let notice = "The direction with “Ford Ambush” stayed in Session 1. Open Last time to copy any words you need.";
+        let notice = "The direction with “Ford Ambush” stayed in Session 1. Copy any words you need from there.";
         let after = "1. [ ] [[Ford Ambush]], then question the captain";
         let below = "- [[Ford Ambush]]\n  The guards surrender";
         assert_eq!(carry_plan(after, 1), (String::new(), Some(notice.into())));
