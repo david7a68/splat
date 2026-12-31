@@ -69,8 +69,6 @@ pub(super) struct Visit {
     focus: bool,
     /// Typing or a paste on the board began this visit.
     typed: bool,
-    /// This visit makes the card.
-    new: bool,
 }
 
 pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
@@ -97,7 +95,6 @@ impl Visit {
     }
 
     fn new(card: TextCard, save: Save) -> Self {
-        let new = card.at.is_some();
         Self {
             card,
             pan: None,
@@ -106,7 +103,6 @@ impl Visit {
             fit: true,
             focus: true,
             typed: false,
-            new,
         }
     }
 
@@ -419,7 +415,7 @@ impl State {
     /// The card that this visit makes.
     pub(super) fn new_text(&self) -> Option<String> {
         match &self.mode {
-            Mode::Text(v) if v.new => Some(v.card.id.clone()),
+            Mode::Text(v) if v.card.made => Some(v.card.id.clone()),
             _ => None,
         }
     }
@@ -444,32 +440,28 @@ impl State {
         let board = &tab.board;
         let Mode::Text(v) = &self.mode else { return };
         let made = self.new_text();
-        // A card that this visit made and emptied leaves the board, with its arrow.
-        if v.card.words.is_empty()
-            && let Some(id) = made.clone().filter(|id| board.card(id).is_some())
-        {
-            self.take_text();
-            if self
-                .change(|board| board.remove_cards(&[id].into()))
-                .is_some()
-            {
+        if v.card.emptied(board) {
+            let ids = [v.card.id.clone()].into();
+            let draft = self.take_text();
+            if self.change(|board| board.remove_cards(&ids)).is_some() {
                 self.leave(made);
+            } else if let Some(draft) = draft {
+                // The card is still there, so the choice is too.
+                let why = self.error.take().unwrap_or_default();
+                self.mode = Mode::Text(Box::new(Visit::new(draft, Save::Review(why))));
             }
             return;
         }
-        let new = || {
-            let mut card = TextCard::new(board, v.card.at?, String::new());
-            card.from.clone_from(&v.card.from);
-            Some(card)
-        };
+        let new = || Some(TextCard::new(board, v.card.at?, String::new()));
         let Some(mut fresh) = TextCard::open(board, &v.card.id).or_else(new) else {
             return;
         };
         fresh.words.clone_from(&v.card.words);
+        fresh.made = v.card.made;
+        fresh.from.clone_from(&v.card.from);
         let mut visit = Visit::new(fresh, Save::Dirty(SaveDeadline::edited_now(None)));
         visit.measure(board.card(&visit.card.id), window);
         let made = made.map(|_| visit.card.id.clone());
-        visit.new = made.is_some();
         self.take_text();
         self.mode = Mode::Text(Box::new(visit));
         self.save_text();

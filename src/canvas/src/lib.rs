@@ -356,6 +356,9 @@ pub struct TextCard {
     /// The card and the side that an arrow to this new card starts from.
     #[serde(default)]
     pub from: Option<(String, Side)>,
+    /// This draft made the card. It stays true after the first save.
+    #[serde(default)]
+    pub made: bool,
     base: Print,
     #[serde(skip)]
     pub wrote: Option<Wrote>,
@@ -369,6 +372,7 @@ impl TextCard {
             at: Some(at),
             words,
             from: None,
+            made: true,
             base: Print::of(&board.bytes),
             wrote: None,
         }
@@ -384,9 +388,26 @@ impl TextCard {
             at: None,
             words: words.clone(),
             from: None,
+            made: false,
             base: Print::of(&board.bytes),
             wrote: None,
         })
+    }
+
+    /// This draft made the card and has no words now, and the card has no arrow but the one that came
+    /// with it. An arrow or a label from another program keeps the card.
+    pub fn emptied(&self, board: &Board) -> bool {
+        let from = self.from.as_ref().map(|(from, _)| from.as_str());
+        let mut edges = board.layout.document.edges.iter();
+        self.made
+            && self.words.is_empty()
+            && board.card(&self.id).is_some()
+            && edges.all(|edge| {
+                let ends = [&edge["fromNode"], &edge["toNode"]].map(Value::as_str);
+                let label = edge["label"].as_str().unwrap_or_default();
+                !ends.contains(&Some(&self.id))
+                    || label.is_empty() && from.is_some() && ends == [from, Some(&self.id)]
+            })
     }
 
     pub fn current(&self, board: &Board) -> bool {

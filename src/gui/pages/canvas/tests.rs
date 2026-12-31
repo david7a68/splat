@@ -3477,28 +3477,63 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     shell.press("escape");
     assert_eq!(joined(&mut shell, "The monks"), (276 + 120, 0));
     shell.press("ctrl-z");
-    // The DM empties the saved card, and another program changes the first one. The empty card goes
-    // with its arrow, and the outside change stays.
-    pull(&mut shell);
-    shell.click("Text card");
-    shell.type_text("Never mind");
-    shell.press("ctrl-s");
-    joined(&mut shell, "Never mind");
-    shell.press("ctrl-a backspace");
-    let mut outside: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
-    outside["nodes"][0]["color"] = json!("4");
-    write(&mut shell, BOARD, &outside.to_string());
-    shell.focus_window_again();
-    shell.click(crate::design::OVERWRITE_DRAFT);
-    let left: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+    // The DM empties the saved card, and another program changes the board. The empty card goes with
+    // its arrow, also after a later review. A label or an arrow from the other program keeps it.
     let mut expected = file.clone();
     expected["nodes"][0]["color"] = json!("4");
-    assert_eq!(left["nodes"], expected["nodes"]);
-    assert_eq!(left["edges"], json!([]));
-    shell.press("ctrl-z");
-    assert_eq!(read(&mut shell, BOARD), outside.to_string(), "one Undo");
-    write(&mut shell, BOARD, &original);
-    shell.focus_window_again();
+    for way in ["now", "later", "label", "arrow"] {
+        pull(&mut shell);
+        shell.click("Text card");
+        shell.type_text("Never mind");
+        shell.press("ctrl-s");
+        joined(&mut shell, "Never mind");
+        shell.press("ctrl-a backspace");
+        let mut outside: serde_json::Value =
+            serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        outside["nodes"][0]["color"] = json!("4");
+        match way {
+            "label" => outside["edges"][0]["label"] = json!("Heard at dawn"),
+            "arrow" => {
+                let mut back = outside["edges"][0].clone();
+                back["id"] = json!("back");
+                (back["fromNode"], back["toNode"]) =
+                    (back["toNode"].clone(), back["fromNode"].clone());
+                outside["edges"].as_array_mut().unwrap().push(back);
+            }
+            _ => {}
+        }
+        write(&mut shell, BOARD, &outside.to_string());
+        shell.focus_window_again();
+        if way == "later" {
+            shell.click_through(&["Keep draft", "Review text"]);
+            // A removal that is refused keeps the choice.
+            outside["nodes"][0]["color"] = json!("5");
+            write(&mut shell, BOARD, &outside.to_string());
+            shell.click(crate::design::OVERWRITE_DRAFT);
+            assert_eq!(read(&mut shell, BOARD), outside.to_string());
+            expected["nodes"][0]["color"] = json!("5");
+        }
+        shell.click(crate::design::OVERWRITE_DRAFT);
+        let left: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        if ["now", "later"].contains(&way) {
+            assert_eq!(left["nodes"], expected["nodes"], "{way}");
+            assert_eq!(left["edges"], json!([]), "{way}");
+        } else {
+            assert_eq!(left["edges"], outside["edges"], "{way}");
+            assert_eq!(
+                left["nodes"].as_array().unwrap().last().unwrap()["text"],
+                ""
+            );
+        }
+        shell.press("ctrl-z");
+        assert_eq!(
+            read(&mut shell, BOARD),
+            outside.to_string(),
+            "{way}: one Undo"
+        );
+        write(&mut shell, BOARD, &original);
+        shell.focus_window_again();
+    }
     // A card from another program can take the place that the picker had, so the arrow starts again.
     pull(&mut shell);
     write(&mut shell, BOARD, &expected.to_string());
