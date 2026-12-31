@@ -1149,6 +1149,9 @@ fn obsidian_canvas_layout() {
                     (1..=2 * before).contains(&examined(shell)),
                     "offscreen cards stay in the grid"
                 );
+                // The snap also reads only the cards in view.
+                shell.mouse(MouseInput::Move, end, Default::default());
+                assert!((1..=2 * before).contains(&examined(shell)));
                 shell.press("escape");
                 shell.release(end);
                 let edge = shell.expect_bounds("Resize the height of Setting", "the edge");
@@ -4849,26 +4852,94 @@ fn the_pointer_moves_a_card_and_the_view() {
     }
     // A card snaps to a gap of its row, to the gap of a new card and to the middle. Several cards
     // snap by the frame around them, here with the left edge of the one that the DM does not hold.
-    let row = |second: i32| {
-        [
-            text("one", 0, 0, 200, 120),
-            text("two", second, 0, 200, 120),
-            text("more", 0, 300, 200, 120),
-        ]
-    };
-    for (second, others, start, by, end, gaps) in [
-        (260, vec![], (600, 200), (-77, -150), (520, 50), 2),
-        (260, vec![], (600, 200), (-101, -150), (496, 50), 1),
-        (260, vec![], (600, 200), (-17, -150), (580, 50), 1),
-        (700, vec![], (600, 200), (-247, -150), (350, 50), 2),
-        (260, vec!["more"], (210, 330), (4, 150), (210, 480), 0),
+    let two = |x, y| text("two", x, y, 200, 120);
+    let (alone, more) = (vec![], vec!["more"]);
+    for (first, second, others, (start, height), by, end, (gaps, edges)) in [
+        (
+            200,
+            two(260, 0),
+            &alone,
+            ((600, 200), 120),
+            (-77, -150),
+            (520, 50),
+            (2, 0),
+        ),
+        (
+            200,
+            two(260, 0),
+            &alone,
+            ((600, 200), 120),
+            (-101, -150),
+            (496, 50),
+            (1, 0),
+        ),
+        (
+            200,
+            two(260, 0),
+            &alone,
+            ((600, 200), 120),
+            (-17, -150),
+            (580, 50),
+            (1, 0),
+        ),
+        (
+            200,
+            two(700, 0),
+            &alone,
+            ((600, 200), 120),
+            (-247, -150),
+            (350, 50),
+            (2, 0),
+        ),
+        (
+            200,
+            two(260, 0),
+            &more,
+            ((210, 330), 120),
+            (4, 150),
+            (210, 480),
+            (0, 1),
+        ),
+        // Down, the card leaves the row of the first card, so its gap is the one of the second.
+        (
+            206,
+            two(0, 180),
+            &alone,
+            ((600, 200), 120),
+            (-360, -83),
+            (236, 120),
+            (1, 1),
+        ),
+        // Two cards of different rows have no gap, and a card in a gap takes it away.
+        (
+            200,
+            two(260, 160),
+            &alone,
+            ((600, 200), 230),
+            (-77, -170),
+            (523, 30),
+            (0, 0),
+        ),
+        (
+            200,
+            two(210, 0),
+            &alone,
+            ((600, 200), 120),
+            (-361, -170),
+            (239, 30),
+            (0, 0),
+        ),
     ] {
-        let mut nodes = row(second).to_vec();
-        nodes.push(text("held", start.0, start.1, 200, 120));
+        let nodes = [
+            text("one", 0, 0, first, 120),
+            second.clone(),
+            text("more", 0, 420, 200, 120),
+            text("held", start.0, start.1, 200, height),
+        ];
         write(&mut shell, BOARD, &json!({ "nodes": nodes }).to_string());
         shell.focus_window_again();
         shell.press("escape ctrl-0 shift-1 ctrl-0");
-        for other in &others {
+        for other in others {
             shell.click(&*format!("Canvas item {other}"));
         }
         let from = shell.expect_unclipped("Canvas item held").center();
@@ -4878,16 +4949,65 @@ fn the_pointer_moves_a_card_and_the_view() {
         let to = from + point(px(by.0 as f32), px(by.1 as f32));
         shell.hold_and_move(from, to);
         // A gap has a line and a mark at each end. The edges have one line.
-        let names = crate::gui::kit::probe::names();
-        let lines = names.iter().filter(|name| *name == "Alignment line");
-        assert_eq!(lines.count(), (gaps * 3).max(1), "{second} {by:?}");
+        let mut lines = Vec::new();
+        probe::for_each_target(|name, target| {
+            if name == "Alignment line" {
+                lines.push(target);
+            }
+        });
+        assert_eq!(lines.len(), gaps * 3 + edges, "{second} {by:?}");
         if gaps == 2 {
-            shell.capture(&format!("world-canvas__gap-{second}__1200x800"));
+            shell.capture(&format!("world-canvas__gap-{}__1200x800", second["x"]));
+        }
+        // The line of a gap goes from one card to the next, and through none.
+        let cards = ["one", "two", "held"].map(|id| {
+            shell
+                .expect_bounds(&*format!("Canvas item {id}"), "a card")
+                .dilate(FOCUS_WIDTH)
+        });
+        let across = lines
+            .iter()
+            .filter(|line| gaps > 0 && line.size.width > px(20.) && line.size.width < px(200.));
+        for line in across {
+            let ends = |card: &&gpui::Bounds<gpui::Pixels>| {
+                let level = (card.top()..card.bottom()).contains(&line.top());
+                level
+                    && (card.right() - line.left())
+                        .abs()
+                        .min((card.left() - line.right()).abs())
+                        < px(2.)
+            };
+            assert_eq!(cards.iter().filter(ends).count(), 2, "{line:?} {cards:?}");
+            let inner = line.inset(px(2.));
+            let inner = gpui::Bounds::new(inner.origin, gpui::size(inner.size.width, px(1.)));
+            assert!(
+                !cards.iter().any(|card| card.intersects(&inner)),
+                "{line:?} {cards:?}"
+            );
         }
         shell.release(to);
         let held = board(&mut shell).card("held").unwrap().clone();
         assert_eq!((held.x, held.y), end, "{second} {by:?}");
     }
+    // At 25% the lower card of a selection is drawn longer than it is, so its bottom edge has no gap.
+    let nodes = [
+        text("under", 340, 656, 200, 160),
+        text("one", 700, 600, 200, 60),
+        text("held", 700, 760, 200, 60),
+    ];
+    write(&mut shell, BOARD, &json!({ "nodes": nodes }).to_string());
+    shell.focus_window_again();
+    shell.press("escape shift-1 ctrl-0");
+    shell.press(&"ctrl-- ".repeat(7));
+    shell.click("Canvas item one");
+    let from = shell.expect_unclipped("Canvas item held").center();
+    shell.click_at_with(from, gpui::Modifiers::shift());
+    let to = from + point(px(-100.), px(-49.));
+    shell.hold_and_move(from, to);
+    shell.expect_no_target("Alignment line", "the bottom edge is inside a card");
+    shell.release(to);
+    let tops = ["one", "held"].map(|id| board(&mut shell).card(id).unwrap().y);
+    assert_eq!(tops, [404, 564]);
     // A sync can take away the other cards during a drag. The drag then changes nothing.
     write(&mut shell, BOARD, &near.to_string());
     shell.focus_window_again();

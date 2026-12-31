@@ -2985,8 +2985,9 @@ and an arrow key on the title. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet.
 A dragged card also snaps to a gap: 36 px, or 120 px at its side, as a new card gets, the gap that its row or column
-has already, and the middle between two cards. Show each of these gaps with a line that has a mark at each end, so that it does not look
-like an arrow. Several cards snap by the frame around them. At a low zoom, a card
+has already, and the middle between two cards. A gap is between two cards of one row or column with no card in it.
+Show each of these gaps with a line that has a mark at each end, so that it does not look
+like an arrow. Several cards snap by the frame around them, by its edges that show. At a low zoom, a card
 that is drawn larger than it is snaps by its left and top edges only. A card whose open editor is not at its edges
 does not snap, and nothing snaps to it. Ctrl
 turns the snap off, and Shift keeps the drag on one axis. **Align…** in the menu of several cards lines up their edges

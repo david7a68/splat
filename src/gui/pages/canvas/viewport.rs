@@ -556,11 +556,13 @@ impl<'a> Slide<'a> {
         })
     }
 
-    /// The frame around all the cards that move, before they move. A group has its cards inside it.
-    fn around(&self, board: &Board) -> Frame {
+    /// The frame around all the cards that move, before they move, with `of` as the frame of each.
+    /// A group has its cards inside it.
+    fn around(&self, board: &Board, of: impl Fn(Frame) -> Frame) -> Frame {
         let selected = self.group.into_iter().flat_map(super::Selection::ids);
         let cards = selected.filter_map(|id| board.card(id));
-        Frame::around(cards.map(Card::frame)).unwrap_or(self.lead.frame())
+        let around = Frame::around(cards.map(|card| of(card.frame())));
+        around.unwrap_or_else(|| of(self.lead.frame()))
     }
 
     fn position(&self, card: &Card) -> Option<(i32, i32)> {
@@ -669,20 +671,43 @@ fn landing(
     let mut lead = card.clone();
     (lead.x, lead.y) = to;
     let near = neighbours(root, &lead, |card| slide.position(card).is_some());
-    let around = slide.around(&tab.board);
-    let frame = |to: (i32, i32)| Frame {
-        x: around.x.saturating_add(to.0.saturating_sub(card.x)),
-        y: around.y.saturating_add(to.1.saturating_sub(card.y)),
+    let around = slide.around(&tab.board, |frame| frame);
+    let drawn = slide.around(&tab.board, |frame| near.drawn(frame));
+    let around = near.held(around, drawn);
+    let frame = |to: (i32, i32)| align::Held {
+        frame: Frame {
+            x: around.frame.x.saturating_add(to.0.saturating_sub(card.x)),
+            y: around.frame.y.saturating_add(to.1.saturating_sub(card.y)),
+            ..around.frame
+        },
         ..around
     };
-    let start = frame(to);
     let held = to;
-    if free[0] {
-        to.0 = to.0.saturating_add(near.snap_all(start, false));
+    let across = |y| match free[0] {
+        true => held
+            .0
+            .saturating_add(near.snap_all(frame((held.0, y)), false)),
+        false => held.0,
+    };
+    let down = |x| match free[1] {
+        true => held
+            .1
+            .saturating_add(near.snap_all(frame((x, held.1)), true)),
+        false => held.1,
+    };
+    // A snap on one axis can take the card out of the row that gave the snap on the other one.
+    let mut x = across(held.1);
+    let mut settled = None;
+    for _ in 0..4 {
+        let y = down(x);
+        let again = across(y);
+        if again == x {
+            settled = Some((x, y));
+            break;
+        }
+        x = again;
     }
-    if free[1] {
-        to.1 = to.1.saturating_add(near.snap_all(start, true));
-    }
+    to = settled.unwrap_or_else(|| (across(held.1), held.1));
     (lead.x, lead.y) = to;
     if covered(root, &lead) {
         return Some((held, Vec::new()));
