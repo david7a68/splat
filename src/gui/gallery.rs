@@ -907,6 +907,12 @@ fn controls<V: Host>(
         )
         .child(kit::field("Spell level", None, warning, levels))
         .child(kit::h_flex().gap(S).child(kit::body_text("HP")).child(hp));
+    let lead = "The ferryman saw a wagon by the old stone ";
+    let check = format!("{lead}bridge just before the last light faded over the harbour.");
+    let passage = kit::text::match_line(
+        theme::Type::Body, theme::colors().text, "Day 3 · ", &check,
+        lead.len()..lead.len() + "bridge".len(),
+    );
     let page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)
@@ -917,7 +923,8 @@ fn controls<V: Host>(
                     .min_w_0()
                     .child(messages)
                     .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
-                    .child(task),
+                    .child(task)
+                    .child(passage),
             )
             .child(controls.flex_1().min_w_0()),
     );

@@ -1765,6 +1765,7 @@ fn a_side_panel_moves_no_list() {
     };
     let cut = std::cell::RefCell::new(Vec::new());
     let rows = super::harness::layouts("gpui-list", Seed::Campaign, |shell| {
+        let excerpt_length = Cell::new(0);
         let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
         for name in ["Aldith", "Borin", "Corvane"] {
             let fields = "splat_type: npc\nsplat_in: '[[Bell Hill]]'";
@@ -1782,6 +1783,17 @@ fn a_side_panel_moves_no_list() {
             assert!(shell.lookup_open());
             let beside = first(shell, id);
             shell.capture_layout(&format!("gpui-list-{slug}-beside"));
+            if state == "Library search" {
+                for item in ["Deck of Illusions", "Gaming Set (Varies)"] {
+                    let label = shell.target_starting(&format!("{item} · "));
+                    let row = shell.expect_unclipped(&label);
+                    let line = shell.drawn_in(row);
+                    assert!(line.to_lowercase().contains("dragon"), "{line}");
+                    if item == "Gaming Set (Varies)" {
+                        excerpt_length.set(line.chars().count());
+                    }
+                }
+            }
             let notice = match state {
                 "World search" => Some("Not in results"),
                 "Library close names" => Some("Close matches only."),
@@ -1876,8 +1888,13 @@ fn a_side_panel_moves_no_list() {
         moved.extend(moves(shell, "id:library-row-", "Library filter"));
         assert_eq!(moved, Vec::<String>::new());
         shell.click("Remove filter Challenge: 5");
-        shell.whole_rows("library-row-")
+        (shell.whole_rows("library-row-"), excerpt_length.get())
     });
+    let context = rows.map(|row| row.1);
+    assert!(context.minimum < context.desktop && context.compact < context.desktop
+        && context.desktop <= context.full_4k,
+        "wider results show more of the matching line beside Lookup: {context:?}");
+    let rows = rows.map(|row| row.0);
     assert!(rows.narrow > rows.minimum && rows.tall > rows.desktop);
     assert_eq!(cut.into_inner(), [], "the notice fits beside Lookup");
 }

@@ -6,7 +6,7 @@ use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{Passage, row_words};
+use crate::timeline::page::row_words;
 use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
@@ -285,7 +285,7 @@ pub(crate) fn render(
     }
     let row_keys = keys.clone();
     let entity = cx.entity();
-    let draw = move |row: usize, window: &mut gpui::Window, app: &mut gpui::App| {
+    let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
         entity.update(app, |root, cx| {
             let previous = row.checked_sub(1).map(|before| rows[before]);
             row_element(
@@ -294,7 +294,6 @@ pub(crate) fn render(
                 previous,
                 (&row_keys, row),
                 &marks,
-                window,
                 cx,
             )
         })
@@ -727,41 +726,8 @@ fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
     ))
 }
 
-// A short lead or ending can stay with the match even in a narrow row.
-const SHORT_CONTEXT: usize = crate::matching::MATCH_LINE_WIDTH / 3;
-
-/// Keep the day and the match together. The context on either side gives way at its far end.
-fn search_line(day: Option<String>, hit: Passage, window: &Window) -> gpui::Div {
-    let line = |words: &str| kit::text::one_line(Type::Body, colors().text, words.to_owned());
-    // Share spare room equally. A short side gives the other all the room it does not use.
-    let context = |label: gpui::Div, words: &str| {
-        label
-            .flex_1()
-            .min_w_0()
-            .max_w(kit::measure::width(window, Type::Body, words))
-    };
-    let before = &hit.words[..hit.found.start];
-    let end = if hit.words.len() - hit.found.end <= SHORT_CONTEXT {
-        hit.words.len()
-    } else {
-        hit.found.end
-    };
-    let found = &hit.words[hit.found.start..end];
-    let after = &hit.words[end..];
-    let lead = kit::text::path_line(Type::Body, colors().text, before.to_owned()).text_right();
-    let words = kit::h_flex()
-        .min_w_0()
-        .child(context(lead, before))
-        .child(line(found).flex_none().max_w_full())
-        .children((!after.is_empty()).then(|| context(line(after), after)));
-    kit::h_flex()
-        .max_w_full()
-        .children(day.map(|day| line(&day).flex_none()))
-        .child(words)
-}
-
 /// A search hit takes precedence over the opening line of an event.
-fn preview(root: &SplatRoot, at: usize, window: &Window) -> Option<AnyElement> {
+fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
     let book = &root.app.timeline;
     let event = &book.events()[at];
     let hit = root
@@ -770,16 +736,25 @@ fn preview(root: &SplatRoot, at: usize, window: &Window) -> Option<AnyElement> {
         .passage(book, at)
         .map(|(_, line)| line);
     let links = |line: &str| line.contains("[[") || line.contains("](");
+    let marks = |c: char| matches!(c, '-' | '*' | '+' | '#') || c.is_whitespace();
     let matching = hit.as_ref().is_some_and(|hit| !hit.found.is_empty());
     let shown;
     let line = match hit {
         Some(hit) => {
-            let day = hit.day.map(|day| format!("Day {day} · "));
-            // With a short lead the ordinary label already keeps the match in view.
-            if hit.found.start > SHORT_CONTEXT && !links(&hit.words) {
-                return Some(search_line(day, hit, window).into_any_element());
+            let day = hit.day.map(|day| format!("Day {day} · ")).unwrap_or_default();
+            if matching && !links(&hit.words) {
+                let start = if day.is_empty() {
+                    hit.words.len() - hit.words.trim_start_matches(marks).len()
+                } else {
+                    0
+                };
+                let start = start.min(hit.found.start);
+                return Some(kit::text::match_line(
+                    Type::Body, colors().text, &day, &hit.words[start..],
+                    hit.found.start - start..hit.found.end - start,
+                ).into_any_element());
             }
-            shown = day.unwrap_or_default() + &hit.words;
+            shown = day + &hit.words;
             shown.as_str()
         }
         None if matches!(event.kind, Kind::Event | Kind::Encounter | Kind::Day) => {
@@ -787,7 +762,6 @@ fn preview(root: &SplatRoot, at: usize, window: &Window) -> Option<AnyElement> {
         }
         None => return None,
     };
-    let marks = |c: char| matches!(c, '-' | '*' | '+' | '#') || c.is_whitespace();
     let line = line.trim_start_matches(marks);
     if line.is_empty() {
         return None;
@@ -831,7 +805,6 @@ fn row_element(
     previous: Option<usize>,
     (keys, row): (&kit::Keys<SplatRoot>, usize),
     marks: &Marks,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::list::Item {
     let c = colors();
@@ -947,7 +920,7 @@ fn row_element(
         .items_start()
         .child(first)
         .children(wrong)
-        .children(preview(root, at, window))
+        .children(preview(root, at))
         .children(marks.links(root, at, cx).into_iter().map(control));
     let key = ElementId::Name(format!("timeline-row-{id}").into());
     let element = kit::Row::new(key, name.join(" · "))
