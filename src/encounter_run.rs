@@ -5771,15 +5771,30 @@ mod tests {
         run.type_in(&first, Field::Note, "Watch the door");
         run.type_in(&second, Field::Note, "Wait here");
         run.ad_hoc = form("", "12x", "8");
-        run.ad_hoc.picked = Some(known(creature()));
+        let mut picked = known(creature());
+        Arc::get_mut(&mut picked).unwrap().file = Some("North/Guard.md".into());
+        run.ad_hoc.picked = Some(picked);
         run.outcome = "A truce".into();
         run.recover(&mut drafts);
         // The note reached the run file, and the new draft checkpoint never ran.
         run.play(Command::Note(0, "Watch the door".into()));
         let mut run = close_and_reopen(&mut run, campaign);
         drafts.restart();
+        // With no live fight, the rail and review still identify the picked file.
+        let key = run.arrival_key();
+        let label = "new creature “Guard · North/Guard.md”";
+        assert_eq!(
+            FightDraft::pending_label(&drafts, &key).as_deref(),
+            Some(label)
+        );
+        let review = FightDraft::review(None, Some(&drafts), &key).unwrap();
+        assert_eq!(
+            review.contents().1,
+            "Guard · North/Guard.md\nHP: 12x\nInitiative: 8\nSide: Enemies"
+        );
         let state = json(&run);
         run.recover(&mut drafts);
+        assert_eq!(run.ad_hoc.draft_label(), label);
         assert_eq!(json(&run), state);
         let words = |run: &Run| {
             let fields = [Field::Tag, Field::Total, Field::Effect, Field::Note];
