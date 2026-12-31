@@ -1436,11 +1436,11 @@ impl Library {
         }
     }
 
-    pub(super) fn problem_line(&self) -> Option<usize> {
+    pub(super) fn problem_line(&mut self) -> Option<usize> {
         let note = self.open_note()?;
         note.repair_problem(&self.draft)
             .1
-            .or(self.missing_link_line())
+            .or_else(|| self.missing_link_line())
     }
 
     /// Why the entry cannot be read, in the draft or else in its file.
@@ -1464,12 +1464,27 @@ impl Library {
     }
 
     /// The row with the link that the DM came to repair.
-    fn missing_link_line(&self) -> Option<usize> {
-        let (path, target, _) = self.missing_link.as_ref()?;
-        let parsed = self
-            .parsed()
-            .filter(|_| self.open_file().as_ref() == Some(path))?;
-        content::list_formats::row_linking(parsed.entry.as_ref().ok()?, target)
+    fn missing_link_line(&mut self) -> Option<usize> {
+        let (owner, path) = &self.missing_link.as_ref()?.file;
+        let note = self.open_note()?;
+        if note.owner.key() != *owner || note.path != *path {
+            return None;
+        }
+        let parsed = self.parsed()?;
+        let missing = self.missing_link.as_mut()?;
+        *missing.line.get_or(parsed.revision, || {
+            let entry = parsed.entry.as_ref().ok()?;
+            match missing.link.place(entry)? {
+                RepairPlace::Row(line) => Some(line),
+                RepairPlace::StatBlock => self
+                    .draft
+                    .as_str()
+                    .lines()
+                    .take(entry.body_line.saturating_sub(1))
+                    .position(|line| content::line_key(line).as_deref() == Some("splat_stat_block"))
+                    .map(|at| at + 1),
+            }
+        })
     }
 
     /// The lines of the draft with a link that leads nowhere.
@@ -1482,8 +1497,13 @@ impl Library {
         };
         let mut lines = Vec::new();
         let missing = self.missing_link_line();
-        if let (Some(line), Some((.., words))) = (missing, &self.missing_link) {
-            lines.push((line, format!("Line {line}: {words} Replace the link on this line with another creature, or remove its row.")));
+        if let (Some(line), Some(MissingLink { link, .. })) = (missing, &self.missing_link) {
+            let advice = if entry.kind == "world" {
+                "Replace the stat block link or remove the splat_stat_block property."
+            } else {
+                "Replace the link on this line with another creature, or remove its row."
+            };
+            lines.push((line, format!("Line {line}: {} {advice}", link.words)));
         }
         if entry.kind != "package" {
             let key = (self.draft.revision(), index.generation());

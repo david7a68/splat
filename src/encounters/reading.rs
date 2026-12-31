@@ -83,6 +83,11 @@ pub(super) struct Reading {
 }
 
 impl Encounters {
+    /// A failed refresh leaves the previous settings and their drafts available.
+    pub fn settings_read_error(&self) -> Option<&str> {
+        self.reading.failed.as_deref()
+    }
+
     /// A private plain note with an unused name changes only future copy warnings.
     pub fn add_plain_name(&mut self, campaign: &Campaign, entry: &Entry) {
         if self

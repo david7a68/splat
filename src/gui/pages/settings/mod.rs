@@ -91,6 +91,8 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
     ));
     if list {
         lines.extend(campaign_list::form_error_inline(root, cx));
+    } else if let Some(problem) = super::campaigns::settings_problem(root, cx) {
+        lines.push(problem);
     } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }

@@ -1455,33 +1455,37 @@ impl Campaigns {
                 registered.name, registered.id
             ));
         }
-        self.check_package(&module.path, Self::module_namespace(&module).as_deref())?;
+        self.check_package(&module.path, None)?;
         self.restore_module(module, None)
     }
 
-    fn module_namespace(module: &Module) -> Option<String> {
-        splat::content::read_directory(&module.path)
-            .ok()?
-            .0
-            .into_iter()
-            .find(|entry| entry.kind == "package")?
-            .fields
-            .get("splat_namespace")?
-            .as_str()
-            .map(str::to_owned)
+    /// Read the current manifest, which the DM can rename or edit outside Splat.
+    fn module_namespace(module: &Module) -> Option<(String, PathBuf)> {
+        let folder = splat::content::read_folder(&module.path).ok()?;
+        let manifest = folder
+            .entries
+            .iter()
+            .find(|entry| entry.kind == "package" && entry.id == module.id)?;
+        let namespace = manifest.fields.get("splat_namespace")?.as_str()?;
+        Some((namespace.to_owned(), module.path.join(&manifest.path)))
+    }
+
+    fn namespace_owner(&self, namespace: &str, moving: Option<Uuid>) -> Option<PathBuf> {
+        self.modules()
+            .iter()
+            .filter(|known| Some(known.id) != moving)
+            .filter_map(Self::module_namespace)
+            .find_map(|(name, path)| (name == namespace).then_some(path))
     }
 
     pub(crate) fn check_package(&self, path: &Path, namespace: Option<&str>) -> Result<(), String> {
         self.data.check_folders(Some((path, FolderKind::Package)))?;
         if let Some(namespace) = namespace
-            && self
-                .data
-                .modules
-                .iter()
-                .any(|known| namespace == Self::module_namespace(known).unwrap_or_default())
+            && let Some(owner) = self.namespace_owner(namespace, None)
         {
             return Err(format!(
-                "Another package has the namespace {namespace}. Use a different one."
+                "{} already uses the namespace {namespace}. Choose another package name.",
+                owner.display()
             ));
         }
         self.check_settings(&self.data)
@@ -1493,6 +1497,15 @@ impl Campaigns {
         expected: Option<&Module>,
     ) -> Result<(), String> {
         self.still_registered(module.id, expected)?;
+        if let Some((namespace, file)) = Self::module_namespace(&module)
+            && let Some(owner) = self.namespace_owner(&namespace, Some(module.id))
+        {
+            return Err(format!(
+                "Cannot add {}. The namespace {namespace} belongs to {}. To replace that package, open Manage packages… in Library and choose Remove from Splat. Its files stay on disk.",
+                file.display(),
+                owner.display()
+            ));
+        }
         let mut data = self.data.clone();
         data.unregistered_modules
             .retain(|known| known.id != module.id);

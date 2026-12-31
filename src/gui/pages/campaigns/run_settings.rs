@@ -23,7 +23,11 @@ pub(crate) fn render(
     let Some(active) = root.app.campaigns.active_campaign() else {
         return div().into_any_element();
     };
+    let problem = super::settings_problem(root, cx);
     let Some(mut form) = root.app.encounters.run_form() else {
+        if let Some(problem) = problem {
+            return Pane::new("run-settings").child(problem).into_any_element();
+        }
         return kit::status(&kit::Status::new(
             icons::BUSY,
             "Loading…",
@@ -34,7 +38,8 @@ pub(crate) fn render(
     let save = root.app.encounters.run_save(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     let notes = root.app.encounters.run_settings_notes();
-    let mut footer = settings::notes("run-settings-note", notes, cx);
+    let mut footer: Vec<_> = problem.into_iter().collect();
+    footer.extend(settings::notes("run-settings-note", notes, cx));
     let results = root.app.encounters.settings_results(None);
     footer.extend(settings::acts("run-settings-footer", results, cx));
     let warnings = root.app.encounters.rule_warnings(&active);

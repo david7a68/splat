@@ -1302,6 +1302,34 @@ fn library_author_small() {
     assert!(shell.read_app(|app| app.library.entry_draft()));
     shell.capture("library-author__03-resumed-source__960x640");
     let first = package_folder(&mut shell);
+    let file = first.join("Rules/Ash Exposure.md");
+    let saved = read(&file);
+    let draft = shell.library_draft();
+    assert_ne!(draft, saved);
+    shell.press("ctrl-k");
+    shell.click("Campaign");
+    shell.choose_menu("id:page-more-button-Campaign", "Open campaign entries");
+    shell.settle();
+    assert_eq!(shell.page(), Page::Library);
+    assert!(shell.lookup_open());
+    shell.expect_unclipped("Search the Library");
+    assert!(
+        shell.whole_rows("library-row-") > 0,
+        "campaign entries beside Lookup"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.library.view.scope),
+        crate::library::Scope::Campaign
+    );
+    assert_eq!(read(&file), saved);
+    shell.capture_step("library-author__03b-campaign-beside-lookup");
+    shell.open_draft(ASH_DRAFT);
+    shell.expect_unclipped("Markdown editor");
+    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(read(&file), saved);
+    if shell.lookup_open() {
+        shell.click("Close Lookup");
+    }
     let (second, _) = same_name_package(&mut shell);
     shell.open_draft("Ember cat · Library");
     shell.click("id:library-new-place");

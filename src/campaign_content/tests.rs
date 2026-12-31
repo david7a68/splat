@@ -410,7 +410,10 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
         design::acts::undo(content, |page| &mut page.acts, id)
     };
     let name = content.current().unwrap().catalogue.package_name(package);
-    assert_eq!(undo(&mut content), Some(list_formats::two_tasks(&name)));
+    assert_eq!(
+        undo(&mut content),
+        Some(splat::content::list_formats::two_tasks(&name))
+    );
     assert_eq!(read(), two);
 
     // A note that Splat cannot read can need an entry. A clear and its Undo both look.
