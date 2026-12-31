@@ -1248,6 +1248,10 @@ impl Encounters {
 
     /// The result of an encounter that got its file now. Undo takes the file away, Redo puts it back.
     pub(super) fn created(&mut self, id: Uuid, name: String, path: String, mut act: FileAct) {
+        // A new encounter can take the DM's group notes with it.
+        let notes = act.files().iter().filter_map(|file| file.after.as_deref());
+        let notes = notes.filter_map(|bytes| std::str::from_utf8(bytes).ok());
+        let text = notes.collect::<Vec<_>>().join("\n");
         self.acts.swap(
             format!("note:{id}"),
             format!("Created “{name}”."),
@@ -1263,6 +1267,8 @@ impl Encounters {
                 world.unmake(id, &name, || act.swap())
             },
         );
+        self.acts
+            .keep_redo(crate::design::acts::RedoWords::Retry(text.into()));
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {

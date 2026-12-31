@@ -249,6 +249,10 @@ impl Sessions {
                     .map_err(|fault| fault.words_of(Some(&label)))?;
                 Ok(())
             });
+        if let Edit::Add(text) = change {
+            self.thread_acts
+                .keep_redo(crate::design::acts::RedoWords::Retry(text.into()));
+        }
         true
     }
 }

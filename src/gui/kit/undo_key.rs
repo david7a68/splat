@@ -8,6 +8,7 @@ use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
 use crate::{CampaignTab, SettingsTab};
 use gpui::{App, Context, KeyDownEvent, Window};
+use std::sync::Arc;
 
 pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'static) -> Button {
     let mut button = button
@@ -217,20 +218,27 @@ impl Site {
     }
 }
 
-enum Command {
+enum Command<'a> {
     Find(bool, Option<Choice>),
-    Refused(Option<Choice>),
+    Refused(bool, Option<Choice>),
+    Copies(&'a dyn Fn(ResultOrder, &str, &Arc<str>)),
     Take(ResultOrder, Option<String>),
     /// Whether the store has this act, and whether it applies now.
     #[cfg(test)]
     Holds(ResultOrder, Option<bool>),
 }
 
-impl Command {
+impl Command<'_> {
     fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
         match self {
             Self::Find(redo, found) => *found = store(owner).next(*redo),
-            Self::Refused(found) => *found = store(owner).refused(),
+            Self::Refused(false, found) => *found = store(owner).refused(),
+            Self::Refused(true, found) => *found = store(owner).refused_redo(),
+            Self::Copies(show) => {
+                for (id, result, text) in store(owner).copies() {
+                    show(id, result, text);
+                }
+            }
             Self::Take(id, why) => *why = undo(owner, store, *id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = store(owner).applied(*id),
@@ -250,7 +258,7 @@ impl Command {
                 })
             }
             // A fight stops at its own refused step.
-            Self::Refused(_) => {}
+            Self::Refused(..) | Self::Copies(_) => {}
             Self::Take(id, why) => *why = app.take_run_action(*id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = run.step_applied(*id),
@@ -432,6 +440,19 @@ pub(super) fn direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
 }
 
 impl SplatRoot {
+    /// A missing note or a changed canvas can hide its pane. Keep Copy in
+    /// Recent actions even there, without presenting an undone act as done.
+    pub(crate) fn report_redo_copies(&mut self, cx: &Context<Self>) {
+        let show = |id, result: &str, text: &Arc<str>| {
+            let line = || super::acts::redo_copy(id, result, text.clone());
+            super::results::report(cx, id, line, true);
+        };
+        let mut command = Command::Copies(&show);
+        for (_, visit) in STORES {
+            visit(self, &mut command);
+        }
+    }
+
     /// The DM did something else, so the key names a hidden change again.
     /// `can_act`: see `ResultOrder::input`.
     pub(crate) fn cancel_undo(&mut self, can_act: bool, cx: &mut Context<Self>) {
@@ -542,28 +563,32 @@ impl SplatRoot {
 
     /// The newest act that the key can take.
     fn newest(&mut self, redo: bool, fight: bool) -> Option<(Choice, Site, Visit)> {
-        self.newest_of(fight, || Command::Find(redo, None))
+        self.choose(fight, Command::Find(redo, None))
     }
 
-    fn newest_of(
+    fn choose(
         &mut self,
         fight: bool,
-        ask: impl Fn() -> Command,
+        mut command: Command<'_>,
     ) -> Option<(Choice, Site, Visit)> {
         let locked = self.undo.locked;
+        let retry_redo = matches!(command, Command::Refused(true, _));
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
                 return None;
             }
-            let mut command = ask();
             visit(self, &mut command);
-            let (Command::Find(_, step) | Command::Refused(step)) = command else {
+            let (Command::Find(_, step) | Command::Refused(_, step)) = &mut command else {
                 return None;
             };
-            Some((step?, *site, *visit))
+            Some((step.take()?, *site, *visit))
         });
         let passed = |site: &Site, id| matches!(site, CampaignList) && Some(id) <= locked;
-        entries.max_by_key(|(step, site, _)| (!passed(site, step.id), step.order, step.id))
+        if retry_redo {
+            entries.min_by_key(|(step, ..)| step.order)
+        } else {
+            entries.max_by_key(|(step, site, _)| (!passed(site, step.id), step.order, step.id))
+        }
     }
 
     fn step(
@@ -584,9 +609,8 @@ impl SplatRoot {
         }
         let verb = if redo { "redo" } else { "undo" };
         let mut next = self.newest(redo, fight);
-        if next.is_none() && !redo && !fight {
-            // The newest step that refused and still has its button.
-            next = self.newest_of(false, || Command::Refused(None));
+        if next.is_none() && !fight {
+            next = self.choose(false, Command::Refused(redo, None));
         }
         let Some((step, site, visit)) = next else {
             if fight && let Some(label) = self.app.encounters.run()?.retry_label(redo) {

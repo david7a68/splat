@@ -1285,6 +1285,63 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
 }
 
 #[test]
+fn redo_of_a_log_line_waits_for_its_note_and_keeps_unrelated_edits() {
+    let story = "Stories/Fire.md";
+    let before = typed(6, "Fire", "splat_type: storyline", "## Log\n");
+    let mut desk = Desk::hob(&[(story, &before)]);
+    let words = "The bell rang three times. The watch took the old road home and never reached the gate.";
+    desk.reader.add_to_log();
+    desk.reader.set_log_words(words);
+    desk.reader.save_log();
+    let first = desk.read(HOB);
+    assert!(first.contains(words));
+    let step = desk.reader.acts.next(false).unwrap().id;
+    desk.undo().unwrap();
+    let original = desk.read(HOB);
+    let file = desk.dir.path().join(HOB);
+    fs::remove_file(&file).unwrap();
+    assert!(desk.key(true).is_some());
+    assert!(!file.exists());
+    assert_eq!(desk.reader.acts.applied(step), Some(false));
+    desk.load();
+    desk.show(story);
+    let retry = |desk: &mut Desk| {
+        design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, step)
+    };
+    // A different note at the same path cannot receive these words.
+    desk.put(HOB, &before);
+    desk.load();
+    assert!(retry(&mut desk).is_some());
+    assert_eq!(desk.read(HOB), before);
+    let edited = original.replace("Knows Rook.", "Knows Rook and Ira.");
+    assert_ne!(edited, original);
+    desk.put(HOB, &edited);
+    desk.load();
+    let writable = fs::metadata(&file).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&file, locked).unwrap();
+    assert!(retry(&mut desk).is_some());
+    assert_eq!(desk.read(HOB), edited);
+    fs::set_permissions(&file, writable).unwrap();
+    assert_eq!(retry(&mut desk), None);
+    assert_eq!(desk.read(HOB), first.replace("Knows Rook.", "Knows Rook and Ira."));
+    assert_eq!(desk.read(story), before);
+    assert_eq!(desk.key(false), None);
+    assert_eq!(desk.read(HOB), edited);
+
+    // A new action ends Redo, even for a caller that kept the original ticket.
+    fs::remove_file(&file).unwrap();
+    assert!(retry(&mut desk).is_some());
+    desk.put(HOB, &edited);
+    design::ResultOrder::step(design::HasUndo::No("a roll"));
+    assert!(retry(&mut desk).is_some());
+    assert_eq!(desk.read(HOB), edited);
+    assert!(desk.reader.acts.next(true).is_none());
+    assert_eq!(desk.reader.acts.applied(step), None);
+}
+
+#[test]
 fn log_lines_keep_their_session_their_order_and_their_words() {
     let story = "Stories/Fire.md";
     let cue = "- [[Hob]]: Ask about the fire. ^fire\n";
@@ -1359,6 +1416,21 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
         saved.contains("[[Session 1]], Day 2: Hob saw smoke."),
         "{saved}"
     );
+    desk.undo().unwrap();
+    assert_eq!(desk.read(story), before);
+
+    // A reminder and its outcome still move together after a refusal.
+    let step = desk.reader.acts.next(true).unwrap().id;
+    let retry = |desk: &mut Desk| {
+        design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, step)
+    };
+    desk.put(story, &changed);
+    assert!(retry(&mut desk).is_some());
+    assert_eq!(desk.read(story), changed);
+    assert_eq!(desk.reader.acts.applied(step), Some(false));
+    desk.put(story, &before);
+    assert_eq!(retry(&mut desk), None);
+    assert_eq!(desk.read(story), saved);
     desk.undo().unwrap();
     assert_eq!(desk.read(story), before);
 

@@ -342,6 +342,70 @@ fn undo_names_a_hidden_event_before_taking_its_saved_words() {
     assert_eq!(ids(&mut shell), [day], "one press from the open event");
     shell.press("ctrl-shift-z ctrl-s");
     assert_eq!(fs::read(&path).unwrap(), saved);
+
+    // The refusal must not consume the event. Its owner is hidden on both tries.
+    shell.click(&row(&travel));
+    shell.press("ctrl-z");
+    assert_eq!(fs::read(&path).unwrap(), removed);
+    shell.show_page(crate::Page::World);
+    fs::remove_file(&path).unwrap();
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert!(!path.exists(), "Redo must not start a new timeline");
+    shell.expect_contains("copy the text from Recent actions");
+    shell.capture("timeline-refused-redo__missing-file__1200x800");
+    shell.click_through(&["Recent actions", "Copy text"]);
+    let story = crate::timeline::formats::read(std::str::from_utf8(&saved).unwrap(), None).story;
+    let piece = story.pieces.iter().find(|p| p.event.id == travel).unwrap();
+    shell.expect_clipboard(&piece.words, "all the original event Markdown");
+    assert!(!path.exists());
+    fs::write(&path, &removed).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Timeline · Added “Quarry”. Press again to redo.");
+    assert_eq!(fs::read(&path).unwrap(), removed);
+    shell.press("ctrl-shift-z");
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved, "same id, place and notes");
+}
+
+#[test]
+fn a_refused_redo_waits_for_the_other_events_and_keeps_its_turn() {
+    let mut shell = Shell::new("timeline-redo-order", Seed::Campaign);
+    shell.click_through(&["Timeline", "Start Day 1"]);
+    let day = selected(&mut shell).unwrap();
+    let [a, b] = ["A bell rang.", "The riders returned."].map(|notes| {
+        let id = shell.add_day_to_undo();
+        let words = shell.update_app(|app| {
+            let book = &mut app.timeline;
+            assert!(book.edit_event(&id, |event| event.notes = notes.into()));
+            book.acts.next(false).unwrap().label
+        });
+        (id, words)
+    });
+    assert_ne!(a.1, b.1);
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let saved = fs::read(&path).unwrap();
+    shell.show_page(crate::Page::World);
+    shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert_eq!(ids(&mut shell), [day]);
+    let removed = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    // The first refusal gives the ordinary Redo of B its turn. Then A and B
+    // alternate, even though each new refusal replaces the previous message.
+    for words in [&a.1, &b.1, &a.1, &b.1] {
+        shell.press("ctrl-shift-z");
+        shell.expect_contains(&format!("{words} Press again to redo."));
+        shell.press("ctrl-shift-z");
+        assert!(!path.exists());
+    }
+    fs::write(&path, removed).unwrap();
+    for (id, words) in [a, b] {
+        shell.day_after_refusal("redo", &id, &words);
+    }
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
 }
 
 #[test]

@@ -1729,6 +1729,7 @@ impl Book {
         let words = format!("Renamed “{old}” to “{new}”.");
         let owner = id.to_owned();
         let label = format!("rename {new}");
+        let title = after.as_str().into();
         self.swap_event(owner.clone(), words, label, move |book, _| {
             let at = book.position(&owner).ok_or(EVENT_GONE)?;
             if book.events[at].title != after {
@@ -1738,6 +1739,7 @@ impl Book {
             book.type_in(at, |event| event.title.clone_from(&after));
             Ok(())
         });
+        self.acts.keep_redo(acts::RedoWords::Copy(title));
     }
 
     /// Another act with an Undo ends this. So does an outside change: `was` is not as the add left it.
@@ -2196,7 +2198,12 @@ impl Book {
                     }
                     let at = book.as_left(piece)?;
                     let (removed, hole) = if added.is_some() {
-                        book.undo_add(at)?
+                        let removed = book.undo_add(at)?;
+                        if book.typed_since(order) {
+                            let words = acts::RedoWords::Retry(removed.0.words.clone());
+                            book.acts.keep_redo_at(order, words);
+                        }
+                        removed
                     } else {
                         book.delete(at)
                     };
@@ -2224,8 +2231,8 @@ impl Book {
                         act.offers.retain(|(label, _)| label != RECOVER_EVENT);
                     }
                     let missing = book.missing_event_links(links.iter().copied())?;
-                    // Undo of Delete keeps its exact retry. A refused Redo loses
-                    // its step, so Redo of Add must bring the words back now.
+                    // Undo of Delete needs approval to omit missing links.
+                    // Redo of Add already has permission to restore the event without them.
                     if !missing.is_empty() && added.is_none() && approved.as_ref() != Some(&missing) {
                         let choice = choice.clone();
                         let restore = move |book: &mut Book| {
@@ -5148,6 +5155,15 @@ mod tests {
         assert!(book.undo(named.id));
         book.save();
         assert_eq!(campaign.read(), typed);
+        fs::remove_file(campaign.file()).unwrap();
+        assert!(!book.undo(named.id));
+        assert!(!campaign.file().exists());
+        assert_eq!(book.acts.applied(named.id), Some(false));
+        assert!(book.acts.next(true).is_none(), "outside the normal key order");
+        book.acts.take_refusal().unwrap();
+        campaign.write(&typed);
+        book.reload();
+        assert!(book.position(&id).is_none(), "a repair never submits Redo");
         assert!(book.undo(named.id));
         let sea = get(&book, &id);
         assert_eq!((&*sea.title, &*sea.duration), ("To the sea", "3 days"));

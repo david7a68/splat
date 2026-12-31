@@ -6158,6 +6158,23 @@ fn world_table_rolls_with_no_marker() {
     );
     shell.click("Undo add Log line");
     assert_eq!(read_note(&keepers_path), unlogged);
+    let writable = std::fs::metadata(&keepers_path).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&keepers_path, locked).unwrap();
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.expect_contains("copy the text from Recent actions");
+    shell.capture("world-refused-redo__log-read-only__960x1080");
+    shell.clip("other".to_owned());
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard(&copied, "the Log line remains available while the file is locked");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    std::fs::set_permissions(&keepers_path, writable).unwrap();
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&keepers_path), logged);
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&keepers_path), unlogged);
     shell.click("Add Gift to roll tables");
     let marked = read_note(&keepers_path);
     assert!(
@@ -6638,6 +6655,9 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     std::fs::write(&file, &guard).unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("Nothing more to redo.");
+    assert_eq!(read_note(&file), guard);
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard("Watching", "the saved field is still available to copy");
     assert_eq!(read_note(&file), guard);
 }
 

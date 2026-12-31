@@ -337,7 +337,7 @@ pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
             crate::gui::icons::TRACKER_HISTORY,
             "Recent actions",
         )
-        .hint("Show recent actions for the items in view")
+        .hint("Show recent actions and text from failed Redos")
         .on_click(|_, window, cx| {
             let shown = start(window, cx, true);
             layer::of(window, cx).results.shown = Some(shown);
