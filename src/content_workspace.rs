@@ -345,23 +345,30 @@ impl CopyGroup {
 pub struct DuplicateCopy {
     file: Arc<Claim>,
     group: Arc<CopyGroup>,
+    short: Arc<str>,
 }
 
 impl DuplicateCopy {
     pub(crate) fn campaign(campaign: &Campaign, entries: &[&Entry]) -> Arc<[Self]> {
         let owner = OwnerKey::Campaign(campaign.id);
-        let files: Vec<_> = entries
+        let mut files: Vec<_> = entries
             .iter()
             .map(|entry| Arc::new(Claim::new(owner, &campaign.path, entry)))
             .collect();
+        // Put the likely copy first in every campaign chooser.
+        let first = duplicate_repair_path(files.iter().map(|file| PathBuf::from(&file.path)));
+        files.sort_by_key(|file| Some(Path::new(&file.path)) != first.as_deref());
         let group = Arc::new(CopyGroup {
             ids: entries.iter().map(|entry| entry.id).collect(),
             keys: HashSet::new(),
             files: files.iter().cloned().collect(),
         });
+        let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        let ends = crate::lookup::PathEnds::new(&paths);
         files
             .into_iter()
             .map(|file| Self {
+                short: ends.own(&file.path).unwrap_or(&file.path).into(),
                 file,
                 group: group.clone(),
             })
@@ -371,6 +378,7 @@ impl DuplicateCopy {
     pub(crate) fn library(note: &crate::library::Note, group: &Arc<CopyGroup>) -> Option<Self> {
         let file = Claim::new(note.owner.key(), note.owner.root()?, note.entry.as_ref()?);
         Some(Self {
+            short: note.path.as_str().into(),
             file: group.files.get(&file)?.clone(),
             group: group.clone(),
         })
@@ -378,6 +386,18 @@ impl DuplicateCopy {
 
     pub fn path(&self) -> &str {
         &self.file.path
+    }
+
+    pub fn short_path(&self) -> &str {
+        &self.short
+    }
+
+    pub fn id(&self) -> Uuid {
+        self.file.seen.id
+    }
+
+    pub fn count(&self) -> usize {
+        self.group.files.len()
     }
 
     pub fn kind(&self) -> &str {
@@ -1525,7 +1545,8 @@ pub struct UnreadableNote {
     pub path: PathBuf,
     pub word: String,
     key: Option<String>,
-    pub duplicate: bool,
+    /// One for an unreadable file, otherwise the number of claims on this ID.
+    pub copies: usize,
 }
 
 /// The copy among the files with one id: a copied file has the longer name.
@@ -1831,7 +1852,7 @@ impl Catalogue {
             .to_str()?
             .replace('\\', "/");
         let entry = self.campaign_files.as_ref()?.note(&relative)?;
-        (note.duplicate && entry.kind == "world").then(|| crate::world::note_id(&relative))
+        (note.copies > 1 && entry.kind == "world").then(|| crate::world::note_id(&relative))
     }
 
     fn insert_file(
@@ -1883,7 +1904,11 @@ impl Catalogue {
             self.entries.remove(&entry.id);
             self.files.remove(&entry.id);
             self.keys.retain(|_, id| *id != entry.id);
-            let word = format!("These two files claim to be the same entry: {words}.");
+            let copies = self.unreadable.get(&entry.id).map_or(2, |note| note.copies + 1);
+            let word = match copies {
+                2 => format!("These two files claim to be the same entry: {words}."),
+                _ => format!("{copies} files share this ID, including {words}."),
+            };
             self.error_files.insert(word.clone(), files);
             self.errors.push(word.clone());
             self.unreadable.insert(
@@ -1892,7 +1917,7 @@ impl Catalogue {
                     path,
                     word,
                     key: entry.key.clone(),
-                    duplicate: true,
+                    copies,
                 },
             );
             return Ok(());
@@ -1932,7 +1957,7 @@ impl Catalogue {
                 key: note_property(&text, "splat_key:"),
                 word: format!("{name} cannot be read{}", in_line(line)),
                 path,
-                duplicate: false,
+                copies: 1,
             };
             self.unreadable.insert(id, note);
         }

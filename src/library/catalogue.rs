@@ -182,10 +182,17 @@ fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
         .filter_map(|slot| content::encounter_group::npc_id(slot.as_mapping()?))
 }
 
-/// An encounter lists this creature, or the slot of this NPC.
+/// The IDs of required entries and NPCs named by the roster.
+pub(crate) fn encounter_targets(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    let ids = needs(encounter).into_iter().flatten().filter_map(|reference| match reference {
+        content::Reference::Id(id) => Some(id),
+        _ => None,
+    });
+    ids.chain(roster_npcs(encounter))
+}
+
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
-    needs(encounter).is_some_and(|needs| needs.contains(&content::Reference::Id(entry.id)))
-        || roster_npcs(encounter).any(|id| id == entry.id)
+    encounter_targets(encounter).any(|id| id == entry.id)
 }
 
 /// The entries that this one cannot do without, if they can be known.
@@ -516,6 +523,8 @@ pub struct EntryUsers {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repair {
     pub label: String,
+    pub target: String,
+    pub files: usize,
     pub help: Option<String>,
     /// The copies with the text that the DM saw.
     pub copies: Vec<(DuplicateCopy, SharedText)>,
@@ -536,7 +545,7 @@ pub struct Loaded {
     load_errors: Vec<String>,
     by: HashMap<(What, String), Vec<usize>>,
     /// The notes that share an id or key with another.
-    doubled: BTreeSet<usize>,
+    doubled: BTreeMap<usize, usize>,
     problems: BTreeMap<usize, Vec<problems::Problem>>,
     broken: Mutex<problems::Broken>,
     index: OnceLock<Arc<index::LibraryIndex>>,
@@ -554,7 +563,10 @@ impl Loaded {
             loaded.list(at, keys);
         }
         loaded.doubled = (0..loaded.notes.len())
-            .filter(|&at| !loaded.duplicates(at).is_empty())
+            .filter_map(|at| {
+                let others = loaded.duplicates(at).len();
+                (others > 0).then_some((at, others + 1))
+            })
             .collect();
         loaded
     }
@@ -647,10 +659,12 @@ impl Loaded {
             self.catalogue = None;
         }
         for twin in twins {
-            match self.duplicates(twin).is_empty() {
-                true => self.doubled.remove(&twin),
-                false => self.doubled.insert(twin),
-            };
+            let others = self.duplicates(twin).len();
+            if others == 0 {
+                self.doubled.remove(&twin);
+            } else {
+                self.doubled.insert(twin, others + 1);
+            }
         }
         if let Some(mut index) = self.index.take() {
             Arc::make_mut(&mut index).follow(self, at, moved);
@@ -695,7 +709,7 @@ impl Loaded {
     /// A copy can share an ID with a note that has no parsed entry.
     pub fn possible_copies(&self) -> impl Iterator<Item = &Note> {
         self.doubled
-            .iter()
+            .keys()
             .chain(self.at(What::Unread, ""))
             .map(|&at| &self.notes[at])
     }
@@ -807,7 +821,7 @@ impl Loaded {
                 Scope::All => true,
                 Scope::Uses => self.uses.as_ref().is_none_or(|uses| {
                     matches!(note.owner, Owner::Campaign(_))
-                        || self.doubled.contains(&at)
+                        || self.doubled.contains_key(&at)
                         || note
                             .entry
                             .as_ref()
@@ -1095,45 +1109,64 @@ impl Loaded {
         };
         let first = crate::content_workspace::duplicate_repair_path(files.iter().filter_map(path));
         files.sort_by_key(|at| (path(at) != first, *at));
+        let paths: Vec<_> = files.iter().map(|&at| self.notes[at].path.as_str()).collect();
+        let ends = crate::lookup::PathEnds::new(&paths);
         let name = |at: usize| {
-            let file = |at: usize| Path::new(&self.notes[at].path).file_name();
-            let shown = file(at).unwrap_or_default().to_string_lossy();
-            match files
-                .iter()
-                .filter(|&&other| file(other) == file(at))
-                .count()
-            {
-                1 => shown.into_owned(),
-                _ => format!("{shown} in {}/", self.notes[at].owner.folder()),
-            }
+            let note = &self.notes[at];
+            ends.own(&note.path).map(str::to_owned).unwrap_or_else(|| self.file_label(note))
         };
         let group = self.copy_group(&files);
-        let repair = |set: Vec<usize>, what: String, remaining: String, keeps: bool| {
+        let repair = |set: &[usize], what: String, target: String, help: String| {
             let group = if set.len() == 1 {
                 group.clone()
             } else {
-                self.copy_group(&set)
+                self.copy_group(set)
             };
-            let users = self.encounters_of(&set);
             let copies = set.iter().filter_map(|&at| {
                 let note = &self.notes[at];
                 Some((DuplicateCopy::library(note, &group)?, note.text.clone()))
             });
             Repair {
                 label: format!("Make {what}"),
-                help: (!users.is_empty())
-                    .then(|| crate::world::duplicate_consequence(&users, &remaining, keeps)),
+                target,
+                files: files.len(),
+                help: Some(help),
                 copies: copies.collect(),
             }
         };
+        let entry = |at: usize| self.notes[at].entry.as_ref();
+        let same_id = files.iter().all(|&file| entry(file).map(|e| e.id) == entry(at).map(|e| e.id));
+        let key = entry(at).and_then(|e| e.key.as_ref());
+        let same_key = key.is_some() && files.iter().all(|&file| entry(file).and_then(|e| e.key.as_ref()) == key);
         let one = |(position, &file): (usize, &usize)| {
-            let remaining = name(files[usize::from(position == 0)]);
+            let help = match files.as_slice() {
+                [a, b] => {
+                    let other = if position == 0 { *b } else { *a };
+                    let remaining = name(other);
+                    let users = self.encounters_of(&[file]);
+                    if !same_id {
+                        format!("{remaining} keeps the key.")
+                    } else if users.is_empty() || entry(file)?.kind != entry(other)?.kind {
+                        format!("{remaining} keeps the ID.")
+                    } else {
+                        crate::world::duplicate_consequence(&users, &remaining, position == 0)
+                    }
+                }
+                _ if same_id => crate::world::remaining_copies(files.len()),
+                _ if same_key => format!("{} files will still share the key.", files.len() - 1),
+                _ => "Only this file gets a new ID and loses its key.".into(),
+            };
             let what = format!("{} a separate entry", name(file));
-            repair(vec![file], what, remaining, position == 0)
+            let choice = repair(&[file], what, self.file_label(&self.notes[file]), help);
+            (!choice.copies.is_empty()).then_some(choice)
         };
-        let mut repairs: Vec<_> = files.iter().enumerate().map(one).collect();
-        for (position, &file) in files.iter().enumerate() {
+        let mut repairs: Vec<_> = files.iter().enumerate().filter_map(one).collect();
+        let mut offered = HashSet::new();
+        for &file in &files {
             let owner = &self.notes[file].owner;
+            if !offered.insert(owner.key()) {
+                continue;
+            }
             let other = |&&other: &&usize| self.notes[other].owner != *owner;
             let Some(&other) = files.iter().find(other) else {
                 continue;
@@ -1141,16 +1174,30 @@ impl Loaded {
             let other = &self.notes[other].owner;
             let set = self.copied_files(owner, other);
             if set.len() > 1 {
-                let what = format!(
-                    "all {} files in {}/ separate entries",
-                    set.len(),
-                    owner.folder()
-                );
-                let remaining = format!("the files in {}/", other.folder());
-                repairs.push(repair(set, what, remaining, position == 0));
+                let target = format!("all {} files in {}/", set.len(), owner.folder());
+                let what = format!("{target} separate entries");
+                let help = "The files get new IDs. Links between them follow.".to_owned();
+                repairs.push(repair(&set, what, target, help));
             }
         }
         repairs
+    }
+
+    /// A repair may leave other copies of the open entry's ID or key.
+    pub fn remaining_copy(&self, at: usize, changing: &HashSet<PathBuf>) -> Option<&Note> {
+        let open = &self.notes[at];
+        if !changing.contains(&open.owner.root()?.join(&open.path)) {
+            return None;
+        }
+        let entry = open.entry.as_ref()?;
+        for name in own_names(entry) {
+            let mut left = self.at(What::Is, &name).iter().map(|&at| &self.notes[at])
+                .filter(|note| note.owner.root().is_some_and(|root| !changing.contains(&root.join(&note.path))));
+            if let (Some(first), Some(_)) = (left.next(), left.next()) {
+                return Some(first);
+            }
+        }
+        None
     }
 
     /// The files of a folder that have the ids of files in the other folder.
@@ -1164,7 +1211,7 @@ impl Loaded {
                 && owners.clone().any(|double| double == other)
                 && owners.all(|double| double != owner)
         };
-        (0..self.notes.len()).filter(own).collect()
+        self.doubled.keys().copied().filter(own).collect()
     }
 
     /// The other encounters that use one of these entries.

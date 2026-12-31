@@ -159,7 +159,7 @@ pub(super) fn counted_rows(names: &[String]) -> String {
 }
 
 pub(super) fn unreadable(note: Option<&crate::content_workspace::UnreadableNote>) -> bool {
-    note.is_some_and(|note| !note.duplicate)
+    note.is_some_and(|note| note.copies == 1)
 }
 
 fn add_creature(group: &Doc<Team>) -> String {

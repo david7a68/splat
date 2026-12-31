@@ -2377,9 +2377,7 @@ pub fn note_kind(item: &crate::lookup::Item) -> String {
 fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let item = &index.items[position];
     let entry = &item.entry;
-    let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-    let duplicate = index.duplicate_world.contains_key(&entry.path);
-    let name = if duplicate { file } else { &entry.name }.to_owned();
+    let name = item.duplicate_name().unwrap_or(&entry.name).to_owned();
     let status = world::status_beside_name(entry);
     let away = !status.is_empty() && world::world_type(entry) == WorldType::NPC;
     if let Some(fault) = index.note_faults().of_note(position) {

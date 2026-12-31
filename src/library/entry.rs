@@ -1790,6 +1790,11 @@ impl Library {
             .collect();
         self.may_change(&changing)?;
         self.check_file_owners(&changing)?;
+        let next = self.loaded.as_ref().zip(self.open).and_then(|(loaded, at)| {
+            let paths = changing.iter().cloned().collect();
+            let left = loaded.remaining_copy(at, &paths)?;
+            entry_file(left)
+        });
         let notes = NewIdentities::separate(&repair.copies, campaigns).inspect_err(|_| {
             self.stale = true;
         })?;
@@ -1809,6 +1814,9 @@ impl Library {
             ),
         };
         self.wrote();
+        if let Some(file) = next && !self.dirty() {
+            self.read_file(file, self.campaign);
+        }
         self.did(
             file_object(&object),
             changing,

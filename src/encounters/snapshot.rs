@@ -880,7 +880,7 @@ fn campaign_party(
         (creature.id, level.flatten())
     });
     let unreadable = catalogue.unreadable.iter().filter(|(_, note)| {
-        !note.duplicate
+        note.copies == 1
             && note.path.strip_prefix(&campaign.path).is_ok_and(|path| {
                 fs::read_to_string(&note.path)
                     .is_ok_and(|text| splat_party::members::looks_like_member(path, &text))

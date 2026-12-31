@@ -5409,6 +5409,16 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     let id = Entry::parse("Scout.md", &scout).unwrap().id;
     let rule = format!("---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: Watch\nsplat_rule: {{}}\n---\n");
     desk.write("Twin.md", &rule);
+    desk.write("North.md", &scout);
+    let three = repairs(&mut desk);
+    assert_eq!(three.len(), 1);
+    assert_eq!(three[0].warning, "3 files share this ID.");
+    assert_eq!(three[0].files.len(), 2);
+    for (copy, _, help) in &three[0].files {
+        assert_ne!(copy.path(), "Twin.md");
+        assert_eq!(help.as_deref(), Some("2 files will still share the ID."));
+    }
+    desk.remove("North.md");
     let offered = repairs(&mut desk);
     assert_eq!(offered.len(), 1);
     assert_eq!(offered[0].files.len(), 1);

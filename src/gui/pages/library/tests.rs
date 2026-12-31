@@ -5570,6 +5570,9 @@ fn duplicate_repair_layout() {
             );
             let first = shell.expect_unclipped("Make Cinder Wolf copy.md a separate entry");
             let second = shell.expect_unclipped("Make Cinder Wolf.md a separate entry");
+            assert_eq!(shell.drawn_in(first), "Separate");
+            assert_eq!(shell.drawn_in(second), "Separate");
+            shell.expect_words("Creatures/Cinder Wolf copy.md");
             let help = shell
                 .text_bounds(|s| s == "Bridge Ambush keeps Cinder Wolf.md.")
                 .unwrap();

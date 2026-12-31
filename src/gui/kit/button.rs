@@ -653,6 +653,13 @@ pub fn toolbar(first: impl MessageAction) -> gpui::Div {
     super::h_flex().gap(S).child(first.at_text_edge())
 }
 
+/// Keep the action short. The full path wraps beside it, with its effect below.
+pub fn file_choice(button: Button, path: String, help: Option<String>) -> gpui::Div {
+    let button = button.of_line(path.clone());
+    let row = toolbar(button).min_w_0().child(super::body_text(path).flex_1().min_w_0());
+    super::v_flex().gap(XS).child(row).children(help.map(super::help))
+}
+
 pub fn create_actions(
     cancel: impl MessageAction,
     create: Button,

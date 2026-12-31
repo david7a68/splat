@@ -24,6 +24,8 @@ pub(super) struct Tables {
     pub key_files: imbl::HashMap<String, Vec<usize>>,
     pub id_files: imbl::HashMap<Uuid, Vec<usize>>,
     pub spells: imbl::Vector<usize>,
+    /// Encounters affected by each pending ID repair. Built only for IDs with copies.
+    pub repair_users: HashMap<Uuid, Vec<usize>>,
     pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: imbl::OrdMap<String, Vec<usize>>,
@@ -45,6 +47,16 @@ impl Tables {
         let entry = &item.entry;
         match entry.kind.as_str() {
             "spell" => self.spells.push_back(at),
+            "encounter" if !index.duplicate_world.is_empty() => {
+                for id in crate::library::encounter_targets(entry) {
+                    if index.world_copies(id).is_some() {
+                        let users = self.repair_users.entry(id).or_default();
+                        if users.last() != Some(&at) {
+                            users.push(at);
+                        }
+                    }
+                }
+            }
             "creature" => {
                 self.creatures.push_back(at);
                 Arc::make_mut(&mut self.creature_set).insert(at as u32);
@@ -245,7 +257,7 @@ impl WatchedNote {
         let item = index.items.get(at)?;
         (item.is_private()
             && item.in_world()
-            && !item.duplicate_identity
+            && item.duplicate_identity.is_none()
             && item.property_fault().is_none()
             && index.files_with_id(item.entry.id) == [at])
         .then_some(item)
@@ -375,6 +387,8 @@ impl ContentIndex {
                 duplicate_world.insert(item.entry.path.clone(), group.clone());
             }
         }
+        let copies: HashMap<_, _> = claimed.values().flat_map(|group| group.iter())
+            .map(|copy| (copy.path(), copy)).collect();
         let mut items: Vec<Item> = catalogue
             .entries
             .values()
@@ -382,7 +396,7 @@ impl ContentIndex {
             .filter(|e| is_content(&e.entry))
             .map(|e| {
                 let mut entry = e.entry.clone();
-                let duplicate = claimed.contains_key(&entry.id);
+                let duplicate = copies.get(entry.path.as_str()).copied().filter(|_| e.private);
                 if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
                     entry.id = world::note_id(&entry.path);
                 }
@@ -1187,7 +1201,7 @@ impl ContentIndex {
         {
             return None;
         }
-        if old.is_some_and(|old| old.duplicate_identity) {
+        if old.is_some_and(|old| old.duplicate_identity.is_some()) {
             return None;
         }
         let stamp = world::Stamp::at(&file).filter(|_| !external);
@@ -1232,10 +1246,16 @@ impl ContentIndex {
             {
                 return None;
             }
-            if let Some(old) = old
-                && needs != requirements(&old.entry)?
-            {
-                return None;
+            if let Some(old) = old {
+                if needs != requirements(&old.entry)? {
+                    return None;
+                }
+                // Roster NPCs can change without changing the requirements.
+                if kind == "encounter" && !self.duplicate_world.is_empty()
+                    && !crate::library::encounter_targets(&old.entry).eq(crate::library::encounter_targets(&entry))
+                {
+                    return None;
+                }
             }
             splat::content::list_formats::resolve(
                 &mut entry,
@@ -1244,7 +1264,7 @@ impl ContentIndex {
             );
             let name = old.map_or(CAMPAIGN_OWNER, |old| &old.owner).to_owned();
             let folder = Folder::from(&owner);
-            let mut item = entry_item(entry, name, folder, false, &self.session_names);
+            let mut item = entry_item(entry, name, folder, None, &self.session_names);
             item.name_shared = old.is_some_and(|old| old.name_shared);
             if item.entry.kind == "world" && self.campaign.is_some() {
                 let text = own.then_some(text.as_str());

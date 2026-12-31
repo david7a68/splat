@@ -527,6 +527,7 @@ impl Encounters {
         let add = empty || self.open.creature.is_some();
         self.pane = [NarrowPane::Roster, NarrowPane::Add][usize::from(add)];
         self.search.clear();
+        self.finder.continuing = None;
         self.take_rolls();
     }
 

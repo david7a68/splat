@@ -280,18 +280,12 @@ fn offers(
         for (n, (copy, label, help)) in repair.files.iter().enumerate() {
             let copy = copy.clone();
             let id = name_id(format!("separate-copy:{at}:{n}"));
-            let button = kit::Button::secondary(id, label.clone())
-                .of_line(label.clone())
+            let path = copy.path().to_owned();
+            let button = kit::Button::secondary(id, "Separate")
+                .name(label.clone())
                 .density(Density::Read)
                 .on_click(page_act(cx, move |page| page.separate_copy(&copy)));
-            let help = help.clone().map(kit::help);
-            files = files.child(
-                kit::v_flex()
-                    .items_start()
-                    .gap(XS)
-                    .child(button)
-                    .children(help),
-            );
+            files = files.child(kit::button::file_choice(button, path, help.clone()));
         }
         let message = kit::Message::new(kit::Tone::Warning, repair.warning.clone());
         block = block.child(message.small().detail(files));
@@ -314,6 +308,10 @@ fn offers(
         let words = kit::secondary_text(creature.words).min_w_0();
         let line = kit::wrapping_row().items_baseline().gap(S);
         block = block.child(line.child(words).child(button));
+    }
+    if !repairs.is_empty() {
+        let choices = kit::scroll_column(name_id("copy-choices"), block).fit().on_page();
+        block = kit::v_flex().min_h_0().max_h(gpui::relative(0.5)).child(choices);
     }
     (block, offered)
 }

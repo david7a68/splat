@@ -194,7 +194,7 @@ pub struct Item {
     note: Option<(Role, Option<u64>)>,
     /// The lower-case properties of a session note that hold a link.
     pub(crate) session_links: Option<String>,
-    duplicate_identity: bool,
+    duplicate_identity: Option<Box<str>>,
     lower_body: String,
     /// The headings, and whether each is the only one with its words.
     outline: std::sync::OnceLock<Vec<(String, bool)>>,
@@ -645,9 +645,13 @@ impl Item {
             Folder::Package(_) => Some(self.owner.as_str()),
         }
     }
+    pub fn duplicate_name(&self) -> Option<&str> {
+        self.duplicate_identity.as_deref()
+    }
+
     pub fn result_detail(&self, fault: Option<&str>) -> String {
         let source = self.source_label();
-        let subtitle = if self.duplicate_identity {
+        let subtitle = if self.duplicate_identity.is_some() {
             format!("{} · {}", self.entry.path, self.subtitle)
         } else {
             self.subtitle.clone()
@@ -1070,14 +1074,14 @@ fn entry_item(
     entry: Entry,
     owner: String,
     folder: Folder,
-    duplicate: bool,
+    duplicate: Option<&DuplicateCopy>,
     session_names: &HashMap<String, String>,
 ) -> Item {
     let origin = entry_origin(Some(&entry), folder == Folder::Campaign);
     let mut subtitle = presentation::subtitle(&entry);
-    if duplicate {
-        let noun = world::IdentityNoun::of(&entry).word();
-        subtitle = format!("{subtitle} · {} Same {noun} in two files", icons::WARN);
+    if let Some(copy) = duplicate {
+        let warning = world::IdentityNoun::of(&entry).warning(copy.count());
+        subtitle = format!("{subtitle} · {} {warning}", icons::WARN);
     }
     let mut lower_body = String::new();
     let mut lines = Vec::new();
@@ -1094,7 +1098,7 @@ fn entry_item(
         folder,
         section: presentation::Section::for_entry(&entry),
         origin,
-        duplicate_identity: duplicate,
+        duplicate_identity: duplicate.map(|copy| copy.short_path().into()),
         lines,
         picture: (entry.kind == "world")
             .then(|| world::first_picture(&entry.body))
@@ -1164,7 +1168,7 @@ impl Item {
             origin: Origin::Own,
             note: None,
             session_links: None,
-            duplicate_identity: false,
+            duplicate_identity: None,
             lower_body,
             lines: Vec::new(),
             source_text: None,
@@ -2184,6 +2188,11 @@ impl ContentIndex {
             .map(AsRef::as_ref)
     }
 
+    pub fn repair_users(&self, id: Uuid) -> Vec<String> {
+        self.tables.repair_users.get(&id).into_iter().flatten()
+            .map(|&at| self.items[at].entry.name.clone()).collect()
+    }
+
     pub fn world_copies(&self, id: Uuid) -> Option<&[DuplicateCopy]> {
         self.duplicate_world_ids.get(&id).map(AsRef::as_ref)
     }
@@ -2235,7 +2244,7 @@ impl ContentIndex {
             let item = &self.items[*at];
             // A copy with the id of another file has an id of its own here.
             let written = item.entry.fields.get("splat_id").and_then(Value::as_str);
-            let written = written.filter(|_| item.duplicate_identity);
+            let written = written.filter(|_| item.duplicate_identity.is_some());
             item.entry.id == file.id
                 || written.and_then(|id| Uuid::parse_str(id).ok()) == Some(file.id)
         };
