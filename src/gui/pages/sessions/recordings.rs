@@ -360,7 +360,9 @@ fn row(
                     let above = Density::Read.control() + XS;
                     bounds.origin.y -= above;
                     bounds.size.height += above;
-                    kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+                    // Include the surrounding gap so rounding at fractional zoom
+                    // cannot leave either button across the edge of the view.
+                    kit::reveal::ask(bounds.dilate(XS), kit::reveal::Align::Least, window, cx);
                 })
             })));
         }
