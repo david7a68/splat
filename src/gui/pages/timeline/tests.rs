@@ -2161,7 +2161,10 @@ fn journey_table_choices_draw_only_the_visible_rows() {
         let mut beside = false;
         let visible = ["plan", "timeline"].map(|host| {
             if host == "timeline" {
-                shell.click(&format!("id:plan-event-timeline-{journey}"));
+                let link = format!("plan-event-timeline-{journey}");
+                shell.scroll_into_view(&format!("id:{link}"));
+                let words = shell.expect_text(Query::under(link, "Timeline"));
+                shell.click_at(words.center());
                 assert_eq!(shell.page(), crate::Page::Timeline);
             }
             let table = format!("id:{host}-checks-{journey}-table-button");
