@@ -2242,6 +2242,14 @@ fn journey_table_choices_draw_only_the_visible_rows() {
             shell.expect_no_target("Find a roll table", "Enter chose the table");
             assert_eq!(event(shell, &journey).checks_table.as_deref(), Some(key));
             steady(shell, 0);
+            if host == "plan" && shell.size().width == px(1200.) {
+                let undo = shell
+                    .expect_unclipped("Undo change to table “Ford 254” · Day 1 · Travel (event 2)");
+                assert!(
+                    undo.bottom() < field.top(),
+                    "the free header keeps the result off the form"
+                );
+            }
             shell.capture_layout(&format!("journey-{host}-chosen"));
             whole
         });

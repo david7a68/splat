@@ -114,8 +114,8 @@ pub(crate) fn beside_editor(width: Pixels, window: &Window, cx: &mut App) {
     }
 }
 
-/// A blank reason line in a fixed header. A short result can use the line and its padding.
-pub(super) fn spare_line() -> impl IntoElement {
+/// A blank line in a fixed header. A short result can use the line and its padding.
+pub(crate) fn spare_line() -> impl IntoElement {
     super::on_prepaint(|line, window, cx| {
         let visible = line.intersect(&window.content_mask().bounds);
         layer::of(window, cx).results.spare = Some(visible);
