@@ -238,7 +238,8 @@ impl Beside {
             let across = Span::of(one, !self.down).meets(Span::of(other, !self.down));
             // Cards of one row can each reach another part of the frame that moves.
             let across = across.unwrap_or(Span::of(one, !self.down));
-            let (at, size) = (across.start + across.size() / 2, to.start - from.end);
+            let at = across.start.saturating_add(across.size() / 2);
+            let size = to.start.saturating_sub(from.end);
             // The marks at its ends tell it from an arrow.
             let mark = |along: i32| (along, at.saturating_sub(self.mark), 0, self.mark * 2);
             let lines = [(from.end, at, size, 0), mark(from.end), mark(to.start)];
