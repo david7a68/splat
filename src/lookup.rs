@@ -1299,7 +1299,7 @@ impl ContentIndex {
 
     /// Check only the chosen file. A restored note or an external session can have
     /// the same text without a matching stamp in the campaign folder.
-    pub(crate) fn still_holds(&self, item: &Item) -> bool {
+    pub fn still_holds(&self, item: &Item) -> bool {
         let path = &item.entry.path;
         self.current_in(item.folder, path)
             || item.is_private()
