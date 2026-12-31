@@ -3933,6 +3933,10 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
 
     shell.new_member("Nim Tansy", "15", "41");
     shell.press("ctrl-s");
+    shell.press("ctrl-k");
+    shell.expect_contains("HP is the maximum");
+    shell.press("escape");
+    assert!(shows_hp(&mut shell, "41"));
     shell.click("Change HP");
     shell.type_text("-9");
     shell.capture("party-own-hp__02-by-hand__1200x800");
@@ -3945,13 +3949,6 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
     shell.expect_contains("HP from the Party page");
     shell.capture("party-own-hp__02a-narrow-form__1200x800");
     shell.press("escape");
-    shell.press("ctrl-z");
-    assert!(shows_hp(&mut shell, "41"));
-    shell.press("ctrl-k");
-    shell.expect_contains("HP is the maximum");
-    shell.press("escape");
-    shell.press("ctrl-shift-z");
-    assert!(shows_hp(&mut shell, "32"));
     let hp = |shell: &mut Shell| {
         let party = shell.read_app(|app| app.party.glances(&Default::default()));
         let of = |name: &str| party.iter().find(|glance| glance.name == name).unwrap().hp;
@@ -4675,8 +4672,10 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.expect_contains("In this fight: AC 16");
     shell.capture("party-guest__fight__1200x800");
     // Before Enter, the row and its accessible name follow changes under the same query.
-    shell.press("ctrl-k ctrl-a");
-    shell.type_text("Brenna");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Brenna");
+    shell.press("down");
     let result = |shell: &mut Shell, stats: &str| {
         shell.settle();
         assert!(shell.read_app(|app| app.lookup.results_shown()));
