@@ -1,4 +1,4 @@
-use super::super::settings::campaign_list::{self, id};
+use super::super::settings::campaign_list::{self, RestorePath, id};
 use crate::campaign_content::{CampaignContent, EntryIds, Found, PackageRow};
 use crate::design::grouped_number;
 use crate::gui::SplatRoot;
@@ -56,45 +56,50 @@ pub(crate) fn render(
     } else if let Some(error) = root.app.campaign_content.error() {
         let restore = error.can_restore_at_free_path();
         let choose = error.can_choose_folder();
-        let held = root.app.campaigns.held_path(active.id);
-        let path = held.as_deref().unwrap_or("Campaign.md");
-        let occupied = restore && root.app.campaigns.restore_path_occupied(active.id);
-        let words = if occupied {
-            crate::content_workspace::occupied_campaign_path(path)
-        } else if restore && held.is_some() {
-            format!(
-                "{path} is missing. Choose the campaign folder or write the copy that Splat last read."
-            )
-        } else if restore {
-            "Campaign.md is missing. Choose the campaign folder or write a new file with the default packages.".to_owned()
-        } else if choose {
-            format!(
-                "{path} is missing. Choose the new folder or check the notes and try again.\n{}",
-                error.message()
-            )
-        } else {
-            error.message().to_owned()
+        let path = RestorePath::of(&root.app.campaigns, active.id);
+        let (words, write) = match &path {
+            RestorePath::Occupied(path) if restore => {
+                (crate::content_workspace::occupied_campaign_path(path), None)
+            }
+            RestorePath::Held(path) if restore => {
+                let words = format!(
+                    "{path} is missing. Choose the campaign folder or write the copy that Splat last read."
+                );
+                let write = Button::secondary("content-write-campaign", format!("Write {path} again"))
+                    .hint("Writes the copy that Splat last read");
+                (words, Some(write))
+            }
+            RestorePath::New if restore => {
+                let words = "The campaign file is missing. Choose the campaign folder or write a new file with the default packages.";
+                let write = Button::secondary("content-write-campaign", "Write a new Campaign.md")
+                    .hint("Splat has no copy. The new file has the default packages.");
+                (words.to_owned(), Some(write))
+            }
+            _ if choose => {
+                let name = match &path {
+                    RestorePath::Held(path) => path.as_str(),
+                    _ => "The campaign file",
+                };
+                let words = format!(
+                    "{name} is missing. Choose the new folder or check the notes and try again.\n{}",
+                    error.message()
+                );
+                (words, None)
+            }
+            _ => (error.message().to_owned(), None),
         };
         let tone = if restore { Tone::Warning } else { Tone::Error };
         let mut message = Message::new(tone, words);
         if choose {
             message = message.action(choose_folder(root, &active, cx));
         }
-        if restore && !occupied {
+        if let Some(button) = write {
             let owner = active.clone();
             let write = kit::clicked(cx, move |root| {
                 let app = &mut root.app;
                 let packages = &mut app.campaign_content;
                 packages.write_campaign_now(&mut app.campaigns, &owner);
             });
-            let button = match held {
-                Some(path) => {
-                    Button::secondary("content-write-campaign", format!("Write {path} again"))
-                        .hint("Writes the copy that Splat last read")
-                }
-                None => Button::secondary("content-write-campaign", "Write a new Campaign.md")
-                    .hint("Splat has no copy. The new file has the default packages."),
-            };
             message = message.action(button.on_click(write));
         } else {
             if let Some(fault) = error.repair() {

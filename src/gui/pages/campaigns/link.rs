@@ -18,7 +18,7 @@ fn block(
 ) -> gpui::Div {
     let height = Density::Read.control();
     let above = L - (height - Type::Group.line_px()) / 2.0;
-    let mut heading = kit::h_flex().gap(S).h(height);
+    let mut heading = kit::h_flex().gap(S).min_h(height);
     heading = heading.child(kit::text::group_label(title.to_owned(), 0));
     if let Some((status, action)) = beside {
         let action = action.density(Density::Read);

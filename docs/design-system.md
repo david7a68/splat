@@ -6538,6 +6538,9 @@ apply](#how-settings-apply) for saving.
   finishes. If a file needs repair, name its current path in the error, even when it changed
   while Splat was open. A failed check keeps the last good name, link and file copy. While the folder or its
   campaign file is missing, the row, Link and folder and Packages offer `Choose the new folder…`.
+  The status and the reason that blocks Rename use the last file name Splat read. With no known
+  name, show `Campaign file missing`. If a note uses the restore path, name it and ask the DM to
+  move or rename that note before restoring the file.
   Keep that choice available during later checks and when a plain note has the old name. If another
   note cannot be parsed and the campaign file is missing, name the note on Packages and offer
   `Try again` with the folder choice. Wait for a clear check before offering to write a file. Splat

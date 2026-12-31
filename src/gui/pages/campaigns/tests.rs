@@ -204,6 +204,7 @@ fn a_folder_choice_while_the_campaign_file_is_missing() {
     assert_eq!(shell.read_app(|app| app.campaign_tab()), CampaignTab::Link);
     shell.expect_contains(&other.path.display().to_string());
     shell.expect_contains("This folder has another campaign");
+    shell.expect_words("Another note uses Campaign.md");
     shell.expect_unclipped(CHOOSE);
     shell.capture_step("folder-choice__02-wrong-campaign");
     shell.click("id:nav-settings");
@@ -543,6 +544,12 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
     fs::remove_file(&file).unwrap();
     let mut shell = shell.reopen(NAME);
     shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.expect_contains("The campaign file is missing. Choose the campaign folder");
+    shell.click("Link and folder");
+    shell.expect_words("Campaign file missing");
+    assert!(!shell.has_text(|words| words.contains("Campaign.md is missing")));
+    shell.click("Packages");
     shell.expect_campaign_content();
     shell.click("Write a new Campaign.md");
     shell.focus_window_again();
