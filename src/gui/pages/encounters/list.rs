@@ -901,7 +901,7 @@ fn command(item: &RowItem) -> kit::RowCommand<SplatRoot> {
     } else {
         kit::RowCommand::menu(words, act)
     };
-    command.blocked(item.blocked.clone())
+    command.blocked(item.key_blocked().map(str::to_owned))
 }
 
 pub(super) fn key_words(key: ItemKey) -> String {

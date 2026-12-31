@@ -38,6 +38,9 @@ pub struct Open {
     /// Results of the open documents and the encounter’s group list.
     #[serde(skip)]
     pub row_acts: Acts<Encounters>,
+    /// The count edit where keyboard Undo stopped, in this version of its table.
+    #[serde(skip)]
+    pub(super) count_edit: Option<(Uuid, String)>,
     /// How the last save ended.
     #[serde(skip)]
     pub(super) saved: Option<Result<(), String>>,

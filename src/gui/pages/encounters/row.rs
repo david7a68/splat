@@ -84,7 +84,12 @@ fn toggle(root: &mut SplatRoot, key: &str, field: &'static str) {
 pub(super) fn open(root: &mut SplatRoot, key: &str) {
     root.app.encounters.pane = NarrowPane::Roster;
     root.app.encounters.open.expanded = None;
-    toggle(root, key, "review");
+    if root.app.encounters.typed(key, "count").is_some() {
+        root.pages.encounters.focus = Some((key.to_owned(), "count"));
+        root.pages.encounters.reveal = Some(key.to_owned());
+    } else {
+        toggle(root, key, "review");
+    }
 }
 
 fn fact((words, color, bloodied): &Fact) -> Div {
@@ -194,13 +199,20 @@ pub(super) fn row(
     let text = kit::drag::source(text, Some((drag.clone(), ghost)));
     let text = kit::target(text, format!("Drag row {}", at + 1));
 
-    let stepper = (line.count_limit > 1).then(|| {
+    let rejected = root.app.encounters.typed(key, "count");
+    let stepper = (line.count_limit > 1 || rejected.is_some()).then(|| {
+        let focus = root
+            .pages
+            .encounters
+            .focus
+            .take_if(|(row, field)| row == key && *field == "count");
         let most = line.count_limit;
         let change = on_row(key, cx, |page, key, count| page.set_count(key, count));
         let name = format!("How many of {choice}");
         let count = kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
             .well(kit::stepper::well_for(window, 3))
-            .review(root.app.encounters.typed(key, "count"), change);
+            .focus_selected(focus.is_some())
+            .review(rejected, change);
         if open {
             count.on_escape(kit::on_act(cx, close_changes))
         } else {
@@ -256,6 +268,7 @@ pub(super) fn row(
         items.push(kit::key_list::move_at_edge(up, edge).on_click(step));
     }
     if line.can_repeat {
+        let blocked = root.app.encounters.copy_row_blocked(key);
         if line.count > 1 {
             let source = key.clone();
             let split = super::press(cx, move |root| {
@@ -263,11 +276,6 @@ pub(super) fn row(
                     toggle(root, &key, "name");
                 }
             });
-            let blocked = root
-                .app
-                .encounters
-                .typed(key, "count")
-                .map(|_| "Correct the count first.");
             items.push(
                 kit::MenuItem::new("Change one")
                     .blocked(blocked)
@@ -275,7 +283,11 @@ pub(super) fn row(
             );
         }
         let copy = act(key, cx, |page, key| page.duplicate_row(key));
-        items.push(kit::MenuItem::new("Duplicate").on_click(copy));
+        items.push(
+            kit::MenuItem::new("Duplicate")
+                .blocked(blocked)
+                .on_click(copy),
+        );
     }
     if let Some(own) = line.own.filter(|_| table == Table::Roster) {
         let words = if own {
@@ -1065,21 +1077,30 @@ pub(super) fn packages_link(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::
 /// What stops a save or a start, with the way to the row.
 pub(super) fn fault_button(fault: &Fault, cx: &mut Context<SplatRoot>) -> Option<kit::Button> {
     use splat_encounters_ui::encounters::At;
+    let button = |words: &'static str| {
+        kit::Button::quiet("review-encounter-choice", words).density(Density::Read)
+    };
     let (words, key) = match &fault.at {
+        At::Group(id) => {
+            let id = *id;
+            return Some(button("Show group").on_click(page_act(cx, move |page| {
+                page.pane = NarrowPane::Roster;
+                page.focus_group = Some(id);
+            })));
+        }
         At::Row(key) => ("Show the row", key.clone()),
         At::Replace(key) => ("Choose replacement", key.clone()),
         _ => return None,
     };
-    let button = kit::Button::quiet("review-encounter-choice", words).density(Density::Read);
     Some(
-        button.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+        button(words).on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
             open(root, &key)
         })),
     )
 }
 
 /// The frame of a group's card: strong while it takes the creatures the DM adds.
-pub(super) fn card(adding: bool) -> Div {
+pub(super) fn card(adding: bool, empty: bool) -> Div {
     let c = colors();
     let (width, color) = match adding {
         true => (crate::gui::theme::FOCUS_WIDTH, c.accent),
@@ -1087,7 +1108,8 @@ pub(super) fn card(adding: bool) -> Div {
     };
     kit::v_flex()
         .gap(XS)
-        .p(S + crate::gui::theme::FOCUS_WIDTH - width)
+        .px(S + crate::gui::theme::FOCUS_WIDTH - width)
+        .py((if empty { XS } else { S }) + crate::gui::theme::FOCUS_WIDTH - width)
         .rounded(crate::gui::theme::RADIUS_CONTROL)
         .border(width)
         .border_color(color)

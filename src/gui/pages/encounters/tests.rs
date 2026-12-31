@@ -208,6 +208,13 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 
     shell.expect_words("Add participants first.");
+    let mark = shell.expect_unclipped("Keyboard row");
+    assert!(
+        shell.texts().iter().any(|(words, at)| {
+            words == "Add participants first." && mark.contains(&at.center())
+        }),
+        "the refusal belongs inside the draft row"
+    );
     shell.capture("encounter-drafts__empty-start__1200x800");
 
     let mut shell = Shell::new("duplicate-draft-start", Seed::Campaign);
@@ -239,6 +246,22 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
         assert_eq!(explanation.matches(&short).count(), 1);
     }
     assert!(!explanation.contains(&root.display().to_string()));
+    let mark = shell.expect_unclipped("Keyboard row");
+    let short =
+        shell.expect_text("Several files hold this fight. See the encounter details.".into());
+    assert!(mark.contains(&short.center()));
+    let heading = shell
+        .text_bounds(|text| text.starts_with("In progress"))
+        .unwrap();
+    assert!(short.bottom() <= heading.top());
+    let details = shell.expect_unclipped("Selected encounter pane");
+    let paths = shell
+        .text_bounds(|text| text.contains("Keep one file"))
+        .unwrap();
+    assert!(
+        details.contains(&paths.center()),
+        "only the pane names the files"
+    );
     shell.capture("encounter-drafts__duplicate-save__1200x800");
     // Both Enter and Delete wait for a single save. Neither key acts on the next row.
     let encounters = shell.read_app(|app| app.encounters.saved_names());
@@ -349,6 +372,80 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     assert_eq!(shell.read_run(|run| run.id()), paused);
     shell.click("Show Shrine of Cinders");
     assert!(shell.encounter_dirty());
+}
+
+#[test]
+fn blocked_draft_and_group_layout() {
+    let sizes = crate::gui::harness::layouts("encounter-blocked", Seed::Campaign, |shell| {
+        ready(shell);
+        let run = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+        std::fs::copy(&run, run.with_file_name("Conflict.json")).unwrap();
+        reload(shell);
+        open_encounter(shell, "Bridge Ambush");
+        shell.replace_in("Read-aloud and notes", "Keep both.");
+        shell.click("Back to encounters");
+        shell.update_app(|app| {
+            app.encounters.simulate_scale(120, 0);
+        });
+        shell.settle();
+        shell.press("ctrl-enter");
+        let row = shell.expect_unclipped("Keyboard row");
+        let short =
+            shell.expect_text("Several files hold this fight. See the encounter details.".into());
+        assert!(row.contains(&short.center()));
+        let heading = shell
+            .text_bounds(|text| text.starts_with("In progress"))
+            .unwrap();
+        assert!(row.bottom() <= heading.top());
+        shell.capture_layout("encounter-blocked-resume");
+        let pane = shell.expect_unclipped("Selected encounter pane");
+        let visible = shell
+            .visible_words()
+            .filter(|words| words.starts_with("Scale fight "))
+            .count();
+        open_encounter(shell, "Shrine of Cinders");
+        let new = "New group for this encounter";
+        shell.click_through(&[new, new]);
+        shell.replace_in("Group name: New group 2", "New group");
+        shell.expect_unclipped("Show group");
+        shell.click("Show group");
+        shell.expect_focus("Group name: Group 1 · New group");
+        shell.expect_unclipped("Add creatures to Group 1 · New group");
+        shell.capture_layout("encounter-blocked-group");
+        let adds = shell.whole_rows("add:");
+        let count = "id:roster-count:actor_cultist_2-well";
+        shell.replace_in(count, "");
+        let folder = crate::gui::pages::library::tests::package_folder(shell);
+        std::fs::remove_file(folder.join("Creatures/Ember Cultist.md")).unwrap();
+        reload(shell);
+        shell.click("Show the row");
+        shell.expect_focus(count);
+        shell.expect_unclipped(count);
+        shell.capture_layout("encounter-blocked-count");
+        (
+            row.size.width,
+            pane.size.width,
+            visible,
+            adds,
+            shell.whole_rows("add:"),
+        )
+    });
+    assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
+    assert!(sizes.desktop.1 < sizes.full_4k.1);
+    assert!(
+        sizes.minimum.2 < sizes.narrow.2
+            && sizes.compact.2 < sizes.desktop.2
+            && sizes.desktop.2 < sizes.full_4k.2
+    );
+    for adds in [sizes.map(|view| view.3), sizes.map(|view| view.4)] {
+        assert!(
+            adds.minimum < adds.narrow
+                && adds.compact < adds.desktop
+                && adds.desktop < adds.tall
+                && adds.tall <= adds.full_4k,
+            "{adds:?}"
+        );
+    }
 }
 
 #[test]
@@ -2619,6 +2716,8 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let duplicated = shell.roster_names().unwrap_or_default();
     shell.click(&format!("id:roster-count:{key}-more"));
     shell.press("ctrl-z");
+    shell.expect_words("The count changed. Use the Undo button for the earlier action.");
+    assert_eq!(shell.roster_lines()[monster].count, 5);
     shell.capture("encounter-undo__after-count__1200x800");
     assert_eq!(
         shell.roster_names().unwrap(),
@@ -2626,6 +2725,11 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         "the count keeps the other row"
     );
     shell.click(&format!("Undo add {}", duplicated[monster]));
+    assert_eq!(
+        shell.roster_lines()[monster].count,
+        5,
+        "Undo keeps the count edit"
+    );
     assert_eq!(shell.roster_names().unwrap(), moved,);
     // Removing the middle row by keyboard goes forward. At the end it goes back.
     let last = shell
@@ -3860,6 +3964,15 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
         xp,
         "a later arrival leaves starting XP alone"
     );
+    shell.expect_contains("Group 1 · New group: Add a creature first.");
+    shell.click("Show group");
+    shell.expect_focus("Group name: Group 1 · New group");
+    shell.expect_unclipped("Add creatures to Group 1 · New group");
+    shell.expect_target(
+        "Add creatures to Group 2 · New group",
+        "the other card has its own name",
+    );
+    assert_eq!(shell.destination().as_deref(), Some("Group 2 · New group"));
     // The draft and the chosen group are still open behind a different page.
     shell.show_page(Page::Party);
     if !shell.lookup_open() {
@@ -6674,6 +6787,22 @@ splat_encounter: {slots: {actor_one: {party_slot: lead}, actor_two: {party_slot:
         shell.click_starting("Undo replace ");
         assert_eq!(rows(&mut shell), before);
     }
+    shell.click("Replace North");
+    shell.type_in("Replacement creature", "Guard");
+    shell.click("id:replacement-all:actor_north");
+    shell.click("Use Guard");
+    let count = "id:roster-count:actor_north-well";
+    shell.replace_in(count, "");
+    shell.click_starting("Undo replace ");
+    assert_eq!(rows(&mut shell), before);
+    shell.expect_contains("Correct the count");
+    shell.click("Show the row");
+    shell.expect_focus(count);
+    shell.capture_step("encounter-replacement__count-after-undo");
+    shell.type_text("1");
+    shell.expect_no_target(count, "the missing creature has no rejected count now");
+    shell.expect_unclipped("Replace North");
+    assert_eq!(std::fs::read_to_string(folder.join(path)).unwrap(), file);
 }
 
 #[test]
@@ -7646,6 +7775,18 @@ fn unfinished_roster_numbers_wait_for_correction() {
     );
     shell.expect_unclipped("Show the row");
     shell.capture("roster-numbers__count-error__1200x800");
+    shell.click("id:roster-menu:actor_cultist_2-button");
+    for action in ["Change one", "Duplicate"] {
+        let item = shell.expect_unclipped(Query::menu(action));
+        assert!(
+            shell.texts().iter().any(|(text, at)| {
+                text == "Correct the count first." && item.contains(&at.center())
+            }),
+            "{action} explains the unfinished count"
+        );
+    }
+    shell.capture_step("roster-numbers__blocked-copy");
+    shell.press("escape");
     assert!(shell.read_app(|app| app.encounters.start_button().unwrap().blocked().is_some()));
     assert!(text() == original, "roster saved a prefix");
     shell.click("id:encounter-start");
@@ -7702,6 +7843,31 @@ fn unfinished_roster_numbers_wait_for_correction() {
         vec![(Some(7), 0); 10],
         "a fresh fight reads the corrected roster"
     );
+}
+
+#[test]
+fn a_missing_package_keeps_the_rejected_count_after_reopening() {
+    let name = "roster-unavailable";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    let package = crate::gui::pages::library::tests::package_folder(&mut shell);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let count = "id:roster-count:actor_cultist_2-well";
+    shell.replace_in(count, "-");
+    std::fs::rename(&package, package.with_file_name("away")).unwrap();
+    let mut shell = shell.reopen(name);
+    ready(&mut shell);
+    assert!(shell.roster_lines().iter().any(|line| {
+        line.key == "actor_cultist_2" && line.gone.is_some() && line.count_limit == 1
+    }));
+    shell.click("Show the row");
+    shell.expect_focus(count);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("-", "recovery keeps the rejected count");
+    shell.capture_step("roster-unavailable__recovered-count");
+    shell.type_text("1");
+    shell.expect_no_target(count, "the count has been corrected");
+    assert!(shell.read_app(|app| app.encounters.typed("actor_cultist_2", "count").is_none()));
 }
 
 #[test]

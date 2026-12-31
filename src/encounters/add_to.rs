@@ -156,7 +156,11 @@ impl Encounters {
         };
         let (id, opening) = (draft.id, draft.key);
         let name = creature.choice_name();
-        if creature.in_rows(&draft.rows, snapshot) {
+        if snapshot
+            .person_rows(&draft.rows, creature.id)
+            .next()
+            .is_some()
+        {
             let title = title.as_deref().unwrap_or(&draft.name);
             return Err(format!("“{name}” is already in “{title}”."));
         }

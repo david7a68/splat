@@ -631,6 +631,20 @@ impl SplatRoot {
             if fight && let Some(label) = self.app.encounters.run()?.retry_label(redo) {
                 return Some(format!("Use “{label}” to try again."));
             }
+            if !redo
+                && !fight
+                && self.app.page == Encounters
+                && self.app.encounters.count_stops_undo()
+                && self
+                    .app
+                    .encounters
+                    .row_results()
+                    .any(|act| super::results::shows_undo(cx, act.id))
+            {
+                return Some(
+                    "The count changed. Use the Undo button for the earlier action.".into(),
+                );
+            }
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, in_view) = site.location(self, &step, cx);

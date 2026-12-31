@@ -2414,6 +2414,13 @@ fn undo_puts_back_only_what_its_act_left() {
     );
     desk.page.set_count(&scout, &Err("-".into()));
     assert_eq!(desk.page.change_one(&scout), None);
+    let before = desk.keys();
+    desk.page.duplicate_row(&scout);
+    assert_eq!(
+        desk.keys(),
+        before,
+        "Duplicate cannot use the previous count"
+    );
     assert_eq!(desk.page.typed(&scout, "count"), Some("-"));
     desk.page.set_count(&scout, &Ok(4));
     let made = desk.page.change_one(&scout).expect("one of four");
@@ -2557,6 +2564,8 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.add_creature(Roster::Encounter, spare, false);
     assert_eq!(desk.keys().len(), 4);
     assert_eq!(desk.undo("Undo add Guard · Campaign"), None);
+    assert_eq!(desk.page.typed(&guard, "count"), Some("2d"));
+    desk.page.set_count(&guard, &Ok(1));
     desk.page.duplicate_row(&guard);
     let copy = desk.keys()[3].clone();
     desk.page.set_count(&copy, &Err("3d".into()));
@@ -2685,6 +2694,66 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.toggle_condition(&added, "Prone");
     desk.page.add_to_encounter(Some(id), desk.scout, 1).unwrap();
     assert_eq!(desk.keys().len(), 4, "a changed row takes no more");
+}
+
+#[test]
+fn undo_remove_checks_the_person_across_party_and_finder_adds() {
+    let mut desk = Desk::new();
+    let (path, sheet) = splat_party::members::new_note(&splat_party::members::Form {
+        name: "Mira".into(),
+        level: "2".into(),
+        armor_class: "14".into(),
+        max_hp: "12".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    write_note_fixture(desk.dir.path(), &path, None, &sheet).unwrap();
+    desk.read();
+    let id = note_id(&sheet).unwrap();
+    desk.page.new_encounter();
+    let original = desk.keys()[0].clone();
+    desk.page.duplicate_row(&original);
+    assert_eq!(desk.keys().len(), 1);
+    let other = desk.page.row(&original).unwrap().copy();
+    desk.draft().rows.push(other);
+    let existing = desk.draft().rows.clone();
+    desk.page.remove_row(&original);
+    assert_eq!(desk.back(), None);
+    assert_eq!(
+        desk.draft().rows,
+        existing,
+        "the duplicate was there before Remove"
+    );
+    let twin = desk.keys()[1].clone();
+    desk.page.rename_row(&twin, "Watch captain");
+    desk.page.remove_row(&original);
+    desk.page.remove_row(&twin);
+    desk.page.add_party();
+    let fresh = desk.keys();
+    assert!(desk.undo("Undo remove Mira").is_some());
+    assert_eq!(
+        desk.keys(),
+        fresh,
+        "a new slot cannot stand in for the old duplicate"
+    );
+    for party in [false, true] {
+        desk.page.new_encounter();
+        let original = desk.keys()[0].clone();
+        desk.page.remove_row(&original);
+        if party {
+            desk.page.add_party();
+        } else {
+            assert_eq!(desk.page.add_creature(Roster::Encounter, id, false), None);
+        }
+        let new = desk.keys()[0].clone();
+        assert_ne!(new, original);
+        desk.page.set_initiative_group(&new, "Lantern");
+        let before = desk.draft().rows.clone();
+        assert!(desk.undo("Undo remove Mira").is_some());
+        assert_eq!(desk.draft().rows, before, "the new slot keeps its edits");
+        desk.page.set_count(&new, &Ok(3));
+        assert_eq!(desk.page.row(&new).unwrap().number(), 1);
+    }
 }
 
 #[test]
@@ -3446,6 +3515,10 @@ fn a_group_member_keeps_the_world_note_even_after_a_rename() {
     desk.draft().name = "Arena".into();
     desk.page.add_saved_group(&group);
     let keys = desk.keys();
+    assert_eq!(
+        desk.page.saved_group_blocked(&group).as_deref(),
+        Some("Rook is already in this roster.")
+    );
     desk.page.add_saved_group(&group);
     assert_eq!(
         desk.keys(),
@@ -3471,7 +3544,10 @@ fn a_group_member_keeps_the_world_note_even_after_a_rename() {
     let here = run.arrivals_in_run();
     assert_eq!(here.get(&id).map(|at| at.0), Some(1));
     assert_eq!(run.rows()[1].name, "Rook");
-    assert!(run.add_group(group, Some(12)).is_err());
+    assert_eq!(
+        run.add_group(group, Some(12)).err().as_deref(),
+        Some("Rook is already in this fight.")
+    );
     assert_eq!(run.rows().len(), 2, "the other Scout did not join alone");
 }
 
@@ -3486,6 +3562,17 @@ fn an_npc_count_or_copy_in_markdown_can_be_repaired_before_the_fight() {
     let path = desk.alone().path.clone();
     let saved = desk.text(&path);
     let row = saved.lines().find(|line| line.contains("npc=")).unwrap();
+    desk.write(&path, &saved.replace(row, &format!("{row}\n{row}")));
+    desk.page = Encounters::default();
+    desk.read();
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
+    let why = "Rook is already in this group.";
+    assert_eq!(group.problem.as_deref(), Some(why));
+    desk.page
+        .list_act(ListAction::OpenGroup(path.clone()), &desk.active);
+    assert_eq!(desk.page.fault().unwrap().words, why);
+    let lines = desk.page.member_lines(&StateContext::new(), group.id);
+    assert_eq!(lines[2].fault.as_deref(), Some(why));
     let bad = row.replace("| 1 |", "| 3 |");
     desk.write(&path, &saved.replace(row, &bad));
     desk.page = Encounters::default();
@@ -3522,6 +3609,11 @@ fn an_npc_count_or_copy_in_markdown_can_be_repaired_before_the_fight() {
         desk.open(ARENA);
         let keys = desk.keys();
         if keys.len() == 3 {
+            let lines = desk.page.roster_lines(&StateContext::new(), None);
+            assert_eq!(
+                lines[2].fault.as_deref(),
+                Some("Rook is already in this roster.")
+            );
             desk.page.remove_row(&keys[2]);
             assert_eq!(desk.back(), None);
             assert_eq!(desk.keys(), keys);

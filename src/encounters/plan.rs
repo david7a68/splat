@@ -205,7 +205,7 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
         let count = member.count.unwrap_or(1);
         group.unavailable = group.unavailable.saturating_add(count);
     }
-    let duplicate = Npcs::default().add_group(&group).err();
+    let duplicate = Npcs::group().add_group(&group).err();
     if group.members.is_empty() || duplicate.is_some() {
         let mut faults: Vec<_> = group
             .warnings

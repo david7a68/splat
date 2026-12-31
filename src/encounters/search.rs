@@ -153,6 +153,27 @@ impl Snapshot {
     }
 }
 
+impl Encounter {
+    /// Number before sorting moving cards into their own section, just as in Lookup.
+    pub fn cards(&self) -> impl Iterator<Item = (&Doc<Team>, String)> {
+        let mut counts = HashMap::new();
+        for group in &self.groups {
+            *counts.entry(links::fold(group.title())).or_insert(0) += 1;
+        }
+        self.groups.iter().enumerate().map(move |(at, group)| {
+            let name = group.title();
+            let label = if name.is_empty() {
+                format!("Group {}", at + 1)
+            } else if counts[&links::fold(name)] > 1 {
+                format!("Group {} · {name}", at + 1)
+            } else {
+                name.to_owned()
+            };
+            (group, label)
+        })
+    }
+}
+
 impl Row {
     /// The people who can join only once. A creature's display name is free text.
     pub(super) fn roster_identity(&self, snapshot: &Snapshot) -> Option<Uuid> {
@@ -220,30 +241,9 @@ impl Encounters {
             return Vec::new();
         };
         draft
-            .groups
-            .iter()
-            .enumerate()
-            .map(|(at, group)| {
-                let label = Self::card_name(&draft.groups, at);
-                (group.id, label, draft.add_to == Some(group.id))
-            })
+            .cards()
+            .map(|(group, label)| (group.id, label, draft.add_to == Some(group.id)))
             .collect()
-    }
-
-    fn card_name(groups: &[Doc<Team>], at: usize) -> String {
-        let name = groups[at].title();
-        if name.is_empty() {
-            return format!("Group {}", at + 1);
-        }
-        let folded = links::fold(name);
-        let mut same = groups
-            .iter()
-            .filter(|group| links::fold(group.title()) == folded);
-        if same.nth(1).is_some() {
-            format!("Group {} · {name}", at + 1)
-        } else {
-            name.to_owned()
-        }
     }
 
     pub fn choose_destination(&mut self, group: Option<Uuid>) {
@@ -330,9 +330,11 @@ impl Encounters {
         if let Some(group) = self.open.group.as_ref().filter(|group| group.id == id) {
             return Some(shown_name(group.title()).to_owned());
         }
-        let groups = &self.open.draft.as_ref()?.groups;
-        let at = groups.iter().position(|group| group.id == id)?;
-        Some(Self::card_name(groups, at))
+        self.open
+            .draft
+            .as_ref()?
+            .cards()
+            .find_map(|(group, label)| (group.id == id).then_some(label))
     }
 
     // The party.
@@ -362,7 +364,7 @@ impl Encounters {
             .filter_map(|member| snapshot.creature(member.entry.id))
             .map(|creature| ResultRow {
                 creature: Arc::clone(creature),
-                in_roster: creature.in_rows(rows, snapshot),
+                in_roster: snapshot.person_rows(rows, creature.id).next().is_some(),
             })
             .collect()
     }

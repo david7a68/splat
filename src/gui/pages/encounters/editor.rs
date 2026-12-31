@@ -662,7 +662,10 @@ fn roster(
     let rows = lines.iter().enumerate();
     let heroes = rows.clone().filter(|(_, line)| line.party);
     for (at, line) in heroes.chain(rows.filter(|(_, line)| !line.party)) {
-        let quiet = line.gone.is_none() && line.fault.is_none() && line.changed.is_none();
+        let quiet = line.gone.is_none()
+            && line.fault.is_none()
+            && line.changed.is_none()
+            && !root.app.encounters.row_unfinished(&line.key);
         if line.party && !open && quiet && expanded.as_ref() != Some(&line.key) {
             continue;
         }
@@ -902,15 +905,22 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
         return div();
     };
     let (own, target) = (draft.id, draft.add_to);
-    let groups = draft.groups.iter();
-    let groups = groups.map(|group| (group.owner() != Some(own), group.id, group.name.clone()));
+    let groups = draft.cards().map(|(group, label)| {
+        (
+            group.owner() != Some(own),
+            group.id,
+            group.name.clone(),
+            group.rows.is_empty() && group.unread().is_empty(),
+            label,
+        )
+    });
     let mut groups: Vec<_> = groups.collect();
     groups.sort_by_key(|(moving, ..)| *moving);
     let moving = groups.iter().filter(|(moving, ..)| *moving).count();
     let staying = groups.len() - moving;
     let title = kit::group_heading("Groups for this encounter", staying, false);
     let mut block = kit::v_flex().child(title);
-    for (at, (_, id, name)) in groups.into_iter().enumerate() {
+    for (at, (_, id, name, empty, label)) in groups.into_iter().enumerate() {
         if at == staying {
             block = block.child(kit::group_heading("Moving on save", moving, false));
         }
@@ -926,8 +936,8 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
                 .removal()
                 .on_click(delete),
         ];
-        let field = kit::TextField::new(name_id(format!("owned-group-name:{id}")), name.clone())
-            .name(format!("Group name: {name}"))
+        let field = kit::TextField::new(name_id(format!("owned-group-name:{id}")), name)
+            .name(format!("Group name: {label}"))
             .text_type(Type::Heading)
             .focus_selected(focus == Some(id))
             .on_change(kit::on_edit(
@@ -945,7 +955,7 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
             .icon(if adding { icons::OK } else { icons::ADD })
             .density(Density::Read)
             .selected(adding)
-            .name(format!("Add creatures to {name}"))
+            .name(format!("Add creatures to {label}"))
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 finder::reset(root);
                 root.app.encounters.add_here(id);
@@ -956,11 +966,11 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
             .child(add)
             .child(row_menu(
                 name_id(format!("owned-group-menu:{id}")),
-                &name,
+                &label,
                 items,
             ));
         let reveal = (focus == Some(id)).then(|| kit::reveal::reveal(Align::Top));
-        let card = row::card(adding)
+        let card = row::card(adding, empty)
             .child(top)
             .child(members(root, id, None, window, cx))
             .children(reveal);
@@ -1064,11 +1074,22 @@ fn members(
             .child(kit::text::group_label("Members", count))
             .child(kit::secondary_text(cost))
     };
-    column = column.child(title).child(kit::rule());
     let faults = root.app.encounters.unread_rows(table);
-    if lines.is_empty() && faults.is_empty() {
-        column = column.child(kit::secondary_text("Add a creature from the search."));
-    }
+    let empty = lines.is_empty() && faults.is_empty();
+    let hint = || kit::secondary_text("Add a creature from the search.");
+    // Empty cards can share the Members line with the instruction, even in a stack of groups.
+    let title = if empty && !alone {
+        kit::wrapping_row()
+            .gap_x(S)
+            .child(title)
+            .child(kit::secondary_text("Add from search."))
+    } else {
+        title
+    };
+    column = column
+        .child(title)
+        .children((!empty || alone).then(kit::rule))
+        .children((empty && alone).then(hint));
     let active = root.app.campaigns.active_campaign();
     let file = active.map(|active| (active.path.clone(), path));
     column = column.children(unread_rows(&id.to_string(), &faults, file.as_ref()));

@@ -70,8 +70,22 @@ impl Row {
         content::encounter_group::npc_id(&self.extra)
     }
 
-    pub(super) fn can_repeat(&self, creature: &Creature) -> bool {
-        self.npc_id().is_none() && creature.can_repeat()
+    pub(super) fn can_repeat(&self, snapshot: &Snapshot) -> bool {
+        self.npc_id().is_none()
+            && self
+                .entry(&snapshot.catalogue)
+                .and_then(|entry| snapshot.creature(entry.id))
+                .is_some_and(|creature| creature.can_repeat())
+    }
+
+    /// A missing ordinary member of a group still has a count. A person
+    /// with a hand-edited count can only move down towards one.
+    pub(super) fn count_limit(&self, snapshot: &Snapshot, group: bool) -> u64 {
+        if self.can_repeat(snapshot) || group && self.roster_identity(snapshot).is_none() {
+            content::encounter_group::MAX_COUNT
+        } else {
+            self.number()
+        }
     }
 
     /// A row of a group has no side of its own: it takes the group's.
