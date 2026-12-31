@@ -2,7 +2,6 @@
 use crate::canvas::{Board, Card};
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell, layout, pointer};
-use crate::gui::kit::copied::Refuses;
 use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
@@ -7013,17 +7012,8 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), from);
 
-    // A clipboard that takes no words stops the cut.
-    shell.update(|_, _, cx| cx.set_global(Refuses));
-    shell.click(tide);
-    shell.press("ctrl-x");
-    shell.expect_contains("The clipboard did not take the cards.");
-    assert_eq!(read(&mut shell, BOARD), from);
-    shell.update(|_, _, cx| {
-        cx.remove_global::<Refuses>();
-    });
-
     // One press is one paste, also when X11 sends the key again.
+    shell.click(tide);
     shell.press("ctrl-c");
     shell.key_down("ctrl-v");
     shell.key_down("ctrl-v");

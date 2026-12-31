@@ -2480,6 +2480,24 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(shell.read_window(kit::menu::any_open));
     assert!(!shell.shows_text("The crossing"));
     shell.press("escape");
+    // A long history leaves its button in view.
+    for _ in 0..20 {
+        shell.show_page(Page::Encounters);
+        shell.show_page(Page::World);
+    }
+    shell.resize(960., 640.);
+    let back = shell.expect_unclipped("Go back");
+    shell.right_click("Go back");
+    let (first, _) = kit::probe::focused().unwrap();
+    assert!(first.top() >= back.bottom(), "{first:?} under {back:?}");
+    shell.press("end");
+    let (last, _) = kit::probe::focused().unwrap();
+    assert!(
+        last.bottom() > px(560.),
+        "the menu fills the window: {last:?}"
+    );
+    shell.press("escape");
+    shell.resize(960., 1080.);
     shell.show_page(Page::Party);
     shell.expect_no_target("Unsaved character Mira", "Mira belongs to Emberfall");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);

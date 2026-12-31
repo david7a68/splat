@@ -66,7 +66,7 @@ pub mod button;
 pub mod checkbox;
 pub mod columns;
 pub mod comparison;
-pub mod copied;
+mod copied;
 pub use copied::Copied;
 pub mod creature_filter;
 pub mod d20;

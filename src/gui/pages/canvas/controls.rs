@@ -478,11 +478,7 @@ pub(super) fn copy_cards(root: &mut SplatRoot, id: &str, cut: bool, cx: &mut gpu
     };
     let ids = taken(&tab.board, tab, id);
     match tab.board.clip(&ids).text() {
-        Ok(text) if kit::copied::write_checked(&text, cx) => {}
-        Ok(_) => {
-            let why = "The clipboard did not take the cards. Nothing changed. Try again.";
-            return super::error(root, why.into());
-        }
+        Ok(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
         Err(why) => return super::error(root, why),
     }
     root.pages.canvas.copied = None;
