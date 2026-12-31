@@ -1225,10 +1225,10 @@ fn library_author() {
     });
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
     assert!(made.is_file(), "Create entry wrote {}", made.display());
-    shell.expect_contains("Created “Cinder Hound”.");
+    shell.expect_contains("Created “Cinder Hound” in Ashen Marches/Creatures.");
     let chosen = std::fs::read(&campaign_file).unwrap();
     assert_ne!(chosen, before_create, "Create entry chose the entry");
-    shell.click("Undo create Cinder Hound");
+    shell.click("Undo create Cinder Hound in Ashen Marches/Creatures");
     loaded(&mut shell);
     assert!(!made.exists(), "Undo removed the new entry's file");
     assert_eq!(std::fs::read(&campaign_file).unwrap(), before_create);
@@ -1387,12 +1387,14 @@ fn library_author_small() {
         })
     };
     assert_eq!(destination(&mut shell).as_ref(), Some(&second));
+    shell.expect_contains("Will create Ashen Marches · other-ashes/Creatures/Ember cat.md");
     shell.click("id:library-new-place");
     shell.click(&format!(
         "Package · Ashen Marches · {}",
         first.file_name().unwrap().to_string_lossy()
     ));
     assert_eq!(destination(&mut shell), Some(first.clone()));
+    shell.expect_contains("Will create Ashen Marches · ashen-marches/Creatures/Ember cat.md");
     shell.press("escape");
     shell.expect_bounds(
         "Markdown editor",
@@ -3897,6 +3899,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         match from_row {
             true => {
                 shell.right_click(&brannoch);
+                expect_delete_color(&mut shell);
                 shell.click(Query::menu("Delete entry"));
             }
             false => reader_action(&mut shell, "Delete entry"),
@@ -7375,6 +7378,7 @@ fn copy_retries() {
     shell.click("Copy");
     let written = std::fs::read(&file).expect("the package copy was saved");
     shell.expect_no_target("id:copy-create", "the copy is complete");
+    shell.expect_contains("Open Campaign → Packages");
     shell.expect_contains("Splat could not choose it for this campaign.");
     loaded(&mut shell);
     shell.expect_library_entry("River Watch");
@@ -7645,6 +7649,29 @@ fn library_npc_name_layout() {
         shell.press("escape");
         shell.expect_no_target("NPC name", "Escape closes the name choice");
         assert!(shell.page() == Page::Library);
+        if shell.size().width == px(960.) {
+            // A sync clears the collision while the DM leaves the name alone.
+            shell.right_click(&row);
+            shell.click(Query::menu("Make NPC note"));
+            shell.expect_contains("NPCs/Captain Varra.md already exists");
+            let root = shell.campaign().path;
+            let taken = root.join("NPCs/Captain Varra.md");
+            let moved = root.join("NPCs/Old Captain.md");
+            let original = read(&taken);
+            std::fs::rename(&taken, &moved).unwrap();
+            shell.reload_index(None);
+            shell.expect_contains("Will create NPCs/Captain Varra.md");
+            assert!(!taken.exists());
+            if shell.size().height == px(640.) {
+                shell.press("enter");
+            } else {
+                shell.click("Create NPC note");
+            }
+            let source = "Notes/Captain Varra.md";
+            let creature = splat::content::Entry::parse(source, &read(root.join(source))).unwrap();
+            opened_npc(shell, &creature, "Captain Varra");
+            assert_eq!(read(moved), original);
+        }
         (rows, field.size.width)
     });
     assert!(
@@ -8231,7 +8258,7 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert_eq!(mode(&mut shell), Mode::Markdown);
     shell.expect_contains("A table cannot hold the words in “Gear”: ");
     shell.capture("library-form__03-words-outside-a-table__1200x800");
-    shell.click("Discard these words");
+    shell.click("Discard words in Gear");
     assert!(!shell.library_dirty());
 
     // A copy at a conflict includes the Markdown and every field outside it.
@@ -8262,7 +8289,11 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.expect_words(gear);
     shell.expect_words(immunities);
     shell.capture_step("library-form__03a-conflict-with-two-unfinished-fields");
-    shell.click("id:library-drop-Gear");
+    shell.screen_reader();
+    for label in ["Gear", "Immunities"] {
+        shell.accessible("Button", &format!("Discard words in {label}"));
+    }
+    shell.click("Discard words in Gear");
     shell.click("Copy my draft");
     shell.expect_clipboard(
         &format!("{draft}\n\n{immunities}"),
@@ -8270,6 +8301,11 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     );
     shell.click("Undo discard of Gear");
     shell.expect_words(gear);
+    shell.click("Discard words in Immunities");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&format!("{draft}\n\n{gear}"), "only Immunities was discarded");
+    shell.click("Undo discard of Immunities");
+    shell.expect_words(immunities);
     assert_eq!(read(&file), disk);
     shell.click("Use disk version");
     loaded(&mut shell);
@@ -8279,6 +8315,28 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.click("Copy my draft");
     shell.expect_clipboard(&whole, "Undo restores both fields with their Markdown");
     assert_eq!(read(&file), disk);
+    shell.expect_no_target("Overwrite with my draft", "fix both fields before replacing the file");
+    shell.expect_contains("Resume editing leaves the file unchanged.");
+    shell.click("Resume editing");
+    assert_eq!(mode(&mut shell), Mode::Form);
+    assert_eq!(read(&file), disk);
+    assert_eq!(shell.library_draft(), draft);
+    for (label, words) in [("Gear", "A map to [[Cinder]]"), ("Immunities", "Cold from [[Winter]]")] {
+        shell.scroll_into_view(field(label).as_str());
+        shell.replace_in(field(label).as_str(), words);
+        assert!(shell.library_draft().contains(words));
+    }
+    shell.press("ctrl-s");
+    assert_eq!(read(&file), disk);
+    let corrected = shell.library_draft();
+    shell.click("Overwrite with my draft");
+    shell.expect_focus(Query::menu("Cancel"));
+    let newer = format!("{disk}Another outside edit.\n");
+    std::fs::write(&file, &newer).unwrap();
+    shell.click(Query::menu("Replace file"));
+    assert_eq!(read(&file), newer);
+    assert_eq!(shell.library_draft(), corrected);
+    shell.expect_unclipped("Library file comparison");
     shell.click("Use disk version");
     loaded(&mut shell);
     shell.click("Markdown");
@@ -8405,13 +8463,30 @@ fn the_form_uses_the_window() {
             shell.expect_contains("Dex save stays +5");
             shell.expect_unclipped("id:library-field-Dex");
             shell.capture_layout("library-form-kept");
-            (beside, visible)
+            for label in ["Gear", "Immunities"] {
+                let field = format!("id:library-field-{label}");
+                shell.scroll_into_view(&field);
+                shell.replace_in(&field, "Cold from [[Winter");
+            }
+            let file = shell.read_app(|app| app.library.open_file()).unwrap();
+            std::fs::write(&file, format!("{}\nEdited elsewhere.\n", read(&file))).unwrap();
+            shell.focus_window_again();
+            shell.expect_unclipped("Resume editing");
+            shell.expect_unclipped("Use disk version");
+            shell.expect_no_target("Overwrite with my draft", "two fields need a correction");
+            let room = shell.expect_unclipped("Library file comparison").size;
+            shell.capture_layout("library-form-unfinished-conflict");
+            (beside, visible, room)
         },
     );
     assert!(!views.minimum.0 && !views.compact.0);
     assert!(views.desktop.0 && views.full_4k.0, "the words stand beside");
     assert!(views.minimum.1 < views.desktop.1, "{views:?}");
     assert_eq!(views.tall.1, 6, "a high window shows each value");
+    assert!(views.minimum.2.height < views.narrow.2.height);
+    assert!(views.compact.2.width < views.desktop.2.width);
+    assert!(views.desktop.2.height < views.tall.2.height);
+    assert!(views.tall.2.width <= views.full_4k.2.width);
 }
 
 #[test]
@@ -8770,6 +8845,15 @@ fn comparing_creatures_keeps_each_readers_count() {
     );
 }
 
+fn expect_delete_color(shell: &mut Shell) {
+    let mut words = shell.expect_unclipped(Query::menu("Delete entry"));
+    let icon = crate::gui::theme::S + crate::gui::theme::ICON_SLOT;
+    words.origin.x += icon;
+    words.size.width -= icon;
+    let frame = shell.screenshot();
+    assert!(shell.paints(&frame, words, crate::gui::theme::colors().destructive));
+}
+
 #[test]
 fn reader_more_follows_the_open_file() {
     let mut previous_editor = px(0.);
@@ -8859,6 +8943,7 @@ fn reader_more_follows_the_open_file() {
         }
         assert!(actions.top() >= challenge.bottom() && actions.left() == challenge.left());
         shell.click("id:library-more");
+        expect_delete_color(&mut shell);
         shell.capture(&format!("library-more__01-reader-actions__{w}x{h}"));
         shell.press("escape");
         open(&mut shell, "Cinder Wolf", "cinder_wolf");
@@ -8921,6 +9006,7 @@ fn reader_more_follows_the_open_file() {
         }
         let compare = shell.expect_bounds("Open in Lookup", "More stays usable beside Lookup");
         assert!(compare.right() <= more.right());
+        expect_delete_color(&mut shell);
         shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
         shell.press("escape");
         editor_beside_lookup(&mut shell, &mut previous_editor);

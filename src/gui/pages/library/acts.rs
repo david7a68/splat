@@ -347,7 +347,7 @@ pub(super) fn run(
                         target: target.clone(),
                         words: entry.name.clone(),
                         creature: entry.name.clone(),
-                        error: Some(why),
+                        error: Some((why, index.as_ref().map(|index| index.generation()))),
                         focus: true,
                     });
                 } else {
@@ -420,16 +420,20 @@ pub(super) struct NpcName {
     target: Target,
     creature: String,
     words: String,
-    error: Option<String>,
+    /// A create can find a file before the current index sees it.
+    error: Option<(String, Option<u64>)>,
     focus: bool,
 }
 
 impl NpcName {
-    fn destination(&self, index: Option<&crate::lookup::ContentIndex>) -> Result<String, String> {
-        if let Some(why) = &self.error
+    fn destination(&mut self, index: Option<&crate::lookup::ContentIndex>) -> Result<String, String> {
+        if let Some((why, seen)) = &self.error
             && crate::world::entry_name_error(why)
         {
-            return Err(why.clone());
+            if index.is_none_or(|index| Some(index.generation()) == *seen) {
+                return Err(why.clone());
+            }
+            self.error = None;
         }
         match index {
             Some(index) => crate::world::npc_destination(index, &self.words),
@@ -459,7 +463,7 @@ fn create_npc(root: &mut SplatRoot) {
     });
     if let Err(why) = result {
         form.focus = crate::world::entry_name_error(&why);
-        form.error = Some(why);
+        form.error = Some((why, index.as_ref().map(|index| index.generation())));
         root.pages.library.npc = Some(form);
     }
 }
@@ -483,7 +487,7 @@ pub(super) fn npc_dialog(
     let title = format!("Make an NPC note for “{}”", form.creature);
     let destination = form.destination(root.app.lookup.index().as_deref());
     let blocked = destination.as_ref().err().cloned();
-    let error = blocked.clone().or_else(|| form.error.clone());
+    let error = blocked.clone().or_else(|| form.error.as_ref().map(|(why, _)| why.clone()));
     let help = destination
         .ok()
         .filter(|_| error.is_none())
@@ -578,7 +582,7 @@ pub(super) fn commands(
         };
         let command = match act {
             Act::Rename => kit::RowCommand::rename(press),
-            Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
+            Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press).destructive(),
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
             Act::Pin => placement::pin_item(placement::PIN_MENU, press),
             _ => kit::RowCommand::menu(

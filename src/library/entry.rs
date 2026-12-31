@@ -1081,14 +1081,41 @@ impl Library {
         Some((at, note.clone(), change.clone()))
     }
 
-    /// Keep the draft: write it over the file as the DM saw it.
+    /// An unfinished draft needs its editor before the DM can choose a replacement.
+    pub fn edit_before_save(&self) -> Option<&'static str> {
+        match self.disk.as_ref()? {
+            DiskChange::Looking(_) | DiskChange::Unreadable(_) => return None,
+            _ => {}
+        }
+        self.refusal()?;
+        Some(if self.fields.refused.is_empty() {
+            "Resume editing leaves the file unchanged. Correct the draft, then save."
+        } else {
+            "Resume editing leaves the file unchanged. Fix the unfinished fields, then save."
+        })
+    }
+
+    /// Resume an unfinished draft, or write a complete one over the file as the DM saw it.
     pub fn keep_draft(&mut self) {
         let Some((at, note, change)) = self.checked_choice() else {
             return;
         };
-        self.disk = None;
         // The reason that Ctrl+S gave was about this choice.
         self.acts.take_refusal();
+        if self.edit_before_save().is_some() {
+            // Keep the original baseline. Save must compare again before replacing any words.
+            self.disk = None;
+            self.stale = true;
+            self.refocus_draft();
+            if let Some(parsed) = self.parsed()
+                && let Some(field) = parsed.fields.iter().find(|field| self.fields.refused.contains_key(field.label))
+            {
+                self.show_as(Mode::Form);
+                self.focus = Some(Focus::Gap(field.label));
+            }
+            return;
+        }
+        self.disk = None;
         match change {
             DiskChange::Unreadable(_) => {
                 if let Some(root) = note.owner.root() {

@@ -185,7 +185,7 @@ fn toolbar(
             let tool = tool(root, &target, offer, counts, window, cx);
             match act {
                 Act::Rename => last.push(tool.item),
-                Act::Delete => last.push(tool.item.removal()),
+                Act::Delete => last.push(tool.item.removal().destructive()),
                 _ => tools.push(tool),
             }
         }
@@ -416,10 +416,11 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
     for (label, words) in library.words_outside() {
         let words = format!("A table cannot hold the words in “{label}”: {words}");
         let id = format!("library-drop-{label}");
+        let name = format!("Discard words in {label}");
         let drop = move |root: &mut SplatRoot| root.app.library.drop_words(&label);
         warn(
             words,
-            quiet_choice(id, "Discard these words", None, drop, cx),
+            quiet_choice(id, "Discard these words", None, drop, cx).name(name),
         );
     }
     for (at, line) in library.corrections().into_iter().enumerate() {
@@ -848,10 +849,11 @@ fn disk_body(library: &mut Library, file: &FileId, cx: &mut Context<SplatRoot>) 
         return div().into_any_element();
     };
     let seen = disk.clone();
+    let edit = library.edit_before_save();
     let choose = cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
         let library = &mut root.app.library;
         // The file changed again after this was drawn.
-        if library.disk.as_ref() == Some(&seen) {
+        if library.disk.as_ref() == Some(&seen) && library.edit_before_save().is_some() == edit.is_some() {
             match choice {
                 crate::design::DraftChoice::Keep => library.keep_draft(),
                 crate::design::DraftChoice::Discard => library.lose_draft(),
@@ -874,6 +876,12 @@ fn disk_body(library: &mut Library, file: &FileId, cx: &mut Context<SplatRoot>) 
     let mut message =
         kit::Message::new(tone, words).copy_draft("library-copy-draft", draft.clone());
     if let Some((keep, lose)) = disk.choices() {
+        let (keep, risk) = if let Some(help) = edit {
+            message = message.detail(kit::secondary_text(help));
+            ("Resume editing".to_owned(), kit::message::DraftRisk::Undo)
+        } else {
+            (keep, risk)
+        };
         let (keep, lose) = (("library-disk-keep", keep), ("library-disk-lose", lose));
         message = message.draft_choices(keep, lose, risk, choose);
     }

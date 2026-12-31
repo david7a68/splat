@@ -84,14 +84,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let holds_all = library.whole_package(owner.as_ref());
     let choose =
         !holds_all && campaigns.active_id().is_some() && matches!(owner, Some(Owner::Package(_)));
-    let destination = match (library.create_blocked(campaigns), &owner) {
-        (Some(why), _) => Err(why),
-        (_, Some(Owner::Campaign(to))) => Ok(format!("{}/{}", to.name, form.path())),
-        (_, owner) => {
-            let name = owner.as_ref().map_or("", |owner| owner.source());
-            Ok(format!("{name}/{}", form.path()))
-        }
-    };
+    let destination = library.new_preview(campaigns);
     let waits = library.page_locked().is_some();
     let taken = library.name_taken(campaigns);
     let places = Library::new_places(campaigns);

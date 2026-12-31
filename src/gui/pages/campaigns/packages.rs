@@ -880,14 +880,11 @@ fn entries(
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
         let entry = ids[at];
         let row = root.app.campaign_content.entry_row(entry)?;
+        let subject = row.subject();
         let required = row.needed.is_some();
         let (needed, names) = row.needed.unzip();
         let detail =
             crate::design::joined([row.subtitle.as_str(), needed.as_deref().unwrap_or_default()]);
-        let subject = match &row.distinction {
-            Some(which) => format!("{} · {which}", row.name),
-            None => row.name.clone(),
-        };
         let active = row_keys.active(root) == Some(at);
         let Some(package) = package else {
             let needed = id("content-needed-row", entry);

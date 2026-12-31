@@ -327,7 +327,11 @@ fn a_clear_of_a_long_list_reads_what_the_campaign_needs_once() {
     let twins = content.found();
     assert_eq!(twins.ids.len(), 2);
     let twin = twins.ids[0];
+    let file = content.entry_row(twin).unwrap().path;
     content.toggle_entry(many.id, twin, true);
+    let result = content.acts.of(many.id).unwrap();
+    assert_eq!(result.words, format!("Using “Twins · {file}”."));
+    assert_eq!(result.undo.as_ref().unwrap(), &format!("Undo use Twins · {file}"));
     assert_eq!(content.found().chosen, 1);
     assert_eq!(twins.chosen, 0);
     content.module = None;
@@ -347,6 +351,9 @@ fn a_clear_of_a_long_list_reads_what_the_campaign_needs_once() {
         assert!(!content.entry_row(twins.ids[1]).unwrap().checked);
     }
     content.toggle_entry(many.id, twin, false);
+    let result = content.acts.of(many.id).unwrap();
+    assert_eq!(result.words, format!("Cleared “Twins · {file}”."));
+    assert_eq!(result.undo.as_ref().unwrap(), &format!("Undo clear Twins · {file}"));
     content.module = None;
     content.search.clear();
     assert!(content.found().ids.is_empty());

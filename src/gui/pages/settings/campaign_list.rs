@@ -53,7 +53,7 @@ pub(crate) fn file_error(campaigns: &Campaigns, id: Uuid, words: &str) -> String
             return format!("{prefix}{advice}");
         }
     };
-    format!("{prefix}{name} is missing. Open Packages to restore the campaign file.")
+    format!("{prefix}{name} is missing. Open Campaign → Packages to restore the campaign file.")
 }
 
 /// The row and Link and folder give the same advice and offer the same actions.
