@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     Styled, Window, div,
 };
-use std::{rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 const RESULTS: usize = 8;
@@ -25,6 +25,8 @@ pub(crate) struct Search {
     refused: Option<String>,
     pub(crate) words: String,
     chosen: Option<Uuid>,
+    /// The choice Enter could show in full on the last draw, including after a wheel move.
+    visible: Rc<Cell<Option<Uuid>>>,
     reveal: bool,
     found: Option<(String, u64, Vec<usize>)>,
     pub(crate) focus: bool,
@@ -98,6 +100,20 @@ impl Search {
         chosen.or(ids.first().copied())
     }
 
+    /// Only the selected result carries this mark. The wheel can move it out of view
+    /// without changing which entry the keyboard would take.
+    pub(crate) fn mark(&mut self, id: Uuid) -> impl IntoElement + use<> {
+        let visible = self.visible.clone();
+        visible.set(None);
+        let reveal = std::mem::take(&mut self.reveal);
+        kit::on_prepaint(move |bounds, window, cx| {
+            visible.set(kit::fully_visible(bounds, window).then_some(id));
+            if reveal {
+                kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+            }
+        })
+    }
+
     fn step(&mut self, index: &ContentIndex, command: kit::ListCommand) -> bool {
         let chosen = self.chosen(index);
         let ids = self.ids(index);
@@ -158,7 +174,12 @@ pub(crate) fn field(
                 && let Some(search) = search_at(root, taken.as_ref(), cx)
                 && let Some(entry) = search.chosen(&index)
             {
-                take(root, entry, window, cx);
+                if search.visible.get() == Some(entry) {
+                    take(root, entry, window, cx);
+                } else {
+                    search.chosen = Some(entry);
+                    search.reveal = true;
+                }
                 cx.notify();
             }
         }));
@@ -405,7 +426,6 @@ fn results(
             .flex_none()
             .child(kit::Message::new(kit::Tone::Error, why))
     });
-    let reveal = std::mem::take(&mut search.reveal);
     let mut matches = kit::v_flex();
     let rows = search.rows(&index).to_vec();
     if rows.is_empty() {
@@ -446,7 +466,7 @@ fn results(
             .selected(selected)
             .height(Density::Scan.row())
             .on_click(press)
-            .children((selected && reveal).then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+            .children(selected.then(|| search.mark(entry.id)))
             .child(words);
         matches = matches.child(row);
     }

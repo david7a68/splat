@@ -6038,7 +6038,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   match. Place results below the field or above it when they need more room. Scroll the list to show the
   selected row and keep the field in place. Leaving the tile hides the results. Return to the tile to
   see the same words and selected row. Keep a failed replacement's reason and the hint about more
-  matches outside the scrolling list. Enter or a press pins the result as the last tab, with Undo.
+  matches outside the scrolling list. Scrolling with the wheel keeps the selection. If the selected
+  row is partly or wholly out of view, Enter shows it first. Enter on a visible choice or a click
+  pins it as the last tab or replaces the missing pin, with Undo.
   A result that more than one file gives
   says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
   again.
