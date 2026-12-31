@@ -510,7 +510,7 @@ fn printed_cost(item: &str) -> Option<usize> {
         let cost = number.parse().ok().or_else(spelled)?;
         // After other words in the brackets, the cost can be of something else.
         let noted = before.rfind('(') > before.rfind(')');
-        let mut units = rest.split([';', ')']).next()?.split_whitespace();
+        let mut units = rest.split([',', ';', ')']).next()?.split_whitespace();
         let noted =
             noted && units.any(|unit| matches!(unit, "action" | "actions" | "use" | "uses" | "la"));
         (noted || before.ends_with('(')).then_some(cost)
@@ -3845,6 +3845,11 @@ mod tests {
             ("Gaze (Costs 2 LA)", Some(2)),
             ("Gaze (Recharge 5–6; Costs 2 Hit Points)", None),
             ("Gaze (Recharge 5–6; Costs 2 Actions)", Some(2)),
+            ("Gaze (Recharge 5–6; Costs 2 Actions, Lair Only)", Some(2)),
+            (
+                "Gaze (Recharge 5–6; Costs 2 Hit Points, Bonus Action)",
+                None,
+            ),
             ("Gaze (2/Day; Costs Two Uses)", Some(2)),
             ("**Gaze (Recharge 5–6; Costs Three Actions)**", Some(3)),
         ] {
