@@ -322,7 +322,7 @@ Read the part's doc comment and its callers. See
 | Act once per press | [`key_table::once`](../src/gui/kit/key_table.rs) keeps a command key down in this window until release. The window guards Enter and, outside text, Delete and Space | Call it for a letter or digit that acts. In an Enter binding, call `key_table::submitted` when it takes a command. Leave typing and movement alone |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). A long action label fits its pane. Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Name the file an action changes | [`button::file_choice`](../src/gui/kit/button.rs) wraps the full path beside a short button and puts its effect below | Give the button a distinct accessible name and supply the path and effect |
@@ -490,7 +490,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Long results and expanded lists stay at the foot on a press in the editor. Lists on the page leave room to scroll clear of the result. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A failed Undo gives the reason first, then the earlier result. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Long results and expanded lists stay at the foot on a press in the editor. Lists on the page leave room to scroll clear of the result. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A failed Undo gives the reason first, then the earlier result. An offered button can shorten its label to fit. The full words stay in its name and appear on hover. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f).reason_line(action)` | The state, Discard or Cancel, and Save. A blank `reason_line` can hold a short result. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::file_hint(Hsla, file, detail, name)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `file_hint` keeps the filename or a single folder at the end. For a longer path, it shows the path before other details. If the line would lose the first folder or file name, omit the folders between them. Cut a long folder in the middle so its last word stays in view. A short name beside it leaves more room for those folders. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -4521,6 +4521,10 @@ An icon still gives its name.
   member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
   members who have no row, with `Add`, and the encounter list says `5 of 6 party`. This Add checks every
   total before anyone joins. A refusal names the member and keeps all totals. One Undo takes back the group.
+  For namesakes, show the file clue beside the status and in Setup. Include it in the names of the total
+  and action, and in any error about the total. Undo returns each member’s typed total to its field.
+  Redo uses the original totals and keeps later edits for the next Undo. An absent member who already
+  has a total keeps it when marked present.
 - **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
   Give the number shown and the total this encounter can find. Point to search for the rest.
   If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
@@ -4534,13 +4538,16 @@ Add, a drop and Enter use one step (`add_group_from_panel`).
 
 A member that is missing, unread or invalid stays out. Its fault stands under `Cannot join` with `Edit group`,
 and with `Campaign → Packages` when a package is missing. Add then says how many join (`Add 1`). When nobody can
-join, the total is blocked and the handle does not drag.
+join, the total is blocked and the handle does not drag. The field gives the reason on hover and
+omits the hint about a blank total.
 
 The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).` It has no
 Undo on the Run page, because the header has that one. The new row shows `New` beside its HP until the next
 step, where a changed row shows `−13`. On a tie the result offers `Move A before B`, which puts the arrival
 before the whole block of one roll. It ends with the next step. A row that is waiting to move has no place yet,
 so nothing moves before it. A result made on the Session plan or in the Library shows there, with Undo.
+Undo and Redo name a single arrival as it appears in the roster, including its number. For several
+copies, give the count and name. For a prepared group, use its name and the same file clue as the search.
 
 ### Saving and closing
 

@@ -67,9 +67,13 @@ pub(super) fn fit_step(
     if let Some(words) = [whole, short].into_iter().find(fits) {
         return words;
     }
-    // ` to Kestrel Dunmoor` gives its name only.
+    // Most steps have a preposition, as in ` to Kestrel Dunmoor`. Add starts with the name.
     let who = who.trim_start();
-    let who = who.split_once(' ').map_or(who, |(_, name)| name);
+    let (who, gap) = if act == "add" {
+        (who, " ")
+    } else {
+        (who.split_once(' ').map_or(who, |(_, name)| name), ", ")
+    };
     let (head, mark) = name_parts(who);
     let minimum = if mark.is_empty() {
         NAME_START
@@ -78,7 +82,7 @@ pub(super) fn fit_step(
         width(window, Type::Body, &format!("{start}…{mark}"))
     };
     let prefix = if !who.is_empty()
-        && width(window, Type::Body, &format!("Undo: {act}, ")) + minimum > room
+        && width(window, Type::Body, &format!("Undo: {act}{gap}")) + minimum > room
     {
         ""
     } else {
@@ -89,7 +93,7 @@ pub(super) fn fit_step(
         if who.is_empty() {
             return act;
         }
-        let act = format!("{act}, ");
+        let act = format!("{act}{gap}");
         let free = room - width(window, Type::Body, &act);
         let name = fit_name(window, Type::Body, who, free.max(minimum));
         format!("{act}{name}")

@@ -5093,8 +5093,31 @@ fn setup_add_checks_every_missing_member_and_undo_takes_them_back_together() {
     shell.press("ctrl-z");
     assert_eq!(shell.read_run(Run::participant_count), first);
     shell.expect_unclipped(add);
+    let totals = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let missing = run.members_to_join();
+            assert_eq!(missing.len(), 2);
+            [0, 1].map(|at| {
+                let key = missing[at].member.entry.id.to_string();
+                run.typed(&key, Field::Total).map(str::to_owned)
+            })
+        })
+    };
+    assert_eq!(totals(&mut shell), [Some("15".into()), Some("12".into())]);
     shell.press("ctrl-shift-z");
     joined(&mut shell);
+    shell.press("ctrl-z");
+    for (name, total) in names.into_iter().zip(["15", "12"]) {
+        shell.click(&field(name));
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(total));
+    }
+    shell.click("Add Ana Hand to the initiative list");
+    assert_eq!(shell.read_run(Run::participant_count), first + 1);
+    assert_eq!(shell.read_run(|run| run.rows()[first].initiative), Some(15));
+    shell.replace_in(&field(names[1]), "19");
+    shell.click("id:run-undo");
+    assert_eq!(totals(&mut shell), [Some("15".into()), Some("19".into())]);
 }
 
 /// One view answers a question about the whole party. A press on a member goes back to the sheet.

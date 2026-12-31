@@ -196,6 +196,13 @@ pub(super) fn render(
     vec![column.into_any_element()]
 }
 
+fn arrival_detail(file: Option<&str>, detail: &str) -> gpui::Div {
+    match file {
+        Some(file) => kit::text::file_hint(colors().muted, file, detail, None),
+        None => kit::secondary_text(detail.to_owned()),
+    }
+}
+
 fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let joins = run.members_to_join();
     if joins.is_empty() {
@@ -205,7 +212,7 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let mut column = kit::v_flex().gap(theme::XS).child(heading);
     for join in joins {
         let id = join.member.entry.id;
-        let name = join.member.entry.name.clone();
+        let name = join.member.choice_name();
         let add = move |root: &mut SplatRoot| {
             let carry = root.app.encounters.carry.clone();
             if let Some(run) = root.app.encounters.run_mut() {
@@ -213,9 +220,7 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             }
         };
         let absent = join.absent.is_some();
-        let missing = join
-            .absent
-            .is_none_or(|index| run.rows()[index].initiative.is_none());
+        let missing = join.needs_total(run);
         let (status, action) = if absent {
             let id = named(format!("run-member-present-{id}"));
             let button = kit::Button::quiet(id, "Mark present")
@@ -247,8 +252,12 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         let words = kit::v_flex()
             .flex_1()
             .min_w(px(120.0))
-            .child(kit::text::one_line(Type::Strong, colors().text, name))
-            .child(kit::secondary_text(status));
+            .child(kit::text::one_line(
+                Type::Strong,
+                colors().text,
+                join.member.entry.name.clone(),
+            ))
+            .child(arrival_detail(join.member.file.as_deref(), status));
         column = column.child(
             kit::h_flex()
                 .flex_wrap()
@@ -287,7 +296,6 @@ fn group_row(
     let part = |part: &str| named(format!("run-arrival-{part}-{id}"));
     let name = run.arrival_offer.label(group);
     let blocked = run.group_waits(group);
-    let blank = run.group_blank_initiative(group);
     let changed = if group.changed() { ". Changed." } else { "" };
     let (grip_name, color) = match &blocked {
         Some(reason) => {
@@ -326,11 +334,19 @@ fn group_row(
     let fight = kit::target(super::cut(part("fight"), detail, hover.clone()), label);
     let add = move |run: &mut Run| run.add_group_from_panel(id);
     let field = total_field(run, part("total"), id.to_string(), cx)
-        .placeholder(blank.placeholder())
         .name(format!("Initiative total for {name}"))
         .focus(focus)
-        .disabled(group.problem.is_some())
         .on_enter(on_run_plain(cx, add));
+    let (field, hint) = match &group.problem {
+        Some(reason) => (field.disabled(true), format!("Cannot join now: {reason}")),
+        None => {
+            let blank = run.group_blank_initiative(group);
+            (
+                field.placeholder(blank.placeholder()),
+                blank.hint().to_owned(),
+            )
+        }
+    };
     let words = if group.warnings.is_empty() {
         "Add".to_owned()
     } else {
@@ -355,7 +371,7 @@ fn group_row(
                 .w(TOTAL)
                 .flex_none()
                 .id(part("total-box"))
-                .with_tooltip(blank.hint()),
+                .with_tooltip(hint),
         )
         .child(button);
     let waits = blocked.filter(|_| group.problem.is_none());
@@ -450,10 +466,7 @@ fn creature_form(
         None => String::new(),
     };
     let file = form.picked.as_ref().and_then(|row| row.file.as_deref());
-    let detail = match file {
-        Some(file) => kit::text::file_hint(colors().muted, file, &detail, None),
-        None => kit::secondary_text(detail),
-    };
+    let detail = arrival_detail(file, &detail);
     let column = kit::v_flex().gap(theme::XS).child(find).child(detail);
     let add = run.creature_add();
     let label_width = super::measure::width(window, Type::Small, "Initiative").ceil();

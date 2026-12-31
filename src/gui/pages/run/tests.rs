@@ -2307,6 +2307,8 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     assert_eq!(there(&mut shell), (true, Some(23), now.clone()));
     shell.click("id:run-undo");
     assert_eq!(there(&mut shell), (false, None, now.clone()));
+    let key = row(&mut shell, late).definition.id.to_string();
+    shell.read_run(|run| assert_eq!(run.typed(&key, Field::Total), Some("23")));
     // The menu starts at a right-click. At the button it ends with the column, below the pointer.
     let at = shell.expect_unclipped(late).center();
     shell.right_click(late);
@@ -3541,6 +3543,68 @@ fn row_max(shell: &mut Shell) -> i64 {
 }
 
 #[test]
+fn late_players_of_one_name_keep_their_files_and_totals() {
+    let views = crate::gui::harness::layouts("run-party-files", Seed::Campaign, |shell| {
+        let files = ["Ash.md", "Oak.md"];
+        let mut ids = [1, 2].map(|n| splat::character::stable_id(&format!("visual:member:{n}")));
+        ids.sort();
+        let (_, sheet) = splat_party::members::new_note(&splat_party::members::Form {
+            name: "Mira".into(),
+            level: "2".into(),
+            armor_class: "14".into(),
+            max_hp: "12".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let original = crate::content_workspace::note_id(&sheet)
+            .unwrap()
+            .to_string();
+        for (file, id) in files.into_iter().zip(ids) {
+            let text = sheet.replace(&original, &id.to_string());
+            let path = format!("Characters/{file}");
+            crate::test_support::write_note_fixture(&shell.campaign().path, &path, None, &text)
+                .unwrap();
+        }
+        start(shell, SHRINE);
+        let who = "Mira · Ash.md and Mira · Oak.md";
+        shell.expect_words(&format!("{who} are not in this fight."));
+        shell.expect_unclipped(&format!("Add {who} to this fight"));
+        shell.screen_reader();
+        shell.press("ctrl-g escape");
+        for file in files {
+            let field = format!("Initiative total for Mira · {file}");
+            let add = format!("Add Mira · {file} to the initiative list");
+            whole(shell, &[&field, &add]);
+            shell.accessible("TextInput", &field);
+            shell.accessible("Button", &add);
+            shell.expect_words(&format!("Not in this fight · {file}"));
+        }
+        let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
+        let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
+        shell.capture_layout("run-party-files");
+        if shell.size().width == px(1200.) {
+            let field = "Initiative total for Mira · Oak.md";
+            enter(shell, field, "x");
+            shell.expect_contains("Initiative for Mira · Oak.md: Enter a whole number");
+            enter(shell, field, "17");
+            shell.read_run(|run| {
+                let row = run.rows().last().unwrap();
+                assert_eq!((row.definition.id, row.initiative), (ids[1], Some(17)));
+            });
+            shell.expect_unclipped("Add Mira · Ash.md to this fight");
+        }
+        room
+    });
+    assert!(views.minimum.height < views.narrow.height);
+    assert!(
+        views.compact.height < views.desktop.height && views.desktop.height < views.tall.height
+    );
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
+    );
+}
+
+#[test]
 fn a_group_joins_at_its_total_by_key_and_by_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
     open_saved(&mut shell, RUN);
@@ -3687,8 +3751,30 @@ fn arrivals_count_only_the_groups_this_encounter_can_find() {
     shell.press("escape");
     shell.expect_words("1 of 1 shown");
     shell.expect_words("Drag a group to the roster, or use Add.");
-    shell.expect_unclipped("Initiative total for Shrine Reserve");
+    let total = shell.expect_unclipped("Initiative total for Shrine Reserve");
     shell.capture("run-arrivals-owner__02-own-group__1200x800");
+    shell.hint_at(total.center(), "Blank rolls initiative");
+
+    // Nobody in the second group can join. A blank field cannot roll for them.
+    let lost = splat::character::stable_id("visual:group:shrine-lost");
+    let gone = splat::character::stable_id("visual:group:missing-creature");
+    let fields = format!(
+        "splat_id: {lost}\nsplat_kind: encounter_group\nsplat_name: West Scouts\nsplat_encounter_group:\n  side: enemies\n  encounter: {{id: {owner}}}\n  members:\n  - creature: {{id: {gone}}}\n    count: 1\n"
+    );
+    note(&mut shell, "Encounter Groups/West Scouts.md", &fields);
+    let reason = shell.read_run(|run| {
+        run.arrival_offer
+            .get(&lost)
+            .unwrap()
+            .problem
+            .clone()
+            .unwrap()
+    });
+    let total = shell.expect_unclipped("Initiative total for West Scouts");
+    shell.hint_at(total.center(), "");
+    shell.expect_contains(&format!("Cannot join now: {reason}"));
+    assert!(!shell.shows_text("Blank rolls initiative"));
+    shell.capture_step("run-arrivals-owner__03-blocked-total");
 }
 
 /// The name in the group editor on screen.
@@ -3865,6 +3951,52 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert!(work() == searched && searched - before < 1_000);
     shell.press("enter");
     assert!(shell.has_target("Add Quill 9") || shell.has_target("Add 2 × Quill 9"));
+
+    // A short Undo label must keep the number even when the name cannot fit.
+    shell.resize(960., 640.);
+    let long = "Ghost of the Abandoned Mill by the Bridge at the Edge of the Marsh";
+    on_run(&mut shell, |run| {
+        for _ in 0..2 {
+            run.made_up(long);
+            run.ad_hoc.reset_overrides();
+            run.ad_hoc.hp = "12".into();
+            run.ad_hoc.total = "9".into();
+            run.add_creature_from_form();
+        }
+    });
+    assert_eq!(
+        shell.read_run(Run::undo_label),
+        format!("Undo: add {long} 2")
+    );
+    let undo = shell.expect_unclipped("id:run-undo");
+    let shown = shell.drawn_in(undo);
+    assert!(
+        shown.contains("add Gho") && shown.contains("… 2"),
+        "{shown}"
+    );
+    let action = format!("Move {long} 2 before {long}");
+    let rooms = [
+        (960., 640.),
+        (960., 1080.),
+        (1200., 800.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        let button = shell.expect_unclipped(&action);
+        shell.expect_unclipped(&format!("label:{action}"));
+        let words = shell.drawn_in(button);
+        assert!(words.starts_with("Move Ghost"), "{words}");
+        shell.capture_step("run-add-creature__05-numbered-undo");
+        let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
+        shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
+    });
+    assert!(rooms[0].height < rooms[1].height && rooms[2].height < rooms[3].height);
+    assert!(rooms[0].width < rooms[3].width && rooms[3].width <= rooms[5].width);
+    shell.click(&action);
+    assert!(last_log(&mut shell).starts_with("Move "));
 }
 
 #[test]

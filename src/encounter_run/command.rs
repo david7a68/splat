@@ -151,6 +151,10 @@ impl Run {
             _ => None,
         };
         let joins = match &command {
+            C::Join(group, _, Joins::Group) => {
+                self.refresh_group_choices();
+                Some(self.arrival_offer.label(group))
+            }
             C::Join(group, ..) => Some(group.name.clone()),
             C::JoinParty(..) => Some("The party".to_owned()),
             _ => None,
@@ -326,10 +330,18 @@ impl Run {
                 let count = added.len();
                 let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
                 let added = names.join(", ");
-                let times = crate::encounters::times(if by_hand { count as u64 } else { 1 });
-                let label = format!("add {times}{}", group.name);
+                let row = &next.participants[first];
+                // A World NPC from the reader travels as a group under the person's own id.
+                let person = crate::world::run_npc_id(&row.definition) == Some(group.id);
+                let who = if count == 1 && (by_hand || person) {
+                    row.shown_name()
+                } else if by_hand {
+                    format!("{}{}", crate::encounters::times(count as u64), group.name)
+                } else {
+                    self.arrival_offer.label(&group)
+                };
+                let label = StepWords::on("add", format!(" {who}"));
                 let line = if by_hand && count == 1 {
-                    let row = &next.participants[first];
                     let at = display(row.initiative);
                     // The words for a group name the row again.
                     let own = initiative.strip_prefix(&format!("{}: ", row.shown_name()));
@@ -342,7 +354,7 @@ impl Run {
                     let who = if by_hand { "" } else { "Encounter group " };
                     format!("{who}{} joined: {added}. {initiative}.", group.name)
                 };
-                (label.into(), line)
+                (label, line)
             }
             C::PartyHp(label, line, rows) => {
                 for (row, p) in rows {

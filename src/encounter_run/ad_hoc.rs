@@ -28,6 +28,10 @@ pub struct RunCreature {
 }
 
 impl RunCreature {
+    pub fn choice_name(&self) -> String {
+        crate::library::presentation::list_subtitle(&self.entry.name, self.file.as_deref())
+    }
+
     fn base(&self, side: &str) -> Base {
         Base::of(self.npc_stat.as_ref().unwrap_or(&self.entry), side)
     }
@@ -516,6 +520,14 @@ pub struct MemberToJoin {
     pub absent: Option<usize>,
 }
 
+impl MemberToJoin {
+    /// A draft for the next Add cannot replace an absent row's existing total.
+    pub fn needs_total(&self, run: &Run) -> bool {
+        self.absent
+            .is_none_or(|index| run.rows()[index].initiative.is_none())
+    }
+}
+
 impl Run {
     pub fn members_to_join(&self) -> Vec<MemberToJoin> {
         let mut rows = BTreeMap::new();
@@ -537,13 +549,13 @@ impl Run {
             .collect()
     }
 
-    fn member_total(&self, member: &Entry) -> Result<Option<i64>, String> {
+    fn member_total(&self, member: &RunCreature) -> Result<Option<i64>, String> {
         let typed = self
-            .typed(&member.id.to_string(), Field::Total)
+            .typed(&member.entry.id.to_string(), Field::Total)
             .unwrap_or_default();
         BlankInitiative::Roll
             .total(typed)
-            .map_err(|reason| format!("Initiative for {}: {reason}", member.name))
+            .map_err(|reason| format!("Initiative for {}: {reason}", member.choice_name()))
     }
 
     /// Setup offers exactly the members without a row. Validate the whole offer
@@ -571,7 +583,7 @@ impl Run {
         let mut members = Vec::new();
         for join in joins {
             let entry = join.member.entry.clone();
-            let total = match self.member_total(&entry) {
+            let total = match self.member_total(&join.member) {
                 Ok(total) => total,
                 Err(reason) => return self.error = Some(reason),
             };
@@ -589,11 +601,35 @@ impl Run {
         let first = self.rows().len();
         if self.arrives(super::ON_RUN, command) {
             for index in first..self.rows().len() {
-                let key = self.rows()[index].definition.id.to_string();
-                self.take_typed(&key, Field::Total);
+                self.keep_member_total(self.rows()[index].definition.id);
                 self.member_took_hp(index);
             }
         }
+    }
+
+    fn keep_member_total(&mut self, id: Uuid) {
+        if let Some(step) = self.steps.last_mut()
+            && let Some(words) = self.typed.remove(&(id.to_string(), Field::Total))
+        {
+            step.member_totals.push((id, words));
+        }
+    }
+
+    pub(super) fn travel_member_totals(&mut self, step: &mut super::Step, forward: bool) {
+        // Redo replays the saved rows. It can take back only the text Undo returned.
+        // A later edit or an explicit clear ends the step's claim on this field.
+        step.member_totals.retain(|(id, words)| {
+            let field = (id.to_string(), Field::Total);
+            if forward {
+                if self.typed.get(&field) != Some(words) {
+                    return false;
+                }
+                self.typed.remove(&field);
+            } else {
+                self.typed.entry(field).or_insert_with(|| words.clone());
+            }
+            true
+        });
     }
 
     pub fn member_joins(&mut self, id: Uuid, carry: &super::Carry) {
@@ -604,7 +640,13 @@ impl Run {
         let Some(index) = join.absent else {
             return self.add_members(std::iter::once(&join), carry);
         };
-        let command = match self.member_total(&join.member.entry) {
+        let has_field = join.needs_total(self);
+        let total = if has_field {
+            self.member_total(&join.member)
+        } else {
+            Ok(None)
+        };
+        let command = match total {
             Err(reason) => return self.error = Some(reason),
             Ok(None) => Command::Presence(index, true),
             Ok(total) => Command::Several(vec![
@@ -614,7 +656,9 @@ impl Run {
         };
         let left = !self.state.has(index);
         if self.arrives(super::ON_RUN, command) {
-            self.take_typed(&id.to_string(), Field::Total);
+            if has_field {
+                self.keep_member_total(id);
+            }
         } else if left {
             // Edit needs a row for what is missing. The creature comes back absent.
             let why = self.error.take();
