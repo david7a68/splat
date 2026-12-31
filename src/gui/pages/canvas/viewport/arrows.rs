@@ -433,11 +433,15 @@ fn stroke(
     }
 }
 
-pub(super) fn card_at<'a>(layout: &geometry::Layout, cards: &'a [Card], at: P) -> Option<&'a Card> {
-    cards
-        .iter()
-        .filter(|card| card_hit(layout.rect(card), card.is_group(), at))
-        .max_by_key(|card| !card.is_group())
+pub(super) fn card_at<'a>(
+    layout: &geometry::Layout,
+    cards: &'a [Card],
+    at: P,
+    window: &Window,
+) -> Option<&'a Card> {
+    let card = |card: &&Card| !card.is_group() && layout.rect(card).contains(&at);
+    let card = cards.iter().rfind(card);
+    card.or_else(|| group_at(cards, layout, at, window))
 }
 
 pub(super) fn landing(
@@ -457,7 +461,7 @@ pub(super) fn landing(
                     return;
                 }
                 let at = root.pages.canvas.viewport().point(event.position());
-                if let Some(card) = card_at(&layout, &cards, at) {
+                if let Some(card) = card_at(&layout, &cards, at, window) {
                     press_card(root, &card.id, window, cx);
                 } else {
                     page::cancel(root);
@@ -486,7 +490,7 @@ pub(super) fn landing(
             let at = root.pages.canvas.viewport().point(mouse);
             if let Err(why) = from.check(root) {
                 page::error(root, why);
-            } else if let Some(target) = card_at(&layout, &cards, at) {
+            } else if let Some(target) = card_at(&layout, &cards, at, window) {
                 if target.id != from.source.id {
                     root.pages.canvas.select(Some(from.source.id.clone()));
                     from.connect(root, &target.id);

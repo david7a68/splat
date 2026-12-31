@@ -172,9 +172,13 @@ impl Tab {
     }
 
     /// All the selected cards if this card is one of them, else this card alone.
+    /// The selected cards, if this card is one of them.
+    fn selection_with(&self, id: &str) -> Option<&Selection> {
+        Self::cards(self.selection.as_ref()).filter(|selection| selection.contains(id))
+    }
+
     fn with_selected(&self, id: &str) -> HashSet<String> {
-        Self::cards(self.selection.as_ref())
-            .filter(|selection| selection.contains(id))
+        self.selection_with(id)
             .map(Selection::members)
             .unwrap_or_else(|| HashSet::from([id.to_owned()]))
     }
@@ -1259,7 +1263,9 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
             state.open_form(field, String::new());
         }
         None => {
-            tab.selection = Some(Selection::new(id.to_owned()));
+            // A group is never selected. It has the keyboard only.
+            let group = tab.board.card(id).is_some_and(canvas::Card::is_group);
+            tab.selection = (!group).then(|| Selection::new(id.to_owned()));
             state.reset();
         }
     }
@@ -1267,7 +1273,8 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
 
 fn go_to(root: &mut SplatRoot, id: &str) {
     choose_card(root, id);
-    if matches!(root.pages.canvas.mode, Mode::Browse) && selected(root) == Some(id) {
+    let there = board(root).is_some_and(|board| board.card(id).is_some());
+    if matches!(root.pages.canvas.mode, Mode::Browse) && there {
         root.pages.canvas.viewport().return_to(id);
     }
 }

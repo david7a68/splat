@@ -445,14 +445,22 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     }
 }
 
-/// Put the selected cards in a new group, and ask for its name.
+/// Put the selected cards in a new group.
 fn group(root: &mut SplatRoot, id: &str, revision: Revision) {
     if !super::at_revision(root, revision) {
         return;
     }
     let ids = super::group(root, id);
+    add_group(root, |board| board.group(&ids));
+}
+
+/// Add a group, and ask for its name.
+pub(super) fn add_group(
+    root: &mut SplatRoot,
+    add: impl FnOnce(&mut crate::canvas::Board) -> Result<String, String>,
+) {
     let state = &mut root.pages.canvas;
-    if let Some(group) = state.change(|board| board.group(&ids)) {
+    if let Some(group) = state.change(add) {
         state.open_group(&group);
         // Its name stands above the cards, where the view can end.
         state.viewport().show(&group);

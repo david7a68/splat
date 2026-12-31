@@ -158,6 +158,10 @@ impl Card {
         matches!(self.content, Content::Note | Content::Text(_))
     }
 
+    pub fn resizes(&self) -> bool {
+        self.editable() || self.is_group()
+    }
+
     pub fn caption(&self) -> &str {
         match &self.content {
             Content::Note | Content::Image => &self.file,
@@ -938,13 +942,18 @@ impl Board {
 
     pub fn resize(&mut self, frames: &BTreeMap<String, Frame>) -> Result<(), String> {
         let mut changed = false;
+        let mut group = false;
         for (id, frame) in frames {
-            changed |= self.require(id)?.frame() != *frame;
+            let card = self.card(id).filter(|card| card.resizes());
+            let card = card.ok_or("Choose a card on this canvas.")?;
+            changed |= card.frame() != *frame;
+            group |= card.is_group();
         }
         if !changed {
             return Ok(());
         }
         let object = match frames.len() {
+            _ if group => "group".to_owned(),
             1 => "card".to_owned(),
             n => format!("{n} cards"),
         };
@@ -952,6 +961,7 @@ impl Board {
             for node in &mut file.nodes {
                 if let Some(frame) = node["id"].as_str().and_then(|id| frames.get(id)) {
                     node.edit(|node| {
+                        (node["x"], node["y"]) = (frame.x.into(), frame.y.into());
                         node["width"] = frame.width.into();
                         node["height"] = frame.height.into();
                     });
@@ -1085,24 +1095,30 @@ impl Board {
         let cards: Result<Vec<_>, _> = ids.iter().map(|id| self.require(id)).collect();
         let cards = Frame::around(cards?.into_iter().map(Card::frame));
         let cards = cards.ok_or("Choose the cards of the group.")?;
-        let Frame {
-            x,
-            y,
-            width,
-            height,
-        } = Frame::between(
+        let frame = Frame::between(
             (cards.x.saturating_sub(EDGE), cards.y.saturating_sub(NAME)),
             (
                 cards.right().saturating_add(EDGE),
                 cards.bottom().saturating_add(EDGE),
             ),
         );
+        self.add_group(frame, cards)
+    }
+
+    /// A group with this frame, over each group that has all of the held part.
+    pub fn add_group(&mut self, frame: Frame, held: Frame) -> Result<String, String> {
+        let Frame {
+            x,
+            y,
+            width,
+            height,
+        } = frame;
         let id = crate::hermetic::new_uuid().simple().to_string();
         let node = Item::new(json!({
             "type": "group", "id": id, "label": "", "x": x, "y": y,
             "width": width, "height": height
         }));
-        let around = |card: &&Card| card.is_group() && card.frame().holds(cards);
+        let around = |card: &&Card| card.is_group() && card.frame().holds(held);
         let around = self.cards().iter().rfind(around);
         let around = around.map(|card| card.id.clone());
         self.change(("Added", "add"), "group", |file| {
