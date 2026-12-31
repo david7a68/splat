@@ -2944,6 +2944,8 @@ Undo removes the copy only while its file is unchanged.
 **Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V. When a new card at
 the pointer would cover another card, it goes beside that card. With no card
 selected, the first letter opens the card and is in it. A card shows its Markdown as a page, with links that open.
+Keep the links when the card has room for only one whole 24 px line inside its padding.
+Below that height, show the caption.
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
@@ -3039,7 +3041,9 @@ and Back returns to the card. Show **Insert link** only beside the session draft
 
 **JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
 than four lines for the editor, or a file card is narrow, show its title and type, then as many
-whole lines of the note as fit. Enter opens the note in World.
+whole lines of the note as fit. Enter opens the note in World. On a small card for a missing note,
+show `Missing note` in place of the type when the line fits. Give the three blocked copy commands
+one reason above the group and include the reason in each command’s accessible name.
 Keep all note actions and a row for each arrow in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. The DM

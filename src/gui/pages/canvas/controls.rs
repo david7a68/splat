@@ -696,7 +696,14 @@ pub(super) fn card_menu(
                     }
                     cx.notify();
                 })),
-                None => item.blocked(Some("Reconnect the note first.")),
+                None => {
+                    let why = "Reconnect the note first.";
+                    let item = item.held(true).accessible_name(format!("{label}. {why}"));
+                    match what {
+                        CopyNote::Words => item.heading_before(why),
+                        _ => item,
+                    }
+                }
             });
         }
     }

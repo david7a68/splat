@@ -950,6 +950,16 @@ fn obsidian_canvas_layout() {
             );
             let count = whole_targets("Canvas item ", area);
             let original = read(shell, BOARD);
+            let mut short: serde_json::Value = serde_json::from_str(&original).unwrap();
+            short["nodes"][1]["height"] = json!(48);
+            short["nodes"][1]["text"] = json!("[[Setting]]");
+            write(shell, BOARD, &short.to_string());
+            shell.focus_window_again();
+            let link = shell.expect_unclipped(Query::link("Setting"));
+            assert!(link.size.height >= px(24.) && link.size.width >= px(24.));
+            shell.capture_step("world-canvas-text__one-line");
+            write(shell, BOARD, &original);
+            shell.focus_window_again();
             let tide = "Canvas item The tide turns at midnight.";
             shell.screen_reader();
             shell.accessible("Group", "Canvas Low water");
@@ -1680,6 +1690,7 @@ fn note_actions_at_both_card_sizes() {
 }
 
 fn note_actions(shell: &mut Shell) {
+    shell.screen_reader();
     let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
     let clear = |shell: &mut Shell, name: &str| {
         shell.settle();
@@ -1709,6 +1720,11 @@ fn note_actions(shell: &mut Shell) {
                 node["file"] = json!(file);
                 write(shell, BOARD, &doc.to_string());
                 shell.focus_window_again();
+                if width == 140 && !present {
+                    let card = shell.expect_unclipped("Canvas card Gone.md");
+                    let status = shell.expect_text("Missing note".into());
+                    assert!(card.contains(&status.center()));
+                }
                 if width == 140 || !present {
                     let at = shell.expect_unclipped(title).center()
                         + point(px(0.), if width == 140 { px(30.) } else { px(50.) });
@@ -1718,6 +1734,13 @@ fn note_actions(shell: &mut Shell) {
                     assert!(selected(shell).is_none());
                 }
                 shell.right_click(title);
+                if !present {
+                    let why = "Reconnect the note first.";
+                    assert_eq!(shell.visible_words().filter(|s| s == why).count(), 1);
+                    for label in ["Copy note", "Copy note file", "Copy note link"] {
+                        shell.accessible("MenuItem", &format!("{label}. {why}"));
+                    }
+                }
                 if session && width == 140 {
                     shell.capture_step(if present {
                         "session-canvas__insert-menu"
@@ -3990,6 +4013,31 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         shell.expect_no_target("Text card editor", "the link took the click");
     }
     shell.capture("canvas-text-page__link-clicked__1200x800");
+
+    let mut shell = world("canvas-short-link", 1200., 800.);
+    shell.screen_reader();
+    // A card with room for just one whole link still gives it the keyboard.
+    let mut one = json!({"nodes": [file["nodes"][0]], "edges": []});
+    one["nodes"][0]["text"] = json!("[[Mara Venn]]");
+    for height in [43, 44, 48] {
+        one["nodes"][0]["height"] = json!(height);
+        write(&mut shell, BOARD, &one.to_string());
+        shell.focus_window_again();
+        if height < 44 {
+            shell.expect_words("[[Mara Venn]]");
+            assert!(Query::link("Mara Venn").starting().is_none());
+            continue;
+        }
+        let link = shell.expect_unclipped(Query::link("Mara Venn"));
+        assert!(link.size.height >= px(24.));
+        shell.click("Canvas item [[Mara Venn]]");
+        shell.press("tab");
+        shell.expect_accessible_focus("Mara Venn");
+        shell.press("shift-tab");
+    }
+    shell.click(Query::link("Mara Venn"));
+    assert!(shown(&mut shell));
+    assert_eq!(selected(&mut shell).as_deref(), Some("bell"));
 }
 
 #[test]
