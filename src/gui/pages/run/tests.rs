@@ -1150,6 +1150,20 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
         "the reason stays beside: {why:?} {next:?}"
     );
     shell.capture("fight-dead__01-nobody-present__1200x800");
+
+    // A hero who fails the last death save has no menu choice to keep taking turns.
+    let hero = index(&mut shell, HERO);
+    play(&mut shell, Command::Presence(hero, true));
+    play(&mut shell, Command::Damage(hero, 999));
+    play(&mut shell, Command::DeathSaves(hero, 0, 3));
+    assert_eq!(shell.read_run(|run| run.turns_action(hero).0), "Mark absent");
+    for page in [Page::World, Page::Run] {
+        shell.show_page(page);
+        shell.expect_contains("Check death saves, restore HP or end the fight.");
+        assert!(!shell.has_text(|text| text.contains("Keep its turns")));
+    }
+    play(&mut shell, Command::DeathSaves(hero, 0, 2));
+    assert!(shell.read_run(|run| run.state().no_turns().is_none()));
 }
 
 #[test]

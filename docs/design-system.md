@@ -4043,7 +4043,8 @@ What waits for the DM stands in the messages below the roster (`header::alerts`)
 (`State::no_turns`), `All enemies are at 0 HP.` with `End fight…` (`Run::enemies_are_down`), `Recording silence`, and the first sync conflict or error with a link that opens it. When no
 row can take a turn, `Next turn` is blocked. The run strip shows that reason in the place of `Next: …`
 (`Run::next_words`). The heading keeps the name of a creature that died on its own turn. With no current turn it
-shows the reason itself.
+shows the reason itself. Suggest `Keep its turns` only when a row offers it. If only fallen party members
+are present, suggest checking death saves or restoring HP.
 
 **Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
 fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
