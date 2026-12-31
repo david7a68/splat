@@ -284,7 +284,9 @@ pub(crate) fn render(
         keys.suggest(root, Some(first), false);
     }
     let last = rows.len() - 1;
+    let active_end = keys.active(root) == Some(last) && shows_whole(&scroll, last) == Some(true);
     let id = &root.app.timeline.events()[rows[last]].id;
+    let held = active_end.then(|| (id.clone(), scroll.viewport_bounds().size));
     let reveal_last =
         kit::results::follow_row(crate::Page::Timeline, id, target == Some(last), window, cx);
     let row_keys = keys.clone();
@@ -305,7 +307,15 @@ pub(crate) fn render(
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
-    let follow = kit::on_prepaint(move |_, window, _| {
+    let follow = kit::on_prepaint(move |_, window, cx| {
+        // Opening Lookup or closing the form can remeasure the last row. Give it
+        // another reveal above the result only if it was still in view.
+        if let Some((id, size)) = held
+            && scroll.viewport_bounds().size != size
+        {
+            kit::results::follow_row(crate::Page::Timeline, &id, true, window, cx);
+            kit::refresh_next_frame(window);
+        }
         // The gap comes from the rows of the last frame. A row that was not measured then can stand
         // at the pointer now.
         if wants.is_some() && nearest(&scroll, window.mouse_position()) != near {
