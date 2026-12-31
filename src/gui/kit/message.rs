@@ -270,7 +270,22 @@ impl Message {
 
     /// Copies exactly the version in the comparison.
     pub fn copy_draft(self, id: impl Into<ElementId>, draft: impl Into<SharedString>) -> Self {
-        self.copy_named(id, "Copy my draft", draft)
+        self.copy_named_draft(id, draft, "Copy my draft")
+    }
+
+    /// Distinguish drafts by their accessible names while keeping the short button label.
+    pub fn copy_named_draft(
+        self,
+        id: impl Into<ElementId>,
+        draft: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+    ) -> Self {
+        self.action(CopyDraft {
+            id: id.into(),
+            draft: draft.into(),
+            label: "Copy my draft".into(),
+            name: name.into(),
+        })
     }
 
     pub(crate) fn copy_named(
@@ -279,10 +294,12 @@ impl Message {
         label: impl Into<SharedString>,
         text: impl Into<SharedString>,
     ) -> Self {
+        let label = label.into();
         self.action(CopyDraft {
             id: id.into(),
             draft: text.into(),
-            label: label.into(),
+            name: label.clone(),
+            label,
         })
     }
 
@@ -441,6 +458,7 @@ struct CopyDraft {
     id: ElementId,
     draft: SharedString,
     label: SharedString,
+    name: SharedString,
 }
 
 impl RenderOnce for CopyDraft {
@@ -449,6 +467,7 @@ impl RenderOnce for CopyDraft {
         let state = window.use_keyed_state(receipt, cx, |_, _| None::<Copied<SharedString>>);
         let copied = state.read(cx).as_ref().and_then(Copied::owner) == Some(&self.draft);
         Button::secondary(self.id, self.label)
+            .name(self.name)
             .copied(copied)
             .density(Density::Read)
             .on_click(move |_, window, cx| {

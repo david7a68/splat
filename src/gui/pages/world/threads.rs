@@ -245,14 +245,16 @@ pub(super) fn render(
         };
         let name = format!("{name} in {session}");
         let said = format!("Unfinished thread for {session}: {words}");
+        let copy = format!("Copy my draft of {name}");
         let discard = kit::Button::quiet(part("discard"), "Discard")
+            .name(format!("Discard {name}"))
             .density(crate::gui::theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| {
                 root.pages.world.threads.close(key, &name);
             }));
         let message = kit::Message::new(kit::Tone::Warning, said).detail(kit::secondary_text(help));
         column = column
-            .child(message.copy_draft(part("copy"), words).action(discard))
+            .child(message.copy_named_draft(part("copy"), words, copy).action(discard))
             .child(kit::gap(theme::S));
     }
     let Some(key) = key else {

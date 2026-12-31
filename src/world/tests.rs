@@ -1601,10 +1601,16 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     desk.reader.discard_log();
     desk.hold();
     let path = desk.dir.path().join(HOB);
+    let plan = desk.files.deletion(&note).unwrap().confirmed();
     let writable = fs::metadata(&path).unwrap().permissions();
     let mut locked = writable.clone();
     locked.set_readonly(true);
     fs::set_permissions(&path, locked).unwrap();
+    assert!(desk.files.deletion(&note).is_none(), "no confirmation for a read-only note");
+    assert!(desk.file_error().contains("read only"));
+    desk.files.delete_with(&note, &plan, false);
+    assert!(desk.file_error().contains("read only"));
+    assert_eq!(desk.read(HOB), raw, "the file was locked after confirmation");
     refused(&mut desk, "read only");
     fs::set_permissions(&path, writable).unwrap();
 
@@ -3962,6 +3968,9 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
             words
         );
         assert_eq!(field.suggestion_filter("The Fox; "), "");
+        let kept = r"Fox\; Red;  Old Mill";
+        assert_eq!(field.with_suggestion(kept, "", "Bay".into()), format!("{kept}; Bay"));
+        assert_eq!(field.with_suggestion(r"Fox\; Red;  Old M", "Old M", "Old Mill".into()), kept);
         assert_eq!(
             field.with_suggestion("The Fox; Fo", "Fo", "The Fox".into()),
             "The Fox"

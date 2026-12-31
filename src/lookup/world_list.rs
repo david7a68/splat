@@ -156,7 +156,7 @@ enum WorldOrder {
     Flat(Arc<Vec<(usize, WorldRows)>>),
     List(Arc<Vec<(usize, usize)>>),
     /// A plain addition can enter this group without changing the place tree.
-    Unplaced(imbl::Vector<usize>),
+    Unplaced { notes: imbl::Vector<usize>, has_place: bool },
 }
 
 impl From<Vec<(usize, usize)>> for WorldRows {
@@ -191,20 +191,26 @@ impl WorldRows {
 
     pub fn unplaced(index: &ContentIndex, mut notes: Vec<usize>) -> Self {
         index.sort_positions(&mut notes);
-        Self(WorldOrder::Unplaced(notes.into_iter().collect()))
+        let has_place = notes.iter().any(|&at| world::reader_field(&index.items[at].entry, "in").is_some());
+        Self(WorldOrder::Unplaced { notes: notes.into_iter().collect(), has_place })
     }
 
     pub fn is_unplaced(&self) -> bool {
-        matches!(self.0, WorldOrder::Unplaced(_))
+        matches!(self.0, WorldOrder::Unplaced { .. })
+    }
+
+    pub fn has_unlinked_place(&self) -> bool {
+        matches!(self.0, WorldOrder::Unplaced { has_place: true, .. })
     }
 
     pub fn insert_unplaced(&mut self, index: &ContentIndex, at: usize) {
-        let WorldOrder::Unplaced(notes) = &mut self.0 else {
+        let WorldOrder::Unplaced { notes, has_place } = &mut self.0 else {
             unreachable!("only the unplaced group can receive a plain note");
         };
         let row = notes
             .binary_search_by(|&old| index.compare_items(old, at))
             .expect_err("the new note has no earlier position");
+        *has_place |= world::reader_field(&index.items[at].entry, "in").is_some();
         notes.insert(row, at);
     }
 
@@ -268,7 +274,7 @@ impl WorldRows {
             WorldOrder::Tree(rows) => rows.len(),
             WorldOrder::Flat(parts) => parts.last().map_or(0, |(first, rows)| first + rows.len()),
             WorldOrder::List(rows) => rows.len(),
-            WorldOrder::Unplaced(rows) => rows.len(),
+            WorldOrder::Unplaced { notes: rows, .. } => rows.len(),
         }
     }
 
@@ -289,7 +295,7 @@ impl WorldRows {
                     .map(|(at, _)| (at, 0)),
             ),
             WorldOrder::List(rows) => Box::new(rows.iter().copied()),
-            WorldOrder::Unplaced(rows) => Box::new(rows.iter().map(|&at| (at, 0))),
+            WorldOrder::Unplaced { notes: rows, .. } => Box::new(rows.iter().map(|&at| (at, 0))),
         }
     }
 
@@ -303,7 +309,7 @@ impl WorldRows {
                 Some((rows.get(row - first)?.0, 0))
             }
             WorldOrder::List(rows) => rows.get(row).copied(),
-            WorldOrder::Unplaced(rows) => Some((*rows.get(row)?, 0)),
+            WorldOrder::Unplaced { notes: rows, .. } => Some((*rows.get(row)?, 0)),
         }
     }
 
@@ -315,7 +321,7 @@ impl WorldRows {
                 .iter()
                 .find_map(|(first, rows)| Some(first + rows.row_of(index, at)?)),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| note == at),
-            WorldOrder::Unplaced(rows) => rows
+            WorldOrder::Unplaced { notes: rows, .. } => rows
                 .binary_search_by(|&note| index.compare_items(note, at))
                 .ok(),
         }
@@ -329,7 +335,7 @@ impl WorldRows {
                 .iter()
                 .find_map(|(first, rows)| Some(first + rows.first_in(of)?)),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| of.contains(number(note))),
-            WorldOrder::Unplaced(rows) => rows.iter().position(|&note| of.contains(number(note))),
+            WorldOrder::Unplaced { notes: rows, .. } => rows.iter().position(|&note| of.contains(number(note))),
         }
     }
 }

@@ -872,7 +872,13 @@ impl Files {
                 return None;
             }
         };
-        let file = campaign.path.join(&note.path);
+        let file = match writable(&campaign.path, &note.path) {
+            Ok(file) => file,
+            Err(why) => {
+                self.refuse(note, why);
+                return None;
+            }
+        };
         Some(batch::NoteDeletion::new(
             &file,
             batch::Print::of(text.as_bytes()),

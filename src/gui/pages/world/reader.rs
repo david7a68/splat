@@ -617,6 +617,8 @@ pub(crate) fn render_reader(
     // The art of an entry stays beside its text in a wide panel.
     let measure = match art {
         Some(_) => theme::READER_MEASURE,
+        // The portrait sits beside the values, outside their reading measure.
+        None if portrait.is_some() => theme::LIST_MEASURE + theme::M + values::FACE,
         None => theme::LIST_MEASURE,
     };
     let top = kit::v_flex()

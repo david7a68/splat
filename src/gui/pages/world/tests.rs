@@ -334,7 +334,7 @@ fn a_world_filter_keeps_the_reader_when_a_note_leaves_the_list() {
         assert_eq!(old[&npcs].get(0), Some((keeper, 0)));
         assert_eq!(old[&npcs].row_of(&before, keeper), Some(0));
         shell.expect_world_note(id(0), "leaving the results keeps the note open");
-        shell.expect_unclipped("Show in list");
+        shell.expect_unclipped("Show open note in list");
         assert!(!row_shown(&mut shell, "Keeper 0"));
         let row = shell.target_starting("Keeper 1 · ");
         let heading = format!("NPCs {}", size - 1);
@@ -354,10 +354,10 @@ fn a_world_filter_keeps_the_reader_when_a_note_leaves_the_list() {
                 s.settle();
                 s.expect_world_note(id(0), "the reader stays on the dead NPC");
                 s.read_app(|app| assert_eq!(app.world_page.at.filter, alive));
-                s.expect_unclipped("Show in list");
+                s.expect_unclipped("Show open note in list");
                 assert!(!row_shown(s, "Keeper 0"));
             };
-            shell.click("Show in list");
+            shell.click("Show open note in list");
             assert!(row_shown(&mut shell, "Keeper 0"));
             shell.click("id:nav-back");
             outside(&mut shell);
@@ -910,7 +910,7 @@ fn world_list_and_new_npc() {
     shell.reload_index(None);
     let story = note_id(&mut shell, "The crossing");
     assert_eq!(shell.selected_world_note(), Some(story));
-    shell.click("Show in list");
+    shell.click("Show open note in list");
     assert!(row_shown(&mut shell, "The crossing"));
     group_by(&mut shell, "Stories");
     assert!(!row_shown(&mut shell, "The guild"));
@@ -1204,7 +1204,7 @@ fn a_world_status_change_and_undo_keep_the_scroll_bar_of_a_filtered_list() {
                 shell.choose_menu("Change Status", "Dead");
                 shell.settle();
                 assert!(read_note(&file).contains("dead"));
-                shell.expect_unclipped("Show in list");
+                shell.expect_unclipped("Show open note in list");
                 ("dead", before - removed)
             };
             shell.expect_world_note(id, step);
@@ -2765,6 +2765,7 @@ fn world_facts_questions_tick_and_undo() {
             why.contains("Charts.md") && why.contains("properties"),
             "{why}"
         );
+        assert!(why.contains("Line 2 opens a list with [ that never closes. Add ] at its end."), "{why}");
         shell.hint_at(at.center(), "Fix them in Obsidian.");
         shell.capture_step(&format!("world-facts__{view}"));
         shell.click(name);
@@ -3336,6 +3337,42 @@ fn world_fields_are_written_in_place() {
         shell.expect_clipboard("coast; river", "one tag joins the existing tags");
         shell.press("ctrl-z ctrl-a ctrl-c");
         shell.expect_clipboard("coast; ive", "Undo restores the unfinished tag");
+
+        shell.press("enter");
+        shell.flat_note("Wharf.md", "splat_type: location\ntags: [harbor, bridgekeeper]\naliases: [Harbor, Bridgekeeper, River]", "");
+        let pier = shell.flat_note("Pier.md", "splat_type: location\ntags: [coast, bridge]\naliases: [Coast, Bridge]", "");
+        shell.reload_index(Some(pier));
+        open(shell, pier);
+        edit(shell);
+        shell.click("Change Tags");
+        shell.replace_in("Tags", "bridge");
+        timer(shell);
+        let file = root.join("Pier.md");
+        let saved = read_note(&file);
+        assert!(!saved.contains("coast") && saved.contains("bridge"), "{saved}");
+        shell.click("Suggestions for Tags");
+        shell.expect_unclipped("bridgekeeper");
+        shell.click("harbor");
+        shell.click("Suggestions for Tags");
+        shell.click("river");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("bridge; harbor; river", "each choice adds one more tag");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("bridge; harbor", "Undo removes just the second choice");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("bridge", "Undo keeps the untouched tag");
+        expect_disk(&file, &saved, "Undo leaves the earlier correction on disk");
+        shell.press("enter");
+        shell.reload_index(None);
+        edit(shell);
+        shell.click("Change Aliases");
+        shell.replace_in("Aliases", "Shore;  Bridge");
+        shell.click("Suggestions for Aliases");
+        shell.click("Harbor");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("Shore;  Bridge; Harbor", "the corrected prefix keeps its spacing");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("Shore;  Bridge", "Undo keeps the correction");
     }
 }
 
@@ -3616,9 +3653,34 @@ fn world_link_status_layout() {
                 .any(|(line, at)| bounds.contains(&at.center()) && line.contains(part))
         };
         let fault = in_row("2 matches · Relationship");
-        (rows, beside, fault, ["Closed until", status].map(in_row))
+        let lengths = ["Closed until", status].map(in_row);
+        let fields = "splat_type: npc\nsplat_status: alive\nsplat_in: '[[Bay]]'\n\
+                      splat_part_of: ['[[Lost Guild]]']\nsplat_relationships: ['Watches [[Twin]]']";
+        let scout = shell.flat_note("Scout.md", fields, "Keeps watch.");
+        shell.open_note(scout);
+        shell.capture_layout("world-link-warnings");
+        let status_y = shell.expect_unclipped("Change Status").center().y;
+        let warning_y = shell.expect_unclipped("Change Relationships").center().y;
+        if shell.size() == default_size() {
+            check_fact_carets(shell, &[], &[
+                ("(Abandoned)", "Change Place"),
+                (" · Not found", "Change Member of"),
+                (" · Several notes have this name", "Change Relationships"),
+            ]);
+            for folder in ["North", "South"] {
+                shell.flat_note(&format!("{folder}/Guild.md"), "splat_type: organization", "");
+            }
+            let fields = "splat_type: npc\nsplat_status: alive\nsplat_part_of: ['[[Guild]]']";
+            let guide = shell.flat_note("Guide.md", fields, "Keeps watch.");
+            shell.open_note(guide);
+            shell.settle();
+            check_fact_carets(shell, &[], &[(" · Several notes have this name", "Change Member of")]);
+        }
+        (rows, beside, fault, lengths, warning_y - status_y)
     });
-    let status = views.map(|&(_, _, fault, status)| {
+    let wrap = views.map(|view| view.4);
+    assert!(wrap.minimum > XS && wrap.full_4k.abs() <= px(1.), "a wider line fits both warnings: {wrap:?}");
+    let status = views.map(|&(_, _, fault, status, _)| {
         assert!(
             fault,
             "the full match count and field fit before a long status"
@@ -3682,22 +3744,26 @@ fn creation_path(shell: &mut Shell, capture: &str) {
 }
 
 /// Measure the gap from the letters to the first painted pixel of the caret.
-fn check_fact_carets(shell: &mut Shell) {
+fn check_fact_carets(shell: &mut Shell, links: &[(&str, &str)], suffixes: &[(&str, &str)]) {
     let shot = shell.screenshot();
     let scale = shot.width() as f32 / f32::from(shell.size().width);
     let labels = shell.drawn_words();
     let pixel = |at: Pixels| (f32::from(at) * scale).round() as u32;
-    let gap = |words: &str, button: Bounds<Pixels>| {
+    let gap = |words: &str, button: Bounds<Pixels>, suffix: bool| {
+        let tolerance = if suffix { XS } else { px(2.) };
         let label = labels
             .iter()
             .find(|(text, at)| {
                 text == words
-                    && (at.center().y - button.center().y).abs() < px(2.)
+                    && (at.center().y - button.center().y).abs() < tolerance
                     && at.right() <= button.right()
                     && at.right() >= button.left() - XS - px(1.)
             })
             .unwrap_or_else(|| panic!("missing {words} at {button:?}"))
             .1;
+        if suffix {
+            assert!((button.left() - label.right() - XS).abs() <= px(1.), "{words}: {label:?}, {button:?}");
+        }
         let start = pixel(label.right() + XS);
         let ink = (start..pixel(button.right())).find(|&x| {
             (pixel(button.center().y - XS)..=pixel(button.center().y + XS))
@@ -3706,17 +3772,16 @@ fn check_fact_carets(shell: &mut Shell) {
         let x = ink.unwrap_or_else(|| panic!("no caret after {words}"));
         x - pixel(label.right())
     };
-    let status = gap("Alive", shell.expect_unclipped("Change Status"));
-    for (words, control) in [
-        ("Emberfall", "Change Place"),
-        ("Emberfall Watch", "Change Member of"),
-    ] {
-        let link = shell.expect_unclipped(Query::link(words));
+    let status = gap("Alive", shell.expect_unclipped("Change Status"), false);
+    let checks = links.iter().map(|pair| (pair, false)).chain(suffixes.iter().map(|pair| (pair, true)));
+    for (&(words, control), suffix) in checks {
         let button = shell.expect_unclipped(control);
-        assert!(
-            link.right() <= button.left() && button.size.width >= crate::gui::theme::MIN_TARGET
-        );
-        let after = gap(words, button);
+        assert!(button.size.width >= crate::gui::theme::MIN_TARGET);
+        if !suffix {
+            let link = shell.expect_unclipped(Query::link(words));
+            assert!(link.right() <= button.left());
+        }
+        let after = gap(words, button, suffix);
         assert!(
             after.abs_diff(status) <= 2,
             "{words} has {after} pixels, Alive has {status}"
@@ -3762,7 +3827,10 @@ fn world_facts_layout() {
         shell.open_note(pell);
         shell.capture_layout("world-facts");
         if shell.size() == default_size() {
-            check_fact_carets(shell);
+            check_fact_carets(shell, &[
+                ("Emberfall", "Change Place"),
+                ("Emberfall Watch", "Change Member of"),
+            ], &[]);
         }
         let text = shell.expect_bounds("Text", "the text of the note").top();
         let first = shell.expect_unclipped("Change type");
@@ -3841,7 +3909,7 @@ fn world_facts_layout() {
         shell.capture_layout("world-facts-form");
         let rows = ["Occupation", "Species"].map(|name| shell.expect_unclipped(name).top());
         shell.expect_unclipped("Done");
-        (text, text - line, moved, rows[0] == rows[1])
+        (text, text - line, moved, rows[0] == rows[1], add.center().y - first.center().y)
     });
     let text = views.map(|view| view.0);
     assert!(
@@ -3849,6 +3917,11 @@ fn world_facts_layout() {
         "the DM reads the first words without a scroll: {views:?}"
     );
     let facts = views.map(|view| view.1);
+    let wrap = views.map(|view| view.4);
+    assert!(
+        wrap.compact > XS && wrap.full_4k.abs() <= px(1.) && facts.full_4k < facts.compact,
+        "a wide reader fits Add field beside all the facts and shows the text higher: {views:?}"
+    );
     assert!(
         facts.minimum < px(80.)
             && facts.compact <= facts.minimum
@@ -5528,6 +5601,8 @@ fn world_rows_go_to_another_place() {
     std::fs::write(&path, text.replace(&line, "splat_in: Drowned Hall")).unwrap();
     shell.reload_index(Some(rook));
     shell.expect_contains("Drowned Hall");
+    shell.expect_unclipped(Query::from("No linked place 1").role(gpui::Role::Button));
+    assert!(!shell.shows_text("Place not found"));
     shell.expect_no_target(undo, "the file superseded the saved Place");
     shell.click("Recent actions");
     shell.expect_unclipped(undo);
@@ -8509,6 +8584,8 @@ fn a_thread_draft_belongs_to_its_note() {
     use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, S};
     const NAME: &str = "world-threads";
     const FOG: &str = "Thread · Ira · Session 1: Fog · World";
+    const COPY_FOG: &str = "Copy my draft of thread on Ira in Session 1: Fog";
+    const COPY_NORTH: &str = "Copy my draft of thread on Ira in Session 1: Fog (North/Fog.md)";
     const DAY: &str = "Thread · Ira · Session 2: Daybreak · World";
     let thread = "[[Ira]] owes a chart.";
     let later = "[[Ira]] sails at dawn.";
@@ -8540,9 +8617,10 @@ fn a_thread_draft_belongs_to_its_note() {
         outside::create(&copy, read_note(&first)).unwrap();
         shell.refresh_sessions();
         shell.open_draft(FOG);
-        shell.expect_focus("Copy my draft");
-        shell.expect_unclipped("Copy my draft");
-        shell.expect_unclipped("Discard");
+        shell.expect_focus(COPY_FOG);
+        shell.expect_unclipped(COPY_FOG);
+        shell.expect_unclipped("Discard thread on Ira in Session 1: Fog");
+        shell.expect_unclipped(&format!("id:world-thread-discard-{fog}"));
         shell.capture_layout("world-thread-session-copies");
         shell.expect_contains("On the Session page, choose which file keeps the session history.");
         assert!(!shell.shows_text("Play Session 1: Fog to edit this thread."));
@@ -8565,8 +8643,8 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.capture_layout("world-thread-sessions");
         shell.press("escape");
         shell.open_draft(FOG);
-        shell.expect_focus("Copy my draft");
-        shell.expect_unclipped("Copy my draft");
+        shell.expect_focus(COPY_FOG);
+        shell.expect_unclipped(COPY_FOG);
         shell.expect_contains("Play Session 1: Fog to edit this thread.");
         shell.capture_layout("world-thread-earlier");
         shell.press("enter");
@@ -8605,20 +8683,32 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.capture_layout("world-thread-twins");
         shell.press("escape");
         // Alternate the words so a missed copy cannot pass with the previous clipboard.
-        for (draft, session, words) in [(north, fog, thread), (south, day, later)] {
+        for (draft, session, folder, words) in [(north, fog, "North", thread), (south, day, "South", later)] {
             shell.open_draft(draft);
             shell.expect_focus(&format!("id:world-thread-copy-{session}"));
+            let name = format!("thread on Ira in Session 1: Fog ({folder}/Fog.md)");
+            shell.expect_focus(&format!("Copy my draft of {name}"));
+            shell.expect_unclipped(&format!("Discard {name}"));
             shell.press("enter");
             assert_eq!(shell.clipboard_text().as_deref(), Some(words));
             assert_eq!(shell.update_app(|app| app.sessions.gv_played()), None);
         }
+        let south_discard = "Discard thread on Ira in Session 1: Fog (South/Fog.md)";
+        shell.click(south_discard);
+        shell.expect_no_target(south_discard, "only the southern thread was discarded");
+        shell.expect_unclipped(COPY_NORTH);
+        shell.click("Undo discard of thread on Ira in Session 1: Fog (South/Fog.md)");
+        shell.expect_focus("Copy my draft of thread on Ira in Session 1: Fog (South/Fog.md)");
+        shell.clip("other".to_owned());
+        shell.press("enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(later));
         shell.update_app(|app| app.sessions.open(day));
         shell.play_shown(day);
         shell.open_draft(north);
-        shell.expect_focus("Copy my draft");
+        shell.expect_focus(COPY_NORTH);
         // The probe measures inside a button’s frame.
         let copy = shell
-            .expect_unclipped("Copy my draft")
+            .expect_unclipped(COPY_NORTH)
             .dilate(HAIRLINE_WIDTH);
         shell.expect_unclipped("Thread");
         shell.expect_contains(&format!(
@@ -8648,7 +8738,7 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.expect_unclipped(undo);
         shell.capture_layout("world-thread-twins-undo");
         shell.click(undo);
-        shell.expect_focus("Copy my draft");
+        shell.expect_focus(COPY_NORTH);
         shell.press("enter");
         assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
         shell.open_draft(south);
@@ -8710,7 +8800,7 @@ fn a_thread_draft_belongs_to_its_note() {
     show(&mut shell, ira);
     assert!(shell.update_app(|app| app.sessions.gv_played().is_none()));
     shell.expect_no_target("Thread", "no session is open to take the thread");
-    shell.click("Copy my draft");
+    shell.click(COPY_FOG);
     assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
     let (day, second) = play(&mut shell, "Daybreak");
     show(&mut shell, ira);
@@ -8730,13 +8820,13 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.open_draft(DAY);
     shell.expect_focus("Thread");
     shell.open_draft(FOG);
-    shell.expect_focus("Copy my draft");
+    shell.expect_focus(COPY_FOG);
     shell.press("enter");
     assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
     assert_eq!(shell.update_app(|app| app.sessions.gv_played()), Some(day));
     shell.click(&format!("id:world-thread-discard-{fog}"));
     shell.click("Undo discard of thread on Ira in Session 1: Fog");
-    shell.expect_focus("Copy my draft");
+    shell.expect_focus(COPY_FOG);
     shell.press("enter");
     assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
     shell.open_draft(DAY);
@@ -8766,10 +8856,10 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.replace_in("Thread", &link);
     let mut shell = shell.reopen(NAME);
     show(&mut shell, ira);
-    shell.expect_no_target("Copy my draft", "an untouched link does not come back");
+    shell.expect_no_target(COPY_FOG, "an untouched link does not come back");
     show(&mut shell, esen);
     shell.clip("other".to_owned());
-    shell.click("Copy my draft");
+    shell.click("Copy my draft of thread on Esen in Session 1: Fog");
     assert_eq!(shell.clipboard_text().as_deref(), Some(link.as_str()));
     shell.click_through(&["DM screen", "Resume session"]);
     shell.open_draft("Thread · Esen · Session 1: Fog · World");
@@ -8868,8 +8958,8 @@ fn world_continuity() {
     shell.expect_no_target("Clear world search", "a place shows all its notes");
     shell.capture("world-within__direct__1200x800");
     shell.show_note(pilot);
-    shell.expect_bounds("Show in list", "the apprentice is in a nested place");
-    shell.click("Show in list");
+    shell.expect_bounds("Show open note in list", "the apprentice is in a nested place");
+    shell.click("Show open note in list");
     assert!(row_shown(&mut shell, "Esen"));
     shell.click("id:nav-back");
     assert_eq!(shell.selected_world_note(), Some(pilot));

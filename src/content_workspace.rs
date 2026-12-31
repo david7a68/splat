@@ -46,26 +46,7 @@ pub fn repair_problem_in(
         let Some(error) = serde_yaml_ng::from_str::<Value>(&yaml).err() else {
             return (Some(problem), None);
         };
-        if let Some((bracket, line, row)) = open_bracket(&yaml) {
-            let (thing, end) = match bracket {
-                '[' => ("list", ']'),
-                _ => ("group", '}'),
-            };
-            let key = row.split_once(':');
-            let repair = if key.is_some_and(|(name, _)| name.trim() == "splat_kind") {
-                match path {
-                    "Campaign.md" => "For a campaign, use splat_kind: campaign.",
-                    "Package.md" => "For a package, use splat_kind: package.",
-                    _ if note_property(text, "splat_namespace:").is_some() => {
-                        "Use splat_kind: campaign for a campaign or splat_kind: package for a package."
-                    }
-                    _ => "Use one kind, for example splat_kind: rule.",
-                }
-                .to_owned()
-            } else {
-                format!("Add {end} at its end.")
-            };
-            let words = format!("Line {line} opens a {thing} with {bracket} that never closes. {repair}");
+        if let Some((words, line)) = bracket_problem(&yaml, path, text) {
             return (Some(words), Some(line));
         }
         let Some(line) = error.location().map(|at| at.line() + 1) else {
@@ -87,6 +68,31 @@ pub fn folder_faults(folder: &content::Folder) -> impl Iterator<Item = (String, 
         let why = why.unwrap_or_else(|| error.message.clone());
         (error.path.clone(), why)
     })
+}
+
+/// The repair for an unclosed list or group, shared with plain World notes.
+pub(crate) fn bracket_problem(yaml: &str, path: &str, text: &str) -> Option<(String, usize)> {
+    let (bracket, line, row) = open_bracket(yaml)?;
+    let (thing, end) = match bracket {
+        '[' => ("list", ']'),
+        _ => ("group", '}'),
+    };
+    let key = row.split_once(':');
+    let repair = if key.is_some_and(|(name, _)| name.trim() == "splat_kind") {
+        match path {
+            "Campaign.md" => "For a campaign, use splat_kind: campaign.",
+            "Package.md" => "For a package, use splat_kind: package.",
+            _ if note_property(text, "splat_namespace:").is_some() => {
+                "Use splat_kind: campaign for a campaign or splat_kind: package for a package."
+            }
+            _ => "Use one kind, for example splat_kind: rule.",
+        }
+        .to_owned()
+    } else {
+        format!("Add {end} at its end.")
+    };
+    let words = format!("Line {line} opens a {thing} with {bracket} that never closes. {repair}");
+    Some((words, line))
 }
 
 /// The first bracket of the properties that never closes, and its line in the note.

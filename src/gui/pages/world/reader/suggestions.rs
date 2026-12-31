@@ -47,10 +47,22 @@ impl Target {
         kit::Picker::new(self.id(host, note), label, Existing(key), cx)
             .chosen(edit.words.clone(), chosen)
             .in_field(field, filter)
-            .on_search_pick(move |_, pick, filter, window, cx| {
+            .on_pick(move |root, pick, window, cx| {
                 if let kit::Pick::Row(value) = pick {
+                    let reader = host.reader(root);
+                    if reader.showing() != Some(note) {
+                        return kit::Answer::Took;
+                    }
                     let words = match self {
-                        Self::Field(field) => field.with_suggestion(&edit.words, filter, value),
+                        Self::Field(field) => {
+                            if reader.field_words(field) != Some(edit.words.as_ref()) {
+                                return kit::Answer::Took;
+                            }
+                            let Some(words) = reader.suggest_field(field, value) else {
+                                return kit::Answer::Took;
+                            };
+                            words
+                        }
                         Self::RelationshipName => value,
                     };
                     edit.replace(words, window, cx);

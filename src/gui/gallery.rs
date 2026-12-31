@@ -768,6 +768,7 @@ fn controls<V: Host>(
         )
         .child(
             kit::Message::new(kit::Tone::Warning, "The entry moved to Watch/Ash.md.")
+                .copy_named_draft("g-copy-ash", "Ash stands watch.", "Copy my draft of Watch/Ash.md")
                 .draft_choices(
                     ("g-write-moved", "Save my draft to Ash.md"),
                     ("g-read-moved", "Use disk version"),
