@@ -185,10 +185,12 @@ pub(super) fn render(
         last_time(root, last, (room, named), cx)
     });
     let line = kit::h_flex().min_h(Density::Read.control());
+    // When there is a column beside the note, the result belongs in that column.
+    let in_header = expanded && !shown && !beside && last.is_none() && details.is_none();
     let line = line
         .flex_1()
         .min_w_0()
-        .when(last.is_none() && details.is_none(), |line| {
+        .when(in_header, |line| {
             line.relative().child(kit::results::spare_line())
         })
         .children(last)

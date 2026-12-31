@@ -1253,7 +1253,7 @@ Show the completed part and its Undo in the window as usual.
 The window shows the newest completed action inside the page.
 It takes no space from a note, list or grid, and a page never moves when it comes or goes.
 When the fixed header has a blank `SaveBar::reason_line`, `kit::results` puts a short result there.
-On Session, the empty line beside **Events** can also show a short result. Details and **Last time** take precedence. A reason or action takes that space first. A result at the foot stays there while a notice clears.
+When **Events** and the note share a single column with no other panel, the empty line beside **Events** can also show a short result. Details and **Last time** take precedence. A reason or action takes that space first. A result at the foot stays there while a notice clears.
 After Undo, the next short result can use the header again when the DM clicks outside the message.
 An expanded list or a result too long for that line stays in place on that click.
 The first save of a new encounter shows a creation result. Leaving the editor hides that
