@@ -1695,8 +1695,33 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
         assert!(!desk.text(ARENA).contains("Pit"), "no part of the save ran");
     }
     desk.write(RIVALS, &original);
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    set_test_trash(TestTrash { data: Some(home.path().into()), top: None });
     desk.saves();
+    set_test_trash(Default::default());
     assert!(!desk.holds(RIVALS) && desk.text(ARENA).contains("splat_name: Pit"));
+    let trashed = home.path().join("Trash/files/Rivals.md");
+    assert!(trashed.is_file(), "the group must go to Trash with Save");
+    assert_eq!(fs::read_to_string(&trashed).unwrap(), original);
+    let saved = desk.text(ARENA);
+    desk.draft().notes.loaded("A new plan.");
+    for (other, words) in [(RIVALS, "Another file"), ("Moved.md", original.as_str())] {
+        desk.write(other, words);
+        assert!(desk.undo("Undo delete group Rivals").is_some(), "{other}");
+        assert_eq!(desk.text(other), words);
+        assert!(desk.draft().groups.is_empty());
+        desk.remove(other);
+    }
+    assert_eq!(desk.undo("Undo delete group Rivals"), None);
+    assert_eq!(desk.text(ARENA), saved);
+    assert_eq!(desk.draft().notes.as_str(), "A new plan.");
+    assert_eq!(desk.text(RIVALS), original);
+    assert_eq!(desk.group().notes.as_str(), "Arrive at night.");
+    assert!(!trashed.exists());
+    desk.saves();
+    assert!(desk.text(RIVALS).contains("Arrive at night."));
+    assert!(desk.text(ARENA).contains("A new plan."));
     // A write that failed belongs to its note. Another editor does not say it.
     save::FAIL_NEXT_WRITE.set(Some("The disk is full.".into()));
     desk.draft().name = "Arena".into();
@@ -1734,6 +1759,50 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
     desk.draft().name = "Pit".into();
     desk.page.new_group();
     assert_eq!(desk.page.save_error(), None);
+}
+
+#[test]
+fn a_group_undo_after_overwrite_returns_only_that_group_to_a_parked_draft() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    let mut desk = Desk::arena();
+    let (parent, first) = (desk.draft().id, desk.group().id);
+    desk.page.start_owned_group(None);
+    desk.page.add_creature(Roster::Encounter, desk.scout, true);
+    desk.draft().groups[1].name = "Later".into();
+    let second = desk.draft().groups[1].id;
+    desk.saves();
+    let later = "Encounter Groups/Later.md";
+    let original = desk.text(later);
+    desk.group().notes.loaded("Bring the torch.");
+    desk.draft().groups[1].notes.loaded("After dark.");
+    desk.page.delete_owned(first);
+    desk.page.delete_owned(second);
+    desk.page.rename("Pit");
+    desk.write(ARENA, &desk.text(ARENA).replace("splat_schema:", TAGGED));
+    desk.refuses();
+    set_test_trash(TestTrash { data: Some(home.path().into()), top: None });
+    desk.page.disk_choice(parent, true);
+    set_test_trash(Default::default());
+    assert!(!desk.holds(RIVALS) && !desk.holds(later));
+    let saved = desk.text(ARENA);
+    assert!(saved.contains("Pit") && saved.contains(TAGGED));
+    assert!(home.path().join("Trash/files/Rivals.md").exists());
+    assert!(home.path().join("Trash/files/Later.md").exists());
+    desk.draft().notes.loaded("An unrelated draft.");
+    desk.page.new_group();
+    desk.alone().name = "Another".into();
+    assert_eq!(desk.undo("Undo delete group Later"), None);
+    assert_eq!(desk.alone().name, "Another");
+    assert_eq!(desk.text(later), original);
+    assert!(!desk.holds(RIVALS));
+    assert!(desk.page.resume_draft(parent));
+    assert_eq!(desk.group_names(), ["Later"]);
+    assert_eq!(desk.group().notes.as_str(), "After dark.");
+    assert_eq!(desk.draft().notes.as_str(), "An unrelated draft.");
+    assert_eq!(desk.undo("Undo delete group Rivals"), None);
+    assert_eq!(desk.page.group(first).unwrap().notes.as_str(), "Bring the torch.");
+    assert_eq!(desk.text(ARENA), saved);
 }
 
 #[test]
@@ -2812,6 +2881,34 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
 
 #[test]
 fn drafts_come_back_after_a_restart_with_their_wrong_values() {
+    for parked in [false, true] {
+        let mut desk = Desk::arena();
+        let mut drafts = Drafts::new(Some(desk.active.id));
+        let (parent, id) = (desk.draft().id, desk.group().id);
+        let member = desk.group().rows[0].key.clone();
+        desk.page.set_count(&member, &Err("2d".into()));
+        desk.group().notes.loaded("The reserve hides here.");
+        desk.draft().notes.loaded("The party arrives.");
+        desk.page.delete_owned(id);
+        if parked {
+            desk.page.new_group();
+            desk.alone().name = "Scouts".into();
+        }
+        desk.restart(&mut drafts);
+        if parked {
+            assert_eq!(desk.alone().name, "Scouts");
+            assert!(desk.page.resume_draft(parent));
+        }
+        assert_eq!(desk.group_names(), ["Rivals"], "recovery cancels the deletion");
+        assert_eq!(desk.group().notes.as_str(), "The reserve hides here.");
+        assert_eq!(desk.page.typed(&member, "count"), Some("2d"));
+        assert_eq!(desk.draft().notes.as_str(), "The party arrives.");
+        desk.page.set_count(&member, &Ok(2));
+        desk.saves();
+        assert!(desk.text(RIVALS).contains("The reserve hides here."));
+        assert!(desk.text(ARENA).contains("The party arrives."));
+    }
+
     let mut desk = Desk::arena();
     let text = desk.text(ARENA).replace("Guard]]", "The spy]]");
     let scout = text.lines().find(|line| line.contains("[[Scout")).unwrap();

@@ -6,6 +6,7 @@ use crate::encounter_run::{
     RunTarget, SETUP_HEADING, SavedRunInfo,
 };
 use crate::encounter_settings::Initiative;
+use crate::file_batch::NoteDeletion;
 use snapshot::Again;
 use splat::content::list_formats;
 
@@ -689,11 +690,26 @@ impl Encounters {
 
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
-        self.start_from(another, active, None);
+        self.start_from(another, active, None, None);
     }
 
-    fn start_from(&mut self, another: bool, active: &Campaign, place: Option<PlanPlace>) {
-        if let Err(why) = self.begin(None, another, active, place) {
+    pub(super) fn start_from(
+        &mut self, another: bool, active: &Campaign, place: Option<PlanPlace>,
+        approved: Option<Vec<NoteDeletion>>,
+    ) {
+        // A confirmation can leave the plan on screen for several frames.
+        // Each attempt must retain the same way back if a write then fails.
+        if let Some(line) = place.as_ref().filter(|line| line.has_line())
+            && let Some(encounter) = self.open.id()
+        {
+            self.open.retry = Some(PlanRetry {
+                session: line.session,
+                encounter,
+                key: line.key.clone(),
+                copies: line.copies,
+            });
+        }
+        if let Err(why) = self.begin(None, another, active, place, approved) {
             if self.creature_dirty() {
                 self.pane = NarrowPane::Add;
                 self.open.saved = Some(Err(why));
@@ -716,19 +732,10 @@ impl Encounters {
         let draft = Encounter::open(&active.path, path)?;
         if self.has_draft(draft.id) {
             self.visit(draft.id, open::Destination::Page, None)?;
-            // Any stop in this editor, including a failed write, needs the same way back.
-            if let Some(line) = place.as_ref().filter(|line| line.has_line()) {
-                self.open.retry = Some(PlanRetry {
-                    session: line.session,
-                    encounter: draft.id,
-                    key: line.key.clone(),
-                    copies: line.copies,
-                });
-            }
-            self.start_from(true, active, place);
+            self.start_from(true, active, place, None);
             return Ok(());
         }
-        self.begin(Some(draft.into()), true, active, place)
+        self.begin(Some(draft.into()), true, active, place, None)
     }
 
     fn begin(
@@ -737,6 +744,7 @@ impl Encounters {
         another: bool,
         active: &Campaign,
         place: Option<PlanPlace>,
+        approved: Option<Vec<NoteDeletion>>,
     ) -> Result<(), String> {
         self.read_now()?;
         let editor = file.as_ref().unwrap_or(&self.open);
@@ -758,7 +766,10 @@ impl Encounters {
                 draft.save(active, self.snapshot.as_ref().ok_or(STILL_READING)?)?;
                 self.read_after_write();
             }
-        } else if self.encounter_dirty() && !self.save() || self.draft_dirty() {
+        } else if self.encounter_dirty() && !self.save_with(approved) || self.draft_dirty() {
+            if let Some(pending) = &mut self.pending_save {
+                pending.start = Some((another, place));
+            }
             return Ok(());
         }
         match ready {
@@ -890,7 +901,7 @@ impl Encounters {
             self.run_path(&path, active)?;
         } else {
             draft.name = name;
-            self.begin(Some(draft.into()), true, active, None)?;
+            self.begin(Some(draft.into()), true, active, None, None)?;
         }
         if fight.creature.is_none()
             && let Some(run) = self.run.as_mut()

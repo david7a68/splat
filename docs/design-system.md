@@ -3701,6 +3701,13 @@ The card's menu moves the group to another encounter, makes it available to any,
 Save. Until then a group that moves stays editable under `Moving on save`. A group whose encounter was deleted
 says that no fight offers it. Encounters and the plan put such groups under `Encounter deleted`.
 
+Delete group waits for Save, including Save and start and Overwrite. The comparison names the group
+files that Save will delete. Move each saved group to the Trash. On a disk without Trash, ask about
+each file before writing any of them. **Keep the file** cancels the save and puts that group back with
+its edits. A retry needs fresh answers. Recovery cancels queued deletions in open and parked drafts
+and keeps the group edits. After Save, each deleted group has its own Undo. Restore the original file
+and reopen its unsaved edits without reversing changes to the encounter or another group.
+
 Say how many members can join when not all can (`2 can join · XP 100`), in the list, the editor, the plan and
 the fight. Name each other member with its line and its cause. The readable members can still join. `Keep as a later wave`
 needs a group with no fault.

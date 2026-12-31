@@ -4,13 +4,15 @@ use crate::world::texts::ExternalEdit;
 use gpui::{Context, IntoElement, ParentElement};
 use kit::{IconButton, Message, OpenFile, Tone};
 use splat_campaign::file_batch::NoteDeletion;
+use splat_encounters_ui::encounters::PendingSave;
+use std::rc::Rc;
 use uuid::Uuid;
 
-type Delete = Box<dyn FnOnce(&mut SplatRoot, &NoteDeletion)>;
+type Delete = Box<dyn FnOnce(&mut SplatRoot, Option<&NoteDeletion>)>;
 
 /// A confirmation is good for one attempt on the original file only.
 pub(super) struct PendingDelete {
-    plan: NoteDeletion,
+    plan: Rc<NoteDeletion>,
     campaign: Option<Uuid>,
     execute: Delete,
 }
@@ -39,11 +41,38 @@ impl SplatRoot {
         if !plan.permanent() {
             return execute(self, &plan);
         }
+        self.ask_delete(plan, Box::new(move |root, confirmed| {
+            if let Some(plan) = confirmed {
+                execute(root, plan);
+            }
+        }));
+    }
+
+    fn ask_delete(&mut self, plan: NoteDeletion, execute: Delete) {
         self.deleting_note = Some(PendingDelete {
-            plan,
+            plan: Rc::new(plan),
             campaign: self.app.campaigns.active_id(),
-            execute: Box::new(execute),
+            execute,
         });
+    }
+
+    /// A save can have several questions. Never write between two answers.
+    pub(crate) fn ask_groups(
+        &mut self,
+        mut save: PendingSave,
+        finish: impl FnOnce(&mut Self, PendingSave) + 'static,
+    ) {
+        let Some(plan) = save.question().cloned() else {
+            return finish(self, save);
+        };
+        self.ask_delete(plan, Box::new(move |root, confirmed| {
+            if let Some(plan) = confirmed {
+                save.confirm(plan);
+                root.ask_groups(save, finish);
+            } else {
+                root.app.encounters.finish_group_save(save);
+            }
+        }));
     }
 
     pub(super) fn delete_dialog(
@@ -51,28 +80,39 @@ impl SplatRoot {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        if self.deleting_note.is_none()
+            && let Some(save) = self.app.encounters.take_group_save()
+        {
+            self.ask_groups(save, |root, save| root.app.encounters.finish_group_save(save));
+        }
         let ask = self.deleting_note.as_ref()?;
         if ask.campaign != self.app.campaigns.active_id() {
             self.deleting_note = None;
             return None;
         }
         let path = ask.plan.path().display().to_string();
-        let keep = |root: &mut Self| root.deleting_note = None;
-        let confirm = |root: &mut Self| {
-            if let Some(ask) = root.deleting_note.take()
-                && ask.campaign == root.app.campaigns.active_id()
-            {
-                (ask.execute)(root, &ask.plan.confirmed());
+        // A second question in the same save must also focus Keep.
+        let id = gpui::ElementId::Name(format!("note-delete:{path}").into());
+        let answer = |delete: bool| {
+            let shown = Rc::clone(&ask.plan);
+            move |root: &mut Self| {
+                // A late press on the first question cannot answer the next.
+                if let Some(ask) = root.deleting_note.take_if(|ask| Rc::ptr_eq(&ask.plan, &shown))
+                    && ask.campaign == root.app.campaigns.active_id()
+                {
+                    let plan = delete.then(|| ask.plan.as_ref().clone().confirmed());
+                    (ask.execute)(root, plan.as_ref());
+                }
             }
         };
-        let dialog = kit::Dialog::new("note-delete", "Delete this file for good?")
+        let dialog = kit::Dialog::new(id, "Delete this file for good?")
             .child(kit::text::path_line(theme::Type::Body, theme::colors().text, path))
             .child(kit::body_text("This disk has no Trash. You can undo the deletion only while this campaign stays open."))
             .action(kit::Button::secondary("note-delete-keep", "Keep the file")
-                .on_click(kit::clicked(cx, keep)))
+                .on_click(kit::clicked(cx, answer(false))))
             .action(kit::Button::destructive("note-delete-confirm", "Delete for good")
-                .on_click(kit::clicked(cx, confirm)))
-            .on_escape(kit::on_act(cx, keep));
+                .on_click(kit::once(kit::clicked(cx, answer(true)))))
+            .on_escape(kit::on_act(cx, answer(false)));
         Some(dialog.present(window, cx))
     }
 
