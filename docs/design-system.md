@@ -2786,9 +2786,10 @@ prefixes, whole words, partial words and prose. Show the line that matched on th
 words marked (`kit::marked`). Enter opens the best name or alias. When two notes have the same exact name, wait
 for the DM to choose, and show the type and path of each. For a search with no such name and no filter, offer
 **Create “name”…**. The filter menu uses `kit::FilterBar`, and the search also reads terms such as `in:` and
-`type:`. Every way into a note shows its row: open its group, scroll to it, and widen a filter that hides it
-with `Filter widened to show <name>.` When a search leaves out the open note, say `Not in results` with
-**Show in list**. The groups stand beside **Filter**. When the list has no room for the row they are a
+`type:`. Opening a note or pressing **Show in list** opens its group, scrolls to it and widens a filter that
+hides it with `Filter widened to show <name>.` Back, Forward and a return to a campaign keep the saved
+filter. When a search or filter leaves out the open note, offer **Show in list**. If only the search hides it,
+add `Not in results`. The groups stand beside **Filter**. When the list has no room for the row they are a
 drop-down, with **Show details** as its last choice. A filter moves neither form. `Journal | Reminders` has
 its own line. An empty list says why: `No notes match “<words>”.` or
 `No notes match. Clear the filters to see all notes.`

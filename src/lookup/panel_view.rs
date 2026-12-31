@@ -1084,8 +1084,8 @@ impl Lookup {
         };
         self.show();
         let from = self.visit();
-        // The entry is open already, as the DM left it.
-        if from.as_ref().is_some_and(|from| from.shown == visit.shown) {
+        // Two visits to one file can have different searches and scroll positions.
+        if from.as_ref() == Some(&visit) {
             return;
         }
         self.here.trail.leave(from);
@@ -1246,6 +1246,10 @@ impl Lookup {
     /// the result that opened it.
     fn check_target(&mut self) {
         let item = self.open_item();
+        // Library entries resolve links against the headings drawn by the reader.
+        if item.is_some_and(|item| !item.has_outline()) {
+            return;
+        }
         let found = match &self.here.seen.target {
             Some(Passage::Heading(words)) if !words.starts_with('^') => item
                 .and_then(|item| item.heading_named(words))
@@ -1467,7 +1471,12 @@ impl Lookup {
     }
 
     pub fn entry_to_open(&self) -> Option<OpenEntry> {
-        let (file, item) = self.reading_file().zip(self.open_item())?;
+        let (mut file, item) = self.reading_file().zip(self.open_item())?;
+        if !item.has_outline()
+            && let Some(Passage::Heading(heading)) = &self.here.seen.target
+        {
+            file.heading = Some(heading.clone());
+        }
         Some(OpenEntry {
             entry: item.entry.clone(),
             file,

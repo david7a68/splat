@@ -1712,6 +1712,23 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     }
     shell.click_at(link);
     shell.expect_words("Paralyzed [Condition]");
+    shell.press("escape");
+    shell.click("Close Hold Person");
+    shell.press("enter");
+    let focused = |name| format!("{}{name}", kit::markdown::FOCUSED);
+    shell.expect_unclipped(&focused("Close Hold Person"));
+    let rule = focused("Paralyzed");
+    let reached = (0..8).any(|_| {
+        shell.press("tab");
+        probe::find_in_view(&rule).is_some()
+    });
+    assert!(reached, "Tab reaches the rule in the open spell");
+    shell.expect_unclipped(&rule);
+    shell.press("enter");
+    shell.expect_words("Paralyzed [Condition]");
+    shell.press("escape");
+    assert!(!shell.lookup_open());
+    shell.expect_unclipped(Query::under("run-reader", "Paralyzed"));
 }
 
 #[test]

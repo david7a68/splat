@@ -98,12 +98,25 @@ enum Leads {
     Play(uuid::Uuid),
 }
 
-/// The entry in Lookup and its visit, and if Trackers opened it to show a history.
-type LookupVisit = ((uuid::Uuid, u64), bool);
+/// The entry and passage, and whether Trackers opened it to show a history.
+type LookupEntry = ((Uuid, u64), bool);
+
+#[derive(Clone, Copy)]
+enum LookupVisit {
+    /// Cancelling uncovers the entry that was behind the choice.
+    Choosing(u64, Option<LookupEntry>),
+    Reading(LookupEntry),
+}
 
 fn lookup_visit(root: &SplatRoot) -> Option<LookupVisit> {
     let lookup = &root.app.lookup;
-    Some((lookup.entry_visit()?, lookup.reading_tracker_history()))
+    let entry = lookup
+        .entry_visit()
+        .map(|at| (at, lookup.reading_tracker_history()));
+    match &lookup.reader.many {
+        Some(choice) => Some(LookupVisit::Choosing(choice.id, entry)),
+        None => entry.map(LookupVisit::Reading),
+    }
 }
 
 #[derive(Default)]
@@ -630,12 +643,27 @@ pub(crate) fn leave_lookup(root: &mut SplatRoot, window: &mut Window, cx: &mut g
 
 fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let (key, _, at) = root.pages.screen.lookup_return.as_ref()?;
+    let entry = match *at {
+        LookupVisit::Choosing(_, behind) => behind?,
+        LookupVisit::Reading(entry) => entry,
+    };
     root.app.screen.tab(key)?;
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
-        && lookup_visit(root) == Some(*at);
+        && matches!(lookup_visit(root), Some(LookupVisit::Reading(now)) if now == entry);
     here.then_some(key)
+}
+
+/// Only the choice that switched tabs can complete the trip. A later choice in
+/// Lookup, after Cancel or a search, belongs to its own history.
+pub(crate) fn chose_link(root: &mut SplatRoot, choice: u64) {
+    if let Some(visit @ LookupVisit::Reading(..)) = lookup_visit(root)
+        && let Some((_, _, at)) = &mut root.pages.screen.lookup_return
+        && matches!(at, LookupVisit::Choosing(id, _) if *id == choice)
+    {
+        *at = visit;
+    }
 }
 
 pub(crate) fn can_return(root: &SplatRoot) -> bool {

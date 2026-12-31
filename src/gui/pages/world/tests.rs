@@ -315,15 +315,38 @@ fn a_world_filter_keeps_the_reader_when_a_note_leaves_the_list() {
         shell.expect_world_note(id(0), "leaving the results keeps the note open");
         shell.expect_unclipped("Show in list");
         assert!(!row_shown(&mut shell, "Keeper 0"));
-        // Applying the filter can keep the first note at the top, just below its heading.
         let row = shell.target_starting("Keeper 1 · ");
-        let top = shell.expect_unclipped(&row);
-        shell.turn_wheel(top.center(), 200.);
         let heading = format!("NPCs {}", size - 1);
         let button = || Query::from(&heading).role(gpui::Role::Button);
-        shell.expect_unclipped(button());
+        // Applying or restoring the filter can leave the heading just above the viewport.
+        let show_heading = |s: &mut Shell| {
+            let top = s.expect_unclipped(&row);
+            s.turn_wheel(top.center(), 200.);
+            s.expect_unclipped(button());
+        };
+        show_heading(&mut shell);
         if size == 2_000 {
             shell.capture("world-filtered__outside__1200x800");
+        }
+        if size == 200 {
+            let outside = |s: &mut Shell| {
+                s.settle();
+                s.expect_world_note(id(0), "the reader stays on the dead NPC");
+                s.read_app(|app| assert_eq!(app.world_page.at.filter, alive));
+                s.expect_unclipped("Show in list");
+                assert!(!row_shown(s, "Keeper 0"));
+            };
+            shell.click("Show in list");
+            assert!(row_shown(&mut shell, "Keeper 0"));
+            shell.click("id:nav-back");
+            outside(&mut shell);
+            let campaign = shell.campaign().id;
+            crate::gui::pages::lookup::tests::choose_other_campaign(&mut shell);
+            assert_ne!(shell.campaign().id, campaign);
+            shell.update_and_notify(|root| root.app.campaigns.choose(Some(campaign)));
+            shell.expect_index();
+            outside(&mut shell);
+            show_heading(&mut shell);
         }
         let fold = measure(&mut shell, &|s| {
             s.click(button());
