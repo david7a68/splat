@@ -81,8 +81,19 @@ pub(crate) struct Work {
 impl PartialEq for Work {
     fn eq(&self, other: &Self) -> bool {
         let shown = |work: &Self| (work.campaign, work.loses);
-        (&self.key, &self.line, &self.advice, &self.review, shown(self))
-            == (&other.key, &other.line, &other.advice, &other.review, shown(other))
+        (
+            &self.key,
+            &self.line,
+            &self.advice,
+            &self.review,
+            shown(self),
+        ) == (
+            &other.key,
+            &other.line,
+            &other.advice,
+            &other.review,
+            shown(other),
+        )
     }
 }
 

@@ -671,7 +671,11 @@ impl State {
         let some = |takes: fn(&Participant) -> bool| self.participants.iter().any(takes);
         if some(Participant::takes_turns) {
             None
-        } else if self.participants.iter().any(|p| p.can_choose_turns(&self.phase)) {
+        } else if self
+            .participants
+            .iter()
+            .any(|p| p.can_choose_turns(&self.phase))
+        {
             Some(NOBODY_ACTS)
         } else if some(|p| p.present) {
             Some("Everyone present is at 0 HP. Check death saves, restore HP or end the fight.")

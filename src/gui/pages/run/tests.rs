@@ -1156,7 +1156,10 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     play(&mut shell, Command::Presence(hero, true));
     play(&mut shell, Command::Damage(hero, 999));
     play(&mut shell, Command::DeathSaves(hero, 0, 3));
-    assert_eq!(shell.read_run(|run| run.turns_action(hero).0), "Mark absent");
+    assert_eq!(
+        shell.read_run(|run| run.turns_action(hero).0),
+        "Mark absent"
+    );
     for page in [Page::World, Page::Run] {
         shell.show_page(page);
         shell.expect_contains("Check death saves, restore HP or end the fight.");
@@ -1705,12 +1708,22 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     shell.click_starting("Undo discard of note");
     assert_eq!(typed(&mut shell, HERO, Field::Note).as_deref(), Some(words));
     let creature = format!("Review new creature “Mill guard” · {RUN}");
-    copy(&mut shell, &format!("Review effect for {CASTER} · {RUN}"), effect);
+    copy(
+        &mut shell,
+        &format!("Review effect for {CASTER} · {RUN}"),
+        effect,
+    );
     shell.click("Discard draft");
     assert_eq!(typed(&mut shell, CASTER, Field::Effect), None);
-    assert_eq!(typed(&mut shell, CASTER, Field::Note).as_deref(), Some(other));
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Note).as_deref(),
+        Some(other)
+    );
     shell.click_starting("Undo discard of effect");
-    assert_eq!(typed(&mut shell, CASTER, Field::Effect).as_deref(), Some(effect));
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Effect).as_deref(),
+        Some(effect)
+    );
     copy(&mut shell, &creature, arrival);
     shell.capture_step("run-ended-notes__02-arrival");
     shell.click("Discard draft");
@@ -1737,7 +1750,11 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     );
     for (prefix, text, undo) in [
         (closed_effect, effect, "Undo discard of effect"),
-        ("Review new creature “Mill guard”", arrival, "Undo discard of new creature"),
+        (
+            "Review new creature “Mill guard”",
+            arrival,
+            "Undo discard of new creature",
+        ),
     ] {
         copy(&mut shell, prefix, text);
         shell.click_through(&["Discard draft", "id:close-draft-review", menu]);
@@ -3005,7 +3022,10 @@ fn closing_with_two_sheet_conflicts_names_both_review_links() {
         },
         |shell| {
             let advice = "Choose which values to keep, or close and choose next time.";
-            assert_eq!(shell.visible_words().filter(|line| line == advice).count(), 1);
+            assert_eq!(
+                shell.visible_words().filter(|line| line == advice).count(),
+                1
+            );
             let links = [HERO, PLAYER].map(|name| {
                 let line = format!("{name} has values that differ from the sheet.");
                 shell.expect_words(&line);

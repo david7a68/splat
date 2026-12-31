@@ -152,7 +152,9 @@ pub fn prompt(
         let line = format!("{} {own}", work.line).trim_end().to_owned();
         dialog = if let Some(review) = &work.review {
             let link = kit::Link::new(format!("close-editor-{at}"), review.clone());
-            dialog.child(kit::body_text(line)).child(link.wrap().on_click(leave(work)))
+            dialog
+                .child(kit::body_text(line))
+                .child(link.wrap().on_click(leave(work)))
         } else if work.place.is_empty() {
             dialog.child(kit::body_text(line))
         } else {

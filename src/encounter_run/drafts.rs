@@ -92,7 +92,10 @@ impl FightDraft {
 
     pub fn review(run: Option<&Run>, drafts: Option<&Drafts>, key: &str) -> Option<Self> {
         let saved = Self::read(run, drafts, key)?;
-        Some(Self { key: key.to_owned(), saved })
+        Some(Self {
+            key: key.to_owned(),
+            saved,
+        })
     }
 
     fn read(run: Option<&Run>, drafts: Option<&Drafts>, key: &str) -> Option<Saved> {
@@ -101,10 +104,16 @@ impl FightDraft {
                 return None;
             }
             if key == run.arrival_key() {
-                return run.ad_hoc.has_input().then(|| Saved::Arrival(Box::new(run.ad_hoc.clone())));
+                return run
+                    .ad_hoc
+                    .has_input()
+                    .then(|| Saved::Arrival(Box::new(run.ad_hoc.clone())));
             }
             let (p, field) = run.draft_owner(key)?;
-            let words = run.typed(&p.key, field).filter(|s| !s.is_empty())?.to_owned();
+            let words = run
+                .typed(&p.key, field)
+                .filter(|s| !s.is_empty())?
+                .to_owned();
             return Some(match field {
                 Field::Note => Saved::Note((p.notes.clone(), words)),
                 _ => Saved::Effect(words),
@@ -121,9 +130,18 @@ impl FightDraft {
 
     pub fn contents(&self) -> (&'static str, String) {
         match &self.saved {
-            Saved::Note((_, words)) => ("The note was not added. You can copy it without continuing the fight.", words.clone()),
-            Saved::Effect(words) => ("The effect was not added. You can copy it without continuing the fight.", words.clone()),
-            Saved::Arrival(form) => ("The creature did not join. You can copy its details without continuing the fight.", form.draft_words()),
+            Saved::Note((_, words)) => (
+                "The note was not added. You can copy it without continuing the fight.",
+                words.clone(),
+            ),
+            Saved::Effect(words) => (
+                "The effect was not added. You can copy it without continuing the fight.",
+                words.clone(),
+            ),
+            Saved::Arrival(form) => (
+                "The creature did not join. You can copy its details without continuing the fight.",
+                form.draft_words(),
+            ),
         }
     }
 
@@ -170,7 +188,9 @@ impl FightDraft {
                 }
                 let row = p.key.clone();
                 run.type_in(&row, field, words);
-            } else if let Saved::Arrival(form) = &self.saved && !run.ad_hoc.has_input() {
+            } else if let Saved::Arrival(form) = &self.saved
+                && !run.ad_hoc.has_input()
+            {
                 run.ad_hoc.clone_from(form);
             } else {
                 return false;
