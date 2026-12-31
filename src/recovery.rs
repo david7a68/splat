@@ -129,10 +129,24 @@ impl File {
         if self.writing.is_some() || !self.drafts.changed() {
             return;
         }
-        if self.before.is_none() && self.drafts.is_empty() {
-            self.drafts.saved();
-            self.write_error = None;
-            return;
+        if self.drafts.is_empty() {
+            // Only clear our own copy. With the last edit resolved, a missing
+            // copy needs no write. A replacement belongs to the other editor.
+            if let Some(before) = &self.before {
+                match file_batch::holds(&self.path, Some(before)) {
+                    Err(why) if why.missing() => self.before = None,
+                    Err(why @ file_batch::Refusal::Changed) => {
+                        self.read_error = Some(why.words(&self.path));
+                        self.before = None;
+                    }
+                    _ => {}
+                }
+            }
+            if self.before.is_none() {
+                self.drafts.saved();
+                self.write_error = None;
+                return;
+            }
         }
         let (encode, path) = (self.drafts.writer(), self.path.clone());
         let before = self.before.take();
@@ -323,6 +337,39 @@ mod tests {
         let editor = Editor::default();
         let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_SCENES);
         let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
+        // The last local edit needs a copy. Once discarded, a missing
+        // file is already clear. Never replace a different file to clear it.
+        for replaced in [false, true] {
+            let mut copy = File::read(&store, b).unwrap();
+            first(&mut copy.drafts).0.update(&mut copy.drafts, "draft");
+            copy.save(None);
+            assert!(copy.saved());
+            if replaced {
+                fs::write(&copy.path, "outside").unwrap();
+            } else {
+                fs::remove_file(&copy.path).unwrap();
+            }
+            copy.confirm_copy();
+            assert!(copy.at_risk());
+            first(&mut copy.drafts).0.resolved(&mut copy.drafts);
+            copy.save(None);
+            assert!(copy.drafts.is_empty());
+            assert!(!copy.at_risk(), "nothing remains to copy");
+            assert_eq!(copy.failure().is_some(), replaced);
+            first(&mut copy.drafts)
+                .0
+                .update(&mut copy.drafts, "a later edit");
+            copy.save(None);
+            if replaced {
+                assert!(copy.at_risk());
+                assert_eq!(fs::read_to_string(&copy.path).unwrap(), "outside");
+            } else {
+                assert!(copy.saved());
+                let mut read = File::read(&store, b).unwrap();
+                assert_eq!(first(&mut read.drafts).1.as_deref(), Some("a later edit"));
+            }
+            fs::remove_file(&copy.path).unwrap();
+        }
         let incomplete = serde_json::json!([Uuid::from_u128(3), "Note.md", {
             "source": "original", "displaced": false, "words": "keep these words"
         }]);
