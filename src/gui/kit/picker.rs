@@ -424,6 +424,7 @@ enum RowForm {
 }
 
 enum DetailHint {
+    Choice { focused: bool },
     IfCut(Pixels),
     FileKey { width: Pixels, focused: bool },
 }
@@ -1188,9 +1189,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
                 let keyed = matches!(drawn.detail, Some(Detail::FileKey { .. }));
+                let ordinary = !keyed && width.is_none()
+                    && matches!(choices.form, RowForm::Line | RowForm::TwoLines | RowForm::Command);
                 let active = (active == Some(row)).then(|| {
                     // Never count rows outside the viewport as space beside the active row.
-                    if !whole_list && !keyed {
+                    if !whole_list && !keyed && !ordinary {
                         return super::layer::Side::Below;
                     }
                     let clear_above = whole_list
@@ -1198,7 +1201,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         && state.refused.is_none()
                         && state.found.as_ref().is_none_or(|f| f.unusable.is_none());
                     super::layer::Side::List {
-                        beside: keyed,
+                        beside: keyed || ordinary,
                         before: clear_above.then(|| choices.row_height() * row as f32),
                         after: if whole_list {
                             choices.row_height() * (layout.count() - row - 1) as f32
@@ -1216,6 +1219,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         width: size.item.width,
                         focused: keyboard && state.list.focused(window),
                     })
+                } else if ordinary {
+                    // An inline search (including [[ in a note) keeps the keyboard
+                    // while the arrows move through the choices.
+                    let focused = keyboard && (state.list.focused(window)
+                        || (!choices.popup && super::field::typing(window)));
+                    Some(DetailHint::Choice { focused })
                 } else if keyboard {
                     width
                         .filter(|_| state.list.focused(window) || super::field::typing(window))
@@ -1248,9 +1257,19 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
         let keyed = matches!(row.detail, Some(Detail::FileKey { .. }));
+        let shown = row.detail.as_ref().and_then(|detail| detail.shown(&words));
+        for fact in shown.iter().chain(&sides.facts) {
+            name.push_str(&format!(" · {fact}"));
+        }
+        let choice_hint = matches!(detail_hint, Some(DetailHint::Choice { .. }))
+            .then(|| super::tooltip::ChoiceHint::new(name.clone().into()));
+        let hint_for = |otherwise| match &choice_hint {
+            Some(hint) => CutHint::Choice(hint.clone()),
+            None => otherwise,
+        };
         // On a new choice the number that makes the name free may be at its very end.
         let show_title = matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
-            || (detail_hint.is_some() && row.detail.is_none());
+            || (matches!(detail_hint, Some(DetailHint::IfCut(_))) && row.detail.is_none());
         let hint = if let Some(side) = active
             && window.last_input_was_keyboard()
             && show_title
@@ -1265,18 +1284,18 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         } else {
             CutHint::Hover
         };
-        let title = super::text::hinted_line(Type::Body, c.text, words.clone(), hint);
+        let title = super::text::hinted_line(Type::Body, c.text, words.clone(), hint_for(hint));
         let suffix = row.detail.as_ref().and_then(|detail| {
             let Detail::Suffix(end, _) = detail else {
                 return None;
             };
-            Some(super::text::path_line(Type::Body, c.text, end.clone()).min_w_0())
+            let end = super::text::hinted_line(Type::Body, c.text, end.clone(), hint_for(CutHint::Hover));
+            Some(end.text_ellipsis_start().min_w_0())
         });
         // Keep both halves of a cut second line together for a keyboard reader.
         let mut extra = None;
         let mut cut_key = false;
-        let detail = row.detail.and_then(|detail| {
-            let shown = detail.shown(&words)?;
+        let detail = row.detail.zip(shown).map(|(detail, shown)| {
             let mut key_room = None;
             if let Some(DetailHint::FileKey { width, .. }) = detail_hint {
                 let mut room = width - row_padding();
@@ -1310,11 +1329,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     extra = Some(shown.clone());
                 }
             }
+            let text = || super::text::hinted_line(
+                Type::Small, c.muted, shown.clone(), hint_for(CutHint::Hover)
+            );
             let line = match detail {
-                Detail::Words(_) | Detail::Suffix(..) => {
-                    super::text::one_line(Type::Small, c.muted, shown.clone())
-                }
-                Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
+                Detail::Words(_) | Detail::Suffix(..) => text(),
+                Detail::Path(_) => text().text_ellipsis_start(),
                 Detail::FileKey {
                     file,
                     key,
@@ -1342,7 +1362,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                             Type::Small,
                             c.muted,
                             words,
-                            CutHint::Together(shown.clone()),
+                            hint_for(CutHint::Together(shown.clone())),
                         )
                     };
                     let folder = part(folder).text_ellipsis_start();
@@ -1352,15 +1372,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         .child(facts.min_w_0())
                 }
             };
-            let line = match suffix.is_some() && !two_lines {
+            match suffix.is_some() && !two_lines {
                 true => line.flex_none().max_w(gpui::relative(0.3)),
                 false => line.min_w_0(),
-            };
-            Some((shown, line))
+            }
         });
-        for fact in detail.iter().map(|(shown, _)| shown).chain(&sides.facts) {
-            name.push_str(&format!(" · {fact}"));
-        }
         // One hint for both lines when both are cut. A title without a detail has its own hint.
         if let Some(DetailHint::IfCut(width)) = detail_hint
             && detail.is_some()
@@ -1392,6 +1408,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
         let line = flex_row().items_baseline().gap(XS);
+        let anchor = choice_hint.map(|hint| {
+            let keyboard = active
+                .filter(|_| matches!(detail_hint, Some(DetailHint::Choice { focused: true })))
+                .map(|side| (child(&self.choices.id, "active-detail"), side));
+            hint.anchor(keyboard)
+        });
         let layout = if let Some(suffix) = suffix {
             // The title starts at its least width and grows into the room that is left. So a long
             // title gives way first, and the suffix is cut only when the row has no more room.
@@ -1426,9 +1448,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 group.flex_none().w(GROUP_WIDTH)
             }))
             .child(div().w(ICON_SLOT - S).flex_none().children(mark))
+            .children(anchor)
             .children(extra);
         let layout = layout.flex_1().min_w_0();
-        let detail = detail.map(|(_, line)| line);
         let facts = sides.facts.into_iter().map(|fact| {
             let fact = super::secondary_text(fact).whitespace_nowrap();
             fact.flex_none().pl(S)

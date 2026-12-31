@@ -489,6 +489,8 @@ fn controls<V: Host>(
         });
     let change = kit::IconButton::link_caret("g-value-change", "Change next fight");
     let next = kit::Link::object("g-value-link", "Bridge Ambush", None).wrap();
+    // In Change next fight, type “Toll House”. Tab into the list or hover a cut
+    // detail for the whole name, folder and roster. Down changes the bank.
     let next = kit::Picker::new("g-value-picker", "Next fight", Fights, cx)
         .on_value(next.on_click(press(cx, "Bridge Ambush")), change)
         .removal(Some("Clear value"))

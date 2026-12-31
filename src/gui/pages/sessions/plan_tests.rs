@@ -1428,10 +1428,15 @@ fn plan_scene_field() {
 #[test]
 fn plan_scene_entry_layout() {
     let field = SCENE_FIELD;
+    let title = |side| format!("Reports from the lighthouse on the northern shore of the island — {side}");
     let views = crate::gui::harness::layout(
         "session-scene-entry",
         Seed::Campaign,
         |shell| {
+            for side in ["East", "West"] {
+                shell.world_entry(&format!("Folk/{}.md", title(side)), "npc", "");
+            }
+            shell.reload_index(None);
             plan_open(shell, TITLE);
             set_plan_text(shell, &"- [ ] Check the wards\n".repeat(90));
             shell.type_in("Add a scene", "Visit the mill");
@@ -1455,13 +1460,46 @@ fn plan_scene_entry_layout() {
             assert!(!scene.intersects(&results));
             let bounds = shell.expect_unclipped(field);
             let note = shell.expect_unclipped("Note text");
-            (bounds.right() <= note.left(), note.size.height)
+            shell.screen_reader();
+            shell.type_in("Link a note", "reports from");
+            shell.press("tab tab home");
+            let search = shell.expect_unclipped("Find a note");
+            let names = ["East", "West"].map(|side| format!("{} · NPC", title(side)));
+            let choices = names.each_ref().map(|name| shell.expect_unclipped(name));
+            let mut cut = 0;
+            for (at, name) in names.iter().enumerate() {
+                if at > 0 {
+                    shell.press("down");
+                }
+                shell.expect_accessible_focus(name);
+                let shortened = shell.drawn_in(choices[at]).contains('…');
+                let drawn = shell.drawn_words();
+                let tips: Vec<_> = drawn.iter().filter(|(text, _)| names.contains(text)).collect();
+                if shortened {
+                    cut += 1;
+                    assert_eq!(tips.len(), 1, "one hint for the current link");
+                    let (words, tip) = tips[0];
+                    assert_eq!(words, name);
+                    assert!(!tip.intersects(&search));
+                    assert!(choices.iter().all(|row| !tip.intersects(row)));
+                } else {
+                    assert!(tips.is_empty(), "a whole row needs no hint");
+                }
+                let draft = shell.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
+                assert_eq!(draft, "Hunt the");
+            }
+            shell.capture_layout("session-scene-link-hint");
+            shell.press("enter");
+            let draft = shell.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
+            assert_eq!(draft, format!("Hunt the [[{}]]", title("West")));
+            (bounds.right() <= note.left(), note.size.height, cut)
         },
     );
     assert!(!views.minimum.0 && !views.compact.0);
     assert!(views.desktop.0 && views.full_4k.0);
     assert!(views.narrow.1 > views.minimum.1);
     assert!(views.tall.1 > views.desktop.1);
+    assert_eq!(views.minimum.2, 2, "both endings need the hint in the small window");
 }
 
 /// An open Travel row rolls its checks as the Timeline does, and a result plans its fight.
