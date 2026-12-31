@@ -417,6 +417,12 @@ fn check_copy_storage(root: &Path, manifest: &Entry) -> Result<(), String> {
     Ok(())
 }
 
+/// The owner that the DM saw before naming the copy.
+enum CopyOwner<'a> {
+    Package(&'a Module),
+    Campaign(&'a Campaign, &'a mut content::SeenCampaigns),
+}
+
 /// A copied folder registered beside its original: every note has a new identity.
 pub struct PackageCopy {
     pub module: Module,
@@ -468,12 +474,13 @@ impl FolderCopyPlan {
 impl PackageCopy {
     pub fn register(
         campaigns: &mut Campaigns,
-        root: &Path,
+        chosen: &Path,
+        source: &Module,
         name: &str,
         use_in: Option<Uuid>,
     ) -> Result<(Self, Option<ChoiceWrite>), String> {
-        campaigns.check_package(root, None)?;
-        let plan = Self::prepare_owner(root, name, None)?;
+        campaigns.check_package(&source.path, None)?;
+        let plan = Self::prepare_owner(chosen, name, CopyOwner::Package(source))?;
         let choice = use_in
             .map(|owner| plan.choice(campaigns, owner))
             .transpose()
@@ -495,17 +502,17 @@ impl PackageCopy {
         name: &str,
         seen: &mut content::SeenCampaigns,
     ) -> Result<FolderCopyPlan, String> {
-        Self::prepare_owner(chosen, name, Some((source, seen)))
+        Self::prepare_owner(chosen, name, CopyOwner::Campaign(source, seen))
     }
 
     fn prepare_owner(
         chosen: &Path,
         name: &str,
-        mut source: Option<(&Campaign, &mut content::SeenCampaigns)>,
+        mut source: CopyOwner<'_>,
     ) -> Result<FolderCopyPlan, String> {
         let (root, kind) = match &source {
-            Some((campaign, _)) => (campaign.path.as_path(), "campaign"),
-            None => (chosen, "package"),
+            CopyOwner::Campaign(campaign, _) => (campaign.path.as_path(), "campaign"),
+            CopyOwner::Package(_) => (chosen, "package"),
         };
         let name = name.trim();
         if name.is_empty() || name.contains(['\n', '\r']) {
@@ -515,8 +522,8 @@ impl PackageCopy {
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
         let folder = match &mut source {
-            Some((_, seen)) => seen.read(&root)?,
-            None => package_without_campaign(&root)?,
+            CopyOwner::Campaign(_, seen) => seen.read(&root)?,
+            CopyOwner::Package(_) => package_without_campaign(&root)?,
         };
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
@@ -533,15 +540,34 @@ impl PackageCopy {
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
-        if let Some((source, seen)) = source {
-            if &campaign_metadata(manifest, &root)? != source {
-                return Err(format!(
-                    "{} changed. Check the copied campaign again.",
-                    manifest.path
-                ));
+        // Check the same read that supplies the bytes for the batch. Edits to
+        // unrelated fields and notes stay in the copy and in its Undo.
+        match source {
+            CopyOwner::Package(package) => {
+                let file = &manifest.path;
+                let retry = "Clear the Package folder field and choose the copy again.";
+                if root != package.path || manifest.id != package.id {
+                    return Err(format!(
+                        "{file} is for a different package or folder. {retry}"
+                    ));
+                }
+                if manifest.name != package.name {
+                    return Err(format!(
+                        "The name in {file} changed from “{}” to “{}”. {retry}",
+                        package.name, manifest.name
+                    ));
+                }
             }
-            seen.check_copy(chosen, &root, &manifest.path)?;
-            check_copy_storage(&root, manifest)?;
+            CopyOwner::Campaign(campaign, seen) => {
+                if &campaign_metadata(manifest, &root)? != campaign {
+                    return Err(format!(
+                        "{} changed. Check the copied campaign again.",
+                        manifest.path
+                    ));
+                }
+                seen.check_copy(chosen, &root, &manifest.path)?;
+                check_copy_storage(&root, manifest)?;
+            }
         }
         let ids: BTreeMap<_, _> = entries
             .iter()
@@ -4070,7 +4096,9 @@ mod tests {
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
         let settings = tempfile::tempdir().unwrap();
         let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
-        let mut register = || PackageCopy::register(&mut campaigns, temp.path(), "Copy", None);
+        let source = crate::library::local_module(temp.path()).unwrap();
+        let mut register =
+            || PackageCopy::register(&mut campaigns, temp.path(), &source, "Copy", None);
         let copy = register();
         assert!(copy.is_err_and(|why| why.contains("Broken.md")));
         let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();

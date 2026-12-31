@@ -567,13 +567,13 @@ impl Library {
             .copy
             .as_ref()
             .ok_or("Choose the copied folder first.")?;
-        let source = source.path.clone();
         let campaign = campaigns.active_campaign();
         let used = campaign.as_ref().filter(|_| !self.package.copy_not_used);
-        self.package._reader = Some(content::keep_campaign_reader(&source, None));
+        self.package._reader = Some(content::keep_campaign_reader(&source.path, None));
         let (copy, choice) = PackageCopy::register(
             campaigns,
-            &source,
+            Path::new(self.package.path.trim()),
+            source,
             &self.package.copy_name,
             used.map(|open| open.id),
         )?;

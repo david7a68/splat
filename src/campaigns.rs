@@ -1927,25 +1927,28 @@ mod tests {
         fs::write(&beside, "").unwrap();
         inspect(&mut campaigns);
         campaigns.commit_form();
-        // A readable registration can still be impossible to replace. No copy file
-        // should move, even temporarily, as that ends earlier Undos for those files.
-        use std::os::unix::fs::PermissionsExt;
-        let watched = splat_campaign::changes::Receipt::watch(&note);
-        let manifest = copy.join("Campaign.md");
-        let original = fs::read(&manifest).unwrap();
-        let permissions = fs::metadata(temp.path()).unwrap().permissions();
-        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o555)).unwrap();
-        campaigns.register_copy();
-        fs::set_permissions(temp.path(), permissions).unwrap();
-        assert!(campaigns.error().unwrap().contains("settings.json"));
-        assert!(campaigns.copy_offer());
-        assert_eq!(campaigns.all(), before);
-        assert_eq!(campaigns.active_id(), None);
-        assert_eq!(fs::read(&settings).unwrap(), saved);
-        assert_eq!(fs::read(&manifest).unwrap(), original);
-        assert_eq!(fs::read_to_string(&note).unwrap(), text);
-        assert_eq!(fs::read_to_string(&ward).unwrap(), link);
-        assert!(!watched.ended(), "a failed registration rewrote the copy");
+        #[cfg(unix)]
+        {
+            // A readable registration can still be impossible to replace. No copy file
+            // should move, even temporarily, as that ends earlier Undos for those files.
+            use std::os::unix::fs::PermissionsExt;
+            let watched = splat_campaign::changes::Receipt::watch(&note);
+            let manifest = copy.join("Campaign.md");
+            let original = fs::read(&manifest).unwrap();
+            let permissions = fs::metadata(temp.path()).unwrap().permissions();
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o555)).unwrap();
+            campaigns.register_copy();
+            fs::set_permissions(temp.path(), permissions).unwrap();
+            assert!(campaigns.error().unwrap().contains("settings.json"));
+            assert!(campaigns.copy_offer());
+            assert_eq!(campaigns.all(), before);
+            assert_eq!(campaigns.active_id(), None);
+            assert_eq!(fs::read(&settings).unwrap(), saved);
+            assert_eq!(fs::read(&manifest).unwrap(), original);
+            assert_eq!(fs::read_to_string(&note).unwrap(), text);
+            assert_eq!(fs::read_to_string(&ward).unwrap(), link);
+            assert!(!watched.ended(), "a failed registration rewrote the copy");
+        }
         campaigns.register_copy();
         assert!(fs::read(&beside).unwrap().is_empty());
         assert_eq!(

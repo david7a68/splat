@@ -2033,49 +2033,54 @@ fn campaign_copy_registered() {
     fs::create_dir(&safe).unwrap();
     let away = safe.join("Game.md");
     fs::rename(&game, &away).unwrap();
-    // Settings can still be read. Refuse the write without restoring any of the old IDs.
-    use std::os::unix::fs::PermissionsExt;
-    let folder = shell.home().join("campaign-copy-registered/settings");
-    let settings = folder.join("settings.json");
-    let disk = || {
-        crate::persistence::Store::at(settings.clone())
-            .load()
-            .unwrap()
-    };
-    let registration = disk();
-    assert_eq!(registration.active_campaign_id, Some(registered.id));
-    assert!(
-        registration
-            .campaigns
-            .iter()
-            .any(|c| c.id == registered.id && c.path == registered.path)
-    );
-    let linked = fs::read(&ward).unwrap();
     let undo = |shell: &mut Shell| {
         if !shell.has_target("Undo add campaign") {
             shell.click("Recent actions");
         }
         shell.click("Undo add campaign");
     };
-    let permissions = fs::metadata(&folder).unwrap().permissions();
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    #[cfg(unix)]
+    {
+        // Settings can still be read. Refuse the write without restoring any of the old IDs.
+        use std::os::unix::fs::PermissionsExt;
+        let folder = shell.home().join("campaign-copy-registered/settings");
+        let settings = folder.join("settings.json");
+        let disk = || {
+            crate::persistence::Store::at(settings.clone())
+                .load()
+                .unwrap()
+        };
+        let registration = disk();
+        assert_eq!(registration.active_campaign_id, Some(registered.id));
+        assert!(
+            registration
+                .campaigns
+                .iter()
+                .any(|c| c.id == registered.id && c.path == registered.path)
+        );
+        let linked = fs::read(&ward).unwrap();
+        let permissions = fs::metadata(&folder).unwrap().permissions();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        undo(&mut shell);
+        fs::set_permissions(&folder, permissions).unwrap();
+        shell.expect_contains("settings.json");
+        assert_eq!(
+            fs::read(&manifest).unwrap(),
+            saved,
+            "Undo changed the registered campaign ID"
+        );
+        assert_eq!(fs::read_to_string(&note).unwrap(), changed);
+        assert_eq!(fs::read(&ward).unwrap(), linked);
+        assert_eq!(disk(), registration);
+        assert_eq!(shell.campaign(), registered);
+        assert_eq!(list(&mut shell), added);
+        undo(&mut shell);
+        let restored = disk();
+        assert_eq!(restored.active_campaign_id, Some(active.id));
+        assert!(!restored.campaigns.iter().any(|c| c.id == registered.id));
+    }
+    #[cfg(not(unix))]
     undo(&mut shell);
-    fs::set_permissions(&folder, permissions).unwrap();
-    shell.expect_contains("settings.json");
-    assert_eq!(
-        fs::read(&manifest).unwrap(),
-        saved,
-        "Undo changed the registered campaign ID"
-    );
-    assert_eq!(fs::read_to_string(&note).unwrap(), changed);
-    assert_eq!(fs::read(&ward).unwrap(), linked);
-    assert_eq!(disk(), registration);
-    assert_eq!(shell.campaign(), registered);
-    assert_eq!(list(&mut shell), added);
-    undo(&mut shell);
-    let restored = disk();
-    assert_eq!(restored.active_campaign_id, Some(active.id));
-    assert!(!restored.campaigns.iter().any(|c| c.id == registered.id));
     assert_eq!(shell.campaign().id, active.id);
     assert_eq!(shell.campaign().name, "Emberfall revised");
     assert_eq!(fs::read(&manifest).unwrap(), repaired.as_bytes());

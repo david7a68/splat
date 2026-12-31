@@ -2641,7 +2641,10 @@ first entry form. Discard in New package has Undo.
 The warning names the original and offers `Add as a new package`. That form takes the use box, the new name
 and `Add package`. Start the use box off when the original is in use. Before Add, explain that only the
 copied folder gets new IDs, keys and updated internal links. The box controls whether the campaign uses the
-copy. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
+copy. Cancel keeps the typed name. `Add package` and Enter check the folder, ID and name of the copy
+that `Add folder` found, also after a restart. If any changed, name the file and keep the form and
+the typed name. A retry checks the same copy. Keep unrelated edits in the files.
+`Add package` writes new package and entry IDs, with one Undo for
 all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
 package refuses while a campaign uses the package, and names that campaign. Save the registration, the
