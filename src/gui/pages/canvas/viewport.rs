@@ -556,6 +556,13 @@ impl<'a> Slide<'a> {
         })
     }
 
+    /// The frame around all the cards that move, before they move. A group has its cards inside it.
+    fn around(&self, board: &Board) -> Frame {
+        let selected = self.group.into_iter().flat_map(super::Selection::ids);
+        let cards = selected.filter_map(|id| board.card(id));
+        Frame::around(cards.map(Card::frame)).unwrap_or(self.lead.frame())
+    }
+
     fn position(&self, card: &Card) -> Option<(i32, i32)> {
         let moves = card.id == self.lead.id
             || self.group.is_some_and(|s| s.contains(&card.id))
@@ -662,16 +669,7 @@ fn landing(
     let mut lead = card.clone();
     (lead.x, lead.y) = to;
     let near = neighbours(root, &lead, |card| slide.position(card).is_some());
-    // Several cards snap by the frame around all of them. A group has its cards inside it.
-    let around = match card.is_group() {
-        true => None,
-        false => {
-            let moving = tab.board.cards().iter();
-            let moving = moving.filter(|card| slide.position(card).is_some());
-            Frame::around(moving.map(Card::frame))
-        }
-    };
-    let around = around.unwrap_or(card.frame());
+    let around = slide.around(&tab.board);
     let frame = |to: (i32, i32)| Frame {
         x: around.x.saturating_add(to.0.saturating_sub(card.x)),
         y: around.y.saturating_add(to.1.saturating_sub(card.y)),
