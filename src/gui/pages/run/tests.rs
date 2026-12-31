@@ -800,6 +800,60 @@ fn lookup_returns_to_the_edit_in_amount() {
 }
 
 #[test]
+fn a_correction_after_lookup_never_targets_the_roster() {
+    let mut answers = Vec::new();
+    for (field, words, keys) in [
+        ("Dice", "1d6", "ctrl-k escape backspace 8 enter"),
+        ("Dice", "1d6", "left ctrl-k escape delete"),
+        (
+            "Effect",
+            "Bless 3 rounds",
+            "left left left left left left left ctrl-k escape backspace 2 enter",
+        ),
+    ] {
+        let mut shell = Shell::new("run-side-correction", Seed::Campaign);
+        open_saved(&mut shell, RUN);
+        shell.click(CASTER);
+        if field == "Effect" {
+            shell.press("e");
+            shell.type_text(words);
+        } else {
+            shell.replace_in(field, words);
+        }
+        shell.expect_focus(field);
+        let roster = |shell: &mut Shell| {
+            shell.read_run(|run| {
+                run.rows()
+                    .iter()
+                    .map(|row| (row.key.clone(), row.hp()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let before = roster(&mut shell);
+        let lines = shell.read_run(Run::log_len);
+        shell.press(keys);
+        shell.settle();
+        let unchanged = roster(&mut shell) == before;
+        let corrected = if field == "Effect" {
+            unchanged && states(&mut shell, CASTER).contains("Bless 2")
+        } else {
+            let dice = shell.read_run(|run| run.dice.clone());
+            if keys.ends_with("delete") {
+                dice == "1d"
+            } else {
+                dice == "1d8" && shell.read_run(Run::log_len) > lines
+            }
+        };
+        answers.push((unchanged, corrected));
+    }
+    assert_eq!(
+        answers,
+        [(true, true); 3],
+        "roster and edit for Dice, Delete and Effect"
+    );
+}
+
+#[test]
 fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
     let mut shell = Shell::new("run-side-field", Seed::Campaign);
     open_saved(&mut shell, RUN);
