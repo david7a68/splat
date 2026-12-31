@@ -1467,12 +1467,12 @@ fn plan_scene_field() {
 /// On one page or in two columns, keep writing with the last submission in sight.
 #[test]
 fn plan_scene_entry_layout() {
-    use crate::gui::theme::{READER_MEASURE, S};
+    use crate::gui::theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
     let field = SCENE_FIELD;
     let form = |shell: &mut Shell| {
-        let title = shell.expect_unclipped(field);
-        let link = shell.expect_unclipped("Link a note");
-        let add = shell.expect_unclipped("id:plan-scene-add");
+        // The probes measure inside the borders. Compare the outer edges of the frames.
+        let [title, link, add] = [field, "Link a note", "id:plan-scene-add"]
+            .map(|name| shell.expect_unclipped(name).dilate(HAIRLINE_WIDTH));
         let close = shell.expect_unclipped("id:plan-scene-cancel");
         assert_eq!(link.center().y, add.center().y);
         assert_eq!(link.right() + S, add.left());

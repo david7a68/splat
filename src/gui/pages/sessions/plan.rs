@@ -107,6 +107,15 @@ const LEAD: Pixels = Density::Read.control();
 /// Narrow plans keep the labels of the Add strip and lose the icons.
 const ICONS_FROM: Pixels = px(380.0);
 
+/// In a narrow draft the Add heading uses the space around the strip.
+pub(super) fn strip_gap(width: Pixels) -> Pixels {
+    if width < theme::PANEL_MIN_WIDTH {
+        px(0.)
+    } else {
+        XS
+    }
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     rows: &Rc<Rows>,
@@ -176,7 +185,7 @@ pub(super) fn head(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let strip = add_strip(root, width >= ICONS_FROM, window, cx);
+    let strip = add_strip(root, width, window, cx);
     let selected = root.app.sessions.gv_selected();
     let scope = kit::PaneStop::new("session-plan");
     let rests = selected.and_then(|id| {
@@ -210,10 +219,11 @@ pub(super) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Rest, and the rarer kinds.
 fn add_strip(
     root: &mut SplatRoot,
-    icons: bool,
+    width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let icons = width >= ICONS_FROM;
     let button = |key: &'static str, word: &'static str, icon| {
         let button = action(key, word);
         match icons {
@@ -322,7 +332,7 @@ fn add_strip(
         );
     kit::wrapping_row()
         .pl(kit::note_editor::frame_inset())
-        .py(XS)
+        .py(strip_gap(width))
         .child(kit::secondary_text("Add").pr(XS).flex_none())
         .child(choices)
         .into_any_element()

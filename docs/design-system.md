@@ -1421,7 +1421,8 @@ an input is not a key.
   names shorten. The strip's Undo says `Undo turn`.
 - The Add strip of **Events** keeps Fight, Group, Scene and Rest beside Add. The `More to add` menu holds Day,
   Travel and Major event. In a narrow pane the buttons drop their icons and keep their words.
-  When the line is still too narrow, put Add above the choices.
+  When the line is still too narrow, put Add above the choices. Use the space above and below the strip
+  for this extra line so the draft keeps its height.
 
 ### Other parts
 
