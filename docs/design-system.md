@@ -4520,7 +4520,8 @@ Keep messages for a signed-out account, unsent changes, a conflict or a sync err
 exceptions on the affected rows.
 A conflict shows both values once, on that character's
 card, with `Use D&D Beyond’s value` and the button that keeps Splat's. The choice is a named Undo step. A sheet
-that lost its access, a failed read or a conflict affects only its own row.
+that lost its access, a failed read or a conflict affects only its own row. In the window’s close prompt,
+give each conflict a `Review <name>` link to that participant. Show shared advice once as plain text.
 
 ## Sessions and the timeline
 

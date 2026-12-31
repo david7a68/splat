@@ -2989,6 +2989,45 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
 }
 
 #[test]
+fn closing_with_two_sheet_conflicts_names_both_review_links() {
+    let views = crate::gui::harness::layout(
+        "run-close-sheet-conflicts",
+        Seed::Campaign,
+        |shell| {
+            connected(shell);
+            open_saved(shell, RUN);
+            on_run(shell, |run| {
+                run.simulate_sync_conflict(HERO);
+                run.simulate_sync_conflict(PLAYER);
+            });
+            shell.screen_reader();
+            assert!(!shell.close_window());
+        },
+        |shell| {
+            let advice = "Choose which values to keep, or close and choose next time.";
+            assert_eq!(shell.visible_words().filter(|line| line == advice).count(), 1);
+            let links = [HERO, PLAYER].map(|name| {
+                let line = format!("{name} has values that differ from the sheet.");
+                shell.expect_words(&line);
+                shell.expect_no_target(&line, "the explanation is plain text");
+                let review = format!("Review {name}");
+                shell.accessible("Link", &review);
+                shell.expect_unclipped(&review)
+            });
+            assert!(!links[0].intersects(&links[1]));
+            whole(shell, &["Close now", "id:close-stay"]);
+            let roster = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+            (roster, links[0].size)
+        },
+    );
+    // The prompt fits at minimum size. More space goes to the fight behind it.
+    expect_roster_growth(views.map(|view| view.0));
+    assert_eq!(views.minimum.1, views.compact.1);
+    assert_eq!(views.compact.1, views.desktop.1);
+    assert_eq!(views.desktop.1, views.full_4k.1);
+}
+
+#[test]
 fn a_sync_conflict_waits_for_the_dm() {
     let mut shell = Shell::new("run-sync-conflict", Seed::Campaign);
     connected(&mut shell);
@@ -3019,11 +3058,16 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     whole(&mut shell, &["Close now", "id:close-stay"]);
-    // Each line of the question opens the participant that it names.
+    shell.expect_unclipped(&format!("Review {HERO}"));
+    shell.click("id:close-stay");
+    // Each link returns from another page to the participant that it names.
     on_run(&mut shell, |run| run.simulate_sync_conflict(PLAYER));
     for name in [PLAYER, HERO] {
+        shell.show_page(Page::Library);
         assert!(!shell.close_window());
-        shell.click_starting(&format!("{name} has values that differ"));
+        shell.expect_words(&format!("{name} has values that differ from the sheet."));
+        shell.click(&format!("Review {name}"));
+        assert_eq!(shell.page(), Page::Run);
         assert_eq!(selected(&mut shell), name);
     }
     on_run(&mut shell, |run| {
