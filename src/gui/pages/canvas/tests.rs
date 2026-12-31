@@ -3341,6 +3341,8 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         {"id":"plain","type":"text","text":"The tide turns.","x":0,"y":320,"width":276,"height":100},
         {"id":"gate","type":"text","text":"Guards: 4\nCaptain: [[Fallow Reach]]\nGate shut at dusk",
          "x":0,"y":440,"width":400,"height":100},
+        {"id":"dues","type":"text","text":"| Who | Owes |\n| --- | --- |\n| Oda | nine crowns |",
+         "x":440,"y":440,"width":276,"height":100},
     ], "edges": []});
     write(&mut shell, BOARD, &file.to_string());
     shell.focus_window_again();
@@ -3430,6 +3432,16 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     shell.expect_no_target(editor, "a key came between the clicks");
     shell.click_at(task);
     saved(&mut shell, "Z", "- [ ] ZTell the abbot");
+    // Space on the card is a key. It is not the first of two clicks.
+    shell.click_at(task);
+    shell.press("space");
+    shell.click_at(task);
+    shell.expect_no_target(editor, "Space came between the clicks");
+    // A table has a caret in each cell.
+    let owed = start(&mut shell, "nine crowns");
+    shell.click_at(owed);
+    shell.click_at(owed);
+    saved(&mut shell, "W", "| Oda | Wnine crowns |");
     // An arrow by keyboard: its list opens at the card, and the words stay.
     shell.click_at(heading.center());
     shell.expect_accessible_focus("Canvas item The bell");
@@ -3661,6 +3673,13 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     );
     shell.button_at(moved, gpui::MouseButton::Middle, Default::default());
     assert!(shown(&mut shell), "a click opens the note");
+    // A link in the words has its own action, and the click only selects the card.
+    for _ in 0..2 {
+        shell.click(Query::link("Mara Venn"));
+        assert_eq!(selected(&mut shell).as_deref(), Some("bell"));
+        shell.expect_no_target("Text card editor", "the link took the click");
+    }
+    shell.capture("canvas-text-page__link-clicked__1200x800");
 }
 
 #[test]
@@ -4683,6 +4702,19 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.expect_no_target("Alignment line", "inside the open note");
     shell.release(end);
     assert_eq!(quay(&mut shell), (317, 387, 276));
+    shell.press("escape ctrl-z ctrl-0");
+    assert_eq!(read(&mut shell, BOARD), original);
+    // At 100% the open note leaves the edges of its card where the card goes past the edge of the board.
+    shell.click("Card Old quay");
+    shell.press("enter");
+    let title = shell.expect_unclipped("Card Old quay");
+    let area = shell.expect_unclipped("Canvas area");
+    let from = title.center();
+    let end = from + point(area.right() - title.right() + px(40.), px(-308.));
+    shell.hold_and_move(from, end);
+    shell.expect_no_target("Alignment line", "past the edge of the board");
+    shell.release(end);
+    assert_eq!(quay(&mut shell).1, 4);
     shell.press("escape ctrl-z ctrl-0");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.click("Card Old quay");
@@ -6482,9 +6514,11 @@ fn a_card_shows_whole_lines_and_takes_the_caret() {
         assert_eq!(read(&mut shell, MARA), first, "a click on the same letter");
         shell.press("ctrl-z ctrl-s escape");
         // On the selected card the first press of the pair opens the note, and the second adds nothing.
-        for count in [1, 1, 2] {
-            shell.click_at_count(at, count);
-        }
+        shell.click_at(at);
+        shell.expect_no_target("Canvas note text", "the first click selects");
+        shell.click_at(at);
+        shell.expect_target("Canvas note text", "the second click edits");
+        shell.click_at_count(at, 2);
         shell.insert_text("Q");
         shell.press("ctrl-s");
         assert_eq!(
