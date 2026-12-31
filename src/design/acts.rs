@@ -791,9 +791,10 @@ impl<W: ?Sized> Acts<W> {
         self.block(id, &mut why.into());
     }
 
-    fn block(&mut self, id: ResultOrder, why: &mut String) {
+    /// An Undo keeps its result. A Redo gives the refusal a separate result ID.
+    fn block(&mut self, id: ResultOrder, why: &mut String) -> ResultOrder {
         let Some(at) = self.here.iter().position(|a| a.id == id) else {
-            return;
+            return id;
         };
         let act = &mut self.here[at];
         tried(id, !act.applied(), true);
@@ -801,16 +802,25 @@ impl<W: ?Sized> Acts<W> {
         if act.applied() {
             act.refused = Some(why.clone());
             act.dismissed = false;
+            id
         } else {
             let owner = act.owner.clone();
             if let Some(words) = &act.redo_words
                 && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
                 && act.live()
             {
-                why.push_str(match words {
-                    RedoWords::Retry(_) => " Try Redo again or copy the text from Recent actions.",
-                    RedoWords::Copy(_) => " Copy the text from Recent actions.",
-                });
+                match words {
+                    RedoWords::Retry(_)
+                        if why.ends_with(" try again.") || why.ends_with("Try again.") =>
+                    {
+                        why.insert_str(why.len() - " again.".len(), " Redo");
+                        why.push_str(" You can also copy the text from Recent actions.");
+                    }
+                    RedoWords::Retry(_) => {
+                        why.push_str(" Try Redo again or copy the text from Recent actions.");
+                    }
+                    RedoWords::Copy(_) => why.push_str(" Copy the text from Recent actions."),
+                }
                 act.state = State::RefusedRedo {
                     undone,
                     tried: ResultOrder::issue(),
@@ -822,6 +832,7 @@ impl<W: ?Sized> Acts<W> {
             if let Some(owner) = owner {
                 self.owned_by(owner);
             }
+            self.here.last().unwrap().id
         }
     }
 
@@ -898,6 +909,15 @@ pub fn undo<W: ?Sized>(
     acts: impl Fn(&mut W) -> &mut Acts<W>,
     id: ResultOrder,
 ) -> Option<String> {
+    undo_result(world, acts, id).map(|(_, why)| why)
+}
+
+/// Give the keyboard the ID of the refusal so a pane can show it instead.
+pub fn undo_result<W: ?Sized>(
+    world: &mut W,
+    acts: impl Fn(&mut W) -> &mut Acts<W>,
+    id: ResultOrder,
+) -> Option<(ResultOrder, String)> {
     let act = acts(world).here.iter_mut().find(|a| a.id == id);
     let ready = act.filter(|a| match a.state {
         State::UndoneInDraft => false,
@@ -906,10 +926,10 @@ pub fn undo<W: ?Sized>(
     });
     let parts = ready.and_then(|a| Some((a.run.take()?, a.owner.clone(), !a.applied())));
     let Some((mut run, owner, redo)) = parts else {
-        return Some("That change is no longer available.".into());
+        return Some((id, "That change is no longer available.".into()));
     };
     acts(world).changed(REFUSED);
-    let mut why = run(world).err();
+    let why = run(world).err();
     let acts = acts(world);
     let Some(at) = acts.here.iter().position(|a| a.id == id) else {
         tried(id, redo, why.is_some());
@@ -919,13 +939,14 @@ pub fn undo<W: ?Sized>(
             refusal.id = id;
             refusal.owner = owner;
         }
-        return why;
+        return why.map(|why| (id, why));
     };
     let act = &mut acts.here[at];
     act.run = Some(run);
-    if let Some(why) = &mut why {
-        acts.block(id, why);
-    } else if act.waiting.is_none() {
+    if let Some(mut why) = why {
+        return Some((acts.block(id, &mut why), why));
+    }
+    if act.waiting.is_none() {
         tried(id, redo, false);
         if act.kind == Kind::Swap {
             act.moved();
@@ -934,7 +955,7 @@ pub fn undo<W: ?Sized>(
             acts.here.remove(at);
         }
     }
-    why
+    None
 }
 
 #[cfg(test)]

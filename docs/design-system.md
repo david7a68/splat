@@ -322,7 +322,7 @@ Read the part's doc comment and its callers. See
 | Act once per press | [`key_table::once`](../src/gui/kit/key_table.rs) keeps a command key down in this window until release. The window guards Enter and, outside text, Delete and Space | Call it for a letter or digit that acts. In an Enter binding, call `key_table::submitted` when it takes a command. Leave typing and movement alone |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). A long action label fits its pane. Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). A long action label fits its pane. Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. Let the pane report its own refusal once. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. For an empty line in another fixed header, use `kit::results::spare_line`. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Name the file an action changes | [`button::file_choice`](../src/gui/kit/button.rs) wraps the full path beside a short button and puts its effect below | Give the button a distinct accessible name and supply the path and effect |
@@ -491,7 +491,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Mark a free line with `results::spare_line()`. Long results and expanded lists stay at the foot on a press in the editor. Lists on the page leave room to scroll clear of the result. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A failed Undo gives the reason first, then the earlier result. An offered button can shorten its label to fit. The full words stay in its name and appear on hover. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Mark a free line with `results::spare_line()`. Long results and expanded lists stay at the foot on a press in the editor. Lists on the page leave room to scroll clear of the result. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. The window omits the keyboard notice when the pane shows that refusal. A failed Undo gives the reason first, then the earlier result. An offered button can shorten its label to fit. The full words stay in its name and appear on hover. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f).reason_line(action)` | The state, Discard or Cancel, and Save. A blank `reason_line` can hold a short result. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::file_hint(Hsla, file, detail, name)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `file_hint` keeps the filename or a single folder at the end. For a longer path, it shows the path before other details. If the line would lose the first folder or file name, omit the folders between them. Cut a long folder in the middle so its last word stays in view. A short name beside it leaves more room for those folders. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -1296,12 +1296,17 @@ takes back the newest change that still applies. A scene task names its scene. C
 and one task still match. A refused or locked step leaves the key order. Give the reason.
 After separating a copy or using notes as sessions, show a refused Undo or Redo on the Session page
 or in the Notes panel. If both are hidden, show the reason on the current page, even for a late reply.
-A refused Undo keeps its button while a retry can help. If a tracker entry is missing from a readable
+A refused Undo keeps its button while a retry can help. If the page or panel shows that refusal,
+omit the keyboard notice. Check the result ID on the draw after the key press. The DM screen
+can show a refusal in its footer even when the grid has no control for the change.
+If a tracker entry is missing from a readable
 ledger, end just that step (`Acts::forget`) and direct the DM to the history. A refused Redo normally leaves only the reason.
 Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
 
 When Undo takes the DM’s words out of a file, keep them with that step. After a refused Redo,
 **Recent actions** offers **Copy text** on any page, even if the file is missing or the DM dismissed the reason.
+Name Redo in the repair advice once and explain where to copy the text. A refusal has its own
+result ID so the window can tell when the page already shows it.
 Give `Acts::keep_redo` the full text. If the words can change after the act, use `keep_redo_at` with
 the original ticket when Undo takes them out. Use `RedoWords::Copy` for a field value whose action
 ends on refusal. Use `RedoWords::Retry` when the same step can check its target again. After all
@@ -1329,7 +1334,8 @@ For an inventory count or package Apply, the second press also opens the page to
 the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A document and a Find field keep their own
 keys. A note editor keeps them from its first edit on, also when all its edits are taken back. A note with no
-edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
+edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name.
+It uses the page’s order, including a retry after the ordinary steps run out. From there the
 first press always names the action and asks the DM to press again, also when the page shows it. With no action
 left the note says nothing. After **Prep** and **End play** the keys act as on the page until the first edit of
 the note (`note::act_first`). Beside a running fight it keeps both keys always. A text field of one line shares them: the key takes what the DM did
@@ -6121,9 +6127,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Quick-action, Trackers and Due tiles
 
-For Undo and Redo, a tracker action is in view when Trackers is open or the DM can see its own result,
-value or Quick action. The Due tile shows notice actions. Another grid, a hidden tab and an Arrange
-preview do not count.
+For Undo and Redo, a tracker action is in view when Trackers is open or the DM can see its whole
+Undo button, value or Quick action. A Due tile counts only while the text of that notice is in view.
+An empty tile, a clipped control, another grid, a hidden tab and an Arrange preview do not count.
 
 - **Quick actions** shows the tracker actions chosen in its settings, nine at most, one for each digit. The form
   has a checkbox for each action in play and, beside it, the key order with Move up and Move down. The digits 1

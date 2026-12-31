@@ -205,6 +205,14 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
         let editor = root.pages.world.jump.editor(campaign.id, id);
         editor.focus(window, cx);
     });
+    for key in ["ctrl-z", "ctrl-shift-z"] {
+        shell.press(key);
+        named(shell, "Aryn", "no act to take");
+        assert!(
+            shell.read(|root| root.undo.notice.is_none()),
+            "{key} stays silent"
+        );
+    }
     let rename = |shell: &mut Shell| {
         shell.press("f2");
         shell.replace_in("New name", "Arin");
@@ -214,6 +222,15 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
     shell.type_text("The bell rings. ");
     rename(shell);
     named(shell, "Arin", "F2");
+    // Another file at the old path blocks Undo. The same note can retry after the repair.
+    let outside = "# A different Aryn\n";
+    std::fs::write(&old, outside).unwrap();
+    shell.press("ctrl-z ctrl-z");
+    shell.settle();
+    assert!(shell.read_app(|app| app.world_page.files.acts.refused().is_some()));
+    assert_eq!(read_note(&old), outside);
+    std::fs::remove_file(&old).unwrap();
+    named(shell, "Arin", "repair alone changes nothing");
     for (key, name) in [
         ("ctrl-z", "Aryn"),
         ("ctrl-shift-z", "Arin"),
@@ -237,6 +254,10 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
     for press in 1..=4 {
         shell.press("ctrl-z");
         named(shell, "Arin", &format!("press {press} after an edit"));
+        assert!(
+            shell.read(|root| root.undo.notice.is_none()),
+            "text keeps the key"
+        );
     }
     let words = |shell: &mut Shell| {
         let texts = shell.read_app(|app| app.world_notes.clone());
@@ -6214,13 +6235,26 @@ fn world_table_rolls_with_no_marker() {
     let writable = std::fs::metadata(&keepers_path).unwrap().permissions();
     let mut locked = writable.clone();
     locked.set_readonly(true);
-    std::fs::set_permissions(&keepers_path, locked).unwrap();
+    std::fs::set_permissions(&keepers_path, locked.clone()).unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
     assert_eq!(read_note(&keepers_path), unlogged);
     shell.press("ctrl-shift-z");
     assert_eq!(read_note(&keepers_path), unlogged);
     shell.expect_contains("copy the text from Recent actions");
+    let advice = "This file is read only. Make it writable, then try Redo again. You can also copy the text from Recent actions.";
+    let one_refusal = |shell: &mut Shell| {
+        shell.settle();
+        let reasons = shell
+            .visible_words()
+            .filter(|text| text.contains("This file is read only."));
+        assert_eq!(reasons.collect::<Vec<_>>(), [advice]);
+    };
+    one_refusal(&mut shell);
+    assert!(
+        shell.read(|root| root.undo.notice.is_none()),
+        "the reader gives the reason"
+    );
     shell.capture("world-refused-redo__log-read-only__960x1080");
     shell.clip("other".to_owned());
     shell.click_through(&["Recent actions", "Copy text"]);
@@ -6229,7 +6263,42 @@ fn world_table_rolls_with_no_marker() {
         "the Log line remains available while the file is locked",
     );
     assert_eq!(read_note(&keepers_path), unlogged);
+    std::fs::set_permissions(&keepers_path, writable.clone()).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read_note(&keepers_path), unlogged);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&keepers_path), logged);
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    assert_eq!(read_note(&keepers_path), logged);
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&keepers_path), unlogged);
+
+    // The same refusal still needs the keyboard notice when the reader is hidden.
+    std::fs::set_permissions(&keepers_path, locked).unwrap();
+    shell.click("Party");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    shell.press("ctrl-shift-z");
+    one_refusal(&mut shell);
+    assert_eq!(
+        shell.read(|root| root.undo.notice.clone()).as_deref(),
+        Some(advice)
+    );
+    assert_eq!(read_note(&keepers_path), unlogged);
     std::fs::set_permissions(&keepers_path, writable).unwrap();
+    shell.click("World");
+    shell.show_note(keepers);
+    let campaign = shell.campaign().id;
+    shell.update(|root, window, cx| {
+        let editor = root.pages.world.jump.editor(campaign, keepers);
+        editor.focus(window, cx);
+    });
+    assert_eq!(
+        shell.read_root_window(kit::undo_key::Keyboard::of),
+        kit::undo_key::Keyboard::Note
+    );
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
     assert_eq!(read_note(&keepers_path), unlogged);

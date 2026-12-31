@@ -2,7 +2,7 @@ use super::Button;
 use crate::Page::{self, *};
 use crate::design::{
     Acts, ResultOrder,
-    acts::{self, Choice, undo},
+    acts::{self, Choice, undo_result},
 };
 use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
@@ -222,7 +222,7 @@ enum Command<'a> {
     Find(bool, Option<Choice>),
     Refused(bool, Option<Choice>),
     Copies(&'a dyn Fn(ResultOrder, &str, &Arc<str>)),
-    Take(ResultOrder, Option<String>),
+    Take(ResultOrder, Option<(ResultOrder, String)>),
     /// Whether the store has this act, and whether it applies now.
     #[cfg(test)]
     Holds(ResultOrder, Option<bool>),
@@ -239,7 +239,7 @@ impl Command<'_> {
                     show(id, result, text);
                 }
             }
-            Self::Take(id, why) => *why = undo(owner, store, *id),
+            Self::Take(id, why) => *why = undo_result(owner, store, *id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = store(owner).applied(*id),
         }
@@ -259,7 +259,7 @@ impl Command<'_> {
             }
             // A fight stops at its own refused step.
             Self::Refused(..) | Self::Copies(_) => {}
-            Self::Take(id, why) => *why = app.take_run_action(*id),
+            Self::Take(id, why) => *why = app.take_run_action(*id).map(|reason| (*id, reason)),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = run.step_applied(*id),
         }
@@ -323,6 +323,8 @@ pub(crate) struct Keys {
     /// again, also when that press took no act: it met the lock, or a change was still being saved.
     confirmed: Option<ResultOrder>,
     pub notice: Option<String>,
+    /// The pane can show this refusal for the first time on the next draw.
+    refusal: Option<ResultOrder>,
     /// The act that the last press took or named.
     #[cfg(test)]
     pub answered: Option<ResultOrder>,
@@ -440,6 +442,18 @@ pub(super) fn direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
 }
 
 impl SplatRoot {
+    /// A hidden action needs a question. Its answer may already be beside the retry button.
+    pub(crate) fn settle_refusal(&mut self, cx: &Context<Self>) {
+        if self
+            .undo
+            .refusal
+            .take()
+            .is_some_and(|id| super::results::shown_in_pane(cx, id))
+        {
+            self.undo.notice = None;
+        }
+    }
+
     /// A missing note or a changed canvas can hide its pane. Keep Copy in
     /// Recent actions even there, without presenting an undone act as done.
     pub(crate) fn report_redo_copies(&mut self, cx: &Context<Self>) {
@@ -504,7 +518,7 @@ impl SplatRoot {
             }
             Keyboard::EditedField => Keyboard::around(self, window),
             // With nothing to take back the note keeps the key and says nothing.
-            Keyboard::Note if self.newest(redo, false).is_some() => Keyboard::Note,
+            Keyboard::Note if self.next_or_refused(redo, false).is_some() => Keyboard::Note,
             Keyboard::Page if super::field::in_note(window) => Keyboard::Page,
             _ => return,
         };
@@ -566,6 +580,14 @@ impl SplatRoot {
         self.choose(fight, Command::Find(redo, None))
     }
 
+    /// Both the note's key binding and the page must see the same retry.
+    fn next_or_refused(&mut self, redo: bool, fight: bool) -> Option<(Choice, Site, Visit)> {
+        match self.newest(redo, fight) {
+            None if !fight => self.choose(false, Command::Refused(redo, None)),
+            next => next,
+        }
+    }
+
     fn choose(&mut self, fight: bool, mut command: Command<'_>) -> Option<(Choice, Site, Visit)> {
         let locked = self.undo.locked;
         let retry_redo = matches!(command, Command::Refused(true, _));
@@ -594,6 +616,7 @@ impl SplatRoot {
         prior: Option<(ResultOrder, bool)>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.undo.refusal = None;
         let fight = taker == Taker::Fight;
         let covered = taker == (Taker::Latest { asks: true });
         if !fight && (self.app.party.reader.inventory.writing() || self.app.writes_campaign()) {
@@ -604,11 +627,7 @@ impl SplatRoot {
             self.pages.canvas.finish_text();
         }
         let verb = if redo { "redo" } else { "undo" };
-        let mut next = self.newest(redo, fight);
-        if next.is_none() && !fight {
-            next = self.choose(false, Command::Refused(redo, None));
-        }
-        let Some((step, site, visit)) = next else {
+        let Some((step, site, visit)) = self.next_or_refused(redo, fight) else {
             if fight && let Some(label) = self.app.encounters.run()?.retry_label(redo) {
                 return Some(format!("Use “{label}” to try again."));
             }
@@ -666,7 +685,8 @@ impl SplatRoot {
             pages::trackers::show_changed(self, &step.owner);
         }
         // A visible owner already shows the reason.
-        let why = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
+        let (order, why) = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
+        self.undo.refusal = Some(order);
         // A refused Undo keeps its button in its own pane, outside Recent actions.
         if !redo
             && matches!(site, Trackers | History)

@@ -510,10 +510,6 @@ pub(super) fn render(
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
         .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
-        .when(
-            !arranging && kind == Some(&Kind::Due) && root.app.trackers.fault().is_none(),
-            |tile| tile.child(super::tracker_target(root, crate::trackers::Target::Due)),
-        )
         .child(pane);
     let fresh = (key.clone(), root.app.screen.revision());
     let fresh = root.pages.screen.fresh.as_ref() == Some(&fresh);

@@ -730,7 +730,7 @@ pub(crate) fn lookup_host(root: &mut SplatRoot) -> crate::lookup::Host {
 fn tracker_target(root: &SplatRoot, target: crate::trackers::Target) -> impl IntoElement + use<> {
     let shown = root.pages.screen.tracker_targets.clone();
     kit::on_paint(move |bounds, window, _| {
-        if bounds.intersects(&window.content_mask().bounds) {
+        if kit::fully_visible(bounds, window) {
             shown.borrow_mut().push(target);
         }
     })

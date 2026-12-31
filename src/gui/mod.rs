@@ -1352,6 +1352,7 @@ impl Render for SplatRoot {
             column.render(room, side, window, cx)
         });
         pages::run::end_draw(self);
+        self.settle_refusal(cx);
         // Session and the Notes panel already show the reason beside the action.
         if let Some(why) = self.app.sessions.identity_refusal.take()
             && !self.shows_session_results()
