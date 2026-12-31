@@ -2571,6 +2571,20 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert!(bench.read(path).contains(&copied.to_string()));
     bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
+
+    // A later Splat write ends the receipt for the copy, even if the words come back.
+    bench.open(path);
+    bench.library.campaign_links(&index);
+    bench.library.copy_linked(id, &bench.campaigns);
+    let copy = bench.module.path.join("Wolf.md");
+    let saved = fs::read(&copy).unwrap();
+    let both = bench.files();
+    use splat_campaign::file_batch::write;
+    write(&copy, Some(&saved), b"Later words.").unwrap();
+    write(&copy, Some(b"Later words."), &saved).unwrap();
+    let why = bench.undo("Undo copy Woods/Wolf.md to Test/Wolf.md");
+    assert!(why.is_some_and(|why| why.contains("Wolf.md changed on disk")));
+    assert_eq!(bench.files(), both);
 }
 
 #[test]

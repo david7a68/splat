@@ -6783,19 +6783,20 @@ fn share_to_package() {
         read(&file),
         one.replace(&east.to_string(), &replacement.to_string())
     );
-    // West cannot undo the shared rule while it still points to East's copy.
-    let linked = read(&file);
-    let undo_west = "Undo copy West/Guard.md to Ashen Marches/Guard 2.md";
-    shell.click(undo_west);
-    shell.expect_contains("Gate duty.md changed on disk");
-    assert_eq!(read(&file), linked);
-    assert_eq!(read(&second), western);
-    assert_eq!(read(&third), eastern);
     shell.click("Undo copy East/Guard.md to Ashen Marches/Guard 3.md");
     loaded(&mut shell);
     assert!(!third.exists());
     assert_eq!(read(&second), western);
     assert_eq!(read(&file), one);
+    // The later Undo restored the host. A new outside edit must still stop the earlier one.
+    let undo_west = "Undo copy West/Guard.md to Ashen Marches/Guard 2.md";
+    let changed = format!("{one}\nThe gate stays closed.");
+    std::fs::write(&file, &changed).unwrap();
+    shell.click(undo_west);
+    shell.expect_contains("Gate duty.md changed on disk");
+    assert_eq!(read(&file), changed);
+    assert_eq!(read(&second), western);
+    std::fs::write(&file, &one).unwrap();
     shell.click(undo_west);
     loaded(&mut shell);
     assert!(!second.exists());
