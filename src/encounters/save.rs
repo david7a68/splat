@@ -1,8 +1,9 @@
 //! The one write path of an encounter, its groups and a group alone.
 
 use super::*;
+use crate::encounter_run::PlanPlace;
 use crate::encounter_settings::CombatFolder;
-use crate::file_batch::{Change, FileAct};
+use crate::file_batch::{Change, DeletedNote, FileAct, NoteDeletion, Print, holds};
 use splat_content_ui::requests::{Ask, EncounterRenamed};
 use splat_session_records::encounters::{PlannedIn, file_link};
 
@@ -75,12 +76,53 @@ impl Doc<Team> {
     }
 }
 
+/// One save attempt. A question never enters the draft or its backup.
+pub struct PendingSave {
+    editor: Uuid,
+    plans: Vec<NoteDeletion>,
+    pub(super) start: Option<(bool, Option<PlanPlace>)>,
+}
+
+impl PendingSave {
+    pub fn question(&self) -> Option<&NoteDeletion> {
+        self.plans.iter().find(|plan| plan.needs_confirmation())
+    }
+
+    pub fn confirm(&mut self, plan: &NoteDeletion) {
+        if let Some(next) = self.plans.iter_mut().find(|note| note.needs_confirmation()) {
+            *next = plan.clone();
+        }
+    }
+
+    pub fn planned(&self) -> Option<Uuid> {
+        Some(self.start.as_ref()?.1.as_ref()?.session)
+    }
+}
+
+enum Outcome {
+    Confirm(Vec<NoteDeletion>),
+    Saved(FileAct, Vec<(Doc<Team>, DeletedNote)>),
+}
+
 impl Encounter {
+    /// A list command starts from a file, with no editor removals.
     pub(super) fn save(
         &mut self,
         campaign: &Campaign,
         snapshot: &Snapshot,
     ) -> Result<FileAct, String> {
+        match self.save_with_groups(campaign, snapshot, Some(Vec::new()))? {
+            Outcome::Saved(act, _) => Ok(act),
+            Outcome::Confirm(_) => unreachable!("a list command supplies an empty deletion plan"),
+        }
+    }
+
+    fn save_with_groups(
+        &mut self,
+        campaign: &Campaign,
+        snapshot: &Snapshot,
+        approved: Option<Vec<NoteDeletion>>,
+    ) -> Result<Outcome, String> {
         let root = &campaign.path;
         let files = disk::Files::new(root, snapshot)?;
         self.doc.check_disk(&files)?;
@@ -116,30 +158,48 @@ impl Encounter {
                 texts.insert(group.id, text);
             }
         }
-        for group in &self.deleted {
-            if group.baseline.is_some() {
-                snapshot.check_destination(&group.path)?;
-                changes.push(group.deletion(campaign, &files)?);
-            }
+        let mut notes = Vec::new();
+        for group in self.deleted.iter().filter(|g| g.baseline.is_some()) {
+            snapshot.check_destination(&group.path)?;
+            notes.push(group.deletion(campaign, &files)?);
         }
-        let act = write(changes)?;
+        let plans = match approved {
+            Some(plans) => plans,
+            None => {
+                let mut plans = Vec::new();
+                for note in &notes {
+                    let bytes = note.before.as_deref().expect("a saved group");
+                    holds(&note.path, Some(bytes)).map_err(|why| why.words(&note.path))?;
+                    plans.push(NoteDeletion::new(&note.path, Print::of(bytes)));
+                }
+                if plans.iter().any(NoteDeletion::needs_confirmation) {
+                    return Ok(Outcome::Confirm(plans));
+                }
+                plans
+            }
+        };
+        let (act, removed) = write(changes, notes, &plans)?;
         self.is_saved(text, snapshot);
         for group in &mut self.groups {
             if let Some(text) = texts.remove(&group.id) {
                 group.is_saved(text, snapshot);
             }
         }
-        self.deleted.clear();
-        Ok(act)
+        let groups = self.deleted.drain(..).filter(|g| g.baseline.is_some());
+        Ok(Outcome::Saved(act, groups.zip(removed).collect()))
     }
 }
 
-fn write(changes: Vec<Change>) -> Result<FileAct, String> {
+fn write(
+    changes: Vec<Change>,
+    notes: Vec<Change>,
+    plans: &[NoteDeletion],
+) -> Result<(FileAct, Vec<DeletedNote>), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(error) = FAIL_NEXT_WRITE.with(std::cell::RefCell::take) {
         return Err(error);
     }
-    FileAct::write(changes)
+    NoteDeletion::delete_batch(changes, notes, plans)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -303,12 +363,43 @@ impl Encounters {
         }
     }
 
+    pub fn take_group_save(&mut self) -> Option<PendingSave> {
+        self.pending_save.take()
+    }
+
+    /// The dialog holds the plans for this attempt alone. Re-enter the normal
+    /// save or start path to check the editor, the run and every file again.
+    pub fn finish_group_save(&mut self, pending: PendingSave) {
+        if self
+            .open
+            .draft
+            .as_ref()
+            .is_none_or(|draft| draft.key != pending.editor)
+        {
+            return;
+        }
+        if let Some(plan) = pending.question() {
+            self.keep_group(plan.path());
+        } else if let Some((another, place)) = pending.start {
+            if let Some(active) = self.active.clone() {
+                self.start_from(another, &active, place, Some(pending.plans));
+            }
+        } else {
+            self.save_with(Some(pending.plans));
+        }
+    }
+
     /// Save the open editor.
     pub fn save(&mut self) -> bool {
+        self.save_with(None)
+    }
+
+    pub(super) fn save_with(&mut self, approved: Option<Vec<NoteDeletion>>) -> bool {
+        self.pending_save = None;
         let saved = if self.open.group.is_some() {
             self.try_save_group()
         } else {
-            self.try_save_draft()
+            self.try_save_draft(approved)
         };
         let done = saved.is_ok();
         self.open.saved = match saved {
@@ -323,7 +414,10 @@ impl Encounters {
         done
     }
 
-    fn try_save_draft(&mut self) -> Result<(), Option<String>> {
+    fn try_save_draft(
+        &mut self,
+        approved: Option<Vec<NoteDeletion>>,
+    ) -> Result<(), Option<String>> {
         let campaign = self.read_now()?;
         let (Some(snapshot), Some(draft)) = (&mut self.snapshot, &mut self.open.draft) else {
             return Err(Some(STILL_READING.into()));
@@ -334,7 +428,17 @@ impl Encounters {
         let was = draft.baseline.is_some().then(|| draft.saved_form());
         let was = was.map(|form| form.name.clone());
         let new = was.is_none();
-        let act = draft.save(&campaign, snapshot)?;
+        let (act, removed) = match draft.save_with_groups(&campaign, snapshot, approved)? {
+            Outcome::Saved(act, removed) => (act, removed),
+            Outcome::Confirm(plans) => {
+                self.pending_save = Some(PendingSave {
+                    editor: draft.key,
+                    plans,
+                    start: None,
+                });
+                return Err(None);
+            }
+        };
         self.asks.extend(was.and_then(|was| {
             renamed(
                 &self.plans,
@@ -376,6 +480,12 @@ impl Encounters {
         if let Some((id, name, path)) = made {
             self.created(id, name, path, act);
         }
+        if !removed.is_empty() {
+            for (group, note) in removed {
+                self.deleted_group(own, group, note);
+            }
+            self.reading.want();
+        }
         Ok(())
     }
 
@@ -393,7 +503,7 @@ impl Encounters {
         let old = group.baseline.is_some().then(|| group.saved_form());
         let was = old.filter(|old| old.more.encounter.is_none());
         let was = was.map(|old| old.name.trim().to_owned());
-        write(vec![group.change(&campaign, Some(&text))?])?;
+        write(vec![group.change(&campaign, Some(&text))?], Vec::new(), &[])?;
         group.is_saved(text, snapshot);
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
@@ -430,7 +540,19 @@ impl Encounters {
             Some((group.id, view))
         });
         own.chain(groups)
-            .map(|(id, view)| (id, view.with_error(self.save_error())))
+            .map(|(id, mut view)| {
+                if view.differences.is_ok()
+                    && let Some(draft) = &self.open.draft
+                {
+                    for group in draft.deleted.iter().filter(|g| g.baseline.is_some()) {
+                        view.facts.push(format!(
+                            "Saving also deletes the group file {}.",
+                            group.path
+                        ));
+                    }
+                }
+                (id, view.with_error(self.save_error()))
+            })
             .collect()
     }
 
