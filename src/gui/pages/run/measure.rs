@@ -53,8 +53,8 @@ pub(super) fn fit_name_at(
         .unwrap_or_else(|| cut(1))
 }
 
-/// The act and its creature. When a number competes with the start of a name, let the
-/// Undo icon stand for the word. Only cut the act as a last resort, never inside a number.
+/// Let the Undo icon stand for the word before cutting the act or the start of a name.
+/// Never cut inside a number.
 pub(super) fn fit_step(
     window: &Window,
     whole: String,
@@ -77,7 +77,7 @@ pub(super) fn fit_step(
         let start: String = head.chars().take(3).collect();
         width(window, Type::Body, &format!("{start}…{mark}"))
     };
-    let prefix = if !mark.is_empty()
+    let prefix = if !who.is_empty()
         && width(window, Type::Body, &format!("Undo: {act}, ")) + minimum > room
     {
         ""
