@@ -111,47 +111,24 @@ impl Neighbours {
             let by = by.saturating_abs();
             by <= self.reach && line.is_none_or(|line| by < line.abs())
         });
-        gaps.sort_by_key(|by| by.abs());
+        gaps.sort_by_key(|by| (by.abs(), *by));
+        gaps.dedup();
         let shows = |by: &i32| !self.beside(held.moved(*by, down), down).guides().is_empty();
         gaps.into_iter().find(shows).or(line).unwrap_or(0)
     }
 
-    /// The frames before and after this one in its row, or in its column.
+    /// The other frames of the row of this one, or of its column.
     fn beside(&self, held: Held, down: bool) -> Beside<'_> {
-        let frame = held.frame;
-        let own = Span::of(frame, down);
-        let across = Span::of(frame, !down);
-        let row: Vec<_> = (self.frames.iter())
-            .filter(|other| Span::of(**other, !down).meets(across).is_some())
-            .map(|other| (Span::of(*other, down), *other))
-            .filter(|(span, _)| span.size() >= self.least)
-            .collect();
-        let meets = |one: Frame, other: Frame| {
-            let across = Span::of(one, !down).meets(Span::of(other, !down));
-            across.is_some()
-        };
-        let last = |to: i32, of: Frame| {
-            let before = row.iter().filter(|(span, _)| span.end <= to);
-            let before = before.filter(|(_, other)| meets(*other, of));
-            before.max_by_key(|(span, _)| span.end).copied()
-        };
-        let next = |from: i32, of: Frame| {
-            let after = row.iter().filter(|(span, _)| span.start >= from);
-            let after = after.filter(|(_, other)| meets(*other, of));
-            after.min_by_key(|(span, _)| span.start).copied()
-        };
-        // A frame that is only just over the edge of another one is still beside it.
-        let whole = held.whole(down);
-        let before = last(own.start.saturating_add(self.reach), frame).filter(|_| whole);
-        let after = next(own.end.saturating_sub(self.reach), frame).filter(|_| whole);
+        let own = Placed::of(held, down);
+        let others = self.frames.iter().map(|frame| {
+            let drawn = self.drawn(*frame);
+            Placed::of(self.held(*frame, drawn), down)
+        });
         Beside {
             near: self,
-            own: (own, frame),
+            own,
             down,
-            before,
-            after,
-            last: before.and_then(|(span, before)| last(span.start, before)),
-            next: after.and_then(|(span, after)| next(span.end, after)),
+            row: others.filter(|other| other.meets(own).is_some()).collect(),
         }
     }
 
@@ -216,59 +193,108 @@ impl Span {
     }
 }
 
-type Placed = (Span, Frame);
+/// A frame on the axis of a gap.
+#[derive(Clone, Copy)]
+struct Placed {
+    along: Span,
+    across: Span,
+    /// Whether its end is where the DM sees it. Its start always is.
+    whole: bool,
+}
 
-/// A frame that moves, and the two frames on each side of it.
+impl Placed {
+    fn of(held: Held, down: bool) -> Self {
+        Self {
+            along: Span::of(held.frame, down),
+            across: Span::of(held.frame, !down),
+            whole: held.whole(down),
+        }
+    }
+
+    /// The part of the row that both are in.
+    fn meets(self, other: Self) -> Option<Span> {
+        self.across.meets(other.across)
+    }
+
+    /// The space from this frame to the next, if they stand apart.
+    fn gap(self, to: Self) -> Option<i32> {
+        let gap = to.along.start.saturating_sub(self.along.end);
+        (gap > 0).then_some(gap)
+    }
+}
+
+/// A gap that can show: its size, and the line across it.
+type Gap = (i32, Frame);
+
+/// A frame that moves, and the others of its row.
 struct Beside<'a> {
     near: &'a Neighbours,
     own: Placed,
     down: bool,
-    last: Option<Placed>,
-    before: Option<Placed>,
-    after: Option<Placed>,
-    next: Option<Placed>,
-}
-
-/// The space from one frame to the next, if they stand apart.
-fn gap(from: Option<Placed>, to: Option<Placed>) -> Option<i32> {
-    let gap = to?.0.start.saturating_sub(from?.0.end);
-    (gap > 0).then_some(gap)
+    row: Vec<Placed>,
 }
 
 impl Beside<'_> {
+    /// A frame that is only just over the edge of another one is still beside it.
+    fn before(&self) -> impl Iterator<Item = Placed> {
+        let to = self.own.along.start.saturating_add(self.near.reach);
+        let row = self.row.iter().copied();
+        row.filter(move |other| other.along.end <= to)
+    }
+
+    fn after(&self) -> impl Iterator<Item = Placed> {
+        let from = self.own.along.end.saturating_sub(self.near.reach);
+        let row = self.row.iter().copied();
+        row.filter(move |other| other.along.start >= from)
+    }
+
+    /// The nearest frame before this one.
+    fn last(&self, of: Placed) -> Option<Placed> {
+        let row = self.row.iter().copied();
+        let row = row.filter(|other| other.along.end <= of.along.start);
+        let row = row.filter(|other| other.meets(of).is_some());
+        row.max_by_key(|other| other.along.end)
+    }
+
+    fn next(&self, of: Placed) -> Option<Placed> {
+        let row = self.row.iter().copied();
+        let row = row.filter(|other| other.along.start >= of.along.end);
+        let row = row.filter(|other| other.meets(of).is_some());
+        row.min_by_key(|other| other.along.start)
+    }
+
     /// To the gap that a new card gets, to the gap that the row has already, and to the middle.
     fn moves(&self) -> Vec<i32> {
-        let own = self.own.0;
+        let own = self.own.along;
         let start = |at: i32| at.saturating_sub(own.start);
         let end = |at: i32| at.saturating_sub(own.end);
         let arrow = (!self.down).then_some(ARROW_GAP);
-        let after_last = self.before.into_iter().flat_map(move |(before, _)| {
-            let gaps = [Some(GAP), arrow, gap(self.last, self.before)];
-            gaps.into_iter()
-                .flatten()
-                .map(move |gap| start(before.end.saturating_add(gap)))
-        });
-        let before_next = self.after.into_iter().flat_map(move |(after, _)| {
-            let gaps = [Some(GAP), arrow, gap(self.after, self.next)];
-            gaps.into_iter()
-                .flatten()
-                .map(move |gap| end(after.start.saturating_sub(gap)))
-        });
-        let room = gap(self.before, self.after).filter(|room| *room > own.size());
-        let middle = room.zip(self.before);
-        let middle = middle
-            .map(|(room, (before, _))| start(before.end.saturating_add((room - own.size()) / 2)));
-        after_last.chain(before_next).chain(middle).collect()
+        let mut moves = Vec::new();
+        for before in self.before() {
+            let same = self.last(before).and_then(|last| last.gap(before));
+            let gaps = [Some(GAP), arrow, same].into_iter().flatten();
+            moves.extend(gaps.map(|gap| start(before.along.end.saturating_add(gap))));
+            let rooms = self.after().filter_map(|after| before.gap(after));
+            let rooms = rooms.filter(|room| *room > own.size());
+            moves.extend(
+                rooms.map(|room| start(before.along.end.saturating_add((room - own.size()) / 2))),
+            );
+        }
+        for after in self.after() {
+            let same = self.next(after).and_then(|next| after.gap(next));
+            let gaps = [Some(GAP), arrow, same].into_iter().flatten();
+            moves.extend(gaps.map(|gap| end(after.along.start.saturating_sub(gap))));
+        }
+        moves
     }
 
-    /// The gap between two frames of one row, with where its line goes. No other card is in it.
-    fn open(&self, from: Option<Placed>, to: Option<Placed>) -> Option<(i32, Frame)> {
-        let size = gap(from, to)?;
-        let ((before, one), (after, other)) = from.zip(to)?;
-        let across = Span::of(one, !self.down).meets(Span::of(other, !self.down))?;
+    /// The gap between two frames of one row. Both its ends show, and no other card is in it.
+    fn open(&self, from: Placed, to: Placed) -> Option<Gap> {
+        let size = from.gap(to).filter(|_| from.whole)?;
+        let across = from.meets(to)?;
         let room = Span {
-            start: before.end,
-            end: after.start,
+            start: from.along.end,
+            end: to.along.start,
         };
         let inside = |frame: &Frame| {
             let frame = self.near.drawn(*frame);
@@ -279,7 +305,7 @@ impl Beside<'_> {
             return None;
         }
         let at = across.start.saturating_add(across.size() / 2);
-        Some((size, self.line(before.end, at, size, 0)))
+        Some((size, self.line(room.start, at, size, 0)))
     }
 
     fn line(&self, along: i32, across: i32, long: i32, wide: i32) -> Frame {
@@ -301,30 +327,32 @@ impl Beside<'_> {
 
     /// A line across each gap that is the same as another one, or that a new card gets.
     fn guides(&self) -> Vec<Frame> {
-        let own = Some(self.own);
-        let last = self.open(self.last, self.before);
-        let left = self.open(self.before, own);
-        let right = self.open(own, self.after);
-        let next = self.open(self.after, self.next);
-        let size = |gap: Option<(i32, Frame)>| gap.map(|(size, _)| size);
-        let usual = |gap| size(gap) == Some(GAP) || !self.down && size(gap) == Some(ARROW_GAP);
-        // The middle of an odd space is one unit off.
-        let same = |one, other, off| {
-            let sizes = size(one).zip(size(other));
-            sizes.is_some_and(|(one, other)| (one - other).abs() <= off)
+        let own = self.own;
+        let left = self.before().filter_map(|before| {
+            let last = self.last(before).and_then(|last| self.open(last, before));
+            Some((self.open(before, own)?, last))
+        });
+        let right = self.after().filter_map(|after| {
+            let next = self.next(after).and_then(|next| self.open(after, next));
+            Some((self.open(own, after)?, next))
+        });
+        let (left, right): (Vec<_>, Vec<_>) = (left.collect(), right.collect());
+        let usual = |size| size == GAP || !self.down && size == ARROW_GAP;
+        let shown = |side: &[(Gap, Option<Gap>)], other: &[(Gap, Option<Gap>)]| {
+            let mut shown = Vec::new();
+            for (gap, beyond) in side {
+                let same = beyond.filter(|beyond| beyond.0 == gap.0);
+                // The middle of an odd space is one unit off.
+                let middle = other.iter().any(|(other, _)| (other.0 - gap.0).abs() <= 1);
+                if same.is_some() || middle || usual(gap.0) {
+                    shown.push(*gap);
+                }
+                shown.extend(same);
+            }
+            shown
         };
-        let middle = same(left, right, 1);
-        let after_last = same(last, left, 0);
-        let before_next = same(next, right, 0);
-        let lines = [
-            (after_last, last),
-            (middle || after_last || usual(left), left),
-            (middle || before_next || usual(right), right),
-            (before_next, next),
-        ];
-        let shown = lines
-            .into_iter()
-            .filter_map(|(shown, gap)| gap.filter(|_| shown));
+        let shown = [shown(&left, &right), shown(&right, &left)].concat();
+        let shown = shown.into_iter();
         // The marks at its ends tell it from an arrow.
         let mark = self.near.reach;
         let marked = shown.flat_map(|(size, line)| {

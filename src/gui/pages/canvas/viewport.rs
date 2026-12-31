@@ -289,6 +289,11 @@ impl State {
     }
 
     #[cfg(test)]
+    pub(super) fn snapped(&self) -> usize {
+        self.layout.as_ref().unwrap().snapped.get()
+    }
+
+    #[cfg(test)]
     pub(super) fn arrow_checks(&self) -> usize {
         self.layout.as_ref().unwrap().arrow_checks.get()
     }
@@ -597,6 +602,8 @@ fn neighbours(root: &SplatRoot, lead: &Card, moves: impl Fn(&Card) -> bool) -> N
     }
     let view = Bounds::new(Point::default() - tab.view.scroll.offset(), layout.room);
     let cards = layout.visible(&tab.board, view, None, None);
+    #[cfg(test)]
+    layout.snapped.set(layout.examined.get());
     let others = cards
         .iter()
         .filter(|card| card.is_group() == lead.is_group() && !moves(card) && !covered(root, card));
