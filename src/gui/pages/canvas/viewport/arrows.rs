@@ -620,24 +620,11 @@ impl EndDrag {
         if !inside || !matches!(root.pages.canvas.mode, Mode::Browse) {
             return;
         }
-        if let Err(why) = unchanged(root, self.other.revision, "Move the arrow again.") {
-            return page::error(root, why);
-        }
         // On empty space and on the card of its other end, the arrow goes back.
-        let Some(card) = card_at(layout, cards, at, window).filter(|card| card.id != self.other.id)
-        else {
-            return;
-        };
-        let side = side_at(layout.rect(card), at);
-        let End { index, start } = self.end;
-        let state = &mut root.pages.canvas;
-        let moved = state.change(|board| {
-            let id = board.edges()[index].id.clone();
-            board.move_end(&id, start, &card.id, side)
-        });
-        if moved.is_some() {
-            state.resume();
-        }
+        let target = card_at(layout, cards, at, window)
+            .filter(|card| card.id != self.other.id)
+            .map(|card| (card.id.as_str(), side_at(layout.rect(card), at)));
+        self.end.move_to(root, self.other.revision, target);
     }
 }
 
@@ -1171,7 +1158,7 @@ const ACTIONS: [(&str, &str, Action); 3] = [
     ("Remove arrow", icons::REMOVE, Action::Remove),
 ];
 
-/// The open menu of one arrow: its actions, or the colours or the heads that it opens.
+/// The open menu of one arrow, including its colours, heads and sides.
 fn open_menu(
     root: &SplatRoot,
     arrow: Seen,
@@ -1183,7 +1170,27 @@ fn open_menu(
     let act =
         |action| cx.listener(move |root, _: &gpui::ClickEvent, _, cx| arrow.act(root, action, cx));
     let part = |part: &str| named(&format!("edge-{part}-{:?}", arrow.revision), &edge.id);
-    let [colors, heads] = ["colour", "heads"].map(part);
+    let [colors, heads, start, end] = ["colour", "heads", "start", "end"].map(part);
+    for (id, start, side) in [(&start, true, edge.from_side), (&end, false, edge.to_side)] {
+        if kit::menu::is_open(id, window, cx) {
+            let tip = kit::secondary_text("Choose a side, then a card.").px(S).py(XS);
+            let layer = kit::LayerMenu::new(id.clone()).top(tip);
+            let items = page::controls::SIDES.into_iter().flatten().map(|choice| {
+                let item = kit::MenuItem::new(page::controls::side_name(choice));
+                let moving = MoveEnd {
+                    revision: arrow.revision,
+                    end: End { index: arrow.index, start },
+                    side: choice,
+                };
+                item.checked(side == Some(choice)).on_click(cx.listener(move |root, _, window, cx| {
+                    root.pages.canvas.viewport().move_picker = Some(moving);
+                    kit::picker::open(page::controls::MOVE, window, cx);
+                    cx.notify();
+                }))
+            });
+            return Some(items.fold(layer, kit::LayerMenu::item));
+        }
+    }
     if kit::menu::is_open(&colors, window, cx) {
         let choose = |code| act(Action::Color(code));
         return Some(colors_menu(colors, Some(edge.color.as_deref()), choose));
@@ -1217,6 +1224,8 @@ fn open_menu(
         kit::MenuItem::new("Reverse").on_click(act(Action::Reverse)),
         next("Arrow colour…", colors),
         next("Heads…", heads),
+        next("Move start…", start).detail(page::controls::card_name(root, &edge.from)),
+        next("Move end…", end).detail(page::controls::card_name(root, &edge.to)),
         remove.key("Delete").removal().rule_before(),
     ];
     let layer = kit::LayerMenu::new(menu);
@@ -1311,7 +1320,7 @@ impl Seen {
             Action::Edit => {
                 let field = page::Field::Arrow {
                     ends,
-                    edge: Some(edge.id),
+                    edge: edge.id.into(),
                 };
                 state.open_form(field, edge.label);
             }

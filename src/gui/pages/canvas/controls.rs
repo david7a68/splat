@@ -1,6 +1,6 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
-use crate::canvas::{Card, Clip, Content, Frame};
+use crate::canvas::{Card, Clip, Content, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -10,6 +10,20 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
+pub(super) const MOVE: &str = "canvas-move-end";
+pub(super) const SIDES: [Option<Side>; 5] = [
+    None, Some(Side::Left), Some(Side::Right), Some(Side::Top), Some(Side::Bottom),
+];
+
+pub(super) fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Left => "Left",
+        Side::Right => "Right",
+        Side::Top => "Top",
+        Side::Bottom => "Bottom",
+    }
+}
+
 pub(super) const CARDS_WIDTH: Pixels = px(112.);
 const REMOVE: &str = "Remove from canvas";
 
@@ -335,7 +349,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
-            let saved = edge.as_ref().zip(board(root));
+            let saved = edge.id().zip(board(root));
             let saved = saved.and_then(|(id, board)| ends.edge(board, id));
             let sign = saved.map_or("→", crate::canvas::Edge::sign);
             // Another program can turn the arrow around while the form is open.
@@ -345,7 +359,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             let heading = format!("{from} {sign} {to}");
             (
                 heading,
-                if edge.is_some() {
+                if edge.id().is_some() {
                     "Save label"
                 } else {
                     "Add arrow"
@@ -358,6 +372,25 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => "World note name",
         Field::Group(_) => "Group name",
         _ => "Canvas name",
+    };
+    let side = match field {
+        Field::Arrow { edge: super::Arrow::New(side), .. } => {
+            let name = |side: Option<Side>| side.map_or("Automatic", side_name);
+            let pick = kit::Dropdown::keyed(
+                "canvas-start-side",
+                "Start side",
+                SIDES.map(|side| (side, name(side))),
+                Some(side),
+            ).trigger_label(side, format!("Start side · {}", name(side)));
+            Some(pick.density(Density::Read).on_select(kit::on_edit(cx, |root: &mut SplatRoot, side| {
+                if let Some(form) = root.pages.canvas.form_mut()
+                    && let Field::Arrow { edge: super::Arrow::New(start), .. } = &mut form.field
+                {
+                    *start = *side;
+                }
+            })))
+        }
+        _ => None,
     };
     let (ok, warning) = match replacement {
         Some((replace, why)) => (
@@ -395,6 +428,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     } else {
         form.child(kit::secondary_text(heading).truncate())
             .child(input)
+            .children(side)
     };
     let warning = warning.map(|why| kit::Message::new(kit::Tone::Warning, why).small());
     let form = form
@@ -832,26 +866,40 @@ pub(super) fn card_picker(
         Some((cards.source?, &cards.choices))
     })
     .row_at(|root, at| root.pages.canvas.cards.rows[at].clone());
-    if picking && let Some(id) = selected(root) {
-        choices = choices.excluding(id.to_owned());
-    }
-    let (label, value) = match picking {
-        true => ("Choose target", "Target"),
-        false => ("Find a card", "Find a card"),
+    let tab = root.pages.canvas.tab().expect("a picker on a canvas");
+    let moving = tab.view.move_picker;
+    let mut heading = None;
+    let (key, label, value) = if let Some((other, words)) = moving.and_then(|m| m.choices(&tab.board)) {
+        choices = choices.excluding(other.to_owned());
+        heading = Some(words);
+        (MOVE, "Move arrow", "Move arrow")
+    } else if picking {
+        if let Some(id) = selected(root) {
+            choices = choices.excluding(id.to_owned());
+        }
+        (CARDS, "Choose target", "Target")
+    } else {
+        (CARDS, "Find a card", "Find a card")
     };
-    kit::Picker::new(CARDS, label, choices, cx)
+    let mut picker = kit::Picker::new(key, label, choices, cx)
         .one_line()
         .search_name("Find by name, type or file")
         .chosen(value, None)
         .density(Density::Read)
-        .width(CARDS_WIDTH)
-        .on_pick(|root, pick, _, cx| {
-            if let kit::Pick::Row(id) = pick {
-                super::jump(root, None, &id);
-                cx.notify();
+        .width(CARDS_WIDTH);
+    if let Some(heading) = heading {
+        picker = picker.search_heading(heading);
+    }
+    picker.on_pick(move |root, pick, _, cx| {
+        if let kit::Pick::Row(id) = pick {
+            match moving {
+                Some(moving) => moving.apply(root, &id),
+                None => super::jump(root, None, &id),
             }
-            kit::Answer::Took
-        })
+            cx.notify();
+        }
+        kit::Answer::Took
+    })
 }
 
 /// Only the current step of this canvas can move out of the footer.
@@ -1131,7 +1179,19 @@ pub(super) fn render(
         .item(kit::MenuItem::new("Duplicate canvas…").on_click(copy))
         .item(kit::MenuItem::new("Reload canvases").on_click(reload))
         .item(removal_item().on_click(remove));
-    if kit::menu::is_open(&CARDS.into(), window, cx) {
+    let moving = kit::menu::is_open(&MOVE.into(), window, cx);
+    if !moving {
+        root.pages.canvas.viewport().move_picker = None;
+    } else if let Some(tab) = root.pages.canvas.tab()
+        && tab.view.move_picker.is_some_and(|m| !m.current(&tab.board))
+    {
+        let name = tab.board.name();
+        let reason = format!("{name}.canvas changed. Move the arrow again.");
+        root.pages.canvas.viewport().move_picker = None;
+        super::error(root, reason);
+        kit::menu::close_open_popup(window, cx);
+    }
+    if moving || lists_cards(window, cx) {
         index_cards(root);
     }
     let cards = card_controls(root, cx);

@@ -399,7 +399,11 @@ fn canvas_layout() {
             shell.insert_text("Iron Factors");
             shell.press("enter");
             let label = shell.expect_unclipped("Arrow label (optional)").center();
-            shell.expect_unclipped("Add arrow");
+            let side = shell.expect_unclipped("Start side");
+            assert!(side.top() > label.y && side.size.height >= px(24.));
+            let add = shell.expect_unclipped("Add arrow");
+            assert!(side.bottom() <= add.top());
+            let beside_label = whole_targets_where("Card ", area, |title| !side.union(&add).intersects(&title));
             assert_eq!(shell.expect_unclipped("Canvas area"), area);
             assert_eq!(shell.expect_unclipped("Card Mara Venn").origin, card.origin);
             shell.capture_step("world-canvas__arrow-label");
@@ -484,7 +488,7 @@ fn canvas_layout() {
             shell.choose_menu("More actions for The crossing", "Reload canvases");
             let switch = shell.expect_unclipped("Choose canvas");
             shell.capture_step("world-canvas-28__overflow");
-            let around = (around, linked);
+            let around = (around, linked, beside_label);
             (titles, beside, name.size.width, switch.size.width, around)
         },
     );
@@ -495,6 +499,10 @@ fn canvas_layout() {
     assert!(
         views.minimum.4.1 < views.desktop.4.1 && views.desktop.4.1 < views.full_4k.4.1,
         "and beside the search for the end of an arrow: {views:?}"
+    );
+    assert!(
+        views.minimum.4.2 < views.desktop.4.2 && views.desktop.4.2 < views.full_4k.4.2,
+        "more card titles stay clear of the arrow controls: {views:?}"
     );
     let titles = [&views.minimum, &views.narrow, &views.desktop].map(|view| view.0);
     assert!(views.full_4k.2 <= px(240.), "canvas name spans the page");
@@ -3716,11 +3724,19 @@ fn cards_and_arrows_by_key_and_menu() {
     assert_eq!(read(&mut shell, BOARD), original);
     shell.click_through(&["Draw arrow", "Card Old quay"]);
     shell.type_text("Owns it?");
+    shell.press("tab");
+    shell.expect_focus("Start side");
+    shell.press("enter end");
+    shell.expect_focus(Query::menu("Bottom"));
+    shell.press("enter shift-tab");
+    shell.expect_focus("Arrow label (optional)");
     shell.press("enter");
     let drawn = board(&mut shell);
     let edge = drawn.edges().last().unwrap();
     let ends = (&*edge.from, &*edge.to, &*edge.label);
     assert_eq!(ends, ("guild", "quay", "Owns it?"));
+    assert_eq!(edge.from_side, Some(crate::canvas::Side::Bottom));
+    assert_eq!(edge.to_side, Some(crate::canvas::Side::Left));
 
     // The search keeps its words, and Cancel gives the view and the caret back.
     shell.press("ctrl-n");
@@ -6589,6 +6605,22 @@ fn back_and_forward_follow_the_cards() {
         let expect = |shell: &mut Shell, id: &str, why: &str| {
             assert_eq!(selected(shell).as_deref(), Some(id), "{why} in {page}");
         };
+        // Start with the keyboard on the source. Neither host needs a drag to move an end.
+        let saved = read(&mut shell, BOARD);
+        shell.click("Card Mara Venn");
+        shell.press("shift-f10 end up enter");
+        shell.expect_unclipped(Query::menu("Move end…"));
+        shell.press("end up enter home down down enter");
+        shell.expect_focus("Find by name, type or file");
+        shell.expect_words("Move end to the top of…");
+        shell.insert_text("Old quay");
+        shell.press("enter");
+        let changed = board(&mut shell);
+        let moved = changed.edges().last().unwrap();
+        assert_eq!((&*moved.from, &*moved.to, &*moved.label), ("mara", "quay", "Paid?"));
+        assert_eq!(moved.to_side, Some(crate::canvas::Side::Top));
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), saved);
         shell.right_click("Card Mara Venn");
         shell.click("Arrow to Bridge toll · Paid?…");
         shell.click(Query::menu("Go to target"));
@@ -7380,7 +7412,7 @@ fn held_arrows_follow_only_their_own_arrow() {
         tab.labels.push(Form {
             field: Field::Arrow {
                 ends: held,
-                edge: Some("e".into()),
+                edge: String::from("e").into(),
             },
             words: "Late".into(),
             was: SavedWords::Opened(String::new()),
@@ -8618,7 +8650,7 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 shell.press("shift-f10 end");
                 shell.press(&vec!["up"; rows.len() - n].join(" "));
                 shell.press("enter");
-                for item in ["Edit label", "Reverse", "Heads…", "Remove arrow"] {
+                for item in ["Edit label", "Reverse", "Heads…", "Move start…", "Move end…", "Remove arrow"] {
                     shell.expect_unclipped(Query::menu(item));
                 }
                 shell.press("escape");
@@ -8940,6 +8972,48 @@ fn the_ends_of_an_arrow_move_by_drag() {
         shell.press("ctrl-z");
     }
     assert_eq!(read(&mut shell, BOARD), words);
+
+    // Each menu move preserves the rest of the arrow. The other end cannot be picked.
+    let arrow = "Low → High, Six hours";
+    shell.click(arrow);
+    shell.press("shift-f10 end up");
+    shell.expect_focus(Query::menu("Move end…"));
+    shell.press("enter");
+    shell.expect_focus(Query::menu("Left"));
+    shell.capture("world-canvas__move-side__1200x800");
+    shell.press("home down down enter");
+    shell.expect_focus("Find by name, type or file");
+    shell.expect_words("Move end to the top of…");
+    shell.capture("world-canvas__move-picker__1200x800");
+    shell.insert_text("Low");
+    shell.expect_words("No choices match. Try fewer words.");
+    shell.press("escape escape");
+    shell.expect_focus(arrow);
+    assert_eq!(read(&mut shell, BOARD), words);
+    for (command, side, card, fields, focus) in [
+        ("Move end…", "Top", "Moon", [("toNode", "Moon"), ("toSide", "top")], "Low → Moon, Six hours"),
+        ("Move start…", "Bottom", "Low", [("fromNode", "Low"), ("fromSide", "bottom")], arrow),
+    ] {
+        shell.press("shift-f10");
+        shell.click(Query::menu(command));
+        shell.click(Query::menu(side));
+        shell.insert_text(card);
+        shell.press("enter");
+        assert_eq!(edge(&mut shell), with(&fields));
+        shell.expect_focus(focus);
+        shell.press("ctrl-z");
+        shell.expect_focus(arrow);
+        assert_eq!(read(&mut shell, BOARD), words);
+    }
+    shell.press("shift-f10 end up enter home enter");
+    shell.insert_text("Moon");
+    let changed = words.replace("Six hours", "By night");
+    write_unseen(&mut shell, &changed);
+    shell.press("enter");
+    shell.expect_contains("Low water.canvas changed. Move the arrow again.");
+    assert_eq!(read(&mut shell, BOARD), changed);
+    write(&mut shell, BOARD, &words);
+    shell.focus_window_again();
 
     // The file changes under the drag.
     let outside = words.replace("Six hours", "At noon");

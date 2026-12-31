@@ -241,7 +241,7 @@ impl Tab {
         });
         let labels = self.labels.iter_mut();
         let labels = labels.filter_map(|form| match &mut form.field {
-            Field::Arrow { ends, edge } => Some((edge.as_deref()?, ends)),
+            Field::Arrow { ends, edge } => Some((edge.id()?, ends)),
             _ => None,
         });
         let held = selected.into_iter().chain(labels);
@@ -372,7 +372,29 @@ enum Field {
     Group(String),
     Rename,
     Duplicate,
-    Arrow { ends: Ends, edge: Option<String> },
+    Arrow { ends: Ends, edge: Arrow },
+}
+
+/// A new arrow can start on a chosen side. A saved arrow owns its sides in the file.
+#[derive(Clone)]
+enum Arrow {
+    New(Option<canvas::Side>),
+    Saved(String),
+}
+
+impl From<String> for Arrow {
+    fn from(id: String) -> Self {
+        Self::Saved(id)
+    }
+}
+
+impl Arrow {
+    fn id(&self) -> Option<&str> {
+        match self {
+            Self::Saved(id) => Some(id),
+            Self::New(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -407,7 +429,7 @@ impl Ends {
 impl Field {
     fn arrow(&self) -> Option<(&Ends, Option<&str>)> {
         match self {
-            Self::Arrow { ends, edge } => Some((ends, edge.as_deref())),
+            Self::Arrow { ends, edge } => Some((ends, edge.id())),
             _ => None,
         }
     }
@@ -579,7 +601,7 @@ impl State {
         form.focus = true;
         // The arrow can have the other direction since the DM typed the words.
         if let Field::Arrow { ends, edge } = &mut form.field
-            && let Some(edge) = edge.as_ref().and_then(|id| ends.edge(&tab.board, id))
+            && let Some(edge) = edge.id().and_then(|id| ends.edge(&tab.board, id))
         {
             *ends = Ends::of(edge);
         }
@@ -1101,17 +1123,20 @@ impl State {
                     return Err(why);
                 }
                 let form = tab.labels.last_mut().unwrap();
-                let Ok(now) = form.field.label(&tab.board) else {
-                    // The footer says why.
-                    return Ok(None);
-                };
-                if let (Some(id), Some(now)) = (&edge, now) {
-                    if !form.was.accepts(now, &words) {
-                        return Ok(None);
+                match edge {
+                    Arrow::Saved(id) => {
+                        let Ok(Some(now)) = form.field.label(&tab.board) else {
+                            // The footer says why.
+                            return Ok(None);
+                        };
+                        if !form.was.accepts(now, &words) {
+                            return Ok(None);
+                        }
+                        tab.board.label(&id, &words)?;
                     }
-                    tab.board.label(id, &words)?;
-                } else {
-                    tab.board.connect(&ends.from, &ends.to, &words)?;
+                    Arrow::New(side) => {
+                        tab.board.connect_from(&ends.from, &ends.to, &words, side)?;
+                    }
                 }
                 tab.labels.pop();
                 self.resume();
@@ -1342,7 +1367,7 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
                     to: id.to_owned(),
                     lost: false,
                 },
-                edge: None,
+                edge: Arrow::New(None),
             };
             state.open_form(field, String::new());
         }
