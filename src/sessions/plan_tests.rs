@@ -1612,6 +1612,59 @@ fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
 }
 
 #[test]
+fn a_linked_session_can_gain_rewards_between_review_and_press() {
+    for source in ["closed", "open", "draft"] {
+        let mut fights = Fights::new(LOOT);
+        let [mine, other] = [0, 1].map(|at| fights.page.notes[at].id);
+        fights.book.edit_event(&fights.events[0], |event| {
+            event.record_play(Some(other), 9);
+        });
+        fights.book.save();
+        if source != "closed" {
+            fights.page.it.select(Some(other));
+        }
+        fights.page.it.gv_choose_reward_session(fights.ids[0], mine);
+        let shown = fights.shown().unwrap();
+        let before = fights.page.file(0);
+        let block = fights.block(0);
+        if source == "draft" {
+            fights.page.type_words(&block);
+        } else {
+            let award = fights.page.file(1).replace(
+                LOOT,
+                &format!("## Loot and rewards\n\n{block}\n## Open threads\n"),
+            );
+            fights.page.write(1, &award);
+        }
+        let award = fights.page.file(1);
+        fights.press(&shown);
+        assert_eq!(
+            fights.page.file(0),
+            before,
+            "a stale offer copied the award"
+        );
+        let reviewed = fights.shown().unwrap();
+        assert!(
+            reviewed
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("another session changed")
+        );
+        assert_ne!(reviewed.offer, shown.offer);
+        // A second copy is a new choice. Its Undo leaves the first award intact.
+        fights.press(&reviewed);
+        assert!(fights.page.file(0).contains(&fights.block(0)));
+        assert_eq!(fights.undo(0), None);
+        assert_eq!(fights.page.file(0), before);
+        assert_eq!(fights.page.file(1), award);
+        if source == "draft" {
+            assert!(fights.page.words().ends_with(&block));
+        }
+    }
+}
+
+#[test]
 fn the_players_of_a_played_fight_follow_the_party_bar() {
     let row = |id: u128, player| crate::encounter_run::FightRow {
         id: Uuid::from_u128(id),

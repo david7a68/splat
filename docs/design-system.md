@@ -4552,17 +4552,21 @@ and its Redo. Show `This fight cannot go on: a later fight or rest was played.` 
 Put the hints for Undo and Redo above the buttons on hover and keyboard focus so the reason stays
 in view. The next End starts with the last outcome.
 
-The body shows `Final state` with the fight's own rows, then the loot. Beside it stand the open sync blocks and
-the Log or Prep.
+The body shows `Final state` with the fight's own rows, then the rewards. Beside the heading,
+`Show rewards` takes the keyboard and the view to `Copy rewards`. When the fight has loot, the
+button says `Show loot and rewards`. Give the number of loot lines ready to roll beside it.
+Beside the results stand the open sync blocks and the Log or Prep.
 
 - `Copy loot` copies the whole list. `Roll` rolls one line, and `Roll all` every line that is ready. A line
   whose table is missing says so. A roll names its table and its dice. Undo and Redo of one line
   name both the table and the holder, even when that line rolls more than once.
-- A creature still standing keeps its unrolled loot, in a closed fold. Only what was rolled goes into Copy loot
-  and Add rewards.
+- A creature still standing keeps its unrolled loot in a closed fold. Count only creatures that
+  still carry something. Show rolled items above the fold with the other rewards. They go into
+  Copy loot and Add rewards.
 - `Copy rewards` and `Add rewards` give the loot and the XP. Add rewards writes them to the session that owns
   the fight, with `Include XP` and its own Undo. It says how many lines it will mark as not rolled. A fight of
-  several sessions asks which. A fight of no session offers `Open in Timeline`.
+  several sessions asks which, or shows the one that already has the rewards.
+  A fight of no session offers `Open in Timeline`.
 
 **Sync in a fight.** One button starts or stops sync for every linked character (`Start combat sync`,
 `Stop sync`). A stop with unsent changes asks first. When all linked sheets are off, show `Combat sync off`
@@ -5263,11 +5267,17 @@ A fight or group moves with all its nested lines, and no other byte changes. **R
 the link, and keeps the words around it and below it. **Delete event** deletes the event from the Timeline.
 
 **Rewards.** A played fight offers **Add rewards**, with an **Include XP** choice, on its row, in the run and in
-History. For a fight that spans sessions, the menu keeps the chosen session in view.
-The result and Undo name the destination. Splat writes one block under **Loot and rewards**: the fight, the XP and the loot. Then the row says
-`In notes`, also after a restart, because Splat reads it from the note. The result names loot rolls that were
-not made and awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot read
-blocks the act.
+History. For a fight that spans sessions, the menu keeps the chosen session in view. If another
+linked session already has the rewards, link to its note by name and change **Add rewards** to
+**Add another copy**. Say when both sessions will count the XP. Check the linked notes again
+on the press. If the awards changed, stop and let the DM check them. Undo of a copy leaves
+the other notes alone.
+
+The result and Undo name the destination. Splat writes one block under **Loot and rewards**
+with the fight, the XP and the loot. Then the row says `In notes`, also after a restart,
+because Splat reads it from the note. The result counts loot lines marked as not rolled and
+awards that are not known. **Events** shows the session's XP so far. A run that Splat cannot
+read blocks the act.
 
 **Results.** Each plan action names the item in the window's result and in its Undo. An act on
 the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the

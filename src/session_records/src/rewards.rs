@@ -51,10 +51,15 @@ pub fn holders(name: &str, prep: &str, state: &State) -> Vec<Holder> {
         .collect()
 }
 
-/// It fell, or the DM rolled for it.
+impl Holder {
+    /// The results page, clipboard and session note include the same lines.
+    pub fn awards(&self, state: &State, at: usize) -> bool {
+        self.open || state.loot.contains_key(&place(&self.key, at))
+    }
+}
+
 fn is_reward(holder: &Holder, state: &State) -> bool {
-    let rolled = |at: usize| state.loot.contains_key(&place(&holder.key, at));
-    holder.open || (0..holder.lines.len()).any(rolled)
+    (0..holder.lines.len()).any(|at| holder.awards(state, at))
 }
 
 pub fn reward_holders(mut holders: Vec<Holder>, state: &State) -> Vec<Holder> {
@@ -66,10 +71,10 @@ pub fn reward_holders(mut holders: Vec<Holder>, state: &State) -> Vec<Holder> {
 pub fn note_lines(state: &State, holder: &Holder) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (at, line) in holder.lines.iter().enumerate() {
-        let found = state.loot.get(&place(&holder.key, at));
-        if !holder.open && found.is_none() {
+        if !holder.awards(state, at) {
             continue;
         }
+        let found = state.loot.get(&place(&holder.key, at));
         match (Loot::parse(line), found) {
             (Loot::Roll { .. }, Some(found)) => {
                 out.extend(found.iter().map(|one| (one.text.clone(), false)));

@@ -85,6 +85,23 @@ pub(crate) fn in_notes() -> AnyElement {
     kit::status(&kit::Status::new(icons::OK, "In notes", saved)).into_any_element()
 }
 
+pub(crate) fn other_reward_notes(
+    offer: &crate::sessions::page::RewardOffer,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    offer
+        .other_notes()
+        .map(|(note, words)| {
+            let key = id(format!("reward-note-{}-{note}", offer.run));
+            kit::Link::new(key, words)
+                .small()
+                .wrap()
+                .on_click(kit::clicked(cx, move |root| root.app.open_session(note)))
+                .into_any_element()
+        })
+        .collect()
+}
+
 /// The lead holds a whole control at the scroll edge.
 const LEAD: Pixels = Density::Read.control();
 /// Narrow plans keep the labels of the Add strip and lose the icons.
@@ -774,11 +791,14 @@ impl Draw<'_> {
                 Some(mut offer) => {
                     offer.file = Some(file.target());
                     second.extend(offer.review().map(small));
+                    second.extend(other_reward_notes(&offer, cx));
+                    second.extend(offer.xp_warning().map(small));
                     let xp = id(format!("plan-xp-{key}"));
                     let xp = crate::gui::pages::run::xp_choice(xp, &offer, cx);
                     actions.push(xp.name(format!("Include XP: {label}")).into_any_element());
-                    let add = action(format!("plan-rewards-{key}"), "Add rewards")
-                        .name(format!("Add rewards: {label}"))
+                    let words = offer.action();
+                    let add = action(format!("plan-rewards-{key}"), words)
+                        .name(format!("{words}: {label}"))
                         .on_click(on(cx, move |sessions, book, plan| {
                             sessions.add_plan_rewards(&offer, book, plan)
                         }));
