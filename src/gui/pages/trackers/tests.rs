@@ -2410,6 +2410,44 @@ fn histories_in_the_readers() {
     );
 }
 
+#[test]
+fn history_names_the_session_before_a_single_delete() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, south_session};
+
+    let mut shell = Shell::new("tracker-history-folders", Seed::Campaign);
+    race_in_play(&mut shell);
+    new_session_on_page(&mut shell, "Harbor");
+    let first = shell.selected_session().unwrap();
+    let south = south_session(&mut shell);
+    let file = crate::sessions::path_name(&south.path);
+    let press = |id: &str, session| Entry {
+        session: Some(session),
+        ..change(id, "favor", None, 1, "Crowd loves it")
+    };
+    write_ledger(&mut shell, vec![
+        press("c-00000001", first),
+        press("c-00000002", south.id),
+        press("c-00000003", south.id),
+    ]);
+    shell.resize(960., 640.);
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "History of Crowd Favor");
+    shell.expect_focus("Crowd Favor history");
+    for (row, folder) in [(1, ""), (2, "South/"), (3, "South/")] {
+        shell.tab_into(&format!("id:tracker-history-c-{row:08}-more"), 3);
+        shell.press("enter");
+        let item = shell.expect_unclipped(Query::menu("Delete tracker change"));
+        let words = format!("Session 1: Harbor ({folder}{file}) · Crowd loves it: Crowd Favor +1");
+        let detail = shell.expect_text((&words).into());
+        assert!(item.contains(&detail.center()), "{detail:?} outside {item:?}");
+        if row == 3 {
+            shell.capture_step("tracker-history__shared-session");
+        }
+        shell.press("escape");
+    }
+    assert_eq!(value(&mut shell, "favor", None), 3);
+}
+
 /// A deletion that takes a later roll with it asks first.
 #[test]
 fn delete_a_press_with_its_roll() {

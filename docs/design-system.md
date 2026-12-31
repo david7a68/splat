@@ -2477,7 +2477,9 @@ history. Back or Escape returns to the button in the panel or Lookup tile, even 
 If the tile has nothing left to close, Escape closes Notes. Under the note's words,
 each tracker and day mark in play has a fold, `<name> history <N>`, with its start value and one row
 for each entry: its session where that changes,
-its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.
+its words, the value it left, and a menu with `Delete tracker change`. Repeat the full session label
+in every row's menu, including the path when two sessions share a number and title.
+The note's problems stand first.
 Build only the rows in view. A deletion takes the rest of its press and the entries of a notice that it
 raised. When it takes more than one entry, even from the same press, ask first. Name each change,
 its session and the value it left, including the selected entry. Use the values in the history when the

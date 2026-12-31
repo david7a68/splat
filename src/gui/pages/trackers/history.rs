@@ -150,7 +150,7 @@ fn near_view(
     first.min(count)..last.min(count)
 }
 
-fn session_words(root: &mut SplatRoot, session: Option<Uuid>) -> String {
+fn session_words(root: &SplatRoot, session: Option<Uuid>) -> String {
     match session {
         None => "No session".into(),
         Some(_) if session == root.app.trackers.played => "This session".into(),
@@ -196,8 +196,11 @@ fn history_row(
         if deletion.together() {
             label.push('…');
         }
+        // A stamp can be cut short or shared with an earlier row. Give the
+        // complete session to the keyboard and the spoken menu item too.
+        let owner = session_words(root, entry.session);
         let item = kit::MenuItem::new(label)
-            .detail(deletion.detail.clone())
+            .detail(format!("{owner} · {}", deletion.detail))
             .on_click(kit::clicked(cx, move |root| {
                 if deletion.together() {
                     root.pages.trackers.history.deleting = Some((now, deletion.clone()));
@@ -243,7 +246,7 @@ pub(crate) fn dialog(
     }
     pending.take_if(|(made, _)| *made != now);
     let deletion = pending.as_ref()?.1.clone();
-    let mut describe = |words: &mut String, entries: &[(Option<Uuid>, String)]| {
+    let describe = |words: &mut String, entries: &[(Option<Uuid>, String)]| {
         let mut last = None;
         for (session, change) in entries {
             if last != Some(session) {
