@@ -2359,7 +2359,9 @@ With no campaign, say `No campaign open` and offer the way to one. Offer `New tr
 Trackers or in its empty state. Ask for a name, start, optional goal, up to two buttons and an optional
 reminder. Use a campaign house rule note in play, or make one and put it in play. Each tracker has one
 menu with `Edit tracker…`, `Open note` and `Delete tracker`. Keep advanced rules in the note. Show unfinished
-drafts above the trackers. A draft blocks Delete and Undo for its own note and tracker key.
+drafts above the trackers. Identify the saved tracker in the edit dialog. When its name field is
+blank, use the saved name for the draft, the list of unsaved work and Undo. Reserve `New tracker`
+for a new, unnamed draft. A draft blocks Delete and Undo for its own note and tracker key.
 Name the discarded draft in its result and Undo.
 Create, edit and delete have an Undo and a Redo. Redo of a new tracker brings back its exact words, with the note
 that Splat made for it, and after that its counts.

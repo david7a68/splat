@@ -201,10 +201,9 @@ pub(crate) fn dialog(
             .min_w_0()
             .child(kit::field(label, None, None, input))
     };
-    let title = if form.original.is_none() {
-        "New tracker"
-    } else {
-        "Edit tracker"
+    let title = match form.saved_name() {
+        Some(name) => format!("Edit tracker · {name}"),
+        None => "New tracker".to_owned(),
     };
     let mut numbers = kit::h_flex().gap(S);
     if form.fields.get(START).is_some() {

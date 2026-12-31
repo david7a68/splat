@@ -548,6 +548,27 @@ fn undo_names_the_discarded_tracker() {
     shell.click("Undo discard of Tide");
     shell.expect_unclipped("Draft · Tide");
     shell.expect_no_target("Draft · Moon", "only Tide was restored");
+
+    // A blank rename and a new, unnamed tracker are different drafts.
+    shell.click_through(&["Draft · Tide", "Save tracker"]);
+    shell.choose_menu("More actions for Tide", "Edit tracker…");
+    shell.press("ctrl-a delete escape");
+    shell.click("New tracker");
+    shell.replace_in("Start", "7");
+    shell.press("escape");
+    shell.expect_unclipped("Draft · Tide");
+    shell.expect_unclipped("Draft · New tracker");
+    shell.open_draft("Tide · Trackers");
+    shell.expect_words("Edit tracker · Tide");
+    shell.click("Discard draft");
+    shell.expect_no_target("Draft · Tide", "the rename was discarded");
+    shell.expect_unclipped("Draft · New tracker");
+    shell.click("Undo discard of Tide");
+    shell.expect_unclipped("Draft · New tracker");
+    shell.click("Draft · Tide");
+    shell.expect_words("Edit tracker · Tide");
+    shell.click("Save tracker");
+    shell.expect_words("Give the tracker a name.");
 }
 
 #[test]
