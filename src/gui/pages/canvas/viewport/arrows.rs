@@ -341,10 +341,11 @@ fn place_labels(
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
         };
-        let mut on_curve = near.into_iter().chain(ends).map(place).filter(clear_ends);
+        let on_curve = || near.into_iter().chain(ends).map(place);
         let nearby = || near.into_iter().chain(by).map(place);
-        if let Some(at) = on_curve
+        if let Some(at) = on_curve().filter(clear_ends)
             .find(|r| free(&taken, *r))
+            .or_else(|| on_curve().find(|r| free(&taken, *r)))
             .or_else(|| nearby().filter(clear_ends).find(|r| clear(&taken, *r)))
             // Keep titles clear even if a handle has to give way.
             .or_else(|| nearby().find(|r| clear(&taken, *r)))
