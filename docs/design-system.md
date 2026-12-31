@@ -3941,7 +3941,8 @@ is armed the column says `HIT` and gives the chance to hit.
 - A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
   (`State::sits_out`). It keeps its place in the order, so its turns come back there. A creature of the party
   at 0 HP keeps its place and its colours until its third failed death save, and its row counts the death saves (`2 failed 1 saved`, each with its
-  mark; a narrow row keeps the marks and the numbers).
+  mark; a narrow row keeps the marks and the numbers). The result of a death save or its reroll
+  reads `Rolled 1` to distinguish the die from those counts.
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill, and its name keeps its colour: a name in blue has the turn, in the row and in the title
   of the panel. The row that the keyboard is on has a ring when it is not the selected row.
@@ -3966,7 +3967,9 @@ a due save and a number. The two answers of an open save have their question: `S
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
 note comes after the conditions and their count, with its icon and as many of its words as have room, else
 its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
-in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
+in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`).
+Before counting hidden states, try short rule names (`Rstr. · Poisoned`, `Conc. · Exh 3`) if they let
+every state fit. Keep the full names in the hint, accessible text and rule links. The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
 room before the other states. Beside a pending save, keep the failed death save count even if
@@ -4162,9 +4165,12 @@ gives it to the others. A target that has it keeps it, with its time. The condit
 encounter or group, and Party show the level beside Exhaustion. Screen readers use the whole button
 or checkbox label, including the level. In a fight, type the condition name to find it. Give the
 button a level when all targets have it and agree. When only some have it, put their common level
-with the count instead.
-A press adds level 1 to those who have none. Concentrate waits for one creature, also
-by Alt+C. Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
+with the count instead. Undo and Redo name the level removed when all agree.
+For different levels they say `remove Exhaustion`, and the log keeps each creature’s own level.
+A press adds level 1 to those who have none. With several targets, the Effect hint and the accessible
+names of the button and both fields include the count (`Effect on 2 targets`). Concentrate waits for one
+creature, also by Alt+C. Only a single creature can show `Concentrating` on the button.
+Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
 
@@ -4297,9 +4303,10 @@ too.
 
 ### Effects and turn reminders
 
-An effect is words that the DM pins to one row, with or without a time. The dock's field and Other effect in
-Conditions share one draft for each row and one reader (`Condition::read_for`). A refused effect keeps its words
-and its reason. Number names alike when they differ only in English letter case or spacing.
+An effect is words that the DM pins to one or more rows, with or without a time. The dock's field and Other
+effect in Conditions share one draft for each row and one reader (`Condition::read_for`). A refused effect
+keeps its words. Both fields show the reason until the DM edits, clears or submits the draft successfully,
+or changes the selection. Number names alike when they differ only in English letter case or spacing.
 Use that same comparison for a named turn. If several rows of a saved fight match, refuse the effect.
 
 | At the end of the words | Meaning |
@@ -4473,6 +4480,8 @@ that no roll can have whole (`6d6 × 10`) are plain text too.
 `Add to fight` (Ctrl+G) opens one scroll column in Setup and in the fight: one search for creatures and
 groups, the party members who are not in the fight, and the encounter groups. An addition writes the run file
 first, and a refused write keeps the roster and the typed words.
+While the panel is open, omit the long hint so it cannot cover the first group or the empty state.
+An icon still gives its name.
 
 - **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
   and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every

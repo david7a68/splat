@@ -971,7 +971,7 @@ impl Run {
             self.leave_amount();
         }
         self.select(row);
-        self.page.also.clone_from(also);
+        self.page.set_other_targets(also.clone());
         self.dock.shares.clone_from(shares);
         self.hold(number.clone());
     }

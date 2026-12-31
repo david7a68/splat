@@ -209,13 +209,16 @@ fn session_name(root: &SplatRoot, run: &Run) -> Option<String> {
 }
 
 pub(super) fn add_to_fight(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Button {
+    let open = run.page.panel == Panel::Groups && !run.page.hide_panel;
     kit::Button::quiet("run-add-to-fight", "Add to fight")
         .opens_form()
         .icon(icons::ADD)
-        .hint("Add an encounter group or a creature (Ctrl+G)")
+        .when(!open, |button| {
+            button.hint("Add an encounter group or a creature (Ctrl+G)")
+        })
         .density(Density::Read)
         .blocked(run.ended().then_some("The fight has ended."))
-        .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
+        .selected(open)
         .on_click(cx.listener(|root: &mut SplatRoot, _, window, cx| {
             super::arrivals::open(root, window, cx);
         }))

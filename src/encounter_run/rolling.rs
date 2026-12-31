@@ -582,6 +582,18 @@ impl Run {
         self.dock.badges.insert(row, badge.into());
     }
 
+    fn roll_badge(&mut self, row: usize, roll: &Rolled) {
+        // A death save stands beside the counts of successes and failures.
+        let words = match roll.link {
+            RollLink::D20 {
+                what: D20::DeathSave,
+                ..
+            } => format!("Rolled {}", roll.total),
+            _ => roll.headline(),
+        };
+        self.badge(row, words);
+    }
+
     /// The number of the armed action: in Amount, or waiting on its rows.
     pub(super) fn own_number(&self) -> Option<&Number> {
         self.number_of(self.armed()?.id)
@@ -1027,7 +1039,7 @@ impl Run {
             ) {
                 self.keep_death_save(actor, first);
             }
-            self.badge(actor, first.headline());
+            self.roll_badge(actor, first);
             self.standalone = Some((Some(key), first.clone()));
             self.natural = Natural::of(Some(first)).map(|natural| (natural, false));
         }
@@ -1194,7 +1206,7 @@ impl Run {
             {
                 save.rolled = first.clone();
             }
-            self.badge(kept.actor, first.headline());
+            self.roll_badge(kept.actor, first);
         }
         // The d20 stands.
         self.natural.take_if(|_| die.damage);
@@ -2308,7 +2320,8 @@ impl Run {
             return self.end_action();
         };
         self.retarget(|run| {
-            (run.dock, run.page.also) = (cast.dock, cast.also);
+            run.dock = cast.dock;
+            run.page.set_other_targets(cast.also);
             if cast.selected != run.page.selected {
                 run.page.select_row(cast.selected);
             }
@@ -2658,7 +2671,9 @@ mod tests {
         run.select(ACTOR);
         run.faces([5, 17]);
         run.use_link(RollLink::d20(D20::DeathSave, 0, ""));
+        assert_eq!(run.badge_of(ACTOR), "Rolled 5");
         run.choose(ACTOR, "5 on the d20");
+        assert_eq!(run.badge_of(ACTOR), "Rolled 17");
         run.enter();
         let hero = run.row(ACTOR);
         assert_eq!((hero.successes, hero.failures), (2, 1));
