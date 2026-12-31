@@ -450,7 +450,10 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
         Command::TempHp(_, n) => Some(("temporary HP", *n)),
         Command::RemoveCondition(row, at) => {
             let condition = next.participants.get(*row)?.conditions.get(*at)?;
-            Some(("remove Exhaustion", i64::from(view::exhaustion(condition.name())?)))
+            Some((
+                "remove Exhaustion",
+                i64::from(view::exhaustion(condition.name())?),
+            ))
         }
         _ => None,
     });

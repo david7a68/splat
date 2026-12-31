@@ -1040,7 +1040,10 @@ impl States {
         let all = parts.fold(-dot(scale, window), sum);
         // The column stays put. On this row the space after its HP can fit another condition.
         let pair = self.first.len() + self.conditions.len() > 1
-            && self.conditions.iter().any(|group| group[0].compact_condition.is_some());
+            && self
+                .conditions
+                .iter()
+                .any(|group| group[0].compact_condition.is_some());
         let extra = if pair { all } else { px(0.0) };
         let count = measure::width_at(window, Type::Body, px(scale.condition), &count);
         let counted = all.min(waits + count.max(theme::MIN_TARGET).ceil());
@@ -1287,7 +1290,9 @@ const STILL_SPENT: &str = "still spent";
 
 /// Only bare rule names and levels have a short form. Keep any words the DM added.
 fn compact_condition(base: &str, name: &str) -> Option<String> {
-    if base == "Exhaustion" && let Some(level) = splat_content::combat::exhaustion_alone(name) {
+    if base == "Exhaustion"
+        && let Some(level) = splat_content::combat::exhaustion_alone(name)
+    {
         return Some(format!("Exh {level}"));
     }
     if !name.eq_ignore_ascii_case(base) {
@@ -2223,7 +2228,9 @@ mod tests {
                     waits.iter().any(|start| words.starts_with(start))
                 };
                 let is_state = |words: &&&str| {
-                    waits(words) || words.starts_with("Mark ") || names.contains(words)
+                    waits(words)
+                        || words.starts_with("Mark ")
+                        || names.contains(words)
                         || ["Blind", "Pois.", "Rstr."].contains(words)
                 };
                 let shown = words.iter().filter(is_state).count();

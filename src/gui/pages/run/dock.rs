@@ -592,7 +592,9 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
         .map(|button| match several {
             Some(count) => {
                 let name = effect_name("Effect", count);
-                button.hint(format!("{name}, such as Bless 10 rounds (E)")).name(name)
+                button
+                    .hint(format!("{name}, such as Bless 10 rounds (E)"))
+                    .name(name)
             }
             None => button
                 .name("Effect: words for this row")
@@ -637,7 +639,9 @@ pub(super) fn effect_field(
         RowFocus::OtherEffect
     };
     let label = if inline { "Effect" } else { "Other effect" };
-    let name = run.several().map_or_else(|| label.to_owned(), |count| effect_name(label, count));
+    let name = run
+        .several()
+        .map_or_else(|| label.to_owned(), |count| effect_name(label, count));
     let field = kit::TextField::new(named(format!("{id}-{key}")), words)
         .placeholder(hint.to_owned())
         .name(name)

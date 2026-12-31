@@ -377,10 +377,17 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         shell.press("space");
         let step = format!("{removal} for 2 participants");
         assert_eq!(shell.read_run(Run::undo_label), format!("Undo: {step}"));
-        assert!(both(&mut shell).iter().all(|words| !words.contains("Exhaustion")));
+        assert!(
+            both(&mut shell)
+                .iter()
+                .all(|words| !words.contains("Exhaustion"))
+        );
         on_run(&mut shell, Run::undo);
         assert_eq!(both(&mut shell), levels);
-        assert_eq!(shell.read_run(Run::redo_label), Some(format!("Redo: {step}")));
+        assert_eq!(
+            shell.read_run(Run::redo_label),
+            Some(format!("Redo: {step}"))
+        );
         on_run(&mut shell, |run| {
             run.undo();
         });
@@ -477,7 +484,10 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("enter");
     shell.expect_words(why);
     ctrl_click(&mut shell, WOLF);
-    assert_eq!(typed(&mut shell, CASTER, Field::Effect).as_deref(), Some("Bless"));
+    assert_eq!(
+        typed(&mut shell, CASTER, Field::Effect).as_deref(),
+        Some("Bless")
+    );
     assert!(!shell.shows_text(why));
     ctrl_click(&mut shell, WOLF);
     assert!(!shell.shows_text(why));
@@ -3605,12 +3615,18 @@ fn arrivals_count_only_the_groups_this_encounter_can_find() {
     open_saved(&mut shell, RUN);
     let hint = "Add an encounter group or a creature (Ctrl+G)";
     shell.screen_reader();
-    assert_eq!(shell.accessible("Button", "Add to fight")["description"], hint);
+    assert_eq!(
+        shell.accessible("Button", "Add to fight")["description"],
+        hint
+    );
     shell.click("Add to fight");
     shell.press("escape");
     shell.expect_words("All groups belong to other encounters.");
     assert!(!shell.shows_text(hint));
-    assert_eq!(shell.accessible("Button", "Add to fight")["description"], "Add to fight");
+    assert_eq!(
+        shell.accessible("Button", "Add to fight")["description"],
+        "Add to fight"
+    );
     assert!(!shell.shows_text("Find a group in the search above."));
     shell.capture("run-arrivals-owner__01-other-encounter__1200x800");
 

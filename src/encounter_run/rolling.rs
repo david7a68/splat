@@ -585,7 +585,10 @@ impl Run {
     fn roll_badge(&mut self, row: usize, roll: &Rolled) {
         // A death save stands beside the counts of successes and failures.
         let words = match roll.link {
-            RollLink::D20 { what: D20::DeathSave, .. } => format!("Rolled {}", roll.total),
+            RollLink::D20 {
+                what: D20::DeathSave,
+                ..
+            } => format!("Rolled {}", roll.total),
             _ => roll.headline(),
         };
         self.badge(row, words);

@@ -559,7 +559,9 @@ impl Run {
 
     fn forget_refusal(&mut self, key: &str, field: Field) {
         if field == Field::Effect {
-            self.page.effect_refused.take_if(|(owner, _)| owner.as_str() == key);
+            self.page
+                .effect_refused
+                .take_if(|(owner, _)| owner.as_str() == key);
         }
     }
 

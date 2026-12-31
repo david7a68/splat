@@ -3040,19 +3040,32 @@ fn fight_layouts() {
         for (name, first, second) in [
             ("Cinder Wolf 4", "Prone", "(3)"),
             ("Cinder Wolf 5", "Conc", "3"),
-            ("Cinder Wolf 8", if minimum { "Rstr." } else { "Restrained" }, "Poisoned"),
+            (
+                "Cinder Wolf 8",
+                if minimum { "Rstr." } else { "Restrained" },
+                "Poisoned",
+            ),
         ] {
             let row = shell.expect_unclipped(name);
             let own = drawn.iter().filter(|(_, at)| row.contains(&at.center()));
             let words: Vec<_> = own.map(|(words, _)| words.trim()).collect();
-            assert!(words.contains(&name) && words.contains(&"/22"), "{name}: {words:?}");
-            assert!(words.iter().any(|word| word.contains(first)), "{name}: {words:?}");
+            assert!(
+                words.contains(&name) && words.contains(&"/22"),
+                "{name}: {words:?}"
+            );
+            assert!(
+                words.iter().any(|word| word.contains(first)),
+                "{name}: {words:?}"
+            );
             if second == "Poisoned" {
                 assert!(words.contains(&second), "{name}: {words:?}");
             } else if minimum {
                 assert!(words.contains(&"Exh 3"), "{name}: {words:?}");
             } else {
-                assert!(words.contains(&"Exhaustion") && words.contains(&second), "{name}: {words:?}");
+                assert!(
+                    words.contains(&"Exhaustion") && words.contains(&second),
+                    "{name}: {words:?}"
+                );
             }
         }
         if shell.size().width > px(960.0) {
