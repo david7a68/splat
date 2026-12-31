@@ -204,7 +204,9 @@ Show its keys and reset action on hover and in its accessible description. Keep 
 
 The statuses stand at the foot of the rail, above Lookup. Pin the live microphone status above the
 notices that scroll. While recording in a window shorter than 800 px, use compact page buttons
-without gaps. Keep room for a whole scrolling notice even when the microphone is silent,
+without gaps. Restore full button height at 800 px. Restore the gaps when the window has
+another 24 px (`MIN_TARGET`) for the package review link. Keep the buttons in place when
+the link appears. Keep room for a whole scrolling notice even when the microphone is silent,
 a package needs review and **Recent actions** is available. Keep both links in view.
 Keep Lookup, Trackers, Notes, Settings and the account line at the bottom of the rail.
 A DM with no D&D Beyond account has no account line. While a fight syncs its sheets, the line is there and says

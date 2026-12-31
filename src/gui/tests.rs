@@ -1311,12 +1311,14 @@ fn the_rail_shows_every_fault_and_draft() {
     let pages = space.map(|(size, _)| *size);
     assert!(pages.minimum.height >= super::theme::MIN_TARGET);
     assert!(pages.minimum.height < pages.narrow.height);
+    assert_eq!(pages.compact.height, pages.desktop.height);
     assert!(pages.compact.width < pages.desktop.width);
     assert_eq!(pages.desktop, pages.full_4k);
     let notices = space.map(|(_, whole)| *whole);
     assert!(notices.minimum > 0 && notices.minimum < notices.compact);
     assert!(notices.compact <= notices.desktop);
     for whole in [
+        notices.compact,
         notices.narrow,
         notices.desktop,
         notices.tall,
