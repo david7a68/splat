@@ -746,10 +746,19 @@ fn a_saved_run_is_deleted_from_its_row() {
     });
     shell.click("More actions for Bridge Ambush");
     shell.capture("plan-resume-sync__two-saves__1200x800");
-    shell.accessible(
-        "MenuItem",
-        "Delete the saved fight. Keep one file for this fight.",
-    );
+    let paths = shell.read_app(|app| {
+        let runs = app.encounters.saved_files();
+        let id = runs.at(&pending).unwrap().id.unwrap();
+        runs.with_id(id)
+            .map(|file| runs.display_path(&file.path))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(paths.len(), 2);
+    for path in &paths {
+        shell.expect_contains(path);
+    }
+    let why = "Delete the saved fight. Keep one file for this fight.";
+    shell.accessible("MenuItem", &format!("{why} {}", paths.join(", ")));
     shell.press("escape");
     fs::remove_file(copy).unwrap();
     shell.update_and_notify(|root| {
@@ -1525,6 +1534,121 @@ fn travel_checks_in_the_plan() {
     shell.expect_ring_color(&picture, edit, crate::gui::theme::colors().focus);
 }
 
+fn check_with_links(shell: &mut Shell, words: &str) -> String {
+    let (journey, _) = checks_on_the_road(shell, [0]);
+    let check = crate::timeline::Check::new(0, words.to_owned());
+    let mark = crate::timeline::checks::RoadMark::new(&journey, &check).unwrap();
+    shell.update_and_notify(|root| {
+        let book = &mut root.app.timeline;
+        book.edit_event(&journey, |event| event.checks = vec![check]);
+        book.save();
+    });
+    shell.click("Travel");
+    mark.comment()
+}
+
+#[test]
+fn every_link_in_a_check_keeps_its_travel_day() {
+    let views = crate::gui::harness::layouts("plan-more-links", Seed::Campaign, |shell| {
+        more_fights(shell, &[("Patrol", 5)]);
+        let words = "17 · [[Patrol 1]] [[Patrol 2]] [[Patrol 3]] [[Patrol 4]] [[Patrol 5]]";
+        let mark = check_with_links(shell, words);
+        let more = "More to plan for Day 1";
+        assert!(shell.has_target(more), "every linked fight can be planned");
+        for n in 1..=3 {
+            shell.click(&format!("Plan “Patrol {n}” for Day 1"));
+        }
+        assert_eq!(note_words(shell).matches(&mark).count(), 3);
+        shell.click(more);
+        shell.expect_unclipped(Query::menu("Plan “Patrol 4”"));
+        shell.expect_unclipped(Query::menu("Plan “Patrol 5”"));
+        shell.capture_layout("plan-more-links");
+        let view = shell.note_view().size;
+        shell.press("home enter");
+        shell.expect_in_note(
+            &format!("[[Patrol 4]] {mark}"),
+            "the fourth fight keeps the check",
+        );
+        shell.expect_focus("Start fight: Patrol 4");
+        shell.click(more);
+        shell.expect_words("Already in the plan.");
+        shell.capture_layout("plan-more-links-remaining");
+        shell.press("home enter");
+        shell.expect_in_note(&format!("[[Patrol 5]] {mark}"), "skip the one in the plan");
+        assert_eq!(note_words(shell).matches(&mark).count(), 5);
+        view
+    });
+    assert!(views.minimum.height < views.narrow.height, "{views:?}");
+    assert!(views.minimum.width < views.compact.width, "{views:?}");
+    assert!(views.desktop.height < views.tall.height, "{views:?}");
+}
+
+#[test]
+fn a_check_with_two_files_plans_only_the_chosen_fight() {
+    for host in ["plan", "timeline"] {
+        let mut shell = Shell::sized(&format!("plan-choose-{host}"), Seed::Campaign, 960., 640.);
+        add_toll_houses(&mut shell);
+        let mark = check_with_links(&mut shell, "17 · [[Toll House]] by [[The river]]");
+        flush(&mut shell);
+        let path = session_file(&mut shell);
+        if host == "timeline" {
+            let id = timeline_events(&mut shell).last().unwrap().id.clone();
+            shell.click(&format!("id:plan-event-timeline-{id}"));
+        }
+        let pick = "Day 1 · Choose a file for “Toll House”";
+        assert!(
+            shell.has_target(pick),
+            "the DM must be able to choose the file"
+        );
+        shell.expect_no_target("Day 1 · Choose a file for “The river”", "an unrelated link");
+        shell.click(pick);
+        let banks =
+            ["North", "South"].map(|bank| format!("Encounters/{ROADS}/{bank} bank/Toll House.md"));
+        for file in &banks {
+            shell.expect_unclipped(Query::menu(file));
+        }
+        shell.capture_step(&format!("check-choose-{host}"));
+        // A sync replaces both files at their original paths with different IDs.
+        let root = shell.campaign().path.clone();
+        let replaced = banks.clone();
+        shell.press("home");
+        shell.update_then_press(
+            move |view, _, _| {
+                for file in replaced {
+                    let path = root.join(file);
+                    let words = fs::read_to_string(&path).unwrap();
+                    fs::write(path, fight_copy(&words, "Toll House")).unwrap();
+                }
+                read_fights(&mut view.app);
+            },
+            "enter",
+        );
+        shell.expect_contains("is no longer in the campaign, or it changed");
+        assert!(!fs::read_to_string(&path).unwrap().contains(&mark));
+        shell.click(pick);
+        shell.click(Query::menu(&banks[1]));
+        let south = banks[1].strip_suffix(".md").unwrap();
+        let line = format!("[[{south}|Toll House]] {mark}");
+        let note = fs::read_to_string(&path).unwrap();
+        assert!(
+            note.contains(&line) && !note.contains("North bank"),
+            "{note}"
+        );
+        if host == "plan" {
+            shell.expect_focus("Start fight: Toll House");
+        }
+        shell.click(pick);
+        shell.expect_words("Already in the plan.");
+        shell.press("home enter");
+        let note = fs::read_to_string(&path).unwrap();
+        assert_eq!(note.matches(&mark).count(), 2, "{note}");
+        assert!(
+            note.contains(&line) && note.contains("North bank"),
+            "{note}"
+        );
+    }
+}
+
 fn ready_planned_fight(shell: &mut Shell) -> Uuid {
     use crate::encounter_run::Command;
     shell.update_and_notify(|root| {
@@ -2216,6 +2340,24 @@ fn two_setups_keep_their_plan_lines() {
             // One identical line is gone. Neither old setup gets the remaining line.
             shell.replace_in_note(&plan, SAME);
             shell.expect_unclipped("Start fight: Shrine of Cinders");
+            if shell.has_target("End play") {
+                shell.click("End play");
+            }
+            shell.click("DM screen");
+            shell.resize(1920., 1080.);
+            let session = shell.selected_session().unwrap();
+            let label = shell.read_app(|app| app.sessions.gv_name_of(session).unwrap());
+            let (count, paths) = shell.read_app(|app| {
+                let files = app.encounters.saved_files();
+                let paths =
+                    [dawn, dusk].map(|id| files.display_path(&files.unique(id).unwrap().path));
+                (app.encounters.paused_runs().count(), paths)
+            });
+            shell.click(&format!("Paused fights {count}"));
+            for path in paths {
+                let row = format!("Shrine of Cinders · {label} · {path}");
+                shell.expect_unclipped(Query::menu(&row));
+            }
             continue;
         }
         let moved = format!("{evening}{morning}")
@@ -2228,6 +2370,47 @@ fn two_setups_keep_their_plan_lines() {
             shell.click(&resume);
             assert_eq!(shell.read_run(|run| run.id()), expected);
             close_planned_setup(&mut shell);
+        }
+        if case == 0 {
+            let session = shell.selected_session().unwrap();
+            let label = shell.read_app(|app| app.sessions.gv_name_of(session).unwrap());
+            if shell.has_target("End play") {
+                shell.click("End play");
+            }
+            shell.click("DM screen");
+            shell.screen_reader();
+            let count = shell.read_app(|app| app.encounters.paused_runs().count());
+            let wide = format!("Paused fights {count}");
+            for (width, menu, prefix) in [
+                (1920., wide.as_str(), ""),
+                (960., "More actions for this session", "Resume fight · "),
+            ] {
+                shell.resize(width, 1080.);
+                shell.click(menu);
+                let name = |n| format!("{prefix}{n} · Shrine of Cinders · {label}");
+                for n in 1..=2 {
+                    let row = name(n);
+                    shell.expect_unclipped(Query::menu(&row));
+                    let tree = shell.accessibility_tree();
+                    assert!(
+                        tree["nodes"].as_object().unwrap().values().any(|node| {
+                            let aria = &node["aria"];
+                            aria["role"] == "MenuItem"
+                                && aria["label"]
+                                    .as_str()
+                                    .is_some_and(|text| text.starts_with(&format!("{row}. Setup")))
+                        }),
+                        "{row}"
+                    );
+                }
+                shell.capture_step("paused-plan-choices");
+                if prefix.is_empty() {
+                    shell.press("escape");
+                } else {
+                    shell.click(Query::menu(&name(1)));
+                    assert_eq!(shell.read_run(|run| run.id()), dusk, "first after the move");
+                }
+            }
         }
     }
 }
@@ -2481,6 +2664,7 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
             shell.expect_contains(warning);
             shell.expect_unclipped(only);
             shell.expect_no_target(start, "only dawn remains");
+            shell.expect_contains("Ended · Round 1");
             shell.capture_step("plan-edited-repeat__removed");
         } else if mark.is_empty() {
             shell.expect_contains(warning);
@@ -2489,6 +2673,7 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
             shell.capture_step("plan-edited-repeat__events");
             shell.click("DM screen");
             shell.expect_contains(warning);
+            shell.expect_contains("Ended · Round 1");
             shell.capture_step("plan-edited-repeat__screen");
             shell.click("Session");
         } else {
@@ -3622,6 +3807,10 @@ fn plan_fight_picker_search() {
         shell.expect_unclipped(&row);
         shell.click(&row);
         shell.expect_contains("the plan cannot link this one");
+        shell.expect_contains("Move the extra copy outside the campaign");
+        for folder in ["North bank", "South bank"] {
+            shell.expect_contains(&format!("{folder}/Toll House.md"));
+        }
         shell.expect_note(&before, "neither copy is a safe choice");
     }
 }
@@ -3716,10 +3905,8 @@ fn an_active_fight_gives_the_same_detail_as_hover() {
             let roster = facts.split_once(" bank").unwrap().1.trim();
             shell.hint_at(cut.center(), roster);
             assert!(
-                shell
-                    .drawn_words()
-                    .iter()
-                    .any(|(words, _)| words.trim() == roster)
+                shell.drawn_words().iter().any(|(words, _)| words == facts),
+                "hover shows both the folder and the whole roster"
             );
             shell.capture_step("session-plan-toll-house__hover");
         }
@@ -4835,7 +5022,7 @@ fn prep_to_table() {
     );
     shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     let back = "Back to results: Shrine of Cinders";
-    open_fight(shell, back, "Fight · Round 1", start);
+    open_fight(shell, back, "Fight · Ended · Round 1", start);
     assert_eq!(shell.page(), Page::Run);
     // The note of the encounter goes away. The event still leads to its open run.
     let note = shell

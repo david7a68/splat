@@ -1220,12 +1220,13 @@ pub(crate) fn play_bar(
     root: &mut SplatRoot,
     on: OnScreen,
     page: Pixels,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let compact = page < WIDE_BAR;
     let Some(id) = on.session() else {
         let words = kit::text::one_line(Type::Strong, colors().text, no_session(root));
-        let actions = resume_part(root, on, cx).into_iter();
+        let actions = resume_part(root, on, window, cx).into_iter();
         let actions = actions
             .chain([new_session(root, cx).into_any_element()])
             .collect();
@@ -1259,7 +1260,7 @@ pub(crate) fn play_bar(
     bar = bar.child(words.min_w_0());
     let mut actions = Vec::new();
     if !compact {
-        actions.extend(resume_part(root, on, cx));
+        actions.extend(resume_part(root, on, window, cx));
     }
     let mut blocked = None;
     if playing {
@@ -1293,7 +1294,7 @@ pub(crate) fn play_bar(
         actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }
     if compact || !playing {
-        actions.extend(more_menu(root, on, compact, cx).map(IntoElement::into_any_element));
+        actions.extend(more_menu(root, on, compact, window, cx).map(IntoElement::into_any_element));
     }
     play_line(bar.child(at_end(actions)), blocked, cx)
 }
@@ -1356,6 +1357,7 @@ fn more_menu(
     root: &mut SplatRoot,
     on: OnScreen,
     compact: bool,
+    window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<kit::MenuButton> {
     let mut items = Vec::new();
@@ -1372,16 +1374,31 @@ fn more_menu(
         let play = kit::MenuItem::new(format!("Play “{label}” instead")).blocked(blocked);
         items.push(play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))));
     }
+    let mut count = 0;
     if compact {
         if root.app.sessions.resume_offer().is_some() {
             let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
             items.push(end.on_click(cx.listener(|root, _, window, cx| end_play(root, window, cx))));
         }
-        for paused in Paused::all(root, on) {
+        let mut fights = Paused::all(root, on);
+        if kit::menu::is_open(&"play-more".into(), window, cx) {
+            Paused::distinguish(root, on, &mut fights);
+        }
+        count = fights.len();
+        for paused in fights {
             let words = paused.words();
             items.push(paused.item(words, cx));
         }
     }
-    let menu = kit::MenuButton::more("play-more", "play-more-button", "this session");
+    let menu = if count == 0 {
+        kit::MenuButton::more("play-more", "play-more-button", "this session")
+    } else {
+        kit::MenuButton::more_labeled(
+            "play-more",
+            "play-more-button",
+            "this session",
+            format!("Paused {count}"),
+        )
+    };
     (!items.is_empty()).then(|| items.into_iter().fold(menu, kit::MenuButton::item))
 }

@@ -197,7 +197,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
                     Standing::Ended if goes_on => (2, Some(Act::Continue(saved.target()))),
                     Standing::Ended => (4, None),
                 };
-                let state = FightStatus::Saved(saved).summary(goes_on);
+                let state = FightStatus::Saved(saved).summary();
                 let encounter = Some(saved.source).filter(is_encounter);
                 (rank, ComingWhat::Played(state, act, encounter))
             }

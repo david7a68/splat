@@ -419,9 +419,23 @@ impl Sessions {
         let Some(mark) = checks::RoadMark::new(journey, &chosen.check).filter(|_| current) else {
             return Err("Plan line not added. Check the journey in Timeline.md first.".into());
         };
-        let name = &chosen.name;
         let source = mark.plan_source(book, index);
-        let line = format!("- [[{name}]] {}", mark.comment());
+        let name = chosen.target();
+        let link = match &chosen.picked {
+            None => format!("[[{name}]]"),
+            Some(pick) => {
+                let link = plan_link_to(files.targets, pick.group, &pick.file)
+                    .map_err(|why| format!("Plan line not added. {why}"))?;
+                if !files.targets.matches_path(&chosen.name, name) {
+                    return Err(format!(
+                        "Plan line not added. {name} no longer matches “{}”.",
+                        chosen.name
+                    ));
+                }
+                link
+            }
+        };
+        let line = format!("- {link} {}", mark.comment());
         let mut said = String::new();
         let mut there = false;
         let written = self.with_note(note, |draft| {
@@ -476,7 +490,7 @@ impl Sessions {
         } else if let checks::Act::Plan(chosen) = act
             && let Some(mark) = checks::RoadMark::new(id, &chosen.check)
         {
-            self.scenes.reveal = Some(Reveal::Check(chosen.name, mark));
+            self.scenes.reveal = Some(Reveal::Check(chosen.target().to_owned(), mark));
         }
     }
 }

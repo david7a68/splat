@@ -1334,9 +1334,16 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 Detail::PathThen(path, facts) => {
                     let folder = Detail::folder(&path, &words);
-                    let folder = super::text::path_line(Type::Small, c.muted, folder);
-                    let facts = format!(" · {facts}");
-                    let facts = super::text::one_line(Type::Small, c.muted, facts);
+                    let part = |words| {
+                        super::text::hinted_line(
+                            Type::Small,
+                            c.muted,
+                            words,
+                            CutHint::Together(shown.clone()),
+                        )
+                    };
+                    let folder = part(folder).text_ellipsis_start();
+                    let facts = part(format!(" · {facts}").into());
                     flex_row()
                         .child(folder.flex_none().max_w(gpui::relative(FOLDER_SHARE)))
                         .child(facts.min_w_0())

@@ -111,14 +111,14 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
                 None,
             )
         }
-        // In Add fight, search for “Toll House”. Both banks stay visible under the keyboard.
+        // In Add fight, search for “Toll House”. Hover a cut roster to see its bank too.
         32 | 33 => {
             let bank = if key == 32 { "North" } else { "South" };
             (
                 "Toll House".to_owned(),
                 Some(Detail::PathThen(
                     format!("Encounters/The Emberfall Marches/Roads and rivers/{bank} bank/Toll House.md").into(),
-                    "XP 600 · Low · 2 × Cinder Wolf, 1 × Ember Cultist".into(),
+                    "XP 600 · Low · 2 × Cinder Wolf, 1 × Ember Cultist, 1 × Toll Keeper".into(),
                 )),
             )
         }
@@ -675,12 +675,9 @@ fn controls<V: Host>(
                 .on_click(toggle(|g| &mut g.sync)),
         )
         .child(
-            kit::MenuButton::new(
-                "g-layer-menu",
-                kit::Button::quiet("g-layer-open", "Row actions"),
-            )
-            .item(kit::MenuItem::new("Roll the bite").on_click(press(cx, "Roll the bite")))
-            .item(kit::MenuItem::new("Skip the bite").on_click(press(cx, "Skip the bite"))),
+            kit::MenuButton::more_labeled("g-layer-menu", "g-layer-open", "Bite", "Row actions")
+                .item(kit::MenuItem::new("Roll the bite").on_click(press(cx, "Roll the bite")))
+                .item(kit::MenuItem::new("Skip the bite").on_click(press(cx, "Skip the bite"))),
         );
     // The die stands before the words of its roll. A page turns it with d20::turn().
     let die = |face, word: &'static str| {

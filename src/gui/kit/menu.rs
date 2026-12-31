@@ -939,15 +939,19 @@ pub fn shows_on_hover<E: InteractiveElement>(row: E) -> E {
     row.group(ROW)
 }
 
+fn more_name(subject: &str) -> String {
+    let subject = Some(subject).filter(|subject| !subject.trim().is_empty());
+    let subject = subject.unwrap_or("the unnamed item");
+    format!("More actions for {subject}")
+}
+
 impl super::IconButton {
     pub fn overflow(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self::new(id, icons::EXPAND, name)
     }
 
     pub fn more(id: impl Into<ElementId>, subject: &str) -> Self {
-        let subject = Some(subject).filter(|subject| !subject.trim().is_empty());
-        let subject = subject.unwrap_or("the unnamed item");
-        Self::overflow(id, format!("More actions for {subject}"))
+        Self::overflow(id, more_name(subject))
     }
 
     pub fn row_menu(self, menu: &ElementId, window: &Window, cx: &App) -> Self {
@@ -1010,6 +1014,24 @@ impl MenuButton {
 
     pub fn more(id: impl Into<ElementId>, button: impl Into<ElementId>, subject: &str) -> Self {
         Self::new(id, super::IconButton::more(button, subject))
+    }
+
+    /// Keep the menu's subject while showing a short status beside the dots.
+    pub fn more_labeled(
+        id: impl Into<ElementId>,
+        button: impl Into<ElementId>,
+        subject: &str,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        let name = more_name(subject);
+        let label = label.into();
+        let hint = format!("{name} · {label}");
+        let trigger = super::Button::quiet(button, label)
+            .density(Density::Read)
+            .icon_after(icons::EXPAND)
+            .name(name)
+            .hint(hint);
+        Self::new(id, trigger)
     }
 
     pub(super) fn button_trigger(&self) -> Option<&super::Button> {

@@ -223,7 +223,7 @@ fn form(
         .child(kit::field("Title", numbered, None, title));
     let runs = &root.app.timeline_page.plan_names.saved_runs;
     let status = root.app.timeline.fight_status(&event, runs);
-    let result = status.summary(false);
+    let result = status.summary();
     if !result.is_empty() {
         let key = part(id, "log");
         let words = "Open the log";

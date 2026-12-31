@@ -468,6 +468,7 @@ impl Road {
 
     fn plan(&mut self, name: &str) -> Result<(), String> {
         let chosen = checks::Planned {
+            picked: None,
             name: name.into(),
             check: self.check.clone(),
             session: Some(self.page.notes[0].id),
@@ -677,6 +678,7 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     assert_eq!(road.page.file(0), before);
     let why = road.page.read_only(|page| {
         let chosen = checks::Planned {
+            picked: None,
             name: "Shrine".into(),
             check: road.check.clone(),
             session: Some(mine),
@@ -1287,6 +1289,28 @@ fn a_menu_pick_links_its_own_file() {
         let why = plan_link_to(&plan.targets, false, &gone).unwrap_err();
         assert!(why.contains("is no longer in the campaign"), "{why}");
     }
+    let original = group("Patrol");
+    let mut copy = group("Patrol");
+    let other = Arc::make_mut(&mut copy);
+    other.id = original.id;
+    other.path = "Groups/Copy/Patrol.md".into();
+    let groups = [original, copy];
+    let names = targets(&[], &groups);
+    for group in &groups {
+        let file = AddFile {
+            id: group.id,
+            path: group.path.as_str().into(),
+        };
+        let why = plan_link_to(&names, true, &file).unwrap_err();
+        assert!(
+            why.contains("outside the campaign") && !why.contains("Rename"),
+            "{why}"
+        );
+        assert!(
+            groups.iter().all(|g| why.contains(g.path.as_str())),
+            "{why}"
+        );
+    }
     // A frame with no change makes neither the rows nor the names again.
     let mut page = Page::new(&["- [[Fight 7]]\n"]).it;
     let book = Book::default();
@@ -1465,6 +1489,14 @@ fn rewards_take_back_their_own_bytes_in_any_order() {
                 "Session 1: Road · Rewards for “Bridge” added under Loot and rewards. XP 200.";
             assert_eq!(act.words, said);
             fights.add(1);
+            let labels = fights.page.it.acts.newest_first().take(2);
+            assert_eq!(
+                labels.map(|act| act.undo.as_deref()).collect::<Vec<_>>(),
+                [
+                    Some("Undo add rewards for “Shrine” to Session 1: Road"),
+                    Some("Undo add rewards for “Bridge” to Session 1: Road"),
+                ]
+            );
             let xp = "XP this session: 200 for 2 fights.";
             assert_eq!(fights.xp().as_deref(), Some(xp));
             let both = [0, 1].map(|at| fights.block(at)).concat();

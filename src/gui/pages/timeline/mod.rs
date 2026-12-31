@@ -182,14 +182,18 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if !on_page {
         return;
     }
-    let (page, encounters) = (&mut app.timeline_page, &mut app.encounters);
-    page.plan_names = timeline::page::PlanNames {
+    refresh_plan_names(app);
+    app.timeline_page.tables = app.lookup.index().map(|index| index.loot_sources());
+}
+
+fn refresh_plan_names(app: &mut crate::Splat) {
+    let encounters = &mut app.encounters;
+    app.timeline_page.plan_names = timeline::page::PlanNames {
         revision: encounters.plan_revision(),
         targets: encounters.plan_kept().names,
         saved_runs: encounters.saved_runs(),
         saved_runs_revision: Some(encounters.saved_runs_revision()),
     };
-    page.tables = app.lookup.index().map(|index| index.loot_sources());
 }
 
 fn detail_width(page: Pixels) -> Pixels {
