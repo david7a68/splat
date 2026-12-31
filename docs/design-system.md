@@ -2548,8 +2548,11 @@ Put a warning beside the entry. `Try choosing again` retries only the campaign c
 another copy. The choice has its own Undo. Undo of the file waits for the Library to check the
 choice. From another page, tell the DM to open the Library and try again.
 
-A package entry with a link that only this campaign can follow says so, and offers `Copy <name> to
-<package>`: one press copies that entry and links it. The Undo removes the copy and puts the link back.
+A package entry with a link that only this campaign can follow names the campaign file and the
+proposed package file. `Copy <campaign path> to <package>` copies that entry and points the link at
+the copy. If the file name is taken, offer a numbered file without changing the entry’s name.
+If the file appears after the warning, stop and show the next free file before the next press.
+The result and Undo name both paths. Undo removes that copy and puts its link back.
 
 ## Files and recovery
 
@@ -3843,10 +3846,16 @@ above the table with its line and its file. The fight waits until the DM repairs
 the rows: `Choose replacements for the 2 Cinder Wolf rows before you save or start a fight.`
 
 **The creature form** opens in the place of the finder for `New creature…`, `Make it yours`, `Edit creature` and
-`Set CR`. Only `Save creature` writes the note and puts the creature in the row. A closed form leaves no file.
-The row that waits for a copy says `Copy goes here`. When that row is gone, the DM chooses `Use a new row`. Save
-writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. Undo of a new
-creature removes its note and the row it added, if the original table is still open and the row is untouched.
+`Set CR`. For a new creature or a copy, only `Save creature` writes the note and puts the creature in the row.
+A closed form leaves no new file.
+The row that waits for a copy says `Copy goes here`. When that row is gone, the DM chooses `Use a new row`.
+If another file takes the copy’s path, offer a free file name for the next Save. Keep the same draft,
+source and row through a restart. Save writes only the fields that the DM changed, and writes XP and
+proficiency bonus with the CR. For a changed file, list the edited fields and compare the proposed
+note with the file. Keep untouched fields from that file. **Replace file** names the destination
+and saves the reviewed version immediately. **Edit my draft** returns to unfinished fields and
+leaves the file alone. Undo of a new creature removes its note and the row it added, if the original
+table is still open and the row is untouched.
 Unfinished input counts as a change. Any other use in a draft or saved roster stops Undo. A row that now
 holds another creature stays.
 

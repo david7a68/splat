@@ -4085,6 +4085,66 @@ fn undo_make_creature_keeps_unfinished_input_in_a_reused_slot() {
 }
 
 #[test]
+fn two_unwritten_copies_keep_their_rows_and_ids_in_either_save_order() {
+    for first in [0, 1] {
+        let mut desk = Desk::new();
+        let mut drafts = Drafts::new(Some(desk.active.id));
+        let catalogue = &desk.page.snapshot.as_ref().unwrap().catalogue;
+        let source = catalogue
+            .entries
+            .values()
+            .find(|e| e.entry.name == "Aboleth" && e.entry.kind == "creature")
+            .unwrap()
+            .entry
+            .id;
+        let copies = ["East", "West"].map(|name| {
+            desk.page.new_encounter();
+            desk.draft().name = name.into();
+            let owner = desk.draft().id;
+            assert_eq!(
+                desk.page.add_creature(Roster::Encounter, source, true),
+                None
+            );
+            let key = desk.keys().pop().unwrap();
+            desk.page.make_it_yours(&key, CreatureField::Name);
+            let form = desk.page.creature_mut().unwrap();
+            form.fields.name = name.into();
+            form.fields.body.push_str(&format!("\n\nThe {name} gate."));
+            (owner, key, form.id().unwrap(), form.text().unwrap())
+        });
+        let save = |desk: &mut Desk, at: usize, path: &str| {
+            let (_, key, id, text) = &copies[at];
+            assert_eq!(desk.page.copy_target(), Some(CopyTo::Row(key.clone())));
+            desk.page.save_creature();
+            assert!(desk.page.creature_form().is_none());
+            assert_eq!(desk.text(path), *text);
+            assert_eq!(
+                desk.page.row(key).unwrap().creature,
+                Some(EntryRef::id(*id))
+            );
+        };
+        assert!(desk.page.resume_draft(copies[first].0));
+        save(&mut desk, first, "Aboleth copy.md");
+        let second = 1 - first;
+        assert!(desk.page.resume_draft(copies[second].0));
+        desk.page.save_creature();
+        let form = desk.page.creature_form().unwrap();
+        assert_eq!(form.path, "Aboleth copy 2.md");
+        assert!(form.error.as_ref().unwrap().contains(&form.path));
+        assert!(!desk.holds(&form.path));
+        assert!(desk.page.creature_disk().is_none());
+        desk.restart(&mut drafts);
+        assert_eq!(desk.page.creature_form().unwrap().path, "Aboleth copy 2.md");
+        desk.write("Aboleth copy 2.md", "Words from a sync.");
+        desk.page.save_creature();
+        assert_eq!(desk.page.creature_form().unwrap().path, "Aboleth copy 3.md");
+        save(&mut desk, second, "Aboleth copy 3.md");
+        assert_eq!(desk.text("Aboleth copy 2.md"), "Words from a sync.");
+        assert_eq!(desk.text("Aboleth copy.md"), copies[first].3);
+    }
+}
+
+#[test]
 fn a_creature_form_keeps_the_note_and_meets_its_file() {
     let mut desk = Desk::arena();
     let text = desk
@@ -4219,6 +4279,15 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(desk.text("Moved.md"), outside);
     let view = desk.page.creature_disk().unwrap();
     assert_eq!(view.disk.unwrap().0, "Moved.md");
+    assert_eq!(
+        view.draft,
+        outside.replace("| Hit Points | 19 |", "| Hit Points | 20 |")
+    );
+    assert!(
+        view.facts
+            .iter()
+            .any(|line| line.contains("Hit points in Moved.md"))
+    );
     let fields = desk.page.creature_mut().unwrap().fields.clone();
     desk.page.creature_mut().unwrap().fields.hp = "3d".into();
     desk.page.creature_mut().unwrap().fields.body = "Wait for the signal.".into();
@@ -4236,10 +4305,18 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(view.disk.unwrap().1, later);
     assert_eq!(desk.text("Moved.md"), later);
     desk.page.keep_creature();
+    assert_eq!(desk.text("Moved.md"), view.draft);
+    assert!(desk.page.creature_form().is_none());
+    desk.page.make_it_yours(&key, CreatureField::Hp);
+    desk.page.creature_mut().unwrap().fields.armor_class = "18".into();
     desk.remove("Moved.md");
     desk.page.save_creature();
     assert!(desk.page.creature_disk().unwrap().disk.is_none());
     desk.page.keep_creature();
+    assert!(desk.page.creature_form().is_none());
+    let restored = Entry::parse("Moved.md", &desk.text("Moved.md")).unwrap();
+    assert_eq!(restored.stat("armor_class"), Some(18));
+    assert_eq!(restored.stat("max_hp"), Some(20));
     desk.page.save_creature();
     assert!(desk.page.creature_form().is_none());
     let saved = desk.text("Moved.md");

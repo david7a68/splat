@@ -6719,28 +6719,89 @@ fn share_to_package() {
     shell.press("ctrl-e");
     shell.replace_in("id:library-field-Hit Points", "61");
     open(&mut shell, "Ashen Marches", "Watch Roster");
-    shell.click("Copy Captain Varra to Ashen Marches");
+    let copy_varra = "Copy Notes/Captain Varra.md to Ashen Marches";
+    let undo_varra = "Undo copy Notes/Captain Varra.md to Ashen Marches/Captain Varra.md";
+    shell.click(copy_varra);
     shell.expect_contains("Save or discard the changes to “Captain Varra” first.");
     assert_eq!(read(&path), before);
     open(&mut shell, "Made for this campaign", "Captain Varra");
     shell.click("Discard");
     open(&mut shell, "Ashen Marches", "Watch Roster");
-    shell.click("Copy Captain Varra to Ashen Marches");
+    shell.click(copy_varra);
     loaded(&mut shell);
     let linked = read(&path);
     assert!(!linked.contains(&varra_id.to_string()), "{linked}");
     let copy = package.join("Captain Varra.md");
     let copied = read(&copy);
     std::fs::write(&copy, "Outside words.").unwrap();
-    shell.click("Undo copy Captain Varra");
+    shell.click(undo_varra);
     shell.expect_contains("The copy changed on disk. Keep it, and change the link in Markdown.");
     assert_eq!(read(&copy), "Outside words.");
     assert_eq!(read(&path), linked);
     std::fs::write(&copy, copied).unwrap();
-    shell.click("Undo copy Captain Varra");
+    shell.click(undo_varra);
     loaded(&mut shell);
     assert!(!copy.exists());
     assert_eq!(read(&path), before);
+
+    // Two requirements have the same name. Only the selected ID moves, even
+    // when a sync takes the destination between the warning and the press.
+    let [east, west] = guard_requirements(&mut shell, "");
+    let file = package.join("Gate duty.md");
+    let both = read(&file);
+    reload(&mut shell);
+    open(&mut shell, "Ashen Marches", "Gate duty");
+    shell.expect_contains("Copy to Ashen Marches/Guard.md");
+    let taken = package.join("Guard.md");
+    let occupant = crate::library::note_text("A different guard", "rule", None);
+    std::fs::write(&taken, &occupant).unwrap();
+    let west_copy = "Copy West/Guard.md to Ashen Marches";
+    shell.click(west_copy);
+    assert_eq!(read(&file), both);
+    shell.expect_contains("Copy to Ashen Marches/Guard 2.md");
+    shell.capture_step("share-to-package__guard-retry");
+    shell.click(west_copy);
+    loaded(&mut shell);
+    let second = package.join("Guard 2.md");
+    let western = read(&second);
+    let replacement = crate::content_workspace::note_id(&western).unwrap();
+    assert!(western.contains("West gate.") && western.contains(&west.to_string()));
+    let one = read(&file);
+    assert_eq!(
+        one,
+        both.replace(&west.to_string(), &replacement.to_string())
+    );
+    shell.expect_contains("Copied West/Guard.md to Ashen Marches/Guard 2.md");
+    shell.expect_contains("Copy to Ashen Marches/Guard 3.md");
+    shell.click("Copy East/Guard.md to Ashen Marches");
+    loaded(&mut shell);
+    let third = package.join("Guard 3.md");
+    let eastern = read(&third);
+    let replacement = crate::content_workspace::note_id(&eastern).unwrap();
+    assert!(eastern.contains("East gate.") && eastern.contains(&east.to_string()));
+    assert_eq!(
+        read(&file),
+        one.replace(&east.to_string(), &replacement.to_string())
+    );
+    shell.click("Undo copy East/Guard.md to Ashen Marches/Guard 3.md");
+    loaded(&mut shell);
+    assert!(!third.exists());
+    assert_eq!(read(&second), western);
+    assert_eq!(read(&file), one);
+    // The later Undo restored the host. A new outside edit must still stop the earlier one.
+    let undo_west = "Undo copy West/Guard.md to Ashen Marches/Guard 2.md";
+    let changed = format!("{one}\nThe gate stays closed.");
+    std::fs::write(&file, &changed).unwrap();
+    shell.click(undo_west);
+    shell.expect_contains("Gate duty.md changed on disk");
+    assert_eq!(read(&file), changed);
+    assert_eq!(read(&second), western);
+    std::fs::write(&file, &one).unwrap();
+    shell.click(undo_west);
+    loaded(&mut shell);
+    assert!(!second.exists());
+    assert_eq!(read(&file), both);
+    assert_eq!(read(&taken), occupant);
 
     // A copy that takes another entry along still knows its own file, and its original.
     let original = shell.campaign().path.join("Watch Orders.md");
@@ -6831,6 +6892,52 @@ fn share_to_package() {
     shell.replace_in("Copy name", "Patrol");
     wait_for_copy_plan(&mut shell);
     shell.expect_contains("a link by name asks which one to open.");
+}
+
+fn guard_requirements(shell: &mut Shell, orders: &str) -> [uuid::Uuid; 2] {
+    let root = shell.campaign().path;
+    let guards = ["East", "West"].map(|side| {
+        let text = crate::library::note_text("Guard", "rule", None) + &format!("\n{side} gate.\n");
+        outside::create(root.join(format!("{side}/Guard.md")), &text).unwrap();
+        crate::content_workspace::note_id(&text).unwrap()
+    });
+    let rule = requires(
+        &crate::library::note_text("Gate duty", "rule", None),
+        &guards.map(crate::content_workspace::EntryRef::id),
+    );
+    std::fs::write(package_folder(shell).join("Gate duty.md"), rule + orders).unwrap();
+    shell.reload_index(Some(guards[0]));
+    guards
+}
+
+#[test]
+fn package_dependency_layout() {
+    // A pane puts repairs directly below a short rule. Give it enough orders to fill the reader.
+    let orders: String = (1..=80)
+        .map(|post| format!("\nPost {post} checks the gate at the change of watch.\n"))
+        .collect();
+    let views = crate::gui::harness::layouts("library-package-links", Seed::Campaign, |shell| {
+        guard_requirements(shell, &orders);
+        library(shell);
+        scope(shell, "Ashen Marches");
+        search(shell, "Gate duty");
+        open_row(shell, "Gate duty · ");
+        for side in ["East", "West"] {
+            let label = format!("Copy {side}/Guard.md to Ashen Marches");
+            shell.scroll_into_view(&label);
+            shell.expect_unclipped(&label);
+            shell.expect_contains(&format!("Guard ({side}/Guard.md)"));
+        }
+        shell.capture_layout("library-package-links");
+        shell.read(|root| root.pages.library.scroll.bounds().size)
+    });
+    assert!(
+        views.narrow.height > views.minimum.height
+            && views.desktop.height > views.compact.height
+            && views.tall.height > views.desktop.height
+            && views.desktop.width > views.narrow.width,
+        "larger windows leave more room for the rule above the repairs: {views:?}"
+    );
 }
 
 pub(crate) fn requires(text: &str, entries: &[crate::content_workspace::EntryRef]) -> String {

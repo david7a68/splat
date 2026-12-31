@@ -3726,6 +3726,20 @@ impl From<CopyRefusal> for String {
 }
 
 impl CopyPlan {
+    /// A proposed file for a single copy in the owner's root. The write still
+    /// requires that exact file to be absent.
+    pub fn free_stem(root: &Path, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        Self::check_stem(name)?;
+        let numbered = (2..10_000).map(|n| format!("{name} {n}"));
+        for stem in std::iter::once(name.to_owned()).chain(numbered) {
+            if !note_path(root, &format!("{stem}.md"))?.exists() {
+                return Ok(stem);
+            }
+        }
+        Err(format!("No free file name for “{name}”."))
+    }
+
     fn requirements(entry: &Entry, catalogue: &Catalogue) -> Result<Vec<Reference>, String> {
         let mut entry = entry.clone();
         match resolve_requires(&mut entry, &catalogue.links)
@@ -3745,11 +3759,43 @@ impl CopyPlan {
         name: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
-        let plan = Self::review(
+        Self::single(
             source,
             destination,
             destination_campaign,
-            name,
+            (name, name),
+            catalogue,
+        )
+    }
+
+    /// Repair one package link. A numbered filename does not rename the entry.
+    pub fn linked(
+        source: &CopySource,
+        destination: &Path,
+        stem: &str,
+        catalogue: &Catalogue,
+    ) -> Result<Self, String> {
+        Self::single(
+            source,
+            destination,
+            None,
+            (&source.entry.name, stem),
+            catalogue,
+        )
+    }
+
+    fn single(
+        source: &CopySource,
+        destination: &Path,
+        destination_campaign: Option<Uuid>,
+        file: (&str, &str),
+        catalogue: &Catalogue,
+    ) -> Result<Self, String> {
+        let plan = Self::build(
+            source,
+            destination,
+            destination_campaign,
+            file,
             "",
             catalogue,
         )?;
@@ -3771,7 +3817,26 @@ impl CopyPlan {
         folder: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, CopyRefusal> {
+        Self::build(
+            source,
+            destination,
+            destination_campaign,
+            (name, name),
+            folder,
+            catalogue,
+        )
+    }
+
+    fn build(
+        source: &CopySource,
+        destination: &Path,
+        destination_campaign: Option<Uuid>,
+        (name, stem): (&str, &str),
+        folder: &str,
+        catalogue: &Catalogue,
+    ) -> Result<Self, CopyRefusal> {
         Self::check_name(&source.entry, name)?;
+        Self::check_stem(stem)?;
         let mut queue = VecDeque::from([&source.entry]);
         let mut seen = BTreeSet::from([source.entry.id]);
         let mut required_by = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
@@ -3840,7 +3905,8 @@ impl CopyPlan {
             .map(|id| (label(id), *id))
             .collect();
         dependencies.sort();
-        let (id, file) = Self::copy_file(&source.entry, &source.text, destination, name, folder)?;
+        let (id, file) =
+            Self::copy_file(&source.entry, &source.text, destination, name, stem, folder)?;
         let mut plan = Self {
             root: destination.into(),
             shared: Vec::new(),
@@ -3896,7 +3962,8 @@ impl CopyPlan {
                 )),
                 check => check,
             })?;
-            let (id, mut file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
+            let (id, mut file) =
+                Self::copy_file(entry, text, &self.root, &entry.name, &entry.name, folder)?;
             mapping.push((entry, id));
             file.source = label;
             file.required_by = parents;
@@ -3974,6 +4041,10 @@ impl CopyPlan {
             let why = "Copy a content entry, not an owner manifest or source archive.";
             return Err(why.to_owned().into());
         }
+        Self::check_stem(name)
+    }
+
+    fn check_stem(name: &str) -> Result<(), CopyRefusal> {
         if name.trim().is_empty()
             || name.contains(['/', '\\', '\n', '\r'])
             || [".", ".."].contains(&name)
@@ -3990,6 +4061,7 @@ impl CopyPlan {
         source_text: &str,
         destination: &Path,
         name: &str,
+        stem: &str,
         folder: &str,
     ) -> Result<(Uuid, SharedCopy), CopyRefusal> {
         let (id, mut text) = fresh_copy(source_text, entry, name.trim())?;
@@ -4004,9 +4076,9 @@ impl CopyPlan {
             text.push('\n');
         }
         let relative = if folder.trim().is_empty() || folder == "." {
-            format!("{}.md", name.trim())
+            format!("{}.md", stem.trim())
         } else {
-            format!("{}/{}.md", folder.trim().trim_end_matches('/'), name.trim())
+            format!("{}/{}.md", folder.trim().trim_end_matches('/'), stem.trim())
         };
         if let Some(rule) = note_path_rule(&relative) {
             return Err(CopyRefusal::Words(rule));
@@ -4106,7 +4178,7 @@ impl LinkedCopy {
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
         match self.act.changed_file() {
             Some(file) if file != link => Err(COPY_CHANGED.into()),
-            _ => self.act.undo(),
+            _ => self.act.undo_linked_copy(&link),
         }
     }
 }
