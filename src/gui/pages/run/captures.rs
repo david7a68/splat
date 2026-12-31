@@ -2315,7 +2315,11 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
         let off = f32::from(result.center().y - row.center().y).abs();
         shell.capture_step("fight-words__03-result");
         let after = shell.expect_unclipped("Name of Sable Harrowgate");
-        assert_eq!(row.right(), after.right(), "the last ruling moved the columns");
+        assert_eq!(
+            row.right(),
+            after.right(),
+            "the last ruling moved the columns"
+        );
 
         // The target bounds alone cannot tell us if the text inside them was cut.
         let rolled = amount(shell);
@@ -2329,7 +2333,10 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
             let target = shell.target_starting(&format!("{who} · Failed · {amount} damage"));
             let at = shell.expect_unclipped(&*target);
             let words = shell.drawn_in(at);
-            assert!(words.contains(amount) && !words.contains('…'), "{who}: {words}");
+            assert!(
+                words.contains(amount) && !words.contains('…'),
+                "{who}: {words}"
+            );
             words
         });
         let roster = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
@@ -3081,7 +3088,10 @@ fn fight_layouts() {
         let down = shell.expect_unclipped(HERO);
         let failed = format!("{} 2", icons::CLOSE);
         let text = shell.drawn_in(down);
-        assert!(text.contains(&failed), "the failed death saves must stay visible: {text}");
+        assert!(
+            text.contains(&failed),
+            "the failed death saves must stay visible: {text}"
+        );
         let many = (shell.size().width == px(1920.0)).then(|| name_of(shell, HERO).size.height);
         let at = shell.expect_unclipped("Name of Cinder Wolf 7").center();
         shell.hint_at(at, "Cinder Wolf 7");

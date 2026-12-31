@@ -103,10 +103,15 @@ pub(super) fn render(
         .density(Density::Glance)
         .hint(hint)
         .blocked(
-            waits.as_deref().or((empty && !goes_on).then_some("Type an amount first.")),
+            waits
+                .as_deref()
+                .or((empty && !goes_on).then_some("Type an amount first.")),
         )
         .when(narrow, kit::Button::compact)
-        .key_when("Enter", goes_on || (enter == Some(Act::Damage) && waits.is_none()))
+        .key_when(
+            "Enter",
+            goes_on || (enter == Some(Act::Damage) && waits.is_none()),
+        )
         .on_click(on_run(cx, move |run| match goes_on {
             true => run.enter(),
             false => run.use_amount(Some(Act::Damage)),

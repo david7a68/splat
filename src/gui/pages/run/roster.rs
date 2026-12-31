@@ -1777,7 +1777,9 @@ fn row(
         let shown = match run.save_preview(index) {
             Some((ruling, damage)) if !fits(&words) => {
                 let short = ruling.map(|word| format!("{damage} · {word}"));
-                short.filter(|label| fits(label)).unwrap_or_else(|| damage.to_string())
+                short
+                    .filter(|label| fits(label))
+                    .unwrap_or_else(|| damage.to_string())
             }
             _ => words.clone(),
         };

@@ -220,7 +220,11 @@ impl Run {
     }
 
     pub fn amount_action(&self) -> Option<Act> {
-        Amount::read(self.amount()).ok()?.act(None).ok().map(|(act, _)| act)
+        Amount::read(self.amount())
+            .ok()?
+            .act(None)
+            .ok()
+            .map(|(act, _)| act)
     }
 
     /// What the number in Amount does: `14 damage`.
@@ -886,8 +890,12 @@ impl Run {
                 number,
                 also: self.page.also.clone(),
                 // As the act applied them: Undo puts the save aside, and its marks count no more.
-                shares: self.dock.shares.keys()
-                    .map(|&row| (row, self.share(row))).collect(),
+                shares: self
+                    .dock
+                    .shares
+                    .keys()
+                    .map(|&row| (row, self.share(row)))
+                    .collect(),
             },
         };
         let shares = self.amount_shares(press);
