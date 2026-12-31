@@ -348,7 +348,10 @@ fn draft_warning(
                 "Save my draft as a new file".to_owned(),
                 DraftAct::SaveAgain,
             )
-            .blocked(blocked.map(|why| format!("Cannot save a new file. {why}")));
+            .blocked(
+                blocked
+                    .map(|why| format!("Cannot save a new file. {}.", why.trim_end_matches('.'))),
+            );
             let advice = sessions.recreation_advice(draft);
             let message = if folder_wait {
                 warning(format!(
