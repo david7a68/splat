@@ -2317,7 +2317,8 @@ impl Run {
             return self.end_action();
         };
         self.retarget(|run| {
-            (run.dock, run.page.also) = (cast.dock, cast.also);
+            run.dock = cast.dock;
+            run.page.set_other_targets(cast.also);
             if cast.selected != run.page.selected {
                 run.page.select_row(cast.selected);
             }

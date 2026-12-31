@@ -464,6 +464,32 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     }
     shell.click("id:run-edit");
     assert_eq!(panel(&mut shell), Panel::Reference);
+
+    // The refusal belongs to this draft and these targets, even when the words recur.
+    let why = "Each target has Bless. Choose one creature to change it.";
+    shell.press("e");
+    shell.type_text("Bless");
+    shell.press("enter");
+    shell.expect_words(why);
+    shell.type_text("x");
+    shell.press("backspace");
+    assert!(!shell.shows_text(why));
+    shell.press("enter");
+    shell.expect_words(why);
+    ctrl_click(&mut shell, WOLF);
+    assert_eq!(typed(&mut shell, CASTER, Field::Effect).as_deref(), Some("Bless"));
+    assert!(!shell.shows_text(why));
+    ctrl_click(&mut shell, WOLF);
+    assert!(!shell.shows_text(why));
+    shell.press("e enter");
+    shell.expect_words(why);
+    shell.press("escape");
+    shell.click(HERO);
+    shell.press("e");
+    shell.type_text("Bless");
+    assert!(!shell.shows_text(why));
+    shell.press("enter");
+    assert!(states(&mut shell, HERO).contains("Bless"));
 }
 
 /// `Next turn` never gets the keyboard back by itself: Enter goes on with the armed attack.

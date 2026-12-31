@@ -548,11 +548,19 @@ impl Run {
     }
 
     pub fn type_in(&mut self, key: &str, field: Field, words: &str) {
+        self.forget_refusal(key, field);
         self.typed.insert((key.to_owned(), field), words.to_owned());
     }
 
     pub fn take_typed(&mut self, key: &str, field: Field) -> Option<String> {
+        self.forget_refusal(key, field);
         self.typed.remove(&(key.to_owned(), field))
+    }
+
+    fn forget_refusal(&mut self, key: &str, field: Field) {
+        if field == Field::Effect {
+            self.page.effect_refused.take_if(|(owner, _)| owner.as_str() == key);
+        }
     }
 
     /// What waits for the DM. After the end no number can be applied; the Undo of the end brings

@@ -598,7 +598,7 @@ impl Run {
         }
         if self.state.phase != Phase::Running {
             // Only a fight that runs has several targets.
-            self.page.also.clear();
+            self.page.set_other_targets(BTreeSet::new());
         }
         self.page.most_rows = match old.phase {
             Phase::Setup => 0,

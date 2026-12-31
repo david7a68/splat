@@ -656,8 +656,8 @@ impl Run {
     }
 
     pub fn effect_refusal(&self, key: &str) -> Option<&str> {
-        let (typed, why) = self.page.effect_refused.as_ref()?;
-        (typed == self.typed(key, Field::Effect)?.trim()).then_some(why)
+        let (owner, why) = self.page.effect_refused.as_ref()?;
+        (owner == key).then_some(why)
     }
 
     pub fn submit_effect(&mut self, key: &str) {
@@ -669,7 +669,7 @@ impl Run {
         if !typed.is_empty()
             && let Err(why) = self.give_effect(&typed)
         {
-            self.page.effect_refused = Some((typed, why));
+            self.page.effect_refused = Some((key.to_owned(), why));
             return;
         }
         self.take_typed(key, Field::Effect);
