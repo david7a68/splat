@@ -314,11 +314,17 @@ fn place_labels(
         }
     }
     let free = |taken: &HashMap<_, Rect>, r| clear(taken, r) && clear(&bodies, r);
-    // Preserve parallel labels that already clear the cards.
+    // A label can fit between two cards but leave no room for a handle, even at
+    // the very end of the curve. Keep other parallel labels in place.
     let (to_move, fixed): (Vec<_>, Vec<_>) = lines
         .iter_mut()
         .filter(|line| !line.edge(board).label.is_empty() && line.label.intersects(&view))
-        .partition(|line| !free(&taken, line.label));
+        .partition(|line| {
+            let margin = line.words().dilate(theme::MIN_TARGET / 2.);
+            !free(&taken, line.label)
+                || margin.contains(&line.route.points[0])
+                || margin.contains(&line.route.points[16])
+        });
     if to_move.is_empty() {
         return;
     }
@@ -329,20 +335,33 @@ fn place_labels(
     for line in to_move {
         let size = line.label.size;
         let last = (room.bottom_right() - size.into()).max(&room.origin);
+        // Place the words and their target together, before a hover reveals either handle.
+        let handles = end_targets(&line.route, view, |_| false, None);
+        let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
         // A gap can be near either end of the curve. If no gap can hold the words,
         // keep them near the middle and clear of titles and other labels.
         let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
         let ends = [3, 13, 2, 14, 1, 15].map(|i| line.route.points[i]);
         let by = [-1., 1., -2., 2.].map(|n| near[0] + point(px(0.), (size.height + XS) * n));
+        // Keep a long label centred instead of sending its far end across the next card.
+        let beside = [-1., 1.]
+            .into_iter()
+            .filter(|_| size.width <= px(ARROW_GAP as f32))
+            .map(|n| near[0] + point(((size.width + theme::MIN_TARGET) / 2. + XS) * n, px(0.)));
         let place = |point| {
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
         };
-        let mut on_curve = near.into_iter().chain(ends).map(place);
-        let mut nearby = near.into_iter().chain(by).map(place);
-        if let Some(at) = on_curve
+        let on_curve = || near.into_iter().chain(ends).map(place);
+        let nearby = || near.into_iter().chain(by).map(place);
+        if let Some(at) = on_curve()
+            .chain(by.into_iter().take(2).chain(beside).map(place))
+            .filter(clear_ends)
             .find(|r| free(&taken, *r))
-            .or_else(|| nearby.find(|r| clear(&taken, *r)))
+            .or_else(|| on_curve().find(|r| free(&taken, *r)))
+            .or_else(|| nearby().filter(clear_ends).find(|r| clear(&taken, *r)))
+            // Keep titles clear even if a handle has to give way.
+            .or_else(|| nearby().find(|r| clear(&taken, *r)))
         {
             line.label = at;
             reserve(&mut taken, at);
@@ -644,17 +663,15 @@ fn end_targets(
     words: Option<Rect>,
 ) -> [Option<Rect>; 2] {
     let square = |at, side| Rect::centered_at(at, size(side, side));
+    let distances = [12., 10., 8., 6., 4., 2., 0.];
     let spots = |start| {
         let mut spots = Vec::new();
-        for (step, by) in [12., 10., 8., 6., 4., 2., 0.].into_iter().enumerate() {
+        for (step, by) in distances.into_iter().enumerate() {
             let at = square(route.along(start, by), theme::MIN_TARGET);
             if !at.intersects(&view) {
                 continue;
             }
-            let at = inside(at, view);
-            let dot = square(at.center(), DOT);
-            let covers = words.is_some_and(|words| words.intersects(&dot));
-            spots.push((step + if covers { 7 } else { 0 }, at));
+            spots.push((step, inside(at, view)));
         }
         spots
     };
@@ -666,7 +683,18 @@ fn end_targets(
         return [None; 2];
     }
     for spots in [&mut starts, &mut ends] {
-        spots.retain(|(_, at)| !blocked(at));
+        // Prefer a whole target clear of the label. In a tight gap the transparent
+        // margin may reach this arrow’s words, but the ring must never do so.
+        spots.retain_mut(|(step, at)| {
+            if blocked(at) {
+                return false;
+            }
+            if let Some(words) = words.filter(|r| r.intersects(at)) {
+                *step += distances.len();
+                return !words.intersects(&square(at.center(), DOT));
+            }
+            true
+        });
     }
     if starts.is_empty() || ends.is_empty() {
         let best = |spots: Vec<(usize, Rect)>| spots.into_iter().min_by_key(|s| s.0).map(|s| s.1);
@@ -739,6 +767,8 @@ pub(super) fn ends(
                 arrow.act(root, action, cx);
             });
             let part = if start { "start" } else { "end" };
+            let tip = line.route.points[if start { 0 } else { 16 }];
+            let i = usize::from(!start);
             let handle = kit::placed(kit::h_flex(), at)
                 .id(named(&format!("edge-{part}"), &edge.id))
                 .occlude()
@@ -746,7 +776,7 @@ pub(super) fn ends(
                 .justify_center()
                 .cursor_grab()
                 .on_any_mouse_down(press)
-                .child(end_dot());
+                .child(end_dot(line.heads[i], tip - line.route.controls[i]));
             #[cfg(test)]
             let handle = kit::target(
                 handle,
@@ -1040,14 +1070,30 @@ fn on_curve([a, p, q, b]: [P; 4], t: f32) -> P {
     a * (u * u * u) + p * (3. * u * u * t) + q * (3. * u * t * t) + b * (t * t * t)
 }
 
-/// The end of an arrow that the DM can hold.
-fn end_dot() -> Div {
-    div()
+/// A short arrow can put the whole head under a handle. Repeat its direction inside the ring.
+fn end_dot(head: bool, direction: P) -> Div {
+    let ring = div()
         .size(DOT)
         .rounded_full()
         .bg(colors().raised)
         .border(theme::FOCUS_WIDTH)
-        .border_color(colors().accent)
+        .border_color(colors().accent);
+    if !head {
+        return ring;
+    }
+    ring.child(kit::on_paint(move |bounds, window, _| {
+        let centre = bounds.center();
+        let d = unit(direction) * f32::from(DOT / 2. - theme::FOCUS_WIDTH);
+        let wing = point(-d.y, d.x) * 0.8;
+        let mut path = gpui::PathBuilder::fill();
+        path.move_to(centre + d);
+        path.line_to(centre - d * 0.5 + wing);
+        path.line_to(centre - d * 0.5 - wing);
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, colors().accent);
+        }
+    }))
 }
 
 fn label_words(words: String, tint: gpui::Hsla) -> Div {
@@ -1059,7 +1105,7 @@ fn label_words(words: String, tint: gpui::Hsla) -> Div {
 
 pub(super) fn preview(line: Preview, mouse: P, view: Rect, window: &Window) -> Vec<AnyElement> {
     let mut parts = Vec::new();
-    if line.moved.is_some() {
+    if let Some(end) = line.moved {
         let curve = line.curve(mouse);
         let at = match line.landing {
             Some(_) => landing_dot(curve),
@@ -1076,7 +1122,8 @@ pub(super) fn preview(line: Preview, mouse: P, view: Rect, window: &Window) -> V
             let words = kit::target(words, "Moving label");
             parts.push(words.into_any_element());
         }
-        let dot = kit::placed(div(), dot).child(end_dot());
+        let head = line.heads[usize::from(!end.start)];
+        let dot = kit::placed(div(), dot).child(end_dot(head, curve[3] - curve[2]));
         #[cfg(test)]
         let dot = kit::target(dot, "Moving end");
         parts.push(dot.into_any_element());

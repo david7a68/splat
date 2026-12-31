@@ -2944,6 +2944,8 @@ Undo removes the copy only while its file is unchanged.
 **Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V. When a new card at
 the pointer would cover another card, it goes beside that card. With no card
 selected, the first letter opens the card and is in it. A card shows its Markdown as a page, with links that open.
+Keep the links when the card has room for only one whole 24 px line inside its padding.
+Below that height, show the caption.
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
@@ -2958,6 +2960,8 @@ Show `Saved` after the write. Leave **Done** in place. An empty new card has no 
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
 An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
 before replacing outside changes. After a restart, let the DM choose what to keep.
+If the draft has a place for a new card and the canvas has no such card, explain that saving
+adds it to the current canvas. Offer **Discard draft** and **Add card** for those words.
 Use the same size and text inset while editing, with room for at least one whole line.
 Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
 Show the saved card. When a press on the board ends the visit, move the board only for a card that is
@@ -3039,7 +3043,9 @@ and Back returns to the card. Show **Insert link** only beside the session draft
 
 **JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
 than four lines for the editor, or a file card is narrow, show its title and type, then as many
-whole lines of the note as fit. Enter opens the note in World.
+whole lines of the note as fit. Enter opens the note in World. On a small card for a missing note,
+show `Missing note` in place of the type when the line fits. Give the three blocked copy commands
+one reason above the group and include the reason in each command’s accessible name.
 Keep all note actions and a row for each arrow in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. The DM
@@ -3169,12 +3175,16 @@ Where only the margins overlap, the revealed label takes priority. A press in th
 the card, arrow or board under the pointer.
 Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
 Click the line or press Space to select it.
-Show a hollow dot near each end of the selected arrow and of the one under the pointer. Drag it to another card,
+Show a ring near each end of the selected arrow and of the one under the pointer. Show the direction
+inside each ring at an arrowhead, also during a drag. Leave room for both targets when placing a short label.
+Try the space beside a vertical line when the cards are close together. If a long label has to stay
+between the cards, keep both rings clear of the words even when a target’s margin reaches them.
+Drag a ring to another card,
 or to another side of the same card, to move that end. The line goes to the side nearest the pointer, and the drop
 saves that side. During the drag the dot and the label stay with the line, inside the board.
 The other end, the label and the colour stay. On empty space, on the card of the other end or
 after Escape, the arrow goes back. Hide the dots when the arrow is too short for two 24 px targets, and a dot
-that would cover the visible words of another arrow or a dot of the selected one.
+that would cover any arrow’s visible words or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
 **Arrow colour…** opens the colours of **Card colour…**. **Heads…** offers **One end**, **Both ends** and **No heads**.

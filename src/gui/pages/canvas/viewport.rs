@@ -2230,8 +2230,7 @@ fn imported(
     let id = &card.id;
     let choosing = super::connect_mode(root);
     let size = layout.rect(card).size;
-    let short = size.height < Type::Body.line_px() * 2. + S * 2.
-        || size.width < geometry::minimum() + S * 2.;
+    let narrow = size.width < geometry::minimum() + S * 2.;
     let image = |file: &str| {
         let index = root.app.lookup.index()?;
         let found = index.image(file);
@@ -2290,7 +2289,7 @@ fn imported(
                 cx.stop_propagation();
                 cx.notify();
             }));
-            if short {
+            if narrow || size.height < Type::Body.line_px() * 2. + S * 2. {
                 frame
                     // The ring of the link takes this room. It holds its own at the right.
                     .pl(XS)
@@ -2300,7 +2299,7 @@ fn imported(
                 frame.p(S).child(link.wrap())
             }
         }
-        Content::Text(text) if !short => {
+        Content::Text(text) if !narrow && size.height >= geometry::minimum() + S * 2. => {
             // Markdown can give a link the keyboard when it can scroll the link into view.
             let scroll = root.pages.canvas.viewport().reading(id, None);
             let page = kit::Markdown::new(named("words", id), text.clone());
@@ -2449,7 +2448,11 @@ fn render_card(
             .min(((rect.size.width - theme::MIN_TARGET) / 2. - theme::FOCUS_WIDTH).max(px(0.)));
         frame = frame.px(inset).child(header);
         let mut room = rect.size.height - theme::FOCUS_WIDTH * 2. - Density::Read.control() - XS;
-        if let Some(name) = kind
+        let status = match drawn.note {
+            Some(_) => kind,
+            None => Some("Missing note".to_owned()),
+        };
+        if let Some(name) = status
             && room >= Type::Small.line_px()
         {
             frame = frame.child(kit::secondary_text(name).truncate());

@@ -132,6 +132,28 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.wait(SECOND);
 }
 
+/// Read the words and the direction together, including where a ring covers the original head.
+fn short_arrow(shell: &mut Shell, pair: &str) {
+    let words = shell.expect_text("Goes home?".into());
+    let target = shell.expect_unclipped(&format!("{pair}, Goes home?"));
+    assert!(target.contains(&words.center()));
+    let picture = shell.screenshot();
+    for (part, head) in [("start", false), ("end", true)] {
+        let hit = shell.expect_unclipped(&format!("Move the {part} of {pair}"));
+        assert!(
+            !hit.intersects(&words),
+            "{part} covers {words:?} at {hit:?}"
+        );
+        let inside = gpui::Bounds::centered_at(hit.center(), gpui::size(px(4.), px(4.)));
+        let accent = crate::gui::theme::colors().accent;
+        assert_eq!(
+            shell.paints(&picture, inside, accent),
+            head,
+            "{pair} {part}"
+        );
+    }
+}
+
 fn middle_drag(shell: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
     let half = from + point(px(60.), px(40.)) * 0.5;
     for (input, at) in [
@@ -249,6 +271,13 @@ fn canvas_layout() {
             hover(shell, midpoint);
             shell.capture_step("world-canvas__fit-links");
             shell.expect_contains("Goes home?");
+            if shell.size().width >= px(1920.) {
+                short_arrow(shell, "Mara Venn → Fallow Reach");
+                shell.click_at(midpoint);
+                shell.expect_unclipped("Edit label");
+                short_arrow(shell, "Mara Venn → Fallow Reach");
+                shell.press("escape");
+            }
             shell.click("Card Mara Venn");
             shell.click_starting("Actual size");
             shell.right_click("Card Mara Venn");
@@ -950,6 +979,16 @@ fn obsidian_canvas_layout() {
             );
             let count = whole_targets("Canvas item ", area);
             let original = read(shell, BOARD);
+            let mut short: serde_json::Value = serde_json::from_str(&original).unwrap();
+            short["nodes"][1]["height"] = json!(48);
+            short["nodes"][1]["text"] = json!("[[Setting]]");
+            write(shell, BOARD, &short.to_string());
+            shell.focus_window_again();
+            let link = shell.expect_unclipped(Query::link("Setting"));
+            assert!(link.size.height >= px(24.) && link.size.width >= px(24.));
+            shell.capture_step("world-canvas-text__one-line");
+            write(shell, BOARD, &original);
+            shell.focus_window_again();
             let tide = "Canvas item The tide turns at midnight.";
             shell.screen_reader();
             shell.accessible("Group", "Canvas Low water");
@@ -1680,6 +1719,7 @@ fn note_actions_at_both_card_sizes() {
 }
 
 fn note_actions(shell: &mut Shell) {
+    shell.screen_reader();
     let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
     let clear = |shell: &mut Shell, name: &str| {
         shell.settle();
@@ -1709,6 +1749,11 @@ fn note_actions(shell: &mut Shell) {
                 node["file"] = json!(file);
                 write(shell, BOARD, &doc.to_string());
                 shell.focus_window_again();
+                if width == 140 && !present {
+                    let card = shell.expect_unclipped("Canvas card Gone.md");
+                    let status = shell.expect_text("Missing note".into());
+                    assert!(card.contains(&status.center()));
+                }
                 if width == 140 || !present {
                     let at = shell.expect_unclipped(title).center()
                         + point(px(0.), if width == 140 { px(30.) } else { px(50.) });
@@ -1718,6 +1763,13 @@ fn note_actions(shell: &mut Shell) {
                     assert!(selected(shell).is_none());
                 }
                 shell.right_click(title);
+                if !present {
+                    let why = "Reconnect the note first.";
+                    assert_eq!(shell.visible_words().filter(|s| s == why).count(), 1);
+                    for label in ["Copy note", "Copy note file", "Copy note link"] {
+                        shell.accessible("MenuItem", &format!("{label}. {why}"));
+                    }
+                }
                 if session && width == 140 {
                     shell.capture_step(if present {
                         "session-canvas__insert-menu"
@@ -2808,6 +2860,55 @@ fn a_text_card_and_its_world_note_change_together() {
 }
 
 #[test]
+fn a_new_text_card_review_shows_what_will_be_added() {
+    let views = layout(
+        "canvas-review-new-card",
+        Seed::Campaign,
+        |shell| {
+            low_water(shell);
+            shell.click_through(&["World", "Canvases", "Card Mara Venn"]);
+            let outside = read(shell, BOARD).replace("Goes home?", "By ferry");
+            shell.clip("Wait for the tide.\n".repeat(140));
+            shell.press("ctrl-v");
+            write(shell, BOARD, &outside);
+            shell.focus_window_again();
+            shell.click_through(&["Keep draft", "Review text"]);
+        },
+        |shell| {
+            shell.expect_words("This card is new. Saving adds it to the current canvas.");
+            shell.expect_unclipped("Add card");
+            shell.expect_unclipped("Discard draft");
+            let width = shell.expect_unclipped("Your draft").size.width;
+            let rows = whole_targets(
+                "No line",
+                gpui::Bounds::new(Default::default(), shell.size()),
+            );
+            shell.click("Add card");
+            let saved = board(shell);
+            assert_eq!(saved.edges()[0].label, "By ferry");
+            assert_eq!(
+                saved.cards().last().unwrap().caption(),
+                "Wait for the tide."
+            );
+            shell.press("ctrl-z");
+            let restored = board(shell);
+            assert_eq!(restored.edges()[0].label, "By ferry");
+            assert_eq!(restored.cards().len() + 1, saved.cards().len());
+            (width, rows)
+        },
+    );
+    assert!(
+        views.minimum.0 < views.compact.0
+            && views.compact.0 < views.desktop.0
+            && views.desktop.0 < views.full_4k.0
+            && views.minimum.1 < views.narrow.1
+            && views.compact.1 < views.desktop.1
+            && views.desktop.1 < views.tall.1,
+        "more room for each line and more whole lines of the draft: {views:?}"
+    );
+}
+
+#[test]
 fn pasted_text_survives_sync_and_restart() {
     let mut shell = world("canvas-text-sync", 1200., 800.);
     shell.click("Card Mara Venn");
@@ -2836,6 +2937,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.advance_clock(SECOND * 2);
     shell.settle();
     shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
+    shell.expect_no_target("Add card", "the file already has this card");
     shell.click("Copy my draft");
     shell.expect_clipboard("Sunset", "the local words stay");
     assert_eq!(read(&mut shell, BOARD), outside);
@@ -2887,7 +2989,10 @@ fn pasted_text_survives_sync_and_restart() {
     pick_card(&mut shell, "Mara Venn");
     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
     shell.click("Review text");
-    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.expect_words("This card is new. Saving adds it to the current canvas.");
+    shell.expect_unclipped("Discard draft");
+    shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "there is no saved card");
+    shell.click("Add card");
     let card = board(&mut shell);
     let saved = card.cards().last().unwrap();
     assert_eq!(saved.caption(), "From the river");
@@ -2907,7 +3012,8 @@ fn pasted_text_survives_sync_and_restart() {
         if later {
             shell.capture("canvas-review-first");
         }
-        shell.click(crate::design::OVERWRITE_DRAFT);
+        shell.expect_words("This card is new. Saving adds it to the current canvas.");
+        shell.click("Add card");
         let told = shell.shows_text(super::text::CHOOSE_FIRST);
         assert!(!told, "the reason ends with the review");
         shell.type_text("High road");
@@ -3337,6 +3443,14 @@ fn cards_and_arrows_by_key_and_menu() {
         if !label.is_empty() {
             hover(&mut shell, point(mara.center().x, mara.bottom() + px(18.)));
             assert!(shell.shows_text(label));
+            shell.capture("world-canvas__stacked-long-label__1200x800");
+            let words = shell.expect_text(label.into());
+            for part in ["start", "end"] {
+                let hit =
+                    shell.expect_unclipped(&format!("Move the {part} of Mara Venn → Fallow Reach"));
+                let ring = gpui::Bounds::centered_at(hit.center(), gpui::size(px(12.), px(12.)));
+                assert!(!ring.intersects(&words), "{part}: {ring:?} over {words:?}");
+            }
         }
     }
 
@@ -3939,7 +4053,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     gone["nodes"].as_array_mut().unwrap().remove(0);
     write(&mut shell, BOARD, &gone.to_string());
     shell.focus_window_again();
-    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.click("Add card");
     let saved = board(&mut shell);
     assert_eq!(saved.cards().last().unwrap().caption(), "Keep these words");
     assert!(saved.edges().is_empty(), "{:?}", saved.edges());
@@ -3956,7 +4070,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     let mut shell = shell.restart("canvas-text-page", crate::gui::harness::Exit::Crash);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.open_draft("Text card · Low water · Nine rings · World");
-    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.click("Add card");
     joined_from(&mut shell, Side::Bottom, "Nine rings");
     // The link opens its note.
     shell.click(Query::link("Mara Venn"));
@@ -3990,6 +4104,31 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
         shell.expect_no_target("Text card editor", "the link took the click");
     }
     shell.capture("canvas-text-page__link-clicked__1200x800");
+
+    let mut shell = world("canvas-short-link", 1200., 800.);
+    shell.screen_reader();
+    // A card with room for just one whole link still gives it the keyboard.
+    let mut one = json!({"nodes": [file["nodes"][0]], "edges": []});
+    one["nodes"][0]["text"] = json!("[[Mara Venn]]");
+    for height in [43, 44, 48] {
+        one["nodes"][0]["height"] = json!(height);
+        write(&mut shell, BOARD, &one.to_string());
+        shell.focus_window_again();
+        if height < 44 {
+            shell.expect_words("[[Mara Venn]]");
+            assert!(Query::link("Mara Venn").starting().is_none());
+            continue;
+        }
+        let link = shell.expect_unclipped(Query::link("Mara Venn"));
+        assert!(link.size.height >= px(24.));
+        shell.click("Canvas item [[Mara Venn]]");
+        shell.press("tab");
+        shell.expect_accessible_focus("Mara Venn");
+        shell.press("shift-tab");
+    }
+    shell.click(Query::link("Mara Venn"));
+    assert!(shown(&mut shell));
+    assert_eq!(selected(&mut shell).as_deref(), Some("bell"));
 }
 
 #[test]
@@ -8248,6 +8387,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         hover(&mut shell, line.center());
         let label = shell.expect_unclipped(name);
         assert!(line.bottom() < label.top(), "walk through a real gap");
+        short_arrow(&mut shell, "Low tide → High tide");
         let gap = point(line.center().x, (line.bottom() + label.top()) / 2.);
         let end = point(label.left() + S, label.top() + XS);
         assert!(card.contains(&end), "the label extends over the card");
@@ -8284,6 +8424,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         hover(&mut shell, end);
         shell.click_at(end);
         shell.expect_focus(name);
+        short_arrow(&mut shell, "Low tide → High tide");
         shell.press("enter");
         shell.expect_unclipped("Save label");
         shell.press("ctrl-escape shift-escape");
@@ -8604,6 +8745,9 @@ fn the_ends_of_an_arrow_move_by_drag() {
     let line = gpui::Bounds::from_corners(low.top_right(), left);
     let green = crate::gui::theme::color(board(&mut shell).edges()[0].color().unwrap());
     assert!(shell.paints(&picture, line, green), "a green line");
+    let moving = shell.expect_unclipped("Moving end").center();
+    let inside = gpui::Bounds::centered_at(moving, gpui::size(px(4.), px(4.)));
+    assert!(shell.paints(&picture, inside, crate::gui::theme::colors().accent));
     shell.release(left);
     assert_eq!(edge(&mut shell), with(&[("toNode", "Moon")]));
     shell.expect_focus("Low → Moon, Six hours");
@@ -8733,6 +8877,53 @@ fn the_ends_of_an_arrow_move_by_drag() {
         shell.press("escape escape");
     }
 
+    // The label fits between the cards, but leaves too little room for the handles.
+    for (stacked, gap) in [(true, 36), (true, 26), (false, 76)] {
+        let mut short = original.clone();
+        if stacked {
+            short["nodes"][2] = text("High", 0, 100 + gap);
+            short["edges"][0]["fromSide"] = json!("bottom");
+            short["edges"][0]["toSide"] = json!("top");
+        } else {
+            short["nodes"][2]["x"] = json!(220 + gap);
+        }
+        write(&mut shell, BOARD, &short.to_string());
+        shell.focus_window_again();
+        let low = at(&mut shell, "Low");
+        let high = at(&mut shell, "High");
+        let middle = (low.center() + high.center()) * 0.5;
+        hover(&mut shell, middle);
+        for selected in [false, true] {
+            if selected {
+                shell.click_at(middle);
+                shell.expect_unclipped("Remove arrow");
+            }
+            let label = shell.expect_text("Six hours".into());
+            let start = shell.expect_unclipped("Move the start of Low → High");
+            let finish = shell.expect_unclipped(end);
+            for hit in [start, finish] {
+                assert!(hit.size.width >= px(24.) && hit.size.height >= px(24.));
+                assert!(!hit.intersects(&label), "{gap}: {hit:?} over {label:?}");
+            }
+            assert!(!start.inset(px(0.5)).intersects(&finish));
+        }
+        if stacked && gap == 36 {
+            shell.capture("world-canvas__stacked-ends__1200x800");
+        }
+        for (handle, field) in [
+            ("Move the start of Low → High", "fromNode"),
+            (end, "toNode"),
+        ] {
+            let from = shell.expect_unclipped(handle).center();
+            let moon = at(&mut shell, "Moon").center();
+            shell.drag(from, moon);
+            assert_eq!(edge(&mut shell)[field], "Moon");
+            shell.press("ctrl-z");
+            assert_eq!(edge(&mut shell), short["edges"][0]);
+        }
+        shell.press("escape");
+    }
+
     // Each dot of a short arrow keeps its whole target, or does not show.
     for (gap, dy, shows) in [(36, 0, true), (26, 0, true), (44, 20, true), (20, 0, false)] {
         let mut short = original.clone();
@@ -8748,8 +8939,10 @@ fn the_ends_of_an_arrow_move_by_drag() {
         if shows {
             let start = shell.expect_unclipped("Move the start of Low → High");
             let end = shell.expect_unclipped(end);
+            let words = shell.expect_text("Six hours".into());
             for dot in [start, end] {
                 assert!(dot.size.width >= px(24.) && dot.size.height >= px(24.));
+                assert!(!dot.intersects(&words), "{gap}: {dot:?} over {words:?}");
             }
             assert!(
                 !start.inset(px(1.)).intersects(&end),
