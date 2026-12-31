@@ -3938,7 +3938,9 @@ its icon alone. The first states, one condition and the count keep their room be
 in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
-room before the other states. When there is no room for the result of a roll too, the hint has it.
+room before the other states. Beside a pending save, keep the failed death save count even if
+the successful count has to move to the hint. When there is no room for the result of a roll too,
+the hint has it.
 Last come the facts: a side of its own, `as <creature>`, changes, loot and the
 sync state. They have their room before the words of the note. The accessible name holds every word. While an action
 takes targets, the conditions, the note, the count and the facts of a possible target are a part of it, so a click on
@@ -4146,6 +4148,11 @@ Dropping has no Undo. A dialog lists every affected share, target, open save and
 target, including those behind a count in the footer. `Cancel` has the keyboard. Confirming drops
 only the reviewed shares. The number in Amount stays.
 
+- If Splat cannot read an entry, its row says `Check “5-”`. The row menu lets the DM correct
+  that entry in Amount or drop it after confirmation. Apply on the row and in the footer skips
+  incomplete entries. The footer lists them separately from the ready amounts.
+  Correct resumes an action put aside with all its targets and rulings. After Stop or recovery,
+  the action is gone. Enter or Review puts the corrected damage on the row for a fresh ruling.
 - An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes
   how much it is and adds no second one. A number that the DM types while the action's own waits on its row is a
   number of its own, and it adds a second hit. The next turn waits for none of them.
@@ -4165,6 +4172,8 @@ only the reviewed shares. The number in Amount stays.
   names.
 - A number whose target still needs a save waits for the ruling, also after `Stop action`. The row says
   `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
+  Give each waiting save its caster and action in the menu heading, the accessible choices and the
+  Drop dialog. Number several saves on the same target in the order of the actions, oldest first.
   The refusal offers `Review Brannoch Vale’s save` to open that menu. The footer lists ready amounts
   separately so the DM can still apply each one on its row.
 - It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
@@ -4337,8 +4346,15 @@ without one shows `Save? Failed · Saved` on its row. `F` and `H` answer for the
 the keyboard goes to the next one. With Notes open, a letter outside Amount
 is a word for the note, so the hint names no key there (`Run::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
-own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them,
-first the one that `F` and `H` answer for. The result on a row is a button that asks for the ruling again. A click
+own share, and Enter applies them all. For a single target the DM types the exact damage. A later
+`No damage` ruling sets that share to zero until the DM types again. A narrow row keeps the room
+of the answers for the result, with the number first and the full explanation in the hint.
+While damage waits for a ruling, Apply has no Enter key. The card, strip and Log name the next
+save and show the keys that can answer it. A refused Enter lists the names and keeps the keys.
+For `+` and `=` the instruction says what Enter does to the targets even during a save.
+The result on a row is a button that asks for the ruling again.
+Its hint and accessible name give the ability, action and DC. When a concentration save also waits,
+show the ability with the result where it fits (`DEX saved (16)`). A click
 on the rest of a row that the DM ruled on does nothing, and the row's hint says so: only Ctrl+click and Space take
 that target out. A click still takes out a target whose save Splat rolled. While a save action waits, a double click
 on a row, an answer or a result is one act. A press on `Save?` or between its answers does nothing.

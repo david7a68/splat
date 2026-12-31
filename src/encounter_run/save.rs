@@ -630,7 +630,11 @@ impl Run {
         };
         let sync = self.syncs.get(&row);
         let what = if let Some(number) = numbers.first() {
-            format!("Apply or clear {}", dock::amount_words(&number.words))
+            let verb = match number.waiting_for() {
+                dock::Wait::Correction => "Correct",
+                _ => "Apply",
+            };
+            format!("{verb} or clear {}", dock::amount_words(&number.words))
         } else if typed(Field::Note) {
             "Save or clear the note".into()
         } else if typed(Field::Effect) {
