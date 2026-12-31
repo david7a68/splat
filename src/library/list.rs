@@ -166,7 +166,7 @@ pub struct EntryRow {
     pub name: String,
     pub line: RowLine,
     /// The value of each column.
-    pub cells: Vec<String>,
+    pub cells: Vec<Option<String>>,
     pub hover: String,
     /// The entry that a drag carries.
     pub file: Option<EntryFile>,
@@ -557,8 +557,7 @@ impl Library {
     /// False when a draft whose file changed holds the page.
     pub fn open_about(&mut self) -> bool {
         let Some(at) = self.about() else { return false };
-        if self.open != Some(at) && !self.leave_draft() {
-            self.acts.refuse(CHANGED_FILE_FIRST);
+        if self.open != Some(at) && !self.leave_draft_or_refuse() {
             return false;
         }
         self.view.section = Section::All;

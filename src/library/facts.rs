@@ -50,7 +50,7 @@ impl Fact {
         match self {
             Armor | Hits | Of(Facet::Challenge) => "999",
             Of(Facet::Type) => "Monstrosity",
-            Of(Facet::Size) => "Gargantuan",
+            Of(Facet::Size) => "Small, Medium",
             Of(Facet::Habitat) => "Grassland, Mountain, Underdark",
             Of(Facet::School) => "Transmutation",
             Of(Facet::CastingTime) => "Bonus Action",
@@ -75,12 +75,14 @@ impl Fact {
     }
 
     /// The value in its column. Of a yes or no, only the `Yes` shows.
-    pub fn cell(self, entry: &Entry, facets: Option<&Facets>) -> String {
-        match facets.and_then(|facets| self.value(entry, facets)) {
-            Some(value) if value == "No" => String::new(),
-            Some(value) => value,
-            None if self.widest() == "Yes" => String::new(),
-            None => "—".to_owned(),
+    pub(super) fn cell(self, entry: &Entry, facets: Option<&Facets>) -> Option<String> {
+        self.value(entry, facets?).filter(|value| value != "No")
+    }
+
+    pub fn empty_cell(self) -> &'static str {
+        match self {
+            Of(Facet::Attunement | Facet::Concentration | Facet::Ritual) => "",
+            _ => "—",
         }
     }
 

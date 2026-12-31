@@ -1663,6 +1663,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - **A row opens its own work.** The press shows the DM's words, also when their field was closed. Another open
   form keeps its draft and gives way. A search or a tab that hides the object gives way too. A paused fight
   shows its row in Ready, where Resume is.
+- If a changed file keeps the Library from opening another entry draft or the package form, show the
+  changed entry and ask the DM to choose what to do with its file first. Both drafts stay in the menu.
 - After a fight ends, each unfinished participant note opens **Review draft**. Its row names the participant
   on the results page. After **Close fight**, the row shows the first words and the fight name. Copy,
   Discard and Undo leave the fight and its Log unchanged.
@@ -2039,10 +2041,14 @@ A scope with no entry gives one primary `New entry…`. Enter in Search opens th
 Find in that entry.
 
 **Rows.** A row has what a DM chooses by. Creatures, spells and items show their facts in a second line: `CR 3
-· AC 15 · HP 52 · Monstrosity · Large`. A list that is wide enough for a column for each fact of that line has
+· AC 15 · HP 52 · Monstrosity · Large`. Leave `S` between these rows, or `XS` when the sections column
+cannot fit even with the side panel closed. Opening the panel keeps that gap. A list wide enough for a column for each fact has
 one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
-order. The fact that sorts the list stays when others go (`facts::kept`). A missing value is `—`, and of a yes
-or no only the `Yes` shows. The source follows unless the scope says it (in a table only when two entries have
+order. Keep room for short prices and bonuses in item names and for common pairs of creature sizes.
+The last heading can use the space above the row menu and scroll bar. The fact that sorts the list stays
+when others go (`facts::kept`). A missing value is `—`, and of a yes or no only the `Yes` shows. When no fact
+has a value to show, keep the kind beside the name, such as `Equipment`.
+The source follows unless the scope says it (in a table only when two entries have
 one name), and then the folder that tells two files apart. Of a folder in the campaign show only the end that
 differs: `East/`, or `…/East/Old/`. Two files in one folder show their file names.
 Keep the first folder in view, including its end when it is long. If two folders each hold files of the

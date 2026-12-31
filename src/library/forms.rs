@@ -402,7 +402,7 @@ impl Library {
 
     /// The list of packages changes only without an open draft.
     pub fn open_package_form(&mut self, focus: PackageFocus) {
-        if !self.leave_draft() {
+        if !self.leave_draft_or_refuse() {
             return;
         }
         self.show_form(Form::Packages);

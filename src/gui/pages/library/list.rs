@@ -1,6 +1,6 @@
 //! The list of the Library: the scope, the sections, the search with its filter, and the rows.
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{Density, FOCUS_WIDTH, M, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::facts::{self, Fact, Sort};
 use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
@@ -292,16 +292,30 @@ fn subtitle(line: &RowLine) -> Div {
 
 /// A name in a table, its fault, and what tells it from another entry of its name. Beside a folder
 /// the name keeps at least half of the width.
-fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
+fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
+    let line = &entry.line;
     let folder = line.folder.as_ref().filter(|_| line.shared);
     let source = line.source.trim_start_matches(" · ");
     let sourced = line.shared && folder.is_none();
-    let words = line.marked(if sourced { source } else { "" });
+    let mut words = line.marked(if sourced { source } else { "" });
+    let has_detail = folder.is_some() || !words.is_empty();
+    // Without any values, keep the kind from the second line after any warning or source.
+    if entry.cells.iter().all(Option::is_none) {
+        if !words.is_empty() {
+            words.push_str(" · ");
+        }
+        words.push_str(&line.facts);
+    }
     let beside = (!words.is_empty()).then(|| {
         let line = |rest: &str, color| kit::text::one_line(Type::Small, color, rest.to_owned());
-        kit::list::detail(&words, line).flex_1()
+        let detail = kit::list::detail(&words, line);
+        if has_detail {
+            detail.flex_1()
+        } else {
+            detail.flex_none()
+        }
     });
-    let title = title.when(folder.is_none() && beside.is_some(), |title| {
+    let title = title.when(folder.is_none() && has_detail, |title| {
         title.flex_none().max_w(relative(0.7))
     });
     let name = kit::h_flex().gap(S).child(title).children(mark);
@@ -319,20 +333,37 @@ struct Columns {
 }
 
 impl Columns {
-    /// What the names keep of a table, and the most that they take: the facts stay near them.
-    const NAME: (Pixels, Pixels) = (px(136.0), px(320.0));
+    /// The last heading can run over the row menu and scroll bar. Its values stay clear of both.
+    fn heading_extra() -> Pixels {
+        S + kit::IconButton::SIZE + SCROLL_BAR_WIDTH
+    }
 
     fn new(library: &Library, gutters: Pixels, width: Pixels, window: &Window) -> Self {
         let (all, sort) = (library.view.columns(), library.sort());
         let words = |words| kit::measure::width(window, Type::Small, words);
         let arrow = XS + kit::measure::icon_width(window, Type::Body, icons::MOVE_UP);
-        let room = kit::KeyList::menu_row_width(width - gutters) - S * 2.0 - arrow;
+        let room = kit::KeyList::menu_row_width(width - gutters) - S * 2.0;
+        // Item names often end in a price or a bonus.
+        let name = match library.view.section {
+            Section::Items => px(192.0),
+            _ => px(136.0),
+        };
         let fit = |table: bool| {
             let column = |fact: Fact| {
-                let widest = if table { fact.widest() } else { "" };
-                words(fact.label()).max(words(widest)) + XS
+                let mut heading = words(fact.label()) + XS;
+                if !table {
+                    return heading;
+                }
+                if sort.by == Some(fact) {
+                    heading += arrow;
+                }
+                if all.last() == Some(&fact) {
+                    heading -= Self::heading_extra();
+                }
+                let pad = if fact.is_number() { XS } else { px(0.) };
+                heading.max(words(fact.widest()) + pad)
             };
-            let mut room = room - if table { Self::NAME.0 } else { words("Name") };
+            let mut room = room - if table { name } else { words("Name") + arrow };
             let kept: Vec<_> = facts::kept(all, sort.by)
                 .take_while(|fact| {
                     room -= column(*fact) + S;
@@ -340,12 +371,7 @@ impl Columns {
                 })
                 .collect();
             let shown = all.iter().copied().filter(|fact| kept.contains(fact));
-            let sized = shown.map(|fact| {
-                let turned = sort.by == Some(fact);
-                let arrow = if turned { arrow } else { px(0.0) };
-                (fact, column(fact).max(words(fact.label()) + arrow + XS))
-            });
-            sized.collect::<Vec<_>>()
+            shown.map(|fact| (fact, column(fact))).collect::<Vec<_>>()
         };
         // A table shows each fact that a line does, so a wider list never shows fewer.
         let columns = fit(true);
@@ -354,11 +380,12 @@ impl Columns {
         Self { sort, facts, table }
     }
 
-    fn row_height(&self) -> Pixels {
-        match self.table {
-            true => Density::Read.row(),
-            false => px(crate::design::ENTRY_ROW_HEIGHT),
+    fn row_height(&self, compact: bool) -> Pixels {
+        if self.table {
+            return Density::Read.row();
         }
+        let gap = if compact { XS } else { S };
+        Type::Body.line_px() + Type::Small.line_px() + gap
     }
 
     /// The names of the columns. A press sorts the list, and one more turns it around.
@@ -391,6 +418,12 @@ impl Columns {
             return kit::button::line([name].into_iter().chain(facts)).px(S);
         }
         let facts = facts.zip(&self.facts).map(|(button, &(fact, width))| {
+            let last = self.facts.last().is_some_and(|&(end, _)| end == fact);
+            let width = if last {
+                width + Self::heading_extra()
+            } else {
+                width
+            };
             let cell = div().flex().flex_none().w(width);
             match fact.is_number() {
                 true => cell.justify_end().child(button),
@@ -400,25 +433,28 @@ impl Columns {
         kit::h_flex()
             .gap(S)
             .pl(FOCUS_WIDTH + S)
-            .pr(FOCUS_WIDTH + SCROLL_BAR_WIDTH + kit::IconButton::SIZE + S)
+            .pr(FOCUS_WIDTH)
             .child(self.name(kit::button::flush_line([name])))
             .children(facts)
     }
 
     fn name(&self, name: impl IntoElement) -> Div {
-        div().flex_1().min_w_0().max_w(Self::NAME.1).child(name)
+        // Keep the facts near even a short name in a wide list.
+        div().flex_1().min_w_0().max_w(px(320.)).child(name)
     }
 
     fn cells(&self, entry: &EntryRow) -> Vec<Div> {
         let c = colors();
         let columns = self.facts.iter().filter(|_| self.table).zip(&entry.cells);
-        let cell = |((fact, width), words): (&(Fact, Pixels), &String)| {
-            kit::text::one_line(Type::Small, c.muted, words.clone())
-                .w(*width)
-                .flex_none()
-                .when(fact.is_number(), |cell| cell.text_right().pr(XS))
-        };
-        columns.map(cell).collect()
+        columns
+            .map(|(&(fact, width), words)| {
+                let words = words.as_deref().unwrap_or_else(|| fact.empty_cell());
+                kit::text::one_line(Type::Small, c.muted, words.to_owned())
+                    .w(width)
+                    .flex_none()
+                    .when(fact.is_number(), |cell| cell.text_right().pr(XS))
+            })
+            .collect()
     }
 }
 
@@ -600,7 +636,9 @@ pub(super) fn entries_column(
         Some(Reveal::Start | Reveal::Top) => root.pages.lists.forget(&key),
         _ => {}
     }
-    let height = columns.row_height();
+    // A side panel can fold the sections column without moving the rows.
+    let full = root.work_width(window, cx) - M * 2.;
+    let height = columns.row_height(full < px(super::SECTIONS_WIDTH));
     let scroller = kit::list_place::Rows(&handle, height);
     root.pages.lists.keep(&key, &scroller, count, |row| {
         let found = library.found()?;
@@ -637,7 +675,7 @@ pub(super) fn entries_column(
         let unsaved = library.unsaved(at);
         let content = if columns.table {
             let mark = unsaved.then(|| kit::unsaved_mark(id("unsaved")));
-            columns.name(named(title, mark, &entry.line))
+            columns.name(named(title, mark, &entry))
         } else {
             kit::list::two_lines(title, subtitle(&entry.line))
         };

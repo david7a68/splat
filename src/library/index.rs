@@ -682,7 +682,7 @@ impl LibraryIndex {
     }
 
     /// The value of a note in each column.
-    pub fn cells(&self, loaded: &Loaded, at: usize, columns: &[Fact]) -> Vec<String> {
+    pub fn cells(&self, loaded: &Loaded, at: usize, columns: &[Fact]) -> Vec<Option<String>> {
         let entry = loaded.notes[at].entry.as_ref();
         let cell = |entry| {
             let fact = move |fact: &Fact| fact.cell(entry, self.facets(at));
