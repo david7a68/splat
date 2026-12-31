@@ -1,7 +1,7 @@
 //! The acts on an entry. The tools of the reader and the menu of a row show one list of them.
 use crate::gui::pages::{encounters::add_to, screen::placement, world};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{FileId, Form, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
+use crate::library::{FileId, Form, Library, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
 use gpui::{AnyElement, Context, ParentElement, SharedString, Window};
 use uuid::Uuid;
 
@@ -232,19 +232,32 @@ pub(crate) fn rename(
 
 /// The entry that a tool or a command acts on: its file, and its id unless Splat cannot read it.
 #[derive(Clone)]
-pub(super) struct Target(FileId, Option<Uuid>);
+pub(super) struct Target {
+    file: FileId,
+    id: Option<Uuid>,
+    // The name dialog can outlive a catalogue reload, even a rename with the same ID.
+    text: crate::content::SharedText,
+}
 
 pub(super) fn target(note: &Note) -> Target {
-    Target(note.file(), note.entry.as_ref().map(|entry| entry.id))
+    Target {
+        file: note.file(),
+        id: note.entry.as_ref().map(|entry| entry.id),
+        text: note.text.clone(),
+    }
 }
 
 /// A catalogue reload can move the row or replace the entry while a menu or question is open.
-fn available(root: &mut SplatRoot, target: &Target, act: Act) -> Option<usize> {
-    let Target(file, id) = target;
+fn available(root: &mut SplatRoot, target: &Target, act: Act) -> Result<usize, String> {
+    let Target { file, id, text } = target;
     let loaded = root.app.library.loaded.as_ref();
     let at = loaded.and_then(|loaded| {
         let at = loaded.file(file.0, &file.1)?;
-        let entry = loaded.notes[at].entry.as_ref();
+        let note = &loaded.notes[at];
+        if act == Act::NpcNote && note.text != *text {
+            return None;
+        }
+        let entry = note.entry.as_ref();
         (entry.map(|entry| entry.id) == *id).then_some(at)
     });
     let offer = at.and_then(|at| {
@@ -252,31 +265,25 @@ fn available(root: &mut SplatRoot, target: &Target, act: Act) -> Option<usize> {
         Some((at, offers.find(|offer| offer.act == act)?))
     });
     let Some((at, offer)) = offer else {
-        let why = "This entry changed. Open its menu again.";
-        root.app.library.acts.refuse(why);
-        return None;
+        return Err(if act == Act::NpcNote {
+            Library::npc_source_changed(&file.1)
+        } else {
+            "This entry changed. Open its menu again.".into()
+        });
     };
     if let Some(why) = offer.blocked {
-        root.app.library.acts.refuse(why);
-        return None;
+        if act == Act::NpcNote {
+            return Err(format!(
+                "Could not create the NPC note from {}. {why}",
+                file.1
+            ));
+        }
+        return Err(why.to_string());
     }
     if act == Act::Delete {
         world::protect(root);
     }
-    Some(at)
-}
-
-/// A menu or a retry may outlive the entry or the act it offered.
-fn permitted(root: &mut SplatRoot, target: &Target, act: Act) -> Option<usize> {
-    let at = available(root, target, act)?;
-    let library = &mut root.app.library;
-    library.acts.take_refusal();
-    // The files change only without an open draft: the entry of the act takes its place.
-    let writes = matches!(act, Act::NpcNote | Act::Choose);
-    if writes && library.dirty() && !library.press(at) {
-        return None;
-    }
-    Some(at)
+    Ok(at)
 }
 
 pub(super) fn run(
@@ -287,10 +294,15 @@ pub(super) fn run(
     cx: &mut Context<SplatRoot>,
 ) {
     cx.notify();
-    let Some(at) = permitted(root, target, act) else {
-        return;
+    let at = match available(root, target, act) {
+        Ok(at) => at,
+        Err(why) => return root.app.library.acts.refuse(why),
     };
     let library = &mut root.app.library;
+    library.acts.take_refusal();
+    if act == Act::Choose && library.dirty() && !library.press(at) {
+        return;
+    }
     let entry = library
         .loaded
         .as_ref()
@@ -387,8 +399,9 @@ pub(super) fn run(
             };
             let target = target.clone();
             root.delete_note(plan, move |root, plan| {
-                let Some(at) = available(root, &target, Act::Delete) else {
-                    return;
+                let at = match available(root, &target, Act::Delete) {
+                    Ok(at) => at,
+                    Err(why) => return root.app.library.acts.refuse(why),
                 };
                 let library = &mut root.app.library;
                 if library.dirty() && !library.press(at) {
@@ -439,14 +452,12 @@ fn create_npc(root: &mut SplatRoot) {
         root.pages.library.npc = Some(form);
         return;
     }
-    let Some(at) = permitted(root, &form.target, Act::NpcNote) else {
-        return;
-    };
-    if let Err(why) = root
-        .app
-        .library
-        .make_npc_note(at, index.as_deref(), Some(&form.words))
-    {
+    let result = available(root, &form.target, Act::NpcNote).and_then(|at| {
+        let library = &mut root.app.library;
+        library.acts.take_refusal();
+        library.make_npc_note(at, index.as_deref(), Some(&form.words))
+    });
+    if let Err(why) = result {
         form.focus = crate::world::entry_name_error(&why);
         form.error = Some(why);
         root.pages.library.npc = Some(form);
@@ -475,6 +486,7 @@ pub(super) fn npc_dialog(
     let error = blocked.clone().or_else(|| form.error.clone());
     let help = destination
         .ok()
+        .filter(|_| error.is_none())
         .map(|path| format!("Will create {path}").into());
     let dialog = kit::Dialog::new("library-npc", title)
         .child(field.field("NPC name", error.map(Into::into), help))

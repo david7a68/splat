@@ -1858,6 +1858,12 @@ impl Library {
         self.asks.push(Ask::Copy(source));
     }
 
+    pub fn npc_source_changed(path: &str) -> String {
+        format!(
+            "Could not create the NPC note. Check {path} and reopen the creature in the Library."
+        )
+    }
+
     pub fn make_npc_note(
         &mut self,
         at: usize,
@@ -1869,17 +1875,27 @@ impl Library {
         let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) else {
             return Err(missing.into());
         };
-        let made = match name {
-            None => crate::world::make_npc_note(campaign, index, entry)?,
-            Some(name) => {
-                // A sync could have replaced the creature while the DM chose a name.
-                if let Some(why) = self.add_refused(at) {
-                    return Err(why);
-                }
-                crate::world::make_named_npc_note(campaign, index, entry.id, name)?
-            }
-        };
-        let campaign = campaign.clone();
+        // An unrelated draft can hold the old catalogue through a sync. Check the
+        // creature before leaving that draft, even when the first name is free.
+        let changed = || Self::npc_source_changed(&note.path);
+        if self.campaign != Some(campaign.id) || entry.kind != "creature" {
+            return Err(changed());
+        }
+        // Explicit Create still permits a changed root manifest, but a nested
+        // campaign cannot supply this campaign's stat block.
+        crate::world::check_explicit_create(campaign.place(), &note.path)
+            .map_err(|why| format!("Could not create the NPC note. {why}"))?;
+        let text = crate::world::file_fault::read_note(&campaign.path, &note.path)
+            .map_err(|_| changed())?;
+        if text != note.text.as_str() {
+            return Err(changed());
+        }
+        let (campaign, id) = (campaign.clone(), entry.id);
+        let name = name.unwrap_or(&entry.name).to_owned();
+        if self.dirty() && !self.press(at) {
+            return Err(CHANGED_FILE_FIRST.into());
+        }
+        let made = crate::world::make_named_npc_note(&campaign, index, id, &name)?;
         // World updates the index with just the note it opens.
         self.stale = true;
         self.asks.push(Ask::NpcMade(campaign, made));
