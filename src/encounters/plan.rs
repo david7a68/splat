@@ -168,7 +168,11 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
             Ok(()) => {
                 let (creature, overrides) = (resolved?, values.unwrap_or_default());
                 group.members.push(GroupMember {
-                    entry: Arc::new(snapshot.run_entry(creature.id, overrides.name.as_deref())),
+                    entry: Arc::new(snapshot.run_entry(
+                        creature.id,
+                        overrides.name.as_deref(),
+                        row.npc_id(),
+                    )),
                     count,
                     overrides,
                 });
@@ -201,15 +205,19 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
         let count = member.count.unwrap_or(1);
         group.unavailable = group.unavailable.saturating_add(count);
     }
-    let faults: Vec<_> = group
-        .warnings
-        .iter()
-        .map(|fault| fault.text.as_str())
-        .collect();
-    group.problem = group.members.is_empty().then(|| match faults[..] {
-        [] => "No members can join.".into(),
-        _ => faults.join("\n"),
-    });
+    let duplicate = Npcs::default().add_group(&group).err();
+    if group.members.is_empty() || duplicate.is_some() {
+        let mut faults: Vec<_> = group
+            .warnings
+            .iter()
+            .map(|fault| fault.text.as_str())
+            .collect();
+        faults.extend(duplicate.as_deref());
+        group.problem = Some(match faults[..] {
+            [] => "No members can join.".into(),
+            _ => faults.join("\n"),
+        });
+    }
     let encounter = setup.team.encounter.and_then(|reference| reference.id);
     let owner = encounter.and_then(|id| catalogue.entries.get(&id));
     let owner = owner.filter(|owner| {

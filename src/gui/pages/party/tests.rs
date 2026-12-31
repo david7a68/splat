@@ -3586,7 +3586,7 @@ fn open_setup(shell: &mut Shell, saved: Option<&std::path::Path>) {
         None => app.start_fight_with(&crate::world::StartFight {
             name: "Rats".into(),
             creature: None,
-            npc: false,
+            npc: None,
             count: 1,
         }),
     });
