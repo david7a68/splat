@@ -207,7 +207,10 @@ fn list_and_sheet() {
             let quantity = shell.expect_unclipped(&format!("Change {title}"));
             assert!(heading.right() <= quantity.left());
             let words = shell.drawn_in(heading);
-            assert!(words.contains("Spellbook") && words.contains("Gate"), "{words}");
+            assert!(
+                words.contains("Spellbook") && words.contains("Gate"),
+                "{words}"
+            );
             shell.capture("party-equipment-long-name__1200x800");
             let edge = gpui::point(heading.right() - crate::gui::theme::S, heading.center().y);
             shell.click_at(edge);
@@ -508,8 +511,9 @@ fn linked_sheet_layout() {
                 assert_eq!((group.is_some(), tab), (beside, !beside), "{width}");
                 group
             });
-            let check_items = |shell: &mut Shell| {
-                let ends = ["Quarterstaff", "Spellbook"].map(|item| {
+            let check_items =
+                |shell: &mut Shell| {
+                    let ends = ["Quarterstaff", "Spellbook"].map(|item| {
                     let heading = shell.expect_unclipped(&format!("{item} · Equipped"));
                     let quantity = shell.expect_unclipped(&format!("Change {item}"));
                     assert!(heading.right() <= quantity.left());
@@ -522,8 +526,8 @@ fn linked_sheet_layout() {
                     assert!(shell.drawn_in(quantity).contains("Qty 1"));
                     quantity.right()
                 });
-                assert_eq!(ends[0], ends[1]);
-            };
+                    assert_eq!(ends[0], ends[1]);
+                };
             if pages[0].is_some() {
                 check_items(shell);
             }

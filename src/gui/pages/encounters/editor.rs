@@ -737,7 +737,11 @@ fn roster(
             let column = column.child(groups).child(loot.pt(L));
             let column = kit::target(column, "Roster column");
             // Measure only the notes and options, even when the roster is taller.
-            let form = kit::v_flex().relative().child(notes).child(options).child(fit);
+            let form = kit::v_flex()
+                .relative()
+                .child(notes)
+                .child(options)
+                .child(fit);
             writing.columns(div().child(form), column)
         }
         Layout::Tabs(writing) | Layout::Stacked(writing) => column

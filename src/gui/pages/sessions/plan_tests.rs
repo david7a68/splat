@@ -4961,7 +4961,10 @@ fn a_long_session_leaves_room_for_initiative() {
                 ability.size.width <= PANEL_MIN_WIDTH && skill.size.width <= PANEL_MIN_WIDTH,
                 "keep both roll tables compact: {ability:?}, {skill:?}"
             );
-            assert_eq!(score.left(), shell.expect_unclipped("run-score-dexterity").left());
+            assert_eq!(
+                score.left(),
+                shell.expect_unclipped("run-score-dexterity").left()
+            );
             assert!(check.left() == ability.left() && check.right() >= score.right());
             assert!(shell.drawn_in(check).contains("Strength"));
             assert!(shell.drawn_in(skill).contains("Acrobatics"));

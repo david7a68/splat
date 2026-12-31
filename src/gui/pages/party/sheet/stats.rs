@@ -311,7 +311,10 @@ impl Stats<'_> {
         });
         kit::v_flex()
             .when(!beside, |facts| {
-                facts.mt(gap).border_t(HAIRLINE_WIDTH).border_color(colors().rule)
+                facts
+                    .mt(gap)
+                    .border_t(HAIRLINE_WIDTH)
+                    .border_color(colors().rule)
             })
             .pt(XS)
             .children(life)
