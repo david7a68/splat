@@ -1195,7 +1195,8 @@ pub struct Catalogue {
     claimed: Vec<IndexedEntry>,
     duplicate_ids: BTreeSet<Uuid>,
     files: BTreeMap<Uuid, (PathBuf, Arc<str>)>,
-    namespaces: BTreeSet<String>,
+    /// Each namespace names its manifest. The built-in package has no local file.
+    namespaces: BTreeMap<String, Option<PathBuf>>,
     broken: Vec<Entry>,
     pub campaign_files: Option<Arc<content::Folder>>,
     links: content::formats::Readable,
@@ -1498,6 +1499,19 @@ impl Catalogue {
         self.claimed(&["world", "creature"])
     }
 
+    /// Only a duplicate World note uses its path in place of its shared ID.
+    pub fn world_copy(&self, note: &UnreadableNote) -> Option<Uuid> {
+        let campaign = self.sources.campaign.as_ref()?;
+        let relative = note
+            .path
+            .strip_prefix(&campaign.path)
+            .ok()?
+            .to_str()?
+            .replace('\\', "/");
+        let entry = self.campaign_files.as_ref()?.note(&relative)?;
+        (note.duplicate && entry.kind == "world").then(|| crate::world::note_id(&relative))
+    }
+
     fn insert_file(
         &mut self,
         entry: Entry,
@@ -1707,7 +1721,7 @@ impl Catalogue {
             return None;
         };
         let (namespace, _) = key.split_once(':')?;
-        (!self.namespaces.contains(namespace)).then(|| namespace.to_owned())
+        (!self.namespaces.contains_key(namespace)).then(|| namespace.to_owned())
     }
     pub fn revision(&self) -> crate::design::memo::Revision {
         self.built.revision()
@@ -1773,7 +1787,7 @@ impl Catalogue {
 
     fn with_builtin() -> Result<Self, String> {
         let mut result = Self {
-            namespaces: BTreeSet::from(["dnd2024".to_owned()]),
+            namespaces: BTreeMap::from([("dnd2024".to_owned(), None)]),
             ..Self::default()
         };
         let builtin = builtin_manifest();
@@ -1926,10 +1940,19 @@ impl Catalogue {
             .get("splat_namespace")
             .and_then(Value::as_str);
         let namespace = namespace.ok_or("Missing package namespace")?;
-        if !self.namespaces.insert(namespace.to_owned()) {
-            self.errors.push(format!(
-                "Duplicate package namespace: {namespace}. Choose a new identity in Library."
-            ));
+        let file = module.path.join(&manifest.path);
+        match self.namespaces.get(namespace) {
+            Some(Some(other)) => self.errors.push(format!(
+                "{} and {} share the namespace {namespace}. In Library, open Manage packages… and choose Remove from Splat for one package. Its files stay on disk.",
+                other.display(), file.display()
+            )),
+            Some(None) => self.errors.push(format!(
+                "{} uses the built-in namespace {namespace}. In Library, open Manage packages… and choose Remove from Splat for this package. Its files stay on disk.",
+                file.display()
+            )),
+            None => {
+                self.namespaces.insert(namespace.to_owned(), Some(file));
+            }
         }
         self.modules.push(ModuleIndex {
             id: module.id,
@@ -1987,7 +2010,11 @@ impl Catalogue {
                 }
                 let namespace = entry.fields.get("splat_namespace").and_then(Value::as_str);
                 let namespace = namespace.ok_or("Missing campaign namespace")?;
-                if !self.namespaces.insert(namespace.into()) {
+                if self
+                    .namespaces
+                    .insert(namespace.into(), Some(campaign.path.join(&entry.path)))
+                    .is_some()
+                {
                     return Err(format!("Duplicate owner namespace: {namespace}"));
                 }
             }

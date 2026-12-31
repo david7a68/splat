@@ -7518,6 +7518,12 @@ fn an_npc_is_found_and_added_by_its_name() {
     shell.click(&menu);
     shell.press("end enter");
     shell.expect_focus(&format!("id:roster-repair:{}", rook.key));
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(shell.page(), Page::World);
+    let original = crate::world::note_id("NPCs/Rook Ambry.md");
+    assert_eq!(shell.read_app(|app| app.world_page.at.note), Some(original));
+    shell.click("id:nav-Encounters");
     shell.click_through(&["Discard", "id:encounter-back"]);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
     use splat_content::matching::{LINE_LOOKUPS, POSTINGS_READ};

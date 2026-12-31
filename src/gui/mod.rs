@@ -1159,6 +1159,7 @@ impl SplatRoot {
     fn campaign_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let entries = kit::Button::quiet("campaign-entries", "Open campaign entries")
             .icon(icons::DOCUMENT)
+            .blocked(self.app.library.page_locked())
             .hint("This campaign’s own entries, in the Library")
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.library.show_campaign_entries();

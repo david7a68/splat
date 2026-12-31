@@ -8,7 +8,7 @@ use splat_content::content::list_formats::is_condition;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, one_condition};
 use splat_content_ui::roster::change_preview;
 use splat_encounters_ui::encounters::{
-    CreatureField, Fact, Fault, RowLine, RowMove, STATS, Stat, Table,
+    CreatureField, Fact, Fault, RowLine, RowMove, RowRepair, STATS, Stat, Table,
 };
 
 const LABEL_WIDTH: Pixels = px(120.0);
@@ -208,9 +208,12 @@ pub(super) fn row(
         root.pages.encounters.reveal = Some(key.clone());
     }
     let action = match line.gone.as_ref().and_then(|gone| gone.repair.clone()) {
-        Some((label, path)) => {
+        Some(RowRepair::World(note)) => kit::Button::quiet(id("repair"), "Open in World")
+            .track(&handle)
+            .on_click(app_act(cx, move |app| app.show_in_world(note))),
+        Some(RowRepair::Library(path)) => {
             let repair = crate::requests::LibraryRepair::file(path);
-            kit::Button::quiet(id("repair"), label)
+            kit::Button::quiet(id("repair"), "Open in Library")
                 .track(&handle)
                 .on_click(app_act(cx, move |app| app.repair(repair.clone())))
         }

@@ -866,7 +866,7 @@ pub fn link_name(value: &Value, fallback: &str) -> String {
     words.unwrap_or(fallback).to_owned()
 }
 
-fn creature(entry: &Entry) -> Option<Reference> {
+pub(crate) fn creature(entry: &Entry) -> Option<Reference> {
     reference(world_field(entry, "creature")?)
 }
 
@@ -2235,13 +2235,6 @@ pub fn new_identity(
     let label = format!("Undo separate {file}");
     let change = written.change(campaign.id, relative, noun.result(file), label)?;
     Ok((change, id))
-}
-
-pub fn repair_in_world(path: &Path) -> bool {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| Entry::parse("note.md", &text).ok())
-        .is_some_and(|entry| entry.kind == "world")
 }
 
 pub enum Go {
