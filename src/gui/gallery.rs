@@ -122,7 +122,7 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
                 )),
             )
         }
-        // Search for “night watch”. The middle of each key tells the two apart.
+        // Search for “night watch”. Hover or Tab to compare the keys with the full source beside them.
         34 | 35 => {
             let side = if key == 34 { "north" } else { "south" };
             let lead = "river-crossing-";
@@ -130,7 +130,7 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
             (
                 "Night watch at the crossing".to_owned(),
                 Some(Detail::FileKey {
-                    file: "Ruined bridge.md".into(),
+                    file: "Roads and rivers/The ruined bridge at the border.md".into(),
                     key: key.into(),
                     differences: vec![lead.len()],
                 }),
@@ -711,7 +711,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::help("Short results fit in a free header line. Long results and open lists stay at the foot when you press the editor. Pickers open over results. After eight seconds, use Recent actions."))
+        .child(kit::help("Short results fit in a free header line, including the space beside Events. Long results and open lists stay at the foot when you press the editor. Pickers open over results. After eight seconds, use Recent actions."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(

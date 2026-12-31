@@ -263,14 +263,19 @@ pub(crate) fn render(
                 .filter(|&at| book.events()[at].time_not_read())
         };
         let now = open.as_deref().and_then(warning);
-        if let Some((id, false)) = warned {
-            grown = if Some(&*id) == open.as_ref() {
+        let place = |at: usize| &book.events()[at].place;
+        if let Some((id, previous)) = warned {
+            let at = if Some(&*id) == open.as_ref() {
                 now
             } else {
                 warning(id)
             };
+            // The warning can move down when the place wraps onto another line.
+            grown = at.filter(|&at| previous.as_ref() != Some(place(at)));
         }
-        *warned = open.as_ref().map(|id| (id.clone(), now.is_some()));
+        *warned = open
+            .as_ref()
+            .map(|id| (id.clone(), now.map(place).cloned()));
     }
     let grown = grown.and_then(|at| rows.binary_search(&at).ok());
     let target = target.or(grown.filter(|&row| shows_whole(&scroll, row) == Some(true)));
@@ -899,8 +904,8 @@ fn row_element(
     // The rows below stay in place while the DM types.
     let warned = event.time_not_read();
     match &root.pages.timeline.warned {
-        Some((open, false)) if open == id && warned => drop(wrong.remove(0)),
-        Some((open, true)) if open == id && !warned => {
+        Some((open, None)) if open == id && warned => drop(wrong.remove(0)),
+        Some((open, Some(_))) if open == id && !warned => {
             wrong.insert(0, div().h(Type::Small.line_px()));
         }
         _ => {}

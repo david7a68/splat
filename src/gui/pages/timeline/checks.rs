@@ -1,5 +1,5 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
-use crate::gui::theme::{Density, FORM_WIDTH, L, S, XS, colors};
+use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::checks::{self as logic, Act, Planned, View};
 use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
@@ -37,11 +37,8 @@ fn part(host: Host, id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("{place}-checks-{id}-{name}").into())
 }
 
-fn state(root: &mut SplatRoot, host: Host) -> &mut logic::State {
-    match host {
-        Host::Timeline => &mut root.app.timeline_page.checks,
-        Host::Plan => &mut root.app.sessions.travel().block,
-    }
+fn state(root: &mut SplatRoot) -> &mut logic::State {
+    &mut root.app.sessions.travel().block
 }
 
 fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act) {
@@ -107,7 +104,7 @@ pub(crate) fn render_in(
         return div().into_any_element();
     };
     let (event, start) = (book.events()[at].clone(), book.shape().times[at]);
-    state(root, host).follow(&event);
+    state(root).follow(&event);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
         host == Host::Timeline
@@ -145,6 +142,10 @@ pub(crate) fn render_in(
     if !logic::shown(&event) {
         return column.into_any_element();
     }
+    let missing = block.table.is_none() && logic::saved_key(&event).is_some();
+    if missing && let Some(reason) = &block.blocked {
+        column = column.child(kit::Message::new(kit::Tone::Warning, reason.clone()).small());
+    }
     if host == Host::Timeline
         && let Some(warning) = crate::gui::pages::sessions::fight::warning(rows)
     {
@@ -164,20 +165,23 @@ pub(crate) fn render_in(
             .child(label)
             .child(controls(inside))
     };
-    let problem = state(root, host).problem.clone();
-    let empty = state(root, host).empty(&block.waiting);
+    let problem = state(root).problem.clone();
+    let refused = state(root).take_reveal();
+    let empty = state(root).empty(&block.waiting);
     if block.waiting.len() > 1 {
         // Keep the fields below this row still while the DM types the last roll.
-        let filled = empty
-            .is_empty()
-            .then_some("Every row has a number. Clear a field to roll it.");
+        let blocked = block.blocked.clone().or_else(|| {
+            empty
+                .is_empty()
+                .then(|| "No fields are empty. Clear a field to roll it.".to_owned())
+        });
         let words = match empty.len() == block.waiting.len() {
             true => format!("Roll all {}", empty.len()),
             false => format!("Roll empty rows ({})", empty.len()),
         };
         let button = kit::Button::secondary(part(host, id, "roll-all"), words)
             .density(Density::Read)
-            .blocked(block.blocked.or(filled))
+            .blocked(blocked)
             .on_click(press(host, id, Act::Roll(empty.clone()), cx));
         let button = if narrow(width) {
             button.compact()
@@ -192,19 +196,31 @@ pub(crate) fn render_in(
                 let line = line(label, result(root, host, label, check, &view, cx));
                 column.child(kit::reveal::revealed(line, reveal(check)))
             }
-            None => column.child(line(
-                label,
-                roll(root, host, id, label, (*at, &empty), block.blocked, cx),
-            )),
+            None => {
+                let roll = roll(
+                    root,
+                    host,
+                    id,
+                    label,
+                    (*at, &empty),
+                    block.blocked.clone(),
+                    cx,
+                );
+                let row = line(label, roll);
+                if let Some((Some(place), words)) = &problem
+                    && place == at
+                {
+                    let warning = kit::Message::new(kit::Tone::Warning, words.clone()).small();
+                    let group = kit::v_flex().gap(XS).child(row).child(warning);
+                    let align = (refused == Some(*at)).then_some(kit::reveal::Align::Least);
+                    column.child(kit::reveal::revealed(group, align))
+                } else {
+                    column.child(row)
+                }
+            }
         };
-        if let Some((Some(place), words)) = &problem
-            && check.is_none()
-            && place == at
-        {
-            column = column.child(kit::Message::new(kit::Tone::Warning, words.clone()).small());
-        }
     }
-    if let Some(reason) = block.blocked.filter(|_| block.table.is_none()) {
+    if let Some(reason) = block.blocked.filter(|_| block.table.is_none() && !missing) {
         column = column.child(kit::secondary_text(reason));
     }
     if let Some(count) = block.too_many {
@@ -281,7 +297,7 @@ fn table_field(
             kit::Pick::Create(_) => unreachable!(),
         };
         act(root, host, &id, Act::Choose(key));
-        match state(root, host).problem.take() {
+        match state(root).problem.take() {
             Some((_, why)) => kit::Answer::Refused(why.into()),
             None => kit::Answer::Took,
         }
@@ -317,7 +333,7 @@ fn roll(
     id: &str,
     label: &str,
     (at, empty): (u64, &[(u64, Option<i64>)]),
-    blocked: Option<&'static str>,
+    blocked: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let owner = id.to_owned();
@@ -328,9 +344,9 @@ fn roll(
         .or_else(|| empty.first())
         .map(|(at, _)| field_id(*at));
     let submit = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
-        if let Some(action) = state(root, host).roll(at) {
+        if let Some(action) = state(root).roll(at) {
             act(root, host, &owner, action);
-            if state(root, host).problem.is_none()
+            if state(root).problem.is_none()
                 && let Some(next) = &next
             {
                 kit::pane_step::request(next.clone(), window, cx);
@@ -338,9 +354,10 @@ fn roll(
         }
         cx.notify();
     };
-    let typed = state(root, host).typed(at).to_owned();
+    let typed = state(root).typed(at).to_owned();
     let words = kit::field::roll_label(&typed, "Roll");
     let press = submit.clone();
+    let disabled = blocked.is_some();
     let button = kit::Button::quiet(part(host, id, &format!("roll-{at}")), words.clone())
         .icon(icons::DICE)
         .reserve_label("Use roll")
@@ -349,12 +366,18 @@ fn roll(
         .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| press(root, window, cx)));
     let field = kit::field::roll(field_id(at), typed, label)
-        .disabled(blocked.is_some())
+        .disabled(disabled)
+        .warning(
+            state(root)
+                .problem
+                .as_ref()
+                .and_then(|(place, words)| (*place == Some(at)).then(|| words.clone().into())),
+        )
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            state(root, host).set_typed(at, words);
+            state(root).set_typed(at, words);
         }))
         .on_enter(kit::on_window_act(cx, move |root, window, cx| {
-            if !state(root, host).typed(at).trim().is_empty() {
+            if !state(root).typed(at).trim().is_empty() {
                 submit(root, window, cx);
             }
         }));
@@ -387,7 +410,9 @@ fn result(
             column.child(line.child(status))
         } else {
             let key = part(host, id, &format!("plan-{name}-{}", check.label));
-            let button = kit::Button::quiet(key, format!("Plan “{name}”")).density(Density::Read);
+            let button = kit::Button::quiet(key, format!("Plan “{name}”"))
+                .name(format!("Plan “{name}” for {label}"))
+                .density(Density::Read);
             let check = check.clone();
             let planned = Planned {
                 name,
@@ -402,7 +427,11 @@ fn result(
         .name(format!("Clear the check for {label}"))
         .density(Density::Read)
         .on_click(press(host, id, Act::Clear(check.clone()), cx));
-    let line = kit::flex_row().items_start().gap(S).flex_1().min_w_0();
+    let line = kit::flex_row()
+        .items_start()
+        .gap(S)
+        .max_w(READER_MEASURE)
+        .min_w_0();
     line.child(column).child(clear).into_any_element()
 }
 

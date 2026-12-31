@@ -1216,7 +1216,12 @@ fn event_details(
         .child(kit::field("Title", None, None, title))
         .child(notes)
         .children(ruling)
-        .child(kit::Link::new(link, "Timeline").on_click(go(cx, to)));
+        .child(
+            div()
+                .relative()
+                .child(kit::Link::new(link, "Timeline").on_click(go(cx, to)))
+                .child(kit::results::keep_clear()),
+        );
     Some(column.into_any_element())
 }
 

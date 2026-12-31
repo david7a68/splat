@@ -215,6 +215,7 @@ pub(super) enum Side {
     Above,
     /// Leave the other choices visible when the hint fits beyond them.
     List {
+        beside: bool,
         before: Option<Pixels>,
         after: Pixels,
     },
@@ -328,7 +329,15 @@ fn placed_layer(
                 room,
                 at_point,
             } = trigger_of(&id, window, cx)?;
-            let width = room.size.width;
+            let beside = match origin {
+                Origin::Passive(Side::List { beside: true, .. }) => super::tooltip::beside(trigger),
+                _ => None,
+            };
+            let width = if beside.is_some() {
+                crate::gui::theme::TOOLTIP_WIDTH
+            } else {
+                room.size.width
+            };
             let below = (room.bottom() - trigger.bottom() - XS).max(px(0.));
             let above = (trigger.top() - room.top() - XS).max(px(0.));
             let tallest = match at_point {
@@ -366,7 +375,10 @@ fn placed_layer(
                 _ if size.height <= below || below >= above => down,
                 _ => up,
             };
-            let position = point(x.round(), y.round());
+            let position = match beside {
+                Some(beside) => beside.position(size, window),
+                None => point(x.round(), y.round()),
+            };
             if at_line {
                 push_room(room.left()..room.right());
             }

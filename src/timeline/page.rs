@@ -299,7 +299,6 @@ pub struct TimelinePage {
     pub tables: Option<Arc<splat_campaign::loot::Sources>>,
     pub plan_names: PlanNames,
     pub reveal_detail: Option<(String, DetailReveal)>,
-    pub checks: checks::State,
     pub session_choices: choices::ChoiceList<Session>,
     pub session_choices_of: Option<u64>,
     pub event_choices: choices::ChoiceList<String>,
@@ -687,7 +686,6 @@ impl TimelinePage {
         id: &str,
         act: checks::Act,
     ) {
-        self.checks.problem = None;
         let done = if let checks::Act::Plan(chosen) = &act {
             notes.plan_check(book, id, chosen, self.plan_names.files())
         } else {
@@ -695,9 +693,10 @@ impl TimelinePage {
             let tables = splat_campaign::loot::Tables::of(sources.as_deref());
             checks::apply(book, id, &act, tables).map(drop)
         };
-        if let Err(words) = done {
-            self.checks.failed(&act, words);
-        } else if matches!(act, checks::Act::Choose(Some(_))) {
+        if !notes.travel().block.accepted(&act, done) {
+            return;
+        }
+        if matches!(act, checks::Act::Choose(Some(_))) {
             self.reveal_detail = Some((id.to_owned(), DetailReveal::Checks));
         } else if act == checks::Act::Start {
             let empty = |at: &usize| book.events()[*at].duration.trim().is_empty();

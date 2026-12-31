@@ -123,6 +123,12 @@ impl RoadMark {
         let at = self.checked_journey(book, session).ok()?;
         super::road_words(book.events(), &book.shape().starts, at, self.at * HOUR)
     }
+
+    /// A result can still be planned after the journey was shortened.
+    pub fn plan_source(&self, book: &Book, index: usize) -> String {
+        let when = super::journey_when(book.shape().starts[index], self.at * HOUR);
+        source(book, index, Some(when))
+    }
 }
 
 fn words_sum(words: &str) -> String {
@@ -151,10 +157,21 @@ fn first_table(events: &[Event], id: &str, tables: &Tables) -> String {
     last.filter(known).cloned().unwrap_or_default()
 }
 
+pub fn saved_key(event: &Event) -> Option<&str> {
+    event.checks_table.as_deref().filter(|key| !key.is_empty())
+}
+
 fn chosen<'a>(event: &Event, tables: &'a Tables) -> Option<&'a Table> {
-    let key = event.checks_table.as_deref();
-    let key = key.filter(|key| !key.is_empty())?;
-    tables.table(key)
+    tables.table(saved_key(event)?)
+}
+
+fn unavailable(event: &Event) -> String {
+    match saved_key(event) {
+        Some(key) => format!(
+            "Restore the table with key “{key}” in World or choose another table for new rolls."
+        ),
+        _ => "Choose a table first.".into(),
+    }
 }
 
 /// The hours of the checks of a journey, or their count when they are too many.
@@ -179,8 +196,28 @@ fn name(start: Option<Moment>, at: u64, per: &Per) -> String {
         return super::journey_elapsed(at);
     };
     match per {
-        Per::Day | Per::NotRead(_) => format!("Day {}", super::day_number(Some(moment.minute()))),
-        Per::Watch | Per::Hours(_) => moment.words(),
+        // Earlier rolls can fall between the days of the current table.
+        Per::Day | Per::NotRead(_) if at.is_multiple_of(Per::Day.hours()) => {
+            format!("Day {}", super::day_number(Some(moment.minute())))
+        }
+        _ => moment.words(),
+    }
+}
+
+fn saved_name(start: Option<Moment>, check: &Check, per: &Per) -> String {
+    match check.at {
+        Some(at) => name(start, at, per),
+        None => check.label.clone(),
+    }
+}
+
+/// Two journeys can have the same name and start at the same time.
+fn source(book: &Book, index: usize, check: Option<String>) -> String {
+    let event = &book.events()[index];
+    let journey = format!("{} (event {})", event.label(0), index + 1);
+    match check.or_else(|| book.shape().times[index].map(Moment::words)) {
+        Some(when) => format!("{when} · {journey}"),
+        None => journey,
     }
 }
 
@@ -200,28 +237,52 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &Tables) -> Result<bo
     }
     let mut table = event.checks_table.clone();
     let mut rolls = event.checks.clone();
-    let said = |words: &str, label: &str| (words.to_owned(), label.to_owned());
-    let (words, label) = match act {
+    let table_name = |key: &str| {
+        let name = tables
+            .table(key)
+            .map_or_else(|| key.to_owned(), |table| table_label(tables, table));
+        format!("“{name}”")
+    };
+    let current_table = |key: Option<&str>| match key {
+        Some(key) if !key.is_empty() => format!(" · {}", table_name(key)),
+        _ => String::new(),
+    };
+    let (words, label, check) = match act {
         Act::Start => {
             if !offered(event, tables) {
                 return Ok(false);
             }
             table = Some(first_table(book.events(), id, tables));
-            said("Encounter checks added to this journey.", "checks")
+            let which = current_table(table.as_deref());
+            (
+                format!("Encounter checks added{which}."),
+                format!("checks{which}"),
+                None,
+            )
         }
         Act::Choose(Some(key)) => {
             table = Some(key.clone());
-            said("Changed the encounter table.", "change to table")
+            let which = table_name(key);
+            (
+                format!("Changed the encounter table to {which}."),
+                format!("change to table {which}"),
+                None,
+            )
         }
         Act::Choose(None) if !event.checks.is_empty() => {
             return Err("Clear the results first.".to_owned());
         }
         Act::Choose(None) => {
             table = None;
-            said("Removed encounter checks.", "remove encounter checks")
+            let which = current_table(event.checks_table.as_deref());
+            (
+                format!("Removed encounter checks{which}."),
+                format!("remove encounter checks{which}"),
+                None,
+            )
         }
         Act::Roll(wanted) => {
-            let table = chosen(event, tables).ok_or("Choose a table first.")?;
+            let table = chosen(event, tables).ok_or_else(|| unavailable(event))?;
             let schedule = offsets(&event.duration, table.per.hours()).unwrap_or_default();
             let open = waiting(event, &schedule);
             let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
@@ -238,18 +299,27 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &Tables) -> Result<bo
                 rolls.insert(place, Check::new(*at, format!("{value} · {row}")));
             }
             let rolled = design::count(wanted.len(), "travel check", "travel checks");
-            (format!("{rolled} rolled."), format!("roll {rolled}"))
+            let check = match wanted.as_slice() {
+                [(at, _)] => Some(name(book.shape().times[index], *at, &table.per)),
+                _ => None,
+            };
+            (format!("{rolled} rolled."), format!("roll {rolled}"), check)
         }
         Act::Clear(check) => {
             let at = rolls.iter().position(|roll| roll == check);
             rolls.remove(at.ok_or("That check changed on disk.")?);
-            ("Check cleared.".into(), format!("clear {}", check.label))
+            let per = chosen(event, tables).map_or(&Per::Day, |table| &table.per);
+            let when = saved_name(book.shape().times[index], check, per);
+            ("Check cleared.".into(), "clear check".into(), Some(when))
         }
         Act::Plan(_) => return Ok(false),
     };
     if event.checks_table == table && event.checks == rolls {
         return Ok(false);
     }
+    let journey = source(book, index, check);
+    let words = format!("{journey} · {words}");
+    let label = format!("{label} · {journey}");
     book.change(index, words, label, |event| {
         event.checks_table = table;
         event.checks = rolls;
@@ -274,6 +344,7 @@ pub struct State {
     typed: BTreeMap<u64, String>,
     /// The check that the problem is about, if it is about one.
     pub problem: Option<(Option<u64>, String)>,
+    reveal: Option<u64>,
 }
 
 impl State {
@@ -285,18 +356,46 @@ impl State {
                 ..Default::default()
             };
         }
+        // A saved check takes the place of its input, even after Redo or a disk edit.
+        for at in journey.checks.iter().filter_map(|check| check.at) {
+            self.clear(at);
+        }
     }
 
-    pub fn failed(&mut self, act: &Act, error: String) {
-        let at = match act {
-            Act::Roll(rolls) if let [(at, typed)] = rolls[..] => {
-                let typed = typed.map(|typed| (at, typed.to_string()));
-                self.typed.extend(typed);
-                Some(at)
+    /// Both hosts apply the same outcome, including when removing a table hides the block.
+    pub fn accepted(&mut self, act: &Act, result: Result<(), String>) -> bool {
+        let Err(error) = result else {
+            if matches!(act, Act::Choose(None)) {
+                *self = Self::default();
+            } else {
+                self.problem = None;
+                self.reveal = None;
             }
+            return true;
+        };
+        let at = match act {
+            Act::Roll(rolls) if let [(at, _)] = rolls[..] => Some(at),
             _ => None,
         };
-        self.problem = Some((at, error));
+        self.refuse(at, error);
+        false
+    }
+
+    fn refuse(&mut self, at: Option<u64>, words: String) {
+        self.problem = Some((at, words));
+        self.reveal = at;
+    }
+
+    pub fn take_reveal(&mut self) -> Option<u64> {
+        self.reveal.take()
+    }
+
+    fn clear(&mut self, at: u64) {
+        self.typed.remove(&at);
+        if matches!(self.problem, Some((Some(place), _)) if place == at) {
+            self.problem = None;
+            self.reveal = None;
+        }
     }
 
     pub fn typed(&self, at: u64) -> &str {
@@ -304,18 +403,19 @@ impl State {
     }
 
     pub fn set_typed(&mut self, at: u64, words: &str) {
-        self.problem = None;
-        self.typed.insert(at, words.to_owned());
+        self.clear(at);
+        if !words.is_empty() {
+            self.typed.insert(at, words.to_owned());
+        }
     }
 
     pub fn roll(&mut self, at: u64) -> Option<Act> {
         let typed = self.typed.get(&at).map_or("", |typed| typed.trim());
         let value = design::parse_signed(typed);
         if value.is_none() && !typed.is_empty() {
-            self.problem = Some((Some(at), "Type a whole number.".into()));
+            self.refuse(Some(at), "Type a whole number.".into());
             return None;
         }
-        self.typed.remove(&at);
         Some(Act::Roll(vec![(at, value)]))
     }
 
@@ -331,7 +431,7 @@ pub struct Block<'a> {
     pub rows: Vec<(String, Option<&'a Check>, u64)>,
     /// Results at hours that the journey no longer has.
     pub outside: Vec<(String, &'a Check)>,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
     pub too_many: Option<usize>,
     pub waiting: Vec<u64>,
 }
@@ -342,8 +442,8 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let every = per.hours();
     let length = read_duration(view.event.duration.trim());
     let blocked = match table {
-        None => Some("Choose a table first."),
-        Some(table) if table.problem.is_some() => Some("Cannot roll"),
+        None => Some(unavailable(view.event)),
+        Some(table) if table.problem.is_some() => Some("Cannot roll".into()),
         Some(_) => None,
     };
     let named = |at: u64| match length {
@@ -360,10 +460,10 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let mut rows: Vec<_> = waiting.iter().map(|&at| (named(at), None, at)).collect();
     let mut outside = Vec::new();
     for check in &view.event.checks {
+        let label = saved_name(view.start, check, &per);
         match check.at {
-            Some(at) if fits(at) => rows.push((named(at), Some(check), at)),
-            Some(at) => outside.push((name(view.start, at, &per), check)),
-            None => outside.push((check.label.clone(), check)),
+            Some(at) if fits(at) => rows.push((label, Some(check), at)),
+            _ => outside.push((label, check)),
         }
     }
     rows.sort_by_key(|(_, _, at)| *at);
@@ -390,25 +490,25 @@ pub fn table_labels<'a>(tables: impl IntoIterator<Item = &'a Table> + Clone) -> 
     tables.into_iter().map(label).collect()
 }
 
+fn table_label(tables: &Tables, table: &Table) -> String {
+    let choice = tables.choices().get(&table.key).expect("a known table");
+    match choice.detail {
+        Some(splat_content::matching::choices::ChoiceDetail::File(source)) => {
+            format!("{} · {source}", choice.words)
+        }
+        _ => choice.words,
+    }
+}
+
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     if let Some(table) = chosen(view.event, view.tables) {
-        let choice = view
-            .tables
-            .choices()
-            .get(&table.key)
-            .expect("a known table");
-        let label = match choice.detail {
-            Some(splat_content::matching::choices::ChoiceDetail::File(source)) => {
-                format!("{} · {source}", choice.words)
-            }
-            _ => choice.words,
-        };
+        let label = table_label(view.tables, table);
         let dice = format!("{} {}", table.dice, table.per.words());
         return (label, Some(dice));
     }
-    let word = match view.event.checks_table.as_deref() {
+    let word = match saved_key(view.event) {
         None if !shown(view.event) => "No checks",
-        Some(key) if !key.is_empty() => "Table not found",
+        Some(_) => "Table not found",
         _ => "Choose a table",
     };
     (word.to_owned(), None)
@@ -500,6 +600,12 @@ mod tests {
         book.events_mut().insert(0, day);
         let words = mark.day_words(&book, session);
         assert_eq!(words.as_deref(), Some("Day 2 · Travel"));
+        for (at, expected) in [(8, "Day 1, 08:00 · Travel"), (16, "Day 1, 16:00 · Travel")] {
+            let check = Check::new(at, road.checks[0].words.clone());
+            let watch = RoadMark::new("t-road", &check).unwrap();
+            book.events_mut()[1].checks.push(check);
+            assert_eq!(watch.day_words(&book, session).as_deref(), Some(expected));
+        }
         let changes: [fn(&mut Event); 5] = [
             |road| road.checks[0].words = "16 · Another roll.".into(),
             |road| road.checks.clear(),
@@ -543,6 +649,7 @@ mod tests {
         let start = Some(Moment::At(2 * DAY + 8 * HOUR));
         assert_eq!(name(start, 24, &Per::Day), "Day 4");
         assert_eq!(name(start, 8, &Per::Watch), "Day 3, 16:00");
+        assert_eq!(name(start, 16, &Per::Day), "Day 4, 00:00");
         let span = span(start, "2 days");
         assert_eq!(span.as_deref(), Some("Day 3, 08:00 to Day 5, 08:00"));
     }
@@ -625,6 +732,95 @@ mod tests {
     }
 
     #[test]
+    fn saved_watches_keep_their_time_when_the_table_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        book.open(Some(dir.path()));
+        book.add(Kind::Day, None);
+        let tables = [
+            table("sea", "Sea", Per::Watch),
+            table("road", "Road", Per::Day),
+        ]
+        .into_iter()
+        .collect();
+        let [out, back] = ["Outward", "Homeward"].map(|title| {
+            let id = book.add(Kind::Travel, None);
+            book.edit_event(&id, |event| {
+                event.title = title.into();
+                event.duration = "1 day".into();
+                event.checks_table = Some("sea".into());
+            });
+            id
+        });
+        let all = Act::Roll(vec![(0, Some(1)), (8, Some(2)), (16, Some(3))]);
+        assert_eq!(apply(&mut book, &out, &all, &tables), Ok(true));
+        let labels = |book: &Book, daily: bool| {
+            let view = View {
+                event: &book.events()[1],
+                start: book.shape().times[1],
+                tables: &tables,
+                planned: &|_, _| None,
+            };
+            let block = block(&view);
+            assert_eq!(block.outside.len(), if daily { 2 } else { 0 });
+            let rows = block
+                .rows
+                .iter()
+                .map(|(label, check, _)| (label.as_str(), check.unwrap().at));
+            let outside = block
+                .outside
+                .iter()
+                .map(|(label, check)| (label.as_str(), check.at));
+            assert_eq!(
+                rows.chain(outside).collect::<Vec<_>>(),
+                [
+                    ("Day 1", Some(0)),
+                    ("Day 1, 08:00", Some(8)),
+                    ("Day 1, 16:00", Some(16)),
+                ]
+            );
+        };
+        labels(&book, false);
+        let daily = Act::Choose(Some("road".into()));
+        for (id, source) in [
+            (&out, "Day 1 · Outward (event 2)"),
+            (&back, "Day 2, 00:00 · Homeward (event 3)"),
+        ] {
+            assert_eq!(apply(&mut book, id, &daily, &tables), Ok(true));
+            let act = book.acts.of(id).unwrap();
+            assert_eq!(
+                act.words,
+                format!("{source} · Changed the encounter table to “Road”.")
+            );
+            assert_eq!(
+                act.undo.as_ref().unwrap(),
+                &format!("Undo change to table “Road” · {source}")
+            );
+        }
+        labels(&book, true);
+        let change = book.acts.of(&out).unwrap().id;
+        let check = book.events()[1].checks[1].clone();
+        assert_eq!(
+            apply(&mut book, &out, &Act::Clear(check), &tables),
+            Ok(true)
+        );
+        let clear = book.acts.of(&out).unwrap();
+        assert_eq!(
+            clear.words,
+            "Day 1, 08:00 · Outward (event 2) · Check cleared."
+        );
+        assert_eq!(
+            clear.undo.as_deref(),
+            Some("Undo clear check · Day 1, 08:00 · Outward (event 2)")
+        );
+        assert!(book.undo(clear.id));
+        labels(&book, true);
+        assert!(book.undo(change));
+        labels(&book, false);
+        assert_eq!(book.events()[2].checks_table.as_deref(), Some("road"));
+    }
+
+    #[test]
     fn rolls_stay_through_a_change_of_length_and_each_act_has_an_undo() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = Book::default();
@@ -640,9 +836,15 @@ mod tests {
         state.follow(&book.events()[0]);
         state.set_typed(48, "x");
         assert!(state.roll(48).is_none() && state.problem.is_some());
+        state.set_typed(0, "9");
+        assert!(
+            state.problem.is_some(),
+            "the refusal belongs to the last field"
+        );
+        state.set_typed(0, "");
         let two = Act::Roll(state.empty(&[0, 24, 48]));
         assert_eq!(act(&mut book, two.clone()), Ok(true));
-        assert_eq!(words(&book), "2 travel checks rolled.");
+        assert_eq!(words(&book), "Travel (event 1) · 2 travel checks rolled.");
         assert!(act(&mut book, two).is_err(), "a second press");
         state.set_typed(48, "25");
         let far = state.roll(48).unwrap();
@@ -651,6 +853,10 @@ mod tests {
         state.set_typed(48, "16");
         let third = state.roll(48).unwrap();
         assert_eq!(act(&mut book, third.clone()), Ok(true));
+        assert_eq!(
+            words(&book),
+            "After 48 hours · Travel (event 1) · 1 travel check rolled."
+        );
         let check = book.events()[0].checks[2].clone();
         assert_eq!(check.words, "16 · [[Wolf Pack]] waits.");
         assert!(undo(&mut book));
@@ -684,7 +890,11 @@ mod tests {
         state.follow(&journey(&id, Some("sea")));
         assert_eq!(state.typed(0), "", "a number is for the dice of its table");
         assert_eq!(act(&mut book, Act::Choose(Some("road".into()))), Ok(false));
-        assert_eq!(words(&book), "Check cleared.", "no change keeps the Undo");
+        assert_eq!(
+            words(&book),
+            "After 24 hours · Travel (event 1) · Check cleared.",
+            "no change keeps the Undo"
+        );
         assert_eq!(act(&mut book, Act::Choose(None)), Ok(true));
         assert!(!shown(&book.events()[0]) && offered(&book.events()[0], &tables));
         assert!(undo(&mut book) && shown(&book.events()[0]));

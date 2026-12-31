@@ -1479,7 +1479,7 @@ fn travel_checks_in_the_plan() {
     assert_eq!(table(&mut shell).as_deref(), Some(""));
     shell.click_through(&choose);
     assert_eq!(table(&mut shell).as_deref(), Some("road"));
-    shell.click("Undo change to table");
+    shell.click("Undo change to table “On the road” · Day 1 · Travel (event 2)");
     assert_eq!(table(&mut shell).as_deref(), Some(""));
     shell.click_through(&choose);
     shell.click("How long");
@@ -1491,7 +1491,7 @@ fn travel_checks_in_the_plan() {
     let roll = format!("id:plan-checks-{journey}-roll-0");
     shell.click(&roll);
     assert_eq!(event(&mut shell).checks.len(), 1);
-    shell.click("Undo roll 1 travel check");
+    shell.click("Undo roll 1 travel check · Day 1 · Travel (event 2)");
     assert!(event(&mut shell).checks.is_empty());
     shell.click(&roll);
     let top = shell.page_scroll();
@@ -1504,12 +1504,12 @@ fn travel_checks_in_the_plan() {
         "an act on the open row keeps its place"
     );
     shell.capture("travel-checks__01-travel-checks-rolled__1200x800");
-    shell.click("Plan “Shrine of Cinders”");
+    shell.click("Plan “Shrine of Cinders” for Day 2");
     shell.expect_in_note("[[Shrine of Cinders]] <!--", "the line names its check");
     let start = "Start fight: Shrine of Cinders";
     shell.expect_focus(start);
     let button = shell.expect_unclipped(start);
-    let undo = shell.expect_unclipped("Undo add Shrine of Cinders");
+    let undo = shell.expect_unclipped("Undo add Shrine of Cinders · Day 2 · Travel (event 2)");
     assert!(button.bottom() <= undo.top() || undo.bottom() <= button.top());
     let picture =
         shell.capture_pixels("travel-checks-plan__04-plan-answer-in-session-plan__1200x800");
@@ -1518,7 +1518,7 @@ fn travel_checks_in_the_plan() {
     assert_eq!(event(&mut shell).checks.len(), 1);
     shell.replace_in("Enter a roll for Day 2", "16");
     shell.press("enter");
-    shell.click("Plan “Goblin Wave”");
+    shell.click("Plan “Goblin Wave” for Day 2");
     let edit = "Edit group Goblin Wave";
     shell.expect_focus(edit);
     let picture = shell.capture_pixels("travel-checks-plan__05-plan-group__1200x800");
@@ -1776,9 +1776,13 @@ fn plan_on_the_road<const N: usize>(shell: &mut Shell, hours: [u64; N]) -> (Stri
 }
 
 fn expect_setup_day(shell: &mut Shell, day: usize) {
+    expect_setup_when(shell, &format!("Day {day}"));
+}
+
+fn expect_setup_when(shell: &mut Shell, when: &str) {
     shell.settle();
-    shell.expect_words(&format!("Session 1 · Day {day}"));
-    let name = format!("Session 1: The Crossing · Day {day} · Travel");
+    shell.expect_words(&format!("Session 1 · {when}"));
+    let name = format!("Session 1: The Crossing · {when} · Travel");
     let day = shell.expect_unclipped(Query::under("run-setup-session", &name));
     let begin = shell.expect_unclipped("Start round 1");
     assert!(!day.intersects(&begin));
@@ -1787,10 +1791,24 @@ fn expect_setup_day(shell: &mut Shell, day: usize) {
 /// Plan adds the later check first in the note. Only an explicit choice takes the second line.
 #[test]
 fn setup_shows_the_day_round_one_will_use() {
-    let views = crate::gui::harness::layouts("plan-setup-day", Seed::Campaign, |shell| {
-        let (journey, checks) = checks_on_the_road(shell, [0, 24]);
+    setup_on_the_road("plan-setup-day", [0, 24], ["Day 1", "Day 2"]);
+    setup_on_the_road(
+        "plan-setup-watch",
+        [8, 16],
+        ["Day 1, 08:00", "Day 1, 16:00"],
+    );
+}
+
+fn setup_on_the_road(tag: &str, [early, late]: [u64; 2], [first, second]: [&str; 2]) {
+    let views = crate::gui::harness::layouts(tag, Seed::Campaign, |shell| {
+        let (journey, checks) = checks_on_the_road(shell, [early, late]);
         shell.click("Travel");
-        for check in checks {
+        for (check, when) in checks.into_iter().zip([first, second]) {
+            shell.expect_target(&format!("Clear the check for {when}"), "each saved roll");
+            shell.expect_target(
+                &format!("Plan “Shrine of Cinders” for {when}"),
+                "each offer",
+            );
             let plan = format!(
                 "id:plan-checks-{journey}-plan-Shrine of Cinders-{}",
                 check.label
@@ -1799,10 +1817,18 @@ fn setup_shows_the_day_round_one_will_use() {
         }
         shell.click("Travel");
         let note = note_words(shell);
-        assert!(note.find(" at=24 ").unwrap() < note.find(" at=0 ").unwrap());
+        let place = |hour| note.find(&format!(" at={hour} ")).unwrap();
+        assert!(place(late) < place(early));
+        let compact = shell.size() == gpui::size(px(1200.), px(800.));
+        if compact {
+            for (number, when) in [(1, second), (2, first)] {
+                shell.scroll_into_view(&format!("Start fight: {number} · Shrine of Cinders"));
+                shell.expect_contains(&format!("{when} · Travel"));
+            }
+            shell.capture_step(&format!("{tag}__plan"));
+        }
         let session = shell.selected_session().unwrap();
         shell.play_shown(session);
-        let compact = shell.size() == gpui::size(px(1200.), px(800.));
         let sync = |shell: &mut Shell, another: bool| {
             let file = session_file(shell);
             let copy = file.with_file_name("Synced copy.md");
@@ -1826,15 +1852,15 @@ fn setup_shows_the_day_round_one_will_use() {
         if compact {
             shell.expect_words("Session 1");
             sync(shell, false);
-            expect_setup_day(shell, 2);
+            expect_setup_when(shell, second);
             sync(shell, true);
             shell.expect_words("Session 1");
             shell.expect_unclipped(Query::under("run-setup-session", "Session 1: The Crossing"));
-            shell.capture_step("plan-setup-day__copies");
+            shell.capture_step(&format!("{tag}__copies"));
             sync(shell, false);
         }
-        expect_setup_day(shell, 2);
-        shell.capture_layout("plan-setup-day");
+        expect_setup_when(shell, second);
+        shell.capture_layout(tag);
         let (_, roster) = Query::from("Name of Brannoch Vale").control();
         if compact {
             let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
@@ -1847,15 +1873,15 @@ fn setup_shows_the_day_round_one_will_use() {
                 let within = fight.within.as_ref().expect("a fight on the road");
                 assert_eq!((&within.journey, within.at), (&journey, hour));
             };
-            start(shell, run, 24);
+            start(shell, run, late);
             shell.press("ctrl-z");
             shell.settle();
             close_planned_setup(shell);
             shell.click("Start fight: 2 · Shrine of Cinders");
             let chosen = ready_planned_fight(shell);
-            expect_setup_day(shell, 1);
-            shell.capture_step("plan-setup-day__chosen");
-            start(shell, chosen, 0);
+            expect_setup_when(shell, first);
+            shell.capture_step(&format!("{tag}__chosen"));
+            start(shell, chosen, early);
         }
         roster.size
     });

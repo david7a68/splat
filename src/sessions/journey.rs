@@ -18,7 +18,7 @@ use splat_session_records::encounters::NextSession;
 use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
-/// The checks block of the open journey.
+/// Events and Timeline share the checks of the open journey.
 #[derive(Default)]
 pub struct Travel {
     pub block: checks::State,
@@ -404,7 +404,8 @@ impl Sessions {
         files: Files<'_>,
     ) -> Result<(), String> {
         let gone = "Plan line not added. This journey’s session note is gone.";
-        let event = &book.events()[book.position(journey).ok_or(gone)?];
+        let index = book.position(journey).ok_or(gone)?;
+        let event = &book.events()[index];
         let note = event.session.ok_or(gone)?;
         let path = self.gv_note_of(note).ok_or(gone)?.path.clone();
         let file = self.relative_file(&path);
@@ -419,6 +420,7 @@ impl Sessions {
             return Err("Plan line not added. Check the journey in Timeline.md first.".into());
         };
         let name = &chosen.name;
+        let source = mark.plan_source(book, index);
         let line = format!("- [[{name}]] {}", mark.comment());
         let mut said = String::new();
         let mut there = false;
@@ -434,7 +436,7 @@ impl Sessions {
                 if there {
                     return Err(ActFault::LineChanged);
                 }
-                said = said_of_plan(body, format!("Added “{name}” to the plan."));
+                said = said_of_plan(body, format!("{source} · Added “{name}” to the plan."));
                 Ok((head.to_owned(), plan_first(body, &line, &rows)?))
             })
         });
@@ -447,7 +449,7 @@ impl Sessions {
         self.acts.swap(
             road_key(journey),
             said,
-            format!("Undo add {name}"),
+            format!("Undo add {name} · {source}"),
             move |sessions| sessions.swap_note(&mut undo),
         );
         self.acts.owned_by(note);
@@ -456,7 +458,6 @@ impl Sessions {
 
     /// An act on the checks of a journey, from its row in the plan.
     pub fn travel_act(&mut self, book: &mut Book, id: &str, act: checks::Act, plan: &Plan<'_>) {
-        self.travel.block.problem = None;
         self.scenes.reveal = Some(Reveal::Row(id.to_owned()));
         let done = match &act {
             checks::Act::Plan(chosen) => self.plan_check(book, id, chosen, plan.files()),
@@ -467,8 +468,11 @@ impl Sessions {
             let empty = |at: usize| book.events()[at].duration.trim().is_empty();
             self.travel.focus_length = book.position(id).is_some_and(empty);
         }
-        if let Err(why) = done {
-            self.travel.block.failed(&act, why);
+        if !self.travel.block.accepted(&act, done) {
+            // The field and its warning must stay together, even far below the row heading.
+            if matches!(act, checks::Act::Roll(_)) {
+                self.scenes.reveal = None;
+            }
         } else if let checks::Act::Plan(chosen) = act
             && let Some(mark) = checks::RoadMark::new(id, &chosen.check)
         {
