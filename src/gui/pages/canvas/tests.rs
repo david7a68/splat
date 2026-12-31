@@ -3806,6 +3806,48 @@ fn selected_cards_move_and_leave_together() {
     assert_eq!(json!(moved), groups["nodes"]);
     shell.press("ctrl-z ctrl-z ctrl-z");
     assert_eq!(read(&mut shell, BOARD), groups.to_string());
+    // The top handle of a group lies over the name of another one, which keeps its click.
+    let near = json!({"nodes": [
+        group("north", "North ferry", 0, 400), group("south", "South ferry", 0, 400),
+        text("one", 0, 300), text("two", 200, 300)
+    ]});
+    let shifted = |down: i32| {
+        let mut near = near.clone();
+        near["nodes"][1]["y"] = json!(down);
+        near.to_string()
+    };
+    write(&mut shell, BOARD, &shifted(24));
+    shell.focus_window_again();
+    pick_card(&mut shell, "South ferry");
+    let name = shell.text_bounds(|text| text == "North ferry").unwrap();
+    let handle = shell.expect_unclipped("Resize the top of South ferry");
+    assert!(handle.contains(&name.center()), "{handle:?} over {name:?}");
+    shell.click_at(name.center());
+    shell.expect_focus("Canvas item North ferry");
+    shell.press("delete");
+    assert_eq!(ids(&mut shell), ["south", "one", "two"]);
+    shell.press("ctrl-z");
+    // An arrow goes to the group whose name shows under the pointer.
+    write(&mut shell, BOARD, &shifted(-16));
+    shell.focus_window_again();
+    shell.click("Canvas item one");
+    shell.click("Draw arrow");
+    let name = shell.text_bounds(|text| text == "North ferry").unwrap();
+    shell.click_at(name.center());
+    shell.expect_unclipped("Arrow label (optional)");
+    shell.press("enter");
+    let saved = board(&mut shell);
+    assert_eq!(&*saved.edges()[0].to, "north");
+    shell.press("ctrl-z escape");
+    // A second Delete does not reach the cards that made the group.
+    shell.click("Canvas item one");
+    let two = shell.expect_unclipped("Canvas item two").center();
+    shell.click_at_with(two, shift);
+    shell.click("Group");
+    shell.type_text("Pier");
+    shell.press("enter delete delete");
+    assert_eq!(ids(&mut shell), ["north", "south", "one", "two"]);
+    shell.press("ctrl-z ctrl-z");
     // The handles of the smallest group are full targets, and none is on another.
     let small = json!({"nodes": [
         {"id":"small","type":"group","label":"Isle","x":400,"y":400,"width":120,"height":60}

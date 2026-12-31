@@ -602,7 +602,17 @@ impl Grip {
         };
         let edge = self.axes.0 == 0 || self.axes.1 == 0;
         let arrows = arrows.clone();
-        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+            // The name of another group keeps its press. The board under the handle takes it.
+            if let Some(tab) = root.pages.canvas.tab()
+                && let Some(layout) = &tab.view.layout
+                && let cards = tab.board.cards()
+                && let Some(own) = cards.get(self.index).filter(|card| card.is_group())
+                && let at = tab.view.point(event.position)
+                && group_named_at(cards, layout, at, window).is_some_and(|card| card.id != own.id)
+            {
+                return;
+            }
             let state = root.pages.canvas.viewport();
             // An arrow that leaves the card keeps its own target.
             if edge && let Some(arrow) = arrows.pressed(state.point(event.position), self.revision)
@@ -1380,7 +1390,8 @@ fn group_at<'a>(
 fn remove_group(root: &mut SplatRoot, id: &str) {
     let state = &mut root.pages.canvas;
     if state.change(|board| board.remove_group(id)).is_some() {
-        state.resume();
+        // A second Delete must not reach a selected card.
+        state.select(None);
     }
 }
 
@@ -1712,7 +1723,7 @@ fn imported(
             if let Some(preview) = background.as_deref().and_then(image) {
                 group = group.child(div().absolute().inset_0().child(preview));
             }
-            let (ty, inset) = group_caption(if choosing { 0. } else { layout.scale });
+            let (ty, inset) = group_caption(layout.scale);
             let caption = kit::text::one_line(ty, colors().text, label.clone()).px(inset);
             let caption = caption.when(ty == Type::Strong, |name| name.py(XS));
             // The name is the handle of the group.
