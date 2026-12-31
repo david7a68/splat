@@ -4303,20 +4303,24 @@ fn a_scene_with_two_entries_asks_for_one() {
                     });
                 };
                 sync(shell, "../South/Rowan|", &format!("{VARRA}|"));
+                let smith = format!("Smith · {VARRA}");
                 for (from, to) in [("../North/", "../South/"), ("|Scout", "|Guide")] {
                     shell.click_at(probe::find_all(ADD)[1].center());
                     shell.expect_unclipped(Query::menu("Scout · Rowan"));
-                    shell.expect_unclipped(Query::menu(&format!("Smith · {VARRA}")));
+                    shell.expect_unclipped(Query::menu(&smith));
                     sync(shell, from, to);
                     shell.expect_no_target("Scout · Rowan", "the task of the menu is gone");
+                    shell.expect_no_target(&smith, "the unchanged choice closes with the menu");
                 }
-                set_note(
+                set_plan_text(
                     shell,
                     &format!("- [x] [[../South/Rowan|Guide]] [Scout](../South/Rowan.md) [[../South/Rowan|Guide]] [[{VARRA}]]\n"),
                 );
                 let add = format!("Add to Log: Guide Scout Guide {VARRA}");
                 shell.settle();
-                shell.click_at(probe::find_all(&add)[1].center());
+                let buttons = probe::find_all(&add);
+                assert_eq!(buttons.len(), 2);
+                shell.click_at(buttons[1].center());
                 shell.expect_unclipped(Query::menu("Guide, Scout · Rowan"));
                 shell.expect_unclipped(Query::menu(VARRA));
                 shell.press("escape");
