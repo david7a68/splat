@@ -2897,10 +2897,12 @@ with no other actions, open the colours directly. Use the title or border of a g
 Keep an imported RGB colour until the DM changes it. Keep the colour visible inside the selection border.
 **Group** in the menu and the bar of several cards puts a frame around them, behind them and over a group that has
 them all, and asks for its name. Double-click the name of a group, press Enter on the group or choose **Rename
-group…** to edit the name. **Add group here…** in the menu of the board adds an empty group. The arrow keys and
-Shift+arrows move the group that has the keyboard, with its cards. Click its name or its border to give it
-the keyboard. Then drag an edge or a corner, or press Ctrl+Shift and an arrow key, to resize the frame. The cards stay. The handles lie outside the frame and under the
-cards. **Remove group** (Delete) takes away the frame and its arrows, and keeps the cards. A group is a plain JSON Canvas group, so a
+group…** to edit the name. **Add group here…** in the menu of the board adds an empty group. If its frame would take
+in a card there, it goes to free space. The arrow keys and Shift+arrows move the group that has the keyboard, with its
+cards. A group is never selected. Click its name or its border, or go to it with a key or **Find a card**, to give it
+the keyboard. Where groups overlap, a name goes before a border. Then drag an edge or a corner, or press Ctrl+Shift
+and an arrow key, to resize the frame. The cards stay. The handles lie outside the frame and under the cards. **Remove
+group** (Delete) takes away the frame and its arrows, and keeps the cards. A group is a plain JSON Canvas group, so a
 card is in it only by its place. Drag its name to move the frame with each card that lies wholly inside it, as one
 act. A drag on the border or on the ground inside pans the board. Shift+drag of the name selects cards, as it does on
 the board. An arrow that crosses the name takes the click and the drag there. A new group moves the view as little as

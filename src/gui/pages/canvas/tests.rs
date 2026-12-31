@@ -3488,6 +3488,7 @@ fn selected_cards_move_and_leave_together() {
     shell.expect_contains("Duplicate only text cards.");
     assert_eq!(shell.expect_unclipped("Edit Mara Venn").center(), mara);
     assert_eq!(read(&mut shell, BOARD), before);
+    let rest = shell.expect_unclipped("Group").center();
     shell.click("Group");
     let area = shell.expect_unclipped("Canvas area");
     let frame = shell.bounds("Canvas item ").unwrap();
@@ -3527,6 +3528,17 @@ fn selected_cards_move_and_leave_together() {
         .map(|node| node["id"].as_str().unwrap())
         .collect();
     assert_eq!(held, ["mara", "reach"]);
+    // The cards are still selected. A resize of the group shows and changes the group alone.
+    let grip = shell.expect_bounds("Resize the height of The ferry", "the lower edge");
+    let grip = area.intersect(&grip).origin + point(px(18.), px(8.));
+    shell.hold_and_move(grip, grip + point(px(0.), px(20.)));
+    let previews = crate::gui::kit::probe::names();
+    let previews = previews.iter().filter(|name| *name == "Selection preview");
+    assert_eq!(previews.count(), 1, "the preview of the group");
+    shell.press("escape");
+    shell.release(grip);
+    // The zoom below keeps the point under the pointer.
+    hover(&mut shell, rest);
     shell.capture("world-canvas__group__1200x800");
     // The cards leave the name free in a small view too.
     shell.press("ctrl-- ctrl-- ctrl-- ctrl-- ctrl--");
@@ -3743,6 +3755,91 @@ fn selected_cards_move_and_leave_together() {
     assert_eq!(nodes(&mut shell)[0]["label"], "The ferry");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), changed);
+    // Two groups, with the name of the lower one on the ground of the upper one.
+    let group = |id: &str, label: &str, x: i32, width: i32| json!({"id":id,"type":"group","label":label,"x":x,"y":0,"width":width,"height":120});
+    let groups = json!({"nodes": [
+        group("low", "South ferry", 120, 400), group("up", "A", 0, 300), text("one", 300, 300)
+    ]});
+    write(&mut shell, BOARD, &groups.to_string());
+    shell.focus_window_again();
+    shell.press("escape ctrl-0");
+    let ids = |shell: &mut Shell| -> Vec<String> {
+        let ids = nodes(shell).into_iter();
+        ids.map(|node| node["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let name = shell.text_bounds(|text| text == "South ferry").unwrap();
+    let name = name.center();
+    for way in ["click", "menu", "Find a card", "ctrl-alt-up"] {
+        match way {
+            "click" => shell.click_at(name),
+            "menu" => shell.button_at(name, gpui::MouseButton::Right, Default::default()),
+            "Find a card" => pick_card(&mut shell, "South ferry"),
+            keys => {
+                shell.click("Canvas item one");
+                shell.press(keys);
+            }
+        }
+        if way == "menu" {
+            shell.click(Query::menu("Remove group"));
+        } else {
+            shell.expect_focus("Canvas item South ferry");
+            assert_eq!(
+                selected(&mut shell),
+                None,
+                "{way}: a group has the keyboard only"
+            );
+            shell.press("delete");
+        }
+        assert_eq!(ids(&mut shell), ["up", "one"], "{way}");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), groups.to_string(), "{way}");
+    }
+    // A new group takes in no card, so a move of it moves nothing else.
+    let one = shell.expect_unclipped("Canvas item one").origin - point(px(20.), px(20.));
+    shell.button_at(one, gpui::MouseButton::Right, Default::default());
+    shell.click("Add group here…");
+    shell.type_text("Far bank");
+    shell.press("enter right");
+    let mut moved = nodes(&mut shell);
+    moved.retain(|node| node["label"] != "Far bank");
+    assert_eq!(json!(moved), groups["nodes"]);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), groups.to_string());
+    // The handles of the smallest group are full targets, and none is on another.
+    let small = json!({"nodes": [
+        {"id":"small","type":"group","label":"Isle","x":400,"y":400,"width":120,"height":60}
+    ]});
+    write(&mut shell, BOARD, &small.to_string());
+    shell.focus_window_again();
+    shell.press("escape");
+    for _ in 0..8 {
+        shell.press("ctrl--");
+    }
+    pick_card(&mut shell, "Isle");
+    let handles = [
+        "Resize the left of",
+        "Resize the top of",
+        "Resize the width of",
+        "Resize the height of",
+        "Resize the top left of",
+        "Resize the top right of",
+        "Resize the bottom left of",
+        "Resize",
+    ];
+    let handles = handles.map(|name| shell.expect_unclipped(&*format!("{name} Isle")));
+    for (n, handle) in handles.iter().enumerate() {
+        let size = handle.size;
+        assert!(size.width >= px(24.) && size.height >= px(24.), "{size:?}");
+        let next = &handles[n + 1..];
+        assert!(
+            !next
+                .iter()
+                .any(|other| handle.inset(px(0.1)).intersects(other)),
+            "{n}"
+        );
+    }
+    shell.capture("world-canvas__small-group__1200x800");
     let mut shell = world("canvas-clipped-box", 1200., 800.);
     let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), S);
     shell.drag(gap, gap - point(px(300.), px(0.)));
