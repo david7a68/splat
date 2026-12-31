@@ -726,7 +726,15 @@ fn arrows_on_the_board() {
 }
 
 /// A picture and a web link from another program, on the board of `obsidian_canvas_layout`.
-fn imported_cards_act_as_the_others(shell: &mut Shell, original: &str) {
+/// The board gets a file and a part of a note too.
+fn imported_cards_act_as_the_others(shell: &mut Shell, first: &str) {
+    let mut doc: serde_json::Value = serde_json::from_str(first).unwrap();
+    let nodes = doc["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({"id":"pdf","type":"file","file":"Tolls.pdf","x":20,"y":400,"width":250,"height":60,"plugin":7}));
+    nodes.push(json!({"id":"part","type":"file","file":"Setting.md","subpath":"#Tides","x":360,"y":400,"width":250,"height":60}));
+    let original = &*doc.to_string();
+    write(shell, BOARD, original);
+    shell.focus_window_again();
     let picture = "Canvas item River.png";
     let web = "Canvas item https://example.org/river";
     let after = |change: &dyn Fn(&mut serde_json::Value)| {
@@ -740,8 +748,9 @@ fn imported_cards_act_as_the_others(shell: &mut Shell, original: &str) {
         shell.press("ctrl-z");
         assert_eq!(read(shell, BOARD), original, "one Undo: {why}");
     };
-    // A copy can move the view to its free place.
+    // A copy or a lower card can move the view.
     let both_in_view = |shell: &mut Shell| {
+        pick_card(shell, "River.png");
         pick_card(shell, "https://example.org/river");
         shell.expect_unclipped(picture);
         shell.press("escape");
@@ -753,8 +762,14 @@ fn imported_cards_act_as_the_others(shell: &mut Shell, original: &str) {
         shell.mouse(MouseInput::Move, from + by, exact);
         shell.mouse(MouseInput::Up, from + by, exact);
     };
-    for (name, id, at) in [(picture, "map", 2), (web, "url", 3)] {
-        both_in_view(shell);
+    for (name, id, at) in [
+        (picture, "map", 2),
+        (web, "url", 3),
+        ("Canvas item Tolls.pdf", "pdf", 10),
+        ("Canvas item Setting.md#Tides", "part", 11),
+    ] {
+        pick_card(shell, name.strip_prefix("Canvas item ").unwrap());
+        shell.press("escape");
         // The words of the link are a control too. A drag of them moves the card, and opens nothing.
         let from = match id {
             "url" => shell.expect_unclipped("https://example.org/river").center(),
@@ -801,8 +816,14 @@ fn imported_cards_act_as_the_others(shell: &mut Shell, original: &str) {
     shell.expect_unclipped("Remove 2 cards");
     drag(shell, link, point(px(20.), px(12.)));
     shell.expect_unclipped("Remove 2 cards");
-    shell.press("ctrl-z");
-    assert_eq!(read(shell, BOARD), original);
+    let both = |doc: &mut serde_json::Value| {
+        for at in [3, 4] {
+            let node = &mut doc["nodes"][at];
+            node["x"] = json!(node["x"].as_i64().unwrap() + 20);
+            node["y"] = json!(node["y"].as_i64().unwrap() + 12);
+        }
+    };
+    check(shell, &both, "the link moves both cards");
     shell.click_at(link);
     shell.expect_no_target("Remove 2 cards", "a click on the link");
     assert_eq!(selected(shell).as_deref(), Some("url"));
@@ -826,6 +847,21 @@ fn imported_cards_act_as_the_others(shell: &mut Shell, original: &str) {
     // All cards, but not the group.
     shell.expect_unclipped(&*format!("Remove {} cards", count - 1));
     shell.press("escape");
+    // With Shift or Ctrl, a click on the picture changes only the selection.
+    for held in [gpui::Modifiers::shift(), exact] {
+        let map = shell.expect_unclipped(picture).center();
+        shell.click_at(map);
+        shell.expect_target("River.png", "the picture of the selected card opens");
+        shell.click_at_with(map, held);
+        shell.expect_no_target("Full-size image", "a click with a modifier");
+        assert_eq!(selected(shell), None);
+    }
+    // The first click of a pair selects the card, and the second one opens the picture.
+    let map = shell.expect_unclipped(picture).center();
+    shell.click_at(map);
+    shell.click_at_count(map, 2);
+    shell.expect_unclipped("Full-size image");
+    shell.press("escape escape");
     // An arrow starts from a picture as from another card.
     shell.click(picture);
     shell.press("a");
@@ -835,6 +871,8 @@ fn imported_cards_act_as_the_others(shell: &mut Shell, original: &str) {
     assert_eq!((&*edge.from, &*edge.to), ("map", "there"));
     shell.press("ctrl-z escape");
     assert_eq!(read(shell, BOARD), original);
+    write(shell, BOARD, first);
+    shell.focus_window_again();
 }
 
 #[test]
@@ -1193,6 +1231,9 @@ fn obsidian_canvas_layout() {
                     shell.has_text(|text| text.contains("Image not found: Canal.png")),
                     "a picture in another folder cannot replace a missing picture"
                 );
+                shell.click("Canvas item Canal.png");
+                assert_eq!(selected(shell).as_deref(), Some("map"));
+                shell.expect_no_target("Canal.png", "a missing picture does not open");
                 shell.click("Card Setting");
                 shell.press("ctrl-alt-up ctrl-alt-up");
                 assert_eq!(
@@ -7327,6 +7368,26 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_without_a_click() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), before, "Undo {edge}");
     }
+    // A card beside the selected one keeps its press under the handle.
+    let mut doc: serde_json::Value = serde_json::from_str(&before).unwrap();
+    let near =
+        json!({"id":"near","type":"text","text":"Near","x":0,"y":288,"width":276,"height":80});
+    doc["nodes"].as_array_mut().unwrap().insert(1, near);
+    write(&mut shell, BOARD, &doc.to_string());
+    shell.focus_window_again();
+    shell.click("Card Fallow Reach");
+    let handle = shell.expect_unclipped("Resize the height of Fallow Reach");
+    let near = shell.expect_bounds("Canvas item Near", "the card below");
+    let at = point(near.left() + px(40.), near.top() + px(5.));
+    assert!(handle.contains(&at));
+    drag_exactly(&mut shell, at, at + point(px(0.), px(20.)));
+    shell.mouse(
+        MouseInput::Up,
+        at + point(px(0.), px(20.)),
+        gpui::Modifiers::control(),
+    );
+    assert_eq!(frame(&mut shell), [0, 0, 276, 280], "no resize");
+    assert_eq!(board(&mut shell).card("near").unwrap().y, 308);
 }
 
 #[test]

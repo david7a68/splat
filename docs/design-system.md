@@ -2993,7 +2993,8 @@ note and **Insert link** beside a session draft. Larger cards also show shortcut
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. The DM
 selects, moves, resizes, duplicates, joins and removes them as the other cards, and the file on disk stays. They have
 no words to edit and no Reconnect. The first click on a picture selects its card, and a click on the picture of the
-selected card opens it at full size. A click on a web link opens the page and selects the card. A drag of the picture
+selected card opens it at full size, so a double-click opens it too. Shift+click and Ctrl+click change only the
+selection. A click on a web link opens the page and selects the card. A drag of the picture
 or the link moves the card. Pictures and group backgrounds use exact campaign paths.
 **Card colour…**, or **Group colour…** on a group, offers the six JSON Canvas colours and **No colour**. Use the
 title or border of a group.
@@ -3015,7 +3016,7 @@ Tab into long text to use the reading keys.
 
 Drag an edge or a corner of the selected card to resize it, or press Ctrl+Shift and an arrow key on the title. The
 opposite edge stays. The handles lie almost wholly outside the card, so its title, its words and its scroll bar stay
-clear, and each corner has a mark. Save the size on release. Escape cancels a drag.
+clear, and each corner has a mark. Where a handle lies over another card, that card keeps its press. Save the size on release. Escape cancels a drag.
 While the DM drags a card, its edges snap to the edges of the other cards in view within 6 px, and its middle to
 their middles. A group snaps to groups, and an edge that the DM resizes snaps too. Show a line where they meet.
 A dragged card also snaps to a gap: 36 px, or 120 px at its side, as a new card gets, the gap that its row or column
