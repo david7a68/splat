@@ -2033,7 +2033,9 @@ fn row_menu(
     let key = p.key.as_str();
     let name = p.shown_name();
     let mut menu = kit::LayerMenu::new(id.clone());
-    if let Some(sheet) = player_sheet(p) {
+    let sheet = player_sheet(p);
+    let named = sheet.is_some() && p.tag.is_empty();
+    if let Some(sheet) = sheet {
         // Wrap the file before it pushes this menu away from the right-click.
         let sheet = kit::secondary_text(sheet).max_w(theme::READER_MEASURE / 2.);
         menu = menu.top(sheet.px(theme::S).py(theme::XS));
@@ -2080,13 +2082,14 @@ fn row_menu(
         "Mark concentration"
     };
     let on_row = |act: fn(&mut Run, usize)| on_row(cx, p, in_row(act));
+    let conditions = kit::MenuItem::new("Conditions");
+    let conditions = if named {
+        conditions
+    } else {
+        conditions.heading_before(name)
+    };
     menu = menu
-        .item(
-            kit::MenuItem::new("Conditions")
-                .heading_before(name)
-                .key("C")
-                .on_click(on_row(Run::conditions_for)),
-        )
+        .item(conditions.key("C").on_click(on_row(Run::conditions_for)))
         .item(kit::MenuItem::new("Edit").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::CorrectTotal);
         })))
