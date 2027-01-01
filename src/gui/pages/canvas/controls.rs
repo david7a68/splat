@@ -196,7 +196,7 @@ impl super::Tab {
     }
 }
 
-fn index_cards(root: &mut SplatRoot) {
+pub(super) fn index_cards(root: &mut SplatRoot) {
     if let Some(tab) = root.pages.canvas.tab() {
         root.pages.canvas.cards = tab.indexed(&root.app);
     }

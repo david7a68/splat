@@ -3070,7 +3070,7 @@ pub(super) fn render(
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
         for (index, line) in visible.lines.iter().enumerate() {
-            let (from, _) = direction(line.edge(super::board(root).unwrap()));
+            let (from, _) = line.edge(super::board(root).unwrap()).direction();
             let from = from.to_owned();
             let (stop, label, open) = arrows::target(root, &visible, index, view, window, cx);
             menu_open |= open;
