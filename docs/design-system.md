@@ -43,6 +43,7 @@ or the DM moves a splitter. A test window size is never a reason to cap a page.
 - With more width, show more of a table, restore useful columns, put related panes side by side
   or bring frequent actions out of a menu. Choose the change that helps the DM do the task.
 - Start at the left edge beside the rail. Keep each group of panes together as it grows.
+  Reserve space for a side pane and its gutter only while the pane is visible.
   Size it from the useful widths of its panes and their gutters. Use spare room for the
   next column or the related sheet before leaving space on the right.
 - Keep prose readable and related actions near their subject. Apply a limit to the part that
@@ -5687,8 +5688,8 @@ that crossed it. Show the next mark at the end. A press opens Trackers at the no
 
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
 filter by kind, a search that fills the space and a filter that shows the short session name, always on one line.
-Where the search has less than 160 px, the kinds become one menu button. With no event open the line ends where
-the list ends.
+Where the search has less than 160 px, the kinds become one menu button. With no event open, the list and
+filters fill the page up to its right gutter, including beside Lookup. This gives long matches more room.
 Beside its title, a row shows each fact whole or not at all. A warning has its own line below the title. It
 comes and goes when the DM leaves `How long`, and never between a press and its release. So the rows below stay
 in place as the DM types, and a press meets the row under it. If the row was fully visible, keep it
