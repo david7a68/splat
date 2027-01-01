@@ -164,8 +164,18 @@ fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
     Some((names.revision(), names))
 }
 
+/// Even empty tabs need their two insets. Bound the work before measuring words.
+fn segments(root: &SplatRoot, limit: Pixels) -> Option<kit::Segmented> {
+    let state = &root.pages.canvas;
+    let current = state.active.current.as_ref()?;
+    let chosen = state.name_choices.place(current).unwrap_or(0);
+    (S * 2. * state.names.len() as f32 <= limit)
+        .then(|| kit::Segmented::new(TABS, state.names.iter().cloned(), chosen).small())
+}
+
 fn tabs(
     root: &mut SplatRoot,
+    tabs: Option<kit::Segmented>,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -176,10 +186,6 @@ fn tabs(
     };
     let count = state.names.len();
     let chosen = state.name_choices.place(&current).unwrap_or(0);
-    // Even empty tabs need their two insets. Bound the work before measuring words.
-    let tabs = (S * 2. * count as f32 <= width)
-        .then(|| kit::Segmented::new(TABS, state.names.iter().cloned(), chosen).small())
-        .filter(|tabs| tabs.width(window) <= width);
     let collapsed = tabs.is_none();
     let revision = state.name_choices.revision();
     let select = kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
@@ -1135,28 +1141,41 @@ pub(super) fn render(
     let populated = board(root).is_some_and(|board| !board.cards().is_empty());
     let line = if together { px(610.) } else { px(320.) };
     let full = "Type to add a text card";
-    let tight = populated && width < line + kit::measure::width(window, Type::Small, full) + S;
-    let words = if tight { "Type for a card" } else { full };
-    let cue = (populated && super::viewport::takes_text(root, window, cx))
-        .then(|| kit::secondary_text(words).flex_none());
-    let reserve = if populated {
-        kit::measure::width(window, Type::Small, words) + S
-    } else {
-        px(0.)
-    };
-    let space = if narrow {
-        width - reserve
-    } else if together {
-        // In a tight row, omit the icon on Add note and use the Undo icon alone.
-        let saved = if tight {
-            ICON_SLOT + kit::measure::width(window, Type::Body, "Undo")
+    let short = "Type for a card";
+    let buttons = icon * 2. + S * 2.;
+    let segments = segments(root, width - buttons);
+    let needed = segments.as_ref().map(|tabs| tabs.width(window));
+    let reserve = |words| kit::measure::width(window, Type::Small, words) + S;
+    let space_for = |tight| {
+        let cue = if populated {
+            reserve(if tight { short } else { full })
         } else {
             px(0.)
         };
-        width - px(464.) - reserve + saved
-    } else {
-        width - px(164.)
+        if narrow {
+            width - cue
+        } else if together {
+            // In a tight row, omit the icon on Add note and use the Undo icon alone.
+            let saved = if tight {
+                ICON_SLOT + kit::measure::width(window, Type::Body, "Undo")
+            } else {
+                px(0.)
+            };
+            width - px(464.) - cue + saved
+        } else {
+            width - px(164.)
+        }
     };
+    // Keep direct access to the open canvases before spending room on longer labels.
+    let tight = populated
+        && (width < line + reserve(full)
+            || needed.is_some_and(|tabs| {
+                tabs + buttons > space_for(false) && tabs + buttons <= space_for(true)
+            }));
+    let space = space_for(tight);
+    let words = if tight { short } else { full };
+    let cue = (populated && super::viewport::takes_text(root, window, cx))
+        .then(|| kit::secondary_text(words).flex_none());
     let new = kit::Button::quiet("canvas-new", "New canvas")
         .icon(icons::ADD)
         .compact()
@@ -1170,18 +1189,24 @@ pub(super) fn render(
         )
     } else if root.pages.canvas.names.is_empty() {
         head.child(new.flush())
-    } else if space < px(288.) {
-        let new = kit::IconButton::new("canvas-new", icons::ADD, "New canvas");
-        head.child(tabs(
-            root,
-            (space - icon * 2. - S * 2.).max(px(64.)),
-            window,
-            cx,
-        ))
-        .child(new.on_click(kit::clicked(cx, new_canvas)))
     } else {
-        let space = (space - new.width(window) - icon - S * 2.).max(px(80.));
-        head.child(tabs(root, space, window, cx)).child(new)
+        let tabs_fit = needed.is_some_and(|width| width + buttons <= space);
+        let room = space - new.width(window) - icon - S * 2.;
+        let segments = segments.filter(|_| tabs_fit);
+        if space < px(288.) || (tabs_fit && needed.is_some_and(|width| width > room)) {
+            let new = kit::IconButton::new("canvas-new", icons::ADD, "New canvas");
+            head.child(tabs(
+                root,
+                segments,
+                (space - buttons).max(px(64.)),
+                window,
+                cx,
+            ))
+            .child(new.on_click(kit::clicked(cx, new_canvas)))
+        } else {
+            head.child(tabs(root, segments, room.max(px(80.)), window, cx))
+                .child(new)
+        }
     };
     let reload = kit::clicked(cx, |root: &mut SplatRoot| root.pages.canvas.reload());
     let Some(board) = board(root) else {
