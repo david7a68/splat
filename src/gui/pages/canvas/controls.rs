@@ -1013,7 +1013,6 @@ pub(super) fn card_actions(
     let tab = root.pages.canvas.tab().unwrap();
     let id = id.to_owned();
     let mut actions = Vec::new();
-    let name = title(root, &id);
     if let Some(label) = removal(root, &id) {
         let revision = tab.board.revision();
         let of = id.clone();
@@ -1029,6 +1028,7 @@ pub(super) fn card_actions(
         let remove = button.density(Density::Read).on_click(click);
         return (None, vec![make, remove]);
     }
+    let name = card_name(root, &id);
     let reveal = tab
         .board
         .card(&id)

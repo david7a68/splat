@@ -8889,6 +8889,23 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         let saved = board(&mut shell);
         assert!(saved.edge("first").is_some() && saved.edge("second").is_some());
         assert!(saved.edge("third").is_none());
+
+        // The same numbers identify a card in its action bar, even without any arrows.
+        file["edges"] = json!([]);
+        file["nodes"].as_array_mut().unwrap().push(json!({
+            "id":"far", "type":"text", "text":"Far", "x":0, "y":2000, "width":160, "height":80
+        }));
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        shell.click("Canvas text upper");
+        assert_eq!(selected(&mut shell).as_deref(), Some("upper"));
+        let remove = shell.expect_unclipped("Remove from canvas");
+        shell.hint_at(remove.center(), "Remove Clue 1 and its arrows.");
+        shell.click("Draw arrow");
+        let cancel = shell.expect_unclipped("Cancel");
+        shell.hint_at(cancel.center(), "Cancel the arrow from Clue 1");
+        pan(&mut shell, 0., -60.);
+        shell.expect_unclipped("Show selected card · Clue 1");
     }
 }
 

@@ -3060,7 +3060,7 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
-    if !visible.lines.is_empty() {
+    if !visible.lines.is_empty() || super::selected(root).is_some() {
         super::controls::index_cards(root);
     }
     let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {

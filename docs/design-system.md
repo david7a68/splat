@@ -3145,7 +3145,8 @@ several cards selected, the menu has only actions for all of them. Save a move o
 release and cancel on Escape or a release outside the canvas.
 Give the board its canvas name for a screen reader. When the board has the keyboard, leave its edge
 plain. Keep the focus ring on individual cards and arrows. Name each card as in **Find a card**,
-including a folder or number for equal names. Links in a text card have their own Tab stops.
+including a folder or number for equal names. Use that name in the hints for **Remove from canvas**,
+**Cancel** and **Show selected card**. Links in a text card have their own Tab stops.
 While a link has the keyboard, the card leaves the keys to the link.
 Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
