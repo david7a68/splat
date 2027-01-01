@@ -747,7 +747,7 @@ type Named<'a, At> = (At, &'a Entry, bool);
 
 /// Where the value of a World field leads, for World, Lookup and Encounters. A link names a file
 /// of the campaign by its name, path or alias, else one of a package by its name or path.
-fn world_link<'a, At: Copy>(
+pub(crate) fn world_link<'a, At: Copy>(
     value: &Value,
     exact: impl Fn(&Reference) -> Option<At>,
     named: impl Fn(&str) -> Vec<Named<'a, At>>,

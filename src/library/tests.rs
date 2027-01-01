@@ -2627,6 +2627,34 @@ fn a_linked_copy_names_the_host_and_both_campaign_files() {
 #[test]
 fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let mut bench = Bench::new(&[]);
+    let guard = rule("Night Watch");
+    let source = "East/Ford Sentry.md";
+    let id = note_id(&guard).unwrap();
+    outside::create(bench.campaign.path.join(source), guard).unwrap();
+    let path = "Den/Guide.md";
+    let host = rule("Guide") + "See [[Ford Sentry#Watch|the sentry]] and [[East/Ford Sentry.md]]. Keep `[[Ford Sentry]]`.\n";
+    bench.write(path, &host);
+    bench.watch();
+    bench.open(path);
+    let index = ContentIndex::load(bench.campaigns.modules(), Some(&bench.campaign)).unwrap();
+    assert!(bench.library.campaign_links(&index).iter().any(|link| link.0 == id));
+    // An unrelated note can take the short name between the offer and the press.
+    let twin = bench.campaign.path.join("West/Ford Sentry.md");
+    outside::create(&twin, rule("West Watch")).unwrap();
+    let before = bench.files();
+    bench.library.copy_linked(id, &bench.campaigns);
+    assert_eq!(bench.files(), before, "An ambiguous link must not leave a partial repair");
+    assert!(bench.refusal().unwrap().contains(path));
+    fs::remove_file(twin).unwrap();
+    bench.library.copy_linked(id, &bench.campaigns);
+    let copied = note_id(&bench.read("Night Watch.md")).unwrap();
+    assert_ne!(id, copied);
+    assert_eq!(bench.read(path), host.replace("[[Ford Sentry#", &format!("[[{copied}#"))
+        .replace("[[East/Ford Sentry.md]]", &format!("[[{copied}|East/Ford Sentry.md]]")));
+    assert_eq!(bench.undo("Undo copy East/Ford Sentry.md to Test/Night Watch.md"), None);
+    assert_eq!(bench.read(path), host);
+    assert!(!bench.file("Night Watch.md").exists());
+
     let wolf = rule("Wolf");
     let id = note_id(&wolf).unwrap();
     let source = "Woods/Wolf.md";

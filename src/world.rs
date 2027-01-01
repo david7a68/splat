@@ -530,11 +530,11 @@ pub(crate) fn names_in(read: &Read<'_>) -> Vec<(usize, String)> {
 
 pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid>) -> String {
     let read = Read::of_body(text);
-    let edits = read.links().filter_map(|link| {
+    let edits = read.shown().filter_map(|link| {
         let target = link.inside.target.trim();
-        let (name, heading) = target.split_at(target.find('#').unwrap_or(target.len()));
-        let id = target_id(name).filter(|_| !link.embed)?;
-        let words = link.inside.label.map_or(target, str::trim);
+        let (_, heading) = target.split_at(target.find('#').unwrap_or(target.len()));
+        let id = target_id(target).filter(|_| !link.embed)?;
+        let words = link.inside.label.unwrap_or(target);
         let own = link.inside.label.map(|_| link.inside.bar());
         let bar = own.unwrap_or_else(|| read.bar(link.at.start));
         Some((link.at, format!("[[{id}{heading}{bar}{words}]]")))
