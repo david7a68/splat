@@ -287,7 +287,7 @@ pub(super) struct PlacedRows {
     pub on_width: OnWidth,
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 #[derive(Clone)]
 pub struct PlacedReport {
     pub bounds: Bounds<Pixels>,
@@ -296,7 +296,7 @@ pub struct PlacedReport {
 }
 
 impl PlacedRows {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     fn report(
         &self,
         bounds: Bounds<Pixels>,
@@ -552,7 +552,7 @@ impl Element for PlacedRows {
             rows.len() > 1 + usize::from(empty_end)
         });
         if let Some(rows) = apart.filter(|_| complete && layout.apart.is_none()) {
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             super::COVERED_ROWS.set(super::COVERED_ROWS.get() + rows.len());
             // The words under the open text are new, or the width is.
             let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
@@ -584,7 +584,7 @@ impl Element for PlacedRows {
         };
         let mut settled = complete;
         let built = self.built(&layout, visible, mask.size.height);
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         self.report(bounds, (&layout, &built), window, cx);
         for slot in built {
             let place = &layout.slots[slot];

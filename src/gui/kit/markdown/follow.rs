@@ -21,7 +21,8 @@ fn roll_source(doc: &Markdown) -> Arc<str> {
 }
 
 pub(super) fn modes(doc: &Markdown, target: &LinkTarget) -> Option<rolls::Ask> {
-    let LinkTarget::Roll(link @ splat::content::dice_text::RollLink::D20 { .. }) = target else {
+    let LinkTarget::Roll(link @ splat_content::content::dice_text::RollLink::D20 { .. }) = target
+    else {
         return None;
     };
     doc.on_target.is_none().then(|| rolls::Ask {

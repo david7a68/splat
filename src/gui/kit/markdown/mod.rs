@@ -13,28 +13,29 @@ mod rows;
 pub mod select;
 mod source;
 pub mod table;
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod tests;
 mod tile;
 mod viewer;
 mod words;
 
 pub use card::{CardHits, card};
-pub(super) use draw::{dots, hash};
+pub use draw::dots;
+pub(super) use draw::hash;
 pub use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
 pub use page::heading_type;
-pub(crate) use parse::{Rules, relative_note};
+pub use parse::{Rules, relative_note};
 pub use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub use roll::{ROLL_RESULT, TABLE};
-#[cfg(test)]
-pub(crate) use tests::*;
-pub(crate) use tile::{ProseSize, TileProse};
-#[cfg(test)]
+#[cfg(feature = "test-support")]
+pub use tests::*;
+pub use tile::{ProseSize, TileProse};
+#[cfg(feature = "test-support")]
 pub use viewer::FULL_SIZE;
 pub use viewer::{PictureForm, image_preview};
-pub(crate) use viewer::{framed_error, framed_image, image_error, picture};
+pub use viewer::{framed_error, framed_image, image_error, picture};
 
 use super::find::{FindHandle, Found, Marks, Query, Replacer};
 use super::{child, v_flex};

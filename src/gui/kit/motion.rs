@@ -166,18 +166,20 @@ struct Less {
     app: bool,
     system: bool,
     /// A test asked for motion. The others see each change whole in its first frame.
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     moves: bool,
 }
 
 impl Global for Less {}
 
 fn change_less(cx: &mut App, change: impl FnOnce(&mut Less)) {
+    #[cfg(feature = "test-support")]
+    let testing = cx.is_test();
     let less = cx.default_global::<Less>();
     change(less);
     let off = less.app || less.system;
-    #[cfg(test)]
-    let off = off || !less.moves;
+    #[cfg(feature = "test-support")]
+    let off = off || (testing && !less.moves);
     cx.set_reduce_motion(off);
 }
 
@@ -186,14 +188,17 @@ pub fn less(app: bool, cx: &mut App) {
     change_less(cx, |less| less.app = app);
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn allow_in_test(cx: &mut App) {
     change_less(cx, |less| less.moves = true);
 }
 
 /// Reads the desktop's choice once, as Splat starts.
-#[cfg(all(target_os = "linux", not(test)))]
+#[cfg(target_os = "linux")]
 pub fn ask_system(cx: &mut App) {
+    if cx.is_test() {
+        return change_less(cx, |_| {});
+    }
     let asked = cx.background_executor().spawn(async {
         let settings = ashpd::desktop::settings::Settings::new().await.ok()?;
         let read = settings.read::<u32>("org.freedesktop.appearance", "reduced-motion");
@@ -207,7 +212,7 @@ pub fn ask_system(cx: &mut App) {
     .detach();
 }
 
-#[cfg(not(all(target_os = "linux", not(test))))]
+#[cfg(not(target_os = "linux"))]
 pub fn ask_system(cx: &mut App) {
     change_less(cx, |_| {});
 }

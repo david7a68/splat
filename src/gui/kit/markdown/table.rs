@@ -365,7 +365,7 @@ pub(super) fn draw(
                     dotted(&text, &marks, window);
                 };
                 let shown = body.child(styled).child(kit::on_paint(dots));
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 let shown = kit::shown_text(shown, &words);
                 let recorder = recorder.clone();
                 let fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
@@ -421,7 +421,7 @@ pub(super) fn draw(
             }
             None => div().child(label),
         };
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let shown = kit::shown_text(shown, &words);
         let root = div().w(width).flex_none().ty(role(row)).text_color(c.text);
         let root = root.children(line);
@@ -461,7 +461,7 @@ pub(super) fn draw(
                 .relative()
                 .children(found)
                 .children(reveal);
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             let cell = cell.id(format!("table-cell-{row}-{position}"));
             cell
         });

@@ -10,7 +10,7 @@ use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
-use splat::content::dice_text::RollLink;
+use splat_content::content::dice_text::RollLink;
 use std::{rc::Rc, sync::Arc};
 
 /// A press belongs to its control and its roll: after a read the control can hold another roll.
@@ -451,7 +451,7 @@ impl RollNumber {
         let words = super::markdown::select::label(self.words.clone());
         let words = if self.in_column { words } else { words.rolls() };
         let shown = div().child(words);
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let shown = super::shown_text(shown, &self.words);
         let row = self.row.is_some();
         let (body, detail) = match self.row {

@@ -1,8 +1,6 @@
 //! The window shows one result for completed actions. A page still owns its refusals and questions.
 use super::{Button, Message, NavItem, layer, motion};
 use crate::design::ResultOrder;
-#[cfg(test)]
-use crate::gui::SplatRoot;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS,
 };
@@ -70,7 +68,7 @@ pub(super) struct Results {
 }
 
 /// What the DM did last in the window.
-pub(crate) enum Input {
+pub enum Input {
     Key,
     Press(Point<Pixels>),
     Wheel,
@@ -106,7 +104,7 @@ struct Came {
     pressed: bool,
 }
 
-pub(crate) fn begin<V: 'static>(window: &Window, cx: &mut Context<V>) {
+pub fn begin<V: 'static>(window: &Window, cx: &mut Context<V>) {
     let owner = cx.entity_id();
     let layers = layer::of(window, cx);
     layers.root = Some(owner);
@@ -126,13 +124,7 @@ pub(crate) fn begin<V: 'static>(window: &Window, cx: &mut Context<V>) {
 
 /// Reveal the same row once more after the result and the column's extra room
 /// have been measured. A later wheel turn or key never keeps following the row.
-pub(crate) fn follow_row(
-    page: usize,
-    key: &str,
-    requested: bool,
-    window: &Window,
-    cx: &mut App,
-) -> bool {
+pub fn follow_row(page: usize, key: &str, requested: bool, window: &Window, cx: &mut App) -> bool {
     let results = &mut layer::of(window, cx).results;
     if requested {
         results.requested = Some((page, key.to_owned()));
@@ -145,7 +137,7 @@ pub(crate) fn follow_row(
 }
 
 /// The spare column to the left of an editor, measured from the page's text edge.
-pub(crate) fn beside_editor(width: Pixels, window: &Window, cx: &mut App) {
+pub fn beside_editor(width: Pixels, window: &Window, cx: &mut App) {
     if width > px(0.) {
         layer::of(window, cx).results.beside =
             Some(width - crate::gui::theme::L - SCROLL_BAR_WIDTH);
@@ -153,7 +145,7 @@ pub(crate) fn beside_editor(width: Pixels, window: &Window, cx: &mut App) {
 }
 
 /// A blank line in a fixed header. A short result can use the line and its padding.
-pub(crate) fn spare_line() -> impl IntoElement {
+pub fn spare_line() -> impl IntoElement {
     super::on_prepaint(|line, window, cx| {
         let visible = line.intersect(&window.content_mask().bounds);
         layer::of(window, cx).results.spare = Some(visible);
@@ -161,7 +153,7 @@ pub(crate) fn spare_line() -> impl IntoElement {
 }
 
 /// Use the foot of this column instead of covering the list beside it.
-pub(crate) fn prefer_column() -> impl IntoElement {
+pub fn prefer_column() -> impl IntoElement {
     super::on_prepaint(|column, window, cx| {
         layer::of(window, cx).results.column =
             Some(column.intersect(&window.content_mask().bounds));
@@ -169,7 +161,7 @@ pub(crate) fn prefer_column() -> impl IntoElement {
 }
 
 /// A short reader can leave space below its last line.
-pub(crate) fn spare_below() -> impl IntoElement {
+pub fn spare_below() -> impl IntoElement {
     super::on_prepaint(|body, window, cx| {
         let view = window.content_mask().bounds;
         // Even a full reader tells a result held under the pointer where its
@@ -196,7 +188,7 @@ pub(crate) fn spare_below() -> impl IntoElement {
 
 /// Leave space for the whole tile, including controls below its focused row.
 /// A tracker in Lookup can have several more tasks waiting directly below it.
-pub(crate) fn tile(beside: bool) -> impl IntoElement {
+pub fn tile(beside: bool) -> impl IntoElement {
     super::on_prepaint(move |tile, window, cx| {
         let view = window.content_mask().bounds;
         let visible = tile.intersect(&view);
@@ -215,7 +207,7 @@ pub(crate) fn tile(beside: bool) -> impl IntoElement {
 }
 
 /// A change of editor can put away a result. The owner still has its Undo.
-pub(crate) fn end(order: ResultOrder, window: &mut Window, cx: &mut App) {
+pub fn end(order: ResultOrder, window: &mut Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
     if results.available == Some(order) {
         hide(window, cx);
@@ -227,7 +219,7 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-pub(crate) fn input(input: Input, window: &Window, cx: &mut App) {
+pub fn input(input: Input, window: &Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
     results.requested = None;
     results.wheel = matches!(input, Input::Wheel);
@@ -257,7 +249,7 @@ pub(super) fn pressed_over_page(window: &Window, cx: &App) -> bool {
 }
 
 /// How much of the end of `column` the bar stands over, once the frame is laid out.
-pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
+pub fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
     let place = layer::get(window, cx)
         .filter(|layers| !layers.placing_layer)
         .and_then(|layers| layers.results.place.as_ref());
@@ -312,7 +304,7 @@ pub(super) fn room(
     let kept = window.use_keyed_state(key, cx, |_, _| Rc::new(Cell::new(px(0.))));
     let kept = kept.read(cx).clone();
     let bar = over(column, window, cx);
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     if bar > px(0.) {
         super::probe::layout::roomy(column);
     }
@@ -328,7 +320,7 @@ pub(super) fn room(
 
 /// Put this on the thing that a result is about, such as a new tile, and on the row of controls at
 /// the foot of a page. The bar goes above it, if the page has the room there.
-pub(crate) fn keep_clear() -> impl IntoElement {
+pub fn keep_clear() -> impl IntoElement {
     super::on_prepaint(|thing, window, cx| {
         let seen = thing.intersect(&window.content_mask().bounds);
         layer::of(window, cx).results.clear.push(seen);
@@ -337,7 +329,7 @@ pub(crate) fn keep_clear() -> impl IntoElement {
 
 /// Put this on the messages at the foot of a pane. A bar that comes goes above them. When a new
 /// message comes under a bar that stands, the bar closes, or goes above the reason of its Undo.
-pub(crate) fn keep_messages_clear() -> impl IntoElement {
+pub fn keep_messages_clear() -> impl IntoElement {
     super::on_prepaint(|messages, window, cx| {
         let seen = messages.intersect(&window.content_mask().bounds);
         let results = &mut layer::of(window, cx).results;
@@ -400,8 +392,8 @@ pub(super) fn undone(window: &Window, cx: &mut App) {
 }
 
 /// The bar, unless the keyboard is in it.
-#[cfg(test)]
-pub(crate) fn beside_keyboard(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+#[cfg(feature = "test-support")]
+pub fn beside_keyboard(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
     let results = &layer::get(window, cx)?.results;
     let inside = |shown: &Shown| shown.focus.contains_focused(window, cx);
     let place = results.place.as_ref()?;
@@ -422,7 +414,7 @@ fn keeps_keyboard<E: InteractiveElement>(element: E) -> E {
 
 /// An action such as removing a pasted picture has no keyboard equivalent. The DM can
 /// ask to see the actions that still apply to the open objects, even after the timer.
-pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
+pub fn history(window: &Window, cx: &App) -> Option<Div> {
     let results = &layer::get(window, cx)?.results;
     results.available.map(|_| {
         let item = NavItem::new(
@@ -441,7 +433,7 @@ pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
 }
 
 /// An owner can report a result long after its message has gone.
-pub(super) fn undo_target(order: ResultOrder) -> impl IntoElement {
+pub fn undo_target(order: ResultOrder) -> impl IntoElement {
     super::on_paint(move |bounds, window, cx| {
         if super::fully_visible(bounds, window) {
             layer::of(window, cx).results.undo_buttons.push(order);
@@ -449,11 +441,11 @@ pub(super) fn undo_target(order: ResultOrder) -> impl IntoElement {
     })
 }
 
-pub(super) fn shows_undo<V: 'static>(cx: &Context<V>, order: ResultOrder) -> bool {
+pub fn shows_undo<V: 'static>(cx: &Context<V>, order: ResultOrder) -> bool {
     layer::for_root(cx).results.undo_buttons.contains(&order)
 }
 
-pub(crate) fn report<V: 'static>(
+pub fn report<V: 'static>(
     cx: &Context<V>,
     order: ResultOrder,
     build: impl FnOnce() -> Message,
@@ -465,10 +457,7 @@ pub(crate) fn report<V: 'static>(
 }
 
 /// A pane shows a refusal or a question at its foot, where the results lie.
-pub(super) fn in_pane<V: 'static>(
-    cx: &Context<V>,
-    order: ResultOrder,
-) -> impl IntoElement + use<V> {
+pub fn in_pane<V: 'static>(cx: &Context<V>, order: ResultOrder) -> impl IntoElement + use<V> {
     layer::for_root(cx).results.local.borrow_mut().push(order);
     super::on_prepaint(move |bounds, window, cx| {
         let results = &layer::of(window, cx).results;
@@ -478,7 +467,7 @@ pub(super) fn in_pane<V: 'static>(
     })
 }
 
-pub(super) fn reveal_in_pane<V: 'static>(cx: &Context<V>, order: ResultOrder) -> bool {
+pub fn reveal_in_pane<V: 'static>(cx: &Context<V>, order: ResultOrder) -> bool {
     let results = &layer::for_root(cx).results;
     if !results.local.borrow().contains(&order) {
         return false;
@@ -487,12 +476,7 @@ pub(super) fn reveal_in_pane<V: 'static>(cx: &Context<V>, order: ResultOrder) ->
     true
 }
 
-pub(super) fn addition(
-    window: &Window,
-    cx: &App,
-    order: ResultOrder,
-    build: impl FnOnce() -> Message,
-) {
+pub fn addition(window: &Window, cx: &App, order: ResultOrder, build: impl FnOnce() -> Message) {
     if let Some(layers) = layer::get(window, cx) {
         layers.results.collect(order, build, false, true);
     }
@@ -594,11 +578,11 @@ fn place(
 
 /// Render after the editors have contributed their lines, before a dialog covers the page.
 #[derive(IntoElement)]
-pub(crate) struct Overlay {
-    pub(crate) width: Pixels,
-    pub(crate) page: usize,
+pub struct Overlay {
+    pub width: Pixels,
+    pub page: usize,
     /// What Ctrl+Z said. It stands above a result.
-    pub(crate) notice: Option<String>,
+    pub notice: Option<String>,
 }
 
 impl RenderOnce for Overlay {
@@ -949,4 +933,19 @@ fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> 
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_keeps_its_gap_above_a_thing_that_it_does_not_cover() {
+        let area = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(600.)));
+        let bar = size(px(300.), px(36.));
+        let usual = place(bar, area, &[], None);
+        let near = |gap| Bounds::new(point(px(0.), usual.bottom() + gap), size(px(900.), px(40.)));
+        for last in [None, Some(usual.bottom())] {
+            let (close, clear) = (near(px(3.)), near(S));
+            assert_eq!(place(bar, area, &[close], last).bottom(), close.top() - S);
+            assert_eq!(place(bar, area, &[clear], last), usual);
+        }
+    }
+}

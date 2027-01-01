@@ -90,7 +90,7 @@ fn status_line(status: &Status, underlined: bool, draft_name: Option<SharedStrin
                 .ty(Type::Small)
                 .min_w_0()
                 .when(underlined, |word| word.underline());
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             let word = super::shown_text(word, &status.word);
             let label = super::markdown::select::label(status.word.clone());
             word.child(match draft_name {

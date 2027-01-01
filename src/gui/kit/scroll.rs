@@ -188,7 +188,7 @@ pub(super) fn barred<E: ScrollableElement>(
     bar: &Bar<impl ScrollbarHandle + Clone + 'static>,
     axis: gpui::Axis,
 ) -> E {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let frame = frame.child({
         let (id, bar) = (id.clone(), bar.clone());
         super::on_paint(move |bounds, window, _| {
@@ -550,10 +550,7 @@ pub fn pan_by(handle: &ScrollHandle, by: gpui::Point<Pixels>, window: &mut Windo
     }
 }
 
-pub(crate) fn takes_asks(
-    handle: &ScrollHandle,
-    axis: gpui::Axis,
-) -> (impl IntoElement, impl IntoElement) {
+pub fn takes_asks(handle: &ScrollHandle, axis: gpui::Axis) -> (impl IntoElement, impl IntoElement) {
     takes_asks_with_margin(handle, axis, px(0.0), px(0.))
 }
 
@@ -621,12 +618,7 @@ fn takes_asks_with_margin(
     (before, after)
 }
 
-pub(crate) fn key_step(
-    handle: &ScrollHandle,
-    axis: gpui::Axis,
-    key: &str,
-    window: &mut Window,
-) -> bool {
+pub fn key_step(handle: &ScrollHandle, axis: gpui::Axis, key: &str, window: &mut Window) -> bool {
     use gpui::Along as _;
     let most = handle.max_offset().along(axis);
     if most <= px(0.0) {
@@ -720,6 +712,3 @@ impl RenderOnce for Sideways {
             .map(|frame| barred(frame, &self.id, &Bar::new(&handle), gpui::Axis::Horizontal))
     }
 }
-
-#[cfg(test)]
-mod tests;

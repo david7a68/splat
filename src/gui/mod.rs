@@ -7,9 +7,10 @@ mod file;
 pub(crate) mod gallery;
 #[cfg(test)]
 pub(crate) mod harness;
-pub mod icons;
+pub use splat_gui_kit::gui::{Save, icons, theme};
 pub(crate) mod keys;
 #[allow(dead_code, reason = "the gallery shows every part")]
+#[path = "kit/shell.rs"]
 pub mod kit;
 mod links;
 mod live_rolls;
@@ -23,7 +24,6 @@ mod recovery;
 mod recovery_tests;
 #[cfg(test)]
 mod tests;
-pub mod theme;
 mod touchpad;
 
 use crate::gui::kit::{flex_row, v_flex};
@@ -40,7 +40,7 @@ use splat_content_ui::requests;
 use std::time::{Duration, Instant};
 use theme::{M, S, colors};
 
-actions!(splat, [ToggleLookup, LookUpSelection, Dismiss, Save]);
+actions!(splat, [ToggleLookup, LookUpSelection, Dismiss]);
 
 /// Look these words up.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
@@ -152,7 +152,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub struct SplatRoot {
-    pub app: Splat,
+    pub(crate) app: Splat,
     pub ctx: StateContext,
     pub pages: pages::States,
     pub focus: FocusHandle,
@@ -188,7 +188,7 @@ pub struct SplatRoot {
 }
 
 impl SplatRoot {
-    pub fn new(mut app: Splat, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(mut app: Splat, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = app.restore();
         let ctx = StateContext::new();
         let mut root = Self {
@@ -416,7 +416,7 @@ impl SplatRoot {
             || kit::dialog::any_open(window, cx)
     }
 
-    pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+    pub(crate) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.app.page == Page::Run && page == Page::Encounters {
             self.app.encounters.return_to(None);
         }

@@ -1,17 +1,13 @@
-use super::*;
-
-#[test]
-fn the_bar_keeps_its_gap_above_a_thing_that_it_does_not_cover() {
-    let area = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(600.)));
-    let bar = size(px(300.), px(36.));
-    let usual = place(bar, area, &[], None);
-    let near = |gap| Bounds::new(point(px(0.), usual.bottom() + gap), size(px(900.), px(40.)));
-    for last in [None, Some(usual.bottom())] {
-        let (close, clear) = (near(px(3.)), near(S));
-        assert_eq!(place(bar, area, &[close], last).bottom(), close.top() - S);
-        assert_eq!(place(bar, area, &[clear], last), usual);
-    }
-}
+use super::{addition, keep_clear, keep_messages_clear};
+use crate::design::ResultOrder;
+use crate::gui::SplatRoot;
+use crate::gui::kit::{Button, Message};
+use crate::gui::theme::S;
+use gpui::{App, IntoElement, Pixels, Window, div, point, prelude::*, px};
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
 
 /// Things of a page that go past under a bar, and messages that come under it.
 #[derive(Clone, Copy, Default)]

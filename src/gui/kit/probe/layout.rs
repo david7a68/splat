@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 #[derive(serde::Serialize)]
-pub(crate) struct Finding {
+pub struct Finding {
     kind: &'static str,
-    pub(crate) name: String,
+    pub name: String,
     bounds: [f32; 4],
     room: [f32; 4],
 }
@@ -38,18 +38,18 @@ impl Surface {
 }
 
 /// The words of each label that `draw` paints in view, as they are drawn: cut words end with `…`.
-pub(crate) fn drawn_words(draw: impl FnOnce()) -> Vec<Drawn> {
+pub fn drawn_words(draw: impl FnOnce()) -> Vec<Drawn> {
     WORDS.set(Some(Vec::new()));
     draw();
     WORDS.take().unwrap_or_default()
 }
 
-pub(crate) fn begin() {
+pub fn begin() {
     REVIEW.set(Some(Vec::new()));
 }
 
 #[track_caller]
-pub(crate) fn reserve(name: &str) {
+pub fn reserve(name: &str) {
     static NAMES: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
         std::sync::LazyLock::new(Mutex::default);
     let first = NAMES.lock().unwrap().insert(name.to_owned());
@@ -57,7 +57,7 @@ pub(crate) fn reserve(name: &str) {
 }
 
 /// Under a `layer`, controls lie over each other by design.
-pub(crate) fn take(layer: bool) -> Vec<Finding> {
+pub fn take(layer: bool) -> Vec<Finding> {
     if !layer {
         super::TARGETS.with_borrow(|parts| overlaps(parts));
     }
@@ -68,7 +68,7 @@ pub(crate) fn take(layer: bool) -> Vec<Finding> {
 const CHECKED: [&str; 4] = ["cut", "bar", "overlap", "result"];
 
 /// Each case of `capture` that `known` does not have, and each case there that is gone.
-pub(crate) fn faults(capture: &str, found: &[Finding], known: &str) -> Vec<String> {
+pub fn faults(capture: &str, found: &[Finding], known: &str) -> Vec<String> {
     // The name of a capture can have a space.
     let own = known
         .lines()
@@ -100,7 +100,7 @@ fn note(kind: &'static str, name: &str, bounds: Bounds<Pixels>, room: Bounds<Pix
 }
 
 /// Cut words with no hint.
-pub(crate) fn cut(words: &str, at: Bounds<Pixels>, window: &Window) {
+pub fn cut(words: &str, at: Bounds<Pixels>, window: &Window) {
     let room = window.content_mask().bounds;
     if at.intersects(&room) {
         note("cut", &super::as_read(words.to_owned().into()), at, room);
@@ -108,7 +108,7 @@ pub(crate) fn cut(words: &str, at: Bounds<Pixels>, window: &Window) {
 }
 
 /// A scroll bar that hides this much of the content of `view`.
-pub(crate) fn bar(id: &gpui::ElementId, hides: gpui::Size<Pixels>, view: Bounds<Pixels>) {
+pub fn bar(id: &gpui::ElementId, hides: gpui::Size<Pixels>, view: Bounds<Pixels>) {
     let little = |hides: Pixels| hides > px(0.) && hides <= px(16.);
     if little(hides.width) || little(hides.height) {
         note(
@@ -120,7 +120,7 @@ pub(crate) fn bar(id: &gpui::ElementId, hides: gpui::Size<Pixels>, view: Bounds<
     }
 }
 
-pub(crate) fn roomy(column: Bounds<Pixels>) {
+pub fn roomy(column: Bounds<Pixels>) {
     ROOMY.with_borrow_mut(|columns| columns.push(column));
 }
 
@@ -186,7 +186,7 @@ fn controls(parts: &[super::Target]) -> impl Iterator<Item = (&super::Target, Bo
 
 /// A link or a button that a box cuts at the text edge. Its words are whole, and its ring is not.
 /// The harness looks after each step, and not only at a capture.
-pub(crate) fn cut_ring() -> Option<String> {
+pub fn cut_ring() -> Option<String> {
     use crate::gui::theme::{S, XS};
     super::TARGETS.with_borrow(|parts| {
         let (cut, _) = controls(parts).find(|(part, _)| {
@@ -258,7 +258,7 @@ fn overlaps(parts: &[super::Target]) {
     }
 }
 
-pub(crate) fn clear() {
+pub fn clear() {
     MENU.set(None);
     ROOMY.with_borrow_mut(Vec::clear);
     SURFACES.with_borrow_mut(Vec::clear);
@@ -269,7 +269,7 @@ fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
     [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
 }
 
-pub(crate) fn overflow(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> [f32; 4] {
+pub fn overflow(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> [f32; 4] {
     [
         room.left() - bounds.left(),
         room.top() - bounds.top(),
@@ -279,22 +279,22 @@ pub(crate) fn overflow(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> [f32; 4]
     .map(|n| f32::from(n).max(0.))
 }
 
-pub(crate) fn unclipped(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
+pub fn unclipped(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
     !bounds.is_empty() && overflow(bounds, room) == [0.; 4]
 }
 
-pub(crate) fn menu_bounds() -> Option<Bounds<Pixels>> {
+pub fn menu_bounds() -> Option<Bounds<Pixels>> {
     MENU.get()
 }
 
-pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pixels>) {
+pub fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pixels>) {
     MENU.set(Some(bounds));
     if overflow(bounds, room).into_iter().any(|n| n > 1.) {
         note("menu", &format!("{id:?}"), bounds, room);
     }
 }
 
-pub(crate) fn label(layout: &TextLayout, window: &Window) {
+pub fn label(layout: &TextLayout, window: &Window) {
     WORDS.with_borrow_mut(|words| {
         let seen = layout.bounds().intersects(&window.content_mask().bounds);
         if let Some(words) = words.as_mut().filter(|_| seen) {
@@ -328,6 +328,3 @@ pub(crate) fn label(layout: &TextLayout, window: &Window) {
         note("label", &super::as_read(layout.text().into()), bounds, room);
     }
 }
-
-#[cfg(test)]
-mod tests;

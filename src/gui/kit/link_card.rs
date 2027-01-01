@@ -106,7 +106,7 @@ pub(super) fn is_shown(window: &Window, cx: &App) -> bool {
     active.is_some_and(|active| active.shown().is_some() && active.card(cx).is_some())
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn shown_card(window: &Window, cx: &App) -> Option<Card> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;
     active.shown().and_then(|_| active.card(cx))

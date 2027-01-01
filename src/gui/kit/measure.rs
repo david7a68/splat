@@ -51,13 +51,7 @@ pub fn name_parts(name: &str) -> (&str, &str) {
     }
 }
 
-pub(crate) fn fit_name_at(
-    window: &Window,
-    ty: Type,
-    size: Pixels,
-    name: &str,
-    room: Pixels,
-) -> String {
+pub fn fit_name_at(window: &Window, ty: Type, size: Pixels, name: &str, room: Pixels) -> String {
     let fits = |words: &str| shaped(window, ty.font(), size, words) <= room;
     if name.is_empty() || fits(name) {
         return name.to_owned();
@@ -109,12 +103,7 @@ pub fn baseline_at(window: &Window, ty: Type, size: Pixels) -> Pixels {
 
 /// How far a part goes down to stand on the baseline of `on`, both in a `line` of one height. GPUI
 /// lines up the boxes of two sizes, not their letters, and draws a letter on a whole pixel.
-pub(crate) fn onto_baseline(
-    window: &Window,
-    line: Pixels,
-    on: (Type, f32),
-    part: (Type, f32),
-) -> Pixels {
+pub fn onto_baseline(window: &Window, line: Pixels, on: (Type, f32), part: (Type, f32)) -> Pixels {
     let scale = window.scale_factor();
     // GPUI rounds a half down.
     let at = |(ty, size)| {
@@ -168,13 +157,7 @@ pub fn plain_lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usiz
     lines(words, ty, &[run], room, window)
 }
 
-pub(crate) fn lines(
-    text: &str,
-    role: Type,
-    runs: &[TextRun],
-    width: Pixels,
-    window: &Window,
-) -> usize {
+pub fn lines(text: &str, role: Type, runs: &[TextRun], width: Pixels, window: &Window) -> usize {
     if text.is_empty() {
         return 1;
     }

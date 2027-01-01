@@ -134,7 +134,7 @@ fn the_layout_check_finds_each_fault_and_no_more() {
         assert_eq!(found(name), expected, "with the fault {name:?}");
     }
     begin();
-    super::note("bar", "a", Default::default(), Default::default());
+    super::bar(&"a".into(), gpui::size(px(1.), px(0.)), Default::default());
     let bar = take(true);
     let known = "# Why it is right.\nhere bar a\nover there bar b\n";
     assert!(faults("here", &bar, known).is_empty(), "a known case");

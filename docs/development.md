@@ -71,7 +71,8 @@ and folders run Cargo's formatter. Test the script with `devenv shell -- python3
 The design lint reads Rust sources across packages, including GUI tests.
 For a focused check of those rules, run `devenv shell -- cargo test --locked -p splat-design --lib`.
 When checks overlap, run the widest one you need. An unfiltered
-`devenv shell -- cargo test --locked -p splat`, `devenv shell -- cargo test --locked --workspace`
+`devenv shell -- cargo test --locked -p splat -p splat-gui-kit`,
+`devenv shell -- cargo test --locked --workspace`
 or `devenv test` already runs the full GUI suite and writes its captures. A successful run
 on the same source covers `devenv shell -- gui-test` too. If only the GUI suite is needed,
 use `devenv shell -- gui-test`.
@@ -221,7 +222,8 @@ default target directory. Test both checks with
 | `src/party_support` | Live party sheets and sync, shared with runs (`splat-party`) |
 | `src/party_page` | Party page state (`splat-party-page`) |
 | `src/sessions_ui` | Sessions and Timeline state, recording, and processing (`splat-sessions-ui`) |
-| `src/gui` | The GPUI app: root view, theme, kit, pages and test harness (in `splat`) |
+| `src/gui_kit` | Shared GPUI controls, Markdown rendering, theme and icons (`splat-gui-kit`) |
+| `src/gui` | GPUI source files, including the desktop window, page controllers and test harness in `splat` |
 | `src` | Desktop app and public content, character and execution APIs |
 
 Character and Combat can compile in parallel once Content and Campaign metadata is ready.
@@ -229,11 +231,18 @@ The desktop library depends on the logic crates directly. The verification tools
 and character.
 
 The feature crates keep their sources under `src/` so the design checks follow the same files.
-Each page's view is in `src/gui/pages/<area>/` in the `splat` crate. It uses its crate's public API.
+The desktop composes the pages under `src/gui/pages/<area>/`. The kit builds the controls in
+`src/gui/kit/mod.rs`. The desktop adds the controls that need page state in
+`src/gui/kit/shell.rs`. The kit does not depend on the desktop.
+
+For a quick check of a widget, use `devenv shell -- cargo check --locked
+-p splat-gui-kit`.
+Kit unit tests run in the kit. Tests that open a window run in the desktop.
+`gui-test` selects both packages and keeps the same test names.
 A World page, Campaign Packages, Library page, or Trackers edit rebuilds that feature and the desktop.
 An edit to the catalogue, Lookup, or a shared reader rebuilds Content UI and the crates that use it.
-The desktop uses the note editor directly. Only the editor and the desktop rebuild after
-an edit to a Markdown command. Sessions uses the editor in tests. Content UI keeps the
+The desktop and kit both use the note editor. A Markdown command edit also rebuilds
+the kit and the desktop. Sessions uses the editor in tests. Content UI keeps the
 shared Markdown parser, the mapping between displayed text and source, and draft history.
 Only the desktop depends on the Canvas editor. Edits to board actions rebuild Canvas and
 the desktop. Content UI owns the shared document format and the checks World needs to
@@ -246,15 +255,15 @@ Encounters UI and Sessions UI share the saved fight records and the Timeline boo
 In an app build, edits to either crate rebuild that crate and the desktop.
 The Sessions tests use the Encounters crate to create saved-run fixtures.
 Party page edits rebuild that page and the desktop. Edits to the shared sheets or
-sync also rebuild the Encounters UI that uses them.
+sync also rebuild Encounters UI.
 
 Development and test builds keep incremental data for the workspace. The
-desktop crate uses 256 code generation units so a page edit rebuilds less code.
+desktop and kit use 256 code generation units so a page edit rebuilds less code.
 The other workspace crates use 16. Set `CARGO_INCREMENTAL=0` for a one-off build
 to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
-level 2 for the desktop, content, character, content UI, note editor and Canvas crates, and
+level 2 for the desktop, kit, content, character, content UI, note editor and Canvas crates, and
 level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
 Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of
@@ -406,8 +415,8 @@ take `Fn(&ClickEvent, &mut Window, &mut App)`, which `cx.listener` makes.
 
 ## GUI tests
 
-`devenv shell -- gui-test` runs the GPUI page tests (`cargo test --locked --package splat --lib
--- gui::`). Each test window starts with Splat's own fonts and a CPU atlas for layout and
+`devenv shell -- gui-test` runs the GPUI tests in the desktop and the widget kit
+(`cargo test --locked -p splat -p splat-gui-kit --lib -- gui::`). Each test window starts with Splat's own fonts and a CPU atlas for layout and
 paint. The first pixel read attaches Mesa's software Vulkan renderer (lavapipe) on Linux.
 GPUI clears the old tile references and repaints the window with the new atlas.
 The window keeps its renderer for later reads.
@@ -421,7 +430,7 @@ the machine's GPU when available. To let tests use the GPU with software fallbac
 The harness writes captures to `artifacts/screenshots/gpui/`, which git ignores. No test compares the pictures: look
 at the captures your change can affect. `gui-test <filter> [-- <test args>]` runs a subset, for
 example `devenv shell -- gui-test gui::pages::run -- --nocapture`. To check several pages
-in one process, give all their filters together. For example,
+in one command, give all their filters together. For example,
 `devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
 either filter. Each test runs once even if both filters match.
 

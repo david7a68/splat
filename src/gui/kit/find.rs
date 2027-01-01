@@ -796,7 +796,7 @@ impl FindHandle {
         register(Target::Text(self.clone()))
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn current(&self) -> Option<usize> {
         let state = self.state();
         state.current.filter(|_| state.open)
@@ -993,12 +993,7 @@ pub fn line(child: impl IntoElement) -> AnyElement {
 
 /// The text of a fold. While it is closed, Find knows its words and nothing shows.
 /// [`FindHandle::holds`] says when Find opens it.
-pub(crate) fn fold(
-    find: &FindHandle,
-    id: ElementId,
-    open: bool,
-    child: impl IntoElement,
-) -> AnyElement {
+pub fn fold(find: &FindHandle, id: ElementId, open: bool, child: impl IntoElement) -> AnyElement {
     let (find, child) = (find.clone(), child.into_any_element());
     let kind = Kind::Fold { find, id, open };
     Searched { kind, child }.into_any_element()
@@ -1136,7 +1131,7 @@ pub(super) fn tint(boxes: &[(Bounds<Pixels>, Mark)], window: &mut Window) {
     for &(bounds, kind) in boxes {
         mark(bounds, kind, window);
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     if let Some(whole) = current(boxes) {
         super::probe::note_match(whole, window);
     }

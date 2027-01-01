@@ -167,12 +167,7 @@ pub struct Suggestions {
     width: Pixels,
 }
 
-pub(crate) fn suggestions(
-    focused: bool,
-    width: Pixels,
-    window: &Window,
-    cx: &App,
-) -> Option<Suggestions> {
+pub fn suggestions(focused: bool, width: Pixels, window: &Window, cx: &App) -> Option<Suggestions> {
     (focused && !super::menu::any_open(window, cx)).then_some(Suggestions { width })
 }
 
@@ -403,7 +398,7 @@ fn placed_layer(
                 ROOMS.with_borrow_mut(Vec::pop);
             }
             if !passive {
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 super::probe::layout::menu(&id, Bounds::new(position, size), room);
                 super::menu::mark_drawn(&id, window, cx);
             }

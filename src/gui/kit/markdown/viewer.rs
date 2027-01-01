@@ -286,7 +286,7 @@ pub(super) fn viewer(
         .h(viewport.height)
         .bg(c.rail)
         .occlude();
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let backdrop = kit::covered(backdrop);
     let backdrop = backdrop
         .child(kit::find::layer_start())
@@ -322,12 +322,7 @@ pub fn image_preview(
 /// A picture whose frame, including its aspect ratio, comes from the document. `opens` is false while
 /// a click only selects its host. The element stays, so the second click of a pair can open it.
 /// A click with Shift or Ctrl always goes to the host.
-pub(crate) fn framed_image(
-    id: ElementId,
-    path: PathBuf,
-    name: String,
-    opens: bool,
-) -> impl IntoElement {
+pub fn framed_image(id: ElementId, path: PathBuf, name: String, opens: bool) -> impl IntoElement {
     Preview(id, path, name, PictureForm::Framed { opens })
 }
 

@@ -156,7 +156,7 @@ impl ListPlaces {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 impl ListPlaces {
     /// The number of individual keys kept for a list instead of looking them up.
     pub fn measured_keys(&self, list: &str) -> usize {

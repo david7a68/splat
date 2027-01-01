@@ -146,7 +146,7 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
         .rounded(RADIUS_LAYER)
         .ty(Type::Small)
         .text_color(c.text);
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let (tip, words) = {
         let tip = super::shown_text(tip, &words);
         let text = gpui::StyledText::new(words);
@@ -401,6 +401,3 @@ pub trait WithTooltip: StatefulInteractiveElement + Sized {
 }
 
 impl<T: StatefulInteractiveElement> WithTooltip for T {}
-
-#[cfg(test)]
-mod tests;

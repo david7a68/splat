@@ -90,7 +90,7 @@ fn key_words(key: &str) -> String {
     match key {
         "pagedown" => "PageDown".to_owned(),
         "pageup" => "PageUp".to_owned(),
-        key => splat::content::stat_blocks::capital(key),
+        key => splat_content::content::stat_blocks::capital(key),
     }
 }
 
@@ -164,7 +164,8 @@ impl Chord {
     }
 }
 
-macro_rules! actions {
+#[macro_export]
+macro_rules! key_actions {
     ($(#[$meta:meta])* $vis:vis $action:ident, $table:ident { $($name:ident [$($key:expr),+] => $words:literal,)+ }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +176,7 @@ macro_rules! actions {
         ];
     };
 }
-pub(crate) use actions;
+pub use crate::key_actions as actions;
 
 #[derive(Clone, Copy, Debug)]
 pub struct KeyRow<A: 'static> {
@@ -239,7 +240,9 @@ pub fn bindings<A: Copy>(
 #[derive(Clone, Debug, Default)]
 pub struct Section {
     pub heading: SharedString,
+    #[cfg(feature = "test-support")]
     mode: Option<&'static str>,
+    #[cfg(feature = "test-support")]
     field: bool,
     lines: Vec<(&'static [Chord], SharedString)>,
     note: Option<&'static str>,
@@ -269,22 +272,25 @@ impl Section {
 
     properties! { orders(&'static [Chord]), note(&'static str), }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     fn orders_stroke(&self, stroke: &str) -> bool {
         let mut orders = self.orders.iter().flat_map(|chord| chord.strokes());
         orders.any(|key| key == stroke)
     }
 
-    pub fn in_mode<A>(heading: &'static str, mode: &'static str, rows: &[KeyRow<A>]) -> Self {
+    pub fn in_mode<A>(heading: &'static str, _mode: &'static str, rows: &[KeyRow<A>]) -> Self {
         Self {
-            mode: Some(mode),
+            #[cfg(feature = "test-support")]
+            mode: Some(_mode),
             ..Self::new(heading, rows)
         }
     }
 
-    pub fn in_field<A>(heading: &'static str, field: &'static str, rows: &[KeyRow<A>]) -> Self {
+    pub fn in_field<A>(heading: &'static str, _field: &'static str, rows: &[KeyRow<A>]) -> Self {
         Self {
-            mode: Some(field),
+            #[cfg(feature = "test-support")]
+            mode: Some(_field),
+            #[cfg(feature = "test-support")]
             field: true,
             ..Self::new(heading, rows)
         }
@@ -310,7 +316,7 @@ impl Section {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn clashes(sections: &[Section]) -> Vec<String> {
     let mut rows = Vec::new();
     for section in sections {

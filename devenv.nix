@@ -151,7 +151,7 @@ in {
     if [ "''${1:-}" = "--" ]; then
       shift
     fi
-    cargo test --locked --package splat --lib -- "$filter" "$@"
+    cargo test --locked --package splat --package splat-gui-kit --lib -- "$filter" "$@"
     status=$?
     if [ "''${SPLAT_GUI_FAST:-}" = 1 ]; then
       echo "Fast run without review images. Layout findings in $PWD/artifacts/screenshots/gpui-fast"

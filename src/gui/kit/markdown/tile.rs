@@ -12,14 +12,14 @@ use std::ops::Range;
 /// The size of a document's words. A tile that is wider than its lines has room for larger ones.
 /// Tables and stat blocks keep their own type.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum ProseSize {
+pub enum ProseSize {
     #[default]
     Usual,
     Large,
 }
 
 impl ProseSize {
-    pub(crate) fn in_tile(width: Pixels) -> Self {
+    pub fn in_tile(width: Pixels) -> Self {
         match width > TileProse::MEASURE {
             true => Self::Large,
             false => Self::Usual,
@@ -33,16 +33,16 @@ impl ProseSize {
         }
     }
 
-    pub(in crate::gui::kit) fn text(self, ty: Type) -> Pixels {
+    pub fn text(self, ty: Type) -> Pixels {
         self.of(ty.size_px())
     }
 
-    pub(in crate::gui::kit) fn line(self, ty: Type) -> Pixels {
+    pub fn line(self, ty: Type) -> Pixels {
         self.of(ty.line_px())
     }
 
     /// The longest line has as many letters in each size.
-    pub(in crate::gui::kit) fn measure(self) -> Pixels {
+    pub fn measure(self) -> Pixels {
         self.of(TileProse::MEASURE)
     }
 
@@ -54,10 +54,10 @@ impl ProseSize {
     }
 }
 
-pub(crate) struct TileProse(Markdown);
+pub struct TileProse(Markdown);
 
 impl Markdown {
-    pub(in crate::gui::kit) fn tile_editor(mut self) -> Self {
+    pub fn tile_editor(mut self) -> Self {
         self.mode = Mode::TileEditor;
         self
     }
@@ -67,7 +67,7 @@ impl Markdown {
         self.sized(size).wide_tables()
     }
 
-    pub(in crate::gui::kit) fn sized(mut self, size: ProseSize) -> Self {
+    pub fn sized(mut self, size: ProseSize) -> Self {
         self.size = size;
         self.prose_width(size.measure())
     }
@@ -76,7 +76,7 @@ impl Markdown {
 impl TileProse {
     const MEASURE: Pixels = crate::gui::theme::LIST_MEASURE;
 
-    pub(crate) fn preview(words: &str, width: Pixels, height: Pixels) -> AnyElement {
+    pub fn preview(words: &str, width: Pixels, height: Pixels) -> AnyElement {
         use crate::world::lines::{Kind, lines};
         let size = ProseSize::in_tile(width);
         let prefix = super::card::prefix(words, width, height);
@@ -97,23 +97,23 @@ impl TileProse {
         column.into_any_element()
     }
 
-    pub(crate) fn show(document: Markdown, size: ProseSize) -> AnyElement {
+    pub fn show(document: Markdown, size: ProseSize) -> AnyElement {
         document.keeps_ctrl().in_tile(size).into_any_element()
     }
 
-    pub(crate) fn new(id: ElementId, words: impl Into<SharedString>, size: ProseSize) -> Self {
+    pub fn new(id: ElementId, words: impl Into<SharedString>, size: ProseSize) -> Self {
         Self(Markdown::new(id, words).sized(size))
     }
 
-    pub(crate) fn note(self, name: String, file: NoteFile) -> Self {
+    pub fn note(self, name: String, file: NoteFile) -> Self {
         Self(self.0.entry(name).document(file))
     }
 
-    pub(crate) fn find(self, handle: &crate::gui::kit::FindHandle) -> Self {
+    pub fn find(self, handle: &crate::gui::kit::FindHandle) -> Self {
         Self(self.0.find(handle))
     }
 
-    pub(crate) fn on_task_press(
+    pub fn on_task_press(
         mut self,
         hint: Option<&'static str>,
         act: impl Fn(super::TaskAct, &mut Window, &mut App) + 'static,
@@ -122,7 +122,7 @@ impl TileProse {
         Self(self.0.on_task_press(act))
     }
 
-    pub(crate) fn section(
+    pub fn section(
         self,
         body: Range<usize>,
         scroll: &ScrollHandle,
@@ -134,14 +134,14 @@ impl TileProse {
     }
 
     /// One muted line in place of a part that stands on the page already.
-    pub(crate) fn leave_out(self, part: Range<usize>, why: &'static str) -> Self {
+    pub fn leave_out(self, part: Range<usize>, why: &'static str) -> Self {
         let why = kit::text(Type::Body, colors().muted, why);
         Self(self.0.hole(part, why, false))
     }
 
     /// The words as [`Self::section`] shows them, or as the tile editor does, with no control that
     /// takes the keyboard. The caller puts a layer over them for the pointer.
-    pub(crate) fn still(self, body: Range<usize>, edits: bool) -> AnyElement {
+    pub fn still(self, body: Range<usize>, edits: bool) -> AnyElement {
         let size = self.0.size;
         let words = self.0.start(body.start).end(body.end).still();
         if !edits {
@@ -154,7 +154,7 @@ impl TileProse {
             .into_any_element()
     }
 
-    pub(crate) fn heading(title: &str, first: bool, size: ProseSize) -> Div {
+    pub fn heading(title: &str, first: bool, size: ProseSize) -> Div {
         kit::heading(size.section(), title.to_owned(), first)
     }
 }
