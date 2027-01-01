@@ -229,7 +229,12 @@ impl Open {
     fn release_clean_groups(&mut self, rolls: &mut Rolls) {
         if let Some(draft) = &mut self.draft {
             draft.groups.retain_mut(|group| {
-                if group.dirty() {
+                if group.dirty()
+                    || self
+                        .row_acts
+                        .last_step_for(Some(&group.key.to_string()))
+                        .is_some()
+                {
                     return true;
                 }
                 keep_list(rolls, group.lists());
@@ -320,13 +325,147 @@ pub(super) enum Destination {
 }
 
 impl Encounters {
+    fn last_row_step(&self, open: &Open) -> Option<design::ResultOrder> {
+        let key = open
+            .draft
+            .as_ref()
+            .map(|draft| format!("roster:{}", draft.key));
+        let reader = key.and_then(|owner| self.acts.last_step_for(Some(&owner)));
+        open.row_acts.last_step_for(None).max(reader)
+    }
+
+    /// History alone must neither add a draft to the ledger nor prompt on close.
+    /// Bound the clean cache to the same 100 most recent owners as the action history.
+    fn trim_history(&mut self) {
+        let mut owners: Vec<_> = self
+            .clean_history
+            .iter()
+            .map(|(&id, open)| (self.last_row_step(open), id))
+            .collect();
+        owners.sort_unstable();
+        let excess = owners.len().saturating_sub(100);
+        for (at, (last, id)) in owners.into_iter().enumerate() {
+            if last.is_some() && at >= excess {
+                break;
+            }
+            if let Some(open) = self.clean_history.remove(&id)
+                && let Some((key, _)) = open.title()
+            {
+                self.acts
+                    .move_owner(format!("roster:{key}"), &mut Acts::default());
+            }
+        }
+    }
+
+    pub(super) fn set_aside(&mut self, id: Uuid, open: Open) {
+        if open.kept() {
+            self.park(id, open);
+        } else {
+            self.drafts.forget_title(&open);
+            if self.last_row_step(&open).is_some() {
+                self.clean_history.insert(id, open);
+                self.trim_history();
+            }
+        }
+        self.ledger.forget();
+    }
+
+    /// Run a row operation in its own editor without navigating, changing focus or
+    /// transferring any other editor's pending fields. Reindex only that draft.
+    pub(super) fn with_editor<T>(
+        &mut self,
+        id: Uuid,
+        edit: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        if self.open.id() == Some(id) {
+            return Some(edit(self));
+        }
+        let mut parked = self
+            .take_parked(id)
+            .or_else(|| self.clean_history.remove(&id))?;
+        std::mem::swap(&mut self.open, &mut parked);
+        let result = edit(self);
+        std::mem::swap(&mut self.open, &mut parked);
+        self.set_aside(id, parked);
+        Some(result)
+    }
+
+    /// Parked row stores compete in the same order as the one on screen.
+    pub fn parked_row_step(&mut self, redo: bool, retry: bool) -> Option<design::acts::Choice> {
+        let parked = self
+            .waiting_rows
+            .iter()
+            .chain(self.clean_history.keys())
+            .copied()
+            .collect::<Vec<_>>();
+        let choices = parked.into_iter().filter_map(|id| {
+            let open = self
+                .waiting
+                .get_mut(&id)
+                .or_else(|| self.clean_history.get_mut(&id))?;
+            let rows = &mut open.row_acts;
+            let step = match (retry, redo) {
+                (false, _) => rows.next(redo),
+                (true, false) => rows.refused(),
+                (true, true) => rows.refused_redo(),
+            }?;
+            Some((id, step))
+        });
+        let (id, mut step) = if retry && redo {
+            choices.min_by_key(|(_, step)| step.order)
+        } else {
+            choices.max_by_key(|(_, step)| (step.order, step.id))
+        }?;
+        let open = self
+            .waiting
+            .get(&id)
+            .or_else(|| self.clean_history.get(&id))?;
+        let name = self.editor_label(open)?;
+        step.label = format!("{name} · {}", step.label);
+        Some(step)
+    }
+
+    pub fn parked_row_owner(&self, ticket: design::ResultOrder) -> Option<(Uuid, bool)> {
+        self.waiting_rows
+            .iter()
+            .chain(self.clean_history.keys())
+            .find_map(|&id| {
+                let open = self
+                    .waiting
+                    .get(&id)
+                    .or_else(|| self.clean_history.get(&id))?;
+                Some((id, open.row_acts.applied(ticket)?))
+            })
+    }
+
+    pub fn take_parked_row(
+        &mut self,
+        owner: Uuid,
+        ticket: design::ResultOrder,
+    ) -> Option<(design::ResultOrder, String)> {
+        self.with_editor(owner, |page| {
+            let result = design::acts::undo_result(page, |p| &mut p.open.row_acts, ticket);
+            // A hidden editor never goes through show() after a refusal.
+            page.open.row_acts.move_copies(&mut page.acts);
+            result
+        })
+        .flatten()
+    }
+
     pub(super) fn park(&mut self, id: Uuid, mut open: Open) {
+        self.clean_history.remove(&id);
+        if open.row_acts.last_step_for(None).is_some() {
+            self.waiting_rows.insert(id);
+        } else {
+            self.waiting_rows.remove(&id);
+        }
         self.drafts.put(id, &mut open);
         self.waiting.insert(id, open);
     }
 
     pub(super) fn take_parked(&mut self, id: Uuid) -> Option<Open> {
         let open = self.waiting.remove(&id)?;
+        self.waiting_rows.remove(&id);
         self.drafts.unpark(id);
         Some(open)
     }
@@ -381,13 +520,42 @@ impl Encounters {
         {
             return self.read_creature(id, focus);
         }
-        let owner = owner.unwrap_or(id);
-        let active = self.open.id() == Some(owner) && (file.is_none() || self.open.kept());
+        // A clean card with history still belongs to its parent opening.
+        let owner = owner
+            .or_else(|| {
+                self.editors()
+                    .chain(self.clean_history.values())
+                    .find(|open| {
+                        open.draft.is_some()
+                            && open.groups().any(|group| {
+                                group.id == id
+                                    && open
+                                        .row_acts
+                                        .last_step_for(Some(&group.key.to_string()))
+                                        .is_some()
+                            })
+                    })
+                    .and_then(Open::id)
+            })
+            .unwrap_or(id);
+        let restoring = file.as_ref().is_some_and(Open::kept);
+        let active = self.open.id() == Some(owner)
+            && (file.is_none()
+                || self.open.kept()
+                || owner != id
+                || !restoring && self.last_row_step(&self.open).is_some());
         let next = if active {
             None
         } else {
             Some(
                 self.take_parked(owner)
+                    .or_else(|| {
+                        let history = self.clean_history.remove(&owner)?;
+                        if restoring {
+                            return None;
+                        }
+                        Some(history)
+                    })
                     .or(file)
                     .or_else(|| self.read_note(owner))
                     .ok_or("This note is no longer in the campaign. Open it from Encounters.")?,
@@ -487,7 +655,12 @@ impl Encounters {
         self.end_session_route();
         self.keep_rolls(None);
         self.open.row_acts.move_copies(&mut self.acts);
-        let mut old = self.open.id().filter(|_| self.open.kept()).map(|id| {
+        let keep = self.open.kept()
+            || self.open.row_acts.last_step_for(None).is_some()
+            || self
+                .last_row_step(&self.open)
+                .is_some_and(|id| self.acts.pending_redo(id));
+        let mut old = self.open.id().filter(|_| keep).map(|id| {
             let mut was = std::mem::take(&mut self.open);
             was.creature = was.creature.filter(CreatureDraft::dirty);
             was.focus = None;
@@ -497,21 +670,25 @@ impl Encounters {
         if let Some((key, _)) = self.open.title() {
             self.drafts.forget_title(&self.open);
             // A result of `Add to encounter` ends with the draft that it can change.
-            self.acts.move_owner(key, &mut Acts::default());
+            self.acts
+                .move_owner(format!("roster:{key}"), &mut Acts::default());
         }
-        if (next.kept() || old.is_some())
+        let check = next.kept() || self.last_row_step(&next).is_some();
+        if (check || old.is_some())
             && let (Some(active), Some(snapshot)) = (&self.active, &self.snapshot)
             && let Ok(files) = disk::Files::new(&active.path, snapshot)
         {
             if let Some((_, was)) = &mut old {
                 was.follow(snapshot, &files);
             }
-            if next.kept() {
+            if check {
                 next.follow(snapshot, &files);
             }
         }
-        if let Some((id, was)) = old {
-            self.park(id, was);
+        if let Some((id, was)) = old
+            && next.id() != Some(id)
+        {
+            self.set_aside(id, was);
         }
         self.take_refusal();
         if let Some(parent) = next.missing_parent() {
@@ -521,9 +698,7 @@ impl Encounters {
             ));
             let id = parent.id;
             let held = std::mem::take(&mut next);
-            if held.kept() {
-                self.park(id, held);
-            }
+            self.set_aside(id, held);
         }
         // A discard or a restart releases the number while the editor is away.
         if next.draft_number.is_some()
@@ -793,6 +968,7 @@ impl Encounters {
 
     /// Take back the drafts of the last session once, then keep the open ones.
     pub fn recover(&mut self, drafts: &mut Drafts) {
+        self.trim_history();
         let (Some(active), Some(snapshot)) = (&self.active, &self.snapshot) else {
             return;
         };

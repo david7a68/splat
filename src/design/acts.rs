@@ -645,6 +645,20 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// The last step that still needs this owner, including hidden results and pending Redo.
+    pub fn last_step_for(&self, owner: Option<&str>) -> Option<ResultOrder> {
+        self.here
+            .iter()
+            .rev()
+            .find(|act| {
+                owner.is_none_or(|key| act.owner.as_deref() == Some(key))
+                    && act.undo.is_some()
+                    && act.live()
+                    && (act.applied() || act.id > self.ended)
+            })
+            .map(|act| act.id)
+    }
+
     /// Move an owner's results with it, including the original order and the Undo payloads.
     pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
         let owner = owner.to_string();
