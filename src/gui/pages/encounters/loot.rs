@@ -1216,7 +1216,7 @@ fn tables(
             let id = list.id(&format!("preview:{at}"));
             let value = kit::secondary_text(value.to_string()).w(XXL + L);
             let line = linked(id, line, Some(catalogue), Label::Plain, cx);
-            panel = panel.child(kit::h_flex().gap(S).child(value).child(line).child(again));
+            panel = panel.child(kit::h_flex().gap(S).child(value).child(again).child(line));
         }
         let accept = kit::Button::secondary(list.id("accept"), take_now)
             .blocked(blocked)

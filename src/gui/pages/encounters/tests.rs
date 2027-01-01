@@ -6296,6 +6296,15 @@ fn browse_loot_sources() {
         shell.click_through(&["Choose gems", "Roll now"]);
         shell.scroll_into_view("Add to loot");
         shell.capture_step("loot-sources__00-preview");
+        let die = shell.expect_unclipped("Reroll result 1");
+        let (_, gem) = shell.unique_text(|words, at| {
+            words.ends_with(" gp)") && (die.top()..die.bottom()).contains(&at.center().y)
+        }).expect("the gem beside its reroll button");
+        let gap = gem.left() - die.right();
+        assert!(
+            gap >= px(0.) && gap <= crate::gui::theme::L,
+            "keep the die {die:?} directly before its result {gem:?}"
+        );
         shell.click_through(&["Clear roll", "All items for the encounter"]);
         restore_item(
             shell,

@@ -4197,7 +4197,8 @@ The list of tables starts with the keyboard in its search. Search and suggestion
 the visible name (the last heading above the table, or the file name). A row gives that name and the dice.
 Tables with the same name in the campaign also show the file and key, even on separate pages or
 after a search. Each hint gives the file and key. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
-time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
+time. Put each reroll die between its roll number and result. `Add to loot` takes the results,
+and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
 another table and a roll now, which replaces only that line. If the line goes away or changes, keep the results
 for review and offer `Add to loot`, even when another line has the same words. A
 lower count hides results and draws none again when it goes back up. A result that is empty or names another
