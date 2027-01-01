@@ -61,6 +61,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
         "a split"
     );
     let undo = undo_named(&mut shell, "Undo pin");
+    assert_eq!(undo, "Undo pin “Market” in 1 · Table, column 4, row 1");
     shell.click(&undo);
     file.expect_bytes(FILE.as_bytes(), "both tiles go back");
     market(&mut shell);
@@ -180,8 +181,9 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     fs::write(&note, words).unwrap();
     shell.reload_index(None);
     shell.click("Try again");
-    shell.expect_unclipped("Undo pin “Keep”");
-    shell.click("Undo pin “Keep”");
+    let undo = undo_named(&mut shell, "Undo pin “Keep” in Table, column ");
+    shell.expect_unclipped(&undo);
+    shell.click(&undo);
     file.expect_bytes(&empty, "Undo restores the grid after a successful retry");
     shell.press("ctrl-k ctrl-a");
     // A tile shows no heading that stands in a quote. The menu says so before the map opens.
@@ -344,7 +346,7 @@ fn a_row_pins_from_its_menu() {
     );
     shell.click("Add tab to Lookup");
     shell.press("enter");
-    let done = "Pinned “Verori” to the DM screen, with “Lookup” in Table.";
+    let done = "Pinned “Verori” to the DM screen, with “Lookup” in Table, column 9, row 4.";
     shell.expect_painted(done, "the result says where it is");
     shell.capture("screen-pin-row__03-result__1200x800");
     // The button shows the press, and the keyboard stays with the DM.
@@ -581,7 +583,10 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         let added = if name == "over" { due } else { places[0] };
         check(&mut shell, &start, added, "The ferryman");
         shell.expect_no_target("Window results", "Done closes the layout message");
-        shell.click_through(&["Recent actions", "Undo pin “What happened”"]);
+        shell.click("Recent actions");
+        let (col, row, ..) = added;
+        let undo = format!("Undo pin “What happened” in Table, column {}, row {}", col + 1, row + 1);
+        shell.click(&undo);
         let mut before = look(&mut shell, "Undo");
         assert_eq!(before, start, "{name}: Undo");
         for (at, place) in places.iter().enumerate() {

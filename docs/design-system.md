@@ -6404,7 +6404,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `The grid changed. Refresh the map and choose again.` The grid menu waits for **Refresh map** too.
   Refresh keeps the chosen grid even if it moved. When it is gone, ask the DM to choose another grid.
 - On the DM screen, bring the chosen tile into view. On another page, the result says
-  `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tab, and Undo.
+  `Pinned “Aboleth” to the DM screen, with “Party” in Table, column 1, row 1.` with **Show**, which goes
+  to that tab, and Undo. Name the grid, column and row in Undo for a pin or replacement too.
   For an entry that the tile had, it says `“Aboleth” is on the DM screen, with “Party” in Table.`
 - Name a tile by its shown tab and the number of others (`Fight +2`). Number tiles whose names repeat.
   Use this name in the result as it was before the pin brought its tab to the front.

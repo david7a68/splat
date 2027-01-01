@@ -110,7 +110,7 @@ fn entry_tabs_show_replace_and_close_their_pins() {
         "in its place",
     );
     shell.expect_tab("Wolf", "the same tab stays selected");
-    shell.click("Undo replace “Wolf”");
+    shell.click("Undo replace “Wolf” in Table, column 1, row 1");
     file.expect_bytes(&original, "Undo gives the exact bytes back");
 
     shell.type_in("Replace entry", "wolf");
@@ -286,7 +286,7 @@ fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
         shell.press("enter");
         if replace {
             file.expect_pins(&["Gate Mechanics", "Goblin Boss"], "the replacement");
-            shell.click("Undo replace “Gate Mechanics”");
+            shell.click("Undo replace “Gate Mechanics” in Table, column 1, row 4");
             file.expect_bytes(&held, "Undo restores the missing entry");
         } else {
             file.expect_pins(
@@ -337,7 +337,7 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
         shell.click(&choices[0]);
         file.expect_pins(&[&names[0]], "the replacement names the chosen file");
         let replaced = file.read().unwrap();
-        shell.expect_unclipped(&format!("Undo replace “{}”", names[0]));
+        shell.expect_unclipped(&format!("Undo replace “{}” in Table, column 1, row 1", names[0]));
         shell.press("alt-1");
         shell.expect_accessible_focus(&format!("{}, tile 1", names[0]));
         shell.press("alt-n");
@@ -359,7 +359,7 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
             &format!("Pinned “{}”", names[1]),
             "the receipt names the file",
         );
-        let undo = format!("Undo pin “{}”", names[1]);
+        let undo = format!("Undo pin “{}” in Table, column 1, row 1", names[1]);
         shell.expect_unclipped(&undo);
         shell.capture_layout("screen-pin-hounds-tabs");
         let height = tile_box(shell, "pins").size.height;

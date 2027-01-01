@@ -1459,7 +1459,7 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     shell.capture_step("lookup-hounds-pin");
     shell.press("enter");
     shell.expect_contains(&format!("Pinned “{title}”"));
-    shell.click(&format!("Undo pin “{title}”"));
+    shell.click(&format!("Undo pin “{title}” in Table, column 9, row 4"));
     assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
     shell.right_click("id:lookup-result-1");
     assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);

@@ -259,6 +259,30 @@ fn an_entry_can_be_added_a_second_time() {
     let file = shell.screen_file().read_to_string().unwrap();
     assert_eq!(file.matches("\"name\":\"Verori\"").count(), 2, "{file}");
 
+    let pins = shell.read_app(|app| {
+        let grid = &app.screen.screen().unwrap().grids[0];
+        grid.tiles.iter().filter(|tile| tile.title() == "Verori")
+            .map(|tile| (tile.id.clone(), tile.place)).collect::<Vec<_>>()
+    });
+    assert_eq!(pins.len(), 2);
+    let undo = |place: crate::screen::Place| {
+        let address = format!("in Table, column {}, row {}", place.col + 1, place.row + 1);
+        (format!("Pinned “Verori” to the DM screen, {address}."), format!("Undo pin “Verori” {address}"))
+    };
+    let older = undo(pins[0].1);
+    let newer = undo(pins[1].1);
+    assert_ne!(older, newer);
+    shell.click("Recent actions");
+    for (words, action) in [&older, &newer] {
+        shell.expect_painted(words, "the result identifies the tile");
+        shell.expect_unclipped(action);
+    }
+    shell.click(&older.1);
+    assert_eq!(place_of(&mut shell, &pins[0].0), None, "only the older pin was undone");
+    assert_eq!(place_of(&mut shell, &pins[1].0), Some(pins[1].1));
+    shell.press("ctrl-shift-z");
+    shell.screen_file().expect_bytes(file.as_bytes(), "Redo restores both distinct pins");
+
     shell.flat_note("Watch post.md", "splat_type: location", "A black flag.");
     shell.reload_index(None);
     shell.click_through(&["Add tile", "Entry"]);

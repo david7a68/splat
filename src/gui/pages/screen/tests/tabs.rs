@@ -59,7 +59,7 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     pin(&mut shell);
     shell.capture("screen-tile-tabs__01-entry__960x1080");
     shell.expect_painted(
-        "Pinned “Gate Mechanics” to the DM screen, with “Lookup +1” in Table.",
+        "Pinned “Gate Mechanics” to the DM screen, with “Lookup +1” in Table, column 1, row 1.",
         "the result names the tile as it was before the pin",
     );
     shell.press("ctrl-z");
@@ -75,7 +75,7 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     file.expect_bytes(MIXED.as_bytes(), "the second press removes the hidden pin");
     shell.expect_tab_of("mixed", "Party", "the visible tab stays selected");
     pin(&mut shell);
-    shell.click_through(&["tab Party", "Undo pin “Gate Mechanics”"]);
+    shell.click_through(&["tab Party", "Undo pin “Gate Mechanics” in Table, column 1, row 1"]);
     shell.expect_tab_of("mixed", "Party", "a later choice stays");
     pin(&mut shell);
     shell.click_through(&["Tab actions for Gate Mechanics", "Move left"]);

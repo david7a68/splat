@@ -5744,8 +5744,9 @@ fn planner_moves_through_the_sections() {
         shell.capture_step("planner__01-outline");
         shell.click("id:outline-pin");
         shell.press("enter");
-        shell.click("Undo pin “Crossing”");
-        shell.expect_no_target("Undo pin “Crossing”", "the pin is gone");
+        let undo = shell.target_starting("Undo pin “Crossing” in Table, column ");
+        shell.click(&undo);
+        shell.expect_no_target(&undo, "the pin is gone");
 
         shell.click_through(&["Move section down"]);
         let moved = note_words(shell);
