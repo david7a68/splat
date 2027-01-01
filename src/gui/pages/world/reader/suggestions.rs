@@ -42,9 +42,16 @@ impl Target {
         let Some(values) = index.field_suggestions(key) else {
             return field.into_any_element();
         };
+        let partial = (!filter.is_empty()
+            && key != InlineField::Relationships
+            && index
+                .position(note)
+                .is_some_and(|at| values.only_on(&index.items[at], key, &filter)))
+        .then(|| filter.clone());
         let current = edit.words.trim();
-        let chosen = values.contains(current).then(|| current.to_owned());
-        kit::Picker::new(self.id(host, note), label, Existing(key), cx)
+        let chosen = (partial.is_none() && values.contains(current)).then(|| current.to_owned());
+        let source = Existing { key, partial };
+        kit::Picker::new(self.id(host, note), label, source, cx)
             .chosen(edit.words.clone(), chosen)
             .in_field(field, filter)
             .wide_rows(super::values::FIELD_WIDTH)
@@ -74,7 +81,10 @@ impl Target {
     }
 }
 
-struct Existing(InlineField);
+struct Existing {
+    key: InlineField,
+    partial: Option<String>,
+}
 
 impl kit::PickerSource<SplatRoot> for Existing {
     type Key = String;
@@ -91,7 +101,7 @@ impl kit::PickerSource<SplatRoot> for Existing {
             .index()
             .and_then(|index| {
                 index
-                    .field_suggestions(self.0)
+                    .field_suggestions(self.key)
                     .map(|list| list.matching(words))
             })
             .unwrap_or_default()
@@ -99,6 +109,12 @@ impl kit::PickerSource<SplatRoot> for Existing {
 
     fn count(&self, found: &Self::Matches) -> usize {
         found.len()
+    }
+
+    fn preselect(&self, _: &SplatRoot, found: &Suggestions, _: &str) -> Option<usize> {
+        // Keep the spelling available, but Enter should still take the completion.
+        let skip = found.len() > 1 && self.partial.as_deref() == Some(found.words(0));
+        Some(usize::from(skip))
     }
 
     fn suggests(&self, _: &SplatRoot) -> bool {

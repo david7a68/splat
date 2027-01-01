@@ -147,6 +147,16 @@ impl SavedValues {
             .is_some_and(|&n| self.live.contains(n))
     }
 
+    /// A pause can put the unfinished spelling in the index. Check the same
+    /// revision for both the use count and the note that supplied it.
+    pub fn only_on(&self, item: &Item, field: InlineField, words: &str) -> bool {
+        self.numbers
+            .get(words)
+            .is_some_and(|&n| self.rows[n as usize].uses == 1)
+            && reader_field(&item.entry, field.key())
+                .is_some_and(|value| one_or_many(value).iter().any(|s| s.trim() == words))
+    }
+
     /// The picker supplies lower-case text. Intersect the matches with the
     /// spellings still in use and read only the rows the menu displays.
     pub fn matching(&self, words: &str) -> Suggestions {
