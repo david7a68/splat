@@ -4626,7 +4626,7 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     assert_eq!(kept.matches("[[Stone Walk]]").count(), 1);
     assert!(kept.contains("[[Stone Walk]] stands."));
     shell.show_note(walk);
-    shell.click_starting("Stone Walk");
+    shell.click_starting("Stone Walk ·");
     shell.press("ctrl-z");
     assert!(shell.read(|root| root.pages.world.made.refused().is_some()));
     assert_eq!(read("Places/Quay.md"), kept);
