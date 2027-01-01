@@ -3175,7 +3175,11 @@ fn list_formats_campaign() {
         shell.click(Query::menu(&action));
         shell.expect_index();
         assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(user));
-        assert!(shell.shows_text(&format!("Rule · Book · {folder}")));
+        // Lookup keeps the source in the fixed heading and the kind below.
+        let pane = ("lookup-entry", user.as_u128() as u64);
+        shell.expect_text(Query::under(pane, "Guide"));
+        shell.expect_text(Query::under(pane, &format!("Book · {folder}")));
+        shell.expect_text(Query::under(pane, "Rule"));
     }
     shell.click("Clear package search");
     shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
