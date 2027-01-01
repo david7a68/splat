@@ -80,8 +80,8 @@ enum State {
         undone: ResultOrder,
         tried: ResultOrder,
     },
-    /// The note took this change back. Only its local Redo can put it forward.
-    UndoneInDraft,
+    /// The owner can restore this step in place. Neither key can run it meanwhile.
+    Suspended,
 }
 
 /// The window compares orders across stores, then calls the owner with the original id.
@@ -141,7 +141,7 @@ impl<T> Step<T> {
 
     fn order(&self) -> ResultOrder {
         match self.state {
-            State::Applied | State::UndoneInDraft => self.place,
+            State::Applied | State::Suspended => self.place,
             State::Again(when) | State::Undone(when) => when,
             State::RefusedRedo { tried, .. } => tried,
         }
@@ -795,15 +795,15 @@ impl<W: ?Sized> Acts<W> {
             .any(|act| act.id > id && act.object == object && act.applied())
     }
 
-    /// A draft step already changed the words. Keep its named result in step without
-    /// running the action again or giving the same Redo to the window.
-    pub fn draft_stepped(&mut self, id: ResultOrder, back: bool) {
-        let Some(act) = self.here.iter_mut().find(|act| act.id == id) else {
+    /// Keep the original place in history while a draft or file lacks the
+    /// words needed for Undo. This is not a Redo for the window.
+    pub fn set_suspended(&mut self, id: ResultOrder, suspended: bool) {
+        let Some(act) = self.here.iter_mut().find(|a| a.id == id) else {
             return;
         };
-        act.state = match (back, act.state) {
-            (true, State::Applied | State::Again(_)) => State::UndoneInDraft,
-            (false, State::UndoneInDraft) => State::Applied,
+        act.state = match (suspended, act.state) {
+            (true, State::Applied | State::Again(_)) => State::Suspended,
+            (false, State::Suspended) => State::Applied,
             _ => return,
         };
         act.refused = None;
@@ -937,7 +937,7 @@ impl<W: ?Sized> Acts<W> {
 
     pub fn next(&mut self, redo: bool) -> Option<Choice> {
         self.here
-            .retain(|a| a.waiting.is_some() || a.live() || matches!(a.state, State::UndoneInDraft));
+            .retain(|a| a.waiting.is_some() || a.live() || matches!(a.state, State::Suspended));
         let steps = self
             .here
             .iter()
@@ -969,7 +969,7 @@ pub fn undo_result<W: ?Sized>(
 ) -> Option<(ResultOrder, String)> {
     let act = acts(world).here.iter_mut().find(|a| a.id == id);
     let ready = act.filter(|a| match a.state {
-        State::UndoneInDraft => false,
+        State::Suspended => false,
         State::RefusedRedo { .. } => a.retry_redo(),
         _ => a.waiting.is_none(),
     });

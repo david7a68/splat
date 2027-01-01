@@ -363,7 +363,7 @@ impl Sessions {
         if let Some(draft) = &mut self.draft
             && draft
                 .body
-                .step_with_result(back, |id| self.acts.draft_stepped(id, back))
+                .step_with_result(back, |id| self.acts.set_suspended(id, back))
         {
             draft.edited();
             self.break_before_words = None;

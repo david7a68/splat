@@ -1624,7 +1624,11 @@ const INVALID_ENTRY_PATH: &str =
     "Use a visible file name in the campaign. Check each folder and the name before .md.";
 
 pub fn entry_name_error(why: &str) -> bool {
-    matches!(why, EMPTY_ENTRY_NAME | INVALID_ENTRY_PATH) || why.ends_with(TAKEN_ENTRY_NAME)
+    matches!(why, EMPTY_ENTRY_NAME | INVALID_ENTRY_PATH) || occupied_entry(why).is_some()
+}
+
+pub fn occupied_entry(why: &str) -> Option<&str> {
+    why.strip_suffix(TAKEN_ENTRY_NAME)
 }
 
 pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String> {

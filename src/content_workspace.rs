@@ -4296,10 +4296,15 @@ pub struct LinkedCopy {
 }
 
 impl LinkedCopy {
+    /// Check the same files and bytes for the offer and the act.
+    pub fn changed_file(&self) -> Option<&Path> {
+        self.act.changed_file()
+    }
+
     pub fn undo(&self, root: &Path, path: &str) -> Result<(), String> {
         let link = note_path(root, path)?;
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
-        match self.act.changed_file() {
+        match self.changed_file() {
             Some(file) if file != link => Err(COPY_CHANGED.into()),
             _ => self.act.undo_linked_copy(&link),
         }

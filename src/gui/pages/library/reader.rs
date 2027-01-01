@@ -26,6 +26,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const SOURCE_MEASURE: Pixels = px(library::EDITOR_MAX_WIDTH);
+const DRAFT_EDITOR: &str = "LibraryDraftEditor";
+const WITH_FILE: &str = "LibraryDraftWithFile";
+const WITHOUT_FILE: &str = "LibraryDraftWithoutFile";
+const COPY_DRAFT: &str = "library-copy-draft";
 /// The room of the menu button at the end of the tools.
 const MORE: Pixels = px(24. + 8.);
 const WHOLE_PACKAGE: &str = "The campaign then uses every entry here, also the ones that you add later. Splat saves this at once.";
@@ -589,9 +593,29 @@ fn entry(
     let passage = root.app.library.passage(&file);
     root.pages.library.show_file(campaign, &file, passage.id);
     let head = head(root, width, window, cx);
+    let comparing = root
+        .app
+        .library
+        .disk
+        .as_ref()
+        .map(|disk| disk.text().is_some());
+    // The editor and each comparison have different focus paths. A second
+    // file check can show the draft alone while it looks for a move.
+    let context = match comparing {
+        Some(true) => Some(WITH_FILE),
+        Some(false) => Some(WITHOUT_FILE),
+        None => root.app.library.source.then_some(DRAFT_EDITOR),
+    };
+    if comparing.is_some()
+        && [DRAFT_EDITOR, WITH_FILE, WITHOUT_FILE]
+            .into_iter()
+            .any(|old| Some(old) != context && kit::field::in_context(old, window))
+        && !root.modal_open(window, cx)
+    {
+        kit::pane_step::request(COPY_DRAFT.into(), window, cx);
+    }
     let library = &mut root.app.library;
     let (source, editable) = (library.source, library.editable());
-    let comparing = library.disk.as_ref().map(|disk| disk.text().is_some());
     let (body, span) = if comparing.is_some() {
         (disk_body(library, &file, cx), LibraryWidth::Full)
     } else if library.mode() == Mode::Form {
@@ -617,7 +641,11 @@ fn entry(
     let duplicates = duplicates(root, &file, cx);
     let mut footer = corrections(root, index, cx);
     footer.extend(results(root, cx));
-    let body = div().w_full().when(fixed, |view| view.h_full()).child(body);
+    let body = div()
+        .w_full()
+        .when(fixed, |view| view.h_full())
+        .when_some(context, |view, context| view.key_context(context))
+        .child(body);
     let id = format!("library-reader-{:?}-{}", file.0, file.1);
     let mut pane = kit::Pane::new(id)
         .header(head)
@@ -875,8 +903,7 @@ fn disk_body(library: &mut Library, file: &FileId, cx: &mut Context<SplatRoot>) 
         }
         _ => (kit::Tone::Warning, kit::message::DraftRisk::Write),
     };
-    let mut message =
-        kit::Message::new(tone, words).copy_draft("library-copy-draft", draft.clone());
+    let mut message = kit::Message::new(tone, words).copy_draft(COPY_DRAFT, draft.clone());
     if let Some((keep, lose)) = disk.choices() {
         let (keep, risk) = if let Some(help) = edit {
             message = message.detail(kit::secondary_text(help));

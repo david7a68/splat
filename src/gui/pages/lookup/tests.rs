@@ -1091,8 +1091,32 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert!(!wharf.exists());
     // Save writes the NPC, and its Undo gives the card back.
     shell.update_app(|app| app.lookup.show_generated());
-    shell.click("id:lookup-save-npc");
     let path = folder.join(format!("NPCs/{name}.md"));
+    // Save sees a new file before the preview does. A refresh must check
+    // the same name again without an edit, for both ways to save.
+    let occupied = format!("NPCs/{name}.md already exists.");
+    let outside = crate::library::note_text("An outside note", "rule", None);
+    outside::create(&path, &outside).unwrap();
+    shell.click("id:lookup-save-npc");
+    shell.expect_contains(&occupied);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert_eq!(held(&mut shell), made);
+    shell.reload_index(None);
+    shell.expect_contains(&occupied);
+    std::fs::remove_file(&path).unwrap();
+    shell.reload_index(None);
+    shell.expect_words(&format!("Will save NPCs/{name}.md"));
+    shell.click("id:lookup-save-npc");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Brass spectacles")
+    );
+    shell.click(&undo_create(&name));
+    assert!(!path.exists());
+    assert_eq!(held(&mut shell), made);
+    shell.click("NPC name");
+    shell.press("enter");
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()

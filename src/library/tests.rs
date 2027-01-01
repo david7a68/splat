@@ -2649,6 +2649,83 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
 
+    let undo = "Undo copy Woods/Wolf.md to Test/Wolf.md";
+    // Ctrl+Z must return to the copy, not skip back to an unrelated deletion.
+    bench.write("Oak.md", rule("Oak"));
+    bench.watch();
+    bench.library.delete(bench.at("Oak.md")).unwrap();
+    bench.frame();
+    bench.open(path);
+    bench.library.campaign_links(&index);
+    bench.library.copy_linked(id, &bench.campaigns);
+    bench.frame();
+    let linked = bench.read(path);
+    let step = bench
+        .library
+        .acts
+        .of(entry::file_object(&bench.file("Wolf.md")))
+        .unwrap()
+        .id;
+    assert_eq!(bench.library.acts.next(false).unwrap().id, step);
+    bench.library.delete(bench.at(path)).unwrap();
+    bench.watch();
+    assert!(!bench.file(path).exists());
+    assert!(!bench.undos().contains(&undo));
+    let delete = bench.library.acts.next(false).unwrap().id;
+    assert_eq!(
+        design::acts::undo(
+            &mut bench as &mut World,
+            |desk| &mut desk.library().0.acts,
+            delete
+        ),
+        None
+    );
+    assert_eq!(bench.read(path), linked);
+    assert_eq!(bench.library.acts.next(false).unwrap().id, step);
+    bench.frame();
+    assert!(bench.undos().contains(&undo), "the host was restored");
+    assert_eq!(bench.library.acts.next(false).unwrap().id, step);
+    assert_eq!(bench.undo(undo), None);
+    assert_eq!(bench.files(), before);
+    assert!(bench.undos().contains(&"Undo delete Oak"));
+
+    // A free-standing edit to the host hides the offer, even though the new
+    // file is untouched. An edit to a different rule leaves it available.
+    let original = bench.read(path);
+    for in_editor in [true, false] {
+        bench.open(path);
+        bench.library.campaign_links(&index);
+        bench.library.copy_linked(id, &bench.campaigns);
+        bench.frame();
+        let copy = bench.read("Wolf.md");
+        let linked = bench.read(path);
+        bench.write("Bear.md", rule("Bear"));
+        bench.watch();
+        assert!(bench.undos().contains(&undo));
+        let edited = if in_editor {
+            let edited = bench.draft(path, "A new rule.");
+            bench.library.save();
+            edited
+        } else {
+            let edited = bench.read(path) + "An outside rule.\n";
+            bench.write(path, &edited);
+            bench.watch();
+            edited
+        };
+        assert_eq!(bench.read(path), edited);
+        assert_eq!(bench.read("Wolf.md"), copy);
+        assert!(!bench.undos().contains(&undo), "the host changed");
+        bench.write("Wolf.md", rule("Changed copy"));
+        bench.watch();
+        bench.write(path, linked);
+        bench.write("Wolf.md", copy);
+        bench.watch();
+        assert!(!bench.undos().contains(&undo), "the copy itself changed");
+        bench.write(path, &original);
+        fs::remove_file(bench.file("Wolf.md")).unwrap();
+        bench.watch();
+    }
+
     // A later Splat write ends the receipt for the copy, even if the words come back.
     bench.open(path);
     bench.library.campaign_links(&index);
@@ -3464,6 +3541,21 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
                 assert_eq!(bench.library.package.copy_name, "My copy");
                 assert_eq!(bench.library.package.copy.as_ref(), Some(&source));
             }
+            if matches!(change, "name" | "folder") {
+                bench.library.set_package_path("");
+                assert!(bench.library.package.copy.is_none());
+                bench.library.set_package_path(&chosen.to_string_lossy());
+                bench.library.add_package_folder(&mut bench.campaigns);
+                let reviewed = local_module(&chosen).unwrap();
+                assert_eq!(bench.library.package.copy.as_ref(), Some(&reviewed));
+                let expected = if change == "name" {
+                    "My copy"
+                } else {
+                    "Test copy"
+                };
+                assert_eq!(bench.library.package.copy_name, expected);
+                assert_eq!(bench.files(), before);
+            }
         }
     }
 }
@@ -4190,6 +4282,27 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
         assert_eq!(bench.library.draft_text(), words, "{name}");
         assert_eq!(bench.disk(), disk, "{name}");
         assert_eq!(bench.files(), files, "{name}: recovery writes nothing");
+        if matches!(disk, "changed" | "missing" | "moved") {
+            assert!(bench.library.edit_before_save().is_some(), "{name}");
+            bench.library.keep_draft();
+            assert_eq!(bench.disk(), "none", "{name}: the editor reopened");
+            bench.library.refresh_destination(&bench.module.path);
+            assert_eq!(
+                bench.disk(),
+                "none",
+                "{name}: still editing during the check"
+            );
+            bench.frame();
+            assert_eq!(bench.disk(), "none", "{name}: the same conflict can wait");
+            assert_eq!(bench.library.draft_text(), words);
+            assert_eq!(bench.files(), files);
+            let corrected = words.replace("kind: [", "kind: rule");
+            bench.library.edit_draft(&corrected);
+            bench.library.save();
+            bench.frame();
+            assert_eq!(bench.disk(), disk, "{name}: Save asks again");
+            assert_eq!(bench.files(), files);
+        }
         match bench.library.disk.is_some() {
             true => bench.library.lose_draft(),
             false => bench.library.discard(),

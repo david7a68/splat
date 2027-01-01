@@ -130,9 +130,12 @@ impl MoveId {
 }
 
 /// Editing can end a write error. Only another file check can clear a change of owner.
-pub(super) enum Failure {
+pub(super) enum DraftCheck {
     /// The draft and its menu stay in place during a search for a move.
     Owner(String, Option<Then>),
+    /// The DM went back to the editor to correct this draft. A background
+    /// check can look for a move without taking the editor away.
+    Resumed(DiskChange, Option<Then>),
     Write(Revision, String, bool),
 }
 
@@ -500,19 +503,20 @@ impl Library {
 
     /// Why the file check or last save of this draft failed.
     pub fn failure(&self) -> Option<&str> {
-        match self.failed.as_ref()? {
-            Failure::Owner(why, _) => Some(why),
-            Failure::Write(at, why, _) => (*at == self.draft.revision()).then_some(why),
+        match self.draft_check.as_ref()? {
+            DraftCheck::Resumed(..) => None,
+            DraftCheck::Owner(why, _) => Some(why),
+            DraftCheck::Write(at, why, _) => (*at == self.draft.revision()).then_some(why),
         }
     }
 
     /// A known change of owner also stops external links to the open file.
     pub fn owner_refused(&self) -> bool {
-        matches!(self.failed, Some(Failure::Owner(..)))
+        matches!(self.draft_check, Some(DraftCheck::Owner(..)))
     }
 
     fn read_only(&self) -> bool {
-        matches!(self.failed, Some(Failure::Write(at, _, true)) if at == self.draft.revision())
+        matches!(self.draft_check, Some(DraftCheck::Write(at, _, true)) if at == self.draft.revision())
     }
 
     pub fn editable(&self) -> bool {
@@ -669,21 +673,28 @@ impl Library {
     pub(super) fn set_disk(&mut self, disk: Disk) {
         match disk {
             Ok(change) => {
-                self.failed.take_if(|why| matches!(why, Failure::Owner(..)));
+                if let Some(DraftCheck::Resumed(seen, pending)) = &mut self.draft_check
+                    && change.as_ref() == Some(seen)
+                {
+                    *pending = None;
+                    return;
+                }
+                self.draft_check
+                    .take_if(|check| !matches!(check, DraftCheck::Write(..)));
                 self.disk = change;
             }
             Err(why) => {
                 self.stale = true;
                 self.disk = None;
-                self.failed = Some(Failure::Owner(why, None));
+                self.draft_check = Some(DraftCheck::Owner(why, None));
             }
         }
     }
 
     pub(super) fn looking(&self) -> Option<Then> {
-        match (&self.disk, &self.failed) {
+        match (&self.disk, &self.draft_check) {
             (Some(DiskChange::Looking(then)), _) => Some(*then),
-            (None, Some(Failure::Owner(_, then))) => *then,
+            (None, Some(DraftCheck::Owner(_, then) | DraftCheck::Resumed(_, then))) => *then,
             _ => None,
         }
     }
@@ -794,7 +805,9 @@ impl Library {
     pub(super) fn follow_file(&mut self, new: &Loaded) {
         let Some(then) = self.looking() else { return };
         self.disk = None;
-        if let Some(Failure::Owner(_, pending)) = &mut self.failed {
+        if let Some(DraftCheck::Owner(_, pending) | DraftCheck::Resumed(_, pending)) =
+            &mut self.draft_check
+        {
             *pending = None;
         }
         self.stale = true;
@@ -976,17 +989,32 @@ impl Library {
     /// A sync can move a note, then restore another campaign in its old folder.
     /// Keep the refusal visible while the next load looks for the note by ID.
     fn check_move(&mut self, disk: Disk, then: Then) {
-        self.set_disk(disk);
         let Some(note) = self.open_note() else { return };
-        if matches!(self.disk, Some(DiskChange::Missing)) && self.can_follow(note) {
-            self.disk = Some(DiskChange::Looking(then));
-        } else if self.owner_refused()
-            && matches!(note.owner, Owner::Campaign(_))
-            && note.entry.is_some()
-            && self.move_id().is_some()
-            && let Some(Failure::Owner(_, pending)) = &mut self.failed
-        {
+        let search = match &disk {
+            Ok(Some(DiskChange::Missing)) => self.can_follow(note),
+            Err(_) => {
+                matches!(note.owner, Owner::Campaign(_))
+                    && note.entry.is_some()
+                    && self.move_id().is_some()
+            }
+            _ => false,
+        };
+        if search && let Some(DraftCheck::Resumed(_, pending)) = &mut self.draft_check {
             *pending = Some(then);
+            return;
+        }
+        // A second reader can report the old folder while the DM is
+        // comparing a move. Keep Copy my draft in place during that check.
+        if search && self.disk.is_some() {
+            return self.set_disk(Ok(Some(DiskChange::Looking(then))));
+        }
+        self.set_disk(disk);
+        if search {
+            if let Some(DraftCheck::Owner(_, pending)) = &mut self.draft_check {
+                *pending = Some(then);
+            } else {
+                self.disk = Some(DiskChange::Looking(then));
+            }
         }
     }
 
@@ -1105,6 +1133,7 @@ impl Library {
         if self.edit_before_save().is_some() {
             // Keep the original baseline. Save must compare again before replacing any words.
             self.disk = None;
+            self.draft_check = Some(DraftCheck::Resumed(change, None));
             self.stale = true;
             self.refocus_draft();
             if let Some(parsed) = self.parsed()
@@ -1224,6 +1253,8 @@ impl Library {
     }
 
     fn write(&mut self, gone: bool) {
+        self.draft_check
+            .take_if(|check| matches!(check, DraftCheck::Resumed(..)));
         let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
             return;
         };
@@ -1261,7 +1292,7 @@ impl Library {
                 Ok(_) => {
                     let locked = note_path(&root, &note.path)
                         .is_ok_and(|path| ReadOnly::of(&root, &path).is_some());
-                    self.failed = Some(Failure::Write(self.draft.revision(), why, locked));
+                    self.draft_check = Some(DraftCheck::Write(self.draft.revision(), why, locked));
                 }
             },
         }
@@ -1272,6 +1303,7 @@ impl Library {
             content::campaign_note_written(root, campaign.id, &old.path);
         }
         let path = root.join(&old.path);
+        self.check_linked_hosts(Some(&path));
         self.acts.changed(file_object(&path));
         self.acts.changed(draft_object(&path));
         self.acts.changed(links_object(&path));
@@ -1297,7 +1329,7 @@ impl Library {
             self.offer_link_update(&path, old, new);
         }
         self.just_saved = true;
-        self.failed = None;
+        self.draft_check = None;
         self.missing_link = None;
         self.opened_by = OpenedBy::Link;
         let file = Changed::file(old.owner.key(), &old.path);
@@ -2128,14 +2160,15 @@ impl Library {
         let path = note.path.clone();
         let file = package.path.join(&path);
         let copy = package.path.join(&plan.relative);
-        let files = vec![file, copy.clone()];
+        let files = vec![file.clone(), copy.clone()];
         self.may_change(&files)?;
         self.check_file_owners(&files)?;
-        let made = plan.save_linked(&source.entry, &path, &note.text)?;
+        let made = Rc::new(plan.save_linked(&source.entry, &path, &note.text)?);
+        let receipt = Rc::downgrade(&made);
         let target = format!("{}/{}", package.name, plan.relative);
         let from = &source.entry.path;
         self.wrote();
-        self.did(
+        let step = self.did(
             file_object(&copy),
             files,
             format!("Copied {from} to {target} and updated {path}."),
@@ -2146,6 +2179,7 @@ impl Library {
                 Ok(())
             },
         );
+        self.linked.entry(file).or_default().push((step, receipt));
         Ok(())
     }
 

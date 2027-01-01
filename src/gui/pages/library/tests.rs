@@ -2040,6 +2040,25 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     std::fs::write(&file, &changed).unwrap();
     std::fs::write(game, other).unwrap();
     shell.focus_window_again();
+    let focused_copy = |shell: &mut Shell, step| {
+        shell.expect_focus("Copy my draft");
+        let picture = shell.capture_pixels(step);
+        shell.expect_ring_color(&picture, "Copy my draft", crate::gui::theme::colors().focus);
+    };
+    focused_copy(&mut shell, "library-other-campaign__returned__960x640");
+    // Let Library finish first, then deliver the same change from Lookup.
+    let folder = shell.campaign().path;
+    shell.update_app(|app| {
+        app.lookup.hold_reads = true;
+        app.folder_changed(&folder);
+    });
+    assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    shell.expect_focus("Copy my draft");
+    shell.update_app(|app| {
+        app.lookup.hold_reads = false;
+        app.lookup.files_changed = true;
+    });
+    focused_copy(&mut shell, "library-other-campaign__rechecked__960x640");
     shell.expect_unclipped("Save my draft to Elsewhere/Oath.md");
     shell.expect_unclipped("Library file comparison");
     shell.expect_unclipped("Use disk version");
@@ -2079,6 +2098,7 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     shell.press("ctrl-s");
     shell.settle();
     shell.expect_unclipped("Save my draft to Shrine/Oath.md");
+    shell.expect_focus("Copy my draft");
     let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
     assert_eq!(compared.as_deref(), Some(version.as_str()));
     assert_eq!(shell.library_draft(), draft);
@@ -8444,6 +8464,15 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
         "fix both fields before replacing the file",
     );
     shell.expect_contains("Resume editing leaves the file unchanged.");
+    shell.click("Resume editing");
+    shell.update_app(|app| app.lookup.files_changed = true);
+    shell.expect_no_target("Resume editing", "the same file lets the DM keep editing");
+    let disk = format!("{disk}Another change while fixing the fields.\n");
+    std::fs::write(&file, &disk).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped("Resume editing");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&whole, "another file change kept both unfinished fields");
     shell.click("Resume editing");
     assert_eq!(mode(&mut shell), Mode::Form);
     assert_eq!(read(&file), disk);

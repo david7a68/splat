@@ -212,7 +212,7 @@ impl Library {
 
     /// The draft starts again from these words.
     pub(super) fn start_draft(&mut self, words: impl Into<String>) {
-        self.failed = None;
+        self.draft_check = None;
         self.draft_origin = entry::DraftOrigin::Catalogue;
         self.fields.refused = Revised::default();
         self.fields.comparison.forget();

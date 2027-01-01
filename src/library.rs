@@ -163,6 +163,11 @@ pub struct Reading {
     pub file: FileId,
 }
 
+type LinkedOffer = (
+    design::ResultOrder,
+    Weak<crate::content_workspace::LinkedCopy>,
+);
+
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
@@ -170,6 +175,8 @@ pub struct Library {
     texts: Texts,
     /// What the acts left in their files.
     left: HashMap<String, Option<Vec<u8>>>,
+    /// Each Undo owns its copy. Several can have changed the same package rule.
+    linked: HashMap<PathBuf, Vec<LinkedOffer>>,
     pub loaded: Option<Loaded>,
     pending: Option<CatalogueRead<Loaded>>,
     load_key: Option<LoadKey>,
@@ -206,8 +213,8 @@ pub struct Library {
     pub draft: TextDraft,
     parsed: RefCell<Option<(Revision, Arc<Parsed>)>>,
     pub disk: Option<DiskChange>,
-    /// The last failed check or save of this draft.
-    failed: Option<entry::Failure>,
+    /// What the open editor knows about the last file check or save.
+    draft_check: Option<entry::DraftCheck>,
     just_saved: bool,
     repairs: Kept<(usize, Revision), Arc<Vec<Repair>>>,
     broken_lines: Kept<(Revision, u64), Vec<usize>>,
@@ -310,10 +317,12 @@ impl Library {
         words: String,
         label: String,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
-    ) {
+    ) -> design::ResultOrder {
         self.leave(&object);
         let undo = self.undoes(files, undo);
-        self.acts.done(object, words, label, undo);
+        let id = design::ResultOrder::step(design::HasUndo::Now);
+        self.acts.done_at(id, object, words, label, undo);
+        id
     }
 
     /// A delete keeps its own copy for Undo, even if the DM empties the Trash or reuses the path.
@@ -358,13 +367,48 @@ impl Library {
                     .filter_map(|file| file.strip_prefix(&owner.root).ok());
                 owner.check_undo(campaigns, paths)?;
             }
-            undo(library, campaigns)
+            undo(library, campaigns)?;
+            // A second Ctrl+Z can arrive before the catalogue reloads.
+            for path in &files {
+                library.check_linked_hosts(Some(path));
+            }
+            Ok(())
         }
     }
 
     /// Remember what an act left in its file: the result ends when the file changes.
     fn leave(&mut self, object: &str) {
         self.left.insert(object.to_owned(), fs::read(object).ok());
+    }
+
+    /// Another act can restore the exact package rule. The copy itself
+    /// belongs to this step alone: replacing it ends the offer for good.
+    fn check_linked_hosts(&mut self, saved: Option<&Path>) {
+        let mut check = |host: &Path, copies: &mut Vec<LinkedOffer>| {
+            copies.retain(|(id, copy)| {
+                let Some(copy) = copy.upgrade() else {
+                    return false;
+                };
+                match copy.changed_file() {
+                    Some(file) if file != host => {
+                        self.acts.forget(*id);
+                        return false;
+                    }
+                    changed => self.acts.set_suspended(*id, changed.is_some()),
+                }
+                true
+            });
+        };
+        if let Some(path) = saved {
+            if let Some(copies) = self.linked.get_mut(path) {
+                check(path, copies);
+            }
+        } else {
+            self.linked.retain(|host, copies| {
+                check(host, copies);
+                !copies.is_empty()
+            });
+        }
     }
 
     /// A link update or a repair can touch both package and campaign files. Check
@@ -682,6 +726,7 @@ impl Library {
                 let _ = campaigns.rename_module(module.id, name.to_owned());
             }
         }
+        self.check_linked_hosts(None);
         self.left.retain(|object, bytes| {
             // A delete keeps its Undo even when another file takes its place.
             let same = bytes.is_none()
@@ -1168,7 +1213,7 @@ impl Library {
                     RepairTarget::Campaign(file) => match loaded.campaign_to_repair(&file) {
                         Some(at) if self.load_error.is_none() => at,
                         _ => return self.acts.refuse(format!(
-                            "Splat cannot confirm that {} is the campaign file. Check Packages again.",
+                            "Splat cannot confirm that {} is the campaign file. Check Campaign → Packages again.",
                             file.1
                         )),
                     },

@@ -85,6 +85,10 @@ pub struct Packages {
     pub creation: NewPackage,
     /// The folder to add is a copy of this registered package.
     pub copy: Option<Module>,
+    /// While the folder is being retyped, remember whose name is in the field.
+    /// Only a fresh read can put a package back in `copy` for registration.
+    #[serde(skip)]
+    previous_copy: Option<Module>,
     /// Keep the folder's claims while the form waits for a retry.
     #[serde(skip)]
     _reader: Option<content::CampaignReader>,
@@ -441,7 +445,9 @@ impl Library {
         if self.package.path != words {
             self.package.path = words.to_owned();
             self.package.refused = None;
-            self.package.copy = None;
+            if let Some(copy) = self.package.copy.take() {
+                self.package.previous_copy = Some(copy);
+            }
             self.package._reader = None;
             self.package.naming = false;
         }
@@ -545,7 +551,13 @@ impl Library {
         let module = local_module(path)?;
         let known = campaigns.registered_module(module.id);
         if let Some(original) = known.filter(|known| known.path != module.path) {
-            self.package.copy_name = format!("{} copy", original.name);
+            let retry =
+                self.package.previous_copy.take().is_some_and(|previous| {
+                    previous.id == module.id && previous.path == module.path
+                });
+            if !retry {
+                self.package.copy_name = format!("{} copy", original.name);
+            }
             self.package.naming = false;
             let open = campaigns.active_id();
             let mut users = campaigns_that_choose(original, campaigns).into_iter();
