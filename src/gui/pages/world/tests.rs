@@ -3423,9 +3423,9 @@ fn world_fields_are_written_in_place() {
         shell.press("enter");
         shell.reload_index(None);
 
-        for (field, prefix, choice) in [
-            ("Tags", "bridge", "bridgekeeper"),
-            ("Aliases", "Bridge", "Bridgekeeper"),
+        for (field, prefix, choice, other) in [
+            ("Tags", "bridge", "bridgekeeper", "harbor"),
+            ("Aliases", "Bridge", "Bridgekeeper", "Harbor"),
         ] {
             shell.click(format!("Change {field}").as_str());
             let tail = r";  East\; West; River";
@@ -3435,7 +3435,7 @@ fn world_fields_are_written_in_place() {
             let typed = format!("{prefix}k{tail}");
             let arrow = format!("Suggestions for {field}");
             shell.click(arrow.as_str());
-            shell.expect_no_target("Harbor", "the item at the caret filters the list");
+            shell.expect_no_target(other, "the item at the caret filters the list");
             shell.expect_unclipped(choice);
             shell.press("enter ctrl-a ctrl-c");
             shell.expect_clipboard(&format!("{choice}{tail}"), "complete only the first item");
