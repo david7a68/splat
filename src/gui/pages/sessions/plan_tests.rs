@@ -836,8 +836,40 @@ fn a_saved_run_is_deleted_from_its_row() {
     assert_eq!(files, [&*original; 2]);
 
     fs::remove_file(&copy).unwrap();
-    shell.click_through(&["More actions for Bridge Ambush", "Delete the saved fight"]);
+    let delete = ["More actions for Bridge Ambush", "Delete the saved fight"];
+    shell.without_trash(|shell| {
+        shell.click_through(&delete);
+        assert_eq!(fs::read(&path).unwrap(), original, "a question first");
+        shell.capture("plan-resume-sync__delete-for-good__1200x800");
+        shell.click("Keep the file");
+        assert_eq!(fs::read(&path).unwrap(), original);
+        // The answer is for the fight in the question only.
+        shell.click_through(&delete);
+        let outside = [original.as_slice(), b"\n"].concat();
+        fs::write(&path, &outside).unwrap();
+        shell.click("Delete for good");
+        assert_eq!(fs::read(&path).unwrap(), outside);
+        shell.expect_contains("The saved fight changed.");
+        fs::write(&path, &original).unwrap();
+        shell.update_and_notify(|root| {
+            read_fights(&mut root.app);
+        });
+        shell.click_through(&delete);
+        shell.click("Delete for good");
+        assert!(!path.exists());
+        let undo = shell.target_starting("Undo delete fight “Bridge Ambush”");
+        shell.click(&undo);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    });
+    let trashed = shell.home().join(".data/Trash/files");
+    let trashed = trashed.join(path.file_name().unwrap());
+    shell.click_through(&delete);
     assert!(!path.exists());
+    assert_eq!(
+        fs::read(&trashed).ok().as_ref(),
+        Some(&original),
+        "the Log and the notes are in the Trash"
+    );
     shell.expect_no_target("Resume fight: Bridge Ambush", "its run is gone");
     let undo = shell.target_starting("Undo delete fight “Bridge Ambush”");
     let deletion = shell.read_app(|app| app.sessions.acts.of(path.display()).unwrap().id);
@@ -852,6 +884,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     shell.press("escape");
     shell.click_through(&["Recent actions", &undo]);
     assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(!trashed.exists(), "Undo clears the Trash copy");
     shell.expect_unclipped("Resume fight: Bridge Ambush");
     shell.expect_focus(menu);
     assert!(shell.read_app(|app| app.sessions.acts.pending_redo(deletion)));

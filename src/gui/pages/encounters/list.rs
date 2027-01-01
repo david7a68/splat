@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::EncounterSection as Section;
-use crate::encounter_run::WordsClock;
+use crate::encounter_run::{RunTarget, WordsClock};
 use crate::encounters::RESUME_FIGHT;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
@@ -385,6 +385,7 @@ fn act_now(root: &mut SplatRoot, action: ListAction) {
         }
     }
     match action {
+        ListAction::Delete(target) => return delete_fight(root, target),
         ListAction::StartDraft(id) => {
             return fight::draft(root, id, false, move |root| apply(root, action));
         }
@@ -399,6 +400,20 @@ fn act_now(root: &mut SplatRoot, action: ListAction) {
         _ => return apply(root, action),
     }
     fight::launch(root, None, move |root, _| apply(root, action));
+}
+
+fn delete_fight(root: &mut SplatRoot, target: RunTarget) {
+    let Some(active) = root.app.campaigns.active_campaign() else {
+        return;
+    };
+    match root.app.encounters.run_deletion(&target, &active) {
+        Ok(plan) => root.delete_note(plan, move |root, plan| {
+            if let Err(why) = root.app.encounters.delete_run(&target, plan, &active) {
+                root.app.encounters.acts.refuse(why);
+            }
+        }),
+        Err(why) => root.app.encounters.acts.refuse(why),
+    }
 }
 
 fn answer(root: &mut SplatRoot) {

@@ -50,6 +50,11 @@ impl Step {
         }
     }
 
+    /// A roll on a table changes no row, and its result is only in this file's Log.
+    pub fn only_in_log(&self) -> bool {
+        self.rows.is_empty() && !self.log.1.is_empty()
+    }
+
     /// The first row that this step added.
     pub fn added(&self) -> Option<usize> {
         let mut rows = self.rows.iter();

@@ -383,6 +383,23 @@ fn shown(party: &ByHand) -> Option<Uuid> {
     party.form.as_ref()?.id()
 }
 
+/// Answers the question of a disk without Trash, as the page does.
+fn delete(party: &mut ByHand, id: Uuid) {
+    if let Some(plan) = party.deletion(id) {
+        party.delete(id, &plan.confirmed());
+    }
+}
+
+/// A Trash in `data`, and the files that it holds.
+fn trash_in(data: &Path) -> PathBuf {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    set_test_trash(TestTrash {
+        data: Some(data.to_owned()),
+        top: None,
+    });
+    data.join("Trash/files")
+}
+
 fn undo(party: &mut ByHand, object: impl ToString) -> Option<String> {
     let id = party.acts.of(object.to_string()).unwrap().id;
     crate::design::acts::undo(party, |party| &mut party.acts, id)
@@ -468,7 +485,7 @@ fn an_outside_change_stays_until_the_dm_chooses() {
             assert!(read.other_campaigns.contains("Characters/Ana.md"));
             std::fs::write(changed, "").unwrap();
         }
-        party.delete(bex);
+        delete(&mut party, bex);
         party.save();
         assert_eq!(
             (
@@ -647,7 +664,7 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     let bytes = std::fs::read(&file).unwrap();
     let outside = [bytes.as_slice(), b"\nNew words.\n"].concat();
     std::fs::write(&file, &outside).unwrap();
-    party.delete(ana);
+    delete(&mut party, ana);
     assert_eq!(
         std::fs::read(&file).unwrap(),
         outside,
@@ -656,14 +673,28 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     // A second note of Ana (a sync conflict): Delete removes neither.
     let copy = root.path().join("Characters/Ana (conflict).md");
     std::fs::write(&copy, &outside).unwrap();
-    party.delete(ana);
+    delete(&mut party, ana);
     assert!(file.exists() && copy.exists());
     std::fs::remove_file(&copy).unwrap();
     party.reload();
     let bex = add(&mut party, "Bex");
-    party.delete(ana);
+    // The answer is for the words that the question showed.
+    let plan = party.deletion(ana).unwrap();
+    assert!(plan.needs_confirmation());
+    party.delete(ana, &plan);
+    assert_eq!(std::fs::read(&file).unwrap(), outside, "no answer yet");
+    std::fs::write(&file, &bytes).unwrap();
+    party.reload();
+    party.delete(ana, &plan.confirmed());
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "other words");
+    std::fs::write(&file, &outside).unwrap();
+    party.reload();
+    let data = tempfile::tempdir().unwrap();
+    let trashed = trash_in(data.path()).join("Ana.md");
+    delete(&mut party, ana);
     assert!(!file.exists());
-    party.delete(bex);
+    assert_eq!(std::fs::read(&trashed).unwrap(), outside);
+    delete(&mut party, bex);
     std::fs::write(&file, "Other words.\n").unwrap();
     assert!(undo(&mut party, ana).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
@@ -691,8 +722,10 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     }
     std::fs::remove_file(&game).unwrap();
     std::fs::remove_file(file.with_file_name("Cal.md")).unwrap();
+    assert!(trashed.exists(), "a refused Undo keeps the Trash copy");
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
+    assert!(!trashed.exists() && trashed.with_file_name("Bex.md").exists());
     assert_eq!(party.members().len(), 1, "Bex stays deleted");
     assert_eq!(
         crate::content::work::folders_walked(),
@@ -718,8 +751,9 @@ fn undo_follows_the_open_campaign_when_its_folder_moves() {
     let ana = add(&mut party, "Ana");
     let path = "Characters/Ana.md";
     let seen = fs::read(root.join(path)).unwrap();
-    party.delete(ana);
-    assert!(!root.join(path).exists());
+    let trashed = trash_in(&dir.path().join("Home")).join("Ana.md");
+    delete(&mut party, ana);
+    assert!(!root.join(path).exists() && trashed.exists());
 
     // A different campaign now uses the old location.
     fs::rename(&root, &moved).unwrap();
@@ -732,6 +766,7 @@ fn undo_follows_the_open_campaign_when_its_folder_moves() {
         "Undo wrote into the previous folder"
     );
     assert_eq!(fs::read(moved.join(path)).unwrap(), seen);
+    assert!(!trashed.exists());
     assert!(party.member(ana).is_some());
     assert_eq!(
         opening, 1,

@@ -581,7 +581,8 @@ name and all the details. A new roll in that note ends this Undo.
 ### Manage planned fights
 
 Use **Resume fight** to reopen a saved fight. Its menu offers **Start another fight**
-and **Delete the saved fight**, with Undo for deletion. **Remove from plan**
+and **Delete the saved fight**, which moves its file to the system Trash and has
+Undo. If the disk has no Trash, confirm **Delete for good**. **Remove from plan**
 removes the plan link and keeps the words around it. To put the fight or group
 back, use the named **Undo** in the result or open **Recent actions**.
 Open a played fight for its final HP, **Log**, **Whole run** and **Timeline** links.

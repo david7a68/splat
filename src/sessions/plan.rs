@@ -19,6 +19,7 @@ use crate::{
     world::SceneSession,
 };
 use splat::content::links::{Inside, same_name};
+use splat_campaign::file_batch::NoteDeletion;
 use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, PlanRetry, SceneLog};
@@ -1737,16 +1738,40 @@ impl Sessions {
         Some(SceneSession { id: session, link })
     }
 
-    pub fn delete_run(&mut self, target: &RunTarget, book: &Book, plan: &Plan<'_>) {
+    fn removable_run<'a>(
+        &self,
+        target: &RunTarget,
+        book: &Book,
+        plan: &'a Plan<'_>,
+    ) -> Result<&'a SavedRunInfo, String> {
         if target.id.is_some() && target.id == book.open_id() {
-            return self.acts.refuse("Close this fight first.");
+            return Err("Close this fight first.".into());
         }
-        let Some(campaign) = self.campaign_id() else {
-            return;
-        };
-        let directory = plan.run_directory.as_deref();
-        let run = target.verify(plan.saved_runs, directory, campaign);
-        let deleted = match run.and_then(DeletedRun::delete) {
+        let campaign = self.campaign_id().ok_or("Open the campaign first.")?;
+        target.verify(plan.saved_runs, plan.run_directory.as_deref(), campaign)
+    }
+
+    pub fn run_deletion(
+        &mut self,
+        target: &RunTarget,
+        book: &Book,
+        plan: &Plan<'_>,
+    ) -> Option<NoteDeletion> {
+        let run = self.removable_run(target, book, plan);
+        run.and_then(DeletedRun::plan)
+            .map_err(|why| self.acts.refuse(why))
+            .ok()
+    }
+
+    pub fn delete_run(
+        &mut self,
+        target: &RunTarget,
+        deletion: &NoteDeletion,
+        book: &Book,
+        plan: &Plan<'_>,
+    ) {
+        let run = self.removable_run(target, book, plan);
+        let deleted = match run.and_then(|run| DeletedRun::delete(run, deletion)) {
             Ok(deleted) => deleted,
             Err(why) => return self.acts.refuse(why),
         };

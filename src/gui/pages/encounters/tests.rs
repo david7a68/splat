@@ -1634,14 +1634,45 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.capture("encounter-row-acts__02-delete-fight__1200x800");
     shell.press("escape");
     assert_eq!(runs(&mut shell), saved);
+    let fight = shell.read_app(|app| {
+        let mut runs = app.encounters.paused_runs();
+        runs.find(|run| run.encounter == "Bridge Ambush")
+            .unwrap()
+            .path
+            .clone()
+    });
+    let trashed = shell.home().join(".data/Trash/files");
+    let trashed = trashed.join(fight.file_name().unwrap());
+    let kept = std::fs::read(&fight).unwrap();
     shell.press("delete");
     shell.click("Delete the fight");
     assert_eq!(runs(&mut shell), saved - 1);
+    assert_eq!(
+        std::fs::read(&trashed).ok().as_ref(),
+        Some(&kept),
+        "the Log and the notes are in the Trash"
+    );
     assert_eq!(active(&mut shell).as_deref(), Some("Ambush at the Ropes"));
     shell.expect_words("Deleted the saved fight of “Bridge Ambush”.");
     undo_recent(&mut shell, "Undo delete fight “Bridge Ambush”");
     assert_eq!(runs(&mut shell), saved);
     assert_eq!(active(&mut shell).as_deref(), Some("Bridge Ambush"));
+    assert_eq!(std::fs::read(&fight).unwrap(), kept);
+    assert!(!trashed.exists(), "Undo clears the Trash copy");
+    shell.without_trash(|shell| {
+        for (answer, left) in [("Keep the file", saved), ("Delete for good", saved - 1)] {
+            shell.click("Select Bridge Ambush");
+            shell.press("delete");
+            shell.click("Delete the fight");
+            assert_eq!(std::fs::read(&fight).unwrap(), kept, "a question first");
+            shell.expect_unclipped("Keep the file");
+            shell.click(answer);
+            assert_eq!(runs(shell), left, "{answer}");
+        }
+        assert!(!fight.exists() && !trashed.exists());
+        undo_recent(shell, "Undo delete fight “Bridge Ambush”");
+        assert_eq!(std::fs::read(&fight).unwrap(), kept);
+    });
 
     // The menu button of a row chooses the row, so the next key of the list is for that row.
     shell.click("Select Mill Raid");

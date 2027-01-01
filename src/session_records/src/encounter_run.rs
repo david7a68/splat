@@ -1,6 +1,6 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
 use crate::saved_runs::{Observation, SavedRuns};
-use splat_campaign::file_batch::{self, Print, Refusal};
+use splat_campaign::file_batch::{self, DeletedNote, NoteDeletion, Print, Refusal};
 use splat_combat::encounter_run::{read_saved, read_saved_bytes};
 use splat_content::file_fault::{FileFault, Kind};
 use std::fs;
@@ -290,8 +290,7 @@ impl RunTarget {
 }
 
 pub struct DeletedRun {
-    path: PathBuf,
-    bytes: Vec<u8>,
+    file: DeletedNote,
     saved_at: Option<std::time::SystemTime>,
     pub encounter: String,
     pub unsent: Vec<String>,
@@ -313,16 +312,20 @@ impl DeletedRun {
         format!("Undo delete fight “{}”", self.encounter)
     }
 
-    pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
-        let changed = || Refusal::Changed.words(&info.path);
-        let seen = info.seen.as_ref().ok_or_else(changed)?;
+    pub fn plan(info: &SavedRunInfo) -> Result<NoteDeletion, String> {
+        Ok(NoteDeletion::new(&info.path, Self::seen(info)?))
+    }
+
+    fn seen(info: &SavedRunInfo) -> Result<Print, String> {
+        info.seen.ok_or_else(|| Refusal::Changed.words(&info.path))
+    }
+
+    pub fn delete(info: &SavedRunInfo, plan: &NoteDeletion) -> Result<Self, String> {
+        let seen = Self::seen(info)?;
         let meta = fs::metadata(&info.path);
         let saved_at = meta.and_then(|meta| meta.modified()).ok();
-        let bytes = file_batch::remove_seen(&info.path, seen);
-        let bytes = bytes.map_err(|why| why.words(&info.path))?;
         Ok(Self {
-            path: info.path.clone(),
-            bytes,
+            file: plan.delete(&info.path, &seen)?,
             saved_at,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
@@ -330,10 +333,13 @@ impl DeletedRun {
     }
 
     pub fn restore(&self) -> Result<(), String> {
-        let made = file_batch::create_dated(&self.path, &self.bytes, self.saved_at);
+        let path = self.file.path();
+        let made = self
+            .file
+            .undo_by(|bytes| file_batch::create_dated(path, bytes, self.saved_at));
         made.map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => Refusal::Exists.words(&self.path),
-            _ => splat_content::file_fault::on_write(&self.path)(error),
+            std::io::ErrorKind::AlreadyExists => Refusal::Exists.words(path),
+            _ => splat_content::file_fault::on_write(path)(error),
         })
     }
 }

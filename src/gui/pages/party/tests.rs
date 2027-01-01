@@ -1767,9 +1767,16 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     assert_eq!(std::fs::read(ana).ok().as_ref(), Some(&ana_bytes));
     shell.replace_in("Name", "Bram Oakes");
     let id = shell.read_app(|app| app.party.by_hand.members()[0].id);
+    let trashed = shell.home().join(".data/Trash/files");
+    let trashed = trashed.join(ana.file_name().unwrap());
     focus_ribbon(shell);
     shell.press("home delete");
     shell.expect_words("Deleted “Ana Brightwater”.");
+    assert_eq!(
+        std::fs::read(&trashed).ok().as_ref(),
+        Some(&ana_bytes),
+        "the words are in the Trash"
+    );
     assert!(!in_lookup(shell, id), "Lookup lost her");
     assert_eq!(typed_form(shell).name, "Bram Oakes");
     shell.capture("party__20-deleted__960x640");
@@ -1779,6 +1786,24 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         Some(&ana_bytes),
         "the exact bytes"
     );
+    assert!(!trashed.exists(), "Undo clears the Trash copy");
+    shell.without_trash(|shell| {
+        for answer in ["Keep the file", "Delete for good"] {
+            focus_ribbon(shell);
+            shell.press("home delete");
+            let kept = std::fs::read(ana).ok();
+            assert_eq!(kept.as_ref(), Some(&ana_bytes), "a question first");
+            if answer == "Keep the file" {
+                shell.expect_unclipped("Delete for good");
+                shell.capture("party-by-hand__delete-for-good__960x640");
+            }
+            shell.click(answer);
+            assert_eq!(ana.exists(), answer == "Keep the file");
+        }
+        assert!(!trashed.exists());
+        shell.click("Undo delete Ana Brightwater");
+        assert_eq!(std::fs::read(ana).ok().as_ref(), Some(&ana_bytes));
+    });
     assert!(in_lookup(shell, id), "Undo gives her back to Lookup");
     assert_eq!(typed_form(shell).name, "Bram Oakes");
     shell.target_starting("Ana Brightwater · Guest · ");

@@ -876,6 +876,41 @@ impl Files {
         Ok(())
     }
 
+    /// Undo puts a removed canvas back. Redo moves it to the Trash again. `gone` is its deletion
+    /// while the file is away.
+    pub fn swap_removed_canvas(
+        &mut self,
+        act: &mut Arc<batch::FileAct>,
+        gone: &mut Option<batch::DeletedNote>,
+    ) -> Result<(), String> {
+        let campaign = self
+            .campaign
+            .as_ref()
+            .ok_or("Open the campaign of this canvas first.")?;
+        crate::canvas::check_changes(campaign.place(), act.files())?;
+        let batch::Change {
+            path,
+            before,
+            after,
+        } = &act.files()[0];
+        if let Some(deleted) = gone {
+            deleted.undo()?;
+            let back = batch::FileAct::completed(vec![batch::Change {
+                path: path.clone(),
+                before: None,
+                after: before.clone(),
+            }]);
+            (*act, *gone) = (Arc::new(back), None);
+        } else {
+            let seen = batch::Print::of(after.as_deref().expect("the canvas that came back"));
+            let plan = batch::NoteDeletion::new(path, seen)
+                .again("Remove canvas", splat_content::file_fault::shown(path))?;
+            let deleted = plan.delete(path, &seen)?;
+            (*act, *gone) = (Arc::new(deleted.act().clone()), Some(deleted));
+        }
+        Ok(())
+    }
+
     fn object(campaign: &Campaign, note: Uuid) -> String {
         format!("{}/{note}", campaign.id)
     }

@@ -1,7 +1,7 @@
 //! What the session's note cannot do in its own lines: the Add strip, the session's events, then
 //! the fights and groups of its plan, in the order of the note.
 use super::{id, with_plan};
-use crate::encounter_run::{PlanPlace, SavedRunInfo, Standing};
+use crate::encounter_run::{PlanPlace, RunTarget, SavedRunInfo, Standing};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::timeline::{self, checks, detail, notes};
 use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
@@ -66,6 +66,20 @@ fn on(
     Box::new(kit::clicked(cx, move |root| {
         with_plan(root, |sessions, _, book, plan| change(sessions, book, plan));
     }))
+}
+
+fn delete_fight(root: &mut SplatRoot, run: &RunTarget) {
+    let plan = with_plan(root, |sessions, _, book, plan| {
+        sessions.run_deletion(run, book, plan)
+    });
+    if let Some(deletion) = plan.flatten() {
+        let run = run.clone();
+        root.delete_note(deletion, move |root, deletion| {
+            with_plan(root, |sessions, _, book, plan| {
+                sessions.delete_run(&run, deletion, book, plan)
+            });
+        });
+    }
 }
 
 pub(super) fn action(key: impl std::fmt::Display, words: &'static str) -> kit::Button {
@@ -741,9 +755,7 @@ impl Draw<'_> {
             kit::MenuItem::new(crate::encounters::DELETE_FIGHT)
                 .blocked(blocked)
                 .removal()
-                .on_click(on(cx, move |sessions, book, plan| {
-                    sessions.delete_run(&run, book, plan)
-                }))
+                .on_click(kit::clicked(cx, move |root| delete_fight(root, &run)))
         });
         another.into_iter().chain(delete).collect()
     }

@@ -2627,10 +2627,13 @@ write and names the file (`<file> changed on disk. No outside edit was replaced.
 is gone, keep the draft and ask the DM what to do. A change of several files, or an Undo, has no new words
 to save: refuse it and name the file. A change of several files writes all of them or none.
 
-Move a deleted encounter, group, template, Library entry or World note to the Trash. On a disk without
-Trash, show the path and put the keyboard on **Keep the file**. **Delete for good** applies only to
-that file and version. Both ways have Undo while the campaign stays open. If a move to the Trash fails,
-keep the file and say why.
+Move a deleted encounter, group, template, Library entry, World note, saved fight, canvas or character
+made by hand to the Trash. On a disk without Trash, show the path and put the keyboard on **Keep the
+file**. **Delete for good** applies only to that file and version. Both ways have Undo while the campaign
+stays open. Undo also clears the copy in the Trash. If a move to the Trash fails, keep the file and say
+why. An encounter, a group, a saved fight and a canvas also have Redo, which moves the file to the Trash
+again. On a disk without Trash, Redo keeps the file and tells the DM to choose the command again. Use
+`file_batch::NoteDeletion` for each of these files.
 
 A single session note also goes to the Trash with Undo. Ask first when the disk has no Trash or when
 several files share the session's ID. Name the files that go and what stays.
@@ -3045,7 +3048,8 @@ Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctr
 a missing board, leave the keyboard on the picker. Put a name error just under the name
 field, which is at most 240 px wide. Say which name is taken or which character cannot be used.
 The canvas menu has **Rename canvas…**, **Duplicate canvas…**, **Reload canvases**
-and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
+and **Remove canvas**, which moves the file and its text cards to the [Trash](#files-and-recovery), keeps all
+World notes and has an Undo. A name field keeps its words only while it
 is open.
 
 **Duplicate canvas…** makes a second file with the exact contents of the saved canvas and opens it. The name starts
@@ -3882,7 +3886,8 @@ refuses when the file changed, when a saved fight uses the copy, or when the ID 
 
 After a delete the next row of the same group is the choice, else the one before it, else another row of the same
 section. A section with no rows left has no choice, so the key never goes on to a fight in progress. Undo chooses
-the row that came back. Delete on a fight in progress asks first.
+the row that came back. Delete on a fight in progress asks first, also when the disk has a
+[Trash](#files-and-recovery).
 
 `Rename…` (F2) asks for the name in a dialog. The file keeps its path. A link in a session note that says the old
 name gets the path, and keeps the words that the DM reads. When more than one note has the old name and a plan
@@ -6718,8 +6723,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
 - When the note changes on disk, refresh a clean form. Under unsaved values, keep both: show `On disk: …` beside
   each field that differs, with `Keep my edits` or `Load the file`. The message explains that Undo after loading
   restores the DM’s draft. When the note is gone, `Keep my edits` saves the character again.
-- Discard and `Delete character` give a result with Undo, one for each character. Delete removes the note only
-  while it holds the bytes Splat read, and Undo writes them back only while no other note stands there.
+- Discard and `Delete character` give a result with Undo, one for each character. Delete moves the note to the
+  [Trash](#files-and-recovery) only while it holds the words Splat read, and Undo writes the same bytes back
+  only while no other note stands there.
 - Two notes with one id are both named as faults, and neither is a member until one is left.
 - A warning about one note offers `Show file`. If Splat cannot confirm that this campaign owns
   `Characters`, Party leaves the folder alone and offers `Open folder`.

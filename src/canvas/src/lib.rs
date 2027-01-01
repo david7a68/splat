@@ -4,7 +4,9 @@ use crate::design::memo::{Revised, Revision};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use splat_campaign::changes::Receipt;
-use splat_campaign::file_batch::{Change, FileAct, Print, Refusal, held};
+use splat_campaign::file_batch::{
+    Change, DeletedNote, FileAct, NoteDeletion, Print, Refusal, held, holds,
+};
 use splat_content::{content, file_fault::FileFault};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -461,6 +463,8 @@ pub struct Wrote {
     pub text: Option<Arc<str>>,
     /// The links that followed a rename.
     pub links: Option<LinkEdits>,
+    /// The canvas that a removal took away.
+    pub gone: Option<DeletedNote>,
 }
 
 impl Wrote {
@@ -906,6 +910,7 @@ impl Board {
             undo: format!("Undo {verb} {object}"),
             text,
             links: None,
+            gone: None,
         });
     }
 
@@ -964,16 +969,22 @@ impl Board {
         Ok(file)
     }
 
-    pub fn remove(&mut self) -> Result<(), String> {
-        let files = vec![self.removal()];
-        check_changes((self.owner, self.root()), &files)?;
-        let act = FileAct::write(files)?;
+    pub fn deletion(&self) -> Result<NoteDeletion, String> {
+        check_changes((self.owner, self.root()), &[self.removal()])?;
+        holds(&self.path, Some(&self.bytes)).map_err(|why| why.words(&self.path))?;
+        Ok(NoteDeletion::new(&self.path, Print::of(&self.bytes)))
+    }
+
+    pub fn remove(&mut self, plan: &NoteDeletion) -> Result<(), String> {
+        check_changes((self.owner, self.root()), &[self.removal()])?;
+        let gone = plan.delete(&self.path, &Print::of(&self.bytes))?;
         self.record(
-            act,
+            gone.act().clone(),
             ("Removed", "remove"),
             &format!("“{}”", self.name),
             None,
         );
+        self.wrote.as_mut().expect("the removal").gone = Some(gone);
         Ok(())
     }
 
@@ -2420,8 +2431,15 @@ mod tests {
     #[test]
     fn removal_and_undo_wait_for_the_canvas_folder_to_come_back() {
         use content::work::folders_walked;
+        use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
 
         let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let trashed = data.path().join("Trash/files/Votes.canvas");
+        set_test_trash(TestTrash {
+            data: Some(data.path().to_owned()),
+            top: None,
+        });
         let campaign = Campaign::local(Uuid::from_u128(77), "Sample", root.path());
         let mut files = Files::default();
         files.follow(Some(&campaign), None, false);
@@ -2429,6 +2447,7 @@ mod tests {
         let mut created = board.wrote.take().unwrap().act;
         campaign.read_folder().unwrap();
         let walks = folders_walked();
+        let plan = board.deletion().unwrap();
         let restore = take_folder(root.path());
         let refused = files.swap_canvas(&mut created);
         assert!(
@@ -2436,29 +2455,45 @@ mod tests {
             "Undo create must keep another campaign’s board"
         );
         assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
-        let refused = board.remove();
-        assert!(
-            board.path.exists(),
-            "Remove must keep another campaign’s board"
-        );
-        assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
+        for refused in [board.deletion().map(drop), board.remove(&plan)] {
+            assert!(
+                board.path.exists(),
+                "Remove must keep another campaign’s board"
+            );
+            assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
+        }
         assert!(Board::create(campaign.place(), "Raft").is_err());
         assert!(!root.path().join("Canvases/Raft.canvas").exists());
         restore();
-        board.remove().unwrap();
-        let mut removed = board.wrote.take().unwrap().act;
+        outside::create(&board.path, "{}").unwrap();
+        let refused = [board.deletion().map(drop), board.remove(&plan)];
+        assert!(refused.iter().all(Result::is_err));
+        assert_eq!(fs::read(&board.path).unwrap(), b"{}", "an outside change");
+        outside::create(&board.path, &board.bytes).unwrap();
+        board.remove(&plan).unwrap();
+        let Wrote { act, gone, .. } = board.wrote.take().unwrap();
+        let (mut removed, mut gone) = (act, gone);
+        assert_eq!(fs::read(&trashed).unwrap(), board.bytes);
         let restore = take_folder(root.path());
-        let refused = files.swap_canvas(&mut removed);
+        let refused = files.swap_removed_canvas(&mut removed, &mut gone);
         assert!(
             !board.path.exists(),
             "Undo remove would put the board in another campaign"
         );
         assert!(refused.is_err_and(|why| why.contains("Canvases/Votes.canvas")));
         restore();
-        files.swap_canvas(&mut removed).unwrap();
+        let mut swap = || files.swap_removed_canvas(&mut removed, &mut gone);
+        swap().unwrap();
         assert_eq!(fs::read(&board.path).unwrap(), board.bytes);
-        files.swap_canvas(&mut removed).unwrap();
+        assert!(!trashed.exists(), "Undo clears the Trash copy");
+        swap().unwrap();
         assert!(!board.path.exists(), "Redo removes the board");
+        assert_eq!(fs::read(&trashed).unwrap(), board.bytes);
+        swap().unwrap();
+        // A disk without Trash asks each time, and Redo cannot ask.
+        set_test_trash(TestTrash::default());
+        assert!(swap().is_err_and(|why| why.contains("Choose Remove canvas again")));
+        assert_eq!(fs::read(&board.path).unwrap(), board.bytes);
         assert_eq!(
             folders_walked(),
             walks,

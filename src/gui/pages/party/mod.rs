@@ -314,6 +314,14 @@ fn hp_source(root: &SplatRoot, member: Uuid) -> Option<String> {
     glances(root).get(at)?.source_label(true)
 }
 
+fn delete_member(root: &mut SplatRoot, id: Uuid) {
+    if let Some(plan) = root.app.party.by_hand.deletion(id) {
+        root.delete_note(plan, move |root, plan| {
+            root.app.party.by_hand.delete(id, plan)
+        });
+    }
+}
+
 fn source_line(from: String) -> gpui::Div {
     kit::text::one_line(crate::gui::theme::Type::Small, colors().muted, from)
 }
