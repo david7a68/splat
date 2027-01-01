@@ -9846,6 +9846,7 @@ fn the_ends_of_an_arrow_move_by_drag() {
     let card = at(&mut shell, "Low");
     hover(&mut shell, card.center());
     shell.capture("world-canvas__dots-on-arrows__1200x800");
+    let picture = shell.screenshot();
     for side in ["top", "right", "bottom", "left"] {
         let dot = shell.expect_unclipped(&format!("Drag from {side} of Low"));
         let off = dot.center() - card.center();
@@ -9855,7 +9856,62 @@ fn the_ends_of_an_arrow_move_by_drag() {
             off.y
         };
         assert!(off.abs() <= px(1.), "{side}: {dot:?} beside {card:?}");
+        let out = match side {
+            "top" => point(card.center().x, card.top() - XS),
+            "right" => point(card.right() + XS, card.center().y),
+            "bottom" => point(card.center().x, card.bottom() + XS),
+            _ => point(card.left() - XS, card.center().y),
+        };
+        let inside = gpui::Bounds::centered_at(out, gpui::size(px(2.), px(2.)));
+        let accent = crate::gui::theme::colors().accent;
+        assert!(
+            shell.paints(&picture, inside, accent),
+            "{side}: one distance"
+        );
     }
+
+    // With the other end out of view, the ring moves inside the board. It leaves the dot free.
+    full["nodes"] = json!([
+        text("Low", 0, 0),
+        text("High", 420, 0),
+        text("Moon", 420, 260),
+        text("Far", 1900, 0)
+    ]);
+    full["edges"] = json!([{"id": "e", "fromNode": "Low", "fromSide": "right", "toNode": "High", "toSide": "left"}]);
+    write(&mut shell, BOARD, &full.to_string());
+    shell.focus_window_again();
+    let area = shell.expect_unclipped("Canvas area");
+    let from = point(px(900.), px(600.));
+    let by = area.left() + px(26.) - at(&mut shell, "High").left();
+    middle_drag(&mut shell, from, from + point(by, px(0.)));
+    let high = at(&mut shell, "High");
+    assert!(
+        (high.left() - area.left() - px(26.)).abs() <= px(1.),
+        "{high:?}"
+    );
+    hover(&mut shell, high.center());
+    let dot = point(high.left() - XS, high.center().y);
+    hover(&mut shell, dot);
+    shell.expect_unclipped("Drag from left of High");
+    shell.capture("world-canvas__dot-at-board-edge__1200x800");
+    let moon = at(&mut shell, "Moon").center();
+    shell.drag(dot, moon);
+    let saved = board(&mut shell);
+    assert_eq!(
+        saved.edges().len(),
+        2,
+        "a drag from a dot draws a new arrow"
+    );
+    assert_eq!(
+        (&*saved.edges()[0].from, &*saved.edges()[0].to),
+        ("Low", "High")
+    );
+    assert_eq!(
+        (&*saved.edges()[1].from, &*saved.edges()[1].to),
+        ("High", "Moon")
+    );
+    shell.press("ctrl-z escape");
+    middle_drag(&mut shell, from + point(by, px(0.)), from);
 
     // The label fits between the cards, but leaves too little room for the handles past the dots.
     // They show once the arrow is selected.

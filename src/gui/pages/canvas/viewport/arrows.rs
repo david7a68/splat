@@ -664,7 +664,7 @@ fn side_at(rect: Rect, at: P) -> Side {
 }
 
 /// From the card to the middle of a ring that is clear of the dot of the card.
-const PAST_DOT: [f64; 2] = [36., 28.];
+const PAST_DOT: [f64; 1] = [36.];
 /// Nearer to the card, where the ring takes the place of the dot.
 const ON_DOT: [f64; 7] = [12., 10., 8., 6., 4., 2., 0.];
 
@@ -727,13 +727,14 @@ fn end_targets(
         .map_or([None; 2], |(a, b)| [Some(a.1), Some(b.1)])
 }
 
-/// The handles that move the ends of the selected arrow and of the one under the pointer, and the
-/// places of those of the selected one.
+/// The handles that move the ends of the selected arrow or else of the one under the pointer, and
+/// their places. They stay clear of `taken`.
 pub(super) fn ends(
     root: &SplatRoot,
     arrows: &Visible,
     revision: Revision,
     view: Rect,
+    (of_selected, taken): (bool, &[Rect]),
     cx: &Context<SplatRoot>,
 ) -> (Vec<AnyElement>, Vec<Rect>) {
     let state = &root.pages.canvas;
@@ -743,36 +744,27 @@ pub(super) fn ends(
     }
     let selected = tab.arrow();
     let chosen = |line: &Line| selected == Some(&line.edge(&tab.board).id);
-    // Where two arrows share an end, the selected one takes its place first.
-    let hot = arrows.hot.map(|i| &arrows.lines[i]);
-    let hot = hot.filter(|line| !chosen(line));
-    let lines = arrows
-        .lines
-        .iter()
-        .find(|l| chosen(l))
-        .into_iter()
-        .chain(hot);
+    // A dot shows when the pointer comes near its card. Under the pointer, a ring in its place
+    // would change a new arrow into a move of this one. Selection asks for the move.
+    let (line, distances) = if of_selected {
+        let line = arrows.lines.iter().find(|l| chosen(l));
+        (line, [&PAST_DOT[..], &ON_DOT].concat())
+    } else {
+        let hot = arrows.hot.map(|i| &arrows.lines[i]);
+        (hot.filter(|line| !chosen(line)), PAST_DOT.to_vec())
+    };
     let mut handles = Vec::new();
-    let mut taken = Vec::new();
-    let mut held = Vec::new();
-    let all = [&PAST_DOT[..], &ON_DOT].concat();
-    for line in lines {
+    let mut places = Vec::new();
+    if let Some(line) = line {
         // The visible words of another arrow keep the press.
         let blocked = |hit: &Rect| {
             let mut others = arrows.lines.iter().filter(|l| l.index() != line.index());
             others.any(|other| other.show && other.words().intersects(hit))
-                || taken.iter().any(|other: &Rect| other.intersects(hit))
+                || taken.iter().any(|other| other.intersects(hit))
         };
         let words = line.show.then(|| line.words());
-        // A dot shows when the pointer comes near its card. Under the pointer, a ring in its place
-        // would change a new arrow into a move of this one. Selection asks for the move.
-        let chosen = chosen(line);
-        let distances = if chosen { &all[..] } else { &PAST_DOT };
-        let targets = end_targets(&line.route, distances, view, blocked, words);
-        taken.extend(targets.into_iter().flatten());
-        if chosen {
-            held.extend(targets.into_iter().flatten());
-        }
+        let targets = end_targets(&line.route, &distances, view, blocked, words);
+        places.extend(targets.into_iter().flatten());
         let edge = line.edge(&tab.board);
         for (start, at) in [true, false].into_iter().zip(targets) {
             let Some(at) = at else { continue };
@@ -822,7 +814,7 @@ pub(super) fn ends(
             handles.push(kit::drag::in_place(handle, drag, begin).into_any_element());
         }
     }
-    (handles, held)
+    (handles, places)
 }
 
 fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
@@ -832,7 +824,7 @@ fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
 }
 
 /// A dot at the middle of each edge, where a new arrow starts. An arrow that is there already goes
-/// under the dot, and a click on the dot still selects it.
+/// under the dot, and a click on the dot still selects it. Gives the dots and the places where they show.
 pub(super) fn handles(
     root: &SplatRoot,
     layout: &Rc<geometry::Layout>,
@@ -841,12 +833,13 @@ pub(super) fn handles(
     (arrows, rings): (&Rc<Visible>, &[Rect]),
     window: &Window,
     cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
+) -> (Vec<AnyElement>, Vec<Rect>) {
     let mut dots = Vec::new();
+    let mut places = Vec::new();
     let state = &root.pages.canvas;
     let tab = state.tab().unwrap();
     if !state.free() || tab.view.motion.is_some() {
-        return dots;
+        return (dots, places);
     }
     let view = Rect::new(P::default() - tab.view.scroll.offset(), layout.room);
     let hot = hovered(layout, cards, tab.view.point(window.mouse_position()));
@@ -895,6 +888,7 @@ pub(super) fn handles(
             if !clear {
                 continue;
             }
+            places.push(shown);
             let revision = layout.revision;
             let seen = arrows.clone();
             let click = cx.listener(move |root, event: &gpui::ClickEvent, _, cx| {
@@ -964,7 +958,7 @@ pub(super) fn handles(
         })
         .into_any_element(),
     );
-    dots
+    (dots, places)
 }
 
 /// The preview takes the place of an arrow whose end moves.

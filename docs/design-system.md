@@ -3301,7 +3301,7 @@ the card, arrow or board under the pointer.
 Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
 Click the line or press Space to select it.
 Show a ring near each end of the selected arrow, past the dot of the card. If the arrow is too short for both, its
-ring takes the place of the dot. The arrow under the pointer shows its rings only where they fit past the dots, so
+ring takes the place of the dot. The arrow under the pointer shows its rings only where they fit past the dots and cover none, so
 a drag from a dot always draws a new arrow. Show the direction
 inside each ring at an arrowhead, also during a drag. Leave room for both targets when placing a short label.
 Try the space beside a vertical line when the cards are close together. A long label can stay
