@@ -181,22 +181,25 @@ impl Layout {
         self.shift + scroll.offset()
     }
 
+    /// The same extent for scrolling and Fit, including minimum-size cards
+    /// and routes that leave the outer sides of the board.
+    fn drawn(&self) -> Rect {
+        let cards = self.grid.all.drawn(self.scale);
+        match self.routes.get() {
+            Some(tree) if !self.grid.edges.is_empty() => cards.union(&tree.bounds()),
+            _ => cards,
+        }
+    }
+
     pub fn place(&mut self, origin: Point<Pixels>, scale: f32, scroll: &ScrollHandle) {
         if self.scale != scale {
             self.routes = Default::default();
         }
         self.scale = scale;
         let margin = point(S, S);
-        let drawn = self.grid.all.drawn(scale);
+        let drawn = self.drawn();
         self.shift = (margin - drawn.origin).max(&origin);
-        let mut end = drawn.bottom_right();
-        if let Some(tree) = self.routes.get()
-            && !self.grid.edges.is_empty()
-        {
-            self.shift = self.shift.max(&(margin - tree.bounds.origin));
-            end = end.max(&tree.bounds.bottom_right());
-        }
-        let end = end + self.shift + margin;
+        let end = drawn.bottom_right() + self.shift + margin;
         self.extent = end.into();
         scroll.set_offset(origin - self.shift);
     }
@@ -237,16 +240,10 @@ impl Layout {
         // Card sizes scale, but the label, arrowhead and separation do not.
         // Measure the actual routes again if the outermost one needs more room.
         let room = self.room.map(|v| (v - S * 2.).max(minimum()));
-        let spread = self.grid.all.spread;
         for attempt in 0..3 {
-            let routes = self
-                .routes
+            self.routes
                 .get_or_init(|| super::arrows::Tree::new(board, self, window));
-            let cards = Rect::new(
-                spread.origin * self.scale,
-                spread.size.map(|v| v * self.scale),
-            );
-            let all = cards.union(&routes.bounds);
+            let all = self.drawn();
             let shrink = (room.width / all.size.width).min(room.height / all.size.height);
             if shrink >= 1. || attempt == 2 {
                 self.place(point(S, S) - all.origin, self.scale, scroll);

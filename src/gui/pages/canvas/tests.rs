@@ -9318,9 +9318,22 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.button_at(at, gpui::MouseButton::Right, Default::default());
         shell.click(Query::menu("Arrow to Bridge toll…"));
         shell.expect_unclipped(Query::menu("Remove arrow"));
+        let menu = probe::layout::menu_bounds().expect("the arrow menu");
+        shell.expect_no_target(
+            "Canvas actions",
+            "the menu already offers the arrow actions",
+        );
         shell.capture(&format!("world-canvas__arrow-in-view-menu__{size}"));
         shell.press("escape");
         shell.expect_accessible_focus(over);
+        let actions = shell.expect_unclipped("Canvas actions");
+        let source = shell.expect_bounds("Canvas card Mara Venn", "the visible end");
+        assert!(
+            (actions.center().x - source.center().x).abs() <= actions.size.width
+                && (actions.center().x - menu.left()).abs() <= actions.size.width,
+            "the actions and menu belong at the visible end: {actions:?}, {menu:?}, {source:?}"
+        );
+        shell.capture(&format!("world-canvas__arrow-in-view-actions__{size}"));
 
         // The colour and the heads, by key. The RGB colour has no tick.
         let owes = rows[0].1;

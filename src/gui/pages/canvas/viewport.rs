@@ -527,11 +527,19 @@ impl State {
         }
     }
 
+    fn arrow_shift(&self, index: usize) -> Option<Point<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let view = Bounds::new(Point::default() - layout.origin(&self.scroll), layout.room);
+        layout.routes.get()?.reveal(index, view.inset(S))
+    }
+
+    pub(super) fn arrow_visible(&self, index: usize) -> bool {
+        self.arrow_shift(index) == Some(Point::default())
+    }
+
     /// Move the board as little as needed to see a part of this arrow.
     fn show_arrow(&mut self, index: usize) {
-        let Some(layout) = &self.layout else { return };
-        let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
-        if let Some(by) = arrows::out_of_view(layout, index, view.inset(S)) {
+        if let Some(by) = self.arrow_shift(index).filter(|by| *by != Point::default()) {
             self.pan(by);
         }
     }
@@ -2450,7 +2458,10 @@ fn render_card(
     let tint = card.color().map(theme::color);
     let mut frame = kit::placed(kit::v_flex(), rect)
         .id(named("card", id))
-        .children((!connecting && super::selected(root) == Some(id)).then(|| kit::layer::keep_clear(super::controls::CARDS)))
+        .children(
+            (!connecting && super::selected(root) == Some(id))
+                .then(|| kit::layer::keep_clear(super::controls::CARDS)),
+        )
         .overflow_hidden()
         .gap(XS)
         .bg(c.raised)
@@ -3051,7 +3062,28 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
-    let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
+    if !visible.lines.is_empty() || super::selected(root).is_some() {
+        super::controls::index_cards(root);
+    }
+    let mut menu_open = false;
+    let mut labels = Vec::new();
+    let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
+    if matches!(root.pages.canvas.mode, Mode::Browse) {
+        for (index, line) in visible.lines.iter().enumerate() {
+            let (from, _) = direction(line.edge(super::board(root).unwrap()));
+            let from = from.to_owned();
+            let (stop, label, open) = arrows::target(root, &visible, index, view, window, cx);
+            menu_open |= open;
+            targets.entry(from).or_default().push(stop);
+            labels.extend(label.filter(|_| moved != Some(line.index())));
+        }
+    }
+    let bar = if menu_open {
+        None
+    } else {
+        arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx)
+    };
+    let (bar, below) = match bar {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
         None => (None, None),
@@ -3072,17 +3104,6 @@ pub(super) fn render(
     );
     taken.extend(dots);
     let (hot_ends, _) = ends(false, &taken);
-    let mut labels = Vec::new();
-    let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
-    if matches!(root.pages.canvas.mode, Mode::Browse) {
-        for (index, line) in visible.lines.iter().enumerate() {
-            let (from, _) = line.edge(super::board(root).unwrap()).direction();
-            let from = from.to_owned();
-            let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
-            targets.entry(from).or_default().push(stop);
-            labels.extend(label.filter(|_| moved != Some(line.index())));
-        }
-    }
     let board = super::board(root).unwrap();
     let name = format!("Canvas {}", board.name());
     let empty = board.cards().is_empty() && matches!(root.pages.canvas.mode, Mode::Browse);
@@ -3176,7 +3197,9 @@ pub(super) fn render(
             let reveal = reveal == Some(&card.id);
             let endpoint = visible.endpoint(root.pages.canvas.tab().unwrap(), &card.id);
             plane = plane
-                .child(render_card(root, card, &layout, reveal, endpoint, window, cx))
+                .child(render_card(
+                    root, card, &layout, reveal, endpoint, window, cx,
+                ))
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }

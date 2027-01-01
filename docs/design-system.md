@@ -3335,6 +3335,8 @@ after Escape, the arrow goes back. When no ring fits, keep the words clear of th
 Hide the dots when the arrow is too short for two 24 px targets, and a dot
 that would cover any arrow’s visible words or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
+Hide the bar while the arrow menu is open. When the middle of the arrow is out of view,
+place the bar and the keyboard menu beside the same visible part of the curve.
 In the menu, **Move start…** and **Move end…** name the card at each end in file order.
 Choose a side, then a card from **Find a card**. Leave out the card at the fixed end.
 Allow another side of the same card. The move saves and undoes like a drag.
