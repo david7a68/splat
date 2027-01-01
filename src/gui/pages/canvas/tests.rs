@@ -346,6 +346,12 @@ fn canvas_layout() {
             hover(shell, midpoint);
             shell.capture_step("world-canvas__fit-links");
             shell.expect_contains("Goes home?");
+            let reach = shell.expect_unclipped("Canvas card Fallow Reach");
+            let tip = point(reach.left() - FOCUS_WIDTH, reach.center().y);
+            let head = gpui::Bounds::centered_at(tip - point(S / 2., px(0.)), gpui::size(S, S * 2.));
+            let words = shell.expect_text("Goes home?".into());
+            assert!(!words.intersects(&head), "read the direction at Fit: {words:?} over {head:?}");
+            assert!(shell.expect_unclipped("Mara Venn → Fallow Reach, Goes home?").contains(&words.center()));
             if shell.size().width >= px(1920.) {
                 short_arrow(shell, "Mara Venn → Fallow Reach", false);
                 shell.click_at(midpoint);

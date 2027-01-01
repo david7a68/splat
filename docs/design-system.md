@@ -3331,7 +3331,8 @@ Drag a ring to another card,
 or to another side of the same card, to move that end. The line goes to the side nearest the pointer, and the drop
 saves that side. During the drag the dot and the label stay with the line, inside the board.
 The other end, the label and the colour stay. On empty space, on the card of the other end or
-after Escape, the arrow goes back. Hide the dots when the arrow is too short for two 24 px targets, and a dot
+after Escape, the arrow goes back. When no ring fits, keep the words clear of the arrowhead.
+Hide the dots when the arrow is too short for two 24 px targets, and a dot
 that would cover any arrow’s visible words or a dot of the selected one.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 In the menu, **Move start…** and **Move end…** name the card at each end in file order.

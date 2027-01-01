@@ -341,6 +341,16 @@ fn place_labels(
         let last = (room.bottom_right() - size.into()).max(&room.origin);
         // Place the words and their target together, before a hover reveals either handle.
         let handles = end_targets(&line.route, &ON_DOT, view, |_| false, None);
+        // Without a ring the painted head is the only indication of direction.
+        let heads = [0, 1].map(|i| {
+            (line.heads[i] && handles[i].is_none()).then(|| {
+                let tip = line.route.points[i * 16];
+                let [a, b] = wings(tip, line.route.controls[i]);
+                Rect::from_corners(tip.min(&a).min(&b), tip.max(&a).max(&b))
+                    .dilate(theme::FOCUS_WIDTH)
+            })
+        });
+        let clear_heads = |r: &Rect| !heads.iter().flatten().any(|head| head.intersects(&line.words_at(*r)));
         let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
         // A gap can be near either end of the curve. If no gap can hold the words,
         // keep them near the middle and clear of titles and other labels.
@@ -356,10 +366,10 @@ fn place_labels(
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
         };
-        let on_curve = || near.into_iter().chain(ends).map(place);
-        let nearby = || near.into_iter().chain(by).map(place);
+        let on_curve = || near.into_iter().chain(ends).map(place).filter(clear_heads);
+        let nearby = || near.into_iter().chain(by).map(place).filter(clear_heads);
         if let Some(at) = on_curve()
-            .chain(by.into_iter().take(2).chain(beside).map(place))
+            .chain(by.into_iter().take(2).chain(beside).map(place).filter(clear_heads))
             .filter(clear_ends)
             .find(|r| free(&taken, *r))
             .or_else(|| {
@@ -511,6 +521,13 @@ fn stroke_lit(
     stroke(curve, offset, color.unwrap_or(accent), heads, window);
 }
 
+fn wings(tip: P, from: P) -> [P; 2] {
+    let d = tip - from;
+    let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
+    let wing = point(-back.y, back.x) * 0.6;
+    [tip - back + wing, tip - back - wing]
+}
+
 fn stroke_as(
     width: Pixels,
     [a, p, q, b]: [P; 4],
@@ -528,13 +545,10 @@ fn stroke_as(
         .zip(heads)
         .filter_map(|(end, head)| head.then_some(end))
     {
-        let d = at - from;
-        let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
-        let wing = point(-back.y, back.x) * 0.6;
-        let tip = at + offset;
-        path.move_to(tip - back + wing);
-        path.line_to(tip);
-        path.line_to(tip - back - wing);
+        let [left, right] = wings(at, from);
+        path.move_to(left + offset);
+        path.line_to(at + offset);
+        path.line_to(right + offset);
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, tint);
