@@ -3826,6 +3826,83 @@ fn the_rows_stay_in_place_while_the_dm_types_a_length() {
     assert!(warns(&mut shell));
 }
 
+#[test]
+fn opening_details_keeps_the_chosen_event_in_place_as_previews_wrap() {
+    let (mut shell, ids) = long_timeline("timeline-wrap", 60);
+    shell.resize(1920., 1080.);
+    shell.update_and_notify(|root| {
+        let book = &mut root.app.timeline;
+        let notes = "[[Mara]] saw the watchmen gathering by the western wall. The watchmen waited under the willow trees while the merchants hurried down to the water with warm woollen blankets and wagons.";
+        let events = book.events_mut();
+        events[0].kind = Kind::Day;
+        for event in &mut events[1..30] {
+            event.notes = notes.into();
+        }
+        // A dated search keeps the Markdown link in the matching check.
+        let check = notes.replace("[[Mara]]", "[Warden Mara](Mara.md)");
+        for event in &mut events[30..] {
+            event.kind = Kind::Travel;
+            event.duration = "15 minutes".into();
+            event.checks = vec![crate::timeline::Check::new(0, check.clone())];
+        }
+        book.touch();
+        book.save();
+    });
+    for (way, search) in [("click", false), ("enter", true)] {
+        if search {
+            shell.type_in("Search the timeline", "day 1 warden");
+        }
+        shell.update(super::focus_list);
+        shell.press("home");
+        for _ in 0..25 {
+            shell.press("down");
+        }
+        // The last whole row must move just enough to fit. The one above can stay put.
+        let id = if search {
+            &ids[55]
+        } else {
+            shell.press("up");
+            &ids[24]
+        };
+        shell.settle();
+        assert_eq!(selected(&mut shell), None);
+        expect_active(&mut shell, id);
+        let before = shell.expect_unclipped(&row(id));
+        shell.capture_step(&format!("timeline-wrap__{way}-before"));
+        if search {
+            shell.press("enter");
+        } else {
+            shell.click_at(gpui::point(before.center().x, before.top() + px(8.)));
+        }
+        shell.settle();
+        assert_eq!(selected(&mut shell).as_ref(), Some(id));
+        shell.capture_step(&format!("timeline-wrap__{way}-after"));
+        let after = shell.expect_unclipped(&row(id));
+        assert!(
+            after.size.height > before.size.height,
+            "linked preview wraps"
+        );
+        let bottom = shell.read(|root| {
+            let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+            list.viewport_bounds().bottom()
+        });
+        assert_eq!(before.top() + after.size.height > bottom, search, "{way}");
+        assert_eq!(
+            after.top(),
+            before.top().min(bottom - after.size.height),
+            "{way}"
+        );
+        shell.scroll(
+            after.center(),
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(5000.))),
+            Default::default(),
+        );
+        shell.settle();
+        assert!(shell.bounds(&row(id)).is_none(), "free to scroll away");
+        shell.click("Close details");
+    }
+}
+
 /// The last row that shows whole gets a line for its time, and still shows whole.
 #[test]
 fn a_warning_keeps_the_last_row_whole() {
@@ -4609,6 +4686,20 @@ fn the_timeline_at_each_window_size() {
         shell.pointer_batch(vec![pointer::hover(text)]);
         shell.settle();
         shell.expect_no_target("id:timeline-insert", "only the spine offers the plus");
+        let place = shell.expect_unclipped(&format!("id:timeline-place-{dock}"));
+        let menu = Query::from("More actions for Dockside knives")
+            .starting()
+            .unwrap();
+        let button = shell.expect_unclipped(&menu);
+        shell.capture_layout("timeline-story__row-actions");
+        assert!(
+            button.left() >= place.right() && button.left() - place.right() <= crate::gui::theme::L,
+            "keep the menu near a short event: {button:?} after {place:?}"
+        );
+        shell.click_at(button.center());
+        shell.expect_unclipped(Query::menu("Copy link"));
+        assert_eq!(selected(shell), None, "the button opens only the menu");
+        shell.press("escape");
         let height = |shell: &mut Shell, at: usize| {
             shell
                 .expect_unclipped(&row(&events[events.len() - at]))

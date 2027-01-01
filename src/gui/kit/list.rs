@@ -14,6 +14,7 @@ use gpui::{
 };
 
 type Stop = Option<(gpui::FocusHandle, bool)>;
+type Draw = Box<dyn FnOnce(Stop, &mut Option<gpui::Div>) -> AnyElement>;
 
 fn with_stop(row: gpui::Stateful<gpui::Div>, stop: Stop) -> gpui::Stateful<gpui::Div> {
     row.when_some(stop, |row, (focus, due)| {
@@ -25,7 +26,7 @@ fn with_stop(row: gpui::Stateful<gpui::Div>, stop: Stop) -> gpui::Stateful<gpui:
 /// and the control together until then, even inside a tooltip or drag target.
 pub struct Item {
     pub(super) name: Option<SharedString>,
-    pub(super) draw: Box<dyn FnOnce(Stop) -> AnyElement>,
+    pub(super) draw: Draw,
 }
 
 impl Item {
@@ -37,7 +38,7 @@ impl Item {
             .aria_label(name.clone());
         Self {
             name: Some(name),
-            draw: Box::new(move |stop| with_stop(row, stop).into_any_element()),
+            draw: Box::new(move |stop, _| with_stop(row, stop).into_any_element()),
         }
     }
 
@@ -46,7 +47,7 @@ impl Item {
         let heading = heading.into_any_element();
         Self {
             name: None,
-            draw: Box::new(move |_| heading),
+            draw: Box::new(move |_, _| heading),
         }
     }
 }
@@ -91,6 +92,12 @@ impl Listed {
     }
 }
 
+enum Menu {
+    Edge,
+    OverWords,
+    AfterContent(Option<AnyElement>),
+}
+
 #[derive(IntoElement)]
 pub struct Row {
     press: Press,
@@ -101,7 +108,7 @@ pub struct Row {
     unsaved: bool,
     grows: bool,
     steady: bool,
-    only_words: bool,
+    menu: Menu,
     picker: bool,
     listed: Option<Listed>,
     children: Vec<AnyElement>,
@@ -125,7 +132,7 @@ impl Row {
             unsaved: false,
             grows: false,
             steady: false,
-            only_words: false,
+            menu: Menu::Edge,
             picker: false,
             listed: None,
             children: Vec::new(),
@@ -150,8 +157,13 @@ impl Row {
         let name = self.press.name.clone();
         Item {
             name: Some(name),
-            draw: Box::new(move |stop| {
+            draw: Box::new(move |stop, button| {
                 self.listed.get_or_insert_with(Listed::by_hand).stop = stop;
+                if let Menu::AfterContent(slot) = &mut self.menu {
+                    *slot = button
+                        .take()
+                        .map(|button| super::row_control(button.flex_none()).into_any_element());
+                }
                 wrap(self).into_any_element()
             }),
         }
@@ -171,8 +183,19 @@ impl Row {
         })
     }
 
-    properties! { height(Pixels), listed(Listed), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
+    properties! { height(Pixels), listed(Listed), grows, steady, selected(bool), unsaved(bool), }
     properties! { in press: on_click(fn(&gpui::ClickEvent)), }
+
+    pub fn only_words(mut self, words: bool) -> Self {
+        self.menu = if words { Menu::OverWords } else { Menu::Edge };
+        self
+    }
+
+    /// A wide row can keep its menu next to content that takes its natural width.
+    pub fn menu_after_content(mut self) -> Self {
+        self.menu = Menu::AfterContent(None);
+        self
+    }
 
     /// Speech gets the full detail. Show a hint only if the row cut the words.
     pub fn detail(mut self, words: impl Into<SharedString>, cut: bool) -> Self {
@@ -221,13 +244,17 @@ impl RenderOnce for Row {
             colors().hover
         };
         let id = self.press.id.clone();
-        // The list draws the button of the row's menu over the end of the row, for the pointer and
-        // the keyboard. Words that `…` can cut use that room too, until the keyboard or the open menu
-        // keeps the button there. The unsaved mark stands before the button.
-        let menu = self.listed.as_ref().is_some_and(|listed| {
+        // Only words that can be cut may share the edge with a hidden menu button.
+        let reserve = self.listed.as_ref().is_some_and(|listed| {
             let stands = listed.at.is_some() && listed.open.get() == listed.at;
-            listed.menu && (!self.only_words || self.unsaved || stands)
+            listed.menu && (!matches!(self.menu, Menu::OverWords) || self.unsaved || stands)
         });
+        // The gap before an inline menu uses the same S as the right padding.
+        let (right, inline) = match self.menu {
+            Menu::AfterContent(Some(button)) => (Pixels::ZERO, Some(button)),
+            _ if reserve => (S + super::IconButton::SIZE, None),
+            _ => (S, None),
+        };
         let mut row = super::h_flex()
             .id(id.clone())
             .w_full()
@@ -235,7 +262,7 @@ impl RenderOnce for Row {
             .when(!self.grows, |row| row.h(self.height))
             .flex_none()
             .pl(S + self.indent)
-            .pr(if menu { S + super::IconButton::SIZE } else { S })
+            .pr(right)
             .gap(S)
             .rounded(RADIUS_CONTROL)
             .when(self.steady, |row| {
@@ -254,7 +281,8 @@ impl RenderOnce for Row {
             .child(super::on_prepaint(super::menu::passes))
             .when(self.unsaved, |row| {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
-            });
+            })
+            .children(inline);
         match self.detail {
             Some((words, true)) if self.picker => {
                 row = super::tooltip::picker_row(row.aria_description(words.clone()), words);

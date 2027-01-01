@@ -952,6 +952,7 @@ fn row_element(
     let key = ElementId::Name(format!("timeline-row-{id}").into());
     let element = kit::Row::new(key, name.join(" · "))
         .bind(keys, row, cx.weak_entity())
+        .menu_after_content()
         .height(height)
         .grows()
         .selected(selected)
