@@ -28,6 +28,7 @@ default-members = [
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
+    "src/entry_view",
     "src/gui_kit",
     "src/library_page",
     "src/note_editor",
@@ -47,6 +48,7 @@ gpui = { path = ".devenv/gpui" }
 
 [dependencies]
 splat-gui-kit = { path = "src/gui_kit" }
+splat-entry-view = { path = "src/entry_view" }
 splat-canvas = { path = "src/canvas" }
 splat-note-editor = { path = "src/note_editor" }
 splat-party = { path = "src/party_support" }
@@ -97,7 +99,7 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 tikv-jemallocator = "0.7.0"
 
 [dev-dependencies]
-splat-gui-kit = { path = "src/gui_kit", features = ["test-support"] }
+splat-entry-view = { path = "src/entry_view", features = ["test-support"] }
 # Match the design lint's target features. Otherwise switching between gui-test
 # and workspace tests rebuilds the desktop and its dependency tree.
 proc-macro2.workspace = true
@@ -123,6 +125,9 @@ tikv-jemallocator = "0.7.0"
 opt-level = "s"
 
 [profile.release.package.splat-gui-kit]
+opt-level = "s"
+
+[profile.release.package.splat-entry-view]
 opt-level = "s"
 
 [profile.release.package.splat-canvas]
@@ -151,6 +156,9 @@ codegen-units = 256
 [profile.dev.package.splat-gui-kit]
 codegen-units = 256
 
+[profile.dev.package.splat-entry-view]
+codegen-units = 256
+
 # Level 1 saves time compiling the test binaries. The GUI suite draws
 # thousands of frames and loads content and characters on many pages.
 # Keep that work at level 2. Tests keep incremental data for every workspace
@@ -165,6 +173,9 @@ lto = "off"
 opt-level = 2
 
 [profile.test.package.splat-gui-kit]
+opt-level = 2
+
+[profile.test.package.splat-entry-view]
 opt-level = 2
 
 [profile.test.package.splat-content]

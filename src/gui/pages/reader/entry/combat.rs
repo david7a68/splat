@@ -3,7 +3,7 @@
 use super::{Out, parts, stat_block};
 use crate::design::memo::{Memo, Revision};
 use crate::design::signed;
-use crate::encounter_run::{Condition, effect::Time};
+use crate::encounter_run::effect::{Condition, Time};
 use crate::gui::{icons, kit, theme};
 use crate::library::creature;
 use crate::library::spells::{SpellLine, SpellTile};
@@ -13,14 +13,14 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::reveal::Align;
-use splat::content::Entry;
-use splat::content::dice_text::{self, D20, DamagePart, RollLink};
+use splat_content::content::Entry;
+use splat_content::content::dice_text::{self, D20, DamagePart, RollLink};
 use std::cell::RefCell;
 use std::rc::Rc;
 use theme::{Density, S, Type, XS, colors};
 
 #[derive(Default)]
-pub(crate) struct Reading {
+pub struct Reading {
     row: Option<(uuid::Uuid, String)>,
     revision: Option<Revision>,
     actions: Memo<(Revision, Revision), bool>,
@@ -36,14 +36,14 @@ struct Position {
     at_actions: bool,
 }
 
-pub(crate) struct Change {
+pub struct Change {
     pub condition: Condition,
     pub restore: bool,
 }
 
 type OnChange = Rc<dyn Fn(&Change, &mut Window, &mut App)>;
 
-pub(crate) struct Card {
+pub struct Card {
     state: Rc<RefCell<Position>>,
     sections: Vec<&'static str>,
     /// With each: this turn rolled its recharge.
@@ -52,7 +52,7 @@ pub(crate) struct Card {
 }
 
 impl Reading {
-    pub(crate) fn select(&mut self, run: uuid::Uuid, key: &str, revision: Revision) {
+    pub fn select(&mut self, run: uuid::Uuid, key: &str, revision: Revision) {
         let row = Some((run, key.to_owned()));
         if self.row != row {
             self.row = row;
@@ -61,22 +61,18 @@ impl Reading {
         self.revision = Some(revision);
     }
 
-    pub(crate) fn open_at_actions(&self) {
+    pub fn open_at_actions(&self) {
         self.state.borrow_mut().at_actions = true;
     }
 
-    pub(crate) fn has_actions(
-        &mut self,
-        index: Option<Revision>,
-        read: impl FnOnce() -> bool,
-    ) -> bool {
+    pub fn has_actions(&mut self, index: Option<Revision>, read: impl FnOnce() -> bool) -> bool {
         match self.revision.zip(index) {
             Some(key) => *self.actions.get_or(key, read),
             None => read(),
         }
     }
 
-    pub(crate) fn card(
+    pub fn card(
         &self,
         participant: &crate::encounter_run::Participant,
         rolled: impl Fn(&Condition) -> bool,
@@ -94,7 +90,7 @@ impl Reading {
         }
     }
 
-    pub(crate) fn shortcuts(
+    pub fn shortcuts(
         &self,
         scroll: &ScrollHandle,
         button: impl Fn(&'static str) -> kit::Button,

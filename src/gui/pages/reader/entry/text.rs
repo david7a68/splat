@@ -3,7 +3,7 @@ use super::{Source, details, details::Part};
 use crate::library::{creature, presentation};
 use crate::lookup::NoteFile;
 use gpui::SharedString;
-use splat::content::{Entry, Reading};
+use splat_content::content::{Entry, Reading};
 use splat_content_ui::note_editor::comments::without_comments;
 
 pub struct EntryText {
@@ -36,11 +36,11 @@ impl EntryText {
         body: &str,
         source: Source,
     ) -> Self {
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         crate::library::view::entry_work(crate::library::view::EntryWork::Text);
         let stats = entry.filter(|entry| reading.is_none() && creature::has_stats(entry));
         let own = entry.filter(|entry| entry.copy).map(|entry| {
-            let notes = without_comments(splat::content::generated::parts(body).notes);
+            let notes = without_comments(splat_content::content::generated::parts(body).notes);
             let sections = presentation::entry_sections(Some(entry), &notes, name);
             details::creature_parts(entry, &sections)
         });
@@ -61,7 +61,7 @@ impl EntryText {
             .filter(|section| {
                 !printed
                     && !section.title.starts_with("Splat data")
-                    && splat::content::has_data_marker(section.body)
+                    && splat_content::content::has_data_marker(section.body)
             })
             .map(|section| (section.title.clone().into(), section.body.to_owned().into()))
             .collect();

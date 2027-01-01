@@ -1,6 +1,6 @@
 //! A plain note that is read only, and a note on the DM screen.
 use super::{Reading, kit};
-use crate::gui::pages::reader::entry::{OnNamed, OnNote, parts};
+use crate::gui::pages::reader::entry::{OnNamed, OnNote};
 use crate::lookup::{ContentIndex, Item};
 use crate::world::Passage;
 use gpui::{AnyElement, IntoElement, ParentElement, RenderOnce, SharedString, Window};
@@ -134,7 +134,7 @@ impl ReadNote {
 impl RenderOnce for NoteSections {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         let item = &self.index.items[self.at];
-        let kept = window.use_keyed_state(parts::child(&self.id, "words"), cx, |_, _| {
+        let kept = window.use_keyed_state(kit::child(&self.id, "words"), cx, |_, _| {
             None::<(crate::design::memo::Revision, ReadNote)>
         });
         let (words, folds, excerpt) = kept.update(cx, |kept, _| {
