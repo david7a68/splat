@@ -908,6 +908,8 @@ pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
 
 /// A paused fight that the bar of the DM screen offers.
 pub(super) struct Paused {
+    /// Latest first, with numbered setups together in the order of the plan.
+    order: (usize, usize),
     name: String,
     /// Its round, and when it was saved.
     state: String,
@@ -930,12 +932,13 @@ impl Paused {
             played.is_none() || run.id.is_some_and(of_session)
         };
         let runs = app.encounters.paused_runs().filter(of_play);
-        let runs = runs.map(|run| {
+        let runs = runs.enumerate().map(|(at, run)| {
             let target = run.target();
             let saved = run.saved_at.map(splat_party::party::calendar_time);
             let state = [run.state_words(false)].into_iter().chain(saved);
             let blocked = app.encounters.fight_blocked(run.source, Some(&target));
             Self {
+                order: (at, 0),
                 name: run.encounter.clone(),
                 state: state.collect::<Vec<_>>().join(" · "),
                 blocked: blocked.or_else(|| wait.map(str::to_owned)),
@@ -961,6 +964,7 @@ impl Paused {
         }
         let index = root.app.lookup.index();
         super::sessions::with_plan(root, |sessions, _, book, plan| {
+            let mut first = HashMap::new();
             for fight in fights.iter_mut() {
                 if counts[&fight.name] == 1 {
                     continue;
@@ -977,7 +981,12 @@ impl Paused {
                         Some((session, *rows.setup_numbers.get(&id)?))
                     })
                 });
-                if let Some((_, n)) = setup.filter(|&(_, n)| n > 0) {
+                if let Some((session, n)) = setup.filter(|&(_, n)| n > 0)
+                    && let Some(file) = file
+                {
+                    // Numbers start again for each encounter in each session.
+                    let at = first.entry((session, file.source)).or_insert(fight.order.0);
+                    fight.order = (*at, n);
                     fight.name = format!("{n} · {}", fight.name);
                 }
                 let session = setup
@@ -989,6 +998,7 @@ impl Paused {
                 }
             }
         });
+        fights.sort_by_key(|fight| fight.order);
         let counts = names(fights);
         let files = root.app.encounters.saved_files();
         for fight in fights {

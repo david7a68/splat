@@ -5792,7 +5792,9 @@ one session that every tile reads:
 - During play the bar offers only a paused fight that started or went on in that session. Older ones stay in Encounters. Before play it
   offers each one. `Resume fight · <name>` is for one. `Paused fights N` is a menu with the name, the round and
   the time of each, and `⋯` has a line for each. In both menus, distinguish equal names by their plan
-  number and session when known. Show the save path for names that still match. Resume runs the same checks as the plan and says why it refuses.
+  number and session when known. Group the numbered setups of one encounter in one session
+  at its most recent setup and show them in plan order. Show the save path for names that still match.
+  Resume runs the same checks as the plan and says why it refuses.
   While Undo removes the session ID, the button and menu item give the same reason as the bar.
   Check again on the press.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.

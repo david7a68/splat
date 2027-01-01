@@ -2538,6 +2538,11 @@ fn two_setups_keep_their_plan_lines() {
                         "{row}"
                     );
                 }
+                let [first, second] = [1, 2].map(|n| shell.expect_unclipped(Query::menu(&name(n))));
+                assert!(
+                    first.bottom() <= second.top(),
+                    "setups follow the new plan order"
+                );
                 shell.capture_step("paused-plan-choices");
                 if prefix.is_empty() {
                     shell.press("escape");
