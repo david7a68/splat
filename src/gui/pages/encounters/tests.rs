@@ -5306,13 +5306,24 @@ fn the_encounters_loot_list() {
     let pair = loot(&mut shell);
     shell.click_starting(&format!("Roll gems now for the encounter loot line {at}"));
     shell.click(&format!("Remove the encounter loot line {at}"));
-    shell.click("Replace roll");
+    let changed = "The loot changed. Review the roll as new loot.";
+    shell.expect_words(changed);
+    shell.expect_no_target("Replace roll", "the chosen roll is gone");
+    shell.expect_no_target("Update roll", "saving would also need the original roll");
+    shell.expect_unclipped("Add to loot");
+    shell.capture_step("run-loot__removed-target");
+    shell.click("Undo remove loot");
+    assert_eq!(loot(&mut shell), pair);
+    assert!(!shown(&mut shell, changed));
+    shell.expect_unclipped("Replace roll");
+    shell.expect_unclipped("Update roll");
+    shell.press("ctrl-shift-z");
     assert_eq!(
         loot(&mut shell),
         rolled,
         "the other equal roll stays for play"
     );
-    shell.expect_words("The loot changed. Review the roll as new loot.");
+    shell.expect_words(changed);
     shell.click("Add to loot");
     assert_ne!(loot(&mut shell)[at - 1], "Roll gems");
     shell.press("ctrl-z ctrl-z");
@@ -5395,11 +5406,12 @@ fn the_encounters_loot_list() {
     shell.click_starting("Roll gems now for the encounter loot line 1");
     shell.click("Remove the encounter loot line 1");
     let left = loot(&mut shell);
-    shell.click("Replace roll");
-    assert!(shown(
-        &mut shell,
-        "The loot changed. Review the roll as new loot."
-    ));
+    assert!(shown(&mut shell, changed));
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.expect_words(changed);
+    shell.expect_no_target("Replace roll", "the draft still has no replacement target");
     assert_eq!(loot(&mut shell), left);
     shell.click("Add to loot");
     assert_eq!(loot(&mut shell).len(), left.len() + 1);
