@@ -1267,6 +1267,15 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     });
     shell.click(&undo_create(name));
     assert!(!path.exists());
+    shell.settle();
+    shell.read_app(|app| {
+        let form = app
+            .world_page
+            .held_form()
+            .expect("Lookup returned the name to World");
+        assert_eq!(form.name, name);
+        assert_eq!(form.note_type, "npc");
+    });
 
     // Undo of a saved card needs room for the card. It does not take another NPC's room.
     shell.replace_in(SEARCH_NAME, "goblin");

@@ -960,6 +960,23 @@ fn world_list_and_new_npc() {
     shell.settle();
     assert!(file.exists(), "the loot link still needs this note");
     shell.update_app(|app| app.encounters.edit_encounter(|draft| draft.loot.clear()));
+    // A second form now waits behind the open storyline.
+    shell.update_app(|app| {
+        let page = &mut app.world_page;
+        page.begin_form("note", "", None);
+        page.edit_form(|form| form.name = "The later letter".into());
+        page.leave_pane();
+    });
+    shell.click(undo);
+    shell.settle();
+    assert!(
+        file.exists(),
+        "Undo must have room to return the original form"
+    );
+    shell.read_app(|app| {
+        assert_eq!(app.world_page.held_form().unwrap().name, "The later letter");
+    });
+    shell.update_app(|app| app.world_page.discard_form());
     shell.click(undo);
     shell.settle();
     shell.read_app(|app| {
@@ -968,6 +985,9 @@ fn world_list_and_new_npc() {
         assert!(index.position(story).is_some());
         assert!(app.world_page.reader.unsaved(story));
         assert_eq!(app.world_page.at.note, Some(story));
+        let restored = app.world_page.held_form().expect("Undo returned the form");
+        assert_eq!(restored.name, "The guild");
+        assert_eq!(restored.note_type, "quest");
     });
     shell.click("Close Lookup");
 }
@@ -10930,6 +10950,25 @@ fn a_new_place_is_not_made_in_the_place_that_was_left() {
         shell.read_app(|app| proposed_place(app).map(str::to_owned)),
         None
     );
+    shell.click("Cancel");
+    shell.type_in("Search the world", "Tess");
+    shell.choose_menu("New ▾", "NPC…");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", Some("Low Quay")))));
+    shell.type_in("Place for new note", "Harbor");
+    shell.press("enter escape");
+    shell.click("Unsaved note Tess");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", Some("Harbor")))));
+    shell.click("Clear place");
+    shell.press("escape");
+    shell.click("Unsaved note Tess");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", None))));
+    shell.click("Create NPC");
+    shell.settle();
+    shell.click("Undo create Tess");
+    shell.settle();
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", None))));
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved note Tess");
 }
 
 /// The DM crops a portrait in another program and saves it under the same name.

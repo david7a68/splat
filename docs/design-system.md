@@ -3695,7 +3695,10 @@ start with no place. A new place for the value Place stands in the place that ho
 where a note was made: `Made “<name>” in <place>.` A note without a type has no place.
 For a path that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the
 form, and the link `Unsaved note <name>` in the header brings it back. One form exists at a time: `Create or
-discard this note to start another.` The new note opens with the caret in its text.
+discard this note to start another.` Changing or clearing the suggested Place also keeps the form.
+The new note opens with the caret in its text. Undo of a note made here or named in Lookup gives
+back the form in World. When another note is open, leave it open and show the returned form under
+**Unsaved note**. If a form already waits, keep both it and the file until the DM frees the form.
 
 **Generate NPC** makes a card at once with a name, look, manner and want. World, Lookup and the note editor draw
 it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Reroll all** makes a new person.

@@ -4,7 +4,10 @@ use super::*;
 use crate::history::{Step, Trail};
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
 use crate::requests::Ask;
-use crate::world::{Nav, Passage, Reader, WorldType};
+use crate::world::{
+    Nav, Passage, Reader, WorldType,
+    files::{NewForm, SavedCard},
+};
 use splat_content::recovery::Kind;
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -1941,9 +1944,18 @@ impl Lookup {
     }
 
     pub fn create_named(&mut self, kind: &WorldType, files: &mut world::files::Files) {
-        if let Some(name) = self.new_name() {
-            let place = self.here.place.clone();
-            self.create((&name, kind, ""), place.as_ref(), false, files);
+        if let (Some(campaign), Some(name)) = (&self.campaign, self.new_name()) {
+            let mut form = NewForm::new("note", &self.here.query, self.here.place.clone());
+            form.note_type = kind.as_str().to_owned();
+            let made = world::create_placed(
+                campaign,
+                self.index.as_deref(),
+                form.place.as_ref(),
+                &name,
+                kind,
+                "",
+            );
+            self.open_made(made, Some(form.submitted()), files);
         }
     }
 
@@ -1977,48 +1989,41 @@ impl Lookup {
         let (id, kind) = (member_note_id(member), WorldType::from_words(MEMBER_NOTE));
         let made = world::create_known(campaign, Some(index), id, &title, &kind, &about);
         self.show();
-        self.open_made(made, false, files);
+        self.open_made(made, None, files);
     }
 
     pub fn save_generated(&mut self, files: &mut world::files::Files) {
-        if let Some(card) = self.generated_card().cloned() {
-            let (npc, place) = (card.npc, card.place.as_deref());
-            let words = (npc.name.as_str(), &WorldType::NPC, npc.details());
-            self.create((words.0, words.1, &words.2), place, true, files);
+        if let (Some(campaign), Some(card)) = (&self.campaign, self.generated_card()) {
+            let made = world::create_placed(
+                campaign,
+                self.index.as_deref(),
+                card.place.as_deref(),
+                &card.npc.name,
+                &WorldType::NPC,
+                &card.npc.details(),
+            );
+            self.open_made(made, Some(SavedCard::Lookup(card.clone())), files);
         }
-    }
-
-    fn create(
-        &mut self,
-        (name, kind, details): (&str, &WorldType, &str),
-        place: Option<&world::SuggestedPlace>,
-        npc: bool,
-        files: &mut world::files::Files,
-    ) {
-        let Some(campaign) = &self.campaign else {
-            return;
-        };
-        let index = self.index.as_deref();
-        let made = world::create_placed(campaign, index, place, name, kind, details);
-        self.open_made(made, npc, files);
     }
 
     fn open_made(
         &mut self,
         made: Result<world::MadeNote, world::CreateError>,
-        npc: bool,
+        saved: Option<SavedCard>,
         files: &mut world::files::Files,
     ) {
         let Some(campaign) = &self.campaign else {
             return;
         };
+        let npc = matches!(saved, Some(SavedCard::Lookup(_)));
         match made {
             Ok(made) => {
                 let change = Changed::note(campaign.id, &made.relative);
-                let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);
-                let card = card.map(world::files::SavedCard::Lookup);
+                if npc {
+                    self.npc = None;
+                }
                 let focus = world::TextFocus::after_create(campaign, &made, self.index_read());
-                files.record(campaign, made, card);
+                files.record(campaign, made, saved);
                 self.replace_query("");
                 self.here.seen.results_open = false;
                 self.files_written(change);

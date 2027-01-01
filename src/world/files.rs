@@ -575,9 +575,74 @@ impl SceneLink {
     }
 }
 
+/// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct NewForm {
+    /// Tells the fields of this form from those of the form before it.
+    pub id: Uuid,
+    pub kind: String,
+    pub name: String,
+    pub note_type: String,
+    pub place: Option<SuggestedPlace>,
+    /// Only a fresh suggestion can be closed without a discard. Recovered and submitted
+    /// forms belong to the DM, even when the suggested name was accepted unchanged.
+    #[serde(skip)]
+    given: Option<(String, Option<Uuid>)>,
+    #[serde(skip)]
+    pub focus_name: bool,
+    /// The DM asked for the note without a name.
+    #[serde(skip)]
+    pub tried: bool,
+}
+
+impl NewForm {
+    pub fn new(kind: &str, name: &str, place: Option<SuggestedPlace>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            note_type: String::new(),
+            given: Some((name.to_owned(), place.as_ref().map(|place| place.location))),
+            place,
+            focus_name: true,
+            tried: false,
+        }
+    }
+
+    pub fn submitted(mut self) -> SavedCard {
+        self.given = None;
+        self.focus_name = true;
+        SavedCard::Form(Box::new(self))
+    }
+
+    /// Whether the form stays until Create or Discard.
+    pub fn touched(&self) -> bool {
+        !self.note_type.is_empty()
+            || self.given.as_ref().is_none_or(|(name, place)| {
+                self.name != *name || self.place.as_ref().map(|place| place.location) != *place
+            })
+    }
+
+    pub fn title(&self) -> &str {
+        match self.name.trim() {
+            "" => "New note",
+            name => name,
+        }
+    }
+
+    pub fn world_type(&self) -> WorldType {
+        WorldType::from_words(if self.kind == "note" {
+            &self.note_type
+        } else {
+            &self.kind
+        })
+    }
+}
+
 /// What Undo gives back when it removes a new note.
 #[derive(Clone)]
 pub enum SavedCard {
+    Form(Box<NewForm>),
     World(GeneratedCard),
     Lookup(GeneratedCard),
     Canvas(crate::canvas::Placement),
@@ -608,6 +673,8 @@ pub struct Files {
     pub copy: Option<String>,
     /// Why the World page and Lookup cannot take a generated NPC back now.
     pub npc_waits: [bool; 2],
+    /// One creation form, open or held, including one restored by Undo.
+    pub form: Option<NewForm>,
 }
 
 impl Files {
@@ -813,8 +880,20 @@ impl Files {
         format!("{}/{note}", campaign.id)
     }
 
+    pub fn check_form_slot(&self) -> Result<(), String> {
+        if let Some(other) = &self.form {
+            return Err(format!("Create or discard {} first.", other.title()));
+        }
+        Ok(())
+    }
+
     /// Keeps the result of a new note.
-    pub fn record(&mut self, campaign: &Campaign, made: MadeNote, card: Option<SavedCard>) -> Uuid {
+    pub fn record(
+        &mut self,
+        campaign: &Campaign,
+        made: MadeNote,
+        mut card: Option<SavedCard>,
+    ) -> Uuid {
         let (id, name, path) = (made.id, made.name.clone(), made.relative.clone());
         let object = Self::object(campaign, id);
         let file = campaign.path.join(&path);
@@ -828,8 +907,12 @@ impl Files {
         self.acts
             .done(object, words, format!("Undo create {name}"), move |files| {
                 files.uncreate(&campaign, &made, card.as_ref())?;
+                // Claim the slot here. A later action need not wait for the page to follow.
+                if let Some(SavedCard::Form(form)) = &card {
+                    files.form = Some(form.as_ref().clone());
+                }
                 files.wrote(&campaign, &made.relative);
-                files.went.push(Went::Gone(id, card.clone()));
+                files.went.push(Went::Gone(id, card.take()));
                 Ok(())
             });
         id
@@ -846,6 +929,9 @@ impl Files {
             return Err("Open the campaign of this note first.".into());
         }
         made_unchanged(&campaign.path, made)?;
+        if matches!(card, Some(SavedCard::Form(_))) {
+            self.check_form_slot()?;
+        }
         let waits = match card {
             Some(SavedCard::World(_)) => self.npc_waits[0].then_some("the World page"),
             Some(SavedCard::Lookup(_)) => self.npc_waits[1].then_some("Lookup"),
