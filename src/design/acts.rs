@@ -688,11 +688,15 @@ impl<W: ?Sized> Acts<W> {
     /// but even an earlier refusal can now offer only the saved words.
     pub fn object_gone(&mut self, object: &str) {
         self.changed(object);
-        for act in self.here.iter_mut().filter(|act| act.object == object) {
-            if let Some((RedoWords::Retry(text), preview)) = &act.redo_words {
+        self.here.retain_mut(|act| {
+            if act.object == object
+                && let Some((RedoWords::Retry(text), preview)) = &act.redo_words
+            {
                 act.redo_words = Some((RedoWords::Copy(text.clone()), *preview));
             }
-        }
+            // An earlier refusal can still point to a retry that just ended.
+            !Self::is_refusal(act) || act.owner.as_deref() != Some(object)
+        });
     }
 
     /// The object has other words now, so no act on it can be undone or made again.

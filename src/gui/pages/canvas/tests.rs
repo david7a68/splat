@@ -3380,32 +3380,47 @@ fn move_board(shell: &mut Shell, from: &str, to: &str) {
 
 #[test]
 fn a_reopened_canvas_offers_only_a_copy_of_the_original_card() {
-    let mut shell = world("canvas-redo-reopened", 1920., 1080.);
-    let original = read(&mut shell, BOARD);
-    let empty = shell.expect_unclipped("Card Old quay").origin + point(px(624.), px(10.));
-    shell.click_at_count(empty, 2);
-    let words = "The ferryman waits for a signal.";
-    shell.insert_text(words);
-    shell.press("escape ctrl-z");
-    assert_eq!(read(&mut shell, BOARD), original);
+    for refused_before_reload in [false, true] {
+        let mut shell = world("canvas-redo-reopened", 1920., 1080.);
+        let original = read(&mut shell, BOARD);
+        let empty = shell.expect_unclipped("Card Old quay").origin + point(px(624.), px(10.));
+        shell.click_at_count(empty, 2);
+        let words = "The ferryman waits for a signal.";
+        shell.insert_text(words);
+        shell.press("escape ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), original);
 
-    // Both the name and every byte return, but the old tab is gone.
-    for (from, to) in [("Low water", "Away"), ("Away", "Low water")] {
-        move_board(&mut shell, from, to);
-        shell.choose_menu(&format!("More actions for {from}"), "Reload canvases");
-        shell.expect_unclipped(&format!("More actions for {to}"));
+        if refused_before_reload {
+            let outside = original.replace("Goes home?", "Safe passage");
+            write(&mut shell, BOARD, &outside);
+            shell.press("ctrl-shift-z");
+            shell.expect_contains("Try Redo again");
+            assert_eq!(read(&mut shell, BOARD), outside);
+            write(&mut shell, BOARD, &original);
+        }
+
+        // Both the name and every byte return, but the old tab is gone.
+        for (from, to) in [("Low water", "Away"), ("Away", "Low water")] {
+            move_board(&mut shell, from, to);
+            shell.choose_menu(&format!("More actions for {from}"), "Reload canvases");
+            shell.expect_unclipped(&format!("More actions for {to}"));
+        }
+        if refused_before_reload {
+            assert!(!shell.has_text(|words| words.contains("Try Redo again")));
+        } else {
+            shell.press("ctrl-shift-z");
+            shell.expect_contains(
+                "The original Low water.canvas is not open. Copy the text from Recent actions.",
+            );
+            assert_eq!(read(&mut shell, BOARD), original);
+            shell.capture_step("canvas-redo-reopened__copy-only");
+        }
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Nothing more to redo.");
+        shell.click_through(&["Recent actions", "Copy text"]);
+        shell.expect_clipboard(words, "the lost tab still owns the whole text card");
+        assert_eq!(read(&mut shell, BOARD), original);
     }
-    shell.press("ctrl-shift-z");
-    shell.expect_contains(
-        "The original Low water.canvas is not open. Copy the text from Recent actions.",
-    );
-    assert_eq!(read(&mut shell, BOARD), original);
-    shell.capture_step("canvas-redo-reopened__copy-only");
-    shell.press("ctrl-shift-z");
-    shell.expect_contains("Nothing more to redo.");
-    shell.click_through(&["Recent actions", "Copy text"]);
-    shell.expect_clipboard(words, "the lost tab still owns the whole text card");
-    assert_eq!(read(&mut shell, BOARD), original);
 }
 
 fn move_campaign(shell: &mut Shell) -> std::path::PathBuf {
