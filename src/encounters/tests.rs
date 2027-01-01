@@ -5843,6 +5843,13 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     };
     desk.write(ARENA, &saved.replace(&path, &format!("[[{id}]]")));
     check(&mut desk);
+    // A hand-written row has no saved ID. It cannot hide the Scout's ID.
+    let row = saved.lines().find(|line| line.contains(&path)).unwrap();
+    let link = "| enemies | 1 | [[Goblin Warrior]] | | | |";
+    for rows in [format!("{link}\n{row}"), format!("{row}\n{link}")] {
+        desk.write(ARENA, &saved.replace(row, &rows));
+        check(&mut desk);
+    }
     desk.write(ARENA, &saved);
     let copy = check(&mut desk);
     desk.page.separate_copy(&copy);

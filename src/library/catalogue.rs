@@ -238,6 +238,17 @@ fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
     roster(encounter).filter_map(|slot| content::encounter_group::npc_id(slot.as_mapping()?))
 }
 
+fn roster_creatures(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    roster(encounter).filter_map(|slot| Uuid::parse_str(slot["creature"]["id"].as_str()?).ok())
+}
+
+/// A link without an ID can make the whole list of requirements unknown.
+/// Keep the IDs on other rows for repair advice without declaring the list complete.
+fn roster_links(encounter: &Entry, requirements_known: bool) -> impl Iterator<Item = Uuid> + '_ {
+    let missing = (!requirements_known).then(|| roster_creatures(encounter));
+    roster_npcs(encounter).chain(missing.into_iter().flatten())
+}
+
 /// An NPC slot can keep its stat block even if the World note loses its ID.
 /// Replace is for a lost creature reference, never the NPC's identity alone.
 #[derive(Clone, Default)]
@@ -250,12 +261,7 @@ pub struct RepairUsers {
 impl RepairUsers {
     pub(crate) fn add(&mut self, id: Uuid, encounter: &Entry) {
         self.encounters.insert(encounter.name.clone());
-        if roster(encounter).any(|slot| {
-            slot["creature"]["id"]
-                .as_str()
-                .and_then(|word| Uuid::parse_str(word).ok())
-                == Some(id)
-        }) {
+        if roster_creatures(encounter).any(|creature| creature == id) {
             self.creatures.insert(encounter.name.clone());
         }
         if roster_npcs(encounter).any(|npc| npc == id) {
@@ -305,14 +311,16 @@ impl RepairUsers {
 
 /// The IDs of required entries and NPCs named by the roster.
 pub(crate) fn encounter_targets(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
-    let ids = needs(encounter)
+    let required = needs(encounter);
+    let links = roster_links(encounter, required.is_some());
+    let ids = required
         .into_iter()
         .flatten()
         .filter_map(|reference| match reference {
             content::Reference::Id(id) => Some(id),
             _ => None,
         });
-    ids.chain(roster_npcs(encounter))
+    ids.chain(links)
 }
 
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
@@ -523,8 +531,8 @@ enum What {
     Alias,
     /// An id or key that it cannot do without.
     Needs,
-    /// A World note in a roster. Its stat block is the required entry.
-    RosterNpc,
+    /// Roster IDs outside the complete requirement index, for repair advice.
+    RosterLink,
     /// An id or key in its World fields.
     Points,
     CopyOf,
@@ -608,11 +616,14 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
     );
     let parent = entry.fields.conversion_heading().parent;
     keys.extend(parent.map(|parent| (What::Under, parent.to_owned())));
-    match needs(entry) {
+    let required = needs(entry);
+    keys.extend(
+        roster_links(entry, required.is_some()).map(|id| (What::RosterLink, id.to_string())),
+    );
+    match required {
         Some(needs) => keys.extend(needs.iter().map(|need| (What::Needs, named(need)))),
         None => drop(keys.insert((What::Unread, String::new()))),
     }
-    keys.extend(roster_npcs(entry).map(|id| (What::RosterNpc, id.to_string())));
     let world = entry.fields.get("splat_world").into_iter();
     let fields = world.flat_map(content::uses::world_references);
     for target in fields
@@ -1397,7 +1408,7 @@ impl Loaded {
         let users = self
             .at(What::Needs, &id)
             .iter()
-            .chain(self.at(What::RosterNpc, &id));
+            .chain(self.at(What::RosterLink, &id));
         let users = users
             .filter(|&&at| at != file)
             .filter_map(|&at| self.notes[at].entry.as_ref());

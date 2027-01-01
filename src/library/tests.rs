@@ -3150,10 +3150,19 @@ fn library_names_the_roster_that_will_need_a_replacement() {
         "splat_id: {meet}\nsplat_kind: encounter\nsplat_name: Patrol\nsplat_encounter: {{roster: [{{key: actor_one, creature: {{id: {id}}}, side: enemies, controller: {{kind: manual, role: gm}}}}]}}\n"
     );
     let fight = content::formats::fixture("Patrol.md", &fields, "").unwrap();
+    let sentries = format!(
+        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Sentries\n---\n\n## Roster\n\n\
+         | Side | Count | Creature | Name | Changes | Note |\n\
+         | --- | --- | --- | --- | --- | --- |\n\
+         | enemies | 1 | [[Goblin Warrior]] | | | |\n\
+         | enemies | 1 | [[Watch]] %% splat id={id} %% | | | |\n",
+        Uuid::new_v4()
+    );
     for (path, words) in [
         ("Watch.md", &text),
         ("Gate.md", &rule),
         ("Patrol.md", &fight),
+        ("Sentries.md", &sentries),
     ] {
         outside::create(bench.campaign.path.join(path), words).unwrap();
     }
@@ -3179,6 +3188,9 @@ fn library_names_the_roster_that_will_need_a_replacement() {
         safe.contains("Watch.md") && safe.contains("Patrol") && !safe.contains("Replace"),
         "{safe}"
     );
+    for help in [warning, safe] {
+        assert!(help.contains("Sentries"), "{help}");
+    }
 }
 
 #[test]
