@@ -3460,7 +3460,7 @@ fn undo_remove_checks_the_person_across_party_and_finder_adds() {
         assert_eq!(desk.back(), None);
         assert!(desk.keys().is_empty());
         desk.redo_row();
-        assert_eq!(desk.keys(), [new.clone()]);
+        assert_eq!(desk.keys(), std::slice::from_ref(&new));
         desk.page.set_initiative_group(&new, "Lantern");
         let before = desk.draft().rows.clone();
         assert!(desk.undo("Undo remove Mira").is_some());
