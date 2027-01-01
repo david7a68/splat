@@ -242,14 +242,15 @@ impl ScreenFile {
 
 /// The chosen entry is readable but the layout cannot be replaced.
 fn refuse_pin_write(shell: &mut Shell, press: impl FnOnce(&mut Shell)) {
-    use std::os::unix::fs::PermissionsExt;
     let file = shell.screen_file();
     let held = file.read().unwrap();
-    let folder = file.0.parent().unwrap();
-    let kept = fs::metadata(folder).unwrap().permissions();
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+    // Keep the campaign writable when the neighbouring Lookup tile checks its note.
+    let kept = fs::metadata(&file.0).unwrap().permissions();
+    let mut locked = kept.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&file.0, locked).unwrap();
     press(shell);
-    fs::set_permissions(folder, kept).unwrap();
+    fs::set_permissions(&file.0, kept).unwrap();
     file.expect_bytes(&held, "the refused pin changed nothing");
     shell.expect_focus("Search entries to pin");
     shell.expect_contains("Could not save DM screen.json.");
