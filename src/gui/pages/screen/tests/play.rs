@@ -892,13 +892,19 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     assert!(history.is_some());
     shell.click("tab Current section");
     shell.expect_lookup(Place::Closed, "the history stays behind Pier");
-    for finish in ["Cancel", "escape", "Old/Twin.md"] {
+    for finish in ["Cancel", "escape", "covered", "Old/Twin.md"] {
+        if finish == "covered" {
+            shell.click("tab Lookup");
+            shell.press("ctrl-t");
+            assert!(shell.read_app(|app| app.lookup.on_trackers()));
+            shell.click("tab Current section");
+        }
         let link = link_named(&mut shell, "book", "Twin");
         shell.click_at(link);
         shell.expect_unclipped(Query::link("Campaign · Old/Twin.md"));
         match finish {
             "escape" => shell.press("escape"),
-            "Cancel" => shell.click("Cancel"),
+            "Cancel" | "covered" => shell.click("Cancel"),
             _ => shell.click(Query::link("Campaign · Old/Twin.md")),
         }
         if finish == "Old/Twin.md" {

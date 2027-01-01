@@ -4,6 +4,7 @@ use crate::encounters::{Encounters, ListAction};
 use crate::gui::pages::sessions::planner;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
+use crate::lookup::EntryVisit;
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{
@@ -98,21 +99,11 @@ enum Leads {
     Play(uuid::Uuid),
 }
 
-/// The entry and passage, and whether Trackers opened it to show a history.
-type LookupEntry = ((Uuid, u64), bool);
-
 #[derive(Clone, Copy)]
 enum LookupVisit {
     /// Cancelling uncovers the entry that was behind the choice.
-    Choosing(u64, Option<LookupEntry>),
-    Reading(LookupEntry),
-}
-
-fn lookup_entry(root: &SplatRoot) -> Option<LookupEntry> {
-    let lookup = &root.app.lookup;
-    lookup
-        .entry_visit()
-        .map(|at| (at, lookup.reading_tracker_history()))
+    Choosing(u64, Option<EntryVisit>),
+    Reading(EntryVisit),
 }
 
 #[derive(Default)]
@@ -652,7 +643,7 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
         && root.app.lookup.reader.many.is_none()
-        && lookup_entry(root) == Some(entry);
+        && root.app.lookup.entry_visit() == Some(entry);
     here.then_some(key)
 }
 
@@ -660,7 +651,7 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
 /// Lookup, after Cancel or a search, belongs to its own history.
 pub(crate) fn chose_link(root: &mut SplatRoot, choice: u64) {
     if root.app.lookup.reader.many.is_none()
-        && let Some(entry) = lookup_entry(root)
+        && let Some(entry) = root.app.lookup.entry_visit()
         && let Some((_, _, at)) = &mut root.pages.screen.lookup_return
         && matches!(at, LookupVisit::Choosing(id, _) if *id == choice)
     {
@@ -697,14 +688,13 @@ fn lookup_for_link(
     let row = row.and_then(|tab| tab.row_focus.held_id(window, cx));
     let switched =
         lookup.is_some_and(|key| key.tile == from.tile && tabs::choose(root, &key, window, cx));
-    // A choice hides the reader, including whether it was showing a tracker history.
-    let behind = lookup_entry(root);
+    let behind = root.app.lookup.entry_visit();
     open(root);
     show_link(root);
     if switched {
         let visit = match &root.app.lookup.reader.many {
             Some(choice) => Some(LookupVisit::Choosing(choice.id, behind)),
-            None => lookup_entry(root).map(LookupVisit::Reading),
+            None => root.app.lookup.entry_visit().map(LookupVisit::Reading),
         };
         root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), row, visit));
         if let Some(focus) = super::lookup::shown_focus(root) {

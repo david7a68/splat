@@ -90,6 +90,15 @@ impl Seen {
     }
 }
 
+/// The reader's place stays the same while Trackers or a link choice covers it.
+/// A tracker history can share a passage with an ordinary visit to its note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryVisit {
+    note: Uuid,
+    passage: u64,
+    from_tracker: bool,
+}
+
 /// What the reader showed, with the search beside it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Visit {
@@ -921,8 +930,7 @@ impl Lookup {
         !self.on_trackers()
             && !self.results_shown()
             && matches!(self.showing(), Showing::Entry(_))
-            && matches!(self.here.trail.peek(Step::Back).map(|v| &v.shown),
-                Some(Shown::Tracker(note, _)) if self.current_id() == Some(*note))
+            && self.entry_visit().is_some_and(|visit| visit.from_tracker)
     }
 }
 
@@ -1298,9 +1306,14 @@ impl Lookup {
         self.reading_file().filter(|file| file.heading.is_some())
     }
 
-    /// The open entry and its visit. Lookup opens the same entry again as another visit.
-    pub fn entry_visit(&self) -> Option<(Uuid, u64)> {
-        Some((self.current_id()?, self.here.seen.passage))
+    pub fn entry_visit(&self) -> Option<EntryVisit> {
+        let note = self.current_id()?;
+        let back = self.here.trail.peek(Step::Back).map(|visit| &visit.shown);
+        Some(EntryVisit {
+            note,
+            passage: self.here.seen.passage,
+            from_tracker: matches!(back, Some(Shown::Tracker(id, _)) if *id == note),
+        })
     }
 
     pub fn open_words(&mut self, words: &str) {
