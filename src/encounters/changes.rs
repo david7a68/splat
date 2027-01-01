@@ -365,7 +365,8 @@ pub struct RowLine {
     pub base: String,
     pub file: Option<String>,
     pub creature: Option<Uuid>,
-    pub level: Option<u64>,
+    /// Only characters contribute levels. A missing character level leaves the budget unknown.
+    pub level: Option<Option<u64>>,
     pub count: u64,
     pub can_repeat: bool,
     pub count_limit: u64,
@@ -528,7 +529,7 @@ impl Snapshot {
             name,
             file: file.map(str::to_owned),
             creature: entry.map(|entry| entry.id),
-            level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
+            level: entry.map_or(Some(None), crate::difficulty::character_level),
             count: row.number(),
             can_repeat: row.can_repeat(self),
             count_limit,

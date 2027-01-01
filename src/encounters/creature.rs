@@ -36,7 +36,7 @@ pub enum CopyTo {
     Choose,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Copy {
     to: CopyTo,
     was: EntryRef,
@@ -359,26 +359,17 @@ impl Encounters {
         );
     }
 
-    pub(super) fn roster_undo(
-        &mut self,
-        object: String,
-        words: String,
-        label: String,
-        ids: Vec<Uuid>,
-        mut undo: impl FnMut(&mut Self) -> Result<(), String> + 'static,
-    ) {
-        let held = self.hold_roster(ids, label.clone(), None);
-        self.acts.done(object, words, label, move |world| {
-            let _keep = &held;
-            undo(world)
-        });
-    }
-
     fn needed_for_undo(&self, id: Uuid) -> Option<String> {
         let mut rosters = self.held_rosters.iter().filter_map(Weak::upgrade);
         // A new edit ends Redo even before the keyboard next prunes expired steps.
         let held = rosters.find(|held| {
-            held.ids.contains(&id) && held.redo.is_none_or(|step| self.acts.pending_redo(step))
+            held.ids.contains(&id)
+                && held.redo.is_none_or(|step| {
+                    self.acts.pending_redo(step)
+                        || self
+                            .editors_and_history()
+                            .any(|open| open.row_acts.pending_redo(step))
+                })
         })?;
         Some(format!(
             "“{}” can restore a removed row that uses this creature.",
@@ -676,19 +667,55 @@ impl Encounters {
             return;
         };
         let (words, undo) = save::discarded(form.title(), false);
-        let (object, form) = (form.object(), std::cell::Cell::new(Some(form)));
         let owner = self.open.id();
-        self.acts.done(object, words, undo, move |world| {
-            if world.creature_dirty() {
-                return Err(BLOCKED_BY_CREATURE.into());
-            }
-            if world.open.id() != owner {
-                return Err("Open the encounter that it was made for first.".into());
-            }
-            world.open.creature = form.take();
-            world.pane = NarrowPane::Add;
-            Ok(())
-        });
+        let object = form.object();
+        let expected = form.clone();
+        let mut held = Some(form);
+        self.acts.end(&object);
+        self.acts.swap(
+            object,
+            words,
+            undo,
+            design::acts::Redo::NoWords,
+            move |world| {
+                if world.open.id() != owner {
+                    return Err("Open the encounter that it was made for first.".into());
+                }
+                let (open, files) = world.review_files()?;
+                if let Some(form) = &mut held {
+                    if open.creature.as_ref().is_some_and(CreatureDraft::dirty) {
+                        return Err(BLOCKED_BY_CREATURE.into());
+                    }
+                    if form.on_disk() {
+                        form.disk
+                            .observe(&files, &mut form.path, &form.source, "creature")?;
+                    }
+                    open.creature = held.take();
+                    world.pane = NarrowPane::Add;
+                } else {
+                    let form = open
+                        .creature
+                        .as_ref()
+                        .ok_or("Open the original creature first.")?;
+                    if form.source != expected.source
+                        || form.fields != expected.fields
+                        || form.copy != expected.copy
+                        || form.gone != expected.gone
+                    {
+                        return Err(BLOCKED_BY_CREATURE.into());
+                    }
+                    let mut check = expected.clone();
+                    if check.disk.change.is_some() {
+                        check.confirmed(&files)?;
+                    } else {
+                        check.check_disk(&files)?;
+                    }
+                    held = open.creature.take();
+                    world.ask_search();
+                }
+                Ok(())
+            },
+        );
     }
 
     pub fn take_disk_creature(&mut self) {

@@ -265,7 +265,9 @@ impl Encounter {
         }
         Ok(())
     }
+}
 
+impl<M: Kind> Doc<M> {
     /// All rows with the same trouble at once, so that one visit fixes them.
     fn gone_creature(&self, snapshot: &Snapshot, row: &Row, reference: &EntryRef) -> Fault {
         let catalogue = &snapshot.catalogue;
@@ -446,6 +448,18 @@ impl<M: Kind> Doc<M> {
             return Some("Read-aloud and notes has a Loot heading. Put those lines in the Loot list, or rename the heading.".to_owned().into());
         }
         let (key, field) = self.half_typed(sync.then_some(snapshot))?;
+        let row = self.rows.iter().enumerate().find(|(_, row)| row.key == key);
+        // Replacement takes the place of the form. Only the count is still within reach.
+        let field = if let Some((_, row)) = row
+            && let Some(reference) = row.missing_creature(&snapshot.catalogue)
+        {
+            if self.typed(key, "count").is_none() {
+                return Some(self.gone_creature(snapshot, row, reference));
+            }
+            "count"
+        } else {
+            field
+        };
         let what: Cow<str> = match field {
             line if line.starts_with("loot line ") => {
                 "Finish or remove the loot line first.".into()
@@ -462,7 +476,6 @@ impl<M: Kind> Doc<M> {
                 None => "Shorten the display name first.".into(),
             },
         };
-        let row = self.rows.iter().enumerate().find(|(_, row)| row.key == key);
         Some(Fault {
             words: row.map_or_else(
                 || what.to_string(),
