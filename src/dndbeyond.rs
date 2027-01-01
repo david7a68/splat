@@ -152,7 +152,6 @@ impl DndBeyond {
             account: (0, true),
             remotes: list.iter().map(remote).collect(),
             read: ListRead::Listed,
-            ..Default::default()
         }
     }
 
