@@ -2641,7 +2641,7 @@ fn summaries_and_group_replacement_keep_the_creature_file() {
 
 fn remove_guard_from_rivals(desk: &mut Desk, roster: Roster) -> Row {
     let id = desk.page.all_groups().next().unwrap().id;
-    if matches!(roster, Roster::Encounter) {
+    if matches!(roster, Roster::Encounter) && desk.draft().add_to != Some(id) {
         desk.page.add_here(id);
     }
     assert_eq!(desk.page.add_creature(roster, desk.guard, true), None);
@@ -2666,8 +2666,11 @@ fn a_group_takes_its_row_history_into_its_parent() {
     let removed = remove_guard_from_rivals(&mut desk, Roster::Group);
     let step = desk.page.open.row_acts.next(false).unwrap().id;
     desk.page.back();
+    let outside = format!("{}\nReach the river.\n", desk.text(RIVALS));
+    desk.write(RIVALS, &outside);
     desk.open(ARENA);
     assert_eq!(desk.group().id, group);
+    assert!(desk.group().notes.as_str().contains("Reach the river."));
     assert_eq!(
         desk.page.open.row_acts.next(false).map(|s| s.id),
         Some(step),
@@ -2675,6 +2678,8 @@ fn a_group_takes_its_row_history_into_its_parent() {
     );
     assert_eq!(desk.back(), None);
     assert_eq!(desk.group().rows[1], removed);
+    assert!(desk.group().notes.as_str().contains("Reach the river."));
+    assert_eq!(desk.text(RIVALS), outside);
     assert!(desk.page.parked_row_owner(step).is_none());
 }
 
