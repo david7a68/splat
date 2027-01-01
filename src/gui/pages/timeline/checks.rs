@@ -430,13 +430,14 @@ fn result(
         item.accessible_name(format!("Plan “{name}” for {label}"))
             .blocked(planned.then_some("Already in the plan."))
     };
+    let file_prompt = |name: &str| format!("Choose a file for “{name}”");
     let files = |mut menu: kit::MenuButton, name: String, choices: Vec<(logic::Picked, bool)>| {
         for (at, (pick, planned)) in choices.into_iter().enumerate() {
             let path = pick.file.path.to_string();
             let key = format!("{name}-{}-{path}", pick.file.id);
             let mut item = plan_item(kit::MenuItem::keyed(key, path.clone()), &path, planned);
             if at == 0 {
-                item = item.heading_before(format!("Choose a file for “{name}”"));
+                item = item.heading_before(file_prompt(&name));
             }
             menu = menu.item(item.on_click(choose(name.clone(), Some(pick))));
         }
@@ -467,10 +468,11 @@ fn result(
                 column.child(kit::button::line([button]))
             }
             Offer::Choose(choices) => {
-                let words = format!("Choose a file for “{name}”");
-                let trigger = kit::Button::quiet(key(&format!("pick-{name}")), words.clone())
+                let words = file_prompt(&name);
+                let trigger = kit::Button::quiet(key(&format!("pick-{name}")), name.clone())
                     .density(Density::Read)
                     .name(format!("{label} · {words}"))
+                    .hint(words)
                     .icon_after(icons::DOWN)
                     .fit();
                 let menu = kit::MenuButton::new(key(&format!("files-{name}")), trigger);

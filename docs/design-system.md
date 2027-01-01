@@ -5683,7 +5683,8 @@ Before the first day, use
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Show the first three choices beside the check and
 keep the rest under **More**, including those already in the plan. If more than one file matches a link,
-offer **Choose a file** with the paths. In **More**, separate the next Plan action from those paths
+show the link name on the menu button. Keep **Choose a file for “<name>”** in the hint, the spoken
+name and the heading above the paths. In **More**, separate the next Plan action from those paths
 with a rule. When a check offers several fights, name each one already in the plan.
 Check the file and its ID again on the press. Keep the original
 travel check on the link to that file. Each check can have one pending line for that fight.

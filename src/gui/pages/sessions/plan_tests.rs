@@ -1782,7 +1782,14 @@ fn a_check_with_two_files_plans_only_the_chosen_fight() {
             "the DM must be able to choose the file"
         );
         shell.expect_no_target("Day 1 · Choose a file for “The river”", "an unrelated link");
+        shell.screen_reader();
+        shell.accessible("Button", pick);
+        let trigger = shell.expect_unclipped(pick);
+        let drawn = shell.drawn_in(trigger);
+        shell.capture_step(&format!("check-link-{host}"));
+        assert!(drawn.contains("Toll House"), "{host} shows {drawn:?}");
         shell.click(pick);
+        shell.expect_words("Choose a file for “Toll House”");
         let banks =
             ["North", "South"].map(|bank| format!("Encounters/{ROADS}/{bank} bank/Toll House.md"));
         for file in &banks {
