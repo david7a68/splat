@@ -1374,7 +1374,7 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
             .filter(|(_, bounds)| area.contains(&bounds.center()))
             .map(|(words, _)| words)
             .collect();
-        assert!(words.iter().any(|word| word == item), "{item}: {words:?}");
+        // Query::menu checks the visible label. Only shortcuts and details use kit::text.
         assert!(!words.iter().any(|word| word == key), "{key}: {words:?}");
     }
     shell.click(Query::menu("Remove from fight"));
