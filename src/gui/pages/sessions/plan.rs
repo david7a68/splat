@@ -1450,8 +1450,13 @@ fn scene_field(
         .on_click(on(cx, move |sessions, _, _| {
             sessions.add_typed_scene(session)
         }));
-    // Keep Add with the link when the draft is too narrow for both fields.
-    let field = div().flex_1().min_w(MENU_WIDTH.min(width)).child(field);
+    // Only the title grows with the DM's words. Give it the larger share while
+    // keeping Link a note and Add together, even when they wrap to their own row.
+    let field = div()
+        .flex_1()
+        .flex_grow(2.)
+        .min_w(MENU_WIDTH.min(width))
+        .child(field);
     let link = kit::h_flex()
         .flex_1()
         .min_w(super::LIST_MIN)

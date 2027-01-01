@@ -1485,6 +1485,10 @@ fn plan_scene_entry_layout() {
             .map(|name| shell.expect_unclipped(name).dilate(HAIRLINE_WIDTH));
         let close = shell.expect_unclipped("id:plan-scene-cancel");
         assert_eq!(link.center().y, add.center().y);
+        assert_eq!(
+            link.size.height, add.size.height,
+            "Link a note fits on one line"
+        );
         assert_eq!(link.right() + S, add.left());
         assert!(add.right() - title.left() <= READER_MEASURE);
         assert!(close.top() >= title.bottom());
@@ -1557,6 +1561,20 @@ fn plan_scene_entry_layout() {
             shell.press("enter");
             let draft = shell.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
             assert_eq!(draft, format!("Hunt the [[{}]]", title("West")));
+            shell.capture_layout("session-scene-long-title");
+            let room = shell.expect_unclipped(&format!("{field} words")).size.width;
+            let opening = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(
+                    window,
+                    crate::gui::theme::Type::Body,
+                    "Hunt the [[Reports from the lighthouse on",
+                )
+            });
+            assert!(room >= opening, "the title has {room:?} for {opening:?}");
+            assert_eq!(
+                shell.expect_unclipped("Note text").size.height,
+                note.size.height
+            );
             shell.choose_menu("Left panel view", "Outline");
             shell.press("ctrl-k");
             shell.capture_layout("session-scene-beside-lookup");

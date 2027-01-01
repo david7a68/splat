@@ -5470,7 +5470,8 @@ turn, and refuses with the name of the file when another one has the encounter's
 In **Group**, show the exact name on **Create group**, including the number added to a
 taken name. A group needs a creature, so it opens in
 Encounters with that name and the keyboard in the search, and its first save adds it to the plan.
-**Scene** opens a form under the Add strip, up to one reading measure wide. **Add** stays one `S` after
+**Scene** opens a form under the Add strip, up to one reading measure wide. Give the title the
+larger share of the row so the DM can see more of a long title. **Add** stays one `S` after
 **Link a note**. Both move below the scene field when the line is too short. **Close** and the reason
 to wait stand below the fields. Enter writes `- [ ] <words>` in the plan section.
 The note shows that line while the keyboard stays in the field for the next scene.
