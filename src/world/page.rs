@@ -15,7 +15,7 @@ use crate::{
         file_fault::{FileFault, read_campaign_note},
         files::{Files, SavedCard, Went, act_parts},
         lines::Task,
-        repair::Repair,
+        repair::{Repair, Review},
         texts::DraftUse,
     },
 };
@@ -709,15 +709,7 @@ impl WorldPage {
         let (claim, saved) = drafts
             .claim::<BTreeMap<String, (String, String)>>(&self.draft_editor, Kind::WORLD_REPAIRS);
         for (path, words) in saved.into_iter().flatten() {
-            if !self
-                .repairs
-                .iter()
-                .any(|open| open.path == path && open.dirty())
-            {
-                self.repairs.retain(|open| open.path != path);
-                self.draft_changed(&path);
-                self.repairs.push(Repair::from_draft(path, words));
-            }
+            self.restore_repair(campaign, &path, words);
         }
         let repairs: BTreeMap<_, _> = self.repairs.iter().filter_map(Repair::snapshot).collect();
         claim.changes(drafts, !repairs.is_empty(), || repairs);
@@ -1423,6 +1415,26 @@ impl WorldPage {
 
 /// The notes that Splat cannot read.
 impl WorldPage {
+    /// A recovered or undone repair keeps its own baseline. A different open
+    /// pane stays open. The rail and the list can bring this repair back.
+    fn restore_repair(&mut self, campaign: &Campaign, path: &str, words: (String, String)) -> bool {
+        if self
+            .repairs
+            .iter()
+            .any(|open| open.path == path && open.dirty())
+        {
+            return false;
+        }
+        let mut repair = Repair::from_draft(path.to_owned(), words);
+        repair.follow_disk(campaign);
+        self.repairs.retain(|open| open.path != path);
+        if repair.dirty() || self.repair_open(path) {
+            self.repairs.push(repair);
+        }
+        self.draft_changed(path);
+        true
+    }
+
     /// False when Splat cannot read the file. Then the pane keeps what it shows.
     pub fn press_repair(&mut self, campaign: &Campaign, path: &str) -> bool {
         self.follow_campaign(campaign.id);
@@ -1476,21 +1488,21 @@ impl WorldPage {
     }
 
     pub fn edit_repair(&mut self, words: &str) {
-        if let Some(repair) = self.open_repair_mut() {
-            repair.set_text(words);
+        if let Some(repair) = self.open_repair_mut()
+            && repair.set_text(words)
+        {
             let object = format!("repair/{}", repair.path);
             self.acts.changed(self.object(object));
         }
     }
 
-    /// `overwrite` is the DM’s choice of this draft over a file that changed.
-    pub fn save_repair(&mut self, campaign: &Campaign, overwrite: bool) {
+    pub fn save_repair(&mut self, campaign: &Campaign, review: Option<Review>) {
         let texts = self.reader.texts().clone();
         let Some(repair) = self.open_repair_mut() else {
             return;
         };
         let (id, object) = (repair.entry_id(), format!("repair/{}", repair.path));
-        if !repair.save(&texts, campaign, overwrite) {
+        if !repair.save(&texts, campaign, review) {
             return;
         }
         self.acts.changed(self.object(object));
@@ -1504,28 +1516,32 @@ impl WorldPage {
     }
 
     /// Puts the file’s words back in the editor. Undo gives the draft back until the next edit.
-    pub fn reload_repair(&mut self) {
+    pub fn reload_repair(&mut self, campaign: &Campaign, review: Option<Review>) {
         let Some(repair) = self.open_repair_mut() else {
+            return;
+        };
+        let Some(draft) = repair.reload(campaign, review) else {
             return;
         };
         let path = repair.path.clone();
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        let (words, verb) = if repair.disk.is_some() {
+        let (words, verb) = if review.is_some() {
             let words = "Reloaded from disk. Your draft is kept until you edit.".to_owned();
             (words, "reload")
         } else {
             (format!("Discarded the draft of “{name}”."), "discard of")
         };
-        let draft = repair.reload();
+        let campaign = campaign.clone();
         self.acts.done(
             self.object(format_args!("repair/{path}")),
             words,
             format!("Undo {verb} {name}"),
             move |page| {
-                let open = page.repairs.iter_mut().find(|repair| repair.path == path);
-                let repair = open.ok_or("Open the note first.")?;
-                repair.set_text(&draft);
-                page.draft_changed(&path);
+                if !page.restore_repair(&campaign, &path, draft.clone()) {
+                    return Err(format!(
+                        "Save or discard the current repair of {path} first."
+                    ));
+                }
                 Ok(())
             },
         );
@@ -4181,6 +4197,67 @@ mod tests {
     }
 
     #[test]
+    fn undo_discard_after_refresh_keeps_the_original_repair_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+        let path = dir.path().join("Docks.md");
+        let broken = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        let outside = format!("{broken}From sync.\n");
+        let mine = note("My exact repair.\n");
+        std::fs::write(&path, broken).unwrap();
+        let mut page = WorldPage::default();
+        assert!(page.press_repair(&campaign, "Docks.md"));
+        page.edit_repair(&mine);
+        page.reload_repair(&campaign, None);
+        let discard = page.acts.next(false).unwrap().id;
+        std::fs::write(&path, &outside).unwrap();
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(page.open_repair().unwrap().draft.as_str(), outside);
+        step(&mut page, discard);
+        page.save_repair(&campaign, None);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            outside,
+            "Undo did not approve the sync"
+        );
+        let open = page.open_repair().unwrap();
+        assert_eq!(open.snapshot(), Some(("Docks.md", (broken, mine.as_str()))));
+        assert_eq!(
+            open.comparison().map(|(_, disk)| disk),
+            Some(outside.as_str())
+        );
+
+        // Keep this repair while Undo acts on a second file with the same name.
+        let other = "South/Docks.md";
+        std::fs::create_dir(dir.path().join("South")).unwrap();
+        std::fs::write(dir.path().join(other), broken).unwrap();
+        assert!(page.press_repair(&campaign, other));
+        page.edit_repair("South only.");
+        page.reload_repair(&campaign, None);
+        let south = page.acts.next(false).unwrap().id;
+        assert!(page.press_repair(&campaign, "Docks.md"));
+        step(&mut page, south);
+        assert_eq!(page.open_repair().unwrap().draft.as_str(), mine);
+        assert!(page.draft_repairs().iter().any(|path| path == other));
+        assert!(page.press_repair(&campaign, other));
+        assert_eq!(page.open_repair().unwrap().draft.as_str(), "South only.");
+        page.reload_repair(&campaign, None);
+        let expired = page.acts.next(false).unwrap().id;
+        page.edit_repair("Newer words.");
+        assert!(design::acts::undo(&mut page, |p| &mut p.acts, expired).is_some());
+        assert_eq!(page.open_repair().unwrap().draft.as_str(), "Newer words.");
+
+        let mut page = restart(page, &campaign);
+        assert!(page.press_repair(&campaign, "Docks.md"));
+        page.save_repair(&campaign, None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+        let review = page.open_repair().unwrap().comparison().unwrap().0;
+        page.save_repair(&campaign, Some(review));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+        assert_eq!(page.dirty_repairs().collect::<Vec<_>>(), [other]);
+    }
+
+    #[test]
     fn an_open_repair_follows_disk_and_the_list_follows_the_scan() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
@@ -4221,7 +4298,7 @@ mod tests {
         page.refresh(&index, &campaign);
         let open = page.open_repair().unwrap();
         assert_eq!(
-            open.disk.as_deref(),
+            open.comparison().map(|(_, disk)| disk),
             Some(group),
             "the editor checks the file"
         );
@@ -4254,5 +4331,33 @@ mod tests {
             );
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         }
+
+        // Return to the editor, finish the repair and let sync change the file.
+        std::fs::write(&file, list).unwrap();
+        page.refresh(&index.checked().unwrap(), &campaign);
+        let mine = splat::content::formats::fixture(
+            "Pier.md",
+            &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Pier\nsplat_world:\n  type: location\n", Uuid::from_u128(8)),
+            "The pier is closed.\n",
+        ).unwrap();
+        page.edit_repair(&mine);
+        std::fs::write(&file, group).unwrap();
+        page.save_repair(&campaign, None);
+
+        // Use disk, then Undo, without a scan or any further outside edit.
+        let review = page.open_repair().unwrap().comparison().unwrap().0;
+        page.reload_repair(&campaign, Some(review));
+        let reload = page.acts.next(false).unwrap().id;
+        assert_eq!(page.open_repair().unwrap().draft.as_str(), group);
+        step(&mut page, reload);
+        page.save_repair(&campaign, None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            group,
+            "Undo reload must show both versions again"
+        );
+        let open = page.open_repair().unwrap();
+        assert_eq!(open.draft.as_str(), mine);
+        assert_eq!(open.comparison().map(|(_, disk)| disk), Some(group));
     }
 }
