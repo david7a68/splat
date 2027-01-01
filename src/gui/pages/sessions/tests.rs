@@ -4848,7 +4848,11 @@ fn undo_of_a_split_keeps_the_recording() {
             shell.settle();
             let result = shell.expect_unclipped("Window results");
             shell.expect_unclipped(Query::under("window-results", "Resume play"));
-            assert!(shell.drawn_in(result).contains("Recording saved:"));
+            shell
+                .unique_text(|words, at| {
+                    words.starts_with("Recording saved:") && result.contains(&at.center())
+                })
+                .expect("the saved recording in the result bar");
             let gap = HAIRLINE_WIDTH + S;
             let note = shell.expect_unclipped("Note text");
             let retry = shell.expect_unclipped("Undo separating Second.md");
