@@ -6804,6 +6804,10 @@ fn back_and_forward_follow_the_cards() {
         shell.expect_focus("Canvas area");
         shell.expect_no_target("Resize Far bank", "the board replaced the group");
         pick_card(&mut shell, "Far bank");
+        shell.press("alt-left");
+        shell.expect_focus("Canvas area");
+        shell.press("alt-right");
+        shell.expect_focus("Canvas item Far bank");
         shell.press("delete");
         assert!(board(&mut shell).card("bank").is_none());
         shell.press("ctrl-z");

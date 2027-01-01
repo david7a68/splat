@@ -691,6 +691,28 @@ impl State {
         self.active.open.get(self.active.current.as_ref()?)
     }
 
+    fn note_group(&mut self, visible: bool, window: &Window, cx: &gpui::App) {
+        let Some(tab) = self
+            .tab()
+            .filter(|tab| visible && !tab.unreadable && tab.selection.is_none())
+        else {
+            self.visit_group = None;
+            return;
+        };
+        if let Some(id) = tab.view.group_visit(&tab.board, window, cx) {
+            if self.visit_source() != Some(id) {
+                self.visit_group = Some((tab.opened, id.to_owned()));
+            }
+        } else if self.visit_source().is_none()
+            || self
+                .board_focus
+                .as_ref()
+                .is_some_and(|area| area.contains_focused(window, cx))
+        {
+            self.visit_group = None;
+        }
+    }
+
     fn visit_source(&self) -> Option<&str> {
         let tab = self.tab()?;
         tab.selected().or_else(|| {
@@ -1932,25 +1954,7 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool, window: &Window, c
             !tab.unreadable
         });
     }
-    let tab = state.tab().filter(|tab| visible && !tab.unreadable);
-    state.visit_group = match tab {
-        Some(tab) if tab.selection.is_none() => {
-            let group = tab.view.group_visit(&tab.board, window, cx);
-            if let Some(id) = group {
-                Some((tab.opened, id.to_owned()))
-            } else if state
-                .board_focus
-                .as_ref()
-                .is_some_and(|area| area.contains_focused(window, cx))
-            {
-                None
-            } else {
-                let opened = tab.opened;
-                state.visit_group.take().filter(|(at, _)| *at == opened)
-            }
-        }
-        _ => None,
-    };
+    state.note_group(visible, window, cx);
     if visible && root.places.card().is_some() {
         let tab = root.pages.canvas.tab().filter(|tab| !tab.unreadable);
         let current = tab.map(|tab| card_visit(root, tab, root.pages.canvas.visit_source()));
