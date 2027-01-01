@@ -46,12 +46,43 @@ pub fn go_past_refused(redo: bool) {
     STUCK.set(stuck);
 }
 
-#[derive(PartialEq)]
 enum Kind {
     // These one-way callbacks rely on changed() to protect newer words.
     UntilChanged,
     Checked,
-    Swap,
+    Swap(Redo),
+}
+
+/// Each two-way action declares what Undo takes out of the DM's reach.
+pub enum Redo {
+    NoWords,
+    Text(RedoWords),
+    Note(RedoWords),
+    /// The DM can keep typing until Undo. Supply the removed text with `keep_redo_at`.
+    OnUndo,
+}
+
+impl Redo {
+    pub fn copy(text: impl Into<Arc<str>>) -> Self {
+        Self::Text(RedoWords::Copy(text.into()))
+    }
+
+    pub fn retry(text: impl Into<Arc<str>>) -> Self {
+        Self::Text(RedoWords::Retry(text.into()))
+    }
+}
+
+impl Kind {
+    fn redo_words(&self) -> Option<(&RedoWords, RedoPreview)> {
+        let (words, preview) = match self {
+            Self::Swap(Redo::Text(words)) => (words, RedoPreview::Excerpt),
+            Self::Swap(Redo::Note(words)) => (words, RedoPreview::Named),
+            Self::Swap(Redo::NoWords | Redo::OnUndo) | Self::UntilChanged | Self::Checked => {
+                return None;
+            }
+        };
+        (!words.text().is_empty()).then_some((words, preview))
+    }
 }
 
 /// Undo took these words out of the file. The owner can allow another checked
@@ -234,8 +265,8 @@ impl<W: ?Sized> Step<ResultLine<W>> {
     fn retry_redo(&self) -> bool {
         matches!(self.state, State::RefusedRedo { .. })
             && self
-                .redo_words
-                .as_ref()
+                .kind
+                .redo_words()
                 .is_some_and(|(words, _)| words.can_retry())
             && self.live()
             && self.waiting.is_none()
@@ -277,7 +308,6 @@ pub struct ResultLine<W: ?Sized> {
     /// The result that has the next steps now, and the steps that come back with its Undo.
     handed: Option<(ResultOrder, Offers<W>)>,
     kind: Kind,
-    redo_words: Option<(RedoWords, RedoPreview)>,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
     run: Option<UndoFn<W>>,
@@ -287,12 +317,6 @@ impl<W: ?Sized> ResultLine<W> {
     /// Nothing changed the object after this act, so its Undo can work.
     pub fn stands(&self) -> bool {
         !self.replaced
-    }
-
-    fn keep_redo(&mut self, words: RedoWords, preview: RedoPreview) {
-        if self.kind == Kind::Swap && !words.text().is_empty() {
-            self.redo_words = Some((words, preview));
-        }
     }
 
     fn settle(&mut self) {
@@ -486,9 +510,17 @@ impl<W: ?Sized> Acts<W> {
         object: impl ToString,
         words: impl Into<String>,
         label: impl Into<String>,
+        redo: Redo,
         swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.swap_at(ResultOrder::step(HasUndo::Now), object, words, label, swap);
+        self.swap_at(
+            ResultOrder::step(HasUndo::Now),
+            object,
+            words,
+            label,
+            redo,
+            swap,
+        );
     }
 
     pub fn swap_at(
@@ -497,30 +529,24 @@ impl<W: ?Sized> Acts<W> {
         object: impl ToString,
         words: impl Into<String>,
         label: impl Into<String>,
+        redo: Redo,
         swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.done_at(id, object, words, label, swap);
-        self.here.last_mut().unwrap().kind = Kind::Swap;
-    }
-
-    /// Give the last swap its own copy. A one-way action has no Redo to protect.
-    pub fn keep_redo(&mut self, words: RedoWords) {
-        if let Some(act) = self.here.last_mut() {
-            act.keep_redo(words, RedoPreview::Excerpt);
-        }
-    }
-
-    /// Keep every byte for Copy text. The result already names the note.
-    pub fn keep_redo_note(&mut self, words: RedoWords) {
-        if let Some(act) = self.here.last_mut() {
-            act.keep_redo(words, RedoPreview::Named);
-        }
+        self.push(
+            id,
+            object.to_string(),
+            words.into(),
+            Kind::Swap(redo),
+            Some((label.into(), Box::new(swap))),
+        );
     }
 
     /// An Undo can take later words with it. Keep what actually came out.
     pub fn keep_redo_at(&mut self, id: ResultOrder, words: RedoWords) {
-        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id) {
-            act.keep_redo(words, RedoPreview::Excerpt);
+        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id)
+            && let Kind::Swap(redo) = &mut act.kind
+        {
+            *redo = Redo::Text(words);
         }
     }
 
@@ -558,7 +584,6 @@ impl<W: ?Sized> Acts<W> {
             removal: None,
             handed: None,
             kind,
-            redo_words: None,
             waiting: None,
             run,
         };
@@ -693,7 +718,7 @@ impl<W: ?Sized> Acts<W> {
                 return true;
             }
             act.replaced = true;
-            act.kind != Kind::UntilChanged
+            !matches!(act.kind, Kind::UntilChanged)
         });
     }
 
@@ -747,7 +772,7 @@ impl<W: ?Sized> Acts<W> {
     pub fn all_changed(&mut self) {
         self.here.retain_mut(|act| {
             act.replaced = true;
-            act.kind != Kind::UntilChanged && act.refused.is_none()
+            !matches!(act.kind, Kind::UntilChanged) && act.refused.is_none()
         });
     }
 
@@ -908,7 +933,7 @@ impl<W: ?Sized> Acts<W> {
         } else {
             let owner = act.owner.clone();
             let copies = std::mem::take(&mut act.refusal_copies);
-            if let Some((words, _)) = &act.redo_words
+            if let Some((words, _)) = act.kind.redo_words()
                 && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
                 && act.live()
             {
@@ -941,7 +966,7 @@ impl<W: ?Sized> Acts<W> {
             return true;
         }
         tried(id, !act.applied(), false);
-        if act.kind == Kind::Swap {
+        if matches!(act.kind, Kind::Swap(_)) {
             act.move_at(when);
             self.steps_follow(id);
         } else {
@@ -975,8 +1000,8 @@ impl<W: ?Sized> Acts<W> {
             if !matches!(act.state, State::RefusedRedo { .. }) || !act.live() {
                 return None;
             }
-            let (words, preview) = act.redo_words.as_ref()?;
-            Some((act.id, act.words.as_str(), words.text(), *preview))
+            let (words, preview) = act.kind.redo_words()?;
+            Some((act.id, act.words.as_str(), words.text(), preview))
         })
     }
 
@@ -1046,7 +1071,7 @@ pub fn undo_result<W: ?Sized>(
     }
     if act.waiting.is_none() {
         tried(id, redo, false);
-        if act.kind == Kind::Swap {
+        if matches!(act.kind, Kind::Swap(_)) {
             act.moved();
             acts.steps_follow(id);
         } else {
@@ -1152,7 +1177,7 @@ mod tests {
                             acts.done_at(id, at, words, "Undo", |_| Ok(()));
                         } else {
                             let mut back = false;
-                            acts.swap_at(id, at, words, "Undo", move |d| {
+                            acts.swap_at(id, at, words, "Undo", Redo::NoWords, move |d| {
                                 if action == Refuse || action == RefuseRedo && back {
                                     return Err("Changed.".into());
                                 }
