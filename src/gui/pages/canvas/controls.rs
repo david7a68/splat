@@ -1,6 +1,6 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Mode, SavedWords, Subject, board, properties, selected, title};
-use crate::canvas::{Card, Clip, Content, Frame, Side};
+use crate::canvas::{Card, Clip, Content, Edge, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, ICON_SLOT, S, Type, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -138,7 +138,7 @@ fn index(
     let mut seen = HashMap::new();
     let mut parallel = HashMap::new();
     for edge in board.edges() {
-        let pair = super::viewport::direction(edge);
+        let pair = edge.direction();
         let count = seen.entry((pair, &edge.label)).or_insert(0);
         *count += 1;
         if *count > 1 {
@@ -654,9 +654,9 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
             .cards()
             .iter()
             .enumerate()
-            .map(|(at, card)| (here[&card.id].clone(), std::cmp::Reverse(at)))
+            .filter_map(|(at, card)| Some((here.get(&card.id)?.as_str(), std::cmp::Reverse(at))))
             .collect();
-        state.mark_by(here.into_values().collect(), |id| order[id]);
+        state.mark_by(here.values().cloned().collect(), |id| order[id]);
         if let Some(lead) = state
             .tab()
             .and_then(super::Tab::selected)

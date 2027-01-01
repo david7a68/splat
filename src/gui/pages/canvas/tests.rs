@@ -7847,6 +7847,7 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
             assert_eq!(read(&mut shell, OTHER), here);
         }
     }
+    write(&mut shell, OTHER, &to);
 
     // After a campaign switch neither the cut history nor the clipboard
     // can return these words once the DM copies something else.
