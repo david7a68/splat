@@ -422,6 +422,9 @@ pub struct ContentIndex {
     pub duplicate_world: Arc<BTreeMap<String, Arc<[DuplicateCopy]>>>,
     /// The IDs on disk, before each duplicate gets its own temporary ID.
     duplicate_world_ids: Arc<HashMap<Uuid, Arc<[DuplicateCopy]>>>,
+    /// Saved rosters belong to the same load as the duplicate files, even
+    /// when an unrelated change rebuilds the search tables.
+    repair_users: Arc<HashMap<Uuid, crate::library::RepairUsers>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
     /// The names and the facts of each item.
     shelf: Shelf,
@@ -2253,7 +2256,7 @@ impl ContentIndex {
     pub fn repair_users(&self, id: Uuid) -> &crate::library::RepairUsers {
         static EMPTY: std::sync::LazyLock<crate::library::RepairUsers> =
             std::sync::LazyLock::new(Default::default);
-        self.tables.repair_users.get(&id).unwrap_or(&EMPTY)
+        self.repair_users.get(&id).unwrap_or(&EMPTY)
     }
 
     pub fn world_copies(&self, id: Uuid) -> Option<&[DuplicateCopy]> {

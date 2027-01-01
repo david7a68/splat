@@ -1594,6 +1594,7 @@ pub struct Catalogue {
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
     /// Every claimant, even when one registered package remains usable.
     claimed: BTreeMap<Uuid, Vec<IndexedEntry>>,
+    pub(crate) repair_users: Arc<HashMap<Uuid, crate::library::RepairUsers>>,
     files: BTreeMap<Uuid, (PathBuf, Arc<str>)>,
     /// Each namespace names its manifest. The built-in package has no local file.
     namespaces: BTreeMap<String, Option<PathBuf>>,
@@ -2306,7 +2307,17 @@ impl Catalogue {
         let packages = result.entries.values().map(|item| &item.entry);
         let packages = packages.filter(|entry| entry.kind == "package").cloned();
         result.packages = known_names(packages.collect(), &result.registered);
+        let mut repairs = HashMap::<Uuid, crate::library::RepairUsers>::new();
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
+            // The roster opens the saved IDs. Resolving a short link below can
+            // instead find a built-in namesake while the saved ID is disputed.
+            if !result.claimed.is_empty() && entry.kind == "encounter" {
+                for id in crate::library::encounter_targets(entry) {
+                    if result.claimed.contains_key(&id) {
+                        repairs.entry(id).or_default().add(id, entry);
+                    }
+                }
+            }
             let source = result.files.get(&entry.id);
             let source = source.map_or("", |(_, source)| source.as_ref());
             content::list_formats::resolve(entry, &readable, source);
@@ -2325,6 +2336,7 @@ impl Catalogue {
                 entry.flags.extend(faults.into_iter().map(flag));
             }
         }
+        result.repair_users = Arc::new(repairs);
         result.links = readable;
         Ok(result)
     }

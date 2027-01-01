@@ -5823,23 +5823,29 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         assert_eq!(help.as_deref(), Some("2 files will still share the ID."));
     }
     desk.remove("North.md");
-    // The short path can also find the built-in Scout. Only a reference
-    // by ID must stay with the rule when Scout.md gets its own ID.
+    // Check both a bare ID and the link Splat saves. Its short path also
+    // matches the built-in Scout, but the roster still holds the campaign ID.
     let saved = desk.text(ARENA);
     let path = format!(r"[[Scout\|Scout]] %% splat id={id} %%");
     assert!(saved.contains(&path), "{saved}");
+    let check = |desk: &mut Desk| {
+        let offered = repairs(desk);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].files.len(), 1);
+        let (copy, _, help) = &offered[0].files[0];
+        assert_eq!(copy.path(), "Scout.md");
+        let help = help.as_deref().unwrap();
+        assert!(
+            help.contains("Twin.md") && help.contains("Arena") && help.contains("Replace"),
+            "{help}"
+        );
+        copy.clone()
+    };
     desk.write(ARENA, &saved.replace(&path, &format!("[[{id}]]")));
-    let offered = repairs(&mut desk);
-    assert_eq!(offered.len(), 1);
-    assert_eq!(offered[0].files.len(), 1);
-    let (copy, ..) = &offered[0].files[0];
-    assert_eq!(copy.path(), "Scout.md");
-    let help = offered[0].files[0].2.as_deref().unwrap();
-    assert!(
-        help.contains("Twin.md") && help.contains("Arena") && help.contains("Replace"),
-        "{help}"
-    );
-    desk.page.separate_copy(copy);
+    check(&mut desk);
+    desk.write(ARENA, &saved);
+    let copy = check(&mut desk);
+    desk.page.separate_copy(&copy);
     assert_ne!(
         Entry::parse("Scout.md", &desk.text("Scout.md")).unwrap().id,
         id

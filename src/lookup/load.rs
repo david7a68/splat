@@ -24,8 +24,6 @@ pub(super) struct Tables {
     pub key_files: imbl::HashMap<String, Vec<usize>>,
     pub id_files: imbl::HashMap<Uuid, Vec<usize>>,
     pub spells: imbl::Vector<usize>,
-    /// Encounters affected by each pending ID repair. Built only for IDs with copies.
-    pub repair_users: imbl::HashMap<Uuid, crate::library::RepairUsers>,
     pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: imbl::OrdMap<String, Vec<usize>>,
@@ -47,13 +45,6 @@ impl Tables {
         let entry = &item.entry;
         match entry.kind.as_str() {
             "spell" => self.spells.push_back(at),
-            "encounter" if !index.duplicate_world.is_empty() => {
-                for id in crate::library::encounter_targets(entry) {
-                    if index.world_copies(id).is_some() {
-                        self.repair_users.entry(id).or_default().add(id, entry);
-                    }
-                }
-            }
             "creature" => {
                 self.creatures.push_back(at);
                 Arc::make_mut(&mut self.creature_set).insert(at as u32);
@@ -475,6 +466,7 @@ impl ContentIndex {
             usable,
             duplicate_world: Arc::new(duplicate_world),
             duplicate_world_ids: Arc::new(claimed),
+            repair_users: Arc::clone(&catalogue.repair_users),
             errors: errors.into(),
             generation,
             last_full_read: generation,
