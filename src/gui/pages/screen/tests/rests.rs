@@ -305,6 +305,44 @@ fn a_rest_in_another_campaign_leaves_the_sheet_and_plan_warnings_alone() {
 }
 
 #[test]
+fn older_results_above_one_party_tile_leave_rests_and_hp_clear() {
+    let mut shell = at("screen-rest-older", (1920., 1070.));
+    connect(&mut shell);
+    new_session(&mut shell);
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    let low = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "wide", "col": 0, "row": 5, "cols": 6, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] }
+    ] } ] }"#;
+    write_screen(&mut shell, low);
+    shell.update_app(|app| {
+        app.screen_kept.row_height = Some(100);
+        app.screen.add_grid("Grid 2").unwrap();
+    });
+    shell.wait(std::time::Duration::from_secs(9));
+    let long = shell.expect_unclipped(LONG);
+    let short = shell.expect_unclipped(&LONG.replace("long", "short"));
+    shell.click_at(long.center());
+    assert_eq!(rests(&mut shell), 1);
+    let closed = shell.expect_unclipped("Window results");
+    let row = row_press(&mut shell, "table", "wide", 4);
+    let hp = shell.expect_unclipped(&row);
+    shell.capture_step("screen-rest-older__closed");
+    shell.click("id:older-results");
+    shell.settle();
+    let open = shell.expect_unclipped("Window results");
+    assert!(open.size.height > closed.size.height);
+    assert_eq!(open.bottom(), closed.bottom());
+    for target in [hp, short, long] {
+        assert!(!open.intersects(&target), "{open:?} over {target:?}");
+    }
+    shell.capture_step("screen-rest-older__open");
+    shell.click("id:older-results");
+    assert_eq!(shell.expect_unclipped("Window results"), closed);
+    shell.click("Undo add Long rest");
+    assert_eq!(rests(&mut shell), 0);
+}
+
+#[test]
 fn rest_refusals_layout() {
     let views = crate::gui::harness::layouts("rest-refusals", Seed::Campaign, |shell| {
         connect(shell);

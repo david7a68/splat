@@ -171,10 +171,24 @@ pub(crate) fn prefer_column() -> impl IntoElement {
 pub(crate) fn spare_below() -> impl IntoElement {
     super::on_prepaint(|body, window, cx| {
         let view = window.content_mask().bounds;
-        let top = body.bottom() + S;
-        if top < view.bottom() {
-            let room = size(body.size.width, view.bottom() - top);
-            layer::of(window, cx).results.column = Some(Bounds::new(point(body.left(), top), room));
+        // Even a full reader tells a result held under the pointer where its
+        // right edge is. Undo can bring back a panel beside the reader.
+        let results = &mut layer::of(window, cx).results;
+        let top = (body.bottom() + S).min(view.bottom());
+        let room = size(body.size.width, view.bottom() - top);
+        results.column = Some(Bounds::new(point(body.left(), top), room));
+        // The reader and the next result can grow on different frames.
+        // Bring the end clear if it is nearby. Never follow a wheel turn
+        // or jump to the foot of a note that runs well past the view.
+        if let Some(last) = results.place.as_ref()
+            && last.column.is_some()
+            && !results.wheel
+            && results.pressed_here(last, window)
+            && top > last.bar.top()
+            && body.bottom() <= view.bottom() + last.bar.size.height
+        {
+            let end = Bounds::new(point(body.left(), body.bottom()), size(body.size.width, S));
+            super::reveal::ask(end, super::reveal::Align::Least, window, cx);
         }
     })
 }
@@ -481,6 +495,12 @@ pub(super) fn addition(
 }
 
 impl Results {
+    fn pressed_here(&self, place: &Place, window: &Window) -> bool {
+        !window.last_input_was_keyboard()
+            && self.over_page == Some(window.mouse_position())
+            && place.bar.contains(&window.mouse_position())
+    }
+
     fn collect(
         &self,
         order: ResultOrder,
@@ -549,9 +569,9 @@ fn place(
     clear: &[Bounds<Pixels>],
     last: Option<Pixels>,
 ) -> Bounds<Pixels> {
-    let at = |bottom| Bounds::new(point(area.left() + M, bottom - bar.height), bar);
+    let at = |bottom| Bounds::new(point(area.left(), bottom - bar.height), bar);
     let fits = |bar: &Bounds<Pixels>| bar.top() >= area.top();
-    let usual = area.bottom() - Density::Read.row() - S * 3. - SCROLL_BAR_WIDTH;
+    let usual = area.bottom();
     let stays = |bar: &Bounds<Pixels>| {
         bar.bottom() <= usual && fits(bar) && !clear.iter().any(|thing| meets(thing, bar))
     };
@@ -686,10 +706,19 @@ fn settle(
     let spare = results
         .spare
         .filter(|_| !foot.is_some_and(|p| p.came.is_some()));
-    // Scrolling a reader can use up its spare space. Keep the target where it was
-    // until another action or a change of window size asks for a fresh placement.
-    let held = foot.filter(|last| moved && last.page_width == page_width);
-    let column = held.map_or(results.column.take(), |last| last.column);
+    // A wheel turn or an Undo in the bar can use up the room below a note.
+    // Keep the old column and bottom edge, within the reader's current width.
+    let held = foot.filter(|last| {
+        (moved || results.pressed_here(last, window)) && last.page_width == page_width
+    });
+    let current = results.column.take();
+    let column = held.map_or(current, |last| {
+        let mut room = last.column?;
+        if let Some(now) = current.filter(|now| now.left() == room.left()) {
+            room.size.width = room.size.width.min(now.size.width);
+        }
+        Some(room)
+    });
     let held = held.is_some();
     let last = last.map(|last| last.bar);
     let tiles = std::mem::take(&mut results.tiles);
@@ -702,14 +731,21 @@ fn settle(
     let measure = |bar: &mut AnyElement, width: Pixels, window: &mut Window, cx: &mut App| {
         bar.layout_as_root(size(width.into(), MaxContent), window, cx)
     };
-    let column =
-        column.filter(|room| spare.is_none() && room.size.width >= wide.min(MIN_TARGET * 10.));
+    // Both the page and a spare column have their own foot. Stop before
+    // the page tools even when the column extends beyond them.
+    let mut page_room = area;
+    page_room.origin.x += M;
+    page_room.size.width -= M;
+    page_room.size.height -= Density::Read.row() + S * 3. + SCROLL_BAR_WIDTH;
+    let column = column
+        .map(|room| room.intersect(&page_room))
+        .filter(|room| {
+            spare.is_none() && !room.is_empty() && room.size.width >= wide.min(MIN_TARGET * 10.)
+        });
     let preferred = column.and_then(|room| {
         let width = wide.min(room.size.width);
         let measured = measure(bar, width, window, cx);
-        let mut lane = area;
-        lane.origin.x = room.left() - M;
-        let at = place(measured, lane, &clear, bottom);
+        let at = place(measured, room, &clear, bottom);
         (at.top() >= room.top()
             && at.bottom() <= room.bottom()
             && (held || !tiles.iter().any(|tile| tile.intersects(&at)))
@@ -724,24 +760,29 @@ fn settle(
                 measured,
             );
         }
-        let usual = place(measured, area, &clear, bottom);
+        let usual = place(measured, page_room, &clear, bottom);
         // Leave room to unfold the older results at the same bottom edge.
         let full = Bounds::new(
             point(usual.left(), usual.bottom() - list_height()),
             size(most, list_height()),
         );
-        // A list can unfold back over its own button after the pointer leaves
-        // it for Older. A press in one tile must not hide a different tile.
-        let over_press = came.pressed && full.contains(&came.at);
+        // A bar already inside a tall tile can open back over its own
+        // button. Below a low tile, reserve the whole list before the press.
+        let within = |tile: &Bounds<Pixels>| {
+            came.pressed
+                && full.contains(&came.at)
+                && tile.contains(&came.at)
+                && tile.bottom() >= full.bottom()
+        };
         if !moved
             && expands
             && tiles
                 .iter()
-                .any(|tile| tile.intersects(&full) && !(over_press && tile.contains(&came.at)))
+                .any(|tile| tile.intersects(&full) && !within(tile))
             && let Some(top) = tiles.iter().map(|tile| tile.top()).min()
             && top - S - list_height().max(measured.height) >= grid_top
         {
-            return place(measured, area, &clear, Some(top - S));
+            return place(measured, page_room, &clear, Some(top - S));
         }
         usual
     });
