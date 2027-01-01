@@ -1,5 +1,5 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
-use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, XS, colors};
+use crate::gui::theme::{CONTROL_HEIGHT, Density, FORM_WIDTH, L, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::checks::{self as logic, Act, Offer, Planned, View};
 use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
@@ -37,8 +37,8 @@ fn part(host: Host, id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("{place}-checks-{id}-{name}").into())
 }
 
-fn state(root: &mut SplatRoot) -> &mut logic::State {
-    &mut root.app.sessions.travel().block
+fn state<'a>(root: &'a mut SplatRoot, id: &str) -> &'a mut logic::State {
+    root.app.sessions.travel().checks(id)
 }
 
 fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act) {
@@ -107,7 +107,7 @@ pub(crate) fn render_in(
         return div().into_any_element();
     };
     let (event, start) = (book.events()[at].clone(), book.shape().times[at]);
-    state(root).follow(&event);
+    state(root, id).follow(&event);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
         host == Host::Timeline && of == id && matches!(at, DetailReveal::Check(_))
@@ -163,17 +163,20 @@ pub(crate) fn render_in(
             .items_start()
             .gap_x(S)
             .child(label)
-            .child(controls(inside))
+            .child(controls(inside).min_h(CONTROL_HEIGHT))
     };
-    let problem = state(root).problem.clone();
-    let refused = state(root).take_reveal();
-    let empty = state(root).empty(&block.waiting);
+    let fields = state(root, id);
+    let problem = fields.problem.clone();
+    let refused = fields.take_reveal();
+    let empty = fields.empty(&block.waiting);
+    let help = (!event.checks.is_empty())
+        .then(|| kit::help("Changing tables keeps earlier rolls.").min_w_0());
     if block.waiting.len() > 1 {
         // Keep the fields below this row still while the DM types the last roll.
         let blocked = block.blocked.clone().or_else(|| {
             empty
                 .is_empty()
-                .then(|| "No fields are empty. Clear a field to roll it.".to_owned())
+                .then(|| "Every row is filled. Clear a field to roll it.".to_owned())
         });
         let words = match empty.len() == block.waiting.len() {
             true => format!("Roll all {}", empty.len()),
@@ -188,7 +191,18 @@ pub(crate) fn render_in(
         } else {
             button.icon(icons::DICE)
         };
-        column = column.child(kit::button::line([button]).pb(XS));
+        column = column.child(
+            kit::button::toolbar(button.fit())
+                .flex_wrap()
+                .gap_y(px(0.))
+                .pb(XS)
+                .children(help),
+        );
+    } else if let Some(help) = help {
+        // The advice takes the batch button’s place. A short result then
+        // replaces just its own field, leaving the last roll where it was.
+        let advice = kit::h_flex().min_h(Density::Read.control() + XS).pb(XS);
+        column = column.child(advice.child(help));
     }
     for (label, check, at) in &block.rows {
         column = match check {
@@ -197,8 +211,9 @@ pub(crate) fn render_in(
                 column.child(kit::reveal::revealed(line, reveal(check)))
             }
             None => {
+                let fields = state(root, id);
                 let roll = roll(
-                    root,
+                    fields,
                     host,
                     id,
                     label,
@@ -207,10 +222,8 @@ pub(crate) fn render_in(
                     cx,
                 );
                 let row = line(label, roll);
-                if let Some((Some(place), words)) = &problem
-                    && place == at
-                {
-                    let warning = kit::Message::new(kit::Tone::Warning, words.clone()).small();
+                if let Some(words) = fields.warning(*at) {
+                    let warning = kit::Message::new(kit::Tone::Warning, words.to_owned()).small();
                     let group = kit::v_flex().gap(XS).child(row).child(warning);
                     let align = (refused == Some(*at)).then_some(kit::reveal::Align::Least);
                     column.child(kit::reveal::revealed(group, align))
@@ -238,7 +251,7 @@ pub(crate) fn render_in(
         let line = line(label, result(root, host, label, check, &view, cx));
         column = column.child(kit::reveal::revealed(line, reveal(check)));
     }
-    if let Some((None, words)) = problem {
+    if let Some(words) = problem {
         column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
     column.into_any_element()
@@ -297,8 +310,8 @@ fn table_field(
             kit::Pick::Create(_) => unreachable!(),
         };
         act(root, host, &id, Act::Choose(key));
-        match state(root).problem.take() {
-            Some((_, why)) => kit::Answer::Refused(why.into()),
+        match state(root, &id).problem.take() {
+            Some(why) => kit::Answer::Refused(why.into()),
             None => kit::Answer::Took,
         }
     });
@@ -321,14 +334,12 @@ fn table_field(
         }
         None => kit::wrapping_row().child(controls(picker)),
     };
-    let has_results = !view.event.checks.is_empty();
-    let help = has_results.then(|| "Changing tables keeps earlier rolls.".into());
-    kit::field("Table for new rolls", help, None, line).pb(XS)
+    kit::field("Table for new rolls", None, None, line).pb(XS)
 }
 
 /// A check with no result: roll it, or type the number of the dice on the table.
 fn roll(
-    root: &mut SplatRoot,
+    fields: &logic::State,
     host: Host,
     id: &str,
     label: &str,
@@ -344,9 +355,9 @@ fn roll(
         .or_else(|| empty.first())
         .map(|(at, _)| field_id(*at));
     let submit = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
-        if let Some(action) = state(root).roll(at) {
+        if let Some(action) = state(root, &owner).roll(at) {
             act(root, host, &owner, action);
-            if state(root).problem.is_none()
+            if state(root, &owner).warning(at).is_none()
                 && let Some(next) = &next
             {
                 kit::pane_step::request(next.clone(), window, cx);
@@ -354,7 +365,7 @@ fn roll(
         }
         cx.notify();
     };
-    let typed = state(root).typed(at).to_owned();
+    let typed = fields.typed(at).to_owned();
     let words = kit::field::roll_label(&typed, "Roll");
     let press = submit.clone();
     let disabled = blocked.is_some();
@@ -365,19 +376,16 @@ fn roll(
         .density(Density::Read)
         .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| press(root, window, cx)));
+    let edit = id.to_owned();
+    let enter = edit.clone();
     let field = kit::field::roll(field_id(at), typed, label)
         .disabled(disabled)
-        .warning(
-            state(root)
-                .problem
-                .as_ref()
-                .and_then(|(place, words)| (*place == Some(at)).then(|| words.clone().into())),
-        )
+        .warning(fields.warning(at).map(|words| words.to_owned().into()))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            state(root).set_typed(at, words);
+            state(root, &edit).set_typed(at, words);
         }))
         .on_enter(kit::on_window_act(cx, move |root, window, cx| {
-            if !state(root).typed(at).trim().is_empty() {
+            if !state(root, &enter).typed(at).trim().is_empty() {
                 submit(root, window, cx);
             }
         }));
@@ -422,25 +430,32 @@ fn result(
         item.accessible_name(format!("Plan “{name}” for {label}"))
             .blocked(planned.then_some("Already in the plan."))
     };
+    let file_prompt = |name: &str| format!("Choose a file for “{name}”");
     let files = |mut menu: kit::MenuButton, name: String, choices: Vec<(logic::Picked, bool)>| {
         for (at, (pick, planned)) in choices.into_iter().enumerate() {
             let path = pick.file.path.to_string();
             let key = format!("{name}-{}-{path}", pick.file.id);
             let mut item = plan_item(kit::MenuItem::keyed(key, path.clone()), &path, planned);
             if at == 0 {
-                item = item.heading_before(format!("Choose a file for “{name}”"));
+                item = item.heading_before(file_prompt(&name));
             }
             menu = menu.item(item.on_click(choose(name.clone(), Some(pick))));
         }
         menu
     };
     let key = |what: &str| part(host, id, &format!("{what}-{}", check.label));
+    let several = offers.len() > 1;
     let mut offers = offers.into_iter().peekable();
     for (name, offer) in offers.by_ref().take(3) {
         column = match offer {
             Offer::One(true) => {
                 let color = colors().document.saved;
-                let status = kit::status(&kit::Status::new(icons::OK, "In the plan", color));
+                let words = if several {
+                    format!("“{name}” is in the plan")
+                } else {
+                    "In the plan".to_owned()
+                };
+                let status = kit::status(&kit::Status::new(icons::OK, words, color));
                 let line = kit::h_flex().min_h(Density::Read.control());
                 column.child(line.child(status))
             }
@@ -453,10 +468,11 @@ fn result(
                 column.child(kit::button::line([button]))
             }
             Offer::Choose(choices) => {
-                let words = format!("Choose a file for “{name}”");
-                let trigger = kit::Button::quiet(key(&format!("pick-{name}")), words.clone())
+                let words = file_prompt(&name);
+                let trigger = kit::Button::quiet(key(&format!("pick-{name}")), name.clone())
                     .density(Density::Read)
                     .name(format!("{label} · {words}"))
+                    .hint(words)
                     .icon_after(icons::DOWN)
                     .fit();
                 let menu = kit::MenuButton::new(key(&format!("files-{name}")), trigger);
@@ -470,14 +486,24 @@ fn result(
             .icon_after(icons::DOWN)
             .name(format!("More to plan for {label}"));
         let mut menu = kit::MenuButton::new(key("choices"), more);
+        let mut after_files = false;
         for (name, offer) in offers {
             menu = match offer {
                 Offer::One(in_plan) => {
                     let item = kit::MenuItem::new(format!("Plan “{name}”"));
+                    let item = if after_files {
+                        item.rule_before()
+                    } else {
+                        item
+                    };
+                    after_files = false;
                     let item = plan_item(item, &name, in_plan);
                     menu.item(item.on_click(choose(name, None)))
                 }
-                Offer::Choose(choices) => files(menu, name, choices),
+                Offer::Choose(choices) => {
+                    after_files = true;
+                    files(menu, name, choices)
+                }
             };
         }
         column = column.child(kit::button::toolbar(menu));

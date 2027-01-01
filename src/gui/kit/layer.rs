@@ -339,10 +339,13 @@ fn placed_layer(
                 Origin::Passive(Side::List { beside: true, .. }) => super::tooltip::beside(trigger),
                 _ => None,
             };
-            let width = if beside.is_some() {
-                crate::gui::theme::TOOLTIP_WIDTH
-            } else {
-                room.size.width
+            let width = match origin {
+                // Wrap even a long reason before it reaches the adjacent row’s title.
+                Origin::Passive(Side::Trailing) => {
+                    room.size.width.min((trigger.size.width / 2. - XS).max(S))
+                }
+                _ if beside.is_some() => crate::gui::theme::TOOLTIP_WIDTH,
+                _ => room.size.width,
             };
             let below = (room.bottom() - trigger.bottom() - XS).max(px(0.));
             let above = (trigger.top() - room.top() - XS).max(px(0.));

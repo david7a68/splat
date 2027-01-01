@@ -119,6 +119,11 @@ fn gallery_layouts() {
         shell.press("alt-up");
         shell.expect_words("Already first.");
         shell.capture_layout("gallery-blocked-move");
+        shell.press("alt-down");
+        let reason =
+            shell.expect_text("The next session is locked. Finish editing it first.".into());
+        assert!(reason.left() >= shell.expect_unclipped("Keyboard row").center().x);
+        shell.capture_layout("gallery-blocked-move-long");
         shell.press("down");
         shell.expect_accessible_focus("Session 2");
         shell.capture_layout("gallery-active-row");

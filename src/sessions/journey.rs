@@ -15,15 +15,24 @@ use crate::{
 };
 use splat_campaign::file_batch::Print;
 use splat_session_records::encounters::NextSession;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 use uuid::Uuid;
 
-/// Events and Timeline share the checks of the open journey.
+/// Events and Timeline share each journey’s checks until the campaign closes.
 #[derive(Default)]
 pub struct Travel {
-    pub block: checks::State,
+    entries: HashMap<String, checks::State>,
     pub focus_length: bool,
     setup: Option<(SetupRead, Option<String>)>,
+}
+
+impl Travel {
+    pub fn checks(&mut self, journey: &str) -> &mut checks::State {
+        self.entries.entry(journey.to_owned()).or_default()
+    }
 }
 
 /// A save can change which plan round one reads without changing the draft's words.
@@ -402,6 +411,7 @@ impl Sessions {
         journey: &str,
         chosen: &checks::Planned,
         files: Files<'_>,
+        tables: &splat_campaign::loot::Tables,
     ) -> Result<(), String> {
         let gone = "Plan line not added. This journey’s session note is gone.";
         let index = book.position(journey).ok_or(gone)?;
@@ -419,7 +429,7 @@ impl Sessions {
         let Some(mark) = checks::RoadMark::new(journey, &chosen.check).filter(|_| current) else {
             return Err("Plan line not added. Check the journey in Timeline.md first.".into());
         };
-        let source = mark.plan_source(book, index);
+        let source = mark.plan_source(book, index, tables);
         let name = chosen.target();
         let link = match &chosen.picked {
             None => format!("[[{name}]]"),
@@ -474,7 +484,9 @@ impl Sessions {
     pub fn travel_act(&mut self, book: &mut Book, id: &str, act: checks::Act, plan: &Plan<'_>) {
         self.scenes.reveal = Some(Reveal::Row(id.to_owned()));
         let done = match &act {
-            checks::Act::Plan(chosen) => self.plan_check(book, id, chosen, plan.files()),
+            checks::Act::Plan(chosen) => {
+                self.plan_check(book, id, chosen, plan.files(), plan.tables)
+            }
             _ => checks::apply(book, id, &act, plan.tables).map(drop),
         };
         if act == checks::Act::Start {
@@ -482,7 +494,7 @@ impl Sessions {
             let empty = |at: usize| book.events()[at].duration.trim().is_empty();
             self.travel.focus_length = book.position(id).is_some_and(empty);
         }
-        if !self.travel.block.accepted(&act, done) {
+        if !self.travel.checks(id).accepted(&act, done) {
             // The field and its warning must stay together, even far below the row heading.
             if matches!(act, checks::Act::Roll(_)) {
                 self.scenes.reveal = None;

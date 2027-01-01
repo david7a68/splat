@@ -474,7 +474,13 @@ impl Road {
             session: Some(self.page.notes[0].id),
         };
         let (page, files) = (&mut self.page.it, self.names.files());
-        page.plan_check(&self.book, &self.journey, &chosen, files)
+        page.plan_check(
+            &self.book,
+            &self.journey,
+            &chosen,
+            files,
+            &Default::default(),
+        )
     }
 
     /// Whether the check offers no `Plan` button for `name`.
@@ -684,8 +690,13 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
             session: Some(mine),
         };
         let files = road.names.files();
-        page.it
-            .plan_check(&road.book, &road.journey, &chosen, files)
+        page.it.plan_check(
+            &road.book,
+            &road.journey,
+            &chosen,
+            files,
+            &Default::default(),
+        )
     });
     assert!(why.unwrap_err().starts_with("Plan line not added. "));
     assert_eq!(road.page.file(0), before);

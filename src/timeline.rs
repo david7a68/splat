@@ -239,9 +239,15 @@ enum Rest {
 }
 
 /// The words that the DM types in a new event belong to its add, so one Undo takes both.
-struct NewEvent {
+enum PresenceAct {
+    Added,
+    Typed,
+    Deleted,
+}
+
+struct PresenceStep {
     state: Weak<RefCell<Presence>>,
-    typed: bool,
+    act: PresenceAct,
 }
 
 #[derive(Default)]
@@ -252,7 +258,7 @@ pub struct Book {
     removed: HashMap<String, Arc<formats::Piece>>,
     held_rests: Vec<Weak<HeldRest>>,
     /// Only the latest add can take more words. Each Undo keeps the words it already took.
-    adds: HashMap<ResultOrder, NewEvent>,
+    presence: HashMap<ResultOrder, PresenceStep>,
     /// The event that Rename opened, and its title before that.
     renaming: Option<(String, String)>,
     /// The Timelines that were open before, with their acts.
@@ -1758,10 +1764,10 @@ impl Book {
     fn typed_in_new(&mut self, at: usize, was: &formats::Piece, label: &str) {
         let now = &self.story.pieces[at];
         let add = ResultOrder::latest_with_undo();
-        let Some(new) = self.adds.get_mut(&add) else {
+        let Some(new) = self.presence.get_mut(&add) else {
             return;
         };
-        if now == was {
+        if now == was || matches!(new.act, PresenceAct::Deleted) {
             return;
         }
         if let Some(state) = new.state.upgrade()
@@ -1769,7 +1775,7 @@ impl Book {
             && **left == *was
         {
             **left = now.clone();
-            new.typed = true;
+            new.act = PresenceAct::Typed;
         } else {
             return;
         }
@@ -1778,8 +1784,19 @@ impl Book {
     }
 
     /// The DM typed in the event after this add.
-    pub fn typed_since(&self, add: ResultOrder) -> bool {
-        self.adds.get(&add).is_some_and(|new| new.typed)
+    fn typed_since(&self, add: ResultOrder) -> bool {
+        self.presence
+            .get(&add)
+            .is_some_and(|step| matches!(step.act, PresenceAct::Typed))
+    }
+
+    /// A typed add carries the DM’s words both ways. Redo of a deletion takes them again.
+    pub fn needs_open_event(&self, id: ResultOrder) -> bool {
+        self.presence.get(&id).is_some_and(|step| match step.act {
+            PresenceAct::Added => false,
+            PresenceAct::Typed => true,
+            PresenceAct::Deleted => self.acts.applied(id) == Some(false),
+        })
     }
 
     fn type_in(&mut self, at: usize, edit: impl FnOnce(&mut Event)) {
@@ -1839,7 +1856,7 @@ impl Book {
         words: impl Into<String>,
         label: impl Into<String>,
         mut swap: impl FnMut(&mut Self, ResultOrder) -> Result<(), String> + 'static,
-    ) {
+    ) -> ResultOrder {
         let order = ResultOrder::step(HasUndo::Now);
         self.acts.swap_at(
             order,
@@ -1858,6 +1875,7 @@ impl Book {
                 Ok(())
             },
         );
+        order
     }
 
     /// The place of an event that still is as its act left it.
@@ -2213,15 +2231,7 @@ impl Book {
             .then(|| fights_that_keep_hp(&self.events, session, saved_runs));
         let words = added_message(&label, to, restores);
         let state = Rc::new(RefCell::new(Presence::Here(Box::new(after))));
-        let new = NewEvent {
-            state: Rc::downgrade(&state),
-            typed: false,
-        };
-        self.swap_presence(words, format!("add {label}"), state, Some(source));
-        let add = self.acts.of(id)?.id;
-        self.adds.retain(|_, new| new.state.strong_count() > 0);
-        self.adds.insert(add, new);
-        Some(add)
+        Some(self.swap_presence(words, format!("add {label}"), state, Some(source)))
     }
 
     fn gone_event(&self, removed: Arc<formats::Piece>, hole: u64) -> Presence {
@@ -2235,7 +2245,7 @@ impl Book {
         label: String,
         state: Rc<RefCell<Presence>>,
         added: Option<Addition>,
-    ) {
+    ) -> ResultOrder {
         let (id, mut held) = match &*state.borrow() {
             Presence::Here(piece) => (piece.event.id.clone(), None),
             Presence::Gone(removed, ..) => {
@@ -2244,7 +2254,14 @@ impl Book {
         };
         // The offer authorizes just this press and just the missing links it saw.
         let choice = Rc::<Cell<Option<BTreeSet<Uuid>>>>::default();
-        self.swap_event(id, words, label, move |book, order| {
+        let step = PresenceStep {
+            state: Rc::downgrade(&state),
+            act: match added {
+                Some(_) => PresenceAct::Added,
+                None => PresenceAct::Deleted,
+            },
+        };
+        let order = self.swap_event(id, words, label, move |book, order| {
             let approved = choice.take();
             let mut state = state.borrow_mut();
             *state = match &*state {
@@ -2332,6 +2349,10 @@ impl Book {
             };
             Ok(())
         });
+        self.presence
+            .retain(|_, step| step.state.strong_count() > 0);
+        self.presence.insert(order, step);
+        order
     }
 
     fn undo_add(&mut self, at: usize) -> Result<(Arc<formats::Piece>, u64), String> {

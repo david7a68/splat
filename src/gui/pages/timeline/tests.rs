@@ -369,6 +369,47 @@ fn undo_names_a_hidden_event_before_taking_its_saved_words() {
 }
 
 #[test]
+fn redo_names_a_hidden_event_before_deleting_it_again() {
+    let mut shell = Shell::new("timeline-hidden-delete", Seed::Campaign);
+    shell.click_through(&["Timeline", "Start Day 1"]);
+    let day = selected(&mut shell).unwrap();
+    shell.type_in(NOTES, "Meet at the ferry.");
+    shell.click("Add Travel");
+    let travel = selected(&mut shell).unwrap();
+    shell.type_text("Quarry");
+    shell.type_in(NOTES, "Three lost dwarves");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(on_disk(&path, &travel).notes, "Three lost dwarves");
+    shell.click(&row(&travel));
+    shell.press("delete ctrl-s");
+    let removed = fs::read(&path).unwrap();
+    assert_ne!(removed, saved);
+    assert_eq!(on_disk(&path, &day).notes, "Meet at the ferry.");
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(selected(&mut shell).as_ref(), Some(&travel));
+    shell.press("ctrl-shift-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), removed, "one press while open");
+    shell.press("ctrl-z ctrl-s");
+    shell.click(&row(&day));
+    for keys in ["ctrl-shift-z", "f6 ctrl-shift-z"] {
+        shell.press(keys);
+        assert_eq!(selected(&mut shell).as_ref(), Some(&day));
+        assert_eq!(event(&mut shell, &travel).notes, "Three lost dwarves");
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        shell.expect_contains("Timeline · Deleted “Quarry”");
+        shell.expect_contains("Press again to redo.");
+    }
+    shell.press("ctrl-shift-z ctrl-s");
+    assert_eq!(ids(&mut shell), [day]);
+    assert_eq!(fs::read(&path).unwrap(), removed);
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
+}
+
+#[test]
 fn a_refused_redo_waits_for_the_other_events_and_keeps_its_turn() {
     let mut shell = Shell::new("timeline-redo-order", Seed::Campaign);
     shell.click_through(&["Timeline", "Start Day 1"]);
@@ -1310,6 +1351,17 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     assert_eq!(crate::timeline::parse(&draft).unwrap()[1].notes, notes);
 
     let mut shell = shell.reopen(NAME);
+    for notice in ["Timeline not readable", "Timeline not saved"] {
+        shell.click_through(&["Library", notice]);
+        shell.expect_unclipped("Your timeline draft");
+        let repair = "The timeline file must be repaired first.";
+        assert!(!shell.has_text(|s| s.contains(repair)));
+        shell.press("ctrl-n");
+        shell.expect_contains(repair);
+        assert!(events(&mut shell).is_empty());
+        assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
+        shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    }
     shell.click("Library");
     shell.expect_target("1 draft", "the unreadable Timeline still has a local draft");
     shell.open_draft("Timeline");
@@ -2084,17 +2136,91 @@ fn dismiss(shell: &mut Shell) {
     }
 }
 
-/// The checks of a journey work in the plan and in the Timeline.
 #[test]
-fn a_journeys_checks() {
-    let mut shell = Shell::new("timeline-checks", Seed::Campaign);
+fn planning_a_midnight_watch_uses_the_time_on_its_row() {
+    for host in ["plan", "timeline"] {
+        let mut shell = Shell::new(&format!("midnight-{host}"), Seed::Campaign);
+        let watch = ROAD.replace("per=day", "per=watch");
+        fs::write(shell.campaign().path.join("Road.md"), watch).unwrap();
+        shell.update_app(|app| app.lookup.refresh());
+        new_session_on_page(&mut shell, "The Crossing");
+        crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
+        let journey = events(&mut shell)[1].id.clone();
+        edit(&mut shell, &journey, |event| {
+            event.duration = "2 days".into();
+            event.checks_table = Some("road".into());
+        });
+        shell.click("Travel");
+        if host == "timeline" {
+            shell.click(&format!("id:plan-event-timeline-{journey}"));
+        }
+        shell.type_in("Enter a roll for Day 2, 00:00", "16");
+        shell.press("enter");
+        shell.click("Plan “Bridge Ambush” for Day 2, 00:00");
+        shell.expect_words("Day 2, 00:00 · Travel (event 2) · Added “Bridge Ambush” to the plan.");
+        shell.expect_unclipped("Undo add Bridge Ambush · Day 2, 00:00 · Travel (event 2)");
+    }
+}
+
+fn open_road_checks(shell: &mut Shell) {
     let north = ROAD
         .replace("On the road", "Old North Road")
         .replace("key=road", "key=north");
     fs::write(shell.campaign().path.join("North.md"), north).unwrap();
-    add_road(&mut shell);
-    new_session_on_page(&mut shell, "The Crossing");
-    crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
+    add_road(shell);
+    new_session_on_page(shell, "The Crossing");
+    crate::gui::pages::sessions::tests::plan_travel_on_new_day(shell);
+}
+
+#[test]
+fn pending_rolls_stay_with_their_journey_and_table() {
+    let mut shell = Shell::new("pending-journey-rolls", Seed::Campaign);
+    open_road_checks(&mut shell);
+    let first = events(&mut shell)[1].id.clone();
+    let second = shell.update_app(|app| app.timeline.add(Kind::Travel, None));
+    for id in [&first, &second] {
+        edit(&mut shell, id, |e| {
+            e.checks_table = Some("road".into());
+            e.duration = "1 day".into();
+        });
+    }
+    shell.click("Travel");
+    shell.type_in("Enter a roll for Day 1", "17");
+    shell.click(&format!("id:plan-event-timeline-{first}"));
+    shell.click(&row(&second));
+    shell.expect_target("Roll for Day 2", "the second journey starts empty");
+    shell.type_in("Enter a roll for Day 2", "9");
+    shell.click(&row(&first));
+    shell.expect_target("Use roll for Day 1", "the first journey kept its number");
+    shell.click("Use roll for Day 1");
+    assert!(
+        event(&mut shell, &first).checks[0]
+            .words
+            .starts_with("17 ·")
+    );
+    shell.click("Clear the check for Day 1");
+    shell.expect_target("Roll for Day 1", "a saved value ended the entry");
+    shell.click(&row(&second));
+    shell.expect_target("Use roll for Day 2", "the second entry stays independent");
+    let table = format!("id:timeline-checks-{second}-table-button");
+    shell.click_through(&[&table, "Old North Road"]);
+    shell.expect_target("Roll for Day 2", "a new table starts empty");
+    shell.press("ctrl-z");
+    assert_eq!(
+        event(&mut shell, &second).checks_table.as_deref(),
+        Some("road")
+    );
+    shell.expect_target(
+        "Roll for Day 2",
+        "the old entry was retired by the table change",
+    );
+}
+
+/// The checks of a journey work in the plan and in the Timeline.
+#[test]
+fn a_journeys_checks() {
+    let mut shell = Shell::new("timeline-checks", Seed::Campaign);
+    open_road_checks(&mut shell);
     let journey = events(&mut shell)[1].id.clone();
     edit(&mut shell, &journey, |event| {
         event.duration = "3 days".into()
@@ -2133,6 +2259,42 @@ fn a_journeys_checks() {
         assert_eq!(checks(&mut shell), [Some(0), Some(24)]);
         shell.press("ctrl-z");
         assert!(checks(&mut shell).is_empty(), "one Undo for both rolls");
+        for roll in ["7", "16"] {
+            let last = "Enter a roll for Day 2";
+            shell.type_in("Enter a roll for Day 1", roll);
+            let before = shell.expect_unclipped(last);
+            let press = shell.expect_unclipped("Use roll for Day 1").center();
+            shell.click_at(press);
+            let after = shell.expect_unclipped(last);
+            let next = shell.expect_unclipped("Roll for Day 2");
+            eprintln!(
+                "{host} roll {roll}, Day 2 field moved {:?}",
+                after.origin - before.origin
+            );
+            assert!(
+                !next.contains(&press),
+                "{host}: a second click must miss Day 2"
+            );
+            let clear = shell.expect_unclipped("Clear the check for Day 1");
+            if roll == "7" {
+                assert_eq!(before, after, "{host}: a short result fits its own row");
+            } else {
+                assert!(
+                    clear.bottom() <= after.top(),
+                    "{host}: space for the full result"
+                );
+            }
+            shell.capture_step(&format!("journey-{host}-last-after-{roll}"));
+            shell.click_at_count(press, 2);
+            assert_eq!(
+                checks(&mut shell),
+                [Some(0)],
+                "a double click rolled only Day 1"
+            );
+            shell.click("Clear the check for Day 1");
+            assert!(checks(&mut shell).is_empty());
+            dismiss(&mut shell);
+        }
         edit(&mut shell, &journey, |e| e.duration = "3 days".into());
         if host == "plan" {
             let first = "Enter a roll for Day 1";
@@ -2184,7 +2346,7 @@ fn a_journeys_checks() {
         let all = shell.expect_unclipped("Roll empty rows (0)");
         shell.hint_at(
             all.center(),
-            "No fields are empty. Clear a field to roll it.",
+            "Every row is filled. Clear a field to roll it.",
         );
         shell.press("backspace");
         shell.click("Roll empty rows (1)");
@@ -2198,7 +2360,10 @@ fn a_journeys_checks() {
         shell.click("Use roll for Day 2");
         assert_eq!(checks(&mut shell).len(), 1, "{host}: a d20 has no 25");
         shell.expect_bounds("Use roll for Day 2", "a refused roll keeps its number");
+        let warning = "1d20 rolled 25, and no row has it.";
+        shell.expect_unclipped(warning);
         shell.click("Use roll for Day 1");
+        shell.expect_unclipped(warning);
         shell.expect_words("Day 1 · Travel (event 2) · 1 travel check rolled.");
         shell.expect_unclipped("Undo roll 1 travel check · Day 1 · Travel (event 2)");
         let first = event(&mut shell, &journey).checks[0].clone();
@@ -2211,8 +2376,10 @@ fn a_journeys_checks() {
         assert_eq!(checks(&mut shell), [Some(0), Some(48)]);
         shell.click("Clear the check for Day 1");
         assert_eq!(checks(&mut shell), [Some(48)]);
+        shell.expect_unclipped(warning);
         shell.press("ctrl-z");
         assert_eq!(checks(&mut shell), [Some(0), Some(48)], "{host}: Ctrl+Z");
+        shell.expect_unclipped(warning);
         shell.click_through(&["Clear the check for Day 1", "Clear the check for Day 3"]);
         dismiss(&mut shell);
         edit(&mut shell, &journey, |e| {
@@ -2902,9 +3069,25 @@ fn journey_checks_fit_between_the_panels() {
             assert_eq!(changed.checks_table.as_deref(), Some("north-ford"));
             assert_eq!(changed.checks, saved.checks);
 
-            // Two sets of four tables in one note. Show all the words that tell them apart.
             shell.press("ctrl-k");
             shell.scroll_into_view(&field);
+            let check_advice = |shell: &mut Shell, state: &str| {
+                shell.capture_layout(&format!("journey-{host}-{state}-lookup"));
+                let advice = "Changing tables keeps earlier rolls.";
+                let (_, drawn) = shell
+                    .drawn_words()
+                    .into_iter()
+                    .find(|(words, _)| words == advice)
+                    .expect("the advice about earlier rolls");
+                let visible = shell.expect_text(advice.into());
+                assert!(
+                    probe::layout::unclipped(drawn, visible),
+                    "{host}: advice {drawn:?} must fit in {visible:?}"
+                );
+            };
+            check_advice(shell, "earlier");
+
+            // Two sets of four tables in one note. Show all the words that tell them apart.
             shell.click(&field);
             let label = |name, key| format!("{name} · Patrol.md · {key}");
             for (name, choices) in groups {
@@ -2957,7 +3140,15 @@ fn journey_checks_fit_between_the_panels() {
             let chosen = on_disk(&path, &id);
             assert_eq!(chosen.checks_table.as_deref(), Some(key));
             assert_eq!(chosen.checks, saved.checks);
+            edit(shell, &id, |event| event.duration = "1 day".into());
+            shell.scroll_into_view("Clear the check for Day 1");
+            check_advice(shell, "last");
             shell.click("Close Lookup");
+            shell.scroll_into_view("Enter a roll for Day 1, 12:00");
+            shell.expect_unclipped("Enter a roll for Day 1, 12:00");
+            shell.expect_words("Changing tables keeps earlier rolls.");
+            shell.capture_layout(&format!("journey-{host}-last"));
+            edit(shell, &id, |event| event.duration = "10 days".into());
             shell.scroll_into_view("Clear the check for Day 1");
             shell.click("Clear the check for Day 1");
             dismiss(shell);
@@ -2972,6 +3163,48 @@ fn journey_checks_fit_between_the_panels() {
         assert!(views.minimum[host].1 < views.narrow[host].1, "{views:?}");
         assert!(views.compact[host].1 < views.desktop[host].1, "{views:?}");
     }
+}
+
+#[test]
+fn a_blocked_move_leaves_the_next_visible_title_clear() {
+    let views = crate::gui::harness::layouts("timeline-filtered-move", Seed::Campaign, |shell| {
+        shell.update_app(|app| {
+            let book = &mut app.timeline;
+            book.events_mut().extend((0..100).map(|at| {
+                let mut event = crate::timeline::fixture_event();
+                event.title = format!("Stop {at:02}");
+                if at == 1 {
+                    event.kind = Kind::Travel;
+                } else if at == 2 {
+                    event.title = "The ruined mill".into();
+                }
+                event
+            }));
+            book.touch();
+            book.save();
+        });
+        shell.click_through(&["Timeline", "Major events"]);
+        let ids = ids(shell);
+        shell.update(super::focus_list);
+        shell.press("home space");
+        let title = |shell: &mut Shell| {
+            shell.expect_text(Query::under(
+                format!("timeline-row-{}", ids[2]),
+                "The ruined mill",
+            ))
+        };
+        let before = title(shell);
+        shell.press("alt-down");
+        let hint = shell.expect_text("The next event is hidden. Clear the filters first.".into());
+        let active = shell.expect_unclipped("Keyboard row");
+        shell.capture_layout("timeline-filtered-move");
+        assert_eq!(title(shell), before, "the list stayed in place");
+        assert!(hint.left() > before.right(), "{hint:?} over {before:?}");
+        assert!(hint.left() >= active.center().x && hint.right() <= active.right());
+        (active.size.width, shell.whole_rows("timeline-row-t-"))
+    });
+    assert!(views.narrow.0 < views.desktop.0);
+    assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
 }
 
 fn long_timeline(name: &str, count: usize) -> (Shell, Vec<String>) {

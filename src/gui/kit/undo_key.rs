@@ -75,12 +75,12 @@ impl Site {
             On(Timeline) => {
                 let plan = plan && app.timeline.shows_act(owner, session);
                 let on_page = app.page == Timeline;
-                // Undo takes the words with the event. Only its open form shows those words.
-                // Redo on Timeline restores the absent event and reveals it.
-                if app.timeline.typed_since(id) {
+                // Only the event’s open form shows its words. Redo of an add
+                // can also restore the absent event into an empty editor.
+                if app.timeline.needs_open_event(id) {
                     let editor = match app.timeline_page.selected.as_deref() {
                         Some(event) => event == owner,
-                        None => app.timeline.acts.applied(id) == Some(false),
+                        None => app.timeline.position(owner).is_none(),
                     };
                     let open = on_page && !app.timeline.conflict() && editor
                         || plan && app.sessions.open_plan_row() == Some(owner);

@@ -398,7 +398,7 @@ Read the part's doc comment and its callers. See
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Place a search and list in a menu | [`picker::menu`](../src/gui/kit/picker.rs) keeps the search in view, fills the free height and shows the active row’s cut title and details in one hint clear of short lists. `create_as` distinguishes a new name, an existing choice and a blocked name | The header, list and naming rule |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field. Tab into the list to hear its active choice | Which values to suggest and how to insert them |
-| Give a row commands | [`Keys::commands`](../src/gui/kit/key_list.rs) opens the menu above or below the row and names its button from the row | Supply each object's commands. A measured row grows to show why other commands are blocked. For `Earlier` and `Later`, a blocked key shows the reason at the row’s right edge. One press of Enter acts once, including from search. Use `RowCommand::rename` and `::copy` for file rows |
+| Give a row commands | [`Keys::commands`](../src/gui/kit/key_list.rs) opens the menu above or below the row and names its button from the row | Supply each object's commands. A measured row grows to show why other commands are blocked. For `Earlier` and `Later`, a blocked key wraps the reason in the right half of the row. One press of Enter acts once, including from search. Use `RowCommand::rename` and `::copy` for file rows |
 | Put links inside a row | Use `link::in_row` for a link or `Markdown::in_row()` for links in text | A short preview can set the row’s width. The link gets the press with any modifiers. The wheel scrolls the list |
 | Give a row one action for click and Enter | [`Row::bind`](../src/gui/kit/list.rs) puts the list’s one Tab stop on the named row. Tab brings the whole row into view even when none is active. Use `Row::wrap` for a tooltip or drop target | What opening the row does |
 | Give a row a full description | [`Row::detail`](../src/gui/kit/list.rs) gives the words to speech. If the row cuts them short, it also shows them on hover and on focus of the row itself | The full detail and whether it was cut |
@@ -547,7 +547,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. `fight` puts the links in the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).detail(words, cut).height(px).grows().steady().only_words(bool).selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::with_actions(words, actions)`, `list::title(words, selected, terms)`, `list::detail(words, line)`, `row.wrap(f)`, `list::Item::custom(name, control)`, `list::Item::heading(element)`, `list::control_row(element)`, `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `detail` gives the row a description for speech. Cut words show on hover and, for a row with its own Tab stop, on keyboard focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words. `with_actions` lets the words shrink and keeps the controls whole. `Item::custom` uses `control_row` to leave `S` on each side, even when the bar is hidden |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root\| Rc<RowIndex>, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.commands(\|root, key\| ..)`, `.open_words(words)`, `.toggle_on_space(words, f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`, `.choose(root, row, press, window, cx)`, `.row_buttons(row, buttons, cx)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A measured list keeps other blocked commands’ reasons inside the active row. A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. With no active row, Tab shows the first drawn object without opening it. Its accessible name also identifies its menu button. A blocked move puts the hint at the right end of the row to leave the next title in view. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Holding Delete, Enter or Space on a row acts once, even when another row takes its place. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root\| Rc<RowIndex>, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.commands(\|root, key\| ..)`, `.open_words(words)`, `.toggle_on_space(words, f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`, `.choose(root, row, press, window, cx)`, `.row_buttons(row, buttons, cx)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A measured list keeps other blocked commands’ reasons inside the active row. A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. With no active row, Tab shows the first drawn object without opening it. Its accessible name also identifies its menu button. A blocked move wraps the hint in the right half of the row to leave the start of the next title in view. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Holding Delete, Enter or Space on a row acts once, even when another row takes its place. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. The list leaves space to scroll past a result only when the result can cover it. Use `uniform_column` when every row has one height and `measured_column` when rows have their own. Use `ListState::splice` on changed rows so the scroll bar keeps the heights of the rest. Use `virtual_list::reveal(&list, row)` to bring a row into view after a fold or resize. In a `uniform_column`, a press does not move the row under the pointer, also when the edge cuts that row. A key brings its row whole into view, including the first Tab stop after a scroll |
 | Two columns of one text (`columns`) | `columns(pieces, (width, gap), &ColumnsTop, &ScrollHandle)` | The parts of a long text that have different heights, such as a stat block. A `Piece` stays in one column, and says whether a section starts there. Keep the `ColumnsTop` in the page's state. The pieces are not lazy, so give it one entry, never a list |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` to read the order only on a rebuild. For an indexed list, call `rebuilt_by(&key, old_count, locate)` before `keep` when rows change. For each old row it asks for, give the row’s key and its new position if it remains. For a row with several notes use `regrouped_by` and give the new row’s key with its position |
@@ -1099,7 +1099,7 @@ shows them. A page keeps no second active row or scroll for such a list.
   Shift+F10, the Menu key or a right-click opens its commands. In a list whose object has the command,
   F2 renames, Delete removes, Ctrl+C copies the link, Alt+Up and Alt+Down move the row, and Ctrl+Enter
   does the alternate act. When the command is blocked, its key shows the reason until the next key.
-  For a blocked move, show the reason at the right end without moving the list. For other commands,
+  For a blocked move, wrap the reason in the right half without moving the list. For other commands,
   a measured row grows to hold the reason below its contents, clear of the next row. A fixed row shows a hint. Ctrl+click or a middle click opens the object in Lookup when it has that
   command. Without it, Ctrl+click is a click. A link in a row takes the press itself, including Ctrl+click and middle click. In a tree, Left and
   Right fold and unfold, or go to the parent or the first child.
@@ -5668,9 +5668,13 @@ Keep the dot before the dice only when they fit beside the table.
 Put **Roll all** or **Roll empty rows** after the table and dice, before the individual checks.
 Tab from the table reaches it first. Size it to its words. Explain that earlier rolls stay only once there is a roll.
 While several checks await a result, keep the button in place. Disable it when no field is empty.
-**Events** and **Timeline** share the entries for the open journey and table. Skip every field that
-contains text, even an invalid number. A saved check replaces its entry. Clearing it opens an empty field.
-When a roll fails, show its field and reason together. Editing another field leaves the reason in place.
+When one check remains, let the advice about earlier rolls take the button’s place.
+A short result keeps the next field still. Longer words and Plan choices can move it down.
+**Events** and **Timeline** share the pending entries for each journey. Keep them when the DM visits
+another journey. A change of table clears that journey’s entries. Closing the campaign clears them all.
+Skip every field that contains text, even an invalid number. A saved check replaces its entry.
+Clearing it opens an empty field. Show a refused roll with its reason until the field changes.
+Editing, rolling, clearing or undoing another check leaves the reason in place.
 Keep a result and its **Clear** button within one reading measure.
 The form and the **Events** row show each check on one line when it fits. Wrap the controls below
 the day when space is short. Keep the input in place when **Roll** becomes **Use roll**.
@@ -5679,7 +5683,10 @@ Before the first day, use
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Show the first three choices beside the check and
 keep the rest under **More**, including those already in the plan. If more than one file matches a link,
-offer **Choose a file** with the paths. Check the file and its ID again on the press. Keep the original
+show the link name on the menu button. Keep **Choose a file for “<name>”** in the hint, the spoken
+name and the heading above the paths. In **More**, separate the next Plan action from those paths
+with a rule. When a check offers several fights, name each one already in the plan.
+Check the file and its ID again on the press. Keep the original
 travel check on the link to that file. Each check can have one pending line for that fight.
 A group has one row. Add a fight before the first one still to come, ahead of its whole scene when nested.
 Keep a blank line between the new item and a following paragraph so the paragraph stays separate.
@@ -5691,7 +5698,9 @@ After a table change, keep the time on earlier checks between the new intervals.
 day, time or hours since departure in the spoken names of **Plan** and **Clear**.
 Name the journey and its event number in each result and Undo. For a single roll, **Plan** or
 **Clear**, give the check’s day and time or the hours since departure. For several rolls,
-keep the count and give the start of the journey. Name the table when it changes.
+keep the count and give the start of the journey. Use the row’s interval for the Plan result,
+including a watch at midnight. When the table is unknown, keep daily labels for whole days.
+Name the table when it changes.
 
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. Show the reason for a blocked
@@ -5699,13 +5708,14 @@ move at the right end of the active row. Text that the DM indented below an even
 `Timeline.md` moves with it. A delete takes this text too, and its result says so:
 `The text below it in Timeline.md went with it.` Undo brings both back. A delete keeps a link in the notes and
 lists the notes that link the event. Each act on an event has one result with an Undo. It acts only while the
-event, or for a move the order, is as the act left it. Two acts go with later words:
+event, or for a move the order, is as the act left it. Apply these rules to the event’s words.
 
 - The words typed in a new event belong to its add, until another act with an Undo starts. One Ctrl+Z takes the event with
   its words, and Redo brings both back. Each add remembers its own words. If another event is open or
   the plan row is closed, the key names the action first. When Timeline has no open event, Redo can
   reopen the event in one press. If Redo fails after the DM typed in the event, keep the removed event for **Copy text** and
   retry with its original ID, place and session checks.
+- Redo of a deletion names the event before taking its words again unless its form or plan row is open.
 - A rename with F2 or **Rename…** is one act. Its Undo needs only the title to be as the rename left it, and keeps
   the other words.
 

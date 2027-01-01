@@ -18,7 +18,30 @@ use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
 use std::rc::Rc;
 use uuid::Uuid;
 
-type Open = Rc<dyn Fn(&mut SplatRoot)>;
+/// A file warning and its waiting draft lead to the same place. A page
+/// without a live editor still needs the keyboard for its own commands.
+#[derive(Clone)]
+pub(crate) enum Open {
+    Page(Page),
+    Work(Rc<dyn Fn(&mut SplatRoot)>),
+}
+
+impl Open {
+    pub(crate) fn show(
+        &self,
+        root: &mut SplatRoot,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<SplatRoot>,
+    ) {
+        match self {
+            Self::Page(page) => {
+                root.show_page(*page, cx);
+                window.focus(&root.focus, cx);
+            }
+            Self::Work(open) => open(root),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -106,6 +129,15 @@ impl Work {
         place: &'static str,
         open: impl Fn(&mut SplatRoot) + 'static,
     ) -> Self {
+        Self::at(key, name, place, Open::Work(Rc::new(open)))
+    }
+
+    fn at(
+        key: impl Into<String>,
+        name: impl Into<String>,
+        place: &'static str,
+        open: Open,
+    ) -> Self {
         Self {
             key: key.into(),
             name: name.into(),
@@ -116,7 +148,7 @@ impl Work {
             kind: Kind::Edit,
             loses: true,
             stuck: false,
-            open: Rc::new(open),
+            open,
             campaign: None,
             draft: "",
             save: None,
@@ -148,11 +180,7 @@ impl Work {
         cx: &mut gpui::Context<SplatRoot>,
     ) {
         if root.app.campaigns.active_id() == self.campaign {
-            // A waiting Timeline draft has no editor to take the page keys from the rail.
-            if self.draft == key::TIMELINE_FAILED {
-                window.focus(&root.focus, cx);
-            }
-            (self.open)(root);
+            self.open.show(root, window, cx);
         }
     }
 
@@ -694,9 +722,12 @@ impl Splat {
                 draft: key::TIMELINE_FAILED,
                 stuck: failed,
                 lock: if failed { Lock::Always } else { Lock::Writes },
-                ..Work::new("timeline", "Timeline", Page::Timeline.name(), |root| {
-                    root.app.page = Page::Timeline;
-                })
+                ..Work::at(
+                    "timeline",
+                    "Timeline",
+                    Page::Timeline.name(),
+                    Open::Page(Page::Timeline),
+                )
             });
         }
         let mut job = |line: &str| {
@@ -720,7 +751,6 @@ impl Splat {
         let c = colors();
         let mut lines: Vec<(_, _, Open)> = Vec::new();
         let status = |icon, word, color| Status { icon, word, color };
-        let page = |page| -> Open { Rc::new(move |root: &mut SplatRoot| root.app.page = page) };
         if let Some(why) = self.campaigns.switch_error.as_deref() {
             let hint = format!("{why} Open Settings to review the campaigns.");
             let open = |root: &mut SplatRoot| {
@@ -728,7 +758,7 @@ impl Splat {
                 root.pages.settings.reveal = Some(pages::settings::Reveal::CampaignResults);
             };
             let status = status(icons::ERROR, "Switch failed", c.result.error);
-            lines.push((status, Some(hint), Rc::new(open)));
+            lines.push((status, Some(hint), Open::Work(Rc::new(open))));
         }
         let trackers = &self.trackers;
         let ledger = trackers.unreadable.as_ref();
@@ -743,16 +773,20 @@ impl Splat {
         if let Some((word, why, color)) = fault.filter(|_| trackers.in_play()) {
             let hint = format!("{why} Open Trackers (Ctrl+T).");
             let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
-            lines.push((status(icons::WARN, word, color), Some(hint), Rc::new(open)));
+            lines.push((
+                status(icons::WARN, word, color),
+                Some(hint),
+                Open::Work(Rc::new(open)),
+            ));
         }
         let mut say = |status, open: Open| lines.push((status, None, open));
         if let Some(word) = self.sessions.folder_word() {
             let status = status(icons::WARN, word, c.result.warning);
-            say(status, page(Page::Sessions));
+            say(status, Open::Page(Page::Sessions));
         }
         if self.timeline.unreadable().is_some() {
             let status = status(icons::ERROR, "Timeline not readable", c.document.invalid);
-            say(status, page(Page::Timeline));
+            say(status, Open::Page(Page::Timeline));
         }
         let party = &self.party;
         if party.sync_stopped {
@@ -768,10 +802,10 @@ impl Splat {
                 splat_party_page::SYNC_PAUSED,
                 c.sync.pending,
             );
-            say(paused, Rc::new(open));
+            say(paused, Open::Work(Rc::new(open)));
         } else if party.needs_sheet_review() {
             let status = status(icons::WARN, UNSENT_SHEET_CHANGES, c.sync.conflict);
-            say(status, Rc::new(pages::party::review_changes));
+            say(status, Open::Work(Rc::new(pages::party::review_changes)));
         } else if let Some(owner) = party.conflicted_sheet() {
             let open = move |root: &mut SplatRoot| {
                 root.app.page = Page::Party;
@@ -781,15 +815,15 @@ impl Splat {
                 }
             };
             let status = status(icons::WARN, "Combat sync conflict", c.sync.conflict);
-            say(status, Rc::new(open));
+            say(status, Open::Work(Rc::new(open)));
         }
         let files = self.sessions.attention_files();
         for (item, status, word) in files {
             let open = move |root: &mut SplatRoot| open_session(root, item);
-            say(Status { word, ..status }, Rc::new(open));
+            say(Status { word, ..status }, Open::Work(Rc::new(open)));
         }
         if let Some(status) = self.timeline.attention_status() {
-            say(status, page(Page::Timeline));
+            say(status, Open::Page(Page::Timeline));
         }
         lines
     }

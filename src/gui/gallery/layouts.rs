@@ -101,6 +101,9 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         if id == "0" {
             let up = kit::RowCommand::keyed(kit::RowAction::Earlier, "Move up", |_, _, _| {});
             commands.push(up.blocked(kit::key_list::move_blocked(true, true)));
+            let down = kit::RowCommand::keyed(kit::RowAction::Later, "Move down", |_, _, _| {});
+            commands
+                .push(down.blocked(Some("The next session is locked. Finish editing it first.")));
         }
         commands
     });

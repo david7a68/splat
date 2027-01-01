@@ -1208,8 +1208,8 @@ fn event_details(
     let book = &root.app.timeline;
     let at = book.position(&key)?;
     let event = book.events()[at].clone();
-    let mut column = kit::v_flex().gap(XS);
     if let Some(run) = event.run {
+        let mut column = kit::v_flex().gap(XS);
         column = if book.open_id() == Some(run) {
             column.child(small(
                 "This fight is running. Its final HP shows here when it ends.",
@@ -1236,11 +1236,12 @@ fn event_details(
         let press = on(cx, move |sessions, book, _| {
             sessions.count_rest(book, &rest, !restores);
         });
-        detail::rest_ruling(id(format!("plan-rest-ruling-{key}")), restores, true, press)
+        detail::rest_ruling(id(format!("plan-rest-ruling-{key}")), restores, true, press).pb(XS)
     });
     let to = PlanAct::OpenEventOnTimeline(key.clone());
     let link = id(format!("plan-event-timeline-{key}"));
-    let column = column
+    // The fields and the journey checks already leave L before the next control.
+    let column = kit::v_flex()
         .when(journey, |column| {
             column.relative().child(kit::results::keep_clear())
         })
