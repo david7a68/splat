@@ -601,7 +601,7 @@ fn command(
 pub(crate) fn file_clue(root: &SplatRoot, id: uuid::Uuid) -> Option<String> {
     let index = root.app.lookup.index()?;
     index.items[index.position(id)?]
-        .creature_file
+        .file_clue
         .as_deref()
         .map(str::to_owned)
 }
@@ -643,7 +643,7 @@ pub(crate) fn pin_button(
     let index = root.app.lookup.index()?;
     let item = &index.items[index.position(id)?];
     let name = item.name_with_file();
-    let button = if item.creature_file.is_some() {
+    let button = if item.file_clue.is_some() {
         button.name(format!("{PIN_NAME} · {name}"))
     } else {
         button

@@ -609,7 +609,7 @@ pub(super) fn tab_words(
     color: gpui::Hsla,
 ) -> gpui::Div {
     if let Some((index, at)) = kind.and_then(|kind| super::pinned_entry(root, kind))
-        && index.items[at].creature_file.is_some()
+        && index.items[at].file_clue.is_some()
     {
         return kit::text::path_line(Type::Group, color, title.to_owned());
     }

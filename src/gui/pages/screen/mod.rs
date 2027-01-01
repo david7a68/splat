@@ -532,8 +532,8 @@ fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
             screen::Target::ThisSession => "This session".to_owned(),
         }),
         Kind::Entry(pin) => Some(match pinned_entry(root, kind) {
-            // The title already gives the creature's file. Keep its facts in the hint.
-            Some((index, at)) if index.items[at].creature_file.is_some() => {
+            // The title already gives the entry’s file. Keep its facts in the hint.
+            Some((index, at)) if index.items[at].file_clue.is_some() => {
                 index.items[at].subtitle.clone()
             }
             Some((index, at)) => index.result_detail(at),

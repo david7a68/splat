@@ -392,7 +392,7 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
         if named {
             let title = crate::library::presentation::list_subtitle(
                 &card.name,
-                item.creature_file.as_deref(),
+                item.file_clue.as_deref(),
             );
             let name = kit::text::one_line(Type::Strong, colors().text, title);
             column = column.child(name);
@@ -535,19 +535,20 @@ fn results(
             Some(cr) => detail.replacen(&format!(" · {cr}"), "", 1),
             None => detail,
         };
+        let kind = if rating.is_none() { index.items[item].subtitle.as_str() } else { "" };
         let words = kit::flex_row().items_baseline().gap(S).w_full().min_w_0();
         let words = words
             .overflow_hidden()
             .child(kit::text::one_line(Type::Body, c.text, entry.name.clone()))
             .children(rating.map(|cr| kit::secondary_text(cr).flex_none()));
         let status = status.map(|words| kit::secondary_text(words).flex_none());
-        let (words, height) = match &index.items[item].creature_file {
+        let (words, height) = match &index.items[item].file_clue {
             Some(file) => (
                 kit::v_flex()
                     .min_w_0()
                     .flex_1()
                     .child(words.children(status))
-                    .child(kit::text::file_hint(c.muted, file, "", None)),
+                    .child(kit::text::file_hint(c.muted, file, kind, None)),
                 Type::Body.line_px() + Type::Small.line_px() + XS,
             ),
             None => (

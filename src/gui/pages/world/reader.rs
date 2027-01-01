@@ -1189,7 +1189,7 @@ fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyEl
     let member = party::member_line(root, item.entry.id);
     // As in the header: another object opens in Library, where its title is not the same.
     let find = member.as_ref().map(|_| find);
-    let words = entry::lookup_subtitle(item, member, item.creature_file.as_deref());
+    let words = entry::lookup_subtitle(item, member, item.file_clue.as_deref());
     Some(kit::find::searched(find, words))
 }
 
@@ -1222,7 +1222,7 @@ pub(crate) fn lookup_header(
     let find = find.then(|| host.jump(root).find.clone());
     let detail = changes
         .then(|| type_words(item))
-        .or_else(|| item.creature_file.as_deref().map(str::to_owned));
+        .or_else(|| item.file_clue.as_deref().map(str::to_owned));
     let name = entry::name_line(&title, detail);
     let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
     let mut first = reader_items(root, host, at, index, cx);
@@ -1245,7 +1245,7 @@ pub(crate) fn lookup_header(
         });
         let action = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
         let action = item
-            .creature_file
+            .file_clue
             .as_deref()
             .map(str::to_owned)
             .into_iter()

@@ -6449,7 +6449,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
   again.
 - Keep a creature’s challenge rating beside its name in a narrow result. Speech gives the full details.
-  For creatures with the same name, show Lookup’s source or file on the next line. Keep that clue
+  For catalogue entries with the same name and kind, show Lookup’s source or file on the next line. Keep that clue
   in the pin map, saved name, tab, hint, spoken name, result and Undo, also for a replacement.
 - In Arrange, mark the short party sheet and creature facts as a summary. Show each creature fact once.
 - The body is the read-only Reader with its dice, roll tables and links. A press on a link opens it in Lookup.

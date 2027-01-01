@@ -77,7 +77,7 @@ fn without_campaign(
         .child(div().flex_1().child(entry::lookup_subtitle(
             &item,
             None,
-            item.creature_file.as_deref(),
+            item.file_clue.as_deref(),
         )))
         .children(entry::art_beside(&item.entry, cx));
     let body = kit::v_flex()
@@ -91,7 +91,7 @@ fn without_campaign(
         .child(kit::markdown::select::end());
     let name = entry::name_line(
         &item.entry.name,
-        item.creature_file.as_deref().map(str::to_owned),
+        item.file_clue.as_deref().map(str::to_owned),
     );
     pane(root, id, &item.entry.name)
         .header(name)

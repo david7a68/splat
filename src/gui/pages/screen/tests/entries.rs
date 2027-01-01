@@ -311,7 +311,14 @@ fn missing_pin(shell: &mut Shell) {
 fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
     let sizes = crate::gui::harness::layouts("screen-pin-hounds", Seed::Campaign, |shell| {
         let ids = crate::gui::pages::run::tests::twin_hounds(shell);
-        shell.reload_index(None);
+        let guards = ["East", "West"].map(|side| {
+            let rule = crate::library::note_text("Guard", "rule", None) + &format!("\n{side} gate.\n");
+            let folder = shell.campaign().path.join(side);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Guard.md"), &rule).unwrap();
+            crate::content_workspace::note_id(&rule).unwrap()
+        });
+        shell.reload_index(Some(guards[0]));
         playing(shell);
         let missing =
             serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" });
@@ -367,6 +374,56 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
         file.expect_bytes(&replaced, "Undo keeps the other file");
         shell.press("alt-1 ctrl-z");
         file.expect_bytes(&before, "Undo restores the missing pin");
+
+        // Two rules share a name, kind, source and basename. Only the folder differs.
+        shell.type_in("Replace entry", "Guard");
+        let choices = ["East", "West"].map(|side| {
+            let title = format!("Guard · {side}/");
+            let row = shell.target_starting(&format!("{title} · "));
+            let area = shell.expect_unclipped(&row);
+            assert!(shell.drawn_in(area).contains(&format!("{side}/")));
+            shell.accessible("Button", &row);
+            (title, row)
+        });
+        shell.capture_layout("screen-pin-rules-replace");
+        shell.click(&choices[1].1);
+        file.expect_pins(&[&choices[1].0], "West replaced the missing pin");
+        let west = file.read().unwrap();
+        shell.expect_unclipped("Undo replace “Guard · West/” in Table, column 1, row 1");
+        shell.press("alt-1 alt-n");
+        shell.type_text("Guard");
+        shell.click(&choices[0].1);
+        let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+        let tabs = &saved["grids"][0]["tiles"][0]["tabs"];
+        for (n, (title, row)) in choices.iter().enumerate() {
+            let pin = &tabs[1 - n]["pin"];
+            assert_eq!(pin["entry"], guards[n].to_string());
+            assert_eq!(pin["name"], title.as_str());
+            shell.expect_unclipped(&format!("tab {title}"));
+            assert_eq!(shell.accessible("Tab", row)["selected"], n == 0);
+        }
+        shell.expect_painted("Pinned “Guard · East/”", "the result names the chosen rule");
+        shell.capture_layout("screen-pin-rules-tabs");
+        shell.click("Undo pin “Guard · East/” in Table, column 1, row 1");
+        file.expect_bytes(&west, "Undo keeps the rule in West");
+        shell.press("alt-1 ctrl-z");
+        file.expect_bytes(&before, "Undo restores the missing pin again");
+        shell.click_through(&["Arrange", "Add tile", "Entry"]);
+        shell.type_text("Guard");
+        for (_, row) in &choices {
+            shell.expect_unclipped(row);
+        }
+        shell.capture_layout("screen-pin-rules-arrange");
+        shell.press("escape");
+        shell.click("Done");
+        shell.press("ctrl-k");
+        shell.type_text("Guard");
+        let west = shell.target_starting("Guard · West/ · ");
+        shell.right_click(&west);
+        shell.accessible("MenuItem", "Pin to DM screen…. West/");
+        shell.click(Query::menu("Pin to DM screen…"));
+        shell.expect_words("Pin “Guard · West/” to");
+        shell.capture_layout("screen-pin-rules-map");
         (width, height)
     });
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 < sizes.full_4k.0);
