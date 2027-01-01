@@ -269,18 +269,19 @@ fn sections_list(
 /// and what remains for the facts.
 fn subtitle(entry: &EntryRow) -> Div {
     let line = &entry.line;
-    kit::list::detail(&line.marked(&line.facts), |rest, color| {
+    kit::list::detail(&line.marked(&line.facts()), |rest, color| {
         let part = |words: String| kit::text::one_line(Type::Small, color, words);
         let mut source = line.source.clone();
         if line.folder.is_some() && (!rest.is_empty() || !source.is_empty()) {
             source.push_str(" · ");
         }
-        let facts = match &entry.excerpt {
-            Some((start, hit)) => {
-                let (kind, words) = line.facts.split_at(*start);
-                kit::text::match_line(Type::Small, color, kind, words, hit.clone())
-            }
-            None => part(rest.to_owned()),
+        let facts = if let Some(hit) = &entry.excerpt
+            && let Some(words) = line.parts.last()
+            && let Some(label) = rest.strip_suffix(words)
+        {
+            kit::text::match_line(Type::Small, color, label, words, hit.clone())
+        } else {
+            part(rest.to_owned())
         };
         let words = kit::flex_row()
             .min_w_0()
@@ -312,7 +313,7 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
         if !words.is_empty() {
             words.push_str(" · ");
         }
-        words.push_str(&line.facts);
+        words.push_str(&line.facts());
     }
     let beside = (!words.is_empty()).then(|| {
         let line = |rest: &str, color| kit::text::one_line(Type::Small, color, rest.to_owned());

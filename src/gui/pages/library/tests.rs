@@ -609,7 +609,35 @@ fn library_uses_the_party_members_current_numbers() {
             } else {
                 assert!(shell.drawn_in(row).contains(armor));
             }
-            (skills, names_starting("Sort by ").len(), table)
+            let headings = names_starting("Sort by ").len();
+            // The sheet has no CR. Both AC values belong to the first fact before a body match.
+            shell.screen_reader();
+            search(shell, "Inspiration");
+            shell.capture_step("library-party-member__armor-match");
+            let name = shell.target_starting("Brannoch Vale · ");
+            assert!(
+                name.contains(armor) && name.contains("Inspiration"),
+                "{name}"
+            );
+            shell.accessible("ListBoxOption", &name);
+            let area = shell.expect_unclipped(&name);
+            let shown = shell.drawn_in(area);
+            assert!(
+                shown.contains(armor) && shown.contains("Inspiration"),
+                "{shown}"
+            );
+            let title = area.origin + gpui::point(px(16.), px(10.));
+            shell.hint_at(title, "Brannoch Vale.md");
+            assert!(shell.drawn_words().iter().any(|(words, _)| {
+                words.contains("Brannoch Vale.md")
+                    && words.contains(armor)
+                    && words.contains("Inspiration")
+            }));
+            shell.click("id:library-search-clear");
+            let row = shell.target_starting("Brannoch Vale · ");
+            let after = shell.expect_unclipped(&row);
+            assert!(after.top() > shell.expect_unclipped(&iselle).top());
+            (skills, headings, table)
         },
     );
     let facts = views.map(|(_, facts, _)| *facts);
@@ -904,7 +932,7 @@ fn library_browse() {
     let matched = shell.read(|root| {
         (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| root.app.library.entry_row(row, None, &[]))
-            .any(|row| row.name == "Acid Arrow" && row.line.facts.contains("Class: Wizard"))
+            .any(|row| row.name == "Acid Arrow" && row.line.facts().contains("Class: Wizard"))
     });
     assert!(matched, "a class hit explains why the spell matched");
     open_row(&mut shell, "Wizard · Class");

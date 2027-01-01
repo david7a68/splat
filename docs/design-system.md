@@ -2125,7 +2125,8 @@ Find in that entry.
 cannot fit even with the side panel closed. Opening the panel keeps that gap. A list wide enough for a column for each fact has
 one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
 order. When a party member’s AC differs in the open fight, the second line, accessible name, hint and
-reader distinguish `Fight AC` and `Saved AC`. A table labels the column `Saved AC` while the party is
+reader distinguish `Fight AC` and `Saved AC`. Keep them as one fact before a search excerpt.
+A table labels the column `Saved AC` while the party is
 in a fight. Always sort on the saved value. Keep room for short prices and bonuses in item names and
 for common pairs of creature sizes. Once every column fits, give Habitat or Class the width
 beyond a 300 px name. A kind on its own follows the name by `XS`.

@@ -129,7 +129,7 @@ pub(super) fn line(
     named: bool,
     sorted: Option<Fact>,
     armor: Option<&str>,
-) -> Option<(String, String)> {
+) -> Option<(Vec<String>, String)> {
     let kind = Section::for_entry(entry).filtered()?;
     let words = |fact: Fact| match (fact, armor) {
         (Armor, Some(both)) => Some(both.to_owned()),
@@ -146,7 +146,7 @@ pub(super) fn line(
             word.map_or_else(|| kind_word(&entry.kind), str::to_owned),
         );
     }
-    Some((facts.join(" · "), rest))
+    Some((facts, rest))
 }
 
 /// The order of a list. `by` is empty for the name.
