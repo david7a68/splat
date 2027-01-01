@@ -577,7 +577,7 @@ impl Run {
             groups.entry(group).or_default().push(number);
         }
         groups.into_iter().flat_map(|((_, correction), mut group)| {
-            group.sort_unstable_by_key(|number| number.id);
+            group.sort_unstable_by_key(|number| number.origin);
             let count = group.len();
             group.into_iter().enumerate().map(move |(at, number)| {
                 let mut source = String::new();
@@ -607,7 +607,7 @@ impl Run {
             .pending_sources()
             .filter(|(number, _)| number.row.as_ref() == Some(key))
             .partition(|(number, _)| number.waiting_for() == Wait::Correction);
-        corrections.sort_unstable_by_key(|(number, _)| number.id);
+        corrections.sort_unstable_by_key(|(number, _)| number.origin);
         let mut choices = Vec::new();
         for (number, source) in corrections {
             let words = amount_words(&number.words);
@@ -838,9 +838,9 @@ impl Run {
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
     pub(super) fn numbers_to_keep(&self, row: Option<&String>) -> Vec<Number> {
         let mut waits = self.waits_for(row);
-        // Recovery assigns new ids in draft order. Keep the action order after Undo.
+        // A correction or Undo can put an earlier action at the end of the list.
         waits.sort_by_key(|number| match number.waiting_for() {
-            Wait::Correction | Wait::Save => Some(number.id),
+            Wait::Correction | Wait::Save => Some(number.origin),
             Wait::Ready | Wait::Target => None,
         });
         let keep = |mut number: Number| {

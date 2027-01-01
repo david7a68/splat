@@ -3125,6 +3125,34 @@ mod tests {
             ["6 damage for Guard 2 (save needed) · Guard 1, Odd Light"]
         );
 
+        // A correction gets a separate amount while the second target still waits.
+        // The menu and Drop must keep the actions in the order in which they started.
+        let mut split = started();
+        for words in ["5-", "6"] {
+            split.use_link(breath());
+            split.add_save_target(1);
+            if words == "5-" {
+                split.add_save_target(2);
+            }
+            split.edit_amount(words.into());
+            split.disarm();
+        }
+        split.choose(1, "Correct “5-”");
+        assert!(split.choice(2, "Correct “5-”").is_some());
+        split.edit_amount("8".into());
+        split.enter();
+        let ordered = [
+            "Save needed for 8 damage · 1 of 2 · Guard 1, Fire Breath",
+            "Save needed for 6 damage · 2 of 2 · Guard 1, Fire Breath",
+        ];
+        assert_eq!(headings(&split), ordered);
+        let mut restored = started();
+        restored.recover_numbers(Some(&key), split.numbers_to_keep(Some(&key)));
+        assert_eq!(headings(&restored), ordered);
+        restored.choose(1, "Drop 8 damage");
+        let (lines, _) = restored.dropping().unwrap();
+        assert_eq!(lines, ["8 damage for Guard 2 (save needed) · 1 of 2 · Guard 1, Fire Breath"]);
+
         // Two actions left the same unfinished words. Correct the second after recovery.
         let run = repeated("5-");
         let mut reopened = started();
