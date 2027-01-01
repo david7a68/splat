@@ -729,7 +729,9 @@ impl TextCard {
                 before,
                 after: Some(board.bytes.clone()),
             }]));
-            first.affected = board.wrote.take().expect("the latest save").affected;
+            let latest = board.wrote.take().expect("the latest card edit");
+            first.text = latest.text;
+            first.affected = latest.affected;
         } else {
             self.wrote = board.wrote.take();
         }

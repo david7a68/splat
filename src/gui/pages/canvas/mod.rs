@@ -1039,7 +1039,7 @@ impl State {
                 notes.reverse();
                 Ok(())
             });
-        self.remember(id, name, wrote.affected);
+        self.remember(order, name, wrote.affected);
         if let Some(why) = renamed {
             kept_links(&mut self.active.acts, beside, why);
         }
