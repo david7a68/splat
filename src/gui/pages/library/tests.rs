@@ -2171,6 +2171,84 @@ fn library_file_fault() {
 }
 
 #[test]
+fn library_prose_matches_keep_their_folders() {
+    let views = crate::gui::harness::layouts("library-folder-match", Seed::Campaign, |shell| {
+        let roots = [shell.campaign().path, package_folder(shell)];
+        let folders = ["East", "West"];
+        let hound = |name| {
+            crate::library::note_text(name, "creature", None)
+                + "**Watch.** The hound guards the harbour wall from moonrise until the first light of dawn.\n"
+        };
+        for root in roots {
+            let duplicate = hound("Lost Hound");
+            for folder in folders {
+                let dir = root.join(folder);
+                outside::create(dir.join("Twin Hound.md"), hound("Twin Hound")).unwrap();
+                outside::create(dir.join("Lost Hound.md"), &duplicate).unwrap();
+            }
+        }
+        shell.focus_window_again();
+        shell.expect_index();
+        library(shell);
+        shell.screen_reader();
+        let check = |shell: &mut Shell, source, capture| {
+            scope(shell, source);
+            shell.update_and_notify(|root| {
+                root.app
+                    .library
+                    .choose_section(crate::library::Section::Creatures);
+            });
+            search(shell, "moonrise");
+            shell.capture_layout(capture);
+            let mut shown = 0;
+            for folder in folders {
+                let suffix = format!("{folder}/");
+                let row = |hound| {
+                    names_starting(hound)
+                        .into_iter()
+                        .find(|name| name.ends_with(&suffix))
+                        .expect("the row ends with its own folder")
+                };
+                let name = row("Twin Hound · ");
+                assert!(name.contains("moonrise"), "{name}");
+                shell.accessible("ListBoxOption", &name);
+                let area = shell.expect_unclipped(&name);
+                let text = shell.drawn_in(area);
+                assert!(
+                    text.contains("moonrise") && text.contains(&suffix),
+                    "{text}"
+                );
+                shown += text.chars().count();
+                let warning = row("Lost Hound · ");
+                assert!(warning.contains(crate::library::SAME_ENTRY), "{warning}");
+                let area = shell.expect_unclipped(&warning);
+                let text = shell.drawn_in(area);
+                assert!(
+                    text.contains(crate::library::SAME_ENTRY) && text.contains(&suffix),
+                    "{text}"
+                );
+            }
+            shown
+        };
+        [
+            check(
+                shell,
+                "Made for this campaign",
+                "library-folder-match-campaign",
+            ),
+            check(shell, "Ashen Marches", "library-folder-match-package"),
+        ]
+    });
+    for source in 0..2 {
+        let shown = views.map(|view| view[source]);
+        assert!(
+            shown.desktop > shown.narrow && shown.full_4k >= shown.desktop,
+            "wider rows show more of the passage: {shown:?}"
+        );
+    }
+}
+
+#[test]
 fn a_package_distinguishes_its_creatures_before_adding_to_a_draft() {
     let mut shell = Shell::small("library-package-hounds", Seed::Campaign);
     let root = package_folder(&mut shell);

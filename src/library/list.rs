@@ -664,9 +664,8 @@ impl Library {
             line.facts = format!("On disk · {}", line.facts);
         }
         let mut hover = format!("{}\n{}\n{}", note.name(), line.whole(), note.path);
-        // A problem or a folder that tells two entries apart stays in view.
+        // A fault keeps its explanation. A folder has its own place after the excerpt.
         let fault = line.mark.is_some() || line.facts.contains(design::icons::ERROR);
-        let stays = fault || line.folder.is_some();
         // What the search found takes the place of the facts that matter less.
         let mut excerpt = None;
         let words = if let Some((words, hit)) = found.excerpt(at, note) {
@@ -678,12 +677,15 @@ impl Library {
             let fact = fact.filter(|(_, value)| !line.facts.contains(value));
             fact.map(|(label, value)| (kept, format!("{label}: {value}"), None))
         };
-        if let Some((kept, words, hit)) = words.filter(|_| !stays) {
+        if let Some((kept, words, hit)) = words
+            && !fault
+            && (hit.is_some() || line.folder.is_none())
+        {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
             line.rest.clear();
             excerpt = hit.map(|hit| (line.facts.len() - words.len(), hit));
-            if excerpt.is_some() && !line.shared && !note.has_own_page() {
+            if excerpt.is_some() && !line.shared && line.folder.is_none() && !note.has_own_page() {
                 line.source.clear();
             }
         }
