@@ -1866,7 +1866,29 @@ mod tests {
         assert!(said.words.starts_with("The run file is gone."));
         assert!(!campaign.exists() && run.needs_save());
         assert!(!run.request_close() && run.closing(), "the DM may close it");
+        let id = run.id;
+        let path = run.path().unwrap().to_owned();
+        let folder = campaign.join("Runs");
+        let live = json(&run);
+        let original = moved.join("Runs").join(path.file_name().unwrap());
+        let before = fs::read(&original).unwrap();
+        let why = RunFolderFault::Missing(folder.clone()).open_fight_message();
+        for missing in [&campaign, &folder] {
+            run.fix(said.choices[0].1.clone());
+            assert!(!missing.exists(), "retry recreated {}", missing.display());
+            assert!(run.closing() && run.needs_save());
+            assert!(run.copy_failure.as_ref().unwrap().contains(&why));
+            assert_eq!(run.id, id);
+            assert_eq!(run.path(), Some(path.as_path()));
+            assert_eq!(json(&run), live);
+            assert_eq!(fs::read(&original).unwrap(), before);
+            fs::create_dir(missing).unwrap();
+        }
+        // The DM put the folder back. Only the file is missing, so a copy can now be saved.
         run.fix(said.choices[0].1.clone());
+        assert_ne!(run.id, id);
+        assert!(!run.needs_save() && run.copy_failure.is_none());
+        assert_eq!(json(&run), live);
         let saved = Run::open(run.path().unwrap(), run.storage.as_ref().unwrap().campaign);
         assert_eq!(json(&saved.unwrap()), json(&run));
         // The save at the close finds it gone: the same answer.
