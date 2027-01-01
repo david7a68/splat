@@ -334,6 +334,31 @@ impl Encounters {
         held
     }
 
+    /// Hold dependencies only while this step has the missing roster. A refusal
+    /// leaves both the roster and the next direction where they were.
+    pub(super) fn roster_swap(
+        &mut self,
+        object: String,
+        words: String,
+        label: String,
+        ids: Vec<Uuid>,
+        mut exchange: impl FnMut(&mut Self, bool) -> Result<(), String> + 'static,
+    ) {
+        let mut held = Some(self.hold_roster(ids.clone(), label.clone(), None));
+        self.acts.swap(
+            object,
+            words,
+            label.clone(),
+            design::acts::Redo::NoWords,
+            move |world| {
+                let restoring = held.is_some();
+                exchange(world, restoring)?;
+                held = (!restoring).then(|| world.hold_roster(ids.clone(), label.clone(), None));
+                Ok(())
+            },
+        );
+    }
+
     pub(super) fn roster_undo(
         &mut self,
         object: String,

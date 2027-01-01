@@ -836,6 +836,37 @@ impl Encounters {
         }
     }
 
+    /// A successful file removal releases just that editor or card. Keep
+    /// other work in a parked parent without changing the current editor.
+    pub(super) fn close_removed(&mut self, id: Uuid) {
+        let remove = |open: &mut Open| {
+            if let Some(draft) = &mut open.draft {
+                draft.groups.retain(|group| group.id != id);
+                draft.add_to.take_if(|target| *target == id);
+            }
+        };
+        if self.open.id() == Some(id) {
+            let old = std::mem::take(&mut self.open);
+            self.drafts.forget_title(&old);
+            self.leave();
+        } else {
+            remove(&mut self.open);
+        }
+        if let Some(group) = self.take_parked(id) {
+            self.drafts.forget_title(&group);
+        }
+        let owner = self
+            .waiting
+            .iter()
+            .find_map(|(&owner, open)| open.groups().any(|g| g.id == id).then_some(owner));
+        if let Some(owner) = owner
+            && let Some(mut parent) = self.take_parked(owner)
+        {
+            remove(&mut parent);
+            self.set_aside(owner, parent);
+        }
+    }
+
     fn read_note(&self, id: Uuid) -> Option<Open> {
         let (snapshot, root) = (self.snapshot.as_ref()?, &self.active.as_ref()?.path);
         // The row of a new encounter is there before the campaign is read again.

@@ -532,6 +532,12 @@ impl Desk {
         );
     }
 
+    #[track_caller]
+    fn redo_ledger(&mut self) -> Option<String> {
+        let step = self.page.acts.next(true).expect("the ledger kept its Redo");
+        acts::undo(&mut self.page, |page| &mut page.acts, step.id)
+    }
+
     /// Press the Undo of this label. The answer is why it did nothing.
     #[track_caller]
     fn undo(&mut self, label: &str) -> Option<String> {
@@ -4148,6 +4154,71 @@ fn the_plan_reserves_fight_and_group_names_before_the_next_read() {
 }
 
 #[test]
+fn group_creation_checks_the_plan_and_exchanges_only_its_own_file() {
+    use splat_session_records::encounters::PlanForm;
+    let mut desk = Desk::patrol();
+    let path = "Encounter Groups/Patrol.md";
+    let original = desk.text(path);
+    let mut plans = PlannedIn::default();
+    plans.put(
+        Uuid::new_v4(),
+        1,
+        Path::new("Plan.md"),
+        vec![PlanForm::Links(vec![path.into()])].into(),
+    );
+    desk.page.plans_read(&Revised::new(plans));
+    let undo = "Undo create group Patrol";
+    assert!(
+        desk.page
+            .acts
+            .newest_first()
+            .any(|step| step.undo.as_deref() == Some(undo)),
+        "Save group must leave its own Undo"
+    );
+    assert!(desk.undo(undo).is_some_and(|why| why.contains("plan")));
+    assert_eq!(desk.text(path), original);
+    desk.page.plans_read(&Revised::new(PlannedIn::default()));
+    assert_eq!(desk.undo(undo), None);
+    assert!(!desk.holds(path));
+    assert!(!desk.page.editor_open());
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.text(path), original);
+    assert_eq!(desk.undo(undo), None);
+    desk.write("Sync.md", &original);
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("Sync.md"))
+    );
+    assert_eq!(desk.text("Sync.md"), original);
+    assert!(!desk.holds(path));
+
+    let mut desk = Desk::arena();
+    desk.draft().notes.loaded("Save this with the group.");
+    desk.page.start_owned_group(None);
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    let card = desk.draft().groups.last_mut().unwrap();
+    card.name = "Relief".into();
+    card.notes.loaded("Keep these words.");
+    let key = card.key;
+    desk.saves();
+    let path = "Encounter Groups/Relief.md";
+    let words = desk.text(path);
+    let saved = desk.text(ARENA);
+    desk.group().notes.loaded("Keep the first card.");
+    assert_eq!(desk.undo("Undo create group Relief"), None);
+    assert_eq!(desk.group_names(), ["Rivals"]);
+    assert_eq!(desk.text(ARENA), saved);
+    assert!(!desk.holds(path));
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.group_names(), ["Rivals", "Relief"]);
+    assert_eq!(desk.draft().groups[1].key, key);
+    assert_eq!(desk.draft().groups[1].notes.as_str(), "Keep these words.");
+    assert_eq!(desk.group().notes.as_str(), "Keep the first card.");
+    assert_eq!(desk.text(path), words);
+    assert_eq!(desk.text(ARENA), saved);
+}
+
+#[test]
 fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";
@@ -4790,6 +4861,27 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
 }
 
 #[test]
+fn keep_in_ready_exchanges_only_the_listed_file() {
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    desk.page.back();
+    let original = desk.text(ARENA);
+    desk.page.list_act(ListAction::KeepReady(id), &desk.active);
+    let kept = desk.text(ARENA);
+    assert_ne!(kept, original);
+    let undo = "Undo change to Ready status for Arena";
+    assert_eq!(desk.undo(undo), None);
+    assert_eq!(desk.text(ARENA), original);
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.text(ARENA), kept);
+    assert_eq!(desk.undo(undo), None);
+    let outside = format!("{original}Another note.");
+    desk.write(ARENA, &outside);
+    assert!(desk.redo_ledger().is_some());
+    assert_eq!(desk.text(ARENA), outside);
+}
+
+#[test]
 fn a_removed_note_comes_back_and_never_over_another() {
     use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
     let home = tempfile::tempdir().unwrap();
@@ -4895,6 +4987,15 @@ fn a_removed_note_comes_back_and_never_over_another() {
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
     assert!(!trashed.exists());
+    assert_eq!(desk.redo_ledger(), None);
+    assert!(!desk.holds(path));
+    assert_eq!(fs::read_to_string(&trashed).unwrap(), synced);
+    assert_eq!(desk.undo("Undo delete group Patrol"), None);
+    assert_eq!(desk.text(path), synced);
+    let outside = format!("{synced}New words.");
+    desk.write(path, &outside);
+    assert!(desk.redo_ledger().is_some());
+    assert_eq!(desk.text(path), outside);
 
     // Splat makes another note at the path and takes it back before the Undo.
     for (mut desk, noun, source, copy) in [
@@ -4938,11 +5039,33 @@ fn a_removed_note_comes_back_and_never_over_another() {
         desk.read();
         duplicate(&mut desk);
         let name = Path::new(copy).file_stem().unwrap().to_str().unwrap();
-        assert_eq!(desk.undo(&format!("Undo copy {noun} {name}")), None);
+        let copied = desk.text(copy);
+        let label = format!("Undo copy {noun} {name}");
+        assert_eq!(desk.undo(&label), None);
+        assert!(!desk.holds(copy));
+        assert_eq!(desk.redo_ledger(), None);
+        assert_eq!(desk.text(copy), copied);
+        assert_eq!(desk.undo(&label), None);
         assert!(!desk.holds(copy));
         assert_eq!(desk.undo(&format!("Undo delete {noun} {name}")), None);
         assert_eq!(desk.text(copy), words);
     }
+
+    // A confirmation belongs only to the deletion the DM saw.
+    set_test_trash(Default::default());
+    desk.read();
+    let note = shown(&mut desk);
+    let plan = note.deletion(&active).unwrap();
+    assert!(plan.needs_confirmation());
+    desk.page.remove_note(note, &plan.confirmed()).unwrap();
+    assert!(!desk.holds(path));
+    assert_eq!(desk.undo("Undo delete group Patrol"), None);
+    assert_eq!(desk.text(path), outside);
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("no Trash"))
+    );
+    assert_eq!(desk.text(path), outside);
 }
 
 impl Desk {
@@ -5947,6 +6070,17 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
     assert_eq!(desk.undo(&undo), None);
     assert_eq!(fs::read(&run.path).unwrap(), kept);
     assert_eq!(desk.page.saved_runs().paused().count(), 1);
+    assert_eq!(desk.redo_ledger(), None);
+    assert!(!run.path.exists());
+    assert_eq!(desk.page.saved_runs().paused().count(), 0);
+    assert_eq!(desk.undo(&undo), None);
+    assert_eq!(fs::read(&run.path).unwrap(), kept);
+    let copy = run.path.with_file_name("sync copy.json");
+    fs::write(&copy, &kept).unwrap();
+    assert!(desk.redo_ledger().is_some());
+    for path in [copy, run.path] {
+        assert_eq!(fs::read(path).unwrap(), kept);
+    }
 }
 
 #[test]

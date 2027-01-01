@@ -847,6 +847,13 @@ fn a_saved_run_is_deleted_from_its_row() {
     shell.click_through(&["Recent actions", &undo]);
     assert_eq!(fs::read(&path).unwrap(), original);
     shell.expect_unclipped("Resume fight: Bridge Ambush");
+    shell.press("ctrl-shift-z");
+    assert!(!path.exists(), "Redo removes the same saved fight");
+    shell.expect_no_target("Resume fight: Bridge Ambush", "the save is gone again");
+    // Creating The Ford is still newer than the deletion.
+    shell.click_through(&["Recent actions", &undo]);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    shell.expect_unclipped("Resume fight: Bridge Ambush");
 }
 
 const GOBLINS: &str = "- [[Goblin Wave]]\n";

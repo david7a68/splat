@@ -1024,26 +1024,64 @@ impl Encounters {
         }
     }
 
-    fn delete_run(&mut self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
+    fn remove_run(&self, target: &RunTarget, active: &Campaign) -> Result<DeletedRun, String> {
         if self.is_open_file(target) {
             return Err("Close this fight before deleting its save.".into());
         }
-        let deleted = DeletedRun::delete(self.checked_run(target, active)?)?;
+        DeletedRun::delete(self.checked_run(target, active)?)
+    }
+
+    fn delete_run(&mut self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
+        let deleted = self.remove_run(target, active)?;
         self.read_runs_again(active);
         let row = run_row_id(target);
-        self.acts.done(
+        let target = target.clone();
+        let words = deleted.message();
+        let label = deleted.undo();
+        let mut held = Some(deleted);
+        self.acts.swap(
             row.clone(),
-            deleted.message(),
-            deleted.undo(),
+            words,
+            label,
+            design::acts::Redo::NoWords,
             move |world| {
-                deleted.restore()?;
-                if let Some(active) = world.active.clone() {
-                    world.read_runs_again(&active);
+                let restoring = held.is_some();
+                world.exchange_run(&target, &mut held)?;
+                if restoring {
+                    world.reveal = Some(Reveal::Row(row.clone()));
                 }
-                world.reveal = Some(Reveal::Row(row.clone()));
                 Ok(())
             },
         );
+        Ok(())
+    }
+
+    /// Session plans and the ledger both need the current folder and open fight.
+    pub fn exchange_run(
+        &mut self,
+        target: &RunTarget,
+        held: &mut Option<DeletedRun>,
+    ) -> Result<(), String> {
+        let active = self.read_now()?;
+        self.read_runs_again(&active);
+        if let Some(deleted) = held {
+            if self.run_directory(&active).as_deref() != target.path.parent()
+                || self.is_open_file(target)
+                || target
+                    .id
+                    .is_some_and(|id| self.saved_runs().with_id(id).next().is_some())
+            {
+                return Err(format!(
+                    "Check the fight and its folder before restoring {}.",
+                    target.path.display()
+                ));
+            }
+            deleted.restore()?;
+            *held = None;
+        } else {
+            *held = Some(self.remove_run(target, &active)?);
+        }
+        self.read_runs_again(&active);
         Ok(())
     }
 
@@ -1059,34 +1097,74 @@ impl Encounters {
         let path = note_path(&active.path, &shown.path)?;
         let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
-        let act = plan.delete(&path, &print)?;
+        let mut act = plan.delete(&path, &print)?;
         let noun = if shown.group { "group" } else { "encounter" };
         let name = &shown.name;
         let words = format!("Deleted {noun} “{name}”.");
         let undo = format!("Undo delete {noun} {name}");
         let ids = snapshot.roster_ids([shown.id]);
         let mut history = self.take_deleted_history(shown.id);
-        self.roster_undo(
+        self.roster_swap(
             format!("note:{}", shown.id),
             words,
             undo,
             ids,
-            move |world| {
-                let back = |why: String| format!("The {noun} did not come back: {why}");
-                world
-                    .can_come_back(shown.id, &shown.path, act.act())
-                    .map_err(back)?;
-                act.undo().map_err(back)?;
-                if let Some(removed) = history.take() {
-                    world.restore_history(shown.id, removed);
+            move |world, restoring| {
+                if restoring {
+                    let back = |why: String| format!("The {noun} did not come back: {why}");
+                    world
+                        .can_come_back(shown.id, &shown.path, act.act())
+                        .map_err(back)?;
+                    act.undo().map_err(back)?;
+                    if let Some(removed) = history.take() {
+                        world.restore_history(shown.id, removed);
+                    }
+                    world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
+                } else {
+                    world.read_now()?;
+                    world.check_removal(shown.id, &shown.name, &shown.path)?;
+                    act = world.delete_again(shown.id, &shown.path, &act)?;
+                    history = world.take_deleted_history(shown.id);
                 }
                 world.read_after_write();
-                world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 Ok(())
             },
         );
         self.read_after_write();
         Ok(())
+    }
+
+    /// A permanent deletion was approved for one attempt only. Ask again
+    /// through the normal Delete command if the disk still has no Trash.
+    fn delete_again(
+        &self,
+        id: Uuid,
+        path: &str,
+        note: &DeletedNote,
+    ) -> Result<DeletedNote, String> {
+        let active = self.active.as_ref().ok_or(STILL_READING)?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        snapshot.check_destination(path)?;
+        let files = disk::Files::new(&active.path, snapshot)?;
+        if let Some(other) = files.claiming(id).iter().find(|other| *other != path) {
+            return Err(format!("{other} also uses the identity of {path}."));
+        }
+        let file = note_path(&active.path, path)?;
+        if file != note.path() {
+            return Err(Refusal::Changed.words(&file));
+        }
+        let original = note.act().files()[0]
+            .before
+            .as_deref()
+            .expect("deleted note");
+        let print = Print::of(original);
+        let plan = NoteDeletion::new(&file, print);
+        if plan.needs_confirmation() {
+            return Err(format!(
+                "This disk has no Trash. Choose Delete again to confirm removal of {path}."
+            ));
+        }
+        plan.delete(&file, &print)
     }
 
     /// Only this group comes back. The file gets its original bytes and the
@@ -1166,7 +1244,11 @@ impl Encounters {
         let (id, copy) = crate::content_workspace::fresh_copy(&text, &source, &name)?;
         #[allow(clippy::disallowed_methods, reason = "creates a note in a free file")]
         let wrote = splat_content_ui::file_act::save_entry(&active.path, &path, None, &copy)?.1;
-        let act = wrote.into_act();
+        let act = FileAct::completed(vec![crate::file_batch::Change::text(
+            wrote.act().files()[0].path.clone(),
+            None,
+            Some(wrote.written()),
+        )]);
         let words = format!("Created “{name}” from “{}”.", source.name);
         let words = match left {
             0 => words,
@@ -1176,36 +1258,33 @@ impl Encounters {
         let noun = if group { "group" } else { "encounter" };
         let undo = format!("Undo copy {noun} {name}");
         self.read_after_write();
+        self.record_creation(id, name, path.clone(), act, (words, undo), None);
         self.edit_file(&path, group, active)?;
         self.refocus_draft();
-        self.acts
-            .done(format!("note:{id}"), words, undo, move |world| {
-                world.read_for_undo(&act)?;
-                world.unmake(id, &name, || act.undo())
-            });
         Ok(())
     }
 
-    /// Takes back the file of an act that made it, or puts it there again. The file stays while it
-    /// has other work.
-    fn unmake(
-        &mut self,
-        id: Uuid,
-        name: &str,
-        step: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
-        let open = self.open.id() == Some(id);
+    fn check_removal(&mut self, id: Uuid, name: &str, path: &str) -> Result<(), String> {
         if self.has_draft(id) {
             return Err(creature::unsaved(name));
         }
         if self.saved_runs().any_of(id) {
             return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
         }
-        step()?;
-        if open {
-            self.leave();
+        let names = self.plan_kept().names;
+        let stem = path
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .trim_end_matches(".md");
+        let linked = [path, name, stem, &id.to_string()]
+            .into_iter()
+            .any(|target| self.plans.says(target) && names.matches_path(target, path));
+        if linked {
+            return Err(format!(
+                "A session plan uses {path}. Remove its link first."
+            ));
         }
-        self.read_after_write();
         Ok(())
     }
 
@@ -1276,7 +1355,39 @@ impl Encounters {
     }
 
     /// The result of an encounter that got its file now. Undo takes the file away, Redo puts it back.
-    pub(super) fn created(&mut self, id: Uuid, name: String, path: String, mut act: FileAct) {
+    pub(super) fn created(&mut self, id: Uuid, name: String, path: String, act: FileAct) {
+        let words = format!("Created “{name}”.");
+        let label = format!("Undo create {name}");
+        self.record_creation(id, name, path, act, (words, label), None);
+    }
+
+    pub(super) fn created_group(&mut self, group: Doc<Team>, act: FileAct) {
+        let name = group.title().to_owned();
+        let words = format!("Created group “{name}”.");
+        let label = format!("Undo create group {name}");
+        let owner = group.owner();
+        self.record_creation(
+            group.id,
+            name,
+            group.path.clone(),
+            act,
+            (words, label),
+            owner.map(|_| group),
+        );
+        if let Some(owner) = owner.filter(|owner| self.open.id() == Some(*owner)) {
+            self.acts.owned_by(format!("note:{owner}"));
+        }
+    }
+
+    fn record_creation(
+        &mut self,
+        id: Uuid,
+        name: String,
+        path: String,
+        mut act: FileAct,
+        (words, label): (String, String),
+        card: Option<Doc<Team>>,
+    ) {
         // A new encounter can take the DM's group notes with it.
         let notes = act.files().iter().filter_map(|file| file.after.as_deref());
         let notes = notes.filter_map(|bytes| std::str::from_utf8(bytes).ok());
@@ -1287,22 +1398,58 @@ impl Encounters {
         self.acts.swap_at(
             step,
             format!("note:{id}"),
-            format!("Created “{name}”."),
-            format!("Undo create {name}"),
+            words,
+            label.clone(),
             design::acts::Redo::Note(design::acts::RedoWords::Retry(text.into())),
             move |world| {
                 let ids = if redo.is_some() {
-                    let back = |why| format!("The encounter did not come back: {why}");
-                    world.can_come_back(id, &path, &act).map_err(back)?;
+                    world.can_come_back(id, &path, &act)?;
+                    let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
+                    let root = &world.active.as_ref().ok_or(STILL_READING)?.path;
+                    let files = disk::Files::new(root, snapshot)?;
+                    for &roster in &rosters {
+                        if let Some(file) = files.claiming(roster).first() {
+                            return Err(format!("{file} has its id now."));
+                        }
+                        if world.has_draft(roster) {
+                            return Err(creature::unsaved(&name));
+                        }
+                    }
                     None
                 } else {
-                    world.read_for_undo(&act)?;
+                    let active = world.read_for_undo(&act)?;
+                    world.read_runs_again(&active);
+                    world.check_removal(id, &name, &path)?;
+                    for &other in rosters.iter().filter(|&&other| other != id) {
+                        let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
+                        let entry = &snapshot
+                            .catalogue
+                            .entries
+                            .get(&other)
+                            .ok_or("Read the group files again before removing this encounter.")?
+                            .entry;
+                        let (name, path) = (entry.name.clone(), entry.path.clone());
+                        world.check_removal(other, &name, &path)?;
+                    }
                     let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
                     Some(snapshot.roster_ids(rosters.iter().copied()))
                 };
-                world.unmake(id, &name, || act.swap())?;
-                redo = ids
-                    .map(|ids| world.hold_roster(ids, format!("Redo create {name}"), Some(step)));
+                act.swap()?;
+                if ids.is_some() {
+                    for &roster in &rosters {
+                        world.close_removed(roster);
+                    }
+                } else if let Some(group) = &card
+                    && let Some(draft) = &mut world.open.draft
+                    && group.belongs_to(draft.id)
+                    && !draft.groups.iter().any(|current| current.id == group.id)
+                {
+                    draft.restore_card(group.clone(), &[]);
+                }
+                world.read_after_write();
+                redo = ids.map(|ids| {
+                    world.hold_roster(ids, label.replacen("Undo", "Redo", 1), Some(step))
+                });
                 Ok(())
             },
         );
@@ -1329,17 +1476,25 @@ impl Encounters {
         draft.more.repeatable = true;
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let act = draft.save(active, snapshot)?;
+        let mut act = draft.save(active, snapshot)?;
         let name = draft.name.clone();
         let words = format!("Kept “{name}” in Ready.");
         let undo = format!("Undo change to Ready status for {name}");
-        self.acts
-            .done(format!("note:{id}"), words, undo, move |world| {
+        self.acts.swap(
+            format!("note:{id}"),
+            words,
+            undo,
+            design::acts::Redo::NoWords,
+            move |world| {
                 world.read_for_undo(&act)?;
-                act.undo()?;
+                if world.has_draft(id) {
+                    return Err(creature::unsaved(&name));
+                }
+                act.swap()?;
                 world.read_after_write();
                 Ok(())
-            });
+            },
+        );
         self.read_after_write();
         Ok(())
     }
