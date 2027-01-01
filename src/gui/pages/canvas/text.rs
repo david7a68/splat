@@ -485,11 +485,12 @@ impl State {
         let words = Print::of(draft.words.as_bytes());
         let tab = self.tab().filter(|tab| tab.board.name() == board);
         let opened = tab.map(|tab| tab.opened);
-        let key = format!("text/{board}/{id}");
+        let key = discard_key(draft);
+        let title = crate::design::short_name(&draft.words, "Empty card");
         self.active.acts.swap(
             &key,
-            format!("Discarded the text card draft from {board}."),
-            "Undo discard text",
+            format!("Discarded the text card draft “{title}” from {board}."),
+            format!("Undo discard text · {board} · {title}"),
             crate::design::acts::Redo::NoWords,
             move |root| {
                 let state = &mut root.pages.canvas;
@@ -657,11 +658,35 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     )
 }
 
-pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElement> {
+const DISCARD: &str = "text/";
+
+fn discard_key(card: &TextCard) -> String {
+    format!("{DISCARD}{}/{}", card.board, card.id)
+}
+
+/// The same draft that the Review text button opens.
+fn resumable(state: &State) -> Option<&TextCard> {
     if !matches!(state.mode, Mode::Browse) {
         return None;
     }
-    let draft = state.active.text.held.values().next_back()?;
+    state.active.text.held.values().next_back()
+}
+
+pub(super) fn shows_discard(root: &SplatRoot, id: crate::design::ResultOrder, owner: &str) -> Option<bool> {
+    if !owner.starts_with(DISCARD) {
+        return None;
+    }
+    let state = &root.pages.canvas;
+    Some(match state.active.acts.applied(id) {
+        Some(true) => super::controls::compact(root).is_some_and(|(shown, label)| shown == id && label.is_some()),
+        Some(false) => resumable(state).is_some_and(|draft| discard_key(draft) == owner),
+        None => false,
+    })
+}
+
+pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElement> {
+    let draft = resumable(state)?;
+    let title = crate::design::short_name(&draft.words, "Empty card");
     let (board, id) = (draft.board.clone(), draft.id.clone());
     let button = kit::Button::quiet("canvas-resume-text", "Review text").on_click(kit::clicked(
         cx,
@@ -672,7 +697,7 @@ pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElemen
     Some(
         kit::Message::new(
             kit::Tone::Warning,
-            format!("Text draft kept for {}.canvas.", draft.board),
+            format!("Text draft kept for {}.canvas. “{title}”", draft.board),
         )
         .action(button)
         .into_any_element(),

@@ -161,7 +161,7 @@ impl Site {
             ),
             Board => (
                 "Canvas",
-                pages::canvas::shown(root) && root.pages.canvas.shown_owners()(owner),
+                pages::canvas::shows_step(root, id, owner),
             ),
             Property => (
                 "Canvas",

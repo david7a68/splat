@@ -1000,7 +1000,7 @@ pub(super) fn card_picker(
 
 /// Only the current step of this canvas can move out of the footer.
 /// An edited note loses its creation result, leaving the placement Undo.
-fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
+pub(super) fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
     let state = &root.pages.canvas;
     let tab = state.tab()?;
     let &(id, ref display) = tab.compact.as_ref()?;

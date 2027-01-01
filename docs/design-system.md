@@ -3083,6 +3083,9 @@ adds it to the current canvas. Offer **Discard draft** and **Add card** for thos
 Keep that place through **Keep draft** and Undo of **Discard draft**, even after an idle save.
 When the canvas cannot be read, show the read error and the draft alone. Compare them only
 after the file can be read again.
+Name the canvas and the first words of the draft in the discard result and its Undo.
+A **Review text** button shows one draft. Redo of another discard names the other
+draft on the first press and discards it on the second.
 Use the same size and text inset while editing, with room for at least one whole line.
 Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
 Show the saved card. When a press on the board ends the visit, move the board only for a card that is

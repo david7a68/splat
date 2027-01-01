@@ -1320,7 +1320,7 @@ fn obsidian_canvas_layout() {
             // Opening another card keeps Undo until the first edit. A save leaves the visit open.
             pick_card(shell, "South bank");
             shell.press("enter");
-            shell.expect_unclipped("Undo discard text");
+            shell.expect_unclipped("Undo discard text · Low water · Midday");
             shell.expect_unclipped("id:canvas-toolbar-undo");
             shell.insert_text(" today");
             shell.settle();
@@ -1333,11 +1333,11 @@ fn obsidian_canvas_layout() {
             shell.press("ctrl-shift-z ctrl-s");
             shell.settle();
             shell.expect_unclipped("Text card · Saved");
-            shell.expect_no_target("Undo discard text", "the same visit continues after Save");
+            shell.expect_no_target("Undo discard text · Low water · Midday", "the same visit continues after Save");
             assert!(read(shell, BOARD).contains("South bank today"));
             shell.press("escape ctrl-z");
             assert_eq!(read(shell, BOARD), original);
-            shell.click("Undo discard text");
+            shell.click("Undo discard text · Low water · Midday");
             shell.press("ctrl-shift-z");
             shell.expect_no_target("Review text", "Redo discards only this draft");
             shell.press("ctrl-z");
@@ -1535,7 +1535,7 @@ fn obsidian_canvas_layout() {
             for name in ["Unnamed group", "Empty card", "Clues 1", "Clues 2"] {
                 shell.accessible("Group", &format!("Canvas item {name}"));
             }
-            let undo = shell.expect_unclipped("Undo discard text");
+            let undo = shell.expect_unclipped("Undo discard text · Low water · Midday");
             let clear_clue = |shell: &mut Shell, id| {
                 shell.settle();
                 let words = shell.expect_unclipped(&format!("Canvas text {id}"));
@@ -1544,7 +1544,7 @@ fn obsidian_canvas_layout() {
                     !undo.intersects(&words) && !result.is_some_and(|r| r.intersects(&words)),
                     "the discard must leave the clue clear: {words:?}, {undo:?}, {result:?}"
                 );
-                assert_eq!(shell.expect_unclipped("Undo discard text"), undo);
+                assert_eq!(shell.expect_unclipped("Undo discard text · Low water · Midday"), undo);
             };
             for arrow in [false, true] {
                 if arrow {
@@ -1622,7 +1622,7 @@ fn obsidian_canvas_layout() {
                 shell.expect_unclipped("More actions for Upstream");
                 shell.expect_no_target("Window results", "the discard belongs to Low water");
                 shell.click("Low water");
-                shell.expect_unclipped("Undo discard text");
+                shell.expect_unclipped("Undo discard text · Low water · Midday");
                 splat_campaign::file_batch::remove_read(
                     &shell.campaign().path.join(other),
                     words.as_bytes(),
@@ -3191,6 +3191,53 @@ fn a_new_text_card_review_shows_what_will_be_added() {
 }
 
 #[test]
+fn a_hidden_discard_names_the_draft_before_redo() {
+    let mut shell = world("canvas-hidden-discard", 1200., 800.);
+    let other = "Canvases/Upstream.canvas";
+    let blank = r#"{"nodes":[],"edges":[]}"#;
+    write(&mut shell, other, blank);
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    shell.click("Upstream");
+    let at = shell.expect_unclipped("Canvas area").center();
+    shell.click_at_count(at, 2);
+    shell.insert_text("Other shore");
+    write(&mut shell, other, &format!("{blank}\n"));
+    shell.focus_window_again();
+    shell.expect_unclipped("Discard draft");
+    shell.click_through(&["Keep draft", "Low water"]);
+    for clue in ["First clue", "Last clue"] {
+        pick_card(&mut shell, "Mara Venn");
+        shell.press("escape");
+        shell.type_text(clue);
+        let before = read(&mut shell, BOARD);
+        write(&mut shell, BOARD, &format!("{before}\n"));
+        shell.focus_window_again();
+        shell.click("Discard draft");
+    }
+    let saved = read(&mut shell, BOARD);
+    shell.click("Upstream");
+    shell.click("Recent actions");
+    for clue in ["First clue", "Last clue"] {
+        shell.expect_unclipped(&format!("Undo discard text · Low water · {clue}"));
+        shell.expect_contains(&format!("Discarded the text card draft “{clue}” from Low water."));
+    }
+    shell.click("Undo discard text · Low water · First clue");
+    let drafts = |shell: &mut Shell| {
+        shell.read(|root| root.pages.canvas.text_drafts(root.app.campaigns.active_id().unwrap())
+            .map(|draft| draft.words.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(drafts(&mut shell), ["First clue", "Other shore"]);
+    shell.expect_contains("Text draft kept for Upstream.canvas.");
+    shell.press("ctrl-shift-z");
+    assert_eq!(drafts(&mut shell), ["First clue", "Other shore"]);
+    shell.expect_contains("Discarded the text card draft “First clue” from Low water. Press again to redo.");
+    shell.press("ctrl-shift-z");
+    assert_eq!(drafts(&mut shell), ["Other shore"]);
+    assert_eq!(read(&mut shell, BOARD), saved);
+    assert_eq!(read(&mut shell, other), format!("{blank}\n"));
+}
+
+#[test]
 fn a_text_review_waits_for_a_readable_board() {
     let views = crate::gui::harness::layouts("canvas-review-unreadable", Seed::Campaign, |shell| {
         low_water(shell);
@@ -3403,7 +3450,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.click(crate::design::RELOAD_DRAFT);
     shell.click("Canvas item From the river");
     shell.press("enter");
-    shell.click("Undo discard text");
+    shell.click("Undo discard text · Low water · The other bank");
     shell.expect_contains("already open");
     shell.click("Text card editor");
     shell.insert_text(" today");
@@ -3439,9 +3486,9 @@ fn pasted_text_survives_sync_and_restart() {
     shell.click("Review text");
     shell.click(crate::design::RELOAD_DRAFT);
     shell.settle();
-    shell.expect_unclipped("Undo discard text");
+    shell.expect_unclipped("Undo discard text · Low water · The other bank");
     shell.expect_no_target("Window results", "the move was already shown");
-    shell.click("Undo discard text");
+    shell.click("Undo discard text · Low water · The other bank");
     assert_eq!(read(&mut shell, BOARD), moved);
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), before);
@@ -3451,30 +3498,30 @@ fn pasted_text_survives_sync_and_restart() {
     // The named step stays available before this new card enters the board's history.
     let before_add = read(&mut shell, BOARD);
     for autosave in [true, false] {
-        shell.expect_unclipped("Undo discard text");
+        shell.expect_unclipped("Undo discard text · Low water · The other bank");
         pick_card(&mut shell, "From the river");
         shell.press("escape");
         shell.type_text("Outer bank");
         shell.settle();
         shell.expect_unclipped("Text card · Edited");
-        shell.expect_no_target("Undo discard text", "a new card owns Undo too");
+        shell.expect_no_target("Undo discard text · Low water · The other bank", "a new card owns Undo too");
         assert_eq!(read(&mut shell, BOARD), before_add);
         if autosave {
             shell.advance_clock(SECOND * 2);
             shell.settle();
             shell.expect_unclipped("Text card · Saved");
-            shell.expect_no_target("Undo discard text", "the save left the editor open");
+            shell.expect_no_target("Undo discard text · Low water · The other bank", "the save left the editor open");
         }
         let written = read(&mut shell, BOARD);
         assert_eq!(written.contains("Outer bank"), autosave);
         shell.expect_no_target("Window results", "the discard was already shown");
         shell.expect_unclipped("Recent actions");
         shell.click("Recent actions");
-        shell.expect_unclipped("Undo discard text");
+        shell.expect_unclipped("Undo discard text · Low water · The other bank");
         if autosave {
             shell.capture("canvas-text-undo-while-saved");
         }
-        shell.click("Undo discard text");
+        shell.click("Undo discard text · Low water · The other bank");
         shell.expect_no_target("Text card editor", "the named Undo ended the visit");
         let after = read(&mut shell, BOARD);
         assert!(after.contains("Outer bank"));
@@ -3489,7 +3536,7 @@ fn pasted_text_survives_sync_and_restart() {
     }
     // A later edit owns Undo. The discard stays in history after the edit result fades.
     let saved = read(&mut shell, BOARD);
-    shell.expect_unclipped("Undo discard text");
+    shell.expect_unclipped("Undo discard text · Low water · The other bank");
     pick_card(&mut shell, "From the river");
     shell.press("enter ctrl-a");
     shell.expect_unclipped("Text card editor");
@@ -3499,13 +3546,13 @@ fn pasted_text_survives_sync_and_restart() {
     shell.wait(SECOND * 9);
     shell.settle();
     shell.expect_no_target(
-        "Undo discard text",
+        "Undo discard text · Low water · The other bank",
         "the edit took the place of the discard",
     );
     let edited = read(&mut shell, BOARD);
     shell.click("Recent actions");
-    shell.expect_unclipped("Undo discard text");
-    shell.click("Undo discard text");
+    shell.expect_unclipped("Undo discard text · Low water · The other bank");
+    shell.click("Undo discard text · Low water · The other bank");
     assert_eq!(read(&mut shell, BOARD), edited);
     shell.click("Review text");
     shell.click("Copy my draft");
@@ -3540,8 +3587,8 @@ fn pasted_text_survives_sync_and_restart() {
     shell.click(crate::design::RELOAD_DRAFT);
     shell.right_click("Canvas item From the river");
     shell.click(Query::menu("Make a World note…"));
-    shell.expect_unclipped("Undo discard text");
-    shell.click("Undo discard text");
+    shell.expect_unclipped("Undo discard text · Low water · At the bridge");
+    shell.click("Undo discard text · Low water · At the bridge");
     shell.click("Make note");
     shell.expect_contains("Review the text card draft before making a note.");
     assert!(

@@ -1954,6 +1954,12 @@ pub(crate) fn shows_property(root: &SplatRoot, owner: &str) -> bool {
             .is_some_and(|reader| reader.shows_act(owner, open))
 }
 
+/// Keyboard confirmation is separate from the availability of named Undo.
+pub(crate) fn shows_step(root: &SplatRoot, id: ResultOrder, owner: &str) -> bool {
+    shown(root) && text::shows_discard(root, id, owner)
+        .unwrap_or_else(|| root.pages.canvas.shown_owners()(owner))
+}
+
 pub(crate) fn shown(root: &SplatRoot) -> bool {
     beside_draft(root)
         || root.app.page == crate::Page::World
