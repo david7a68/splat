@@ -657,6 +657,52 @@ impl Encounters {
         self.typed(key, "count").map(|_| "Correct the count first.")
     }
 
+    /// A name match offers a choice in the row menu. Only the DM can make the link.
+    pub fn world_links(&self, table: Table, key: &str) -> Vec<(Uuid, String, Option<String>)> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let Some(row) = self.rows(table).iter().find(|row| row.key == key) else {
+            return Vec::new();
+        };
+        snapshot
+            .possible_people(row)
+            .iter()
+            .map(|person| {
+                let blocked = self
+                    .copy_row_blocked(key)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        (row.number() != 1)
+                            .then(|| "Use Change one to link one creature.".to_owned())
+                    })
+                    .or_else(|| self.cannot_add(table, person));
+                (person.id, person.choice_name(), blocked)
+            })
+            .collect()
+    }
+
+    pub fn link_person(&mut self, table: Table, key: &str, id: Uuid) {
+        let choices = self.world_links(table, key);
+        let Some((_, name, blocked)) = choices.into_iter().find(|choice| choice.0 == id) else {
+            self.acts
+                .refuse("The row or World note changed. Choose again.");
+            return;
+        };
+        if let Some(why) = blocked {
+            self.acts.refuse(why);
+            return;
+        }
+        let said = (
+            format!("Linked this row to “{name}”."),
+            format!("Undo link to {name}"),
+        );
+        self.row_act(table, key, said, &Sides::default(), |rows| {
+            let at = index(rows, key).expect("the row with this choice");
+            rows[at].set_npc_id(id);
+        });
+    }
+
     pub fn duplicate_row(&mut self, key: &str) {
         if let Some(key) = self.copy_row(key, false) {
             self.row_focus = Some(key);
@@ -809,7 +855,11 @@ impl Encounters {
         } else {
             format!("Undo replace {name}")
         };
-        let undo = crate::library::presentation::list_subtitle(&undo, chosen.file.as_deref());
+        let undo = if chosen.file.is_some() {
+            format!("{undo} with {}", chosen.choice_name())
+        } else {
+            undo
+        };
         self.open.expanded = None;
         self.row_act(
             table,

@@ -206,6 +206,23 @@ impl<W: ?Sized> Step<ResultLine<W>> {
     }
 }
 
+/// An action that needs both names even when the full label does not fit.
+pub struct NamePair {
+    pub verb: &'static str,
+    pub first: String,
+    pub between: &'static str,
+    pub second: String,
+}
+
+impl NamePair {
+    pub fn label(&self) -> String {
+        format!(
+            "{} {} {} {}",
+            self.verb, self.first, self.between, self.second
+        )
+    }
+}
+
 pub struct ResultLine<W: ?Sized> {
     pub object: String,
     /// The page that shows it, by its object. A new refusal has none until the page opens.
@@ -215,6 +232,7 @@ pub struct ResultLine<W: ?Sized> {
     pub attention: Option<super::Tone>,
     replaced: bool,
     pub offers: Offers<W>,
+    pub pair: Option<Rc<NamePair>>,
     /// Named values needed for a repair. They belong to this attempt alone.
     pub refusal_copies: Vec<(String, String)>,
     /// The one button that takes something away.
@@ -488,6 +506,7 @@ impl<W: ?Sized> Acts<W> {
             attention: None,
             replaced: false,
             offers: Vec::new(),
+            pair: None,
             refusal_copies: Vec::new(),
             removal: None,
             handed: None,
@@ -538,6 +557,14 @@ impl<W: ?Sized> Acts<W> {
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
         if let Some(newest) = self.here.last() {
             self.offer_on(newest.object.clone(), label, run);
+        }
+    }
+
+    /// The two names on a result's action keep their own space.
+    pub fn offer_pair(&mut self, pair: NamePair, run: impl Fn(&mut W) + 'static) {
+        self.offer(pair.label(), run);
+        if let Some(newest) = self.here.last_mut() {
+            newest.pair = Some(Rc::new(pair));
         }
     }
 

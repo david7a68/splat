@@ -16,8 +16,6 @@ use gpui::{
 use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, TypeFace, colors};
 
-pub(super) const MADE_UP: &str = "Made up in this fight";
-
 pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
     let owner = match panel {
         Panel::Log | Panel::Encounter | Panel::Groups => run.id().to_string(),
@@ -164,7 +162,7 @@ pub(super) fn render(
         }
     };
     let footer = match panel {
-        Panel::Reference if !sheet && p.definition.path != MADE_UP => {
+        Panel::Reference if !sheet && !p.made_up() => {
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
@@ -357,7 +355,7 @@ fn reference(
         .gap(theme::XS)
         .w_full()
         .children(super::ended::card_loot(run, index, cx));
-    if p.definition.path == MADE_UP {
+    if p.made_up() {
         let words = "Made up in this fight. It has no stat block.";
         return column
             .child(kit::text(Type::Body, c.muted, words))

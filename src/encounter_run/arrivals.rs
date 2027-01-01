@@ -8,7 +8,7 @@ use crate::design::{self, memo::Revision};
 use crate::difficulty::{Unknown, creature_xp};
 use splat::content::overrides::Base;
 use splat::content::sides::Role;
-use splat_content::matching::choices::{ChoiceGroup, ChoiceList, Found};
+use splat_content::matching::choices::{ChoiceDetail, ChoiceGroup, ChoiceList, Found};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -112,12 +112,15 @@ pub struct ArrivalOffer {
 }
 
 impl ArrivalOffer {
+    pub(super) fn file_clue(&self, group: &RunGroup) -> Option<String> {
+        match self.choices.get(&group.id)?.detail? {
+            ChoiceDetail::File(file) => Some(file),
+            ChoiceDetail::Place(_) => None,
+        }
+    }
+
     pub fn label(&self, group: &RunGroup) -> String {
-        let shared = self
-            .choices
-            .get(&group.id)
-            .is_some_and(|row| row.detail.is_some());
-        if shared {
+        if self.file_clue(group).is_some() {
             design::layout::label_with_file(&group.name, &group.path)
         } else {
             group.name.clone()
@@ -157,7 +160,21 @@ impl ArrivalOffer {
     /// Blank searches keep the two sections separate. A search with words
     /// keeps both before creatures, in name order across the two sections.
     fn read(&mut self, all: Vec<&Arc<RunGroup>>, planned: &PlannedGroups) {
-        let row = |group: &&Arc<RunGroup>| (group.id, group.name.clone(), Some(group.path.clone()));
+        // Keep the shortest distinct file ending for a narrow Undo button. The last
+        // folder alone need not distinguish two groups in different parts of the campaign.
+        let mut names = HashMap::<_, Vec<_>>::new();
+        for group in &all {
+            names
+                .entry(group.name.to_lowercase())
+                .or_default()
+                .push((group.id, group.path.as_str()));
+        }
+        let mut clues = HashMap::new();
+        for group in names.into_values().filter(|group| group.len() > 1) {
+            let (ids, paths): (Vec<_>, Vec<_>) = group.into_iter().unzip();
+            clues.extend(ids.into_iter().zip(crate::library::path_ends(&paths)));
+        }
+        let row = |group: &&Arc<RunGroup>| (group.id, group.name.clone(), clues.remove(&group.id));
         self.choices = ChoiceList::new(all.iter().map(row));
         let (mut own, mut plan) = (Vec::new(), Vec::new());
         self.by_id.clear();
@@ -364,7 +381,7 @@ impl Run {
             Ok(total) => {
                 let join = Command::Join(group, total, super::command::Joins::Group);
                 if self.arrives(super::ON_RUN, join) {
-                    self.take_typed(&id.to_string(), Field::Total);
+                    self.keep_arrival_total(id);
                 }
             }
         }

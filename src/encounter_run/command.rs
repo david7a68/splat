@@ -340,7 +340,13 @@ impl Run {
                 } else {
                     self.arrival_offer.label(&group)
                 };
-                let label = StepWords::on("add", format!(" {who}"));
+                let mut label = StepWords::on("add", format!(" {who}"));
+                if !by_hand
+                    && !person
+                    && let Some(file) = self.arrival_offer.file_clue(&group)
+                {
+                    label.short[1] = format!(" {} · {}", group.name, file.trim_end_matches('/'));
+                }
                 let line = if by_hand && count == 1 {
                     let at = display(row.initiative);
                     // The words for a group name the row again.

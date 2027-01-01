@@ -451,9 +451,9 @@ fn tools(
     let taken = kit::IconButton::SIZE + fight.width(window) + tabs_width + theme::S * 5.0;
     let free = |add: &kit::Button| width - taken - add.width(window);
 
-    // Undo has its width from the room beside the words of `Add to fight`, so that Redo keeps its
-    // place under the pointer when a roll or a reminder comes.
-    let undo = (free(&add) * 0.35).clamp(UNDO_LEAST, px(300.0));
+    // Share the full header width so that Undo grows even as the tabs and the words of
+    // Add to fight appear. A roll or reminder must leave Redo under the pointer.
+    let undo = (width * 0.30).clamp(UNDO_LEAST, px(300.0));
     let wide = free(&add) - undo >= px(360.0);
     let add = match rolled && !wide {
         true => add.glyph(icons::ADD),

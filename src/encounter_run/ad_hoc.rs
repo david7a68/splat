@@ -18,7 +18,7 @@ const DEFAULT_SIDE: &str = "enemies";
 const MAX_HP: i64 = 1_000_000;
 const MAX_AC: i64 = 1000;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RunCreature {
     pub entry: Arc<Entry>,
     pub npc_stat: Option<Entry>,
@@ -54,7 +54,7 @@ pub enum ArrivalFocus {
     Hp,
 }
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AdHoc {
     pub(crate) arrival: Option<uuid::Uuid>,
     pub(crate) npc: Option<Uuid>,
@@ -65,6 +65,14 @@ pub struct AdHoc {
     pub ac: String,
     pub total: String,
     pub side: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub(super) enum ArrivalInput {
+    #[default]
+    None,
+    Totals(Vec<(Uuid, String)>),
+    Creature(Box<AdHoc>),
 }
 
 #[derive(Default)]
@@ -119,6 +127,7 @@ fn one_group(
     (entry, count, overrides): (Arc<Entry>, u64, Overrides),
 ) -> Arc<RunGroup> {
     let member = GroupMember {
+        file: None,
         entry,
         count,
         overrides,
@@ -171,7 +180,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
     fields.insert("splat_creature".into(), Value::Mapping(Mapping::new()));
     fields.insert("splat_stats".into(), Value::Mapping(stats));
     Entry::from(splat::content::EntryData {
-        path: "Made up in this fight".into(),
+        path: splat_combat::encounter_run::MADE_UP.into(),
         id: crate::hermetic::new_uuid(),
         key: None,
         name: name.to_owned(),
@@ -189,6 +198,14 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
 impl AdHoc {
     pub fn has_input(&self) -> bool {
         self.picked.is_some() || !self.query.is_empty() || self.has_overrides()
+    }
+
+    // An unchanged draft must still match the arriving row after Redo, even
+    // across a crash before the next checkpoint. Only a new edit gets a new ID.
+    fn detach_edit(&mut self, original: &Self) {
+        if self.arrival == original.arrival && *self != *original {
+            self.arrival = None;
+        }
     }
 
     pub(super) fn recover(
@@ -528,8 +545,11 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
+        let id = group.id;
         if self.arrives(super::ON_RUN, Command::Join(group, total, Joins::Creature)) {
-            self.ad_hoc = AdHoc::default();
+            let mut form = std::mem::take(&mut self.ad_hoc);
+            form.arrival = Some(id);
+            self.steps.last_mut().unwrap().arrival = ArrivalInput::Creature(Box::new(form));
         }
     }
 }
@@ -620,35 +640,68 @@ impl Run {
         let first = self.rows().len();
         if self.arrives(super::ON_RUN, command) {
             for index in first..self.rows().len() {
-                self.keep_member_total(self.rows()[index].definition.id);
+                self.keep_arrival_total(self.rows()[index].definition.id);
                 self.member_took_hp(index);
             }
         }
     }
 
-    fn keep_member_total(&mut self, id: Uuid) {
+    pub(super) fn keep_arrival_total(&mut self, id: Uuid) {
         if let Some(step) = self.steps.last_mut()
             && let Some(words) = self.typed.remove(&(id.to_string(), Field::Total))
         {
-            step.member_totals.push((id, words));
+            match &mut step.arrival {
+                ArrivalInput::Totals(totals) => totals.push((id, words)),
+                ArrivalInput::None => step.arrival = ArrivalInput::Totals(vec![(id, words)]),
+                ArrivalInput::Creature(_) => unreachable!("a creature has its own total"),
+            }
         }
     }
 
-    pub(super) fn travel_member_totals(&mut self, step: &mut super::Step, forward: bool) {
-        // Redo replays the saved rows. It can take back only the text Undo returned.
-        // A later edit or an explicit clear ends the step's claim on this field.
-        step.member_totals.retain(|(id, words)| {
-            let field = (id.to_string(), Field::Total);
-            if forward {
-                if self.typed.get(&field) != Some(words) {
+    pub(super) fn detach_edited_arrival(&mut self) {
+        if self.ad_hoc.arrival.is_some() {
+            for step in &self.steps {
+                if !step.applied()
+                    && let ArrivalInput::Creature(form) = &step.arrival
+                {
+                    self.ad_hoc.detach_edit(form);
+                }
+            }
+        }
+    }
+
+    pub(super) fn travel_arrival(&mut self, input: &mut ArrivalInput, forward: bool) {
+        // Redo replays the saved rows. It can take back only the input Undo returned.
+        // A later edit or an explicit clear ends the step's claim on that input.
+        match input {
+            ArrivalInput::None => {}
+            ArrivalInput::Totals(totals) => totals.retain(|(id, words)| {
+                let field = (id.to_string(), Field::Total);
+                if forward {
+                    if self.typed.get(&field) != Some(words) {
+                        return false;
+                    }
+                    self.typed.remove(&field);
+                } else if let std::collections::btree_map::Entry::Vacant(slot) =
+                    self.typed.entry(field)
+                {
+                    slot.insert(words.clone());
+                } else {
                     return false;
                 }
-                self.typed.remove(&field);
-            } else {
-                self.typed.entry(field).or_insert_with(|| words.clone());
+                true
+            }),
+            ArrivalInput::Creature(form) => {
+                if !forward && !self.ad_hoc.has_input() {
+                    self.ad_hoc.clone_from(form);
+                } else if forward && self.ad_hoc == **form {
+                    self.ad_hoc = AdHoc::default();
+                } else {
+                    self.ad_hoc.detach_edit(form);
+                    *input = ArrivalInput::None;
+                }
             }
-            true
-        });
+        }
     }
 
     pub fn member_joins(&mut self, id: Uuid, carry: &super::Carry) {
@@ -676,7 +729,7 @@ impl Run {
         let left = !self.state.has(index);
         if self.arrives(super::ON_RUN, command) {
             if has_field {
-                self.keep_member_total(id);
+                self.keep_arrival_total(id);
             }
         } else if left {
             // Edit needs a row for what is missing. The creature comes back absent.

@@ -3604,17 +3604,47 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
         let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
         let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
         shell.capture_layout("run-party-files");
+        let field = "Initiative total for Mira · Oak.md";
         if shell.size().width == px(1200.) {
-            let field = "Initiative total for Mira · Oak.md";
             enter(shell, field, "x");
             shell.expect_contains("Initiative for Mira · Oak.md: Enter a whole number");
-            enter(shell, field, "17");
-            shell.read_run(|run| {
-                let row = run.rows().last().unwrap();
-                assert_eq!((row.definition.id, row.initiative), (ids[1], Some(17)));
-            });
-            shell.expect_unclipped("Add Mira · Ash.md to this fight");
         }
+        enter(shell, field, "17");
+        shell.read_run(|run| {
+            let row = run.rows().last().unwrap();
+            assert_eq!((row.definition.id, row.initiative), (ids[1], Some(17)));
+        });
+        shell.expect_unclipped("Add Mira · Ash.md to this fight");
+        enter(shell, "Initiative total for Mira · Ash.md", "19");
+        assert_eq!(shell.read_run(Run::undo_label), "Undo: add Mira 2");
+        shell.right_click("Mira 2");
+        shell.expect_words("Mira 2 · Characters/Ash.md");
+        shell.capture_layout("run-party-files-setup-menu");
+        shell.press("escape");
+        on_run(shell, |run| {
+            for index in 0..run.rows().len() {
+                if run.rows()[index].initiative.is_none() {
+                    run.run_command(Command::Initiative(index, Some(index as i64)));
+                }
+            }
+            run.run_command(Command::Begin);
+        });
+        assert_eq!(phase(shell), Phase::Running);
+        shell.right_click("Mira");
+        shell.expect_words("Mira · Characters/Oak.md");
+        shell.capture_layout("run-party-files-live-menu");
+        shell.press("escape");
+        on_run(shell, |run| {
+            let oak = run
+                .rows()
+                .iter()
+                .position(|p| p.definition.id == ids[1])
+                .unwrap();
+            run.run_command(Command::Tag(oak, "Blue".into()));
+        });
+        shell.right_click("Mira");
+        shell.expect_words("Mira · Blue · Characters/Oak.md");
+        shell.capture_layout("run-party-files-tagged-menu");
         room
     });
     assert!(views.minimum.height < views.narrow.height);
@@ -3688,6 +3718,21 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     assert!(count(&mut shell) > after);
     shell.press("ctrl-z");
     assert_eq!(count(&mut shell), after, "the group leaves whole");
+    let key = shell.read_run(|run| {
+        let groups = run.groups.as_ref().unwrap();
+        groups
+            .iter()
+            .find(|group| group.name == second)
+            .unwrap()
+            .id
+            .to_string()
+    });
+    shell.read_run(|run| assert_eq!(run.typed(&key, Field::Total), Some("3")));
+    shell.click("id:run-redo");
+    shell.type_in(&format!("Initiative total for {second}"), "8");
+    shell.press("escape");
+    on_run(&mut shell, Run::undo);
+    shell.read_run(|run| assert_eq!(run.typed(&key, Field::Total), Some("")));
 
     // Two groups of one name keep their folders, and each its own total.
     let north = splat::character::stable_id("visual:group:goblin-wave-north");
@@ -3739,6 +3784,54 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.type_text("Ash Pack");
     shell.click("Make a group with this name");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
+}
+
+#[test]
+fn undo_of_a_long_group_name_keeps_the_folder() {
+    let views = crate::gui::harness::layouts("run-group-files", Seed::Campaign, |shell| {
+        let name = "Watchers of the Abandoned Mill by the Bridge at the Edge of the Marsh";
+        let [north, _] = ["North", "South"].map(|folder| {
+            let id = splat::character::stable_id(&format!("visual:group:watch:{folder}"));
+            let path = format!("Encounter Groups/{folder}/{name}.md");
+            let fields = format!(
+                "splat_id: {id}\nsplat_kind: encounter_group\nsplat_name: {name}\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n    count: 2\n"
+            );
+            note(shell, &path, &fields);
+            id
+        });
+        open_saved(shell, RUN);
+        shell.screen_reader();
+        shell.press("ctrl-g escape");
+        on_run(shell, |run| {
+            run.type_in(&north.to_string(), Field::Total, "23");
+            run.add_group_from_panel(north);
+        });
+        let label = format!("Undo: add {name} · Encounter Groups/North");
+        assert_eq!(shell.read_run(Run::undo_label), label);
+        shell.accessible("Button", &label);
+        let undo = shell.expect_unclipped("id:run-undo");
+        let shown = shell.drawn_in(undo);
+        assert!(
+            shown.contains("add Wat") && shown.contains("North"),
+            "{shown}"
+        );
+        shell.capture_layout("run-group-files");
+        if shell.size().width == px(960.) && shell.size().height == px(640.) {
+            shell.tab_into("id:run-undo", 80);
+            shell.expect_contains(&label);
+            shell.press("tab");
+        }
+        shell.hint_at(undo.center(), &label);
+        let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
+        let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
+        (shown.len(), room)
+    });
+    assert!(views.minimum.0 < views.desktop.0 && views.desktop.0 <= views.full_4k.0);
+    assert!(views.minimum.1.height < views.narrow.1.height);
+    assert!(
+        views.compact.1.height < views.desktop.1.height
+            && views.desktop.1.height < views.tall.1.height
+    );
 }
 
 #[test]
@@ -4011,12 +4104,20 @@ fn a_creature_is_found_or_made_up_and_joins() {
         shell.expect_unclipped(&format!("label:{action}"));
         let words = shell.drawn_in(button);
         assert!(words.starts_with("Move Ghost"), "{words}");
+        assert!(words.contains(" 2 before Ghost"), "{words}");
+        shell.accessible("Button", &action);
         shell.capture_step("run-add-creature__05-numbered-undo");
         let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
         shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
     });
     assert!(rooms[0].height < rooms[1].height && rooms[2].height < rooms[3].height);
     assert!(rooms[0].width < rooms[3].width && rooms[3].width <= rooms[5].width);
+    shell.resize(960., 640.);
+    shell.tab_into(&action, 80);
+    shell.expect_contains(&action);
+    shell.press("tab");
+    let button = shell.expect_unclipped(&action);
+    shell.hint_at(button.center(), &action);
     shell.click(&action);
     assert!(last_log(&mut shell).starts_with("Move "));
 }

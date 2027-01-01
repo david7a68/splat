@@ -1264,7 +1264,7 @@ impl Reader {
                 .map_or(std::slice::from_ref(value), Vec::as_slice);
             let values = values.iter().filter(|value| !empty_optional(value));
             let names = values.map(|value| match edit::value_target(&index, value) {
-                Some(at) => index.shown_name(at),
+                Some(at) => linked_name(&index, key, at),
                 None => link_name(value, label),
             });
             names.collect::<Vec<_>>().join(", ")
@@ -2790,6 +2790,14 @@ pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, Str
     choices
 }
 
+fn linked_name(index: &ContentIndex, key: &str, at: usize) -> String {
+    if key == "creature" {
+        index.items[at].name_with_file()
+    } else {
+        index.shown_name(at)
+    }
+}
+
 pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown {
     let entry = &item.entry;
     let name = |value| link_name(value, field_label(key, item));
@@ -2817,8 +2825,7 @@ pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown 
         false => (index.world_value_target(value), 0),
     };
     match target {
-        Some(at) if key == "creature" => ValueShown::Link(at, index.items[at].name_with_file()),
-        Some(at) => ValueShown::Link(at, index.shown_name(at)),
+        Some(at) => ValueShown::Link(at, linked_name(index, key, at)),
         None if choices > 0 => {
             ValueShown::PlaceChoices(format!("{} · {choices} matches", name(value)))
         }

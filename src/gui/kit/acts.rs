@@ -119,7 +119,10 @@ fn lines<'a, W: ?Sized + 'static>(
                 let (id, run) = (named(label), run.clone());
                 let button = match removes {
                     true => Button::destructive(id, label.clone()),
-                    false => Button::quiet(id, label.clone()),
+                    false => match &act.pair {
+                        Some(pair) if pair.label() == *label => Button::pair(id, pair.clone()),
+                        _ => Button::quiet(id, label.clone()),
+                    },
                 };
                 let press = super::clicked(cx, move |root| {
                     if allow(root) {

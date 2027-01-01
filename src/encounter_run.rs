@@ -921,7 +921,13 @@ impl Run {
             if acted && state.phase == Phase::Running {
                 words.push_str(&format!(" If you move {who}, the turn comes next round."));
             }
-            (first, before, words, format!("Move {who} before {other}"))
+            let action = crate::design::acts::NamePair {
+                verb: "Move",
+                first: who,
+                between: "before",
+                second: other,
+            };
+            (first, before, words, action)
         });
         // Travel clears this result. The run keeps the reverse step.
         if from == ON_RUN {
@@ -945,7 +951,7 @@ impl Run {
             }
         }
         if let Some((first, before, _, label)) = tie {
-            self.added.offer(label, move |run: &mut Run| {
+            self.added.offer_pair(label, move |run: &mut Run| {
                 if run.next_step(false).map(|step| step.id) == Some(id) {
                     run.arrives(from, Command::MoveArrivalBefore(first, before));
                 }
@@ -1058,6 +1064,7 @@ impl Run {
         self.recover_numbers(None, saved.unwrap_or_default());
         let free = self.numbers_to_keep(None);
         claim.changes(drafts, !free.is_empty(), || free);
+        self.detach_edited_arrival();
         let arrival = self.arrival_key();
         let saved = !self.unsaved;
         self.ad_hoc
@@ -5701,6 +5708,7 @@ mod tests {
 
     fn group_of(name: &str, side: &str, members: Vec<(Entry, u64, Overrides)>) -> Arc<RunGroup> {
         let member = |(entry, count, overrides)| GroupMember {
+            file: None,
             entry: Arc::new(entry),
             count,
             overrides,
@@ -5825,6 +5833,10 @@ mod tests {
         run.ad_hoc.hp = "12".into();
         run.recover(&mut drafts);
         run.add_creature_from_form();
+        run.undo();
+        assert_eq!(run.ad_hoc.hp, "12");
+        run.recover(&mut drafts);
+        run.redo();
         let mut run = close_and_reopen(&mut run, campaign);
         drafts.restart();
         run.recover(&mut drafts);
@@ -5841,6 +5853,47 @@ mod tests {
             run.recover(&mut drafts);
             assert_eq!(words(&run)[1][3], expected, "only the copy owns the draft");
         }
+    }
+
+    #[test]
+    fn an_edited_arrival_survives_redo_and_recovery_without_joining_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        let picked = known(creature());
+        run.ad_hoc = form("", "22", "+9");
+        run.ad_hoc.picked = Some(picked.clone());
+        run.ad_hoc.ac = "14".into();
+        run.ad_hoc.side = Some("party".into());
+        run.recover(&mut drafts);
+        run.add_creature_from_form();
+        assert_eq!(run.participant_count(), 4);
+        run.recover(&mut drafts);
+        run.undo();
+        assert_eq!(
+            run.ad_hoc.picked.as_ref().unwrap().entry.id,
+            picked.entry.id
+        );
+        assert_eq!(run.ad_hoc.side(), "party");
+        assert_eq!(run.ad_hoc.total, "+9");
+        run.ad_hoc.hp = "23x".into();
+        run.recover(&mut drafts);
+        run.redo();
+        assert_eq!(run.row(3).max_hp, Some(22));
+        assert_eq!(run.ad_hoc.hp, "23x");
+        // Close before the next draft checkpoint.
+        let mut run = close_and_reopen(&mut run, campaign);
+        drafts.restart();
+        let before = json(&run);
+        run.recover(&mut drafts);
+        assert_eq!(json(&run), before);
+        assert_eq!(run.ad_hoc.hp, "23x");
+        assert_eq!(run.ad_hoc.ac, "14");
+        assert_eq!(
+            run.ad_hoc.picked.as_ref().unwrap().entry.id,
+            picked.entry.id
+        );
     }
 
     #[test]
@@ -6275,6 +6328,38 @@ mod tests {
     }
 
     #[test]
+    fn undo_returns_only_the_total_that_the_group_took() {
+        let mut run = started();
+        let wave = guard_group("Wave", 2);
+        let other = guard_group("Wave", 1);
+        let key = wave.id.to_string();
+        let second = other.id.to_string();
+        run.groups = Some(Arc::new(vec![wave.clone(), other]));
+        run.type_in(&key, Field::Total, "+12");
+        run.add_group_from_panel(wave.id);
+        assert_eq!(run.typed(&key, Field::Total), None);
+        run.type_in(&second, Field::Total, "4x");
+        run.undo();
+        assert_eq!(run.typed(&key, Field::Total), Some("+12"));
+        assert_eq!(run.typed(&second, Field::Total), Some("4x"));
+        run.redo();
+        assert_eq!(run.typed(&key, Field::Total), None);
+        run.undo();
+        run.type_in(&key, Field::Total, "7");
+        run.redo();
+        assert_eq!(run.row(3).initiative, Some(12));
+        run.undo();
+        assert_eq!(run.typed(&key, Field::Total), Some("7"));
+        run.add_group_from_panel(wave.id);
+        run.undo();
+        assert_eq!(run.take_typed(&key, Field::Total).as_deref(), Some("7"));
+        run.redo();
+        run.undo();
+        assert_eq!(run.typed(&key, Field::Total), None);
+        assert_eq!(run.typed(&second, Field::Total), Some("4x"));
+    }
+
+    #[test]
     fn a_group_that_cannot_join_leaves_the_run_as_it_was() {
         let mut run = started();
         run.initiative.grouping = Grouping::Individual;
@@ -6409,6 +6494,24 @@ mod tests {
         }
         run.undo();
         assert_eq!(run.participant_count(), 3);
+        let check_form = |run: &Run| {
+            let form = &run.ad_hoc;
+            assert_eq!(form.query, "  Ghost of the Mill ");
+            assert_eq!(
+                (&*form.hp, &*form.ac, &*form.count, &*form.total),
+                ("22", "14", "2", "9")
+            );
+        };
+        check_form(&run);
+        run.redo();
+        assert!(!run.ad_hoc.has_input());
+        run.undo();
+        check_form(&run);
+        run.ad_hoc.reset_overrides();
+        run.redo();
+        run.undo();
+        assert_eq!(run.ad_hoc.query, "  Ghost of the Mill ");
+        assert!(!run.ad_hoc.has_overrides(), "the explicit reset stays");
         // By side, it takes its side's total with no roll.
         run.initiative.grouping = Grouping::BySide;
         run.ad_hoc = form("Ghost", "5", "");
@@ -6466,6 +6569,24 @@ mod tests {
         run.undo();
         assert_eq!(run.arrivals_in_run()[&rook.id].0, 3);
         assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
+
+        // A name is an identity, even without a stat block. Two real sources can
+        // have the same name as the person, so comparing names is not enough.
+        for mut fight in [self::run(), started()] {
+            fight.ad_hoc = form("Rook", "9", "12");
+            fight.ad_hoc.npc = Some(rook.id);
+            fight.add_creature_from_form();
+            let made = fight.row(3);
+            assert!(!made.named_stat_block());
+            assert_eq!(fight.arrivals_in_run()[&rook.id].0, 3);
+            assert!(fight.one_more(3).is_err());
+            let mut namesake = creature();
+            namesake.name = "Rook".into();
+            fight
+                .add_entry_to_fight(Arc::new(namesake), Some(&tam))
+                .unwrap();
+            assert!(fight.row(4).named_stat_block());
+        }
 
         // A Setup saved with two turns for the same World note needs repair.
         let definition = run.row(3).definition.clone();

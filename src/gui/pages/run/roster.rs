@@ -810,7 +810,7 @@ impl States {
             let side = crate::design::reader::human_label(&p.side);
             last.push(part(side, c.side.other));
         }
-        if p.npc_identity() {
+        if p.npc_identity() && p.named_stat_block() {
             last.push(part(format!("as {}", p.definition.name), c.muted));
         }
         let count = p.stat_change_rows().len();
@@ -1164,19 +1164,26 @@ impl States {
         let mut all = all.fold(px(0.0), |a, b| a + b);
         // Try full names first. Only abbreviate when the row can show every state.
         if all > end && count > 1 {
-            let mut need = all;
+            // Take the largest savings first, without changing the order of the rules.
+            let mut savings = Vec::new();
             for (at, group) in groups.iter().enumerate().skip(cuts) {
                 let title = &group[0];
-                let Some(short) = &title.compact_condition else {
-                    continue;
-                };
-                need -= sum(group) - title.width_as(short, scale, window);
+                if let Some(short) = &title.compact_condition {
+                    let saved = sum(group) - title.width_as(short, scale, window);
+                    if saved > px(0.0) {
+                        savings.push((saved, at));
+                    }
+                }
+            }
+            savings.sort_by(|a, b| f32::from(b.0).total_cmp(&f32::from(a.0)));
+            let mut need = all;
+            for (last, &(saved, _)) in savings.iter().enumerate() {
+                need -= saved;
                 if need <= end {
-                    for group in &mut groups[cuts..=at] {
-                        if let Some(short) = group[0].compact_condition.take() {
-                            group[0].words = short;
-                            group.truncate(1);
-                        }
+                    for &(_, at) in &savings[..=last] {
+                        let group = &mut groups[at];
+                        group[0].words = group[0].compact_condition.take().unwrap();
+                        group.truncate(1);
                     }
                     all = need;
                     whole = false;
@@ -2007,6 +2014,12 @@ pub(super) fn row_menu_id(key: &str) -> ElementId {
     named(format!("run-row-menu-{key}"))
 }
 
+/// The run retains the sheet it used, including when the campaign file has since moved.
+pub(super) fn player_sheet(p: &Participant) -> Option<String> {
+    crate::encounter_run::is_player(p)
+        .then(|| format!("{} · {}", p.shown_name(), p.definition.path))
+}
+
 fn row_menu(
     id: &ElementId,
     run: &Run,
@@ -2021,6 +2034,13 @@ fn row_menu(
     let key = p.key.as_str();
     let name = p.shown_name();
     let mut menu = kit::LayerMenu::new(id.clone());
+    let sheet = player_sheet(p);
+    let named = sheet.is_some();
+    if let Some(sheet) = sheet {
+        // Wrap the file before it pushes this menu away from the right-click.
+        let sheet = kit::secondary_text(sheet).max_w(theme::READER_MEASURE / 2.);
+        menu = menu.top(sheet.px(theme::S).py(theme::XS));
+    }
     let asked = run.asking().is_some_and(|asking| asking.row == index);
     for (heading, items) in run.row_menu(index) {
         for (at, (words, choice)) in items.into_iter().enumerate() {
@@ -2063,13 +2083,14 @@ fn row_menu(
         "Mark concentration"
     };
     let on_row = |act: fn(&mut Run, usize)| on_row(cx, p, in_row(act));
+    let conditions = kit::MenuItem::new("Conditions");
+    let conditions = if named {
+        conditions
+    } else {
+        conditions.heading_before(name)
+    };
     menu = menu
-        .item(
-            kit::MenuItem::new("Conditions")
-                .heading_before(name)
-                .key("C")
-                .on_click(on_row(Run::conditions_for)),
-        )
+        .item(conditions.key("C").on_click(on_row(Run::conditions_for)))
         .item(kit::MenuItem::new("Edit").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::CorrectTotal);
         })))
@@ -2130,6 +2151,37 @@ mod tests {
     fn a_row_counts_each_state_that_does_not_show() {
         let mut shell = Shell::small("run-roster-counts", Seed::LargeRosters);
         open_saved(&mut shell, RUN_20);
+        shell.update(|root, window, _| {
+            let run = root.app.encounters.run().unwrap();
+            let p = &run.rows()[0];
+            let scale = Plan::new(run, &[0], 560.0, 540.0, window).scale;
+            let names = ["Blinded", "Incapacitated"];
+            let conditions = || names.map(|name| condition_parts(p, &Condition::read(name), false));
+            let [first, second] = conditions();
+            let full = |part: &Part| part.width(scale, window);
+            let short = |part: &Part, words| part.width_as(words, scale, window);
+            let room = full(&first[0]) + short(&second[0], "Incap.") - dot(scale, window);
+            let both = full(&first[0]) + full(&second[0]) - dot(scale, window);
+            assert!(room < both);
+            for extra in 0..=(f32::from(both - room) as usize) {
+                let width = room + px(extra as f32);
+                let states = States {
+                    conditions: conditions().into(),
+                    ..States::default()
+                };
+                let (parts, ..) = states.fitted(p, width, scale, window);
+                let last = if width < both {
+                    "Incap."
+                } else {
+                    "Incapacitated"
+                };
+                let words = Vec::from_iter(parts.iter().map(|part| part.words.as_str()));
+                assert_eq!(words, ["Blinded", last], "{width:?}");
+                for (part, name) in parts.iter().zip(names) {
+                    assert_eq!(part.press.as_ref().unwrap().0, format!("Rule: {name}"));
+                }
+            }
+        });
         // A hero can have the open save of an attack too.
         for (name, attacked) in [("Cinder Wolf 1", false), ("Sable Harrowgate", true)] {
             let row = index(&mut shell, name);

@@ -489,6 +489,8 @@ pub(in crate::gui::kit) enum CutHint {
     Together(SharedString),
     /// Keep the identifying parts of a path before the other detail.
     File(usize),
+    /// The button supplies the full hint and accessible name.
+    Pair(crate::gui::theme::Type, Rc<crate::design::acts::NamePair>),
     /// Keep a search hit and the label before its excerpt.
     Match(crate::gui::theme::Type, usize, Range<usize>),
     /// Show the full name while the keyboard is here, clear of the rest of the row.
@@ -734,6 +736,9 @@ impl Element for Label {
                 bounds.size.width,
                 window,
             ),
+            CutHint::Pair(ty, pair) if self.cut(window).is_some() => {
+                Some(kit::measure::fit_pair(window, *ty, pair, bounds.size.width))
+            }
             CutHint::Match(ty, prefix, hit) if self.cut(window).is_some() => {
                 let (label, words) = self.words.split_at(*prefix);
                 Some(kit::text::short_match(
@@ -762,6 +767,9 @@ impl Element for Label {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
         ground(layout, &self.fills, window);
+        if matches!(self.cut_hint, CutHint::Pair(..)) {
+            return None;
+        }
         let silent = matches!(self.cut_hint, CutHint::Silent);
         #[cfg(test)]
         if (silent || !self.links.is_empty()) && self.cut(window).is_some() {

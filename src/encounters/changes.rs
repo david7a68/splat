@@ -485,6 +485,9 @@ impl Snapshot {
                 check_packages: note.is_none() && !deleted,
             }
         });
+        if !self.possible_people(row).is_empty() {
+            facts.insert(0, fact("No World link"));
+        }
         let npc_name = row.npc_id().is_some()
             && row.overrides.len() == 1
             && row.overrides.contains_key("name");

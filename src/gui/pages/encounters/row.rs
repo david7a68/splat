@@ -159,6 +159,8 @@ pub(super) fn row(
     // Leave room for the row number that distinguishes two copies.
     let title = if open && line.gone.is_none() && line.owner == line.name {
         format!("Changes for {}", line.name)
+    } else if line.file.is_some() && line.owner != line.name {
+        format!("Row {} · {}", at + 1, line.name)
     } else {
         line.title()
     };
@@ -266,6 +268,15 @@ pub(super) fn row(
         let edge = root.app.encounters.move_target(table, at, &to).is_none();
         let step = act(key, cx, move |page, key| page.move_row(key, &to));
         items.push(kit::key_list::move_at_edge(up, edge).on_click(step));
+    }
+    if kit::menu::is_open(&id("menu"), window, cx) {
+        for (person, name, why) in root.app.encounters.world_links(table, key) {
+            let link = act(key, cx, move |page, key| {
+                page.link_person(table, key, person)
+            });
+            let item = kit::MenuItem::keyed(person.to_string(), format!("Link to {name} in World"));
+            items.push(item.blocked(why).on_click(link));
+        }
     }
     if line.can_repeat {
         let blocked = root.app.encounters.copy_row_blocked(key);

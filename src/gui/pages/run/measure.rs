@@ -1,6 +1,7 @@
 //! Names cut to their room.
-use crate::gui::kit::measure::shaped;
 pub(super) use crate::gui::kit::measure::{baseline_at, exact_width as width};
+pub(crate) use crate::gui::kit::measure::{fit_name, fit_name_at};
+use crate::gui::kit::measure::{name_parts, shaped};
 use crate::gui::theme::{Type, TypeFace};
 use gpui::{Pixels, Window, px};
 
@@ -11,46 +12,6 @@ const NAME_START: Pixels = px(28.0);
 
 pub(super) fn width_at(window: &Window, ty: Type, size: Pixels, words: &str) -> Pixels {
     shaped(window, ty.font(), size, words)
-}
-
-pub(crate) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
-    fit_name_at(window, ty, ty.size_px(), name, room)
-}
-
-/// The number or single letter that tells otherwise identical creatures apart.
-fn name_parts(name: &str) -> (&str, &str) {
-    match name.rsplit_once(' ') {
-        Some((head, last))
-            if last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1 =>
-        {
-            (head, &name[head.len()..])
-        }
-        _ => (name, ""),
-    }
-}
-
-pub(super) fn fit_name_at(
-    window: &Window,
-    ty: Type,
-    size: Pixels,
-    name: &str,
-    room: Pixels,
-) -> String {
-    let fits = |words: &str| width_at(window, ty, size, words) <= room;
-    if fits(name) {
-        return name.to_owned();
-    }
-    let (head, mark) = name_parts(name);
-    let letters: Vec<char> = head.chars().collect();
-    let cut = |keep: usize| {
-        let words: String = letters[..keep].iter().collect();
-        format!("{}…{mark}", words.trim_end())
-    };
-    (1..letters.len())
-        .rev()
-        .map(cut)
-        .find(|words| fits(words))
-        .unwrap_or_else(|| cut(1))
 }
 
 /// Let the Undo icon stand for the word before cutting the act or the start of a name.
@@ -74,6 +35,27 @@ pub(super) fn fit_step(
     } else {
         (who.split_once(' ').map_or(who, |(_, name)| name), ", ")
     };
+    // Leave the file or folder visible even if the group name alone is too wide.
+    if act == "add"
+        && let Some((name, file)) = who.rsplit_once(" · ")
+    {
+        let suffix = format!(" · {file}");
+        let free = room - width(window, Type::Body, "add ");
+        let name = fit_name(
+            window,
+            Type::Body,
+            name,
+            (free - width(window, Type::Body, &suffix)).max(NAME_START),
+        );
+        let prefix = format!("add {name} · ");
+        let clue = fit_name(
+            window,
+            Type::Body,
+            file,
+            room - width(window, Type::Body, &prefix),
+        );
+        return format!("{prefix}{clue}");
+    }
     let (head, mark) = name_parts(who);
     let minimum = if mark.is_empty() {
         NAME_START

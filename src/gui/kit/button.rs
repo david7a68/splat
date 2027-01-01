@@ -39,6 +39,7 @@ enum Key {
 pub struct Button {
     pub(super) press: Press,
     label: SharedString,
+    pair: Option<std::rc::Rc<crate::design::acts::NamePair>>,
     /// The label is one glyph.
     glyph: bool,
     kind: Kind,
@@ -75,6 +76,7 @@ impl Button {
             press: Press::new(id, label.clone(), gpui::Role::Button),
             label,
             glyph: false,
+            pair: None,
             kind,
             height: CONTROL_HEIGHT,
             start: Start::Normal,
@@ -145,6 +147,18 @@ impl Button {
 
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::make(Kind::Quiet, id, label)
+    }
+
+    /// A quiet action that gives each of two names a share of the available width.
+    pub(crate) fn pair(
+        id: impl Into<ElementId>,
+        pair: std::rc::Rc<crate::design::acts::NamePair>,
+    ) -> Self {
+        let label = pair.label();
+        Self {
+            pair: Some(pair),
+            ..Self::quiet(id, label.clone()).hint(label).fit()
+        }
     }
 
     /// A value in its text, which a press changes in its place. Its words start at the edge.
@@ -578,7 +592,10 @@ impl RenderOnce for Button {
                 .icon_font(Type::Heading);
             content = content.child(self.label.clone());
         } else {
-            let label = super::markdown::select::label(self.label.clone());
+            let mut label = super::markdown::select::label(self.label.clone());
+            if let Some(pair) = self.pair.take() {
+                label = label.cut_hint(super::markdown::select::CutHint::Pair(self.font(), pair));
+            }
             button = button.pl(if flush { before } else { padding }).pr(padding);
             let words = div().min_w_0().when(!value, |words| words.truncate());
             #[cfg(test)]

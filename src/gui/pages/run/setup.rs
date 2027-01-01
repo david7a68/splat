@@ -457,6 +457,10 @@ fn menu(run: &Run, index: usize, window: &Window, cx: &mut Context<SplatRoot>) -
     if !menu.is_open(window, cx) {
         return menu;
     }
+    let menu = match roster::player_sheet(p) {
+        Some(sheet) => menu.heading(sheet),
+        None => menu,
+    };
     let correct = |field: Option<RowFocus>, cx: &Context<SplatRoot>| {
         on_run(cx, move |run| {
             run.page.correct(index);

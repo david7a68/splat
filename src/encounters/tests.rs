@@ -2482,6 +2482,32 @@ fn a_draft_keeps_its_place_in_the_plan() {
 }
 
 #[test]
+fn summaries_and_group_replacement_keep_the_creature_file() {
+    let mut desk = Desk::arena();
+    let encounter = desk.draft().id;
+    let group = desk.group().id;
+    let read = desk.page.snapshot.as_ref().unwrap();
+    let template = read.templates.first_with_id(encounter).unwrap();
+    let summary = &template.summary.as_ref().unwrap().words;
+    for choice in ["Scout · Campaign", "Guard · Campaign"] {
+        assert!(summary.contains(choice), "{summary}");
+    }
+    let members = read.groups.by_id(group).unwrap().member_summary();
+    assert!(members.contains("Scout · Campaign"), "{members}");
+
+    let original = desk.group().rows[0].clone();
+    desk.remove("Scout.md");
+    desk.read();
+    let offer = desk
+        .page
+        .replacement_for(Table::Group(group), &original.key)
+        .unwrap();
+    assert!(desk.page.replace_creature(&offer, desk.guard, false));
+    assert_eq!(desk.undo("Undo replace Scout with Guard · Campaign"), None);
+    assert_eq!(desk.group().rows[0], original);
+}
+
+#[test]
 fn undo_puts_back_only_what_its_act_left() {
     let names = |desk: &Desk| desk.page.roster_names().unwrap();
     let mut desk = Desk::arena();
@@ -2642,11 +2668,13 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.replace_creature(&offer, spare, true);
     let replaced = desk.draft().rows.clone();
     desk.page.set_count(&copy, &Ok(2));
-    let why = desk.undo("Undo replace Scout · Campaign").unwrap();
+    let why = desk
+        .undo("Undo replace Scout with Guard · Campaign")
+        .unwrap();
     assert_eq!(why, "This changed since. Nothing was undone.");
     assert_eq!(desk.draft().rows[0], replaced[0]);
     desk.page.set_count(&copy, &Ok(1));
-    assert_eq!(desk.undo("Undo replace Scout · Campaign"), None);
+    assert_eq!(desk.undo("Undo replace Scout with Guard · Campaign"), None);
     assert_eq!(
         names(&desk),
         ["Scout", "Scout", "Guard"],
@@ -3523,6 +3551,13 @@ fn a_named_scout_is_not_either_of_two_world_notes_with_the_same_name() {
         found.rows.iter().find(|row| row.id == id).unwrap()
     };
     assert!(!find(&mut desk, first).in_roster);
+    let rows = desk.page.roster_lines(&StateContext::new(), None);
+    assert!(
+        rows[0]
+            .facts
+            .iter()
+            .any(|(words, ..)| words.replace('\u{a0}', " ") == "No World link")
+    );
     assert_eq!(desk.page.replacement_rows("Rook", 0, 10).2, 0);
     let (stats, _, _) = desk.page.replacement_rows("Scout", 0, 10);
     assert!(stats.iter().any(|row| row.id == desk.scout));
