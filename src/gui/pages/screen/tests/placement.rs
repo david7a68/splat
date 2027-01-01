@@ -172,6 +172,7 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     shell.press("enter");
     file.expect_bytes(&empty, "the map never saves a pin for a missing file");
     shell.expect_unclipped("Try again");
+    shell.expect_contains("New tile,");
     shell.expect_contains("Keep.md");
     shell.capture_step("screen-pin-entry-missing");
     shell.reload_index(None);
@@ -216,6 +217,7 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
         shell.expect_accessible_focus(place);
         file.expect_bytes(&before, "a heading that is twice or gone");
     }
+    shell.expect_words(place);
     let gone = "This heading is gone. Choose another section.";
     shell.expect_painted(gone, "why");
     let selected = shell.accessible("Button", place);
@@ -427,6 +429,28 @@ pub(super) const TALL: &str = r#"{"version":2,"grids":[{"id":"table","name":"Tab
     {"id":"clues","col":0,"row":8,"cols":6,"rows":7,"tabs":[{"id":"view","kind":"section","heading":"Clues"}]},
     {"id":"names","col":6,"row":8,"cols":6,"rows":7,"tabs":[{"id":"view","kind":"section","heading":"Names"}]}
 ]}]}"#;
+
+#[test]
+fn a_pin_refusal_keeps_its_destination_in_view() {
+    let views = crate::gui::harness::layouts("screen-map-refusal", Seed::Campaign, |shell| {
+        playing(shell);
+        shell.expect_index();
+        write_screen(shell, TALL);
+        open(shell, Target::Note("Missing note.md".into()), "Market");
+        shell.press("home");
+        let destination = "Add tab to Party";
+        shell.click(destination);
+        shell.press("enter");
+        shell.screen_file().expect_bytes(TALL.as_bytes(), "the missing section was refused");
+        shell.expect_unclipped("Try again");
+        shell.expect_words(destination);
+        shell.expect_unclipped("Open the note again before pinning this section.");
+        shell.capture_layout("screen-map-refusal");
+        shell.expect_unclipped("id:pin-map-keys").size
+    });
+    assert!(views.minimum.height < views.desktop.height);
+    assert_eq!(views.desktop.width, views.full_4k.width, "the dialog stops at its reading measure");
+}
 
 /// Only what the DM watches during play, each at its usual size.
 const WATCHED: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[

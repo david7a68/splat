@@ -6395,7 +6395,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   parts fit. The rest of the tile takes a tab. A drop in free space adds a tile. When the tiles
   stack in one column, a drop adds a tab only. Use the map to choose free space.
 - At confirmation, check that the chosen file still holds the entry. If the file is gone, name it,
-  leave the grid as it was and keep the map or search open. Enter never chooses a different result
+  leave the grid as it was and keep the map or search open. Keep the chosen destination above the
+  map’s error message and offer `Try again`. Enter never chooses a different result
   after a scan removes the selection. If Splat cannot write `DM screen.json`, show the reason in the
   search and keep the words and selected file for another try. In Arrange and Play, if the destination
   grid or tile is gone or the tab to replace has changed, close the search and show the reason on the page.
