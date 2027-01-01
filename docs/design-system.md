@@ -3885,6 +3885,7 @@ headings and unread files. Enter resumes a paused fight, returns to the open one
 or shows the log of an ended fight. Ctrl+Enter starts the chosen Ready encounter, also from the search.
 Shift+F10 opens the row's menu. A blocked Start says why in the row and in the details.
 
+A Ready row shows the difficulty and XP. In a narrow list, put XP under the difficulty.
 A ready encounter that a plan links says where (`Planned in Sessions 4 and 7`), and the details link each
 session. While Splat cannot list the session folder, hide the plan labels, links and order. Show them
 again on the first successful scan, even when no note changed.

@@ -568,6 +568,21 @@ fn encounter_drafts_layout() {
     let sizes = crate::gui::harness::layouts("encounter-drafts", Seed::Campaign, |shell| {
         ready(shell);
         shell.capture_layout("encounter-sides");
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.settle();
+        let ready_row = shell.expect_unclipped("Select Shrine of Cinders");
+        let fact = |shell: &mut Shell, words: &[&str]| {
+            shell.unique_text(|text, at| words.contains(&text) && ready_row.contains(&at.center()))
+                .unwrap_or_else(|| panic!("{words:?} missing from the Ready row beside Lookup"))
+                .1
+        };
+        let rating = fact(shell, &["Low"]);
+        let xp = fact(shell, &["400", "XP 400"]);
+        assert!(xp.right() <= rating.left() || xp.top() >= rating.bottom());
+        shell.expect_unclipped("Start fight for Shrine of Cinders");
+        shell.capture_layout("encounter-ready-lookup");
+        shell.click("Close Lookup");
         if shell.size().width >= px(1920.) {
             let left = shell.expect_text("12".into());
             let right = shell.expect_unclipped("id:prepared-creature:2");
