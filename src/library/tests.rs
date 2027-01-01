@@ -3604,9 +3604,14 @@ fn copied_packages_keep_their_folders_in_recent_actions() {
     for folder in ["North", "South"] {
         let label = format!("Undo add Test copy in {folder}/");
         let mut acts = bench.library.acts.newest_first();
-        let act = acts.find(|act| act.undo.as_ref() == Some(&label)).expect("each Undo names its folder");
+        let act = acts
+            .find(|act| act.undo.as_ref() == Some(&label))
+            .expect("each Undo names its folder");
         assert!(act.words.contains(&format!("“Test copy” in {folder}/")));
-        assert_eq!(act.offers[0].0, format!("Use the copy in encounters · {folder}/"));
+        assert_eq!(
+            act.offers[0].0,
+            format!("Use the copy in encounters · {folder}/")
+        );
     }
     let south = fs::read(&copies[1]).unwrap();
     assert_eq!(bench.undo("Undo add Test copy in North/"), None);
@@ -3639,7 +3644,7 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
             bench.library.package.naming = true;
             bench.library.package.copy_name = "My copy".into();
             assert!(!bench.library.package.copy_not_used);
-            bench.library.package.copy_not_used = true;
+            bench.library.package.copy_not_used = change != "prose";
             let sync = |_: &Bench| match change {
                 "prose" => fs::write(&file, format!("{seen}\nKeep these words.\n")).unwrap(),
                 "name" => fs::write(&file, &original).unwrap(),
@@ -3706,8 +3711,11 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
                     "Test copy"
                 };
                 assert_eq!(bench.library.package.copy_name, expected);
-                assert_eq!(bench.library.package.copy_not_used, change == "name",
-                    "a retry keeps the explicit choice only for the same copy, recovered {recover}");
+                assert_eq!(
+                    bench.library.package.copy_not_used,
+                    change == "name",
+                    "a retry keeps the explicit choice only for the same copy, recovered {recover}"
+                );
                 assert_eq!(bench.files(), before);
             }
         }

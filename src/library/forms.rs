@@ -556,7 +556,8 @@ impl Library {
         if let Some(original) = known.filter(|known| known.path != module.path) {
             let open = campaigns.active_id();
             let retry = self.package.previous_copy.take().is_some_and(|previous| {
-                previous.id == module.id && previous.path == module.path
+                previous.id == module.id
+                    && previous.path == module.path
                     && self.package.copy_campaign == open
             });
             if !retry {
