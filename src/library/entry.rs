@@ -1303,6 +1303,7 @@ impl Library {
             content::campaign_note_written(root, campaign.id, &old.path);
         }
         let path = root.join(&old.path);
+        self.check_linked_hosts(Some(&path));
         self.acts.changed(file_object(&path));
         self.acts.changed(draft_object(&path));
         self.acts.changed(links_object(&path));
@@ -2159,10 +2160,14 @@ impl Library {
         let path = note.path.clone();
         let file = package.path.join(&path);
         let copy = package.path.join(&plan.relative);
-        let files = vec![file, copy.clone()];
+        let files = vec![file.clone(), copy.clone()];
         self.may_change(&files)?;
         self.check_file_owners(&files)?;
-        let made = plan.save_linked(&source.entry, &path, &note.text)?;
+        let made = Rc::new(plan.save_linked(&source.entry, &path, &note.text)?);
+        self.linked
+            .entry(file)
+            .or_default()
+            .push((file_object(&copy), Rc::downgrade(&made)));
         let target = format!("{}/{}", package.name, plan.relative);
         let from = &source.entry.path;
         self.wrote();

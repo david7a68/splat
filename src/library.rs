@@ -163,6 +163,8 @@ pub struct Reading {
     pub file: FileId,
 }
 
+type LinkedOffer = (String, Weak<crate::content_workspace::LinkedCopy>);
+
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
@@ -170,6 +172,8 @@ pub struct Library {
     texts: Texts,
     /// What the acts left in their files.
     left: HashMap<String, Option<Vec<u8>>>,
+    /// Each Undo owns its copy. Several can have changed the same package rule.
+    linked: HashMap<PathBuf, Vec<LinkedOffer>>,
     pub loaded: Option<Loaded>,
     pending: Option<CatalogueRead<Loaded>>,
     load_key: Option<LoadKey>,
@@ -365,6 +369,27 @@ impl Library {
     /// Remember what an act left in its file: the result ends when the file changes.
     fn leave(&mut self, object: &str) {
         self.left.insert(object.to_owned(), fs::read(object).ok());
+    }
+
+    /// Undoing the last linked copy restores the host for the previous one.
+    /// An edit outside that chain ends all the offers that need those words.
+    fn check_linked_hosts(&mut self, saved: Option<&Path>) {
+        self.linked.retain(|host, copies| {
+            if saved.is_some_and(|path| path != host) {
+                return true;
+            }
+            copies.retain(|(_, copy)| copy.strong_count() > 0);
+            let Some(last) = copies.last().and_then(|(_, copy)| copy.upgrade()) else {
+                return false;
+            };
+            if !last.host_changed() {
+                return true;
+            }
+            for (object, _) in copies {
+                self.acts.changed(object);
+            }
+            false
+        });
     }
 
     /// A link update or a repair can touch both package and campaign files. Check
@@ -682,6 +707,7 @@ impl Library {
                 let _ = campaigns.rename_module(module.id, name.to_owned());
             }
         }
+        self.check_linked_hosts(None);
         self.left.retain(|object, bytes| {
             // A delete keeps its Undo even when another file takes its place.
             let same = bytes.is_none()

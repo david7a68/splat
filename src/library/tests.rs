@@ -2649,6 +2649,37 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
 
+    // A free-standing edit to the host ends the offer, even though the new
+    // file is untouched. An edit to a different rule leaves it available.
+    let undo = "Undo copy Woods/Wolf.md to Test/Wolf.md";
+    let original = bench.read(path);
+    for in_editor in [true, false] {
+        bench.open(path);
+        bench.library.campaign_links(&index);
+        bench.library.copy_linked(id, &bench.campaigns);
+        bench.frame();
+        let copy = bench.read("Wolf.md");
+        bench.write("Bear.md", rule("Bear"));
+        bench.watch();
+        assert!(bench.undos().contains(&undo));
+        let edited = if in_editor {
+            let edited = bench.draft(path, "A new rule.");
+            bench.library.save();
+            edited
+        } else {
+            let edited = bench.read(path) + "An outside rule.\n";
+            bench.write(path, &edited);
+            bench.watch();
+            edited
+        };
+        assert_eq!(bench.read(path), edited);
+        assert_eq!(bench.read("Wolf.md"), copy);
+        assert!(!bench.undos().contains(&undo), "the host changed");
+        bench.write(path, &original);
+        fs::remove_file(bench.file("Wolf.md")).unwrap();
+        bench.watch();
+    }
+
     // A later Splat write ends the receipt for the copy, even if the words come back.
     bench.open(path);
     bench.library.campaign_links(&index);

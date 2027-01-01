@@ -4296,6 +4296,15 @@ pub struct LinkedCopy {
 }
 
 impl LinkedCopy {
+    /// An older copy can depend on this one returning the host's words.
+    /// Check the same file and bytes as Undo, ignoring writes to other files.
+    pub fn host_changed(&self) -> bool {
+        self.act.files().iter().any(|file| {
+            file.before.is_some()
+                && held(&file.path, Some(file.after.as_bytes())).is_err_and(|why| why.changed())
+        })
+    }
+
     pub fn undo(&self, root: &Path, path: &str) -> Result<(), String> {
         let link = note_path(root, path)?;
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
