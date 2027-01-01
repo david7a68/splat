@@ -6324,6 +6324,18 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let rat = campaign.join("Creatures/Bone Rat.md");
     assert!(rat.exists(), "the made-up creature is written");
     assert!(shown(&mut shell, "Created “Bone Rat”."));
+    let original = std::fs::read(&rat).unwrap();
+    let row = shell.read_app(|app| {
+        app.encounters
+            .open
+            .draft
+            .as_ref()
+            .unwrap()
+            .rows
+            .last()
+            .unwrap()
+            .clone()
+    });
     // The made creature's result outlives the encounter draft: its note is still there.
     shell.click_through(&["Discard", "id:encounter-back"]);
     ready(&mut shell);
@@ -6332,6 +6344,19 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     }
     assert!(shown(&mut shell, "Created “Bone Rat”."));
     shell.click("Undo make creature Bone Rat");
+    assert_eq!(
+        std::fs::read(&rat).ok(),
+        Some(original),
+        "Undo discard still needs the creature"
+    );
+    shell.expect_contains("Bone Rat stays.");
+    undo_recent(&mut shell, "Undo discard of Bridge Ambush");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.row(&row.key).cloned()),
+        Some(row)
+    );
+    assert_eq!(shell.roster_names().unwrap().last().unwrap(), "Bone Rat");
+    undo_recent(&mut shell, "Undo make creature Bone Rat");
     assert!(!rat.exists(), "Undo removes the note it made");
     assert!(!shown(&mut shell, "Created “Bone Rat”."));
 }

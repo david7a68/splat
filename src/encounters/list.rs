@@ -1055,7 +1055,7 @@ impl Encounters {
     }
 
     pub fn remove_note(&mut self, shown: Shown, plan: &NoteDeletion) -> Result<(), String> {
-        let (active, _) = self.read_shown(&shown)?;
+        let (active, snapshot) = self.read_shown(&shown)?;
         let path = note_path(&active.path, &shown.path)?;
         let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
@@ -1064,8 +1064,13 @@ impl Encounters {
         let name = &shown.name;
         let words = format!("Deleted {noun} “{name}”.");
         let undo = format!("Undo delete {noun} {name}");
-        self.acts
-            .done(format!("note:{}", shown.id), words, undo, move |world| {
+        let ids = snapshot.roster_ids([shown.id]);
+        self.roster_undo(
+            format!("note:{}", shown.id),
+            words,
+            undo,
+            ids,
+            move |world| {
                 let back = |why: String| format!("The {noun} did not come back: {why}");
                 world
                     .can_come_back(shown.id, &shown.path, act.act())
@@ -1074,7 +1079,8 @@ impl Encounters {
                 world.read_after_write();
                 world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 Ok(())
-            });
+            },
+        );
         self.read_after_write();
         Ok(())
     }
@@ -1092,22 +1098,21 @@ impl Encounters {
         let name = shown_name(&group.name);
         let words = format!("Deleted group “{name}”.");
         let label = format!("Undo delete group {name}");
+        let ids = self.creature_ids(group.rows.iter().chain(&group.saved_form().rows));
         let mut held = Some(group);
-        self.acts
-            .done(format!("note:{id}"), words, label, move |world| {
-                let group = held.as_ref().expect("a deletion can be undone once");
-                world.can_come_back(id, &group.path, note.act())?;
-                if world.has_draft(id) || world.editors().flat_map(Open::groups).any(|g| g.id == id)
-                {
-                    return Err(format!("{} already has an open group.", group.path));
-                }
-                note.undo()?;
-                let mut group = held.take().unwrap();
-                group.disk = Default::default();
-                world.read_after_write();
-                world.restore_deleted_group(owner, group, &order);
-                Ok(())
-            });
+        self.roster_undo(format!("note:{id}"), words, label, ids, move |world| {
+            let group = held.as_ref().expect("a deletion can be undone once");
+            world.can_come_back(id, &group.path, note.act())?;
+            if world.has_draft(id) || world.editors().flat_map(Open::groups).any(|g| g.id == id) {
+                return Err(format!("{} already has an open group.", group.path));
+            }
+            note.undo()?;
+            let mut group = held.take().unwrap();
+            group.disk = Default::default();
+            world.read_after_write();
+            world.restore_deleted_group(owner, group, &order);
+            Ok(())
+        });
         self.acts.owned_by(format!("note:{owner}"));
     }
 
@@ -1270,20 +1275,32 @@ impl Encounters {
         // A new encounter can take the DM's group notes with it.
         let notes = act.files().iter().filter_map(|file| file.after.as_deref());
         let notes = notes.filter_map(|bytes| std::str::from_utf8(bytes).ok());
+        let rosters: Vec<_> = notes.clone().filter_map(note_id).collect();
         let text = notes.collect::<Vec<_>>().join("\n");
+        let mut redo = None;
         self.acts.swap(
             format!("note:{id}"),
             format!("Created “{name}”."),
             format!("Undo create {name}"),
             move |world| {
-                let mut files = act.files().iter();
-                if files.any(|file| file.path.ends_with(&path) && file.after.is_none()) {
+                let ids = if redo.is_some() {
                     let back = |why| format!("The encounter did not come back: {why}");
                     world.can_come_back(id, &path, &act).map_err(back)?;
+                    None
                 } else {
                     world.read_for_undo(&act)?;
-                }
-                world.unmake(id, &name, || act.swap())
+                    let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
+                    Some(snapshot.roster_ids(rosters.iter().copied()))
+                };
+                world.unmake(id, &name, || act.swap())?;
+                redo = ids.map(|ids| {
+                    world.hold_roster(
+                        ids,
+                        format!("Redo create {name}"),
+                        Some(design::ResultOrder::issue()),
+                    )
+                });
+                Ok(())
             },
         );
         self.acts

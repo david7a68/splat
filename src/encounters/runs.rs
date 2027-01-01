@@ -1106,10 +1106,6 @@ impl Encounters {
         })
     }
 
-    pub fn draft_uses_creature(&self, id: Uuid) -> bool {
-        self.editors().any(|open| open.uses(id, None))
-    }
-
     /// The unsaved words of the open encounter and of the groups, with the creatures they name, and
     /// of the open creature.
     pub fn draft_uses(&self) -> Vec<crate::world::texts::DraftUse> {

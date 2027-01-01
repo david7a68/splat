@@ -290,16 +290,25 @@ impl Open {
 
     /// Whether a row uses this creature, apart from the one Undo will remove.
     pub(super) fn uses(&self, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
-        fn uses<M>(doc: &Doc<M>, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
-            doc.rows.iter().enumerate().any(|(at, row)| {
-                !new.is_some_and(|added| added.is_at(doc.key, at)) && row.uses_creature(id)
+        self.roster_rows(new).any(|row| row.uses_creature(id))
+    }
+
+    fn roster_rows(&self, new: Option<&edit::UntouchedRow>) -> impl Iterator<Item = &Row> {
+        let roster = self.draft.iter().map(|d| (d.doc.key, &d.rows));
+        let groups = self.groups().map(|g| (g.key, &g.rows));
+        let deleted = self
+            .draft
+            .iter()
+            .flat_map(|d| &d.deleted)
+            .flat_map(|g| &g.rows);
+        roster
+            .chain(groups)
+            .flat_map(move |(key, rows)| {
+                rows.iter().enumerate().filter_map(move |(at, row)| {
+                    (!new.is_some_and(|added| added.is_at(key, at))).then_some(row)
+                })
             })
-        }
-        let groups = self.draft.iter().flat_map(|draft| &draft.groups);
-        let mut gone = self.draft.iter().flat_map(|draft| &draft.deleted);
-        self.draft.iter().any(|draft| uses(&draft.doc, id, new))
-            || groups.chain(&self.group).any(|group| uses(group, id, new))
-            || gone.any(|group| uses(group, id, None))
+            .chain(deleted)
     }
 }
 
@@ -662,34 +671,34 @@ impl Encounters {
         self.open.swap_note(id, &mut old, &[])?;
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, gone);
-        self.acts
-            .done(format!("reload:{id}"), words, label, move |world| {
-                if world.editors().any(|open| open.changed(id)) {
-                    return Err("This draft already has newer changes.".into());
+        let ids = self.creature_ids(old.roster_rows(None));
+        self.roster_undo(format!("reload:{id}"), words, label, ids, move |world| {
+            if world.editors().any(|open| open.changed(id)) {
+                return Err("This draft already has newer changes.".into());
+            }
+            // A reloaded group can leave its encounter. Check the discarded
+            // document itself, even if no editor lists that group now.
+            let (_, files) = world.review_files()?;
+            if let Some(draft) = &mut old.draft {
+                draft.restore_draft(&files)?;
+            } else if let Some(group) = &mut old.group {
+                group.restore_draft(&files)?;
+            }
+            if world.open.id() != Some(owner) {
+                let to = Destination::FromSession(old.from_session);
+                if owner == id && world.editor(owner).is_none() {
+                    return world.visit(owner, to, Some(std::mem::take(&mut old)));
                 }
-                // A reloaded group can leave its encounter. Check the discarded
-                // document itself, even if no editor lists that group now.
-                let (_, files) = world.review_files()?;
-                if let Some(draft) = &mut old.draft {
-                    draft.restore_draft(&files)?;
-                } else if let Some(group) = &mut old.group {
-                    group.restore_draft(&files)?;
-                }
-                if world.open.id() != Some(owner) {
-                    let to = Destination::FromSession(old.from_session);
-                    if owner == id && world.editor(owner).is_none() {
-                        return world.visit(owner, to, Some(std::mem::take(&mut old)));
-                    }
-                    world.visit(owner, to, None)?;
-                }
-                if owner != id {
-                    world.read_owned_groups();
-                }
-                if world.open.id() != Some(owner) {
-                    return Err("Open the original note first.".into());
-                }
-                world.open.swap_note(id, &mut old, &order)
-            });
+                world.visit(owner, to, None)?;
+            }
+            if owner != id {
+                world.read_owned_groups();
+            }
+            if world.open.id() != Some(owner) {
+                return Err("Open the original note first.".into());
+            }
+            world.open.swap_note(id, &mut old, &order)
+        });
         Ok(())
     }
 
@@ -721,8 +730,9 @@ impl Encounters {
         };
         self.open.focus = open.focus.take();
         let (words, undo) = save::discarded(&name, gone);
+        let ids = self.creature_ids(open.roster_rows(None));
         let open = Cell::new(Some(open));
-        self.acts.done(object, words, undo, move |world| {
+        self.roster_undo(object, words, undo, ids, move |world| {
             let draft = open.take().expect("discard still has its editor");
             if world.has_draft(id) || draft.owned_edits().any(|group| world.has_draft(group)) {
                 open.set(Some(draft));

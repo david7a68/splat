@@ -75,9 +75,9 @@ pub type World = dyn Desk;
 pub trait Desk {
     fn library(&mut self) -> (&mut Library, &mut Campaigns);
     fn library_is_open(&self) -> bool;
-    /// The open encounter or group draft holds this creature.
-    fn draft_uses(&self, _creature: Uuid) -> bool {
-        false
+    /// Why an encounter, a group or its Undo still needs this creature.
+    fn draft_uses(&self, _creature: Uuid) -> Option<String> {
+        None
     }
 }
 
@@ -463,8 +463,8 @@ impl Library {
             let new: Vec<_> = new
                 .filter_map(|file| crate::content_workspace::note_id(&file.after))
                 .collect();
-            if new.iter().any(|&id| desk.draft_uses(id)) {
-                return Err("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
+            if let Some(why) = new.iter().find_map(|&id| desk.draft_uses(id)) {
+                return Err(why);
             }
             let waiting = load_advice(desk);
             let (library, campaigns) = desk.library();
