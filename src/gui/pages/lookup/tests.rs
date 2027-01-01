@@ -1025,6 +1025,9 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
         broken,
     );
     shell.expect_words("Template · NPC.md");
+    let bad_properties = "NPC.md has properties";
+    shell.expect_contains(bad_properties);
+    assert!(!shell.has_text(|line| line.starts_with("Will save NPCs/")));
     shell.capture("lookup-npc__campaign-properties__1200x800");
     let seen = shell.index_generation();
     shell.advance_clock(std::time::Duration::from_secs(6));
@@ -1035,7 +1038,11 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
         "the same fault needs no new read"
     );
     sync(&mut shell, good, quay_only);
+    shell.expect_words(&format!("Will save NPCs/{name}.md"));
+    assert!(!shell.has_text(|line| line.contains(bad_properties)));
     sync(&mut shell, &fenna, duplicate);
+    shell.expect_contains("NPC.md is a copy");
+    assert!(!shell.has_text(|line| line.starts_with("Will save NPCs/")));
     shell.expect_contains("NPCs/Fenna.md");
     sync(&mut shell, good, quay_only);
     shell.show_page(Page::World);

@@ -1062,10 +1062,10 @@ pub fn uses_template(index: &ContentIndex, kind: &WorldType) -> bool {
     campaign_template(index, kind).is_some()
 }
 
-pub(crate) fn campaign_template<'a>(
+fn campaign_template<'a>(
     index: &'a ContentIndex,
     kind: &WorldType,
-) -> Option<Result<&'a String, &'a String>> {
+) -> Option<Result<&'a crate::note_template::Preview, &'a String>> {
     if kind.is_none() {
         return None;
     }
@@ -1077,6 +1077,13 @@ pub(crate) fn campaign_template<'a>(
         .previews
         .get(&template_name(kind))
         .map(Result::as_ref)
+}
+
+fn template_problem<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'a String> {
+    match campaign_template(index, kind)? {
+        Ok(preview) => preview.properties.as_ref().err(),
+        Err(why) => Some(why),
+    }
 }
 
 /// A template may change after the preview. Its next read can resolve this
@@ -1111,9 +1118,9 @@ impl CreateError {
     /// A template read can only answer a refusal for that type.
     pub fn follow(current: &mut Option<Self>, index: &ContentIndex) {
         if let Some(Self::Template(kind, why)) = current {
-            match campaign_template(index, kind) {
-                Some(Err(now)) => why.clone_from(now),
-                _ => *current = None,
+            match template_problem(index, kind) {
+                Some(now) => why.clone_from(now),
+                None => *current = None,
             }
         }
     }
@@ -1137,7 +1144,7 @@ pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
 
 /// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    campaign_template(index, kind)?.ok().cloned()
+    Some(campaign_template(index, kind)?.ok()?.hint.clone())
 }
 
 fn entry_fields(
@@ -1668,7 +1675,7 @@ pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result
     {
         return Err(why);
     }
-    if let Some(Err(why)) = campaign_template(index, kind) {
+    if let Some(why) = template_problem(index, kind) {
         return Err(why.clone());
     }
     Ok(relative)
