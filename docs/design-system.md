@@ -4523,7 +4523,8 @@ counter that is full does not show in the roster. The row's menu has the same mo
 
 The first roll of an action with a recharge or with uses per day spends one, and that of an action under
 `Legendary Actions` spends a legendary use, or as many as its own item says: `(Costs 2 Actions)`, `(Costs 2 Uses)` or
-`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). When both limits apply, spend both together.
+`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). A comma or a semicolon can separate the limits, in either order.
+When both limits apply, spend both together.
 The creature rolls for recharge and regains its legendary uses at the start of its turn. Daily uses stay spent.
 The counter `Legendary actions` can be from the stat block or
 typed by the DM. One Undo step has the uses and the concentration that the roll starts. In one turn, a spell, a save

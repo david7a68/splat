@@ -451,13 +451,12 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             continue;
         }
         // The same title can also say what the action costs in legendary uses.
-        let time =
-            note.split(';')
-                .map(str::trim)
-                .find_map(|term| match term.strip_prefix("recharge ") {
-                    Some(range) => recharge(range),
-                    None => term.split_once("/day").and_then(|(count, _)| uses(count)),
-                });
+        let time = note.split([';', ',']).map(str::trim).find_map(|term| {
+            match term.strip_prefix("recharge ") {
+                Some(range) => recharge(range),
+                None => term.split_once("/day").and_then(|(count, _)| uses(count)),
+            }
+        });
         let from = match item {
             0 => format!("action {at}"),
             item => format!("action {at}.{item}"),
@@ -677,6 +676,10 @@ mod tests {
             ("Bite. Melee Attack Roll: +5.", &[]),
             (
                 "Wing Attack (Recharge 5–6; Costs Two Actions). Dexterity Saving Throw: DC 14.\n\nGaze (Costs 2 Actions; 3/Day). Wisdom Saving Throw: DC 16.",
+                &["Wing Attack ready", "Gaze 3 of 3"],
+            ),
+            (
+                "Wing Attack (Recharge 5–6, Costs 2 Actions). Dexterity Saving Throw: DC 14.\n\nGaze (Costs 2 Actions, 3/Day). Wisdom Saving Throw: DC 16.",
                 &["Wing Attack ready", "Gaze 3 of 3"],
             ),
             (list, &["Toll ready", "Echo 2 of 2"]),

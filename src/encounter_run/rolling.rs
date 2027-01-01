@@ -508,12 +508,12 @@ fn printed_cost(item: &str) -> Option<usize> {
         let (number, rest) = rest.split_once(' ').unwrap_or((rest, ""));
         let spelled = || Some(1 + WORDS.iter().position(|word| *word == number)?);
         let cost = number.parse().ok().or_else(spelled)?;
-        // After other words in the brackets, the cost can be of something else.
+        // A hit-point cost is not a legendary cost, even at the start of the title.
         let noted = before.rfind('(') > before.rfind(')');
         let mut units = rest.split([',', ';', ')']).next()?.split_whitespace();
         let noted =
             noted && units.any(|unit| matches!(unit, "action" | "actions" | "use" | "uses" | "la"));
-        (noted || before.ends_with('(')).then_some(cost)
+        noted.then_some(cost)
     })
 }
 
@@ -3912,6 +3912,8 @@ mod tests {
                 None,
             ),
             ("Gaze (2/Day; Costs Two Uses)", Some(2)),
+            ("Gaze (Recharge 5–6, Costs 2 Actions, Lair Only)", Some(2)),
+            ("Gaze (Costs 2 Hit Points, 3/Day)", None),
             ("**Gaze (Recharge 5–6; Costs Three Actions)**", Some(3)),
         ] {
             let gaze = format!(
@@ -4027,6 +4029,8 @@ mod tests {
         for (cost, full, spent, next) in [
             ("Recharge 5–6; Costs Two Actions", "ready", "spent", "ready"),
             ("2/Day; Costs 2 Uses", "2 of 2", "1 of 2", "1 of 2"),
+            ("Recharge 5–6, Costs 2 Actions", "ready", "spent", "ready"),
+            ("Costs 2 Actions, 3/Day", "3 of 3", "2 of 3", "2 of 3"),
         ] {
             let mut run = started();
             wings_cost(&mut run, cost);
