@@ -1,6 +1,6 @@
 //! Audio capture for a session. The host's own recorder writes 16 kHz mono PCM as a child process,
 //! and stops if the app dies. Test builds start no process and touch no microphone.
-use splat_campaign::file_batch::{self, wav};
+use splat_campaign::file_batch::{self, Identity, wav};
 use splat_content::file_fault;
 use std::{
     fs,
@@ -682,30 +682,6 @@ impl Layout {
         (u64::from(self.channels) * u64::from(self.bits / 8)).max(1)
     }
 
-    /// A saved transcript counts these parts: the same file must always give the same ones.
-    pub fn parts(&self, path: &Path, seconds: u64, max_bytes: u64) -> Result<Vec<Part>, String> {
-        let block = self.block();
-        let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER));
-        let limit = (limit / block).max(1);
-        let mut file = fs::File::open(path).map_err(file_fault::on_read(path))?;
-        let mut parts = Vec::new();
-        let mut start = 0;
-        while start * block < self.data_length {
-            let last = self.data_length - start * block <= limit * block;
-            let length = if last {
-                self.data_length / block - start
-            } else {
-                limit - self.quiet_offset(&mut file, path, start, limit)?
-            };
-            parts.push(Part { start, length });
-            if last {
-                break;
-            }
-            start += length;
-        }
-        Ok(parts)
-    }
-
     /// Every number of `Part` and this one are in frames.
     fn quiet_offset(
         &self,
@@ -735,20 +711,82 @@ impl Layout {
         let quietest = quietest.map_or(0, |(at, _)| at as u64);
         Ok(reach - quietest * step - step / 2)
     }
+}
 
-    pub fn read_part(&self, path: &Path, part: Part) -> Result<Vec<u8>, String> {
-        let fault = file_fault::on_read(path);
-        let mut file = fs::File::open(path).map_err(&fault)?;
-        let (start, length) = (part.start * self.block(), part.length * self.block());
-        let start = SeekFrom::Start(self.data_start + start);
-        file.seek(start).map_err(&fault)?;
-        let mut bytes = wav_header(length as u32, self.rate, self.channels, self.bits);
-        file.take(length).read_to_end(&mut bytes).map_err(&fault)?;
+/// The worker plans the cuts and reads every part from one open recording.
+/// A sync can replace or rewrite the WAV while the speech service is busy.
+pub(crate) struct AudioSource {
+    file: fs::File,
+    path: PathBuf,
+    identity: Identity,
+    layout: Layout,
+}
+
+impl AudioSource {
+    pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        let identity = Identity::of(path).map_err(file_fault::on_read(path))?;
+        let mut file = fs::File::open(path).map_err(file_fault::on_read(path))?;
+        let layout = Layout::of(&mut file, path)?;
+        Ok(Self {
+            file,
+            path: path.to_owned(),
+            identity,
+            layout,
+        })
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let now = Identity::of(&self.path).map_err(file_fault::on_read(&self.path))?;
+        if now != self.identity {
+            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+            return Err(format!(
+                "{name} changed on disk. Restore the matching recording before you continue."
+            ));
+        }
+        Ok(())
+    }
+
+    /// A saved transcript counts these parts: the same file must always give the same ones.
+    pub(crate) fn parts(&mut self, seconds: u64, max_bytes: u64) -> Result<Vec<Part>, String> {
+        let layout = self.layout;
+        let block = layout.block();
+        let limit = (layout.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER));
+        let limit = (limit / block).max(1);
+        let mut parts = Vec::new();
+        let mut start = 0;
+        while start * block < layout.data_length {
+            let last = layout.data_length - start * block <= limit * block;
+            let length = if last {
+                layout.data_length / block - start
+            } else {
+                limit - layout.quiet_offset(&mut self.file, &self.path, start, limit)?
+            };
+            parts.push(Part { start, length });
+            if last {
+                break;
+            }
+            start += length;
+        }
+        Ok(parts)
+    }
+
+    pub(crate) fn read_part(&mut self, part: Part) -> Result<Vec<u8>, String> {
+        self.check()?;
+        let fault = file_fault::on_read(&self.path);
+        let layout = self.layout;
+        let start = layout.data_start + part.start * layout.block();
+        let length = part.length * layout.block();
+        self.file.seek(SeekFrom::Start(start)).map_err(&fault)?;
+        let mut bytes = wav_header(length as u32, layout.rate, layout.channels, layout.bits);
+        let header = bytes.len();
+        bytes.resize(header + length as usize, 0);
+        self.file.read_exact(&mut bytes[header..]).map_err(&fault)?;
         Ok(bytes)
     }
 
-    pub fn seconds_at(&self, part: Part) -> u64 {
-        (part.start * self.block() + self.byte_rate() / 2) / self.byte_rate()
+    pub(crate) fn seconds_at(&self, part: Part) -> u64 {
+        let layout = self.layout;
+        (part.start * layout.block() + layout.byte_rate() / 2) / layout.byte_rate()
     }
 }
 
@@ -936,14 +974,14 @@ mod tests {
                 let bytes = 0..frames * frame + tail;
                 let payload: Vec<u8> = bytes.map(|at| (at * 29 + at / 251) as u8).collect();
                 let path = write(dir.path(), "sound.wav", &wide(channels, &payload));
-                let layout = Layout::read(&path).unwrap();
-                let parts = layout.parts(&path, 1, max_bytes).unwrap();
-                assert_eq!(parts, layout.parts(&path, 1, max_bytes).unwrap());
+                let mut source = AudioSource::open(&path).unwrap();
+                let parts = source.parts(1, max_bytes).unwrap();
+                assert_eq!(parts, source.parts(1, max_bytes).unwrap());
                 // A saved transcript counts the piece of a frame past the limit as a part.
                 assert_eq!(parts.len() > 1, frames > limit || tail > 0);
                 let mut joined = Vec::new();
                 for &part in &parts {
-                    let clip = layout.read_part(&path, part).unwrap();
+                    let clip = source.read_part(part).unwrap();
                     assert!(part.length <= limit as u64 && clip.len() as u64 <= max_bytes);
                     assert_eq!(clip, wide(channels, &clip[44..]));
                     joined.extend_from_slice(&clip[44..]);
@@ -957,8 +995,8 @@ mod tests {
         let silence = vec![0; 16_000 * 90];
         for (samples, seconds) in [(samples, 50..51), (silence, 59..61)] {
             let path = write(dir.path(), "talk.wav", &wav_bytes(&samples));
-            let layout = Layout::read(&path).unwrap();
-            let parts = layout.parts(&path, 60, 24_000_000).unwrap();
+            let mut source = AudioSource::open(&path).unwrap();
+            let parts = source.parts(60, 24_000_000).unwrap();
             assert!(seconds.contains(&(parts[0].length / 16_000)));
         }
     }

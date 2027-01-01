@@ -6,7 +6,7 @@ pub mod settings;
 
 use crate::{
     credentials::KeySlot,
-    recording::{Layout, Part},
+    recording::{AudioSource, Part},
     state_context::StateContext,
 };
 use reqwest::{
@@ -703,7 +703,7 @@ fn falls_back(url: &Url, model: &str) -> bool {
 }
 
 struct Start {
-    layout: Layout,
+    source: AudioSource,
     plan: Vec<Part>,
     transcript: Transcript,
     seen: Option<Vec<u8>>,
@@ -713,8 +713,8 @@ struct Start {
 fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
     let recording = &request.recording;
     request.check_file(recording)?;
-    let layout = Layout::read(recording)?;
-    let plan = layout.parts(recording, PART_SECONDS, PART_MAX_BYTES)?;
+    let mut source = AudioSource::open(recording)?;
+    let plan = source.parts(PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
     let (seen, saved) = Transcript::read(recording)?.unzip();
     if saved.as_ref().is_some_and(|old| old.parts != parts) {
@@ -738,7 +738,7 @@ fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
             .map(|(_, text)| crate::sessions::body_of(&text).trim().to_owned());
     }
     Ok(Start {
-        layout,
+        source,
         plan,
         transcript: saved.unwrap_or(Transcript {
             parts,
@@ -907,7 +907,7 @@ impl Run<'_> {
     fn transcribe(&self, start: Start) -> Result<String, String> {
         const SERVICE: &str = "The speech service";
         let Start {
-            layout,
+            mut source,
             plan,
             mut transcript,
             mut seen,
@@ -930,7 +930,7 @@ impl Run<'_> {
                 part: index + 1,
                 of: transcript.parts,
             });
-            let bytes = layout.read_part(&request.recording, part)?;
+            let bytes = source.read_part(part)?;
             let prompt = speech_prompt(&request.speech_hint, &transcript.body);
             let body = self.ask_for(|| {
                 let broken = |error: reqwest::Error| unreachable(&place, &error);
@@ -948,12 +948,13 @@ impl Run<'_> {
                 if let Some(key) = &request.speech_key {
                     post = post.bearer_auth(key.as_str());
                 }
+                source.check()?;
                 self.send(SERVICE, &place, post)?.text().map_err(broken)
             })?;
             // Most services answer in JSON. Some answer in plain text.
             let answer: Value = serde_json::from_str(&body).unwrap_or_default();
             let text = answer["text"].as_str().unwrap_or(&body).trim();
-            transcript.append(layout.seconds_at(part), text);
+            transcript.append(source.seconds_at(part), text);
             seen = Some(request.write_transcript(&transcript, model, seen.as_deref())?);
         }
         Ok(transcript.body)
@@ -1322,7 +1323,7 @@ mod simulated {
 
     pub(super) fn run(request: &Request, approved: AudioPlan) -> Result<Option<String>, String> {
         let Start {
-            layout,
+            source,
             plan,
             mut transcript,
             mut seen,
@@ -1330,7 +1331,7 @@ mod simulated {
         } = read_start(request, approved)?;
         for part in plan.into_iter().skip(transcript.parts_done as usize) {
             transcript.append(
-                layout.seconds_at(part),
+                source.seconds_at(part),
                 "The wolves came out of the ash at dusk.",
             );
             seen = Some(request.write_transcript(&transcript, "test", seen.as_deref())?);
@@ -1718,6 +1719,34 @@ mod tests {
         let late = Transcript::default().write(&raw, "model", Some(&bytes));
         assert!(late.unwrap_err().contains("night.transcript.md"));
         assert_eq!(read(&raw), "Notes with no part counts.");
+    }
+
+    #[test]
+    fn a_synced_wav_stops_before_the_next_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, sent) = serve(vec![
+            speech("First part."),
+            (401, "Unexpected upload".into()),
+        ]);
+        let request = request(dir.path(), &url, Provider::Anthropic);
+        let recording = &request.recording;
+        silent(recording, PART + 32_000);
+        let replacement = dir.path().join("untrimmed.wav");
+        silent(&replacement, PART * 2);
+        let result = run(&request, &|step| {
+            if step == (Progress::Transcribing { part: 2, of: 2 }) {
+                fs::rename(&replacement, recording).unwrap();
+            }
+        });
+        assert!(!replacement.exists(), "the sync ran before the second read");
+        assert_eq!(
+            sent.lock().unwrap().len(),
+            1,
+            "no part of the replacement goes out"
+        );
+        assert!(result.unwrap_err().contains("night.wav"));
+        let raw = read(transcript_path(recording));
+        assert!(raw.contains("transcript_parts_done: 1") && raw.contains("First part."));
     }
 
     #[test]
