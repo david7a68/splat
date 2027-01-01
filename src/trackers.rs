@@ -155,6 +155,11 @@ pub enum Target {
     Due(NoticeRef),
 }
 
+/// A button can keep its name and place through a change to its effect.
+fn button_key(action: &ActionRef) -> (&str, Option<&str>, &str) {
+    (&action.tracker, action.line.as_deref(), &action.label)
+}
+
 fn due_ids(rows: &[DueRow]) -> HashSet<&NoticeRef> {
     rows.iter().map(|row| &row.notice.id).collect()
 }
@@ -410,7 +415,27 @@ impl Trackers {
                 ));
             }
         }
+        self.line_actions = view::line_actions(&rules);
         self.rules = rules;
+        // Another tracker can gain or lose the same label. Only the button's name
+        // follows the rules. Its press still owns the original entries and effect.
+        if !self.presses.is_empty() {
+            let buttons = self
+                .line_actions
+                .values()
+                .flat_map(|tracker| &tracker.actions);
+            let names: HashMap<_, _> = buttons
+                .map(|button| (button_key(&button.reference), &button.name))
+                .collect();
+            for (id, label) in self.acts.undo_labels() {
+                if let Some(press) = self.presses.get(&id).and_then(std::rc::Weak::upgrade)
+                    && let Some(action) = &press.quick
+                    && let Some(name) = names.get(&button_key(action))
+                {
+                    *label = format!("Undo: {name}");
+                }
+            }
+        }
     }
 
     fn revise(&mut self) {
@@ -453,7 +478,6 @@ impl Trackers {
         let readable = self.unreadable.is_none() && self.rules.unreadable.is_none();
         self.due_rows = Vec::new();
         self.quick_actions = Arc::default();
-        self.line_actions = view::line_actions(&self.rules);
         if self.in_play() && readable {
             self.due_rows = view::due_rows(&self.rules, &self.state);
             let trackers = self.rules.trackers.iter();
@@ -484,7 +508,7 @@ impl Trackers {
     // A tile can still hold the original amount after a change to this button's effect.
     fn action_name(&self, action: &ActionRef) -> String {
         self.actions_of(&action.tracker, action.line.as_deref())
-            .find(|current| current.reference.label == action.label)
+            .find(|current| button_key(&current.reference) == button_key(action))
             .map_or_else(|| action.words(), |current| current.name.clone())
     }
 

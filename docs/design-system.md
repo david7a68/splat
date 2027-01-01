@@ -2495,7 +2495,8 @@ Put the value with the name and give the actions the full width below when that 
 or keeps a button label whole. Count all the rows and include any extra lines of the name.
 When two trackers have the same action label, include the tracker in the spoken button name,
 the refusal and the Undo name and hint. Compare labels before adding the line or the amount prompt.
-Keep the line in each name.
+Keep the line in each name. When a rule edit creates or removes a repeated label, update the
+names of earlier Undo buttons for those actions. Each button still undoes its original press.
 An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
 Keep keyboard hints for actions, History and the menu beside the pane when they fit.

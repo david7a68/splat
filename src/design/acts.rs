@@ -766,6 +766,13 @@ impl<W: ?Sized> Acts<W> {
         })
     }
 
+    /// Include steps whose buttons can return after Redo or a refused Undo.
+    pub fn undo_labels(&mut self) -> impl Iterator<Item = (ResultOrder, &mut String)> {
+        self.here
+            .iter_mut()
+            .filter_map(|act| Some((act.id, act.undo.as_mut()?)))
+    }
+
     /// False after an Undo of this act, until Redo. None when the history no longer has it.
     pub fn applied(&self, id: ResultOrder) -> Option<bool> {
         self.here.iter().find(|a| a.id == id).map(Step::applied)
