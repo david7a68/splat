@@ -6813,7 +6813,8 @@ the banner, the rail and the session list draw their icon and words from it.
   If the replacement fails or the DM cancels it, explain even away from Session that `Continue processing` asks
   before repeating both text passes from the raw transcript.
 - `Process again…` asks first, starts from the raw transcript, and says what it replaces and where the old files
-  go. Name the recording by date, time and copy number in the question. Show the destination and `Preview notes and events` once. Bring the question and both choices
+  go. Name the recording by date, time and copy number in the question. Show the destination and
+  `Preview notes and events` once. Bring the question and both choices
   into view with the keyboard on `Not now`. A result file that changed on disk stays and is named.
 - **Delete.** Name the audio and texts that go, and say that the Timeline stays as it is. With no Trash on the
   disk, say that the files go for good. Delete only files that still hold what the DM saw, and name each file
@@ -6830,7 +6831,8 @@ the banner, the rail and the session list draw their icon and words from it.
   between the summary, the transcript, what the check changed, the first pass and the raw transcript, and
   keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
   summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
-  memory. Leave the generated summary warning out of both the reader and Find. Keep it in the copy
+  memory. Show the row’s processing warning, such as a length cutoff, above each result and outside
+  Find. Leave the generated summary preface out of both the reader and Find. Keep it in the copy
   added to notes. While that recording is processing, show `Processing` and block `Add to notes`. When the job
   ends, even after a failure, refresh its open result near the same time. When the DM returns to another
   result, restore its own time even if the parts changed. If the open result is gone, show its row.

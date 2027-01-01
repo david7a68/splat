@@ -7759,6 +7759,16 @@ fn closing_during_replacement_leads_to_process_again() {
     shell.expect_contains("is processed.");
 }
 
+const CUT_OFF: &str = "The model stopped at its length limit, so the result is cut off. The raw transcript is whole. Choose a model with a longer limit in Settings to process all of it.";
+
+fn finish_cut_off(shell: &mut Shell, recording: &std::path::Path) {
+    std::fs::write(crate::processing::warning_path(recording), CUT_OFF).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(Some(CUT_OFF.into()))));
+    shell.settle();
+    shell.expect_unclipped("Add to notes");
+    shell.expect_unclipped(CUT_OFF);
+}
+
 /// Process again and Delete take only the files that the DM saw.
 #[test]
 fn a_synced_summary_survives_process_again_and_delete() {
@@ -7800,10 +7810,13 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.expect_note(&draft, "an earlier result cannot be added while processing");
     let revised = "The revised recap.";
     std::fs::write(&summary, revised).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
-    shell.settle();
+    finish_cut_off(&mut shell, &recording);
     shell.expect_contains(revised);
     shell.capture("recording__10-revised__1200x800");
+    shell.type_in("Find in recording", "length limit");
+    shell.expect_words("No matches");
+    shell.press("escape");
+    std::fs::remove_file(crate::processing::warning_path(&recording)).unwrap();
     let synced = "The new words from the vault.";
     std::fs::write(&summary, synced).unwrap();
     shell.click("Add to notes");
@@ -9668,11 +9681,25 @@ fn the_page_uses_the_window() {
             .filter(|text| text.starts_with("Lantern line"))
             .count();
         let text = shell.expect_unclipped("Recording text").size.height;
-        (rows, text, cards)
+        shell.click("Back to recordings");
+        shell.update_and_notify(|root| review_job(root, 5));
+        shell.click("Summary");
+        finish_cut_off(shell, &recording);
+        shell.expect_contains("The party held the bridge");
+        shell.capture_layout("recording-cut-off");
+        let warning = shell.expect_unclipped(CUT_OFF).size.height;
+        let room = shell.expect_unclipped("Recording text").size.height;
+        (rows, text, cards, warning, room)
     });
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1);
+    assert!(
+        views.minimum.3 > views.desktop.3,
+        "a wider warning takes fewer lines"
+    );
+    assert!(views.minimum.4 < views.narrow.4);
+    assert!(views.compact.4 < views.desktop.4 && views.desktop.4 < views.full_4k.4);
     // Height adds whole cards to the canvas, and width adds more.
     assert!(views.minimum.2 > 0 && views.minimum.2 < views.narrow.2);
     assert!(views.narrow.2 < views.desktop.2 && views.compact.2 < views.desktop.2);

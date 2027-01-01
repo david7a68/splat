@@ -778,6 +778,9 @@ fn reading(
         let words = format!("Transcribed so far: {done} of {parts} parts. {next}");
         kit::Message::new(kit::Tone::Warning, words)
     });
+    let warning = row
+        .and_then(|row| row.warning.clone())
+        .map(|words| kit::Message::new(kit::Tone::Warning, words));
     let draft = (made != Made::Transcript).then(|| {
         kit::secondary_text("This draft was written automatically. Check it against your memory.")
     });
@@ -813,6 +816,7 @@ fn reading(
     };
     let text = kit::v_flex()
         .relative()
+        .children(warning)
         .children(draft)
         .child(kit::markdown::select::entry(owner, None))
         .child(div().w_full().max_w(READER_MEASURE).child(text))
