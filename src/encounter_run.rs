@@ -5875,6 +5875,28 @@ mod tests {
             assert_eq!(words(&run)[1][3], expected, "only the copy owns the draft");
             assert_eq!(run.outcome.as_str(), outcome);
         }
+
+        // Sync restores an ending with the same ID. History can also Continue
+        // directly, before the first poll has claimed the pending outcome.
+        let path = run.path().unwrap();
+        let mut sync = Run::open(path, campaign).unwrap();
+        sync.play(Command::End("Fled".into()));
+        sync.save().unwrap();
+        let ending = fs::read(path).unwrap();
+        for resume in [false, true] {
+            let mut saved = drafts.clone();
+            saved.restart();
+            let mut restored = Run::open(path, campaign).unwrap();
+            if resume {
+                restored.play(Command::Continue);
+            }
+            let before = json(&restored);
+            restored.recover(&mut saved);
+            assert_eq!(restored.outcome.as_str(), "A truce", "Continue first: {resume}");
+            assert_eq!(words(&restored)[1][3], "Wait here");
+            assert_eq!(json(&restored), before);
+            assert_eq!(fs::read(path).unwrap(), ending);
+        }
     }
 
     #[test]
@@ -5886,6 +5908,7 @@ mod tests {
         let key = format!("run/{}/outcome", run.id);
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
         run.outcome = "Fled".into();
+        run.recover(&mut drafts);
         run.play(Command::End("Fled".into()));
         run.recover(&mut drafts);
         assert!(drafts.is_open(&key), "End has yet to reach the file");
@@ -5950,6 +5973,14 @@ mod tests {
         assert!(seen.discard(Some(&mut loaded), &mut drafts).is_none(), "now editable");
         loaded.play(Command::End(words.into()));
         loaded.save().unwrap();
+        // Direct Continue can precede recovery of the same checkpoint.
+        let mut earlier = drafts.clone();
+        earlier.restart();
+        let mut continued = Run::open(&path, campaign).unwrap();
+        continued.play(Command::Continue);
+        continued.recover(&mut earlier);
+        assert_eq!(continued.outcome.as_str(), words);
+        assert!(earlier.keys(&key).is_empty());
         loaded.recover(&mut drafts);
         assert!(drafts.keys(&key).is_empty());
         assert_eq!(loaded.typed(&other, Field::Note), Some("Keep the seal"));

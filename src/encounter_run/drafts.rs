@@ -283,6 +283,7 @@ impl Run {
         let (claim, saved) = drafts.claim::<String>(&self.draft_editor, self.outcome_key());
         if let Some(words) = saved
             && !matches!(self.outcome, OutcomeInput::Edited(_))
+            && self.outcome.as_str() != words
         {
             self.outcome = words.as_str().into();
         }
