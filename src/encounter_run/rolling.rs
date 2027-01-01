@@ -56,7 +56,9 @@ pub(super) struct Usage {
 impl Usage {
     /// A delayed ruling still belongs to its original turn. A daily attack is always a new use.
     fn this_turn(&self, state: &super::State) -> Option<(String, String)> {
-        let Allowance::Turn { round, current } = &self.allowance else { return None };
+        let Allowance::Turn { round, current } = &self.allowance else {
+            return None;
+        };
         if state.round != *round || state.participants[state.current()?].key != *current {
             return None;
         }
@@ -824,7 +826,11 @@ impl Run {
 
     pub(super) fn has_used(&self, usage: &Usage) -> bool {
         if let Some(key) = usage.this_turn(&self.state) {
-            return self.state.turn_counters.as_ref().is_some_and(|turn| turn.paid.contains(&key));
+            return self
+                .state
+                .turn_counters
+                .as_ref()
+                .is_some_and(|turn| turn.paid.contains(&key));
         }
         self.steps
             .iter()
@@ -3284,17 +3290,17 @@ mod tests {
     #[test]
     fn a_checkpoint_keeps_a_save_open_while_the_dm_corrects_it() {
         for words in ["5-", "", "8"] {
-        let mut run = started();
-        run.use_link(breath());
-        run.add_save_target(1);
-        run.add_save_target(2);
-        run.edit_amount("5-".into());
-        run.disarm();
-        let dir = tempfile::tempdir().unwrap();
-        let campaign = stored(&mut run, dir.path());
-        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
-        run.recover(&mut drafts);
-        run.choose(1, "Correct “5-”");
+            let mut run = started();
+            run.use_link(breath());
+            run.add_save_target(1);
+            run.add_save_target(2);
+            run.edit_amount("5-".into());
+            run.disarm();
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = stored(&mut run, dir.path());
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+            run.recover(&mut drafts);
+            run.choose(1, "Correct “5-”");
             run.edit_amount(words.into());
             run.recover(&mut drafts);
             assert_eq!(run.amount(), words);
@@ -4239,7 +4245,13 @@ mod tests {
         assert_eq!(run.undo_label(), "Undo: spend Gaze DC 17 on Guard 1");
         assert_eq!(run.last_log(), "Guard 1: Gaze DC 17: 2 of 3 left.");
         let effects = super::super::view::other_effects(run.row(ACTOR), |_| None);
-        assert_eq!(effects, [(0, "Gaze DC 14 3 of 3".to_owned()), (1, "Gaze DC 17 2 of 3".to_owned())]);
+        assert_eq!(
+            effects,
+            [
+                (0, "Gaze DC 14 3 of 3".to_owned()),
+                (1, "Gaze DC 17 2 of 3".to_owned())
+            ]
+        );
         run.undo();
         assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 3 of 3"]);
         run.redo();
@@ -4261,9 +4273,11 @@ mod tests {
         let row = run.fixture_row(1);
         row.conditions = super::super::effect::from_stat_block(body);
         Arc::make_mut(&mut row.definition).body = body.into();
-        let results = |run: &Run| [0, 1].map(|at| {
-            super::super::effect::rolled_now(run.state(), 1, &run.row(1).conditions[at])
-        });
+        let results = |run: &Run| {
+            [0, 1].map(|at| {
+                super::super::effect::rolled_now(run.state(), 1, &run.row(1).conditions[at])
+            })
+        };
         run.play(Command::Counter(1, 1, Move::Recharge));
         run.faces([6]);
         run.play(Command::Next);
@@ -4934,8 +4948,14 @@ mod tests {
                 let path = run.path().unwrap();
                 let bytes = std::fs::read(path).unwrap();
                 let mut old: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                old["state"].as_object_mut().unwrap().remove("turn_counters");
-                for (kind, bytes) in [("resumed", bytes), ("converted", serde_json::to_vec(&old).unwrap())] {
+                old["state"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("turn_counters");
+                for (kind, bytes) in [
+                    ("resumed", bytes),
+                    ("converted", serde_json::to_vec(&old).unwrap()),
+                ] {
                     splat_campaign::file_batch::outside::write(path, bytes).unwrap();
                     let mut resumed = Run::open(path, campaign).unwrap();
                     resumed.content.clone_from(&index);
@@ -4945,8 +4965,15 @@ mod tests {
                     resumed.disarm();
                     resumed.play(Command::Note(2, "Unrelated".into()));
                     resumed.save().unwrap();
-                    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-                    assert_eq!(saved["state"]["turn_counters"]["paid"].as_array().unwrap().len(), 1);
+                    let saved: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                    assert_eq!(
+                        saved["state"]["turn_counters"]["paid"]
+                            .as_array()
+                            .unwrap()
+                            .len(),
+                        1
+                    );
                     resumed.play(Command::Next);
                     roll(&mut resumed);
                     is(&resumed, later, starts, "after advancing the resumed turn");

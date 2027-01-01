@@ -866,7 +866,11 @@ impl Run {
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
     pub(super) fn amount_draft(&self, row: Option<&String>, held: &[Number]) -> Vec<Number> {
         let mut waits = self.waits_for(row);
-        if let Some(cast) = self.waiting.as_ref().filter(|cast| self.as_undo_left_it(cast)) {
+        if let Some(cast) = self
+            .waiting
+            .as_ref()
+            .filter(|cast| self.as_undo_left_it(cast))
+        {
             waits.retain(|number| !cast.is_of(number.id));
         }
         waits.extend(held.iter().filter(|number| number.row.as_ref() == row));

@@ -489,10 +489,10 @@ impl Run {
             None => {
                 // Travel keeps the current outcomes, but a cached file can predate an ending.
                 let target = &step.rest[usize::from(forward)];
-                let kept = step
-                    .file
-                    .clone()
-                    .filter(|_| target.past_outcomes == state.past_outcomes && target.turn_counters == state.turn_counters);
+                let kept = step.file.clone().filter(|_| {
+                    target.past_outcomes == state.past_outcomes
+                        && target.turn_counters == state.turn_counters
+                });
                 self.write_state(&state, kept)
             }
         };

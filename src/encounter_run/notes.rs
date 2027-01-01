@@ -18,7 +18,11 @@ pub struct Note {
 
 /// Open a place without changing the fight or the targets in Amount.
 pub enum Link {
-    ReviewSave { key: String, name: String, number: u64 },
+    ReviewSave {
+        key: String,
+        name: String,
+        number: u64,
+    },
     Folder(std::path::PathBuf),
 }
 

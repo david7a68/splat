@@ -118,7 +118,12 @@ fn render_notes(
                             run.page.scroll = true;
                             let full = crate::encounter_run::rolling::Share::Full;
                             let item = super::roster::ruling_id(&key, number, full);
-                            kit::menu::open_item(super::roster::row_menu_id(&key), item, window, cx);
+                            kit::menu::open_item(
+                                super::roster::row_menu_id(&key),
+                                item,
+                                window,
+                                cx,
+                            );
                             cx.notify();
                         })));
                 }

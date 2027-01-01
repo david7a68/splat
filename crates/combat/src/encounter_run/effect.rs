@@ -79,7 +79,9 @@ impl super::Participant {
             Condition::Effect(e) if e.name == name => e.from.clone(),
             _ => None,
         };
-        let Some(source) = printed(condition) else { return name.to_owned() };
+        let Some(source) = printed(condition) else {
+            return name.to_owned();
+        };
         let same: Vec<_> = self.conditions.iter().filter_map(printed).collect();
         if same.len() < 2 {
             return name.to_owned();
@@ -87,11 +89,16 @@ impl super::Participant {
         // A repeated DC or an attack with the same bonus still has its own printed place.
         let dcs = action_dcs(&self.definition.body);
         if let Some(dc) = dcs.get(&source)
-            && !same.iter().any(|other| *other != source && dcs.get(other) == Some(dc))
+            && !same
+                .iter()
+                .any(|other| *other != source && dcs.get(other) == Some(dc))
         {
             return format!("{name} DC {dc}");
         }
-        let at = same.iter().position(|other| *other == source).unwrap_or_default();
+        let at = same
+            .iter()
+            .position(|other| *other == source)
+            .unwrap_or_default();
         format!("{name} · {} of {}", at + 1, same.len())
     }
 }
@@ -105,10 +112,12 @@ fn action_dcs(body: &str) -> std::sync::Arc<BTreeMap<String, i64>> {
         let shown = splat_content::content::written::shown(body);
         let dcs = ActionPlace::in_body(&shown).filter_map(|(place, words)| {
             let plain = words.replace(['*', '_'], "");
-            dice_text::find(&plain, "").into_iter().find_map(|roll| match roll.link {
-                RollLink::SaveDc { dc, .. } => Some((place.source(), dc)),
-                _ => None,
-            })
+            dice_text::find(&plain, "")
+                .into_iter()
+                .find_map(|roll| match roll.link {
+                    RollLink::SaveDc { dc, .. } => Some((place.source(), dc)),
+                    _ => None,
+                })
         });
         Arc::new(dcs.collect())
     })
@@ -203,14 +212,25 @@ impl TurnCounters {
     /// printed counter explains the whole line and its remaining count still agrees.
     pub(super) fn from_log(state: &State) -> Self {
         let mut found = Self::default();
-        let lines = state.log.iter().rev().take_while(|line| super::turn_in(line).is_none());
+        let lines = state
+            .log
+            .iter()
+            .rev()
+            .take_while(|line| super::turn_in(line).is_none());
         let lines: BTreeSet<_> = lines.map(String::as_str).collect();
         for (row, p) in state.participants.iter().enumerate() {
             let who = p.shown_name();
             for condition in &p.conditions {
-                let Condition::Effect(effect) = condition else { continue };
+                let Condition::Effect(effect) = condition else {
+                    continue;
+                };
                 let name = &effect.name;
-                if p.conditions.iter().filter(|other| other.name() == name).count() != 1 {
+                if p.conditions
+                    .iter()
+                    .filter(|other| other.name() == name)
+                    .count()
+                    != 1
+                {
                     continue;
                 }
                 match effect.time {
@@ -223,7 +243,11 @@ impl TurnCounters {
                     }
                     Time::Recharge { spent, .. } if state.current() == Some(row) => {
                         let roll = format!("{name}{ROLLED}");
-                        if state.said.iter().any(|line| line.starts_with(&roll) && line.ends_with(rolled_to(spent))) {
+                        if state
+                            .said
+                            .iter()
+                            .any(|line| line.starts_with(&roll) && line.ends_with(rolled_to(spent)))
+                        {
                             found.recharges.insert(effect.source(), spent);
                         }
                     }
@@ -237,16 +261,25 @@ impl TurnCounters {
 
 impl Effect {
     fn source(&self) -> String {
-        self.from.clone().unwrap_or_else(|| format!("typed {}", self.name))
+        self.from
+            .clone()
+            .unwrap_or_else(|| format!("typed {}", self.name))
     }
 }
 
 /// The start of this turn rolled the recharge, and the action still has that result.
 pub fn rolled_now(state: &State, row: usize, condition: &Condition) -> bool {
-    let Condition::Effect(effect) = condition else { return false };
-    let Time::Recharge { spent, .. } = effect.time else { return false };
-    state.current() == Some(row) && state.turn_counters.as_ref()
-        .is_some_and(|turn| turn.recharges.get(&effect.source()) == Some(&spent))
+    let Condition::Effect(effect) = condition else {
+        return false;
+    };
+    let Time::Recharge { spent, .. } = effect.time else {
+        return false;
+    };
+    state.current() == Some(row)
+        && state
+            .turn_counters
+            .as_ref()
+            .is_some_and(|turn| turn.recharges.get(&effect.source()) == Some(&spent))
 }
 
 const NO_COUNTER: &str = "That effect has no uses or recharge.";
@@ -478,7 +511,9 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
                     &mut state.random,
                 )?
             {
-                if stepped.1 && key == whose && edge == Edge::Start
+                if stepped.1
+                    && key == whose
+                    && edge == Edge::Start
                     && let Time::Recharge { spent, .. } = effect.time
                     && let Some(turn) = &mut state.turn_counters
                 {
@@ -545,7 +580,8 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     }
     let mut printed = std::collections::HashSet::new();
     for (place, paragraph) in ActionPlace::in_body(body) {
-        let plain = splat_content::content::dice_text::numbered(paragraph).1
+        let plain = splat_content::content::dice_text::numbered(paragraph)
+            .1
             .trim_start_matches(['>', ' ', '-', '*', '_'])
             .replace(['*', '_'], "");
         let title = plain.split_once(". ").or_else(|| plain.split_once(".\n"));

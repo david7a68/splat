@@ -926,7 +926,9 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.click(&review);
     shell.expect_words("Save needed for 8 damage · Ember Cultist, Ember Burst");
     shell.expect_unclipped(Query::menu("Full: apply 8 damage"));
-    shell.expect_accessible_focus("Save needed for 8 damage · Ember Cultist, Ember Burst · Full: apply 8 damage");
+    shell.expect_accessible_focus(
+        "Save needed for 8 damage · Ember Cultist, Ember Burst · Full: apply 8 damage",
+    );
     shell.press("escape");
     shell.click(WOLF);
     shell.press("shift-f10");
@@ -934,7 +936,12 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.press("escape");
     shell.click(&review);
     shell.click(Query::menu("Half: apply 4 damage"));
-    assert_eq!(shell.read_run(|run| run.unapplied(index_in(run, WOLF))).as_deref(), Some("7 damage"));
+    assert_eq!(
+        shell
+            .read_run(|run| run.unapplied(index_in(run, WOLF)))
+            .as_deref(),
+        Some("7 damage")
+    );
     assert_eq!(hp(&mut shell, WOLF), wolf - 4);
     shell.expect_no_target(&review, "the corrected share was applied");
     assert_eq!(shell.read_run(|run| run.unruled(index_in(run, HERO))), left);
