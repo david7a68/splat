@@ -858,6 +858,8 @@ impl Splat {
         if list {
             self.campaigns.reload_from_disk();
         }
+        // A file can come back between scans without changing the list of saved fights.
+        self.sessions.forget_fight();
         self.check_files();
         self.read_files_again();
     }

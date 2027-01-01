@@ -14,6 +14,21 @@ impl Encounters {
         self.reading.wait();
     }
 
+    /// List real saves with settled file stamps, without waiting for the file system clock.
+    pub fn settle_run_files(&mut self, campaign: &Campaign) {
+        use std::time::{Duration, SystemTime};
+        let snapshot = self.read();
+        let folder = snapshot.runs_directory(campaign).unwrap();
+        let later = SystemTime::now() + Duration::from_secs(60);
+        snapshot
+            .runs
+            .index
+            .files()
+            .refresh(&folder, campaign.id, later)
+            .unwrap();
+        self.read_runs_again(campaign);
+    }
+
     pub fn searchable_creature(&self, name: &str) -> bool {
         let snapshot = self.snapshot.as_ref();
         snapshot.is_some_and(|snapshot| snapshot.creatures.iter().any(|c| c.name == name))

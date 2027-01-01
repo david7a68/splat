@@ -504,15 +504,39 @@ fn plain_evening_states() {
     });
     blocked(&mut shell);
     shell.click(PLAIN_PLAYED);
-    shell.update_app(|app| app.check_files());
+    let campaign = shell.campaign();
+    shell.update_app(|app| app.encounters.settle_run_files(&campaign));
     shell.settle();
-    fs::remove_file(&path).unwrap();
+    let revision = shell.read_app(|app| app.encounters.saved_runs_revision());
+    // Moving the parent leaves the file's inode and change time intact.
+    let runs = path.parent().unwrap();
+    let away = runs.with_file_name("Offline");
+    fs::rename(runs, &away).unwrap();
     shell.click(PLAIN_PLAYED);
     let why = format!("Splat cannot find {name}. It was moved or deleted outside Splat.");
     shell.capture_message("plain-evening__07-gone", ink.error, |line| {
         line.contains(&why)
     });
     blocked(&mut shell);
+    fs::rename(&away, runs).unwrap();
+    shell.press("f5");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.saved_runs_revision()),
+        revision
+    );
+    assert!(
+        hp(&mut shell, "58"),
+        "F5 retries even with the same listing"
+    );
+    shell.expect_unclipped("Whole run");
+    let before = shell.accessible("CheckBox", &xp);
+    shell.click(&xp);
+    assert_ne!(
+        shell.accessible("CheckBox", &xp)["toggled"],
+        before["toggled"]
+    );
+    shell.click(&xp);
+    fs::remove_file(&path).unwrap();
     shell.update_app(|app| app.check_files());
     shell.settle();
     let folder = path.parent().unwrap().display().to_string();
