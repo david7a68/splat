@@ -319,9 +319,10 @@ impl CopyGroup {
         let mut left = self.files.clone();
         let changed =
             |path: &str| format!("The copies of {path} changed. Check the files and try again.");
-        for key in owners {
-            let Ok(folder) = content::read_campaign(&key.root, key.owner.campaign_id()) else {
-                continue;
+        let read = |key: &RepairKey| content::read_campaign(&key.root, key.owner.campaign_id());
+        let mut check = |key: &RepairKey, folder: Result<Arc<content::Folder>, String>| {
+            let Ok(folder) = folder else {
+                return Ok(());
             };
             let claimed = folder.entries.iter().filter(|entry| {
                 self.ids.contains(&entry.id)
@@ -337,7 +338,33 @@ impl CopyGroup {
                 }
                 paths.push(Path::new(&entry.path));
             }
-            content::check_file_owners(&key.root, key.owner.campaign_id(), paths.into_iter())?;
+            content::check_file_owners(&key.root, key.owner.campaign_id(), paths.into_iter())
+        };
+
+        // Keep at most two folder reads in flight. Each reader holds a cache
+        // lock while parsing on Rayon, so run the second read outside that pool.
+        // Only the caller checks claims and ownership, in the original order.
+        let mut owners = owners.into_iter().peekable();
+        while let Some(first) = owners.next() {
+            let second = owners.next_if(|next| {
+                let (Ok(a), Ok(b)) = (first.root.canonicalize(), next.root.canonicalize()) else {
+                    return false;
+                };
+                !a.starts_with(&b) && !b.starts_with(&a)
+            });
+            let Some(second) = second else {
+                check(&first, read(&first))?;
+                continue;
+            };
+            std::thread::scope(|scope| {
+                let other = std::thread::Builder::new().spawn_scoped(scope, || read(&second));
+                check(&first, read(&first))?;
+                let result = match other {
+                    Ok(job) => job.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                    Err(_) => read(&second),
+                };
+                check(&second, result)
+            })?;
         }
         if let Some(missing) = left.iter().next() {
             return Err(changed(&missing.path));
@@ -4428,6 +4455,65 @@ mod tests {
             assert!(parsed.body.contains("# Watch captain\n"));
             assert!(parsed.body.contains("# Rook\n"));
         }
+    }
+
+    #[test]
+    fn a_copy_check_reads_each_owner_and_reports_the_first_change_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let [first, second] = ["One", "Two"].map(|name| {
+            let root = temp.path().join(name);
+            fs::create_dir(&root).unwrap();
+            RepairKey {
+                owner: OwnerKey::Package(Uuid::new_v4()),
+                root,
+            }
+        });
+        let note = note_text("Wolf", "rule", None);
+        let mut group = CopyGroup::default();
+        for (key, path) in [(&first, "Wolf.md"), (&second, "Copy.md")] {
+            fs::write(key.root.join(path), &note).unwrap();
+            let entry = Entry::parse(path, &note).unwrap();
+            group.ids.insert(entry.id);
+            group
+                .files
+                .insert(Arc::new(Claim::new(key.owner, &key.root, &entry)));
+        }
+        let check = || group.check([first.clone(), second.clone()]);
+        // reads_in includes workers. folders_walked counts only the current thread.
+        let before = content::work::folders_walked();
+        let reads = content::work::reads_in(temp.path(), || check().unwrap());
+        assert_eq!((reads.folders, reads.notes), (2, 2));
+        assert_eq!(
+            content::work::folders_walked() - before,
+            1,
+            "one independent read on the worker"
+        );
+
+        // Two visits to the same folder must still account for each file.
+        let before = content::work::folders_walked();
+        let repeated = || group.check([first.clone(), first.clone()]);
+        let reads = content::work::reads_in(temp.path(), || {
+            assert_eq!(
+                repeated().unwrap_err(),
+                "The copies of Wolf.md changed. Check the files and try again."
+            );
+        });
+        assert_eq!((reads.folders, reads.notes), (2, 2));
+        assert_eq!(content::work::folders_walked() - before, 2);
+
+        fs::write(second.root.join("Another.md"), &note).unwrap();
+        let changed = "The copies of Another.md changed. Check the files and try again.";
+        assert_eq!(check().unwrap_err(), changed);
+        // The first owner's refusal takes precedence over the new copy in the second.
+        let campaign = note_text("Other", "campaign", Some("other"));
+        fs::write(first.root.join("Campaign.md"), campaign).unwrap();
+        let ownership = content::check_package_note(&first.root, "Wolf.md").unwrap_err();
+        assert!(ownership.contains("Campaign.md"));
+        assert_eq!(check().unwrap_err(), ownership);
+        assert_eq!(
+            group.check([second.clone(), first.clone()]).unwrap_err(),
+            changed
+        );
     }
 
     #[test]
