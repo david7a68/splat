@@ -130,9 +130,10 @@ fn suggested_place(
     cx: &mut Context<SplatRoot>,
     set: impl Fn(&mut SplatRoot, Option<SuggestedPlace>) + Clone + 'static,
 ) -> gpui::Div {
+    const PLACE: &str = "world-new-place";
     let clear = set.clone();
     let menu = kit::world_type::place(
-        "world-new-place",
+        PLACE,
         kit::world_type::Place::Suggested(place),
         index,
         super::reader::new_place_choices(Uuid::nil()),
@@ -148,8 +149,14 @@ fn suggested_place(
         .gap(theme::S)
         .child(div().flex_1().min_w_0().child(menu))
         .children(place.map(|_| {
-            kit::Button::quiet("world-clear-proposed", "Clear place")
-                .on_click(kit::clicked(cx, move |root| clear(root, None)))
+            kit::Button::quiet("world-clear-proposed", "Clear place").on_click(cx.listener(
+                move |root, _, window, cx| {
+                    clear(root, None);
+                    // Clear disappears. Keep the keyboard in the form, as the picker does.
+                    kit::pane_step::request(PLACE.into(), window, cx);
+                    cx.notify();
+                },
+            ))
         }))
 }
 
