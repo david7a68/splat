@@ -5060,6 +5060,21 @@ fn selected_cards_move_and_leave_together() {
         assert_eq!(read(&mut shell, BOARD), leaves.to_string());
     }
     shell.press("escape");
+    // Remove the frame, both directions of its arrows, and nothing inside it.
+    leaves["nodes"][2] = text("one", 10, 32);
+    leaves["nodes"][3] = text("two", 200, 32);
+    leaves["edges"].as_array_mut().unwrap().push(json!({
+        "id":"returns", "fromNode":"far", "toNode":"north"
+    }));
+    write(&mut shell, BOARD, &leaves.to_string());
+    shell.focus_window_again();
+    pick_card(&mut shell, "North ferry");
+    shell.press("delete");
+    shell.expect_contains("Removed “North ferry” and 2 arrows.");
+    assert_eq!(ids(&mut shell), ["far", "one", "two"]);
+    assert!(board(&mut shell).edges().is_empty());
+    shell.click("Undo remove “North ferry” and 2 arrows");
+    assert_eq!(read(&mut shell, BOARD), leaves.to_string());
     write(&mut shell, BOARD, &shifted(-16));
     shell.focus_window_again();
     // A second Delete does not reach the cards that made the group.
@@ -9357,6 +9372,18 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.hint_at(cancel.center(), "Cancel the arrow from Clue 1");
         pan(&mut shell, 0., -60.);
         shell.expect_unclipped("Show selected card · Clue 1");
+        shell.press("escape");
+        let before = read(&mut shell, BOARD);
+        for (key, did, undo) in [("delete", "Removed", "remove"), ("ctrl-x", "Cut", "cut")] {
+            pick_card(&mut shell, "Clue 1");
+            assert_eq!(selected(&mut shell).as_deref(), Some("upper"));
+            shell.press(key);
+            shell.expect_contains(&format!("{did} “Clue 1”."));
+            let remaining = board(&mut shell);
+            assert!(remaining.card("upper").is_none() && remaining.card("lower").is_some());
+            shell.click(&*format!("Undo {undo} “Clue 1”"));
+            assert_eq!(read(&mut shell, BOARD), before);
+        }
     }
 }
 

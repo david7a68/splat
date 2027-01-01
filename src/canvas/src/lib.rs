@@ -1478,16 +1478,6 @@ impl Board {
         })
     }
 
-    /// The frame goes with its arrows. The cards in it stay.
-    pub fn remove_group(&mut self, id: &str) -> Result<(), String> {
-        self.group_name(id)?;
-        self.change(("Removed", "remove"), "group", |file| {
-            file.nodes.retain(|node| node["id"] != id);
-            file.edges
-                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
-        })
-    }
-
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
         self.connect_from(from, to, label, None)
     }

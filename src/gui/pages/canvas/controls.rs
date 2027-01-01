@@ -527,7 +527,7 @@ fn removal(root: &SplatRoot, id: &str) -> Option<String> {
 }
 
 pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
-    if super::at_revision(root, revision) {
+    if super::at_revision(root, revision) && root.pages.canvas.settle_text() {
         let ids = super::group(root, id);
         take_away(root, id, ids, ("Removed", "remove"));
     }
@@ -538,10 +538,10 @@ fn take_away(root: &mut SplatRoot, id: &str, ids: HashSet<String>, (did, verb): 
         .and_then(|board| board.card(id))
         .is_some_and(Card::is_group);
     let name = match ids.len() {
-        1 => format!("“{}”", title(root, id)),
+        1 => format!("“{}”", card_name(root, id)),
         n if group => format!(
             "“{}” and {} in it",
-            title(root, id),
+            card_name(root, id),
             crate::design::count(n - 1, "card", "cards")
         ),
         n => format!("{n} cards"),
@@ -550,12 +550,12 @@ fn take_away(root: &mut SplatRoot, id: &str, ids: HashSet<String>, (did, verb): 
     let removed = state.change(|board| {
         let count = board.remove_cards(&ids)?;
         if let Some(wrote) = &mut board.wrote {
-            wrote.words = match count {
-                0 => format!("{did} {name}."),
-                1 => format!("{did} {name} and 1 arrow."),
-                n => format!("{did} {name} and {n} arrows."),
+            let object = match count {
+                0 => name,
+                n => format!("{name} and {}", crate::design::count(n, "arrow", "arrows")),
             };
-            wrote.undo = format!("Undo {verb} {name}");
+            wrote.words = format!("{did} {object}.");
+            wrote.undo = format!("Undo {verb} {object}");
         }
         Ok(())
     });

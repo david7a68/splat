@@ -1428,14 +1428,10 @@ fn card_key_down(
             super::controls::duplicate(root, id, drag.revision);
             return true;
         }
-        CardKey::Remove if group => {
-            if !event.is_held && super::at_revision(root, drag.revision) {
-                remove_group(root, id);
-            }
-            return true;
-        }
         CardKey::Remove => {
-            super::controls::remove(root, id, drag.revision);
+            if !group || !event.is_held {
+                super::controls::remove(root, id, drag.revision);
+            }
             return true;
         }
         CardKey::Menu | CardKey::Neighbour => {
@@ -1916,14 +1912,6 @@ fn group_at<'a>(
     named.or_else(|| cards.iter().rfind(border))
 }
 
-fn remove_group(root: &mut SplatRoot, id: &str) {
-    let state = &mut root.pages.canvas;
-    if state.change(|board| board.remove_group(id)).is_some() {
-        // A second Delete must not reach a selected card.
-        state.select(None);
-    }
-}
-
 /// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
 fn arrow_rows(
     root: &mut SplatRoot,
@@ -1972,7 +1960,7 @@ fn group_menu(
     let remove = remove.key("Delete");
     let remove = remove.removal().rule_before();
     let remove = remove.on_click(seen(cx, revision, move |root| {
-        remove_group(root, &gone);
+        super::controls::remove(root, &gone, revision);
     }));
     let layer = kit::LayerMenu::new(menu);
     let part = geometry::Part::of([card]).map(Zoom::Part);

@@ -3206,7 +3206,9 @@ opens the menu. Holding an arrow key previews the move and releasing it saves th
 The note card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
-the number of cards and count the arrows in the result. Show only the last result for each canvas.
+the number of cards and count the arrows in the result. For Cut and Remove, use the pre-change name from
+**Find a card** in the result and Undo. Count both incoming and outgoing arrows, including on a group.
+Show only the last result for each canvas.
 For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
 Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
 When the DM edits a text card, hide the earlier toolbar Undo until the visit ends, even after an
