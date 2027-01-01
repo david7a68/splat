@@ -3934,7 +3934,17 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             assert!(bench.refusal().unwrap().contains("Campaign.md"));
             fs::write(&file, home).unwrap();
         }
+        let torn = campaign.path.join("Torn.md");
+        fs::write(&torn, BROKEN).unwrap();
+        let switch_offered = |bench: &Bench| bench.library.acts.newest_first().any(|act| {
+            act.undo.as_deref() == Some(undo.as_str()) && !act.offers.is_empty()
+        });
+        assert!(switch_offered(&bench));
         bench.press_offer();
+        assert!(!switch_offered(&bench), "Use the copy waits for source Undo");
+        assert!(bench.library.acts.newest_first().any(|act| act.words.contains("Torn.md")
+            && act.words.contains("Undo source change")));
+        assert_eq!(read(&torn), BROKEN);
         let wolf = note_id(&wolf).unwrap().to_string();
         assert!(ash.contains(&wolf), "{ash}");
         let now = read(&fight);
@@ -3953,12 +3963,23 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         };
         assert!(bench.undo(action).unwrap().contains("Older/Pack.md"));
         assert_eq!(bench.files(), all);
+        assert!(!switch_offered(&bench), "A refused Undo keeps the switch active");
         fs::remove_file(claim).unwrap();
         if !one_undo {
+            let repaired = group.replace("Pack", "Torn").replace(
+                &note_id(&group).unwrap().to_string(), &Uuid::new_v4().to_string());
+            fs::write(&torn, &repaired).unwrap();
             assert_eq!(bench.undo("Undo source change"), None);
             assert_eq!(read(&fight), before);
             assert_eq!(read(&pack), group);
+            assert_eq!(read(&torn), repaired);
+            assert!(switch_offered(&bench));
+            bench.press_offer();
+            assert!(read(&torn).contains(&wolf));
+            assert_eq!(bench.undo("Undo source change"), None);
+            assert_eq!(read(&torn), repaired);
         }
+        fs::remove_file(torn).unwrap();
         fs::write(&file, read(&file) + prose).unwrap();
         // Refusing the settings write must leave the package, choice and roster Undos live.
         let saved = fs::read(&settings).unwrap();

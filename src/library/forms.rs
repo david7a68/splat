@@ -683,7 +683,7 @@ impl Library {
         self.may_undo(&[])?;
         copied.check(campaigns)?;
         if copied.rosters.borrow().is_some() {
-            return Err("The encounters and groups use the copy already.".into());
+            return Err("Choose Undo source change before you try again.".into());
         }
         let Some(campaign) = campaigns.active_campaign() else {
             return Ok(());
@@ -696,6 +696,7 @@ impl Library {
                     self.may_change(files)
                 })?;
         let words = match names.len() {
+            0 if !unread.is_empty() => "No encounter or group changed.".to_owned(),
             0 => "No encounter or group uses the entries of the original package.".to_owned(),
             _ => format!(
                 "These encounters and groups now use the copy: {}. Their names, counts and changes stay.",
@@ -715,6 +716,14 @@ impl Library {
             }
             return Ok(());
         }
+        // The original offer belongs to this registration. While its switch
+        // stands, only Undo can put back the sources needed for another try.
+        let owner = package_object(id);
+        let offer = self.acts.newest_first().find(|act| act.object == owner)
+            .and_then(|act| Some((act.id, act.offers.first()?.clone())));
+        if let Some((_, (label, _))) = &offer {
+            self.acts.withdraw(&owner, label);
+        }
         let files = edits.paths();
         *copied.rosters.borrow_mut() = Some(edits);
         self.wrote();
@@ -731,13 +740,20 @@ impl Library {
                     edits.undo()?;
                 }
                 *rosters = None;
+                if let Some((registration, button)) = &offer
+                    && let Some(act) = library.acts.show_result(*registration)
+                {
+                    act.offers.push(button.clone());
+                }
                 library.acts.changed(unread_object(id));
                 library.wrote();
                 Ok(())
             },
         );
         if let Some(unread) = unread {
-            self.acts.warn(unread_object(id), unread);
+            self.acts.warn(unread_object(id), format!(
+                "{unread} After repair, choose Undo source change. Then use the copy again."
+            ));
         }
         Ok(())
     }
