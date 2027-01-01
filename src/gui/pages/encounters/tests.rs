@@ -6213,10 +6213,8 @@ fn browse_loot_sources() {
                 let bar = shell.expect_unclipped("Window results");
                 assert!(!bar.intersects(&items), "{bar:?} over loot items {items:?}");
             }
-            assert!(
-                shell.whole_rows("loot-suggest-item:") > 0,
-                "items in a creature row"
-            );
+            let creature_rows = shell.whole_rows("loot-suggest-item:");
+            assert!(creature_rows > 0, "items in a creature row");
             if shell.size().width == px(1200.) {
                 let before = loot(shell);
                 let held = shell.read_app(|app| app.encounters.loot(&key));
@@ -6271,10 +6269,16 @@ fn browse_loot_sources() {
             );
             shell.press("ctrl-z");
             assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), held);
-            (rows, width)
+            (rows, width, creature_rows)
         },
     );
     assert!(visible.compact.1 < visible.desktop.1 && visible.desktop.1 <= visible.full_4k.1);
+    assert!(
+        visible.tall.2.min(visible.full_4k.2) >= 8
+            && visible.tall.2 > visible.desktop.2
+            && visible.full_4k.2 > visible.desktop.2,
+        "a taller roster shows more items for the same creature: {visible:?}"
+    );
     let visible = visible.map(|v| v.0);
     assert!(
         visible.minimum > 0

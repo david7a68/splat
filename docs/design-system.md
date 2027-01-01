@@ -4180,7 +4180,10 @@ the key presses: `Add as text`, or `Add` of the chosen row. The first Escape clo
 words. The next one leaves the editor. A letter or Down opens the suggestions again. The field stays in the roster.
 Its hint explains where to edit a creature’s loot. The suggestions end with `Roll on a table…` for the
 campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
-the place of the finder and of the stat block beside it (`EdgeColumn::spans`), so the roster does not move.
+the place of the finder and of the stat block beside it (`EdgeColumn::spans`) for encounter loot when
+there is room, so the roster does not move. In a creature row or a single column, keep the picker with
+its owner. Give the full item list half the roster height, with room for at least six choices. Keep
+quick suggestions to six items.
 In `All items…`, show a single selected rarity by name and several by count. When no item matches
 with the filter on, offer `Clear rarity` beside the result. Keep the search and quantity.
 In item suggestions, show the source once in the detail line. For items with the same name from one

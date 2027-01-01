@@ -970,15 +970,19 @@ fn all_items(
         Some(kit::list::Item::custom(suggestion.title, row))
     };
     let id = list.id("results");
-    // A short list fits in the roster. Let the roster scroll it so that the
-    // previous search's scroll position cannot hide the only match.
-    if inline && count <= QUICK_ITEMS {
-        let rows = (0..count).filter_map(|at| draw(at, cx)).collect();
-        let items = keys.column(id, "Loot items", root, rows, window, cx);
-        return (head, None, div().child(items));
-    }
     let frame = if inline {
-        div().h(kit::KeyList::height_for_rows(item_height(), QUICK_ITEMS))
+        // Leave half the roster for the creature, its loot and the search.
+        // Even in a short pane, show at least as many items as the suggestions.
+        let height = root.pages.encounters.roster_scroll.bounds().size.height;
+        let capacity = ((height * 0.5 / item_height()) as usize).max(QUICK_ITEMS);
+        if count <= capacity {
+            // Let the roster scroll short lists. A previous search's scroll
+            // position must never hide the only match.
+            let rows = (0..count).filter_map(|at| draw(at, cx)).collect();
+            let items = keys.column(id, "Loot items", root, rows, window, cx);
+            return (head, None, div().child(items));
+        }
+        div().h(kit::KeyList::height_for_rows(item_height(), capacity))
     } else {
         div().size_full()
     };
