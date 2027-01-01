@@ -518,6 +518,13 @@ impl Transcript {
     }
 
     fn append(&mut self, at: u64, text: &str) {
+        // An editor may have saved the correction without the final line break.
+        if !self.body.is_empty() && !self.body.ends_with("\n\n") {
+            if !self.body.ends_with('\n') {
+                self.body.push('\n');
+            }
+            self.body.push('\n');
+        }
         let (hours, minutes, seconds) = (at / 3600, (at / 60) % 60, at % 60);
         self.body.push_str(&format!(
             "## {hours:02}:{minutes:02}:{seconds:02}\n\n{text}\n\n"
@@ -1641,7 +1648,7 @@ mod tests {
         assert_eq!(Transcript::read(&recording), Some(started));
         let mine = "tags: [bridge] # keep this\nnotes: |\n  A ford.\n  At dusk.\n";
         let edited = text.replacen("---\n", &format!("---\n{mine}"), 1);
-        fs::write(&raw, edited.replace('\n', "\r\n")).unwrap();
+        fs::write(&raw, edited.trim_end().replace('\n', "\r\n")).unwrap();
         let (url, seen) = serve(vec![
             speech("Second part."),
             speech("Third part."),
@@ -1661,6 +1668,7 @@ mod tests {
             "Continue must keep the DM’s properties"
         );
         assert!(!sent[2].1.contains("A ford."), "properties stay local");
+        assert_eq!(crate::sessions::parts_of(&whole).len(), 3, "each time is a heading");
         assert!(whole.contains("## 00:00:00\n\nCorrected by the DM.\n\n## 00:10:00\n\nSecond"));
         assert!(whole.contains("## 00:20:00\n\nThird part.") && !whole.contains('\r'));
         assert_eq!(transcript_short_of(&recording), None);
