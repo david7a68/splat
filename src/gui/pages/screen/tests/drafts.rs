@@ -137,11 +137,21 @@ fn a_draft_names_its_tab_and_outlives_it() {
 /// A removed copy and a tile moved into its space have the same tab ids.
 #[test]
 fn moving_into_a_copy_keeps_both_settings_drafts() {
-    move_into_copy("screen-drafts-copy", false);
-    move_into_copy("screen-drafts-after-reset", true);
+    move_into_copy("screen-drafts-copy", CopyDrafts::BeforeMove);
+    move_into_copy("screen-drafts-after-reset", CopyDrafts::AfterReset);
+    move_into_copy(
+        "screen-drafts-reformatted",
+        CopyDrafts::AfterReformatAndReset,
+    );
 }
 
-fn move_into_copy(name: &str, after_reset: bool) {
+enum CopyDrafts {
+    BeforeMove,
+    AfterReset,
+    AfterReformatAndReset,
+}
+
+fn move_into_copy(name: &str, when: CopyDrafts) {
     use crate::screen::TileKey;
     let mut shell = Shell::small(name, Seed::Campaign);
     shell.click("DM screen");
@@ -166,7 +176,7 @@ fn move_into_copy(name: &str, after_reset: bool) {
             root.pages.screen.loaded().edits.extend(drafts(tile, words));
         });
     };
-    if !after_reset {
+    if matches!(when, CopyDrafts::BeforeMove) {
         for (tile, words) in [(&original, "  First  "), (&removed, "  Second  ")] {
             park(&mut shell, tile, words);
             shell = shell.reopen(name);
@@ -208,9 +218,14 @@ fn move_into_copy(name: &str, after_reset: bool) {
             sent
         })
     };
-    if after_reset {
+    if !matches!(when, CopyDrafts::BeforeMove) {
         // Neither tile has a draft when the move chooses its destination key.
         shell.update_and_notify(|root| root.app.screen.remove_tile(&removed).unwrap());
+        if matches!(when, CopyDrafts::AfterReformatAndReset) {
+            // An editor saves the same layout without the final newline.
+            let text = shell.screen_file().read_to_string().unwrap();
+            write_screen(&mut shell, text.strip_suffix('\n').unwrap());
+        }
         let sent = send(&mut shell, &original, &copy);
         shell.settle();
         shell.click("Put the layout back");

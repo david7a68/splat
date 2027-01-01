@@ -565,7 +565,11 @@ impl DmScreen {
             self.key_run = None;
             self.original = None;
             self.order.clear();
-            self.owners.clear();
+            // Arrange can still reset after an outside save of the same layout.
+            // The visit can bring back a tile even after its own Undo ends.
+            if self.visit.is_none() {
+                self.owners.clear();
+            }
             self.refused.clear();
             self.take(bytes);
         } else if self.read.is_err() {
