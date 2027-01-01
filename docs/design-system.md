@@ -4610,6 +4610,8 @@ counter that is full does not show in the roster. The row's menu has the same mo
 A recharge or daily limit belongs to the action that lists it. When two actions have the same name,
 the card and the roll use the paragraph and list item to find the right counter. The title, shortcut,
 highlight and repeat use that same place, even if the dice match. Copies of the whole rule share one place.
+For counters with the same name, show the DC when it distinguishes them. Otherwise number them in printed
+order. Use that label on the roster, card controls, menu, Conditions, Log and Undo.
 The first roll or ruling spends the use, even when the DM stops the action and later chooses Full or Half
 on a target’s row. A correction keeps the original action. Its other targets share the cost and cannot
 restart concentration after it ends. An action with a recharge or with uses per day spends one, and one under

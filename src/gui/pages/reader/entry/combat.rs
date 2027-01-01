@@ -47,7 +47,7 @@ pub(crate) struct Card {
     state: Rc<RefCell<Position>>,
     sections: Vec<&'static str>,
     /// With each: this turn rolled its recharge.
-    counters: Vec<(Condition, bool)>,
+    counters: Vec<(Condition, String, bool)>,
     change: OnChange,
 }
 
@@ -78,17 +78,17 @@ impl Reading {
 
     pub(crate) fn card(
         &self,
-        conditions: &[Condition],
+        participant: &crate::encounter_run::Participant,
         rolled: impl Fn(&Condition) -> bool,
         change: impl Fn(&Change, &mut Window, &mut App) + 'static,
     ) -> Card {
-        let counters = conditions.iter();
+        let counters = participant.conditions.iter();
         Card {
             state: self.state.clone(),
             sections: Vec::new(),
             counters: counters
                 .filter(|c| matches!(c.time(), Some(Time::Uses { .. } | Time::Recharge { .. })))
-                .map(|c| (c.clone(), rolled(c)))
+                .map(|c| (c.clone(), participant.counter_label(c), rolled(c)))
                 .collect(),
             change: Rc::new(change),
         }
@@ -207,9 +207,8 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
 
 pub(super) fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     let card = out.view.combat.as_ref()?;
-    let of_source = |(c, _): &&(Condition, bool)| matches!(c, Condition::Effect(e) if e.from.as_deref() == Some(source));
-    let (condition, rolled) = card.counters.iter().find(of_source)?;
-    let name = condition.name();
+    let of_source = |(c, _, _): &&(Condition, String, bool)| matches!(c, Condition::Effect(e) if e.from.as_deref() == Some(source));
+    let (condition, name, rolled) = card.counters.iter().find(of_source)?;
     let button = |restore: bool, words: String, label: String| {
         let id = format!("counter-{source}-{restore}");
         let change = card.change.clone();

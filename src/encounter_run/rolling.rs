@@ -455,7 +455,7 @@ fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
     use super::effect::Time;
     let mut counters = Vec::new();
     for condition in &p.conditions {
-        let name = condition.name();
+        let name = p.counter_label(condition);
         let mut add = |words: String, press| {
             counters.push((words, RowChoice::Counter(press, condition.clone())));
         };
@@ -4225,6 +4225,33 @@ mod tests {
         Arc::make_mut(&mut row.definition).body = body.into();
         roll(&mut run, "Gaze DC 17");
         assert_eq!(left(&run), ["Gaze ready", "Gaze 2 of 3"]);
+
+        // Manual spends must identify the same place as the action on the card.
+        let mut run = started();
+        let body = "Gaze (3/Day). Wisdom Saving Throw: DC 14.\n\nGaze (3/Day). Wisdom Saving Throw: DC 17.";
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let spend = |dc| format!("Gaze DC {dc} · Spend one use (3 of 3 left)");
+        assert!(run.choice(ACTOR, &spend(14)).is_some());
+        run.choose(ACTOR, &spend(17));
+        assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 2 of 3"]);
+        assert_eq!(run.undo_label(), "Undo: spend Gaze DC 17 on Guard 1");
+        assert_eq!(run.last_log(), "Guard 1: Gaze DC 17: 2 of 3 left.");
+        let effects = super::super::view::other_effects(run.row(ACTOR), |_| None);
+        assert_eq!(effects, [(0, "Gaze DC 14 3 of 3".to_owned()), (1, "Gaze DC 17 2 of 3".to_owned())]);
+        run.undo();
+        assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 3 of 3"]);
+        run.redo();
+        run.choose(ACTOR, "Refill Gaze DC 17");
+        assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 3 of 3"]);
+
+        let body = "Gaze (3/Day). Wisdom Saving Throw: DC 14.\n\nGaze (3/Day). Dexterity Saving Throw: DC 14.";
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        run.choose(ACTOR, "Gaze · 1 of 2 · Spend one use (3 of 3 left)");
+        assert_eq!(left(&run), ["Gaze 2 of 3", "Gaze 3 of 3"]);
     }
 
     #[test]

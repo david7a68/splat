@@ -70,18 +70,61 @@ pub enum Move<'a> {
 /// The Log's line of a move, and whether it rolled a recharge.
 pub type Stepped = (String, bool);
 
+impl super::Participant {
+    /// Keep the printed name for rules and matching. Identify namesakes wherever the DM
+    /// can spend or restore one, including the Log and the name of the Undo step.
+    pub fn counter_label(&self, condition: &Condition) -> String {
+        let name = condition.name();
+        let printed = |c: &Condition| match c {
+            Condition::Effect(e) if e.name == name => e.from.clone(),
+            _ => None,
+        };
+        let Some(source) = printed(condition) else { return name.to_owned() };
+        let same: Vec<_> = self.conditions.iter().filter_map(printed).collect();
+        if same.len() < 2 {
+            return name.to_owned();
+        }
+        // A repeated DC or an attack with the same bonus still has its own printed place.
+        let dcs = action_dcs(&self.definition.body);
+        if let Some(dc) = dcs.get(&source)
+            && !same.iter().any(|other| *other != source && dcs.get(other) == Some(dc))
+        {
+            return format!("{name} DC {dc}");
+        }
+        let at = same.iter().position(|other| *other == source).unwrap_or_default();
+        format!("{name} · {} of {}", at + 1, same.len())
+    }
+}
+
+fn action_dcs(body: &str) -> std::sync::Arc<BTreeMap<String, i64>> {
+    use splat_content::content::dice_text::{self, RollLink};
+    use splat_content::memo::Memo;
+    use std::sync::Arc;
+    static DCS: Memo<Arc<BTreeMap<String, i64>>> = Memo::new(128);
+    DCS.get_or(&[body.as_bytes()], || {
+        let shown = splat_content::content::written::shown(body);
+        let dcs = ActionPlace::in_body(&shown).filter_map(|(place, words)| {
+            let plain = words.replace(['*', '_'], "");
+            dice_text::find(&plain, "").into_iter().find_map(|roll| match roll.link {
+                RollLink::SaveDc { dc, .. } => Some((place.source(), dc)),
+                _ => None,
+            })
+        });
+        Arc::new(dcs.collect())
+    })
+}
+
 impl Effect {
     /// A turn moves an effect only at its clock's turn and edge. `None`: nothing changed.
     pub fn step(
         &mut self,
         bearer: &str,
         who: &str,
+        name: &str,
         to: Move<'_>,
         random: &mut Random,
     ) -> Result<Option<Stepped>, String> {
-        let Effect {
-            name, clock, time, ..
-        } = self;
+        let Effect { clock, time, .. } = self;
         let to = match to {
             Move::Turn { edge, whose } => {
                 let (by, at) = match clock {
@@ -298,12 +341,16 @@ impl Condition {
     }
 
     pub fn words(&self) -> String {
+        self.words_as(self.name())
+    }
+
+    pub fn words_as(&self, name: &str) -> String {
         match self.count() {
             Some(count) if self.rounds() && !count.starts_with(|c: char| c.is_ascii_digit()) => {
-                format!("{} · {count}", self.name())
+                format!("{name} · {count}")
             }
-            Some(count) => format!("{} {count}", self.name()),
-            None => self.name().to_owned(),
+            Some(count) => format!("{name} {count}"),
+            None => name.to_owned(),
         }
     }
 
@@ -396,10 +443,11 @@ pub fn press(
     let p = state.participants.get_mut(index);
     let p = p.ok_or("Participant is missing.")?;
     let (key, name) = (p.key.clone(), p.shown_name());
+    let label = p.counter_label(p.conditions.get(at).ok_or(NO_COUNTER)?);
     let Some(Condition::Effect(effect)) = p.conditions.get_mut(at) else {
         return Err(NO_COUNTER.into());
     };
-    let stepped = effect.step(&key, &name, to, &mut state.random)?;
+    let stepped = effect.step(&key, &name, &label, to, &mut state.random)?;
     stepped.ok_or_else(|| NO_COUNTER.into())
 }
 
@@ -416,11 +464,13 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     let rows = rows.filter(|(row, p)| order.contains(row) && (acts || p.key != whose));
     for (_, p) in rows {
         let (key, name) = (p.key.clone(), p.shown_name());
-        for condition in &mut p.conditions {
-            if let Condition::Effect(effect) = condition
+        for at in 0..p.conditions.len() {
+            let label = p.counter_label(&p.conditions[at]);
+            if let Condition::Effect(effect) = &mut p.conditions[at]
                 && let Some(stepped) = effect.step(
                     &key,
                     &name,
+                    &label,
                     Move::Turn {
                         edge,
                         whose: &whose,
@@ -835,7 +885,8 @@ mod tests {
                 panic!("{typed} is an effect");
             };
             for (to, count, line) in moves {
-                let step = effect.step("drake", "Drake", *to, &mut random);
+                let label = effect.name.clone();
+                let step = effect.step("drake", "Drake", &label, *to, &mut random);
                 let said = step.map(|step| step.map_or(String::new(), |(line, _)| line));
                 let said = said.unwrap_or_else(|refused| refused);
                 let words = Condition::Effect(effect.clone()).words();

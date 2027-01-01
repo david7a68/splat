@@ -437,8 +437,8 @@ fn counter(
     use effect::Move;
     let p = next.participants.get(index);
     let p = p.ok_or("Participant is missing.")?;
-    let what = p.conditions.get(at).map_or("an effect", Condition::name);
-    let (who, what) = (p.shown_name(), what.to_owned());
+    let what = p.counter_label(p.conditions.get(at).ok_or("Condition is missing.")?);
+    let who = p.shown_name();
     let (line, rolled) = effect::press(next, index, at, press)?;
     let on = |act: &str| StepWords::on(format!("{act} {what}"), format!(" on {who}"));
     let did = match press {
@@ -703,10 +703,11 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             if at >= p.conditions.len() {
                 return Err("Condition is missing.".into());
             }
+            let label = p.counter_label(&p.conditions[at]);
             let old = p.conditions.remove(at);
             let label = match view::exhaustion(old.name()) {
                 Some(level) => did(format!("exhaustion {level} → 0"), "on"),
-                None => did(format!("remove {}", old.name()), "from"),
+                None => did(format!("remove {label}"), "from"),
             };
             (label, String::new())
         }

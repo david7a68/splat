@@ -1327,7 +1327,7 @@ fn compact_condition(base: &str, name: &str) -> Option<String> {
 
 fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<Part> {
     let c = colors();
-    let (name, who) = (condition.name().to_owned(), p.shown_name());
+    let (name, who) = (p.counter_label(condition), p.shown_name());
     let color = c.participant.condition;
     let count = match condition.time() {
         Some(Time::Recharge { spent: true, .. }) if rolled => Some(STILL_SPENT.to_owned()),
