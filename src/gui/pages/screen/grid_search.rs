@@ -53,11 +53,9 @@ fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Co
     }
 }
 
-pub(super) fn dialog(
-    root: &mut SplatRoot,
-    window: &gpui::Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+/// A write can read a new layout before the next draw. Only a dialog that can
+/// still open on its destination can show the refusal.
+pub(super) fn current(root: &mut SplatRoot) -> Option<&mut Search> {
     let grid = match &root.pages.screen.grid_search.as_ref()?.dest {
         Destination::Tile(key, _) => root.app.screen.tile(key).map(|_| key.grid.clone()),
         Destination::NewTile(grid, _) => Some(grid.clone()),
@@ -66,6 +64,14 @@ pub(super) fn dialog(
         root.pages.screen.grid_search = None;
         return None;
     }
+    Some(&mut root.pages.screen.grid_search.as_mut()?.search)
+}
+
+pub(super) fn dialog(
+    root: &mut SplatRoot,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     const SEARCH: &str = "arrange-entry-search";
     let field = entries::field(root, SEARCH, None, choose, cx)?;
     let search = &mut root.pages.screen.grid_search.as_mut()?.search;

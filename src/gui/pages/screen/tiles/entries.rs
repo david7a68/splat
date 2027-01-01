@@ -189,7 +189,7 @@ fn search_at<'a>(
 ) -> Option<&'a mut Search> {
     match tile {
         Some(key) => root.pages.screen.tile(key, cx).tabs.search.as_mut(),
-        None => Some(&mut root.pages.screen.grid_search.as_mut()?.search),
+        None => super::super::grid_search::current(root),
     }
 }
 
@@ -630,6 +630,8 @@ pub(crate) fn finish_pin(
             let revision = screen.revision();
             if let Some(search) = search_at(root, search, cx) {
                 search.refuse(index, id, Some(Refusal::Grid(revision, why)));
+            } else {
+                super::super::refuse(root, why);
             }
             None
         }

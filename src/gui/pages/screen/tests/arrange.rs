@@ -675,6 +675,31 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     shell.expect_no_target("id:arrange-entry-search", "the search ends");
     file.expect_bytes(outside.as_bytes(), "and adds nothing");
 
+    // A submitted write can discover the missing destination before the file poll.
+    let other_grid = NO_LOOKUP.replace(r#""id": "table""#, r#""id": "other""#);
+    let answers = [("Add tab", &outside), ("Add tile", &other_grid)].map(|(add, changed)| {
+        write_screen(&mut shell, NO_LOOKUP);
+        shell.press("alt-1");
+        if add == "Add tab" {
+            click_in(&mut shell, "party", add);
+        } else {
+            shell.click(add);
+        }
+        shell.click("Entry");
+        shell.type_text("cinder wolf");
+        shell.expect_focus("Search entries to pin");
+        let entry = shell.target_starting("Cinder Wolf · NPC · Campaign");
+        shell.expect_unclipped(&entry);
+        let message = "DM screen.json changed outside Splat. Your last change was not saved.";
+        shell.expect_absent(message, "no previous refusal");
+        fs::write(&file.0, changed).unwrap();
+        shell.press("enter");
+        file.expect_bytes(changed.as_bytes(), add);
+        shell.expect_no_target("Search entries to pin", "the destination is gone");
+        painted(&mut shell).contains(message)
+    });
+    assert_eq!(answers, [true, true], "explain both Add tab and Add tile");
+
     // A tile goes into the gap under the pointer or nowhere: a sync makes the gap too small.
     let gap = |party: u16| {
         format!(

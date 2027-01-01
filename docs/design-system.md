@@ -6255,8 +6255,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - At confirmation, check that the chosen file still holds the entry. If the file is gone, name it,
   leave the grid as it was and keep the map or search open. Enter never chooses a different result
   after a scan removes the selection. If Splat cannot write `DM screen.json`, show the reason in the
-  search and keep the words and selected file for another try. In Play, if the destination tile
-  is gone or the tab to replace has changed, close the search and show the reason on the page.
+  search and keep the words and selected file for another try. In Arrange and Play, if the destination
+  grid or tile is gone or the tab to replace has changed, close the search and show the reason on the page.
   A later change of layout ends the Play search.
 - A pin to a section of a named note needs one heading of that name. Check it again when the DM pins it.
   A Section tile for this session can name a heading before the DM writes it. When the layout changed, say
