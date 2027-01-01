@@ -1,6 +1,6 @@
 //! The recorder, the processing job, and the recordings of the open session.
 use super::*;
-use crate::processing::{AudioPlan, ProcessingPlan, Replace};
+use crate::processing::{AudioPlan, JobUpdate, ProcessingPlan, Replace};
 use crate::sessions::clip::{CANCELLED, FAILED, NO_MICROPHONE};
 use crate::sessions::{Made, RecordingShown, Suggestion};
 
@@ -296,9 +296,20 @@ impl Sessions {
         }
         if let Some((job, _)) = &mut self.job {
             match job.poll() {
-                Some(result) => self.finish_job(result),
-                None => ctx.request_repaint_after(Duration::from_millis(250)),
+                JobUpdate::Done(result) => return self.finish_job(result),
+                JobUpdate::TranscriptSaved => {
+                    if self
+                        .reading
+                        .as_ref()
+                        .is_some_and(|reading| reading.made == Made::Transcript)
+                    {
+                        let path = job.recording.clone();
+                        self.refresh_reading(&path);
+                    }
+                }
+                JobUpdate::Pending => {}
             }
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 
@@ -1167,7 +1178,16 @@ impl Sessions {
             old.short_of = new.short_of;
         } else {
             new.places = old.places;
-            new.near(old.place().time);
+            if old.made == Made::Transcript
+                && old.error.is_none()
+                && new.full_text.starts_with(old.full_text.as_ref())
+                && old.part < new.parts.len()
+            {
+                // The selected part still owns its scroll. Find indexes the longer text.
+                new.show(old.part, ReadingScroll::Keep);
+            } else {
+                new.near(old.place().time);
+            }
             *old = new;
         }
     }

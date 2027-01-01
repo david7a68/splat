@@ -319,6 +319,7 @@ pub enum Pass {
 pub enum Progress {
     Reading,
     Transcribing { part: u64, of: u64 },
+    Saved { part: u64, of: u64 },
     Waiting { seconds: u64 },
     Asking { pass: Pass, seconds: u64 },
 }
@@ -336,6 +337,7 @@ impl Progress {
         match self {
             Self::Reading => "Reading the recording".into(),
             Self::Transcribing { part, of } => format!("Transcribing part {part} of {of}"),
+            Self::Saved { part, of } => format!("Saved part {part} of {of}"),
             Self::Waiting { seconds } => {
                 format!("The service is busy. Trying again in {seconds} s")
             }
@@ -1023,6 +1025,10 @@ impl Run<'_> {
             let text = answer["text"].as_str().unwrap_or(&body).trim();
             transcript.append(source.seconds_at(part), text);
             seen = Some(request.write_transcript(&transcript, model, seen.as_deref())?);
+            (self.report)(Progress::Saved {
+                part: transcript.parts_done,
+                of: transcript.parts,
+            });
         }
         Ok(transcript.body)
     }
@@ -1256,6 +1262,12 @@ enum Message {
     Done(Result<Option<String>, String>),
 }
 
+pub enum JobUpdate {
+    Pending,
+    TranscriptSaved,
+    Done(Result<Option<String>, String>),
+}
+
 pub struct Job {
     pub(crate) campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
@@ -1329,14 +1341,23 @@ impl Job {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    pub fn poll(&mut self) -> Option<Result<Option<String>, String>> {
+    pub fn poll(&mut self) -> JobUpdate {
+        // One poll can see several saves and the next speech request together.
+        let mut update = JobUpdate::Pending;
         loop {
             match self.messages.try_recv() {
-                Ok(Message::Progress(progress)) => self.progress = progress,
-                Ok(Message::Done(result)) => return Some(result),
-                Err(mpsc::TryRecvError::Empty) => return None,
+                Ok(Message::Progress(progress)) => {
+                    if matches!(progress, Progress::Saved { .. }) {
+                        update = JobUpdate::TranscriptSaved;
+                    }
+                    self.progress = progress;
+                }
+                Ok(Message::Done(result)) => return JobUpdate::Done(result),
+                Err(mpsc::TryRecvError::Empty) => return update,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    return Some(Err("The processing worker stopped. Restart Splat.".into()));
+                    return JobUpdate::Done(Err(
+                        "The processing worker stopped. Restart Splat.".into()
+                    ));
                 }
             }
         }
@@ -1380,6 +1401,17 @@ mod simulated {
     use super::*;
 
     impl Job {
+        pub fn simulate_part_saved(&self, part: u64, of: u64) {
+            let tx = self._held.as_ref().expect("a held job");
+            tx.send(Message::Progress(Progress::Saved { part, of }))
+                .unwrap();
+            tx.send(Message::Progress(Progress::Transcribing {
+                part: part + 1,
+                of,
+            }))
+            .unwrap();
+        }
+
         pub fn held(recording: PathBuf, progress: Progress) -> Self {
             let (mut job, tx) = Self::new(recording);
             job.progress = progress;
@@ -1842,7 +1874,8 @@ mod tests {
         let replacement = dir.path().join("untrimmed.wav");
         silent(&replacement, PART * 2);
         let result = run(&request, &|step| {
-            if step == (Progress::Transcribing { part: 2, of: 2 }) {
+            if step == (Progress::Saved { part: 1, of: 2 }) {
+                assert!(read(transcript_path(recording)).contains("First part."));
                 fs::rename(&replacement, recording).unwrap();
             }
         });

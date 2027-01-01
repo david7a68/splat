@@ -39,7 +39,7 @@ fn main() {
     assert_eq!(approved.audio, AudioPlan::TranscriptOnly);
     let mut job = processing::start(&ctx, request, approved, |_| Ok(()));
     let result = loop {
-        if let Some(result) = job.poll() {
+        if let processing::JobUpdate::Done(result) = job.poll() {
             break result;
         }
         std::thread::sleep(Duration::from_millis(100));

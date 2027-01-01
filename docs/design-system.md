@@ -6806,7 +6806,8 @@ the banner, the rail and the session list draw their icon and words from it.
   part count and the same reason as the row when processing must wait. If the raw transcript
   cannot be read or its part counts are invalid, name the file and ask for a repair before asking
   for service keys. Continue keeps hand-written properties, comments and corrections. Each new
-  time starts on its own line.
+  time starts on its own line. After each part is saved, update the open raw transcript, its
+  count and Find together. Keep the current part and scroll position.
   During a replacement, closing stops the job. The prompt says the saved summary and checked transcript
   stay, the first pass may have changed and `Process again…` is in the menu.
   If the replacement fails or the DM cancels it, explain even away from Session that `Continue processing` asks

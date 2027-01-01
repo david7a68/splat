@@ -7403,7 +7403,11 @@ fn process_read_and_add_markers() {
     // Which part goes out: the parts that are left, only text, or all of it.
     for (parts, words) in [(3, "parts 2 to 3"), (1, "The audio is not sent again.")] {
         let done = "transcript_parts_done: 1\ntranscript_parts";
-        std::fs::write(&raw, format!("---\n{done}: {parts}\n---\n\nA rider.")).unwrap();
+        std::fs::write(
+            &raw,
+            format!("---\n{done}: {parts}\n---\n\n## 00:00:00\n\nA rider."),
+        )
+        .unwrap();
         refresh(&mut shell);
         shell.expect_contains(words);
         let text = format!(
@@ -7440,6 +7444,30 @@ fn process_read_and_add_markers() {
             let waiting = "One recording is processed at a time.";
             assert!(!shell.has_text(|words| words.contains(waiting)));
             shell.capture_step("recording-partial__processing");
+            shell.type_in("Find in recording", "ferry");
+            shell.expect_words("No matches");
+            let saved = String::from_utf8(partial.clone())
+                .unwrap()
+                .replace("parts_done: 1", "parts_done: 2");
+            std::fs::write(
+                &raw,
+                format!("{saved}\n\n## 00:10:00\n\nThe ferry arrived."),
+            )
+            .unwrap();
+            shell.update_and_notify(|root| {
+                root.app
+                    .sessions
+                    .job_of(&recording)
+                    .unwrap()
+                    .simulate_part_saved(2, 3);
+            });
+            shell.settle();
+            shell.expect_contains("2 of 3 parts. Transcribing part 3 of 3");
+            shell.expect_words("1 of 1");
+            shell.click("Go to match");
+            shell.expect_contains("The ferry arrived.");
+            shell.expect_contains("2 of 2 · 00:10:00");
+            shell.capture_step("recording-partial__saved");
             shell.click("Back to recordings");
 
             let other = recording.with_file_name("2025-12-31 17-00.wav");
