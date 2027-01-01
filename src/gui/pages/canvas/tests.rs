@@ -1584,6 +1584,14 @@ fn obsidian_canvas_layout() {
                     assert_eq!(selected(shell).as_deref(), Some("right"));
                     shell.expect_accessible_focus("Canvas item Clues 2");
                     clear_clue(shell, "right");
+                    let clue = shell.expect_unclipped("Canvas text right");
+                    shell.click("Find a card");
+                    shell.expect_unclipped("Clues 2");
+                    let menu = probe::layout::menu_bounds().expect("Find a card is open");
+                    assert_eq!(shell.expect_unclipped("Canvas text right"), clue);
+                    assert!(!menu.intersects(&clue), "compare the selected clue at {clue:?} with the list at {menu:?}");
+                    shell.capture_step("world-canvas-obsidian__compare-right");
+                    shell.press("escape");
                 }
             }
             if shell.size().width == px(1200.) {

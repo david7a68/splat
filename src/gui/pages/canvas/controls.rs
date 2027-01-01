@@ -9,7 +9,7 @@ use splat_content::matching::choices::ChoiceList;
 use std::collections::{HashMap, HashSet};
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
-const CARDS: &str = "canvas-cards";
+pub(super) const CARDS: &str = "canvas-cards";
 pub(super) const MOVE: &str = "canvas-move-end";
 pub(super) const SIDES: [Option<Side>; 5] = [
     None,

@@ -2449,6 +2449,7 @@ fn render_card(
     let tint = card.color().map(theme::color);
     let mut frame = kit::placed(kit::v_flex(), rect)
         .id(named("card", id))
+        .children((!connecting && super::selected(root) == Some(id)).then(|| kit::layer::keep_clear(super::controls::CARDS)))
         .overflow_hidden()
         .gap(XS)
         .bg(c.raised)

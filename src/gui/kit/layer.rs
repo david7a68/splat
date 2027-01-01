@@ -37,6 +37,7 @@ pub(super) struct Layers {
     pub(super) placing_layer: bool,
     raised: bool,
     anchors: HashMap<ElementId, Anchor>,
+    keep_clear: Option<(ElementId, Bounds<Pixels>)>,
 }
 
 #[derive(Default)]
@@ -89,6 +90,18 @@ pub fn room_start(right: Pixels) -> impl IntoElement {
 pub fn room_end() -> impl IntoElement {
     super::on_prepaint(|_, _, _| {
         ROOMS.with_borrow_mut(|rooms| rooms.pop());
+    })
+}
+
+/// Mark the object being compared with the choices in this menu. Measure it
+/// after scrolling, before the deferred layer chooses its place.
+pub fn keep_clear(menu: impl Into<ElementId>) -> impl IntoElement {
+    let menu = menu.into();
+    super::on_prepaint(move |bounds, window, cx| {
+        let visible = bounds.intersect(&window.content_mask().bounds);
+        if !visible.is_empty() && super::menu::is_open(&menu, window, cx) {
+            of(window, cx).keep_clear = Some((menu, visible));
+        }
     })
 }
 
@@ -385,10 +398,26 @@ fn placed_layer(
                 _ if size.height <= below || below >= above => down,
                 _ => up,
             };
-            let position = match beside {
+            let mut position = match beside {
                 Some(beside) => beside.position(size, window),
                 None => point(x.round(), y.round()),
             };
+            if origin == Origin::Control
+                && let Some((menu, subject)) = &of(window, cx).keep_clear
+                && menu == &id
+                && Bounds::new(position, size).intersects(subject)
+            {
+                // Keep the list on the same side of the trigger and inside its pane.
+                let left = (subject.left() - size.width - XS).floor();
+                let after = (subject.right() + XS).ceil();
+                if let Some(x) = [left, after]
+                    .into_iter()
+                    .filter(|x| *x >= room.left() && *x <= right)
+                    .min_by_key(|x| (*x - position.x).abs())
+                {
+                    position.x = x;
+                }
+            }
             if at_line {
                 push_room(room.left()..room.right());
             }
@@ -445,6 +474,7 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     layers.primary = None;
     layers.new_act = None;
     layers.raised = false;
+    layers.keep_clear = None;
     layers.dialog = None;
 }
 
