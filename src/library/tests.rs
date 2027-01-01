@@ -2649,9 +2649,48 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
 
-    // A free-standing edit to the host ends the offer, even though the new
-    // file is untouched. An edit to a different rule leaves it available.
     let undo = "Undo copy Woods/Wolf.md to Test/Wolf.md";
+    // Ctrl+Z must return to the copy, not skip back to an unrelated deletion.
+    bench.write("Oak.md", rule("Oak"));
+    bench.watch();
+    bench.library.delete(bench.at("Oak.md")).unwrap();
+    bench.frame();
+    bench.open(path);
+    bench.library.campaign_links(&index);
+    bench.library.copy_linked(id, &bench.campaigns);
+    bench.frame();
+    let linked = bench.read(path);
+    let step = bench
+        .library
+        .acts
+        .of(entry::file_object(&bench.file("Wolf.md")))
+        .unwrap()
+        .id;
+    assert_eq!(bench.library.acts.next(false).unwrap().id, step);
+    bench.library.delete(bench.at(path)).unwrap();
+    bench.watch();
+    assert!(!bench.file(path).exists());
+    assert!(!bench.undos().contains(&undo));
+    let delete = bench.library.acts.next(false).unwrap().id;
+    assert_eq!(
+        design::acts::undo(
+            &mut bench as &mut World,
+            |desk| &mut desk.library().0.acts,
+            delete
+        ),
+        None
+    );
+    assert_eq!(bench.read(path), linked);
+    assert_eq!(bench.library.acts.next(false).unwrap().id, step);
+    bench.frame();
+    assert!(bench.undos().contains(&undo), "the host was restored");
+    assert_eq!(bench.library.acts.next(false).unwrap().id, step);
+    assert_eq!(bench.undo(undo), None);
+    assert_eq!(bench.files(), before);
+    assert!(bench.undos().contains(&"Undo delete Oak"));
+
+    // A free-standing edit to the host hides the offer, even though the new
+    // file is untouched. An edit to a different rule leaves it available.
     let original = bench.read(path);
     for in_editor in [true, false] {
         bench.open(path);
@@ -2659,6 +2698,7 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
         bench.library.copy_linked(id, &bench.campaigns);
         bench.frame();
         let copy = bench.read("Wolf.md");
+        let linked = bench.read(path);
         bench.write("Bear.md", rule("Bear"));
         bench.watch();
         assert!(bench.undos().contains(&undo));
@@ -2675,6 +2715,12 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
         assert_eq!(bench.read(path), edited);
         assert_eq!(bench.read("Wolf.md"), copy);
         assert!(!bench.undos().contains(&undo), "the host changed");
+        bench.write("Wolf.md", rule("Changed copy"));
+        bench.watch();
+        bench.write(path, linked);
+        bench.write("Wolf.md", copy);
+        bench.watch();
+        assert!(!bench.undos().contains(&undo), "the copy itself changed");
         bench.write(path, &original);
         fs::remove_file(bench.file("Wolf.md")).unwrap();
         bench.watch();

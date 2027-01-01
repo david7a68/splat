@@ -163,7 +163,10 @@ pub struct Reading {
     pub file: FileId,
 }
 
-type LinkedOffer = (String, Weak<crate::content_workspace::LinkedCopy>);
+type LinkedOffer = (
+    design::ResultOrder,
+    Weak<crate::content_workspace::LinkedCopy>,
+);
 
 #[derive(Default)]
 pub struct Library {
@@ -314,10 +317,12 @@ impl Library {
         words: String,
         label: String,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
-    ) {
+    ) -> design::ResultOrder {
         self.leave(&object);
         let undo = self.undoes(files, undo);
-        self.acts.done(object, words, label, undo);
+        let id = design::ResultOrder::step(design::HasUndo::Now);
+        self.acts.done_at(id, object, words, label, undo);
+        id
     }
 
     /// A delete keeps its own copy for Undo, even if the DM empties the Trash or reuses the path.
@@ -362,7 +367,12 @@ impl Library {
                     .filter_map(|file| file.strip_prefix(&owner.root).ok());
                 owner.check_undo(campaigns, paths)?;
             }
-            undo(library, campaigns)
+            undo(library, campaigns)?;
+            // A second Ctrl+Z can arrive before the catalogue reloads.
+            for path in &files {
+                library.check_linked_hosts(Some(path));
+            }
+            Ok(())
         }
     }
 
@@ -371,25 +381,34 @@ impl Library {
         self.left.insert(object.to_owned(), fs::read(object).ok());
     }
 
-    /// Undoing the last linked copy restores the host for the previous one.
-    /// An edit outside that chain ends all the offers that need those words.
+    /// Another act can restore the exact package rule. The copy itself
+    /// belongs to this step alone: replacing it ends the offer for good.
     fn check_linked_hosts(&mut self, saved: Option<&Path>) {
-        self.linked.retain(|host, copies| {
-            if saved.is_some_and(|path| path != host) {
-                return true;
+        let mut check = |host: &Path, copies: &mut Vec<LinkedOffer>| {
+            copies.retain(|(id, copy)| {
+                let Some(copy) = copy.upgrade() else {
+                    return false;
+                };
+                match copy.changed_file() {
+                    Some(file) if file != host => {
+                        self.acts.forget(*id);
+                        return false;
+                    }
+                    changed => self.acts.set_suspended(*id, changed.is_some()),
+                }
+                true
+            });
+        };
+        if let Some(path) = saved {
+            if let Some(copies) = self.linked.get_mut(path) {
+                check(path, copies);
             }
-            copies.retain(|(_, copy)| copy.strong_count() > 0);
-            let Some(last) = copies.last().and_then(|(_, copy)| copy.upgrade()) else {
-                return false;
-            };
-            if !last.host_changed() {
-                return true;
-            }
-            for (object, _) in copies {
-                self.acts.changed(object);
-            }
-            false
-        });
+        } else {
+            self.linked.retain(|host, copies| {
+                check(host, copies);
+                !copies.is_empty()
+            });
+        }
     }
 
     /// A link update or a repair can touch both package and campaign files. Check

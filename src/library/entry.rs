@@ -2164,14 +2164,11 @@ impl Library {
         self.may_change(&files)?;
         self.check_file_owners(&files)?;
         let made = Rc::new(plan.save_linked(&source.entry, &path, &note.text)?);
-        self.linked
-            .entry(file)
-            .or_default()
-            .push((file_object(&copy), Rc::downgrade(&made)));
+        let receipt = Rc::downgrade(&made);
         let target = format!("{}/{}", package.name, plan.relative);
         let from = &source.entry.path;
         self.wrote();
-        self.did(
+        let step = self.did(
             file_object(&copy),
             files,
             format!("Copied {from} to {target} and updated {path}."),
@@ -2182,6 +2179,7 @@ impl Library {
                 Ok(())
             },
         );
+        self.linked.entry(file).or_default().push((step, receipt));
         Ok(())
     }
 
