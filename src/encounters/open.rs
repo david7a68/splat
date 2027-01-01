@@ -538,7 +538,16 @@ impl Encounters {
         if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == owner) {
             draft.restore_card(group, order);
             self.open.saved.take_if(|result| result.is_ok());
-        } else if group.dirty() {
+        } else if !group.dirty() {
+            // A parked editor reads clean cards from disk when it resumes.
+            if let Some(draft) = self
+                .waiting
+                .get_mut(&owner)
+                .and_then(|open| open.draft.as_mut())
+            {
+                draft.restore_order(group.id, order);
+            }
+        } else {
             // Never switch away from another editor. If the parent is gone,
             // its group is still a complete note with a draft of its own.
             let parent = self.take_parked(owner).or_else(|| self.read_note(owner));

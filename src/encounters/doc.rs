@@ -1154,14 +1154,18 @@ impl Encounter {
             || self.deleted.iter().any(|group| group.baseline.is_some())
     }
 
-    pub(super) fn restore_card(&mut self, group: Doc<Team>, prior: &[Uuid]) {
+    pub(super) fn restore_order(&mut self, id: Uuid, prior: &[Uuid]) {
         // A reopened editor can be missing several deleted cards. Restore
         // all their places, even when the DM takes the Undos out of order.
-        if !prior.is_empty() && !self.group_order.contains(&group.id) {
+        if !prior.is_empty() && !self.group_order.contains(&id) {
             let known: HashSet<_> = prior.iter().copied().collect();
             self.group_order.retain(|id| !known.contains(id));
             self.group_order.splice(..0, prior.iter().copied());
         }
+    }
+
+    pub(super) fn restore_card(&mut self, group: Doc<Team>, prior: &[Uuid]) {
+        self.restore_order(group.id, prior);
         self.groups.push(group);
         self.order_groups();
     }
