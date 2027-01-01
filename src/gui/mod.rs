@@ -1114,7 +1114,7 @@ impl SplatRoot {
             .on_select(kit::on_edit(cx, |root, size: &TextSize| {
                 root.app.text_size = *size;
             }));
-        let help = "Applies at once on this computer. Ctrl+= and Ctrl+− change the size. Ctrl+0 restores 100%. On a canvas, all three keys zoom the board. In a note, Ctrl+0 makes the line plain text.";
+        let help = "Applies at once on this computer. Ctrl+= and Ctrl+− resize text. Ctrl+0 restores 100%. On a canvas, all three keys zoom the board. In a note, Ctrl+0 makes the line plain text.";
         let limited = window.content_zoom() + 0.005 < self.app.text_size.factor();
         let limited = limited.then(|| {
             let percent = (window.content_zoom() * 100.0).floor();
