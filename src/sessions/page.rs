@@ -4191,7 +4191,10 @@ mod tests {
         let (id, _, copy, _) = sessions.acts.copies().next().expect("the saved title");
         assert_eq!((id, &**copy), (redo.id, "After the move"));
         sessions.scene_drafts.open(first.id);
-        assert_eq!(line(&sessions), Some((first.id, "Follow the ferryman".into())));
+        assert_eq!(
+            line(&sessions),
+            Some((first.id, "Follow the ferryman".into()))
+        );
         sessions.scene_drafts.park();
         fs::write(&moved, &before).unwrap();
         sessions.refresh();

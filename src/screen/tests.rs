@@ -739,7 +739,12 @@ fn a_write_keeps_a_change_from_outside() {
     assert!(why.unwrap().contains("could not put DM screen.json back"));
     assert_eq!(desk.disk(), before);
     desk.screen.acts.take_refusal().unwrap();
-    let (id, _, copy, _) = desk.screen.acts.copies().next().expect("the saved grid name");
+    let (id, _, copy, _) = desk
+        .screen
+        .acts
+        .copies()
+        .next()
+        .expect("the saved grid name");
     assert_eq!((id, &**copy), (redo.id, name));
 
     // Another campaign with the same bytes: the result does not go along.
