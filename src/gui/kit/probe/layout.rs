@@ -328,3 +328,19 @@ pub fn label(layout: &TextLayout, window: &Window) {
         note("label", &super::as_read(layout.text().into()), bounds, room);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn only_a_harness_frame_keeps_layout_marks() {
+    let mark = || {
+        roomy(Bounds::default());
+        surface(Bounds::default(), Bounds::default());
+        (ROOMY.with_borrow(Vec::len), surfaces())
+    };
+    assert_eq!(mark(), (0, 0), "the native gallery has no harness");
+    let window = super::window();
+    super::clear(window);
+    assert_eq!(mark(), (1, 1));
+    super::clear(window);
+    assert_eq!(mark(), (1, 1), "the previous frame is gone");
+}
