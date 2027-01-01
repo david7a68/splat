@@ -2422,7 +2422,74 @@ fn journey_table_choices_draw_only_the_visible_rows() {
                     "the free header keeps the result off the form"
                 );
             }
+            let check_result = |shell: &mut Shell, table: &str, title: &str| {
+                shell.settle();
+                let bar = shell.expect_unclipped("Window results");
+                let undo = format!("Undo change to table “{table}” · Day 1 · {title} (event 2)");
+                shell.expect_unclipped(&undo);
+                shell.expect_unclipped("id:older-results");
+                shell.expect_unclipped(Query::under("current-result", "Dismiss this message"));
+                let next = if host == "plan" { "Title" } else { NOTES };
+                if host == "plan" {
+                    let length = shell.expect_unclipped("How long");
+                    assert!(
+                        !bar.intersects(&length),
+                        "{bar:?} over duration at {length:?}"
+                    );
+                }
+                for control in [
+                    "Table for new rolls",
+                    "Roll all 3",
+                    "Roll for Day 1",
+                    "Roll for Day 2",
+                    "Roll for Day 3",
+                    next,
+                ] {
+                    let part = shell.expect_unclipped(control);
+                    assert!(!bar.intersects(&part), "{bar:?} over {control} at {part:?}");
+                }
+                let label = if host == "plan" { "Title" } else { "Notes" };
+                let (_, caption) = shell
+                    .unique_text(|words, at| {
+                        words == label && at.left() >= field.left() - HAIRLINE_WIDTH
+                    })
+                    .expect("the next field label");
+                assert!(
+                    !bar.intersects(&caption),
+                    "{bar:?} over {label} at {caption:?}"
+                );
+                undo
+            };
+            check_result(
+                shell,
+                if host == "plan" {
+                    "Ford 254"
+                } else {
+                    "Ford 255"
+                },
+                "Travel",
+            );
             shell.capture_layout(&format!("journey-{host}-chosen"));
+            let name = "Through the drowned forest to the ferry at the old northern crossing";
+            let before = event(shell, &journey);
+            edit(shell, &journey, |event| {
+                event.title = name.into();
+                event.notes = "Ask the ferryman about the missing caravan.".into();
+            });
+            shell.settle();
+            shell.click(&table);
+            shell.fixture_text("Ford 253");
+            shell.settle();
+            shell.press("enter");
+            let undo = check_result(shell, "Ford 253", name);
+            shell.capture_layout(&format!("journey-{host}-long-name"));
+            shell.click(&undo);
+            assert_eq!(event(shell, &journey).checks_table.as_deref(), Some(key));
+            edit(shell, &journey, |event| {
+                event.title = before.title;
+                event.notes = before.notes;
+            });
+            shell.settle();
             whole
         });
         // A sync moves the chosen row and gives it the same name as another table.
@@ -4020,11 +4087,25 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
             let edges = [list + FOCUS_WIDTH, filter + HAIRLINE_WIDTH];
             assert_eq!(edges[0], edges[1], "one right edge");
         };
+        let above_result = |shell: &mut Shell| {
+            shell.settle();
+            let events = ids(shell);
+            assert!(events.len() >= 3);
+            let bar = shell.expect_unclipped("Window results");
+            for id in events.iter().rev().take(3) {
+                let line = shell.expect_unclipped(&row(id));
+                assert!(line.bottom() <= bar.top(), "{line:?} behind {bar:?}");
+            }
+        };
+        above_result(shell);
         shell.capture_step("timeline-head__alone");
+        above_result(shell);
         one_edge(shell);
         shell.press("ctrl-k");
         assert!(shell.lookup_open());
+        above_result(shell);
         shell.capture_step("timeline-head__lookup");
+        above_result(shell);
         let search = shell.expect_unclipped("Search the timeline");
         // The tabs are a menu only where they do not fit.
         let menu = shell.bounds("id:timeline-filter-list-button");

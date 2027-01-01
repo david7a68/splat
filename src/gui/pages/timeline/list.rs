@@ -283,16 +283,40 @@ pub(crate) fn render(
     if keys.active(root).is_none() && open_row(root).is_none() {
         keys.suggest(root, Some(first), false);
     }
+    let last = rows.len() - 1;
+    let active_end = keys.active(root) == Some(last);
+    let id = &root.app.timeline.events()[rows[last]].id;
+    let held = active_end.then(|| (id.clone(), scroll.viewport_bounds().size));
+    let reveal_last =
+        kit::results::follow_row(crate::Page::Timeline, id, target == Some(last), window, cx);
     let row_keys = keys.clone();
     let entity = cx.entity();
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
         entity.update(app, |root, cx| {
             let previous = row.checked_sub(1).map(|before| rows[before]);
-            row_element(root, rows[row], previous, (&row_keys, row), &marks, cx)
+            let reveal = reveal_last && row == last;
+            row_element(
+                root,
+                rows[row],
+                previous,
+                (&row_keys, row),
+                &marks,
+                reveal,
+                cx,
+            )
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
-    let follow = kit::on_prepaint(move |_, window, _| {
+    let follow = kit::on_prepaint(move |_, window, cx| {
+        // A refreshed list starts without a viewport. Also check after resizing
+        // beside Lookup. Do not pull the DM back from a different part of the list.
+        if let Some((id, size)) = held
+            && scroll.viewport_bounds().size != size
+            && shows_whole(&scroll, last) == Some(true)
+        {
+            kit::results::follow_row(crate::Page::Timeline, &id, true, window, cx);
+            kit::refresh_next_frame(window);
+        }
         // The gap comes from the rows of the last frame. A row that was not measured then can stand
         // at the pointer now.
         if wants.is_some() && nearest(&scroll, window.mouse_position()) != near {
@@ -807,6 +831,7 @@ fn row_element(
     previous: Option<usize>,
     (keys, row): (&kit::Keys<SplatRoot>, usize),
     marks: &Marks,
+    reveal: bool,
     cx: &mut Context<SplatRoot>,
 ) -> kit::list::Item {
     let c = colors();
@@ -956,5 +981,9 @@ fn row_element(
             cx.notify();
         }),
     );
-    element.wrap(move |element| place.child(element))
+    element.wrap(move |element| {
+        place
+            .child(element)
+            .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+    })
 }

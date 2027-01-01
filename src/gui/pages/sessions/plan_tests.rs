@@ -564,6 +564,16 @@ fn plan_add_reveals_its_row() {
     let undo = shell.expect_unclipped("Undo add Long rest");
     let strip = shell.expect_unclipped("Add a fight");
     assert!(strip.bottom() <= row.top() && row.bottom() <= undo.top());
+    let rule = probe::find_all("Plan row rule")
+        .into_iter()
+        .filter(|rule| rule.top() >= row.bottom())
+        .min_by_key(|rule| rule.top())
+        .expect("the end of the long rest row");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(
+        rule.bottom() <= bar.top(),
+        "{bar:?} over the second line ending at {rule:?}"
+    );
     shell.capture("session-plan-reveal__01-added-row-in-view__960x640");
     shell.click("Undo add Long rest");
     assert_eq!(shell.event_count(), before);
@@ -1690,6 +1700,11 @@ fn every_link_in_a_check_keeps_its_travel_day() {
             "the fourth fight keeps the check",
         );
         shell.expect_focus("Start fight: Patrol 4");
+        if shell.size().width >= px(1920.) {
+            let previous = shell.expect_unclipped("Start fight: Patrol 2");
+            let bar = shell.expect_unclipped("Window results");
+            assert!(!bar.intersects(&previous), "{bar:?} over {previous:?}");
+        }
         shell.click(more);
         shell.expect_words("Already in the plan.");
         shell.capture_layout("plan-more-links-remaining");

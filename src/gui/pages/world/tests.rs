@@ -1205,6 +1205,12 @@ fn a_world_status_change_and_undo_keep_the_scroll_bar_of_a_filtered_list() {
                 shell.settle();
                 assert!(read_note(&file).contains("dead"));
                 shell.expect_unclipped("Show open note in list");
+                let bar = shell.expect_unclipped("Window results");
+                let view = list.viewport_bounds();
+                assert!(
+                    bar.left() >= view.right(),
+                    "{bar:?} over note names in {view:?}"
+                );
                 ("dead", before - removed)
             };
             shell.expect_world_note(id, step);
@@ -3641,6 +3647,16 @@ fn world_link_status_layout() {
             .filter(|line| line == "Keeps watch.")
             .count();
         let beside = shell.read(|root| root.pages.world.separate_connections);
+        let sailor = note_id(shell, "Sailor 02");
+        shell.show_note(sailor);
+        shell.choose_menu("Change Status", "Dead");
+        shell.settle();
+        let bar = shell.expect_unclipped("Window results");
+        let list = shell.read(|root| root.pages.world.list.scroll());
+        assert!(bar.left() >= list.viewport_bounds().right());
+        shell.capture_layout("world-link-status-changed");
+        shell.press("ctrl-z");
+        shell.show_note(port);
         shell.show_page(Page::Sessions);
         look_up(shell, "Port");
         shell.settle();

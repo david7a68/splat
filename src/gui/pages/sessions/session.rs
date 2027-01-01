@@ -95,6 +95,15 @@ fn toggle_events(root: &mut SplatRoot, width: Pixels) {
     sessions.toggle_agenda();
 }
 
+fn press_events(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    toggle_events(root, root.page_width(window, cx));
+    if root.app.sessions.agenda_open()
+        && let Some(order) = root.app.sessions.reward_result()
+    {
+        kit::results::end(order, window, cx);
+    }
+}
+
 /// An act that needs a row or a field of **Events** opens it first.
 pub(super) fn open_events(root: &mut SplatRoot, window: &Window, cx: &gpui::App) {
     if !root.app.sessions.agenda_open() {
@@ -158,8 +167,8 @@ pub(super) fn render(
         .unwrap_or_default();
         let events = kit::FoldHeading::new("draft-events", "Events", expanded)
             .child(kit::text::group_label("Events", count))
-            .on_toggle(cx.listener(move |root, _, _, cx| {
-                toggle_events(root, width);
+            .on_toggle(cx.listener(move |root, _, window, cx| {
+                press_events(root, window, cx);
                 cx.notify();
             }))
             .into_any_element();
@@ -292,8 +301,13 @@ pub(super) fn render(
         .children(head)
         .child(kit::layer::room_end())
         .child(lower.child(note));
+    // The next recording or planned fight can be anywhere in the left column.
+    let list = aside && panel == Panel::Recordings || beside && !aside;
     let draft = kit::v_flex()
         .size_full()
+        .when(list, |draft| {
+            draft.relative().child(kit::results::prefer_column())
+        })
         .children(line.map(|line| {
             kit::flex_row()
                 .flex_none()
@@ -676,7 +690,7 @@ pub(crate) fn navigate(
         SessionKey::Draft | SessionKey::Events if new => return,
         SessionKey::Draft => kit::picker::open(super::header::PICKER, window, cx),
         SessionKey::Events => {
-            toggle_events(root, root.page_width(window, cx));
+            press_events(root, window, cx);
             if root.app.sessions.agenda_open() {
                 kit::pane_step::walks(window, cx);
                 kit::pane_step::request("plan-add-fight-button".into(), window, cx);

@@ -110,12 +110,9 @@ pub(crate) fn render_in(
     state(root).follow(&event);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
-        host == Host::Timeline
-            && of == id
-            && matches!(at, DetailReveal::Check(_) | DetailReveal::Checks)
+        host == Host::Timeline && of == id && matches!(at, DetailReveal::Check(_))
     };
     let reveal = page.reveal_detail.take_if(wanted).map(|(_, at)| at);
-    let align = (reveal == Some(DetailReveal::Checks)).then_some(kit::reveal::Align::Least);
     let reveal = |check: &Check| {
         let at = event.checks.iter().position(|found| found == check)?;
         (reveal == Some(DetailReveal::Check(at))).then_some(kit::reveal::Align::Least)
@@ -244,7 +241,7 @@ pub(crate) fn render_in(
     if let Some((None, words)) = problem {
         column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
-    kit::reveal::revealed(column, align)
+    column.into_any_element()
 }
 
 // Duplicate headings need both the file and the table key.

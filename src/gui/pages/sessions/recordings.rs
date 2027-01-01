@@ -347,17 +347,24 @@ fn row(
             let words = format!("{to}\nAllow several minutes. You can keep working.");
             let name = format!("Processing details: {}", recording.name);
             let show = kit::focus::due(&focus, window, cx);
-            let disclosure = kit::target(kit::help(words), name).children(show.then(|| {
+            let disclosure = kit::target(kit::help(words), name);
+            let preview = preview_button(&key, cx);
+            let destination = kit::v_flex()
+                .relative()
+                .gap(XS)
+                .child(disclosure)
+                .child(preview);
+            details = Some(destination.children(show.then(|| {
                 kit::on_prepaint(|mut bounds, window, cx| {
-                    // Keep Process above its disclosure, also when tabbing backwards.
+                    // Reveal Process, both recipients and Preview in one move.
                     let above = Density::Read.control() + XS;
                     bounds.origin.y -= above;
                     bounds.size.height += above;
-                    kit::reveal::ask(bounds, kit::reveal::Align::Least, window, cx);
+                    // Include the surrounding gap so rounding at fractional zoom
+                    // cannot leave either button across the edge of the view.
+                    kit::reveal::ask(bounds.dilate(XS), kit::reveal::Align::Least, window, cx);
                 })
-            }));
-            let preview = preview_button(&key, cx);
-            details = Some(kit::v_flex().gap(XS).child(disclosure).child(preview));
+            })));
         }
     }
     if let Some(link) = block.and_then(|(_, link)| link) {

@@ -148,6 +148,7 @@ pub fn measured_column(
             .into_any_element()
     });
     let (measured, bar) = (state.clone(), Bar::new(state).apart());
+    let padding = bar.state.clone();
     let (id, scrolled) = (id.into(), state.clone());
     let rows = rows.size_full().pl(EDGE_ROOM).pr(SCROLL_BAR_WIDTH);
     let list = Roomy {
@@ -172,13 +173,10 @@ pub fn measured_column(
             let from = measured.scroll_px_offset_for_scrollbar().y;
             let mut view = measured.viewport_bounds();
             view.size.height = (view.size.height - results::over(view, window, cx)).max(px(0.));
-            let to = super::reveal::offset_for(
-                target,
-                view,
-                from,
-                measured.max_offset_for_scrollbar().y,
-                align,
-            );
+            // GPUI's scrollbar counts the rows only. The list can also scroll
+            // into the bottom padding that Roomy left for the result.
+            let most = measured.max_offset_for_scrollbar().y + padding.empty.get();
+            let to = super::reveal::offset_for(target, view, from, most, align);
             if from != to {
                 measured.scroll_by(from - to);
                 super::refresh_next_frame(window);

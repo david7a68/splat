@@ -1132,6 +1132,15 @@ fn failed_refresh_keeps_the_folder_draft_and_names_the_repair() {
             let repair = shell.expect_unclipped("Check Packages");
             let notice = shell.expect_unclipped("Window results");
             assert!(!notice.intersects(&input) && !notice.intersects(&repair));
+            let discard = shell.expect_unclipped("id:run-folder-discard");
+            let save = shell.expect_unclipped("id:run-folder-save");
+            let hint = shell.expect_text(
+                "Holds the saved fights. Use a folder in the campaign, or a full path.".into(),
+            );
+            let unsaved = shell.expect_text("Unsaved".into());
+            for part in [hint, unsaved, discard, save] {
+                assert!(!notice.intersects(&part), "{notice:?} over {part:?}");
+            }
             assert!(input.bottom() <= repair.top());
             assert_eq!(folder(shell), draft);
             shell.capture_layout("campaign-settings-refresh-link");

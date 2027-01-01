@@ -342,6 +342,35 @@ fn a_hidden_tracker_undo_asks_first_and_shows_one_refusal_by_the_retry() {
     shell.capture_step("screen-tracker-refusal__undo");
     shell.click("Undo: Crowd loves it");
     assert_eq!(value(&mut shell, "favor", None), 0);
+
+    // Each failed write reads the new rule. Change it again before the next Undo.
+    write_screen(&mut shell, &tiles_file().replace(RACE_ACTIONS, "[]"));
+    shell.press("ctrl-t");
+    let actions = ["Enter room", "Crowd loves it", "Take seal: Old Guard"];
+    for name in actions {
+        press_in_view(&mut shell, name);
+    }
+    shell.press("ctrl-t");
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.resize(960., 640.);
+    shell.press("alt-2");
+    for (at, action) in actions.into_iter().rev().enumerate() {
+        shell.press("ctrl-z");
+        shell.expect_contains("Press again to undo.");
+        let next = rules.replace("goal: 120", &format!("goal: {}", 122 + at));
+        fs::write(note(&mut shell), next).unwrap();
+        shell.press("ctrl-z");
+        shell.settle();
+        let name = format!("Undo: {action}");
+        shell.expect_unclipped(Query::under("screen-results", &name));
+        shell.expect_no_target("Window results", "the reason is beside its retry");
+    }
+    let scroll = shell.update(|root, _, _| root.pages.screen.result_scroll.clone());
+    assert!(
+        scroll.offset().y < px(0.),
+        "the third refusal was below the fold"
+    );
+    shell.capture_step("screen-tracker-refusal__third");
 }
 
 /// An amount goes only to the action and the session it was typed for.
@@ -1380,6 +1409,33 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     );
     assert_eq!(rows.minimum, rows.narrow);
     assert_eq!(rows.desktop, rows.tall);
+
+    // A result made inside a low tile needs the same room as a grid change.
+    let mut shell = race("screen-results-click", SIZES[1]);
+    shell.press("ctrl-k");
+    let low = format!(
+        r#"{{ "version": 2, "grids": [ {{ "id": "table", "name": "Table", "tiles": [
+        {{ "id": "party", "col": 0, "row": 4, "cols": 5, "rows": 3, "tabs": [{{ "id": "view", "kind": "party" }}] }},
+        {{ "id": "quick", "col": 5, "row": 4, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": {RACE_ACTIONS} }}] }}
+        ] }} ] }}"#
+    );
+    write_screen(&mut shell, &low);
+    shell.click(SEAL);
+    shell.click(ENTER);
+    assert_eq!(clock(&mut shell), 10);
+    let latest = shell.expect_unclipped("Window results");
+    shell.click("id:older-results");
+    shell.settle();
+    let open = shell.expect_unclipped("Window results");
+    let party = tile_box(&mut shell, "party");
+    let quick = tile_box(&mut shell, "quick");
+    assert!(open.size.height > latest.size.height);
+    assert_eq!(open.bottom(), latest.bottom());
+    assert!(
+        open.bottom() <= party.top().min(quick.top()),
+        "{open:?} over low tiles {party:?}, {quick:?}"
+    );
+    shell.capture_step("screen-results-click__older");
 }
 
 fn usual_result(shell: &mut Shell) -> Bounds<Pixels> {
@@ -1693,6 +1749,11 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         assert_eq!(shell.expect_unclipped(&field), empty);
         assert_eq!(die(shell), before);
         shell.expect_unclipped("Use roll · Rival Track");
+        let bar = shell.expect_unclipped("Window results");
+        let done = shell.target_starting("Done: ");
+        let finish = shell.expect_unclipped(&done);
+        assert!(!bar.intersects(&finish));
+        assert!(!bar.intersects(&tile_box(shell, "look")));
         shell.capture_layout("tracker-tile-roll");
         shell.press("enter");
         shell.expect_words("Next Keyring · 1 of 3 rolled");
@@ -1741,12 +1802,16 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.capture("screen-trackers-lookup__hidden__1920x1080");
     let narrow = lookup.replace("\"cols\": 8", "\"cols\": 4");
     shell.resize(960., 640.);
+    let bar = shell.expect_unclipped("Window results");
+    assert!(!bar.intersects(&tile_box(&mut shell, "none")));
     shell.capture_step("screen-trackers-lookup__resized");
     expect_actions_clear(&mut shell);
     write_screen(&mut shell, &format!("{}{narrow} ] }} ] }}", &file[..none]));
     let find = shell.expect_unclipped("Find a tracker");
     let show = shell.expect_unclipped("id:trackers-show-due");
     assert!(show.top() >= find.bottom(), "each has its own line");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(!bar.intersects(&tile_box(&mut shell, "none")));
     shell.capture("screen-trackers-lookup__narrow__960x640");
     expect_actions_clear(&mut shell);
     shell.resize(1920., 1080.);

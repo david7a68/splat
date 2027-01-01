@@ -719,7 +719,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::help("Short results fit in a free header line, including the space beside Events. Long results and open lists stay at the foot when you press the editor. Pickers open over results. After eight seconds, use Recent actions. A pane shows a refusal once, even from the keyboard."))
+        .child(kit::help("Results use a free header, space beside a list or room above tiles. Keep new rows clear. Long results stay at the foot. Pickers open over them. After eight seconds, use Recent actions. If keyboard Undo fails, the pane scrolls to the reason."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(

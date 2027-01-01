@@ -446,6 +446,10 @@ fn plain_evening_states() {
     shell.update_app(|app| app.check_files());
     // `Add rewards` showed its block in the note. The key shows the plan again.
     shell.press("ctrl-shift-e ctrl-shift-e");
+    shell.expect_no_target("Window results", "the DM returned to the task list");
+    shell.resize(SMALL.0, SMALL.1);
+    shell.expect_unclipped("Done task: Meet Hobb the Miller at the mill");
+    shell.expect_unclipped("Add to Log: Meet Hobb the Miller at the mill");
     shell.expect_contains(&format!("Several files use fight ID {id}:"));
     let ink = crate::gui::theme::colors().result;
     let warning = |shell: &mut Shell, step: &str, matches: &dyn Fn(&str) -> bool| {
@@ -462,6 +466,10 @@ fn plain_evening_states() {
             && line.contains("Twin.json")
             && line.ends_with("Keep one file for this fight.")
     });
+    shell.click("Recent actions");
+    let undo = shell.target_starting("Undo add rewards for “The Toll Bridge Brawl” to Session 7");
+    shell.expect_unclipped(&undo);
+    shell.click(Query::under("current-result", "Dismiss this message"));
     shell.expect_no_target("Whole run", "two saves have this ID");
 
     // List one file, then change it between listing and opening the row.
@@ -6926,6 +6934,12 @@ fn hidden_recordings_keep_recovery_in_reach() {
         let (_, menu) = first_recording(shell);
         let top = scroll_away(shell, &menu);
         fail_recording_review(shell, "The service is busy.");
+        let clear = |shell: &mut Shell| {
+            let bar = shell.expect_unclipped("Window results");
+            let (_, view) = Query::from(menu.as_str()).control();
+            assert!(!bar.intersects(&view), "{bar:?} over a clip in {view:?}");
+        };
+        clear(shell);
         shell.capture_layout("recording-away-failed");
         shell.expect_unclipped("Open in Session");
         assert_eq!(Query::from(menu.as_str()).control().0.top(), top);
@@ -6953,8 +6967,14 @@ fn hidden_recordings_keep_recovery_in_reach() {
         let keep = shell.expect_unclipped("Not now");
         let replace = shell.expect_unclipped("Replace the results");
         assert!(keep.bottom() <= replace.top() || keep.right() < replace.left());
+        clear(shell);
         shell.capture_layout("recording-replace-question");
         let count = shell.whole_rows("recording-menu-button-");
+        shell.click(Query::under("current-result", "Dismiss this message"));
+        shell.expect_no_target("Window results", "only the recording confirmation closed");
+        shell.expect_focus("Not now");
+        assert_eq!(shell.expect_unclipped("Not now"), keep);
+        shell.expect_unclipped(&preview);
         shell.press("enter");
         shell.expect_no_target(
             "Replace the results",
@@ -7038,8 +7058,16 @@ fn hidden_recordings_keep_recovery_in_reach() {
         shell.tab_into(&process, 24);
         shell.expect_unclipped(&process);
         shell.expect_unclipped(&details);
+        let clip = shell.read_app(|app| app.sessions.recordings[4].path.clone());
+        let preview = format!("id:preview-{}", clip.display());
+        let button = shell.expect_unclipped(&preview);
+        let bar = shell.expect_unclipped("Window results");
+        assert!(!bar.intersects(&button) && !bar.intersects(&view));
         shell.capture_step(&format!("recording-scale-{percent}__recipients"));
-        shell.press("tab shift-tab");
+        shell.press("tab");
+        shell.expect_focus(&preview);
+        assert!(!shell.read_app(|app| app.sessions.processing()));
+        shell.press("shift-tab");
         let at = shell.expect_unclipped(&process).center();
         shell.expect_unclipped(&details);
         let top = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(2000.)));

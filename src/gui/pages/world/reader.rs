@@ -667,7 +667,11 @@ pub(crate) fn render_reader(
         let entry = (shared, at, facts.unflagged.clone());
         column.child(entry_text(root, host, entry, text, related, cx))
     };
-    let column = column.child(kit::markdown::select::end());
+    let column = column
+        .child(kit::markdown::select::end())
+        .when(host == Host::World, |column| {
+            column.child(kit::results::spare_below())
+        });
     (column.into_any_element(), stopped.unwrap_or_default())
 }
 

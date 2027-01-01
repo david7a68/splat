@@ -31,11 +31,18 @@ pub(super) struct Results {
     undo_buttons: Vec<ResultOrder>,
     /// Refusals and questions that panes show in this frame.
     local: RefCell<Vec<ResultOrder>>,
+    /// The keyboard refusal to bring into view on this draw.
+    reveal: Cell<Option<ResultOrder>>,
     /// The newest one that a pane has shown.
     told: ResultOrder,
     beside: Option<Pixels>,
     /// A blank header line, kept after layout only if the result fits.
     spare: Option<Bounds<Pixels>>,
+    /// A better place for the foot of the bar, measured in the current layout.
+    column: Option<Bounds<Pixels>>,
+    /// Visible tiles and the top of their scrolling area.
+    tiles: Vec<Bounds<Pixels>>,
+    grid_top: Pixels,
     newest: ResultOrder,
     shown: Option<Shown>,
     available: Option<ResultOrder>,
@@ -45,6 +52,9 @@ pub(super) struct Results {
     refused: bool,
     /// What the bar stays off in this frame.
     clear: Vec<Bounds<Pixels>>,
+    /// A row can ask for a reveal before the result has its final size.
+    requested: Option<(Page, String)>,
+    follow: Option<(Page, String)>,
     /// Where a pane shows its messages in this frame.
     messages: Vec<Bounds<Pixels>>,
     place: Option<Place>,
@@ -81,6 +91,8 @@ struct Place {
     foot: Pixels,
     bar: Bounds<Pixels>,
     in_header: bool,
+    column: Option<Bounds<Pixels>>,
+    page_width: Pixels,
     came: Option<Came>,
     /// The newest result then.
     newest: ResultOrder,
@@ -100,10 +112,35 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.results.lines.get_mut().clear();
     layers.results.undo_buttons.clear();
     layers.results.local.get_mut().clear();
+    layers.results.reveal.set(None);
     layers.results.beside = None;
     layers.results.spare = None;
+    layers.results.column = None;
+    layers.results.tiles.clear();
     layers.results.clear.clear();
     layers.results.messages.clear();
+    let results = &mut layers.results;
+    results.follow = results.requested.take().filter(|_| results.place.is_some());
+}
+
+/// Reveal the same row once more after the result and the column's extra room
+/// have been measured. A later wheel turn or key never keeps following the row.
+pub(crate) fn follow_row(
+    page: Page,
+    key: &str,
+    requested: bool,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    let results = &mut layer::of(window, cx).results;
+    if requested {
+        results.requested = Some((page, key.to_owned()));
+    }
+    requested
+        || results
+            .follow
+            .as_ref()
+            .is_some_and(|(owner, row)| *owner == page && row == key)
 }
 
 /// The spare column to the left of an editor, measured from the page's text edge.
@@ -122,6 +159,46 @@ pub(crate) fn spare_line() -> impl IntoElement {
     })
 }
 
+/// Use the foot of this column instead of covering the list beside it.
+pub(crate) fn prefer_column() -> impl IntoElement {
+    super::on_prepaint(|column, window, cx| {
+        layer::of(window, cx).results.column =
+            Some(column.intersect(&window.content_mask().bounds));
+    })
+}
+
+/// A short reader can leave space below its last line.
+pub(crate) fn spare_below() -> impl IntoElement {
+    super::on_prepaint(|body, window, cx| {
+        let view = window.content_mask().bounds;
+        let top = body.bottom() + S;
+        if top < view.bottom() {
+            let room = size(body.size.width, view.bottom() - top);
+            layer::of(window, cx).results.column = Some(Bounds::new(point(body.left(), top), room));
+        }
+    })
+}
+
+/// Leave space for the whole tile, including controls below its focused row.
+/// A tracker in Lookup can have several more tasks waiting directly below it.
+pub(crate) fn tile(beside: bool) -> impl IntoElement {
+    super::on_prepaint(move |tile, window, cx| {
+        let view = window.content_mask().bounds;
+        let visible = tile.intersect(&view);
+        if visible.is_empty() {
+            return;
+        }
+        let results = &mut layer::of(window, cx).results;
+        results.grid_top = view.top();
+        results.tiles.push(visible);
+        let left = visible.right() + S;
+        if beside && view.right() > left {
+            let room = size(view.right() - left - SCROLL_BAR_WIDTH, view.size.height);
+            results.column = Some(Bounds::new(point(left, view.top()), room));
+        }
+    })
+}
+
 /// A change of editor can put away a result. The owner still has its Undo.
 pub(crate) fn end(order: ResultOrder, window: &mut Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
@@ -137,6 +214,7 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
 
 pub(crate) fn input(input: Input, window: &Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
+    results.requested = None;
     results.wheel = matches!(input, Input::Wheel);
     if let Input::Press(at) = input {
         let on_bar = results.place.as_ref().is_some_and(|p| p.bar.contains(&at));
@@ -372,12 +450,23 @@ pub(crate) fn report(
 }
 
 /// A pane shows a refusal or a question at its foot, where the results lie.
-pub(crate) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) {
+pub(super) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> impl IntoElement + use<> {
     layer::for_root(cx).results.local.borrow_mut().push(order);
+    super::on_prepaint(move |bounds, window, cx| {
+        let results = &layer::of(window, cx).results;
+        if results.reveal.get() == Some(order) && !super::fully_visible(bounds, window) {
+            window.request_autoscroll(bounds);
+        }
+    })
 }
 
-pub(super) fn shown_in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
-    layer::for_root(cx).results.local.borrow().contains(&order)
+pub(super) fn reveal_in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
+    let results = &layer::for_root(cx).results;
+    if !results.local.borrow().contains(&order) {
+        return false;
+    }
+    results.reveal.set(Some(order));
+    true
 }
 
 pub(super) fn addition(
@@ -492,7 +581,8 @@ impl RenderOnce for Overlay {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let page = self.page;
         let beside = layer::of(window, cx).results.beside;
-        let most = beside.map_or(self.width, |room| room.min(self.width));
+        let width = self.width;
+        let most = beside.map_or(width, |room| room.min(width));
         let most = most.min(NOTE_MEASURE);
         let notice = self.notice.take();
         let notice = notice.map(|words| Message::new(super::Tone::Info, words).small());
@@ -519,7 +609,7 @@ impl RenderOnce for Overlay {
         // The page is laid out before this, so the bar has its place in its first frame.
         let settle = move |area, window: &mut Window, cx: &mut App| {
             let mut bar = bar?;
-            let place = settle(&mut bar, page, most, area, away, window, cx)?;
+            let place = settle(&mut bar, page, (width, most), area, away, window, cx)?;
             bar.prepaint_at(place, window, cx);
             Some(bar)
         };
@@ -534,7 +624,7 @@ impl RenderOnce for Overlay {
 fn settle(
     bar: &mut AnyElement,
     page: Page,
-    most: Pixels,
+    (page_width, most): (Pixels, Pixels),
     area: Bounds<Pixels>,
     away: f32,
     window: &mut Window,
@@ -596,16 +686,65 @@ fn settle(
     let spare = results
         .spare
         .filter(|_| !foot.is_some_and(|p| p.came.is_some()));
+    // Scrolling a reader can use up its spare space. Keep the target where it was
+    // until another action or a change of window size asks for a fresh placement.
+    let held = foot.filter(|last| moved && last.page_width == page_width);
+    let column = held.map_or(results.column.take(), |last| last.column);
+    let held = held.is_some();
     let last = last.map(|last| last.bar);
+    let tiles = std::mem::take(&mut results.tiles);
+    let grid_top = results.grid_top;
+    let expands = results.count > 1;
     // The bar does not get smaller under the pointer.
     let wide = last.map_or(natural.width, |last| last.size.width.max(natural.width));
     let wide = if open { most } else { wide.ceil().min(most) };
     let wide = spare.map_or(wide, |space| wide.min(space.size.width));
-    let bar = bar.layout_as_root(size(wide.into(), MaxContent), window, cx);
-    let place = match spare {
-        Some(line) => Bounds::new(point(line.left(), line.center().y - bar.height / 2.), bar),
-        None => place(bar, area, &clear, bottom),
+    let measure = |bar: &mut AnyElement, width: Pixels, window: &mut Window, cx: &mut App| {
+        bar.layout_as_root(size(width.into(), MaxContent), window, cx)
     };
+    let column =
+        column.filter(|room| spare.is_none() && room.size.width >= wide.min(MIN_TARGET * 10.));
+    let preferred = column.and_then(|room| {
+        let width = wide.min(room.size.width);
+        let measured = measure(bar, width, window, cx);
+        let mut lane = area;
+        lane.origin.x = room.left() - M;
+        let at = place(measured, lane, &clear, bottom);
+        (at.top() >= room.top()
+            && at.bottom() <= room.bottom()
+            && (held || !tiles.iter().any(|tile| tile.intersects(&at)))
+            && !clear.iter().any(|thing| meets(thing, &at)))
+        .then_some(at)
+    });
+    let place = preferred.unwrap_or_else(|| {
+        let measured = measure(bar, wide, window, cx);
+        if let Some(line) = spare {
+            return Bounds::new(
+                point(line.left(), line.center().y - measured.height / 2.),
+                measured,
+            );
+        }
+        let usual = place(measured, area, &clear, bottom);
+        // Leave room to unfold the older results at the same bottom edge.
+        let full = Bounds::new(
+            point(usual.left(), usual.bottom() - list_height()),
+            size(most, list_height()),
+        );
+        // A list can unfold back over its own button after the pointer leaves
+        // it for Older. A press in one tile must not hide a different tile.
+        let over_press = came.pressed && full.contains(&came.at);
+        if !moved
+            && expands
+            && tiles
+                .iter()
+                .any(|tile| tile.intersects(&full) && !(over_press && tile.contains(&came.at)))
+            && let Some(top) = tiles.iter().map(|tile| tile.top()).min()
+            && top - S - list_height().max(measured.height) >= grid_top
+        {
+            return place(measured, area, &clear, Some(top - S));
+        }
+        usual
+    });
     if last != Some(place) {
         // What the bar covers was laid out before it.
         super::refresh_next_frame(window);
@@ -616,12 +755,18 @@ fn settle(
         foot: area.bottom(),
         bar: place,
         in_header: spare.is_some(),
+        column: preferred.and(column),
+        page_width,
         came: Some(came),
         newest: results.newest,
     });
     // A header only has room for the fade. A bar at the foot also rises into place.
     let rise = if spare.is_some() { px(0.) } else { S * away };
     Some(place.origin + point(px(0.), rise))
+}
+
+fn list_height() -> Pixels {
+    (Density::Read.row() + S) * 4. + S * 2.
 }
 
 /// What Ctrl+Z said, over the results.
@@ -644,9 +789,7 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         .flex()
         .flex_col()
         // Four rows. More rows scroll.
-        .when(open, |bar| {
-            bar.max_h((Density::Read.row() + S) * 4. + S * 2.)
-        })
+        .when(open, |bar| bar.max_h(list_height()))
         .px(M)
         .id("window-results")
         .track_focus(&focus)
