@@ -8071,6 +8071,39 @@ fn the_note_makes_and_links_world_entries() {
     load_note(&mut shell, "Beacon Q");
     shell.press("enter ctrl-s");
     assert!(review_saved_body(&mut shell).contains("Beacon Q"));
+
+    // Cutting the first sentence brings the second link to the cut. Its
+    // identical Markdown belongs to the DM, even after a save.
+    set_note(&mut shell, "At ");
+    shell.end_of_note();
+    shell.type_text("/loc");
+    shell.press("enter");
+    shell.type_text("Glass Fort");
+    shell.press("enter");
+    let fort = dir.join("Locations/Glass Fort.md");
+    let file = std::fs::read(&fort).unwrap();
+    let undo = "Undo add “Glass Fort”";
+    shell.expect_unclipped(undo);
+    shell.click("id:session-source");
+    let note = shell.focus_note_at("At [[Glass Fort]]".len());
+    shell.insert_text(" first. [[Glass Fort]] stands.");
+    let first = "At [[Glass Fort]] first. ";
+    let second = "[[Glass Fort]] stands.";
+    let both = format!("{first}{second}");
+    shell.expect_note(&both, "the command and the DM each put in one link");
+    shell.update(|_, window, cx| note.select(0..first.len(), window, cx));
+    shell.press("ctrl-x ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), second);
+    if shell.has_target("Recent actions") {
+        shell.click("Recent actions");
+    }
+    shell.expect_no_target(undo, "the first link went with the cut");
+    shell.expect_contains("The link to “Glass Fort” changed");
+    assert_eq!(std::fs::read(&fort).unwrap(), file);
+    shell.focus_note_at(0);
+    shell.undo_to_note(&both, "the cut is still in the typing history");
+    shell.press("ctrl-shift-z");
+    shell.expect_note(second, "Redo cuts only the first sentence");
 }
 
 /// Pasted images go beside the note. Undo takes one embed and its own file.
@@ -8187,6 +8220,34 @@ fn a_pasted_image_has_its_own_undo() {
     );
     assert_eq!(std::fs::read(folder.join(&first)).unwrap(), bytes[0]);
     assert!(!old.join(&second).exists());
+
+    // An identical embed typed after Undo is a new edit, not Redo of the paste.
+    let before = note_words(&mut shell);
+    shell.end_of_note();
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.press("ctrl-v");
+    let third = format!("Pasted image {stamp} 2.webp");
+    let undo = format!("Undo add “{third}”");
+    let embed = format!("![[{inside}/{third}]]");
+    let typed = format!("{before}{embed}");
+    shell.expect_note(&typed, "the paste has its own file and link");
+    shell.expect_unclipped(&undo);
+    shell.press("ctrl-z ctrl-shift-z");
+    shell.expect_note(&typed, "the same paste came back");
+    shell.press("ctrl-z");
+    shell.expect_note(&before, "Undo takes out just the latest map");
+    shell.click("id:session-source");
+    shell.focus_note_at(before.len());
+    shell.insert_text(&embed);
+    shell.expect_note(&typed, "the DM typed the same embed");
+    if !shell.has_target(&undo) {
+        shell.click("Recent actions");
+    }
+    shell.click(&undo);
+    shell.expect_note(&typed, "Undo of the paste cannot take the DM’s embed");
+    assert_eq!(std::fs::read(folder.join(&third)).unwrap(), bytes[0]);
+    shell.focus_note_at(typed.len());
+    shell.undo_to_note(&before, "the independently typed embed still has Undo");
 }
 
 #[test]

@@ -4567,25 +4567,12 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     assert!(saved.contains("Ask [[Nerava]] about the key."), "{saved}");
 
     // Ctrl+Z on the page knows a note that a link made, and gives the typed words back.
-    shell.type_text(" Try [[Hidden Door");
-    shell.press("enter");
-    shell.expect_index();
-    let door = note_id(&mut shell, "Hidden Door");
-    let file = shell.read_app(|app| {
-        let index = app.lookup.index().unwrap();
-        index.items[index.position(door).unwrap()]
-            .entry
-            .path
-            .clone()
-    });
+    let (door, file) = add_from_quay(&mut shell, "Hidden Door");
     shell.press("ctrl-enter");
     shell.expect_world_note(door, "the link opens the new note");
     shell.click_starting("Hidden Door");
     shell.press("ctrl-z");
-    assert!(
-        !folder.join(file).exists(),
-        "Ctrl+Z takes the new note back"
-    );
+    assert!(!file.exists(), "Ctrl+Z takes the new note back");
     assert!(
         shell.selected_world_note().is_some_and(|id| id != door),
         "the next note opens"
@@ -4594,6 +4581,155 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     assert_eq!(read("Places/Quay.md"), back);
     shell.show_note(quay);
     shell.expect_no_target("Undo add “Hidden Door”", "the step is taken");
+
+    // World also has the step after leaving this editor. The sole link
+    // left in the saved note need not be the one that made the file.
+    let campaign = shell.campaign().id;
+    let editor = shell.update(|root, window, cx| {
+        let editor = root.pages.world.jump.editor(campaign, quay);
+        editor.focus(window, cx);
+        editor
+    });
+    shell.press("ctrl-end enter enter");
+    shell.type_text("At [[Stone Walk");
+    shell.press("enter");
+    shell.expect_index();
+    let walk = note_id(&mut shell, "Stone Walk");
+    let path = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        folder.join(&index.items[index.position(walk).unwrap()].entry.path)
+    });
+    let made = read_note(&path);
+    shell.update(|_, window, cx| editor.toggle_source(window, cx));
+    shell.press("ctrl-end");
+    shell.insert_text(" first. [[Stone Walk]] stands.");
+    let first = "At [[Stone Walk]] first. ";
+    shell.update(|_, window, cx| {
+        let at = editor.read(cx).words.find(first).unwrap();
+        editor.select(at..at + first.len(), window, cx);
+    });
+    shell.press("ctrl-x ctrl-s");
+    let kept = read("Places/Quay.md");
+    assert_eq!(kept.matches("[[Stone Walk]]").count(), 1);
+    assert!(kept.contains("[[Stone Walk]] stands."));
+    shell.show_note(walk);
+    shell.click_starting("Stone Walk ·");
+    shell.press("ctrl-z");
+    assert!(shell.read(|root| root.pages.world.made.refused().is_some()));
+    let refusal = shell.read(|root| {
+        root.pages
+            .world
+            .made
+            .of(walk)
+            .and_then(|act| act.refused.clone())
+    });
+    assert_eq!(
+        refusal.as_deref(),
+        Some(
+            "The link to “Stone Walk” changed, so Undo cannot put the words back. The file stays in the World."
+        )
+    );
+    assert_eq!(read("Places/Quay.md"), kept);
+    expect_disk(&path, &made, "the independent link still needs this note");
+}
+
+fn add_from_quay(shell: &mut Shell, name: &str) -> (Uuid, std::path::PathBuf) {
+    shell.type_text(&format!(" Try [[{name}"));
+    shell.press("enter");
+    shell.expect_index();
+    let id = note_id(shell, name);
+    let file = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        index.items[index.position(id).unwrap()].entry.path.clone()
+    });
+    (id, shell.campaign().path.join(file))
+}
+
+fn quay_with_link(name: &str) -> (Shell, Uuid, Uuid, std::path::PathBuf) {
+    let mut shell = world_over(name, Seed::Campaign, default_size());
+    let quay = shell.flat_note("Places/Quay.md", "splat_type: location", "By the ferry.");
+    let gate = shell.world_entry("Places/Gate.md", "location", "");
+    shell.open_note(quay);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    let (_, door) = add_from_quay(&mut shell, "Hidden Door");
+    shell.press("ctrl-s");
+    shell.expect_unclipped("Undo add “Hidden Door”");
+    (shell, quay, gate, door)
+}
+
+fn place_row(id: Uuid) -> String {
+    format!("id:world-note-{}", id.as_u128() as u64)
+}
+
+fn undo_hidden_addition(shell: &mut Shell, name: &str) {
+    shell.press("ctrl-z");
+    shell.expect_contains(&format!("Added “{name}”"));
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+}
+
+fn move_quay_and_undo(name: &str, leave: bool) {
+    let (mut shell, quay, gate, door) = quay_with_link(name);
+    let path = shell.campaign().path.join("Places/Quay.md");
+    let linked = read_note(&path);
+    assert!(linked.contains(" Try [[Hidden Door]]"), "{linked}");
+    let made = read_note(&door);
+    let open = if leave { gate } else { quay };
+    shell.click(&place_row(open));
+    // Drag changes Place without opening the dragged note.
+    shell.drag_target(&place_row(quay), &place_row(gate));
+    shell.expect_world_note(open, "the same reader stays open");
+    let moved = read_note(&path);
+    assert!(
+        moved.contains("splat_in:") && moved.contains("Gate"),
+        "{moved}"
+    );
+    assert!(!shell.has_text(|line| line.contains("The link to “Hidden Door” changed")));
+    shell.press("ctrl-z");
+    expect_disk(&path, &linked, "Undo of Place keeps the link");
+    expect_disk(&door, &made, "Undo of Place keeps the new note");
+    undo_hidden_addition(&mut shell, "Hidden Door");
+    assert!(!door.exists(), "the addition still has its Undo");
+    let back = linked.replace("[[Hidden Door]]", "[[Hidden Door");
+    expect_disk(&path, &back, "Undo restores the typed words");
+}
+
+#[test]
+fn world_link_undo_after_moving_the_open_note() {
+    move_quay_and_undo("world-link-move-open", false);
+}
+
+#[test]
+fn world_link_undo_after_moving_a_note_the_reader_left() {
+    move_quay_and_undo("world-link-move-away", true);
+}
+
+#[test]
+fn world_link_undo_of_two_additions_after_leaving_the_note() {
+    let (mut shell, _, gate, door) = quay_with_link("world-link-pair");
+    let path = shell.campaign().path.join("Places/Quay.md");
+    let made = read_note(&door);
+    let (_, walk) = add_from_quay(&mut shell, "Stone Walk");
+    shell.press("ctrl-s");
+    let linked = read_note(&path);
+    assert!(
+        linked.contains(" Try [[Hidden Door]] Try [[Stone Walk]]"),
+        "{linked}"
+    );
+    assert!(walk.is_file());
+    shell.click(&place_row(gate));
+    shell.expect_world_note(gate, "the reader left Quay");
+    undo_hidden_addition(&mut shell, "Stone Walk");
+    assert!(!walk.exists());
+    expect_disk(&door, &made, "the first addition still stands");
+    let once = linked.replace("[[Stone Walk]]", "[[Stone Walk");
+    expect_disk(&path, &once, "Undo restores the second phrase alone");
+    shell.expect_world_note(gate, "Quay stays closed");
+    undo_hidden_addition(&mut shell, "Hidden Door");
+    assert!(!door.exists() && !walk.exists());
+    let twice = once.replace("[[Hidden Door]]", "[[Hidden Door");
+    expect_disk(&path, &twice, "Undo restores both typed phrases");
 }
 
 #[test]

@@ -745,6 +745,16 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn follow_disk(&mut self) {
+        self.follow(false);
+    }
+
+    /// After a checked write, the body may already hold the saved words.
+    /// A new header alone must not reset the editor or its history.
+    pub fn follow_write(&mut self) {
+        self.follow(true);
+    }
+
+    fn follow(&mut self, written: bool) {
         let back = self.waits_for_file() && self.holds_file();
         if self.waits_for_file() && !back {
             self.meet_file();
@@ -752,7 +762,13 @@ impl<F: NoteFile> FileDraft<F> {
             && let Ok(disk) = self.read_file()
             && (back || !self.holds_base(&disk))
         {
-            self.load(disk);
+            if written && !back && disk.words() == self.body.as_str() {
+                self.head = disk.head().to_owned();
+                self.base = disk;
+                self.revision = next_revision();
+            } else {
+                self.load(disk);
+            }
         }
     }
 

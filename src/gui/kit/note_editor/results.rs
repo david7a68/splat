@@ -8,13 +8,8 @@ use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
 use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
-use splat_content_ui::note_editor::{
-    floor_boundary,
-    history::{Edit, LinkEdit, Snapshot, path},
-    slice,
-};
+use splat_content_ui::note_editor::history::{InsertedLink, LinkEdit, Snapshot};
 use std::cell::Cell;
-use std::ops::Range;
 use std::rc::Rc;
 
 pub(super) struct Added {
@@ -22,7 +17,7 @@ pub(super) struct Added {
     file: MadeFile,
     section: Option<String>,
     /// The link that Undo takes out. `None`: Undo ended.
-    written: Option<Written>,
+    written: Option<Rc<InsertedLink>>,
     said: Option<String>,
 }
 
@@ -43,57 +38,38 @@ impl Added {
     }
 }
 
-impl Written {
-    /// Follows the note's changes. `false`: the link's own words changed.
-    fn follow(&mut self, now: &Snapshot) -> bool {
-        let Some(writes) = path(now, self.base, None) else {
-            return false;
-        };
-        for (change, _) in writes {
-            self.range = change.covering(self.range.clone());
-        }
-        self.base = now.revision;
-        if let Some(range) = self.find(&now.words, &self.link) {
-            (self.range, self.taken_back) = (range, false);
-        } else if now.after_step()
-            && let Some(range) = self.find(&now.words, &self.replaced)
-        {
-            (self.range, self.taken_back) = (range, true);
-        } else {
-            return self.taken_back;
-        }
-        true
-    }
-
-    /// `text` at the link's place. A step of Undo or Redo goes over the link, or puts its marks
-    /// around the words, so the text can start before the place that is left.
-    fn find(&self, words: &str, text: &str) -> Option<Range<usize>> {
-        let first = floor_boundary(words, self.range.start.saturating_sub(text.len()));
-        let near = slice(words, first..self.range.end + text.len());
-        let is_at = |at: &usize| words.get(*at..).is_some_and(|rest| rest.starts_with(text));
-        let start = Some(self.range.start).filter(is_at);
-        let start = start.or_else(|| near.find(text).map(|at| first + at))?;
-        Some(start..start + text.len())
-    }
-}
-
 impl Links {
     pub(super) fn follow(&mut self, now: &Snapshot) {
         self.added.retain(|added| !added.taken());
         for added in &mut self.added {
-            if added.written.as_mut().is_some_and(|link| !link.follow(now)) {
+            if added.written.as_ref().is_some_and(|link| !link.follow(now)) {
                 added.end(added.words_changed(true));
             }
         }
     }
 
-    pub(super) fn add(&mut self, file: MadeFile, section: Option<String>, written: Written) {
+    pub(super) fn add(
+        &mut self,
+        file: MadeFile,
+        section: Option<String>,
+        written: Written,
+        cx: &mut App,
+    ) {
+        let link = Rc::new(InsertedLink::new(
+            written.base,
+            written.range.start,
+            written.link,
+            written.replaced,
+        ));
+        if let Some(step) = &file.step {
+            (step.keep)(link.clone(), cx);
+        }
         self.added.retain(|added| added.written.is_some());
         self.added.push(Added {
             id: ResultOrder::issue(),
             file,
             section,
-            written: Some(written),
+            written: Some(link),
             said: None,
         });
     }
@@ -119,13 +95,13 @@ impl Ed<'_, '_> {
             Ok(()) => {
                 let link = added.written.take();
                 let taken = link.is_some_and(|link| {
-                    if link.taken_back {
-                        self.edited(Some(Edit::end_redo()));
+                    let Some(range) = link.range() else {
+                        self.edited(Some(link.end_redo()));
                         self.flush();
                         return true;
-                    }
-                    let taken = self.write_exact(link.range, &link.replaced, LinkEdit::UndoFile);
-                    taken.is_some()
+                    };
+                    self.write_exact(range, &link.replaced, LinkEdit::UndoFile)
+                        .is_some()
                 });
                 if taken {
                     return;
@@ -139,16 +115,21 @@ impl Ed<'_, '_> {
     fn remove_file(&mut self, added: &Added) -> Result<(), UnmakeError> {
         let model = &self.model;
         let written = added.written.as_ref().filter(|link| {
-            let here = model.source().get(link.range.clone()) == Some(link.link.as_str());
-            // Redo can bring the link back where nothing looks for it.
-            let gone = link.taken_back && !model.source().contains(link.link.trim());
-            self.cache == Some(link.base) && (gone || here && model.can_pick(&link.range))
+            !link.restored()
+                && self.cache == Some(link.base())
+                && match link.range() {
+                    Some(range) => {
+                        model.source().get(range.clone()) == Some(link.link.as_str())
+                            && model.can_pick(&range)
+                    }
+                    None => !model.source().contains(link.link.trim()),
+                }
         });
         let changed = || UnmakeError::Ended(added.words_changed(true));
         let (link, links) = written
             .zip(self.picker.source.as_ref())
             .ok_or_else(changed)?;
-        links.check_host(link.base, link.link.trim_start(), self.cx)?;
+        links.check_host(link.base(), link.link.trim_start(), self.cx)?;
         (added.file.unmake)(self.cx)
     }
 }
@@ -233,11 +214,10 @@ pub(super) fn made_lines(
     let mut shown = std::collections::HashSet::new();
     let mut addition = |added: &Added| {
         let (id, state, kind) = (added.id, state.clone(), &added.file.kind);
+        let here = added.written.as_deref().and_then(InsertedLink::range);
         let mut message = match &added.said {
             Some(why) => Message::new(Tone::Warning, why.clone()),
-            None if added.written.as_ref().is_some_and(|link| link.taken_back) => {
-                Message::new(Tone::Info, kind.kept(&added.file.name))
-            }
+            None if here.is_none() => Message::new(Tone::Info, kind.kept(&added.file.name)),
             None => Message::new(Tone::Success, kind.done(&added.file.name)),
         }
         .small();
@@ -255,7 +235,7 @@ pub(super) fn made_lines(
                 state.picker.added.retain(|added| added.id != id);
             }));
         }
-        if let Some(section) = &added.section {
+        if let Some(section) = added.section.as_ref().filter(|_| here.is_some()) {
             let editor = state.clone();
             let label = format!("Open to check #{section}");
             let check = Button::quiet(child(format!("check-section-{id:?}")), label);
@@ -263,9 +243,10 @@ pub(super) fn made_lines(
                 edit(&editor, window, cx, |ed| {
                     let mut added = ed.picker.added.iter();
                     let added = added.find(|added| added.id == id);
-                    let written = added.and_then(|added| added.written.as_ref());
-                    let end = written.map_or(0, |written| written.range.end);
-                    if let Some(target) = ed.source_link(end.saturating_sub(1), ed.cx) {
+                    let written = added.and_then(|added| added.written.as_deref());
+                    if let Some(range) = written.and_then(InsertedLink::range)
+                        && let Some(target) = ed.source_link(range.end.saturating_sub(1), ed.cx)
+                    {
                         field::follow_link(target, &ed.s.host.links, ed.window, ed.cx);
                     }
                 });

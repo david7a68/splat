@@ -3197,6 +3197,28 @@ fn an_addition_has_its_own_undo() {
         shell.press(steps);
         assert_eq!(note_words(&mut shell), format!("{left}{after}"), "{act}");
     }
+    // A new branch of typing no longer has the addition in its Redo history.
+    shell.press("ctrl-end enter enter");
+    let before = note_words(&mut shell);
+    shell.type_text("[[Grey Tor");
+    shell.press("enter");
+    assert!(notes.join("Grey Tor.md").is_file());
+    shell.press("ctrl-z ctrl-z");
+    shell.expect_note(&before, "the link and its prompt are both out");
+    shell.insert_text("A separate thought.");
+    shell.press("ctrl-z");
+    shell.expect_note(&before, "the new words wait for Redo");
+    let undo = "Undo add “Grey Tor”";
+    if !shell.has_target(undo) {
+        shell.click("Recent actions");
+    }
+    shell.click(undo);
+    assert!(!notes.join("Grey Tor.md").exists());
+    shell.press("ctrl-shift-z");
+    shell.expect_note(
+        &format!("{before}A separate thought."),
+        "the new Redo stays",
+    );
     // At the foot of a long note the DM sees the words: clear of the line, or after it closed.
     let long = "A day on the road.\n\n".repeat(60);
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(&long));
