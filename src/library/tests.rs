@@ -3671,6 +3671,17 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     let unrelated = file(own);
     outside::create(&fight, &before).unwrap();
     outside::create(&other, &unrelated).unwrap();
+    for folder in ["Pines", "Hills"] {
+        outside::create(
+            bench.campaign.path.join(folder).join("Pine Wolf.md"),
+            note_text("Pine Wolf", "creature", None),
+        )
+        .unwrap();
+    }
+    let ambiguous = bench.campaign.path.join("North/Bridge.md");
+    let waiting =
+        file("| enemies | 1 | [[Pine Wolf]] | | | |\n| enemies | 1 | [[Cinder Wolf]] | | | |\n");
+    outside::create(&ambiguous, &waiting).unwrap();
     let group = bench.campaign.path.join("Pack.md");
     let label = "the only wolf that knows the ford";
     let key = format!("[{label}](splat:test:creatures/wolf)");
@@ -3700,6 +3711,14 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
         read(&other),
         unrelated,
         "The campaign filename wins over a package title"
+    );
+    assert_eq!(read(&ambiguous), waiting, "An ambiguous roster stays whole");
+    assert!(
+        bench
+            .library
+            .acts
+            .newest_first()
+            .any(|act| act.words.contains("North/Bridge.md"))
     );
     let result = bench
         .library

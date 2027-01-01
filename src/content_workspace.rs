@@ -673,9 +673,15 @@ impl NewIdentities {
                     unresolved = true;
                     return Ok(None);
                 };
-                let Some(&id) = self.redirects.replacements.get(&old) else { return Ok(None) };
+                let Some(&id) = self.redirects.replacements.get(&old) else {
+                    return Ok(None);
+                };
                 let found = &catalogue.entries[&old];
-                if found.owner != original || found.entry.kind != "creature" || catalogue.claimed.contains_key(&old) {
+                if found.owner != original
+                    || found.entry.kind != "creature"
+                    || catalogue.claimed.contains_key(&old)
+                {
+                    unresolved = true;
                     return Ok(None);
                 }
                 let there = catalogue.entries.get(&id);
@@ -683,10 +689,13 @@ impl NewIdentities {
                     || catalogue.claimed.contains_key(&id)
                 {
                     let path = &found.entry.path;
-                    return Err(format!("Splat cannot find {path} in the copy, and {} needs it. Nothing was changed.", entry.path));
+                    return Err(format!(
+                        "Splat cannot find {path} in the copy. Nothing was changed."
+                    ));
                 }
                 Ok(Some(EntryRef::redirected(id, raw).value()))
-            }).map_err(|why| format!("{}: {why}", entry.path))?;
+            })
+            .map_err(|why| format!("{}: {why}", entry.path))?;
             if unresolved {
                 unread.push(entry.path.clone());
             } else if before != after {
@@ -3808,6 +3817,33 @@ struct Rewrite<'a> {
     catalogue: Option<&'a Catalogue>,
 }
 
+// Prose uses the same identity, alias, ambiguity and campaign-copy rules
+// as Lookup. Only the set of files available in a copied folder differs.
+impl content::links::LinkIndex for Rewrite<'_> {
+    type At = Uuid;
+
+    fn exact(&self, reference: &Reference) -> Option<Uuid> {
+        self.identity(&reference.to_string())
+    }
+
+    fn named(&self, lower: &str) -> Vec<Uuid> {
+        self.entries
+            .files_named(lower)
+            .into_iter()
+            .filter(|entry| crate::lookup::is_content(entry))
+            .map(|entry| entry.id)
+            .collect()
+    }
+
+    fn origin(&self, id: Uuid) -> Option<Uuid> {
+        self.exact(&content::links::copy_origin(self.entries.entry(id)?)?)
+    }
+
+    fn campaign_own(&self, id: Uuid) -> bool {
+        self.catalogue.is_some_and(|cat| cat.entries[&id].private)
+    }
+}
+
 impl Rewrite<'_> {
     fn identity(&self, raw: &str) -> Option<Uuid> {
         if let Some(catalogue) = self.catalogue {
@@ -3823,18 +3859,14 @@ impl Rewrite<'_> {
     }
 
     fn link(&self, target: &str) -> Option<Uuid> {
-        let link = content::links::LinkText::of(target);
-        if link.event().is_some() {
+        use content::links::{Leads, LinkText, leads_to};
+        if LinkText::of(target).event().is_some() {
             return None;
         }
-        if let Some(id) = self.identity(link.name) {
-            return self.replacement(id);
-        }
-        let found = self.entries.files_named(&link.lower()?);
-        let [entry] = found.as_slice() else {
+        let Leads::One(id) = leads_to(self, target).0 else {
             return None;
         };
-        self.replacement(entry.id)
+        self.replacement(id)
     }
 
     fn replace(&self, value: &mut Value) -> Result<(), String> {
@@ -3952,6 +3984,26 @@ impl Rewrite<'_> {
         }
     }
 
+    // The table reader owns creature cells. Other references in a copied
+    // encounter still follow the batch, including those in a member's overrides.
+    fn redirect_setup(&self, setup: &mut serde_yaml_ng::Mapping) -> Result<(), String> {
+        for (key, field) in setup.iter_mut() {
+            if !matches!(key.as_str(), Some("members" | "roster")) {
+                self.replace(field)?;
+                continue;
+            }
+            let rows = field.as_sequence_mut().into_iter().flatten();
+            for row in rows.filter_map(Value::as_mapping_mut) {
+                for (key, value) in row.iter_mut() {
+                    if key != "creature" {
+                        self.replace(value)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn apply(
         &self,
         text: &str,
@@ -3979,7 +4031,9 @@ impl Rewrite<'_> {
                     }
                 }
                 ("splat_world", world) => self.redirect_world(world),
-                ("splat_encounter" | "splat_encounter_group", _) => continue,
+                ("splat_encounter" | "splat_encounter_group", Value::Mapping(setup)) => {
+                    self.redirect_setup(setup)?;
+                }
                 _ => self.replace(&mut updated)?,
             }
             if updated != *value {
