@@ -141,7 +141,8 @@ fn folder(
         let save = sessions.folder_save(timeline, lock);
         let question = sessions.folder_question().filter(|_| lock.is_none());
         let text = sessions.typed_folder().to_owned();
-        let focus = std::mem::take(&mut root.pages.campaigns.focus_session_folder);
+        let focus =
+            std::mem::take(&mut root.pages.campaigns.focus_session_folder) && lock.is_none();
         let messages = session_messages(root, question, cx);
         (save, text, lock.is_some(), focus, messages)
     };
@@ -264,9 +265,13 @@ fn session_messages(
     });
     // The session and combat folders can report the same failed campaign read.
     let shared = root.app.encounters.settings_read_error();
-    let problem = sessions
-        .folder_problem()
-        .filter(|words| Some(words.as_str()) != shared);
+    let problem = sessions.folder_problem().and_then(|words| {
+        match shared.and_then(|why| words.strip_suffix(why)) {
+            Some("") => None,
+            Some(prefix) => Some(format!("{prefix}Choose Check Packages for details.")),
+            None => Some(words),
+        }
+    });
     let problem = problem.map(|words| {
         if sessions.folder_changed_outside() {
             let review = act(

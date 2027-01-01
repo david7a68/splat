@@ -472,7 +472,7 @@ fn folder_fault(
     // A note lost with its folder needs the same folder back. A note
     // already absent from the list keeps its separate file choices.
     if !sessions.has_unsaved_words() || sessions.gv_selected_note().is_none() {
-        message = message.action(edit_folder(sessions, cx));
+        message = message.action(edit_folder(root, cx));
     }
     if !sessions.notebook_visible() || !sessions.gv_has_draft() {
         return (message.into_any_element(), Columns::single(width));
@@ -481,8 +481,8 @@ fn folder_fault(
     session::offline(root, message, width, window, cx)
 }
 
-fn edit_folder(sessions: &Sessions, cx: &Context<SplatRoot>) -> kit::Button {
-    let locked = sessions.busy_with_edit();
+fn edit_folder(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
+    let locked = root.app.blocked_campaign_edit().is_some();
     let label = if locked {
         "View session folder settings"
     } else {
@@ -703,7 +703,7 @@ fn notes_view(
                 icons::SESSIONS,
                 title,
                 Some(&detail),
-                kit::button::line([button, edit_folder(sessions, cx)]),
+                kit::button::line([button, edit_folder(root, cx)]),
             )
             .into_any_element()
         } else {

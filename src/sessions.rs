@@ -235,6 +235,7 @@ pub fn note_path(folder: &Path, number: u32, title: &str) -> PathBuf {
 enum StorageFile {
     Note(file_batch::Print),
     Other(file_batch::Identity),
+    Index(file_batch::Identity),
 }
 
 /// Count a link once without reading its contents. Only a move needs to refuse it.
@@ -253,6 +254,17 @@ struct StorageCount {
 }
 
 impl StorageFiles {
+    // Move and recheck every file, but ask only about the ones the DM can see.
+    fn shown(&self) -> impl Iterator<Item = (&PathBuf, &StorageFile)> {
+        self.paths
+            .iter()
+            .filter(|(_, file)| !matches!(file, StorageFile::Index(_)))
+    }
+
+    fn same_question(&self, other: &Self) -> bool {
+        self.links == other.links && self.shown().eq(other.shown())
+    }
+
     fn count(&self) -> StorageCount {
         StorageCount {
             files: self.visible,
@@ -315,8 +327,12 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
                 files(folder, &path, folders, own, out)?;
             } else if own {
                 let id = file_batch::Identity::of(&path).map_err(on_read(relative))?;
-                out.visible += usize::from(relative != Path::new(NOTE_PATHS));
-                out.paths.insert(path, StorageFile::Other(id));
+                let file = if relative == Path::new(NOTE_PATHS) {
+                    StorageFile::Index(id)
+                } else {
+                    StorageFile::Other(id)
+                };
+                out.paths.insert(path, file);
             } else if kind.is_file() && note {
                 let text = fs::read_to_string(&path).map_err(on_read(relative))?;
                 let ours = |line: &str| {
@@ -324,7 +340,6 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
                 };
                 if parse_note(&path, &text).is_some() || text.lines().any(ours) {
                     let print = file_batch::Print::of(text.as_bytes());
-                    out.visible += 1;
                     out.paths.insert(path, StorageFile::Note(print));
                 }
             }
@@ -334,6 +349,7 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
     let mut out = StorageFiles::default();
     let mut folders = CampaignFolders::new(campaign.map(|c| c.files_in(folder)));
     files(folder, folder, &mut folders, false, &mut out)?;
+    out.visible = out.shown().count();
     out.links.sort();
     Ok(out)
 }

@@ -493,7 +493,12 @@ fn a_campaign_gets_its_name_in_its_row() {
 #[test]
 fn settings_recognizes_a_plain_note_before_opening_packages() {
     use std::fs;
-    for name in ["Quiet Harbor.md", "Campaign.md"] {
+    for (name, other_error) in [
+        ("Quiet Harbor.md", false),
+        ("Campaign.md", false),
+        ("Quiet Harbor.md", true),
+        ("Campaign.md", true),
+    ] {
         let mut shell = settings("folder-plain", Seed::Campaign);
         let active = shell.campaign();
         let file = active.path.join("Campaign.md");
@@ -505,9 +510,46 @@ fn settings_recognizes_a_plain_note_before_opening_packages() {
             shell.expect_no_target("Choose the new folder…", "a renamed file is still here");
         }
         let kept = fs::read(&held).unwrap();
+        let case = if renamed { "renamed" } else { "default" };
+        let broken = active.path.join("Broken.md");
+        let bad = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        if other_error {
+            fs::write(&broken, bad).unwrap();
+        }
         let away = active.path.with_file_name("Outside.md");
         fs::rename(&held, &away).unwrap();
         let plain = "Words from another editor.\n";
+        if other_error {
+            fs::write(&held, plain).unwrap();
+            shell.focus_window_again();
+            let occupied = format!("Another note uses {name}");
+            shell.expect_words(&occupied);
+            shell.expect_unclipped("Choose the new folder…");
+            shell.capture_step(&format!("folder-plain-{case}__occupied-settings"));
+            shell.click("Campaign");
+            shell.expect_campaign_content();
+            shell.expect_contains(&occupied);
+            shell.expect_contains("Move or rename that note");
+            shell.expect_contains("Broken.md: Line 3 opens a list");
+            shell.expect_unclipped("Choose the new folder…");
+            shell.expect_unclipped("Try again");
+            shell.expect_no_target("id:content-write-campaign", "both notes need attention");
+            shell.capture_step(&format!("folder-plain-{case}__occupied-packages"));
+            assert_eq!(fs::read_to_string(&held).unwrap(), plain);
+            assert_eq!(fs::read_to_string(&broken).unwrap(), bad);
+
+            fs::remove_file(&broken).unwrap();
+            shell.click("Try again");
+            shell.expect_campaign_content();
+            shell.expect_contains(&occupied);
+            shell.expect_no_target(
+                "id:content-write-campaign",
+                "the plain note still owns the path",
+            );
+            assert_eq!(fs::read_to_string(&held).unwrap(), plain);
+            assert_eq!(fs::read(&away).unwrap(), kept);
+            continue;
+        }
         fs::write(&file, plain).unwrap();
         shell.focus_window_again();
         let (status, why) = if renamed {
@@ -524,7 +566,6 @@ fn settings_recognizes_a_plain_note_before_opening_packages() {
         shell.expect_words(status);
         assert!(!shell.shows_text("Campaign.md missing"));
         shell.expect_unclipped("Choose the new folder…");
-        let case = if renamed { "renamed" } else { "default" };
         shell.capture_step(&format!("folder-plain-{case}__01-settings"));
         shell.click(&format!("id:campaign-more-{}", active.id));
         shell.expect_words(why);

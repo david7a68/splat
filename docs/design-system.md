@@ -1740,6 +1740,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
   step. The advice for open work comes first. List the work that depends on the failed draft file.
   Explain what closing would stop only in the close prompt. Splat retries a failed write by itself.
+  If the local copy is gone, stop the first campaign switch or ask before closing. Retry with
+  the latest edits. Create the copy again only if the path is still empty.
 - When this version cannot read the draft of a form, Splat keeps the text and names the form and the path.
   After the last visible edit ends, Splat still needs a copy of those words. It can recreate a missing
   draft file, but it must leave a replacement alone and warn before closing.
@@ -2673,7 +2675,8 @@ With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing campaign file,
 `Write <file> again` writes the copy that Splat last read at its last path. With no copy,
 `Write a new Campaign.md` makes one with the default packages. Both have Undo. If a note uses
-the destination, ask the DM to move or rename the note and offer `Try again`. When the campaign
+the destination, ask the DM to move or rename the note and offer `Try again`. If another note also
+blocks the restore, keep the destination in view and name the other note separately. When the campaign
 file is damaged, offer `Try again`. If Splat can identify
 one file and read its text, offer `Repair <file> in Library` with its actual path, even after a rename.
 The known campaign ID takes priority. If the file still has that ID and its `splat_kind` is
@@ -2840,7 +2843,11 @@ D&D Beyond, then Session folder. The second holds the folders for runs, encounte
 comes after both. Each block has its heading with its state and one action, its field with help, its save row,
 and its own messages below. So a refusal or a warning never moves the field that it is about. The reason of a
 failed change of the session folder stays until the DM changes the field, presses again or discards. A read of
-the folder does not clear it. Technical details, folder errors and conflicts name the current campaign file.
+the same files does not clear it. If the files in the question change, ask again in place of
+the old refusal. Rebuilding Splat’s path index does not change the question. After an interrupted
+move, count the remaining files again. Keep the recovery instructions above any new request
+to check the files, even when the DM has put some files back. Technical details, folder errors
+and conflicts name the current campaign file.
 
 `Rename` acts in place, as in [Settings](#campaigns). Ctrl+S saves the form that has the focus. Only the form
 that owns the key has a primary Save. An unsaved folder or rule leaves the other forms open, but the campaign
@@ -2856,7 +2863,9 @@ to update path links after a move by hand. The help of each folder starts with w
 or moving. If it changed, name the file and the saved path. Keep the typed path. `Review saved folder`
 opens that folder and asks again about its files. `Discard` opens it and drops the typed path. Neither
 choice writes the setting. Change the field, Session list and Timeline together. When a switch has to
-wait, name the active folder and say why. If the old folder is missing, the DM can save its existing
+wait for other work, keep the edit, name the active folder and say why. If Splat cannot read the
+setting or open its folder, Discard restores the active folder in the field. Explain why under
+the field. If the old folder is missing, the DM can save its existing
 new location without moving anything. A read error does not mean the folder is missing.
 
 **Files that a change leaves behind.** Name both paths and count files and symbolic links separately in
@@ -3638,7 +3647,9 @@ alias. When notes use the old name without a link, the dialog says how many, and
 these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
 too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
 wait for unsaved words in each file that they write, and name that file. This includes Library drafts that
-wait to reopen, unfinished scenes and changes to session details. When an unfinished scene blocks
+wait to reopen, unfinished scenes and changes to session details. After Discard on a missing
+session note or template, its last saved text can stay on screen. It blocks no World file action.
+Undo or a new edit protects the draft again. When an unfinished scene blocks
 a file action, name the scene, session and file. If the scene links to the note, tell the DM to
 remove the link in Scene. If the action must write the session file, tell the DM to add the scene
 to the plan or clear the field. Name the action to try again. The Undo gives a file that holds the words
@@ -4778,8 +4789,9 @@ even after they scroll out of view (`Use 2 numbered notes as sessions`). Splat w
   before it goes along. A file that changed after that read takes no part: Splat says why, and offers
   `Use the rest as sessions`. This retries only files left from that review. If a repair changes a number,
   title or date, show the file and the new values before the DM tries again. Keep the button after another
-  failed attempt while files remain. If only new or renamed numbered notes remain, explain how to use
-  `Undo use as sessions` before editing to review them. Never include a new path in a retry.
+  failed attempt while files remain. If only new or renamed numbered notes remain, explain that
+  reviewing them takes one Undo per import before editing. Name `Undo use as sessions` and warn
+  that Ctrl+Z also takes back intervening changes. Never include a new path in a retry.
   When a file stops the change, a retry, Undo or Redo, name it with its path in the session folder.
 - Undo gives all the exact files back. If a file changed or a new session has work that needs its ID,
   keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
@@ -4979,12 +4991,15 @@ open its Session page. Leave **Resume session** undecided and keep the chosen le
 Show **Hide comparison** only while the two versions are on screen.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
 choices. Keep the open note, its name above the editor, its caret and the second editor if it was open.
-If a draft blocks a folder change, an available link to Campaign says **View session folder settings**.
+While Campaign locks the session folder, an available link to it says **View session folder settings**.
+Only **Edit session folder** puts the keyboard in the field.
 When the folder disappears with the note, name the folder to restore. Keep the destination locked and offer
 **Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
 writing. If it changed, show the two versions for a choice. Only the same campaign
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
-no sessions from the previous campaign. Open the usual session when the folder becomes readable.
+no sessions from the previous campaign. When the folder becomes readable, return to the active
+Scene if its session is available. Otherwise open the usual session. Keep a choice the DM has
+already made and leave the Scene for the DM to add.
 Show the file warnings that still apply after the next successful scan.
 If Splat could not save the default setting before the first scan, show `Session folder not saved`
 and retry on the next file check without writing the setting. If a scan finds no sessions but

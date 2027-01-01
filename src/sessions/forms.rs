@@ -538,15 +538,13 @@ impl Sessions {
         let before = (self.selected, self.form.is_some());
         type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
         let (scenes, work) = drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
-        if let Some((active, mut others)) = work {
-            if let Some((id, words)) = active {
-                others.insert(id, words);
-                if self.gv_note_of(id).is_some() {
-                    self.select(Some(id));
-                    self.agenda = true;
-                }
+        if let Some((active, others)) = work {
+            self.scene_drafts.restore(active, others);
+            // Keep the active owner through failed scans. A later selection
+            // replaces it in SceneDrafts, just as it does during editing.
+            if !self.folder_read_failed() || self.selected.is_some() {
+                self.resume_scene();
             }
-            self.scene_drafts.restore(others, self.selected);
         }
         let Some(folder) = self.folder.clone() else {
             // Review can read this campaign's scenes before the first scan.
@@ -578,6 +576,17 @@ impl Sessions {
         session.changes(drafts, any, || (form, &self.other_forms));
         let lines = self.scene_drafts.backup();
         scenes.changes(drafts, lines.is_some(), || lines);
+    }
+
+    pub(super) fn resume_scene(&mut self) {
+        if let Some((id, _)) = self.scene_drafts.line()
+            && self.gv_note_of(id).is_some()
+        {
+            self.select(Some(id));
+            self.agenda = true;
+        } else {
+            self.scene_drafts.select(self.selected);
+        }
     }
 
     /// Play that waits shows before the recovered work. The work stays with its own session, and a
@@ -680,7 +689,10 @@ impl Sessions {
     }
 
     pub(super) fn has_unsent_forms(&self) -> bool {
-        self.unsent_form().is_some() || self.scene_drafts.line().is_some()
+        self.unsent_form().is_some()
+            || self
+                .scene_field()
+                .is_some_and(|(_, words)| !words.is_empty())
     }
 
     /// Each form and file that is not saved: its name, the words of the close prompt, and advice.
@@ -695,10 +707,7 @@ impl Sessions {
             (CloseWork::Form(form.owner()), name, line, String::new())
         });
         let mut items: Vec<_> = forms.collect();
-        for (item, draft) in self
-            .edited_files()
-            .filter(|(_, draft)| draft.pending_words())
-        {
+        for (item, draft) in self.pending_files() {
             let name = crate::sessions::file_stem(&draft.path);
             let (label, line) = if item == CloseWork::Note {
                 let title = self.note_name().unwrap_or_else(|| name.clone());
@@ -857,6 +866,12 @@ impl Sessions {
         let note = self.draft.iter().map(|draft| (CloseWork::Note, draft));
         let template = self.template_draft.iter();
         note.chain(template.map(|draft| (CloseWork::Template, draft)))
+    }
+
+    /// Drafts and World file actions protect the same unfinished words.
+    pub(super) fn pending_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {
+        self.edited_files()
+            .filter(|(_, draft)| draft.pending_words())
     }
 
     pub fn busy_with_edit(&self) -> bool {

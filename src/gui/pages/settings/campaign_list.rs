@@ -27,11 +27,10 @@ pub(crate) enum RestorePath {
 
 impl RestorePath {
     pub(crate) fn of(campaigns: &Campaigns, id: Uuid) -> Self {
-        let held = campaigns.held_path(id);
-        if campaigns.restore_path_occupied(id) {
-            Self::Occupied(held.unwrap_or_else(|| "Campaign.md".into()))
+        if let Some(path) = campaigns.occupied_restore_path(id) {
+            Self::Occupied(path.to_owned())
         } else {
-            held.map_or(Self::New, Self::Held)
+            campaigns.held_path(id).map_or(Self::New, Self::Held)
         }
     }
 }

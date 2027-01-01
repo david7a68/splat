@@ -504,15 +504,39 @@ fn plain_evening_states() {
     });
     blocked(&mut shell);
     shell.click(PLAIN_PLAYED);
-    shell.update_app(|app| app.check_files());
+    let campaign = shell.campaign();
+    shell.update_app(|app| app.encounters.settle_run_files(&campaign));
     shell.settle();
-    fs::remove_file(&path).unwrap();
+    let revision = shell.read_app(|app| app.encounters.saved_runs_revision());
+    // Moving the parent leaves the file's inode and change time intact.
+    let runs = path.parent().unwrap();
+    let away = runs.with_file_name("Offline");
+    fs::rename(runs, &away).unwrap();
     shell.click(PLAIN_PLAYED);
     let why = format!("Splat cannot find {name}. It was moved or deleted outside Splat.");
     shell.capture_message("plain-evening__07-gone", ink.error, |line| {
         line.contains(&why)
     });
     blocked(&mut shell);
+    fs::rename(&away, runs).unwrap();
+    shell.press("f5");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.saved_runs_revision()),
+        revision
+    );
+    assert!(
+        hp(&mut shell, "58"),
+        "F5 retries even with the same listing"
+    );
+    shell.expect_unclipped("Whole run");
+    let before = shell.accessible("CheckBox", &xp);
+    shell.click(&xp);
+    assert_ne!(
+        shell.accessible("CheckBox", &xp)["toggled"],
+        before["toggled"]
+    );
+    shell.click(&xp);
+    fs::remove_file(&path).unwrap();
     shell.update_app(|app| app.check_files());
     shell.settle();
     let folder = path.parent().unwrap().display().to_string();
@@ -7169,10 +7193,13 @@ fn a_live_recording_survives_outside_changes() {
     let folder = file.parent().unwrap();
     std::fs::rename(folder, folder.with_file_name("Moved sessions")).unwrap();
     shell.refresh_sessions();
-    shell.expect_unclipped("Edit session folder");
+    shell.expect_no_target("Edit session folder", "recording locks the folder");
+    shell.expect_unclipped("View session folder settings");
+    shell.capture_step("recording-folder-moved__locked");
     recorder_health(&mut shell, Health::Stalled);
     shell.expect_no_target("Record again", "the session folder is missing");
     shell.click("Stop recording");
+    shell.expect_unclipped("Edit session folder");
     shell.expect_contains("check the Recordings folder");
     assert!(!folder.exists(), "Stop makes no folder at the old place");
 

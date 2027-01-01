@@ -369,7 +369,8 @@ impl Sessions {
         if next.reviewed.is_empty() && !current.is_empty() {
             self.acts.refuse(format!(
                 "No reviewed note remains to import. To review new or renamed notes, \
-                 use “{UNDO}” before editing the sessions."
+                 undo each import before editing the sessions. Start with “{UNDO}”. \
+                 Ctrl+Z also takes back changes made between imports."
             ));
         } else if next.why.is_empty() {
             self.convert(next);

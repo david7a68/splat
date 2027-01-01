@@ -450,6 +450,9 @@ impl Sessions {
         }
         self.folder = Some(folder?);
         self.manifest = Some(manifest);
+        if matches!(self.folder_decision, files::FolderDecision::Discarded(_)) {
+            self.folder_decision = Default::default();
+        }
         Ok(())
     }
 
@@ -591,14 +594,16 @@ impl Sessions {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
         self.read_templates();
-        // The first read of the campaign file or the folder failed. Open as usual once it works.
+        // Resume the same Scene as on a successful first scan, unless the DM moved on.
         if recovered
             && self.selected.is_none()
             && self.form.is_none()
             && self.edited_files().next().is_none()
-            && let Some(id) = self.opens_with()
         {
-            self.select(Some(id));
+            self.resume_scene();
+            if self.selected.is_none() {
+                self.select(self.opens_with());
+            }
         }
     }
 
@@ -2400,8 +2405,14 @@ mod tests {
         sessions.select_template("Mine");
         let note = sessions.gv_selected_note().unwrap().path.clone();
         let template = sessions.editor_draft(true).unwrap().path.clone();
+        sessions.gv_note_set("Meet [[Hob]].");
+        sessions.flush();
+        assert!(fs::read_to_string(&note).unwrap().contains("[[Hob]]"));
         sessions.gv_note_set("Cross at dawn.");
-        typed(sessions.template_draft.as_mut().unwrap(), " The river.");
+        typed(
+            sessions.template_draft.as_mut().unwrap(),
+            " The river. [[Ford]]",
+        );
         fs::remove_file(&note).unwrap();
         fs::remove_file(&template).unwrap();
         sessions.flush();
@@ -2426,6 +2437,17 @@ mod tests {
             assert_eq!(sessions.unsaved_work().len(), count);
             assert_eq!(drafts.is_open(draft_key::SESSION_NOTE), note);
             assert_eq!(drafts.is_open(draft_key::TEMPLATE_BODY), template);
+            let uses = sessions.draft_uses(&campaign.path, &Book::default());
+            assert_eq!(uses.len(), count, "World protects only live edits");
+            assert!(!uses.iter().any(|draft| draft.words.contains("[[Hob]]")));
+            assert_eq!(
+                uses.iter().any(|draft| draft.words.contains("[[Ford]]")),
+                template
+            );
+            if note {
+                let words = sessions.editor_draft(false).unwrap().body.as_str();
+                assert!(uses.iter().any(|draft| draft.words == words));
+            }
         };
         check(&mut sessions, &mut drafts, true, true);
         discard(&mut sessions, false);
@@ -2448,7 +2470,7 @@ mod tests {
         check(&mut sessions, &mut drafts, false, true);
         assert_eq!(
             sessions.editor_draft(true).unwrap().body.as_str(),
-            "Mine The river."
+            "Mine The river. [[Ford]]"
         );
         discard(&mut sessions, true);
         check(&mut sessions, &mut drafts, false, false);
@@ -4011,6 +4033,41 @@ mod tests {
         };
         scene(&mut sessions, first.id, "Meet the guide");
         sessions.refresh();
+        assert_eq!(sessions.opens_with(), Some(second.id));
+        let mut copy = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut copy);
+        let folder = first.path.parent().unwrap();
+        let away = folder.with_file_name("Away");
+        let before = fs::read(&first.path).unwrap();
+        for choose_other in [false, true] {
+            fs::rename(folder, &away).unwrap();
+            let mut offline = restart(&mut copy, &a);
+            assert!(offline.folder_missing());
+            assert_eq!(offline.lost_scene(first.id), Some("Meet the guide"));
+            offline.recover(&mut copy);
+            if choose_other {
+                offline.open(second.id);
+            }
+            fs::rename(&away, folder).unwrap();
+            offline.check_files();
+            offline.poll(&ctx, Some(&a), &mut Book::default());
+            offline.recover(&mut copy);
+            if choose_other {
+                assert_eq!(offline.gv_selected(), Some(second.id));
+                assert!(offline.scene_field().is_none());
+                offline.open(first.id);
+            }
+            assert_eq!(
+                offline.gv_selected(),
+                Some(first.id),
+                "resume the active Scene"
+            );
+            if !choose_other {
+                assert!(offline.agenda, "open Events for the recovered Scene");
+            }
+            assert_eq!(offline.scene_field(), Some((first.id, "Meet the guide")));
+            assert_eq!(fs::read(&first.path).unwrap(), before);
+        }
         sessions.open(second.id);
         scene(&mut sessions, second.id, "Cross the pass");
         sessions.gv_edit_details();
@@ -4469,6 +4526,35 @@ mod tests {
                 .is_some_and(|why| why.contains("choose again"))
         );
 
+        // A failed move belongs to the set that was reviewed. A scan of a new set
+        // must say so even when the count is unchanged.
+        sessions.folder_question().unwrap();
+        fs::create_dir(&target).unwrap();
+        let obstacle = target.join(newer.path.file_name().unwrap());
+        fs::write(&obstacle, "Keep this.").unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
+        let refused = sessions.folder_problem().unwrap();
+        assert!(refused.contains("already exists"), "{refused}");
+        sessions.refresh();
+        sessions.folder_question().unwrap();
+        assert_eq!(sessions.folder_problem().as_deref(), Some(refused.as_str()));
+        assert_eq!(fs::read_to_string(&obstacle).unwrap(), "Keep this.");
+        fs::remove_file(&obstacle).unwrap();
+        fs::remove_file(&newer.path).unwrap();
+        let newer = note_in(&old, 5, "Harbour", "");
+        sessions.refresh();
+        assert!(
+            sessions
+                .folder_question()
+                .unwrap()
+                .contains("keeps 1 file.")
+        );
+        let why = sessions.folder_problem().unwrap();
+        assert!(
+            why.contains("choose again") && !why.contains("already exists"),
+            "{why}"
+        );
+
         // Typing another destination also ends that choice.
         sessions.folder_question().unwrap();
         sessions.set_folder_text("Later");
@@ -4486,6 +4572,70 @@ mod tests {
                 .contains("My other change.")
         );
         assert!(!newer.path.exists() && first.path.exists() && second.path.exists());
+
+        // The destination goes offline after Beacon and Harbour arrive.
+        // Island cannot move, and neither earlier note can be put back.
+        use splat_campaign::changes::{Concern, Seen};
+        let later = campaign.path.join("Later");
+        let harbour = later.join(newer.path.file_name().unwrap());
+        let words = fs::read(&harbour).unwrap();
+        let beacon = note_in(&later, 4, "Beacon", "").path;
+        let last = note_in(&later, 6, "Island", "");
+        sessions.refresh();
+        sessions.set_folder_text("Nights");
+        let check_files = |sessions: &mut Sessions, expected: &str| {
+            let question = sessions.folder_question().unwrap();
+            assert!(question.contains(expected), "{question}");
+        };
+        check_files(&mut sessions, "keeps 3 files.");
+        let index = later.join(splat_campaign::file_batch::owned::NOTE_PATHS);
+        assert!(index.is_file());
+        let disconnect: Concern = |change| {
+            let folder = change.path.parent().unwrap();
+            fs::rename(folder, folder.with_file_name("Offline")).unwrap();
+            fs::write(folder, "Unavailable").unwrap();
+            true
+        };
+        let arrival = target.join(harbour.file_name().unwrap());
+        let watch = Seen::begin([(arrival.as_path(), disconnect)]);
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(!watch.holds());
+        drop(watch);
+        let stranded = campaign
+            .path
+            .join("Offline")
+            .join(harbour.file_name().unwrap());
+        assert_eq!(fs::read(&stranded).unwrap(), words);
+        assert!(!harbour.exists() && last.path.exists());
+        let why = sessions.folder_problem().unwrap();
+        assert!(
+            why.contains("Harbour") && why.contains("Beacon") && why.contains("Move it back"),
+            "{why}"
+        );
+        // The click draws the question before the next scan rebuilds the index.
+        check_files(&mut sessions, "keeps 1 file.");
+        assert!(!index.exists());
+        sessions.refresh();
+        assert!(index.is_file());
+        check_files(&mut sessions, "keeps 1 file.");
+        assert_eq!(sessions.folder_problem().as_deref(), Some(why.as_str()));
+
+        fs::rename(&stranded, &harbour).unwrap();
+        sessions.refresh();
+        check_files(&mut sessions, "keeps 2 files.");
+        assert!(sessions.folder_problem().unwrap().contains("choose again"));
+        let changed = sessions.folder_problem().unwrap();
+        assert!(
+            changed.starts_with(&why),
+            "Beacon is still missing: {changed}"
+        );
+        let offline = campaign.path.join("Offline");
+        fs::rename(offline.join(beacon.file_name().unwrap()), &beacon).unwrap();
+        sessions.refresh();
+        check_files(&mut sessions, "keeps 3 files.");
+        assert_eq!(sessions.folder_problem().as_deref(), Some(changed.as_str()));
+        sessions.set_folder_text("Harbour nights");
+        assert!(sessions.folder_problem().is_none());
     }
 
     #[test]
@@ -4515,6 +4665,40 @@ mod tests {
             why.contains("Sessions") && why.contains("Archive") && why.contains("form")
         }));
         sessions.gv_form_cancel();
+        // Sync can deliver the setting before the folder, or leave the campaign
+        // unreadable. Neither fault needs a pending edit to the folder field.
+        let away = campaign.path.join("Away");
+        fs::rename(&archive, &away).unwrap();
+        sessions.folder_act(&book, FolderAct::Save);
+        assert!(sessions.folder_changed_outside());
+        sessions.folder_act(&book, FolderAct::Review);
+        assert_eq!(sessions.typed_folder(), "../invalid");
+        assert!(sessions.folder_unsaved());
+        for reason in ["Archive", "Campaign.md"] {
+            if reason == "Campaign.md" {
+                fs::write(&file, "---\nsplat_id: [\n---\n").unwrap();
+            }
+            let before = fs::read(&file).unwrap();
+            sessions.set_folder_text("Nights");
+            discard(&mut sessions, &mut book);
+            assert_eq!(sessions.typed_folder(), "Sessions");
+            assert!(!sessions.folder_unsaved());
+            assert!(!sessions.folder_save(&book, None).failed);
+            assert!(sessions.folder_question().is_none());
+            let why = sessions.folder_problem().unwrap();
+            assert!(
+                why.contains("Still using Sessions") && why.contains(reason),
+                "{why}"
+            );
+            assert_eq!(sessions.note_folder(), Some(old.as_path()));
+            assert_eq!(sessions.gv_selected(), previous);
+            assert_eq!(book.path().and_then(Path::parent), Some(old.as_path()));
+            assert_eq!(fs::read(&file).unwrap(), before);
+            assert!(!archive.exists());
+        }
+        fs::write(&file, &outside).unwrap();
+        fs::rename(&away, &archive).unwrap();
+        sessions.set_folder_text("../invalid");
         discard(&mut sessions, &mut book);
         assert_eq!(sessions.typed_folder(), "Archive");
         assert_eq!(sessions.saved_folder(), "Archive");
@@ -4877,9 +5061,9 @@ mod tests {
             let found = offers.find(|(label, _)| label == "Use the rest as sessions");
             found.map(|(_, run)| run.clone())
         };
-        for action in ["repair", "remove", "change", "rename"] {
+        for action in ["repair", "remove", "change", "rename", "rename after retry"] {
             let (_dirs, [campaign, _]) = two_campaigns();
-            if action == "rename" {
+            if action.starts_with("rename") {
                 super::super::save_folder(&campaign, "Vault").unwrap();
             }
             let (mut sessions, mut book) = opened(&campaign);
@@ -4887,15 +5071,28 @@ mod tests {
             // Splat cannot add its properties to a list, so this note is left over.
             let left = folder.join("Session 2 - Mill.md");
             let bell = folder.join("Session 3 - Bell.md");
+            let ford = folder.join("Session 1 - Ford.md");
+            let retry = action == "rename after retry";
+            if retry {
+                fs::write(&ford, "---\n- a list\n---\nWe crossed.\n").unwrap();
+            }
             fs::write(&left, "---\n- a list\n---\nThe wheel stopped.\n").unwrap();
             fs::write(&bell, "The bell rang.\n").unwrap();
             sessions.refresh();
             sessions.use_old_notes();
-            assert!(offer(&sessions).is_some(), "one note is left");
+            assert!(offer(&sessions).is_some(), "notes are left");
             let first = fs::read_to_string(&bell).unwrap();
             assert!(first.contains("session_id: "));
 
-            if action == "rename" {
+            if action.starts_with("rename") {
+                let original_import = sessions.acts.next(false).unwrap().id;
+                let other = folder.join("Weather.md");
+                fs::write(&other, "Rain all night.\n").unwrap();
+                if retry {
+                    fs::write(&ford, "We crossed.\n").unwrap();
+                    offer(&sessions).unwrap()(&mut sessions);
+                    assert!(fs::read_to_string(&ford).unwrap().contains("session_id: "));
+                }
                 let renamed = folder.join("Session 4 - Mill.md");
                 let words = "The wheel stopped.\n";
                 fs::write(&left, words).unwrap();
@@ -4904,6 +5101,10 @@ mod tests {
                 let why = sessions.acts.refusal().unwrap();
                 assert!(why.contains("No reviewed note remains"), "{why}");
                 assert!(why.contains("Undo use as sessions"), "{why}");
+                if retry {
+                    assert!(why.contains("undo each import"), "{why}");
+                    assert!(why.contains("changes made between imports"), "{why}");
+                }
                 assert!(offer(&sessions).is_none());
                 assert_eq!(fs::read_to_string(&renamed).unwrap(), words);
                 assert_eq!(fs::read_to_string(&bell).unwrap(), first);
@@ -4911,8 +5112,24 @@ mod tests {
                     undo_identity(&mut sessions, &mut book, "Undo use as sessions"),
                     None
                 );
+                if retry {
+                    assert!(!sessions.gv_none_yet());
+                    assert_eq!(fs::read_to_string(&ford).unwrap(), "We crossed.\n");
+                    assert_eq!(fs::read_to_string(&bell).unwrap(), first);
+                    // The earlier import is still a separate keyboard step.
+                    let step = sessions.acts.next(false).unwrap();
+                    assert_eq!(step.id, original_import);
+                    assert_eq!(
+                        design::acts::undo(&mut sessions, |s| &mut s.acts, step.id),
+                        None
+                    );
+                    sessions.answer_identity_undo(&mut book, SavedRuns::default);
+                }
                 assert!(sessions.gv_none_yet());
-                assert_eq!(sessions.old_notes().count(), 2);
+                assert_eq!(sessions.old_notes().count(), if retry { 3 } else { 2 });
+                assert_eq!(fs::read_to_string(&bell).unwrap(), "The bell rang.\n");
+                assert_eq!(fs::read_to_string(&other).unwrap(), "Rain all night.\n");
+                assert_eq!(fs::read_to_string(&renamed).unwrap(), words);
                 continue;
             }
 
