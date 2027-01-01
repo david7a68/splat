@@ -14,6 +14,7 @@ pub struct FightDraft {
 enum Saved {
     Note(NoteDraft),
     Effect(String),
+    Outcome(String),
     Arrival(Box<AdHoc>),
 }
 
@@ -82,6 +83,7 @@ impl FightDraft {
         let (field, words) = match key.rsplit_once('/')?.1 {
             "note" => ("note", drafts.pending::<(&str, &str)>(key)?.1),
             "effect" => ("effect", drafts.pending::<&str>(key)?),
+            "outcome" => ("outcome", drafts.pending::<&str>(key)?),
             "arrival" => return pending_creature(drafts, key),
             _ => return None,
         };
@@ -122,6 +124,7 @@ impl FightDraft {
         match key.rsplit_once('/')?.1 {
             "note" => Some(Saved::Note(drafts.pending(key)?)),
             "effect" => Some(Saved::Effect(drafts.pending(key)?)),
+            "outcome" => Some(Saved::Outcome(drafts.pending(key)?)),
             "arrival" => Some(Saved::Arrival(drafts.pending(key)?)),
             _ => None,
         }
@@ -135,6 +138,10 @@ impl FightDraft {
             ),
             Saved::Effect(words) => (
                 "The effect was not added. You can copy it without continuing the fight.",
+                words.clone(),
+            ),
+            Saved::Outcome(words) => (
+                "You can copy this outcome without changing the fight.",
                 words.clone(),
             ),
             Saved::Arrival(form) => (

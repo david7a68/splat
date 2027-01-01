@@ -1848,11 +1848,42 @@ fn unsent_words_stay_with_their_row() {
     shell.click(HERO);
     assert_eq!(typed(&mut shell, HERO, Field::Effect), None);
     shell.type_in("Amount", "7");
+    let outcome = "The ferry  crossed at dawn";
+    let id = shell.read_run(Run::id);
+    shell.click_through(&["Fight menu", "End fight…"]);
+    shell.type_text(outcome);
+    shell.press("escape");
     shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+    let fight = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    let moved = fight.with_extension("moved");
+    sessions::move_run_outside(&fight, &moved);
+    shell.update_app(read_fights);
+    assert!(shell.read_app(|app| app.encounters.saved_files().with_id(id).next().is_none()));
+    let menu = "id:rail-saved-drafts-trigger";
+    let prefix = "Review outcome “The ferry";
+    shell.click(menu);
+    assert!(
+        names().iter().any(|name| name.starts_with(prefix)),
+        "a missing fight must still offer its outcome"
+    );
+    let review = shell.target_starting(prefix);
+    assert!(review.contains(&format!("Fight file unavailable · {id}")));
+    shell.click_through(&[&review, "Copy draft"]);
+    assert_eq!(shell.clipboard_text().as_deref(), Some(outcome));
+    shell.click_through(&["Discard draft", "id:close-draft-review", menu]);
+    assert!(names().iter().any(|name| name.starts_with("Review effect “Warded")));
+    assert!(!names().iter().any(|name| name.starts_with(prefix)));
+    shell.click("Discarded drafts");
+    shell.click_starting("Undo discard of outcome");
+    shell.click_through(&[menu, &review, "Copy draft"]);
+    assert_eq!(shell.clipboard_text().as_deref(), Some(outcome));
+    shell.click("id:close-draft-review");
+    assert!(!fight.exists() && !shell.read_app(|app| app.encounters.has_run()));
+    sessions::move_run_outside(&moved, &fight);
+    shell.update_app(read_fights);
     // The rail keeps one line for the paused fight. It leads to the fight, also with another
     // encounter open for editing.
-    let fight = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
     shell.show_page(Page::Encounters);
     shell.type_in("New encounter", "Ashfall Crossing");
     shell.show_page(Page::Timeline);
@@ -1868,6 +1899,7 @@ fn unsent_words_stay_with_their_row() {
     );
     let warded = Some("Warded".to_owned());
     assert_eq!(typed(&mut shell, CASTER, Field::Effect), warded);
+    assert!(shell.read_run(|run| run.outcome.as_str() == outcome));
     shell.advance_clock(std::time::Duration::from_secs(3));
     let mut shell = shell.restart("run-pause-draft", Exit::Crash);
     shell.click_through(&["Encounters", "id:run-strip-back"]);
