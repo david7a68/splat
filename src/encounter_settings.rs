@@ -825,13 +825,13 @@ pub(crate) fn move_runs(
                 continue;
             };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-            let bytes = splat_combat::encounter_run::read_saved_bytes(source)?;
-            if crate::file_batch::Print::of(&bytes) != *print {
-                return Err(format!(
-                    "{} changed. Review the run folder again.",
-                    source.display()
-                ));
-            }
+            let bytes =
+                crate::file_batch::read_for_removal(source, print).map_err(|why| match why {
+                    crate::file_batch::Refusal::Changed => {
+                        format!("{} changed. Review the run folder again.", source.display())
+                    }
+                    _ => why.words(source),
+                })?;
             // The one write path: a first creation, refused where a file has the path.
             crate::file_batch::write(&destination, None, &bytes).map_err(|why| {
                 let why = why.words(&destination);

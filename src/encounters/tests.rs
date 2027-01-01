@@ -6750,10 +6750,29 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     desk.page.set_folder(CombatFolder::Runs, "Moved");
     desk.page.save_folder(CombatFolder::Runs, &active);
     assert!(desk.page.folder_unsaved(CombatFolder::Runs) && path.exists());
+    let moved = desk
+        .dir
+        .path()
+        .join("Moved")
+        .join(path.file_name().unwrap());
+    let original = desk.text("Campaign.md");
+    let writable = protect(&path);
+    desk.page.note_act(NoteAct::MoveRuns);
+    assert_eq!(
+        desk.text("Campaign.md"),
+        original,
+        "a protected fight stops the move"
+    );
+    assert_eq!(fs::read(&path).unwrap(), changed);
+    assert!(!moved.exists() && desk.page.folder_unsaved(CombatFolder::Runs));
+    let why = words(&mut desk);
+    assert!(
+        why.contains("read only") && why.contains(path.file_name().unwrap().to_str().unwrap()),
+        "{why}"
+    );
+    fs::set_permissions(&path, writable).unwrap();
     desk.page.note_act(NoteAct::MoveRuns);
     assert!(!desk.page.folder_unsaved(CombatFolder::Runs));
-    let moved = desk.dir.path().join("Moved");
-    let moved = moved.join(path.file_name().unwrap());
     assert_eq!(fs::read(moved).unwrap(), changed);
     assert!(!path.exists());
     assert_eq!(fs::read(source.join("other.json")).unwrap(), foreign);

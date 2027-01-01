@@ -243,6 +243,11 @@ pub fn remove_read(path: &Path, read: &[u8]) -> Written<Vec<u8>> {
     replace(path, Seen::Bytes(read), None, None)
 }
 
+/// Read the reviewed file for a move. Removal must still check the bytes it copied.
+pub fn read_for_removal(path: &Path, seen: &Print) -> Written<Vec<u8>> {
+    Seen::Print(seen).check_change(path, None)
+}
+
 pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
     replace(path, Seen::Print(seen), None, None)
 }
