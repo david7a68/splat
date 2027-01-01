@@ -3048,6 +3048,48 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
 }
 
 #[test]
+fn library_checks_every_registered_copy_before_separating_a_campaign_note() {
+    let mut bench = Bench::new(&[]);
+    let note = note_text("Watch", "world", None);
+    let source = bench.campaign.path.join("Watch.md");
+    outside::create(&source, &note).unwrap();
+    for path in ["Watch.md", "More/Watch.md"] {
+        bench.write(path, &note);
+    }
+    bench.watch();
+    bench.open("More/Watch.md");
+    let repairs = bench.library.repairs();
+    assert_eq!(repairs.len(), 3);
+    for choice in repairs.iter() {
+        assert_eq!(choice.files, 3);
+        assert_eq!(
+            choice.help.as_deref(),
+            Some("2 files will still share the ID.")
+        );
+    }
+    let local = repairs
+        .iter()
+        .find(|choice| choice.copies[0].0.root() == bench.campaign.path)
+        .unwrap();
+    bench.write("More/Watch.md", note.replace("Watch", "Gate"));
+    let changed = bench.files();
+    bench.library.separate(local, &bench.campaigns);
+    assert!(bench.refusal().unwrap().contains("More/Watch.md"));
+    assert_eq!(bench.files(), changed);
+    bench.write("More/Watch.md", &note);
+    let before = bench.files();
+    bench.library.separate(local, &bench.campaigns);
+    assert_ne!(
+        note_id(&fs::read_to_string(&source).unwrap()),
+        note_id(&note)
+    );
+    assert_eq!(bench.read("Watch.md"), note);
+    assert_eq!(bench.read("More/Watch.md"), note);
+    assert_eq!(bench.undo("Undo separate entry"), None);
+    assert_eq!(bench.files(), before);
+}
+
+#[test]
 fn two_files_with_one_id_become_two_entries() {
     let mut bench = Bench::new(&["Wolf", "Ash"]);
     let text = bench.read("Wolf.md");

@@ -233,6 +233,9 @@ impl Target {
     /// Refuses when another file holds the same note.
     fn single(&self, index: &ContentIndex) -> Result<(), String> {
         let copies = index.duplicate_world.get(&self.path);
+        if copies.is_some_and(|copies| copies[0].needs_library()) {
+            return Err(crate::content_workspace::DuplicateCopy::CHECK_LIBRARY.into());
+        }
         let other = copies.and_then(|copies| copies.iter().find(|copy| copy.path() != self.path));
         other.map_or(Ok(()), |other| {
             let other = other.path();

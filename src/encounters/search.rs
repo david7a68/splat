@@ -561,6 +561,16 @@ fn duplicate_repairs(
             continue;
         }
         let count = copies.len();
+        if copies[0].needs_library() {
+            repairs.push(DuplicateRepair {
+                warning: format!(
+                    "{count} files share this ID. {}",
+                    DuplicateCopy::CHECK_LIBRARY
+                ),
+                files: Vec::new(),
+            });
+            continue;
+        }
         let users = index.repair_users(id);
         let files = copies
             .iter()

@@ -2415,6 +2415,78 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     }
 }
 
+#[test]
+fn a_campaign_package_shares_the_campaign_repair() {
+    let manifest = crate::library::note_text("Private", "package", Some("private"));
+    let id = Uuid::new_v4();
+    let words = world_file(id, "Watch", "type: npc", "Keep these words.");
+    let middle = "Campaign Package/B.md";
+    for (first, last) in [("A.md", "NPCs/C.md"), ("NPCs/A.md", "NPCs/C.md")] {
+        let (dir, campaign) = campaign_with(&[
+            ("Campaign Package/Package.md", &manifest),
+            (first, &words),
+            (middle, &words),
+            (last, &words),
+        ]);
+        let index = load(&campaign);
+        let copies = index.world_copies(id).unwrap();
+        assert_eq!(copies.len(), 3, "{first}");
+        let at = index.at_path(first).unwrap();
+        let choices = world::reader::separations(&index.items[at], &index);
+        assert_eq!(choices.len(), 3);
+        for (copy, _, help) in &choices {
+            assert_eq!(copy.count(), 3);
+            assert_eq!(help, "2 files will still share the ID.");
+        }
+        let change = |path: &str| {
+            let copy = copies.iter().find(|copy| copy.path() == path).unwrap();
+            world::new_identity(&world::texts::Texts::default(), &campaign, copy)
+        };
+        let changed = words.replace("Watch", "Gate");
+        put(dir.path(), middle, &changed);
+        assert!(change(first).is_err_and(|why| why.contains(middle)));
+        let read = |path: &str| std::fs::read_to_string(dir.path().join(path)).unwrap();
+        assert_eq!(read(first), words);
+        assert_eq!(read(middle), changed);
+        put(dir.path(), middle, &words);
+        let selected = if first == "A.md" { first } else { middle };
+        change(selected).unwrap();
+        assert_ne!(crate::content_workspace::note_id(&read(selected)), Some(id));
+        assert!(read(selected).contains("Keep these words."));
+        assert_eq!(load(&campaign).world_copies(id).unwrap().len(), 2);
+        assert_eq!(read(last), words);
+    }
+}
+
+#[test]
+fn registered_package_copies_count_but_wait_for_library() {
+    let (shelf, modules) = package();
+    let id = Uuid::new_v4();
+    let text = world_file(id, "Watch", "type: npc", "");
+    let (dir, campaign) = campaign_with(&[("Watch.md", &text)]);
+    put(shelf.path(), "Watch.md", &text);
+    put(shelf.path(), "More/Watch.md", &text);
+    for count in [3, 2] {
+        let index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        let at = index
+            .at_location(Folder::Campaign, "Watch.md")
+            .expect("campaign copy");
+        let item = &index.items[at];
+        let group = index.duplicate_copies(item).unwrap();
+        assert_eq!(group[0].count(), count);
+        assert!(world::reader::separations(item, &index).is_empty());
+        let refused = world::new_identity(&world::texts::Texts::default(), &campaign, &group[0]);
+        assert!(refused.is_err_and(|why| why.contains("Library")));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Watch.md")).unwrap(),
+            text
+        );
+        if count == 3 {
+            std::fs::remove_file(shelf.path().join("More/Watch.md")).unwrap();
+        }
+    }
+}
+
 /// An act keeps its file and heading, and finds that file again or says why not.
 #[test]
 fn a_row_acts_on_its_own_file_or_says_why_not() {

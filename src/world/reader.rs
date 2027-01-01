@@ -765,7 +765,7 @@ impl Reader {
                 note,
                 part,
                 repair: copies
-                    .filter(|copies| copies.iter().any(|copy| copy.kind() == "world"))
+                    .filter(|copies| copies.iter().any(|copy| copy.campaign_note()))
                     .map(|_| format!("Check copies of {name}")),
                 message,
                 words,
@@ -2766,6 +2766,9 @@ pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, Str
     let Some(copies) = index.duplicate_copies(item) else {
         return Vec::new();
     };
+    if copies[0].needs_library() {
+        return Vec::new();
+    }
     let mut choices = Vec::new();
     for copy in copies.iter().filter(|copy| copy.kind() == "world") {
         let help = match copies {

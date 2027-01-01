@@ -371,16 +371,9 @@ impl ContentIndex {
                 .flat_map(|scan| scan.notes.iter().map(|note| note.path.as_str()))
                 .chain(own().map(|entry| entry.entry.path.as_str())),
         );
-        let mut claimed = HashMap::new();
-        if let Some(campaign) = campaign {
-            let mut groups: HashMap<Uuid, Vec<&Entry>> = HashMap::new();
-            for entry in catalogue.world_claims() {
-                groups.entry(entry.id).or_default().push(entry);
-            }
-            for (id, entries) in groups {
-                claimed.insert(id, DuplicateCopy::campaign(campaign, &entries));
-            }
-        }
+        let claimed = campaign
+            .map(|campaign| catalogue.world_claims(campaign))
+            .unwrap_or_default();
         let mut duplicate_world = BTreeMap::new();
         for item in catalogue.duplicate_world() {
             if let Some(group) = claimed.get(&item.entry.id) {
@@ -390,6 +383,7 @@ impl ContentIndex {
         let copies: HashMap<_, _> = claimed
             .values()
             .flat_map(|group| group.iter())
+            .filter(|copy| copy.campaign_file())
             .map(|copy| (copy.path(), copy))
             .collect();
         let mut items: Vec<Item> = catalogue
@@ -398,14 +392,14 @@ impl ContentIndex {
             .chain(catalogue.duplicate_world())
             .filter(|e| is_content(&e.entry))
             .map(|e| {
-                let mut entry = e.entry.clone();
                 let duplicate = copies
-                    .get(entry.path.as_str())
+                    .get(e.entry.path.as_str())
                     .copied()
                     .filter(|_| e.private);
-                if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
-                    entry.id = world::note_id(&entry.path);
-                }
+                let entry = match duplicate {
+                    Some(_) => copy_for_lookup(&catalogue, &e.entry),
+                    None => e.entry.clone(),
+                };
                 let (owner, folder) = if e.private {
                     (CAMPAIGN_OWNER.to_owned(), Folder::Campaign)
                 } else if Some(e.owner) == builtin {

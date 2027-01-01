@@ -815,8 +815,20 @@ pub(crate) fn other_notes<'a>(
         }
         Some(entry)
     });
-    let copies = catalogue.duplicate_world().map(|copy| copy.entry.clone());
+    let copies = catalogue
+        .duplicate_world()
+        .map(|copy| copy_for_lookup(catalogue, &copy.entry));
     plain.chain(copies)
+}
+
+/// The path identifies each disputed World note. When a registered
+/// package keeps the working ID, no private copy can act in its place.
+fn copy_for_lookup(catalogue: &Catalogue, entry: &Entry) -> Entry {
+    let mut copy = entry.clone();
+    if entry.kind == "world" || catalogue.entries.contains_key(&entry.id) {
+        copy.id = world::note_id(&entry.path);
+    }
+    copy
 }
 
 /// Whether a link that says `name` can mean another file of the campaign than `own`: by its name, its
@@ -847,7 +859,11 @@ pub fn world_stat_blocks<'a>(
         found.map(|(entry, own)| (entry.id, entry, own)).collect()
     };
     let entries = catalogue.entries.values();
-    let entries = entries.chain(catalogue.duplicate_world());
+    // Only the working entry can supply an NPC under its ID.
+    let copies = catalogue
+        .duplicate_world()
+        .filter(|copy| !catalogue.entries.contains_key(&copy.entry.id));
+    let entries = entries.chain(copies);
     let blocks = entries.filter_map(|item| {
         let value = item.entry.fields.get("splat_world")?.get("creature")?;
         if item.entry.kind != "world" || value.as_str().is_some_and(|raw| raw.trim().is_empty()) {

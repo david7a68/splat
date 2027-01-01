@@ -355,21 +355,32 @@ pub struct DuplicateCopy {
 }
 
 impl DuplicateCopy {
-    pub(crate) fn campaign(campaign: &Campaign, entries: &[&Entry]) -> Arc<[Self]> {
-        let owner = OwnerKey::Campaign(campaign.id);
-        let mut files: Vec<_> = entries
+    fn campaign(
+        claims: &[IndexedEntry],
+        catalogue: &Catalogue,
+        campaign: &Campaign,
+    ) -> Arc<[Self]> {
+        let mut files: Vec<_> = claims
             .iter()
-            .map(|entry| Arc::new(Claim::new(owner, &campaign.path, entry)))
+            .map(|claim| {
+                let (owner, root) = catalogue.claim_owner(claim, campaign);
+                Arc::new(Claim::new(owner, root, &claim.entry))
+            })
             .collect();
         // Put the likely copy first in every campaign chooser.
         let first = duplicate_repair_path(files.iter().map(|file| PathBuf::from(&file.path)));
-        files.sort_by_key(|file| Some(Path::new(&file.path)) != first.as_deref());
+        files.sort_by_key(|file| {
+            (
+                file.key.owner != OwnerKey::Campaign(campaign.id),
+                Some(Path::new(&file.path)) != first.as_deref(),
+            )
+        });
         let group = Arc::new(CopyGroup {
-            ids: entries.iter().map(|entry| entry.id).collect(),
+            ids: HashSet::from([claims[0].entry.id]),
             keys: HashSet::new(),
             files: files.iter().cloned().collect(),
         });
-        let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        let paths: Vec<_> = claims.iter().map(|item| item.entry.path.as_str()).collect();
         let ends = crate::lookup::PathEnds::new(&paths);
         files
             .into_iter()
@@ -425,12 +436,32 @@ impl DuplicateCopy {
         )
     }
 
+    pub(crate) fn campaign_file(&self) -> bool {
+        matches!(self.file.key.owner, OwnerKey::Campaign(_))
+    }
+
+    pub fn campaign_note(&self) -> bool {
+        self.campaign_file() && self.kind() == "world"
+    }
+
+    pub fn needs_library(&self) -> bool {
+        self.group
+            .files
+            .iter()
+            .any(|file| !matches!(file.key.owner, OwnerKey::Campaign(_)))
+    }
+
+    pub const CHECK_LIBRARY: &str = "A package also has this ID. Separate the files in Library.";
+
     pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
         if self.key().owner != OwnerKey::Campaign(campaign.id)
             || self.root() != campaign.path
             || self.group.files.len() < 2
         {
             return Err(self.changed());
+        }
+        if self.needs_library() {
+            return Err(Self::CHECK_LIBRARY.into());
         }
         self.group.check([self.key().clone()])?;
         Ok(self.file.seen.id)
@@ -1534,8 +1565,8 @@ pub struct Catalogue {
     pub error_files: BTreeMap<String, Vec<PathBuf>>,
     pub manifest_problems: BTreeMap<Uuid, ManifestRepair>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
-    claimed: Vec<IndexedEntry>,
-    duplicate_ids: BTreeSet<Uuid>,
+    /// Every claimant, even when one registered package remains usable.
+    claimed: BTreeMap<Uuid, Vec<IndexedEntry>>,
     files: BTreeMap<Uuid, (PathBuf, Arc<str>)>,
     /// Each namespace names its manifest. The built-in package has no local file.
     namespaces: BTreeMap<String, Option<PathBuf>>,
@@ -1553,6 +1584,13 @@ pub struct UnreadableNote {
     key: Option<String>,
     /// One for an unreadable file, otherwise the number of claims on this ID.
     pub copies: usize,
+}
+
+fn duplicate_warning(copies: usize, names: &str) -> String {
+    match copies {
+        2 => format!("These two files claim to be the same entry: {names}."),
+        _ => format!("{copies} files share this ID, including {names}."),
+    }
 }
 
 /// The copy among the files with one id: a copied file has the longer name.
@@ -1834,21 +1872,41 @@ impl Catalogue {
         kinds: &'a [&'a str],
     ) -> impl Iterator<Item = &'a IndexedEntry> + 'a {
         self.claimed
-            .iter()
-            .filter(move |claimed| kinds.contains(&claimed.entry.kind.as_str()))
+            .values()
+            .flatten()
+            .filter(move |claimed| claimed.private && kinds.contains(&claimed.entry.kind.as_str()))
     }
 
     pub fn duplicate_world(&self) -> impl Iterator<Item = &IndexedEntry> {
         self.claimed(&["world", "creature"])
     }
 
-    /// Review every campaign claim on an ID, including kinds repaired only in Library.
-    pub(crate) fn world_claims(&self) -> impl Iterator<Item = &Entry> {
-        let ids: HashSet<_> = self.duplicate_world().map(|item| item.entry.id).collect();
+    // The campaign package has its own content owner, but its files belong
+    // to the campaign folder for both the review and the checked write.
+    fn claim_owner<'a>(
+        &'a self,
+        item: &IndexedEntry,
+        campaign: &'a Campaign,
+    ) -> (OwnerKey, &'a Path) {
+        if item.private {
+            (OwnerKey::Campaign(campaign.id), &campaign.path)
+        } else if let Some(module) = self.sources.modules.iter().find(|m| m.id == item.owner) {
+            (OwnerKey::Package(module.id), &module.path)
+        } else {
+            (OwnerKey::Builtin, Path::new(""))
+        }
+    }
+
+    pub(crate) fn world_claims(&self, campaign: &Campaign) -> HashMap<Uuid, Arc<[DuplicateCopy]>> {
         self.claimed
             .iter()
-            .map(|item| &item.entry)
-            .filter(move |entry| ids.contains(&entry.id))
+            .filter_map(|(&id, claims)| {
+                let shown = claims.iter().any(|item| {
+                    item.private && matches!(item.entry.kind.as_str(), "world" | "creature")
+                });
+                shown.then(|| (id, DuplicateCopy::campaign(claims, self, campaign)))
+            })
+            .collect()
     }
 
     /// Only a duplicate World note uses its path in place of its shared ID.
@@ -1873,20 +1931,28 @@ impl Catalogue {
         text: Option<Arc<str>>,
     ) -> Result<(), String> {
         let path = note_path(root, &entry.path)?;
-        if self.entries.contains_key(&entry.id) || self.duplicate_ids.contains(&entry.id) {
-            self.duplicate_ids.insert(entry.id);
+        if self.entries.contains_key(&entry.id) || self.claimed.contains_key(&entry.id) {
+            let claims = self
+                .claimed
+                .entry(entry.id)
+                .or_insert_with(|| self.entries.get(&entry.id).cloned().into_iter().collect());
+            claims.push(IndexedEntry {
+                entry: entry.clone(),
+                owner,
+                private,
+            });
+            let copies = claims.len();
+            // Distinct registered packages keep the first available source.
+            // The campaign and its Campaign Package share one writable root.
             let first = self.files.get(&entry.id).map(|(path, _)| path);
             if let Some(first) = first
                 && self
                     .entries
                     .get(&entry.id)
-                    .is_some_and(|first| first.owner != owner)
+                    .is_some_and(|first| !first.private && first.owner != owner)
             {
-                let words = format!(
-                    "These two files claim to be the same entry: {} and {}.",
-                    first.display(),
-                    path.display()
-                );
+                let names = format!("{} and {}", first.display(), path.display());
+                let words = duplicate_warning(copies, &names);
                 self.error_files
                     .insert(words.clone(), vec![first.clone(), path]);
                 self.errors.push(words);
@@ -1902,25 +1968,13 @@ impl Catalogue {
                 .map(|file| file.strip_prefix(root).unwrap_or(file).to_string_lossy());
             let words = names.collect::<Vec<_>>().join(" and ");
             let path = duplicate_repair_path(files.iter().cloned()).unwrap_or_default();
-            if private {
-                self.claimed.extend(self.entries.get(&entry.id).cloned());
-                self.claimed.push(IndexedEntry {
-                    entry: entry.clone(),
-                    owner,
-                    private,
-                });
+            if let Some(first) = self.entries.remove(&entry.id)
+                && let Some(key) = &first.entry.key
+            {
+                self.keys.remove(key);
             }
-            self.entries.remove(&entry.id);
             self.files.remove(&entry.id);
-            self.keys.retain(|_, id| *id != entry.id);
-            let copies = self
-                .unreadable
-                .get(&entry.id)
-                .map_or(2, |note| note.copies + 1);
-            let word = match copies {
-                2 => format!("These two files claim to be the same entry: {words}."),
-                _ => format!("{copies} files share this ID, including {words}."),
-            };
+            let word = duplicate_warning(copies, &words);
             self.error_files.insert(word.clone(), files);
             self.errors.push(word.clone());
             self.unreadable.insert(
@@ -2029,7 +2083,7 @@ impl Catalogue {
     /// A claim from another owner can leave a usable entry with a disputed ID.
     pub(crate) fn resolves_once(&self, reference: &Reference) -> bool {
         self.resolved_entry(reference)
-            .is_some_and(|(id, _)| !self.duplicate_ids.contains(&id))
+            .is_some_and(|(id, _)| !self.claimed.contains_key(&id))
     }
     fn resolved_entry(&self, reference: &Reference) -> Option<(Uuid, &IndexedEntry)> {
         let id = match reference {

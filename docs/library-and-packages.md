@@ -160,6 +160,9 @@ around a number so it stays text. Keep the other IDs and try the change again.
   Select **Use** with the printed number to change the stat block. Both offer Undo.
 - If two files share an identity, select **Make `filename` a separate entry**.
   Review which encounters would change source. The repair offers Undo.
+  World and the encounter finder can separate files in the campaign, including its **Campaign Package**
+  folder. Use Library when a registered package has a copy. Library checks the open campaign
+  and all registered packages before it changes a file.
 
 Each entry keeps its own draft while you open other entries and pages, and
 through a restart. Its row has the **Unsaved** mark, and the draft comes back
