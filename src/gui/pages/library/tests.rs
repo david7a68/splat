@@ -8206,6 +8206,14 @@ fn check_copy_in_draft(name: &str, npc_stat_block: Option<uuid::Uuid>) {
             assert_ne!(id, scout);
             assert_eq!(row.extra["npc_id"], id.to_string());
             assert_eq!(row.creature.as_ref().unwrap().id, Some(scout));
+            let uses = app.encounters.draft_uses();
+            let ford = uses
+                .iter()
+                .find(|draft| draft.words.starts_with("Deep Ford\n"))
+                .unwrap();
+            for target in [id, scout] {
+                assert!(ford.words.lines().any(|line| line == target.to_string()));
+            }
         } else {
             app.encounters
                 .add_copy_to_draft(id, "Ford Wolf", 1)
