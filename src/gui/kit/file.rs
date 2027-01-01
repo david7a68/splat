@@ -31,7 +31,7 @@ pub enum OpenFile {
 }
 
 impl OpenFile {
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         match self {
             Self::Show(path) | Self::Edit(path) | Self::Folder(path) => path,
         }
@@ -80,7 +80,7 @@ impl OpenFile {
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
     }
 
-    pub(crate) fn url(&self) -> Result<String, String> {
+    pub fn url(&self) -> Result<String, String> {
         let path = self.path();
         if !path.is_absolute() {
             return Err("This path is incomplete. Check the folder and file name.".to_owned());

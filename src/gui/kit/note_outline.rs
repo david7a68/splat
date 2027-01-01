@@ -17,7 +17,7 @@ pub(crate) fn button(
 }
 
 /// Build on demand. The caller validates the note and its revision on activation.
-pub(crate) fn choices(
+pub fn choices(
     headings: &Headings<'_>,
     jump: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Vec<MenuItem> {
@@ -34,13 +34,13 @@ pub(crate) fn choices(
 }
 
 /// The outline and both heading menus number the same names in note order.
-pub(crate) struct HeadingOrder {
-    pub(crate) places: HashMap<HeadingKey, Vec<usize>>,
-    pub(crate) occurrences: Vec<usize>,
+pub struct HeadingOrder {
+    pub places: HashMap<HeadingKey, Vec<usize>>,
+    pub occurrences: Vec<usize>,
 }
 
 impl HeadingOrder {
-    pub(crate) fn new(headings: &Headings<'_>) -> Self {
+    pub fn new(headings: &Headings<'_>) -> Self {
         let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
         let mut occurrences = Vec::with_capacity(headings.as_slice().len());
         for (at, heading) in headings.iter().enumerate() {
@@ -54,7 +54,7 @@ impl HeadingOrder {
         }
     }
 
-    pub(crate) fn label(&self, at: usize, heading: &Heading) -> String {
+    pub fn label(&self, at: usize, heading: &Heading) -> String {
         let count = self.places[&heading.key].len();
         let words = match heading.words.as_str() {
             "" => "Untitled section",

@@ -13,8 +13,8 @@ use splat_note_editor::table::Table;
 use std::rc::Rc;
 
 pub(crate) const YOUR_ROLL: &str = "Your roll";
-pub(crate) const ROLL_RESULT: &str = "Table roll result";
-pub(crate) const TABLE: &str = "Markdown table";
+pub const ROLL_RESULT: &str = "Table roll result";
+pub const TABLE: &str = "Markdown table";
 pub(crate) const ADD_TO_ROLL_TABLES: &str = "Add to roll tables";
 
 fn warning(words: &str) -> AnyElement {

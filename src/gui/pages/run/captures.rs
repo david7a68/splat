@@ -2163,7 +2163,7 @@ fn a_long_roster_builds_only_the_rows_in_view() {
         run.setup_details = format!("{lines}{} to lift the gate.\n", link.markdown("+6"));
         run.page.show(Panel::Encounter);
     });
-    let rows = kit::markdown::rows_built(&mut shell);
+    let rows = kit::markdown::rows_built(|| shell.settle());
     assert!(rows.rows >= 300 && rows.built < 100, "{rows:?}");
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let ring = format!("{}+6", kit::markdown::FOCUSED);

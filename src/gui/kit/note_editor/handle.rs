@@ -43,7 +43,8 @@ impl NoteHandle {
 
     /// Opens the bar as from the note, so that its Escape goes to the match there.
     pub(crate) fn find(&self, replace: bool, window: &mut Window, cx: &mut App) {
-        self.search(cx).in_editor(self, replace, window, cx);
+        self.search(cx)
+            .in_editor(|cx| self.find_selection(cx), replace, window, cx);
     }
 
     pub(crate) fn has_results(&self, window: &Window, cx: &App) -> bool {

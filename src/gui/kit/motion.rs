@@ -187,7 +187,7 @@ pub fn less(app: bool, cx: &mut App) {
 }
 
 #[cfg(test)]
-pub(crate) fn allow_in_test(cx: &mut App) {
+pub fn allow_in_test(cx: &mut App) {
     change_less(cx, |less| less.moves = true);
 }
 

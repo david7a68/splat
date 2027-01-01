@@ -5,7 +5,7 @@ use super::*;
 use crate::EncounterSection as Section;
 use crate::encounter_run::WordsClock;
 use crate::encounters::RESUME_FIGHT;
-use crate::gui::kit::{RowIds as _, WithTooltip as _};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, L, LINE_GAP, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH};

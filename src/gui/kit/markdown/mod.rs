@@ -2,7 +2,7 @@
 mod card;
 mod draw;
 mod follow;
-pub(crate) mod found;
+pub mod found;
 mod jump;
 mod page;
 mod parse;
@@ -10,29 +10,29 @@ mod placed;
 mod previews;
 mod roll;
 mod rows;
-pub(crate) mod select;
+pub mod select;
 mod source;
-pub(crate) mod table;
+pub mod table;
 #[cfg(test)]
 mod tests;
 mod tile;
 mod viewer;
 mod words;
 
-pub(crate) use card::{CardHits, card};
+pub use card::{CardHits, card};
 pub(super) use draw::{dots, hash};
-pub(crate) use jump::Excerpt;
+pub use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
-pub(crate) use page::heading_type;
+pub use page::heading_type;
 pub(crate) use parse::{Rules, relative_note};
-pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
+pub use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
 #[cfg(test)]
-pub(crate) use roll::{ROLL_RESULT, TABLE};
+pub use roll::{ROLL_RESULT, TABLE};
 #[cfg(test)]
 pub(crate) use tests::*;
 pub(crate) use tile::{ProseSize, TileProse};
 #[cfg(test)]
-pub(crate) use viewer::FULL_SIZE;
+pub use viewer::FULL_SIZE;
 pub use viewer::{PictureForm, image_preview};
 pub(crate) use viewer::{framed_error, framed_image, image_error, picture};
 
@@ -67,16 +67,16 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 type OnTaskPress = Rc<dyn Fn(TaskAct, &mut Window, &mut App)>;
-pub(crate) type OnTable = Rc<dyn Fn(TableAct, &mut Window, &mut App)>;
+pub type OnTable = Rc<dyn Fn(TableAct, &mut Window, &mut App)>;
 type OnPressSource = Rc<dyn Fn(Option<usize>, &MouseDownEvent, &mut Window, &mut App)>;
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
 pub type OnNote = Rc<dyn Fn(&Destination, &mut Window, &mut App)>;
-pub(crate) type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
-pub(crate) type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
-pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
+pub type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
+pub type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+pub type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 
-pub(crate) const FOCUSED: &str = "Focus: ";
+pub const FOCUSED: &str = "Focus: ";
 
 /// A press on a task box: the byte of its `[` and the state it was drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub struct Host(pub StateContext);
 
 impl gpui::Global for Host {}
 
-pub(crate) fn host(cx: &App) -> Option<StateContext> {
+pub fn host(cx: &App) -> Option<StateContext> {
     cx.try_global::<Host>().map(|host| host.0.clone())
 }
 
@@ -176,7 +176,7 @@ pub struct Options {
 }
 
 #[derive(Default)]
-pub(super) enum View {
+pub enum View {
     #[default]
     Reader,
     Note,
@@ -225,7 +225,7 @@ impl SourceProbe {
         ask(&presses)
     }
 
-    pub(crate) fn context_link(
+    pub fn context_link(
         &self,
         point: Option<gpui::Point<Pixels>>,
         window: &Window,
@@ -233,12 +233,12 @@ impl SourceProbe {
         self.ask(|presses| presses.context_link(point, window))
     }
 
-    pub(crate) fn cell(&self, position: gpui::Point<Pixels>) -> Option<(Cell, usize)> {
+    pub fn cell(&self, position: gpui::Point<Pixels>) -> Option<(Cell, usize)> {
         let (cell, at, _) = self.ask(|presses| presses.cell_at(position))?;
         Some((cell, at))
     }
 
-    pub(crate) fn in_cell(
+    pub fn in_cell(
         &self,
         position: gpui::Point<Pixels>,
         open: Option<gpui::Bounds<Pixels>>,
@@ -246,7 +246,7 @@ impl SourceProbe {
         self.ask(|presses| presses.in_cell(position, open))
     }
 
-    pub(crate) fn cell_caret(
+    pub fn cell_caret(
         &self,
         position: gpui::Point<Pixels>,
     ) -> Option<(usize, gpui::Point<Pixels>)> {
@@ -259,12 +259,12 @@ impl SourceProbe {
     }
 
     /// The place for the caret of an editor that opens at a point of a page without one.
-    pub(crate) fn caret(&self, position: gpui::Point<Pixels>) -> Option<usize> {
+    pub fn caret(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         self.ask(|presses| presses.caret_at(position))
     }
 
     /// Whether the click that ends now was on a control in the words, such as a link.
-    pub(crate) fn took_press(&self) -> bool {
+    pub fn took_press(&self) -> bool {
         self.ask(|presses| Some(presses.took_press())) == Some(true)
     }
 
@@ -272,15 +272,15 @@ impl SourceProbe {
         self.ask(source::Presses::document_extent)
     }
 
-    pub(crate) fn rows_extent(&self) -> Option<(Pixels, Pixels)> {
+    pub fn rows_extent(&self) -> Option<(Pixels, Pixels)> {
         self.ask(source::Presses::rows_extent)
     }
 
-    pub(crate) fn open_row(&self) -> Option<Range<Pixels>> {
+    pub fn open_row(&self) -> Option<Range<Pixels>> {
         self.ask(source::Presses::open_row)
     }
 
-    pub(crate) fn apart(&self, open: &Range<usize>) -> Option<Pixels> {
+    pub fn apart(&self, open: &Range<usize>) -> Option<Pixels> {
         self.ask(|presses| presses.apart(open))
     }
 
@@ -297,7 +297,7 @@ impl SourceProbe {
     }
 
     /// Opens each callout that hides words of `range`. `true`: there was one.
-    pub(crate) fn open_callouts(&self, range: &Range<usize>, cx: &mut App) -> bool {
+    pub fn open_callouts(&self, range: &Range<usize>, cx: &mut App) -> bool {
         let Some((page, hole)) = self.1.borrow().clone() else {
             return false;
         };
@@ -351,12 +351,12 @@ impl Markdown {
         }
     }
 
-    pub(crate) fn spelling(mut self, marks: Option<super::spelling::Marks>) -> Self {
+    pub fn spelling(mut self, marks: Option<super::spelling::Marks>) -> Self {
         self.spelling = marks;
         self
     }
 
-    pub(crate) fn table_editor(mut self, editor: table::Editor) -> Self {
+    pub fn table_editor(mut self, editor: table::Editor) -> Self {
         self.table_editor = Some(editor);
         self
     }
@@ -381,7 +381,7 @@ impl Markdown {
         self.fields()
     }
 
-    pub(super) fn prose_width(mut self, width: Pixels) -> Self {
+    pub fn prose_width(mut self, width: Pixels) -> Self {
         self.measure = Some(width);
         self
     }
@@ -443,7 +443,7 @@ impl Markdown {
     event_handler!(on_task_press(TaskAct));
     event_handler!(on_missing_link(usize));
 
-    pub(crate) fn on_table_rc(mut self, handler: Option<OnTable>) -> Self {
+    pub fn on_table_rc(mut self, handler: Option<OnTable>) -> Self {
         self.on_table = handler;
         self
     }
@@ -467,7 +467,7 @@ impl Markdown {
         self
     }
 
-    pub(super) fn selection(mut self, model: &splat_note_editor::NoteModel) -> Self {
+    pub fn selection(mut self, model: &splat_note_editor::NoteModel) -> Self {
         if let Some(whole) = model.selection() {
             for range in model.drawn_selection() {
                 let ends = super::field::SelectionEnds::in_part(&whole.range(), &range);
@@ -482,7 +482,7 @@ impl Markdown {
         self
     }
 
-    pub(crate) fn read_note(mut self) -> Self {
+    pub fn read_note(mut self) -> Self {
         self.view = View::Note;
         self.prose_width(NOTE_MEASURE)
     }
@@ -496,14 +496,14 @@ impl Markdown {
         self.written_with_tasks(None)
     }
 
-    pub(crate) fn written_with_tasks(self, task_end: Option<TaskEnd>) -> Self {
+    pub fn written_with_tasks(self, task_end: Option<TaskEnd>) -> Self {
         self.editor(View::Formatted(Visual {
             task_end,
             ..Default::default()
         }))
     }
 
-    pub(super) fn editor(mut self, mut view: View) -> Self {
+    pub fn editor(mut self, mut view: View) -> Self {
         if let View::Formatted(visual) = &mut view {
             self.on_note = visual.on_destination.take();
         }
@@ -516,18 +516,18 @@ impl Markdown {
         self
     }
 
-    pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
+    pub fn heading_folds(mut self, folds: HeadingFolds) -> Self {
         self.heading_folds = Some(folds);
         self
     }
 
     /// A secondary save in the rule belongs to the action that printed it.
-    pub(crate) fn roll_occurrence(mut self, occurrence: Option<crate::rolls::Occurrence>) -> Self {
+    pub fn roll_occurrence(mut self, occurrence: Option<crate::rolls::Occurrence>) -> Self {
         self.roll_occurrence = occurrence;
         self
     }
 
-    pub(crate) fn roll_source(mut self, source: Arc<str>, roller: Option<usize>) -> Self {
+    pub fn roll_source(mut self, source: Arc<str>, roller: Option<usize>) -> Self {
         self.roll_source = Some((source, roller));
         self
     }
@@ -537,7 +537,7 @@ impl Markdown {
         self
     }
 
-    pub(crate) fn excerpt(self, excerpt: Option<&Excerpt>) -> Self {
+    pub fn excerpt(self, excerpt: Option<&Excerpt>) -> Self {
         match excerpt {
             Some(excerpt) => excerpt.show(self),
             None => self,
@@ -554,20 +554,20 @@ impl Markdown {
         self
     }
 
-    pub(crate) fn find_input(mut self, input: Option<found::Input>) -> Self {
+    pub fn find_input(mut self, input: Option<found::Input>) -> Self {
         self.find_input = input;
         self
     }
 
     /// Bytes that show the mark of a match for a moment, because the DM came here for them.
-    pub(crate) fn passage(mut self, bytes: Option<Range<usize>>) -> Self {
+    pub fn passage(mut self, bytes: Option<Range<usize>>) -> Self {
         self.passage = bytes;
         self
     }
 }
 
 #[derive(Clone)]
-pub(crate) struct HeadingFolds {
+pub struct HeadingFolds {
     pub owner: FoldOwner,
     pub hidden: HiddenSections,
     pub on_press: OnHeadingFold,
@@ -580,7 +580,7 @@ impl HeadingFolds {
         after > 0 && at < self.hidden[after - 1].1.end
     }
 
-    pub(crate) fn reader(snapshot: Snapshot, hidden: HiddenSections) -> Self {
+    pub fn reader(snapshot: Snapshot, hidden: HiddenSections) -> Self {
         let press = snapshot.clone();
         Self {
             owner: snapshot.folds.clone(),
@@ -611,9 +611,9 @@ impl HeadingFolds {
     }
 }
 
-pub(crate) type HiddenSections = Rc<Revised<Vec<(usize, Range<usize>)>>>;
+pub type HiddenSections = Rc<Revised<Vec<(usize, Range<usize>)>>>;
 
-pub(crate) fn hidden_sections(
+pub fn hidden_sections(
     folds: &NoteFolds,
     drawn: &Range<usize>,
     reveal: Option<usize>,

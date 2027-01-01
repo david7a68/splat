@@ -33,7 +33,7 @@ pub(crate) type Control = usize;
 
 /// The text of an entry is rules: its dice roll. A campaign note keeps its words as they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rules {
+pub enum Rules {
     /// The DM wrote it.
     Own,
     /// A book printed it. The names of conditions, and those after `See also`, are links.

@@ -65,7 +65,7 @@ impl Matches {
     }
 }
 
-impl kit::RowIds for Matches {
+impl kit::RowIds<SplatRoot> for Matches {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
         let at = self.destination(row)?;
         Some(self.index.items[at].entry.path.clone().into())

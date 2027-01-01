@@ -127,7 +127,7 @@ pub mod virtual_list;
 pub mod world_type;
 
 pub use acts::{SaveBar, acts};
-pub use button::{Button, IconButton};
+pub use button::{Button, IconButton, undo_button};
 pub use checkbox::{Checkbox, Switch};
 pub use columns::{ColumnsTop, columns};
 pub use comparison::DraftComparison;
@@ -170,7 +170,6 @@ pub use text::{
 };
 pub use title::Header;
 pub use tooltip::WithTooltip;
-pub use undo_key::undo_button;
 pub use value::Value;
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 

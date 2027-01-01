@@ -11,11 +11,11 @@ use splat_content_ui::markdown_source::{Look, Role, source_looks};
 use splat_content_ui::note_editor::addresses::with_addresses;
 use std::ops::Range;
 
-pub(crate) struct SourceStyle {
-    pub(crate) skip_spelling: Vec<Range<usize>>,
+pub struct SourceStyle {
+    pub skip_spelling: Vec<Range<usize>>,
     /// The base face for text outside a code run.
-    pub(crate) prose: Type,
-    pub(crate) decorations: Vec<TextDecoration>,
+    pub prose: Type,
+    pub decorations: Vec<TextDecoration>,
 }
 
 /// The links as written: a relative path is resolved at the press.
@@ -40,13 +40,13 @@ fn links(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
     })
 }
 
-pub(super) fn written_target(text: &str, at: usize) -> Option<LinkTarget> {
+pub fn written_target(text: &str, at: usize) -> Option<LinkTarget> {
     let (_, target) = links(text).find(|(range, _)| range.contains(&at))?;
     Some(target)
 }
 
 /// A source input never rolls dice.
-pub(crate) fn link_ranges(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
+pub fn link_ranges(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
     links(text).filter(|(_, target)| !matches!(target, LinkTarget::Roll(_)))
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn link_at(
 }
 
 /// The target as the Reader finds it from the note `from`.
-pub(super) fn resolve(link: LinkTarget, from: Option<&NoteFile>, cx: &App) -> Option<LinkTarget> {
+pub fn resolve(link: LinkTarget, from: Option<&NoteFile>, cx: &App) -> Option<LinkTarget> {
     let index = link_index_of(cx);
     if let LinkTarget::Note(target) = &link
         && WikiLink::attachment(target, index.as_deref(), from)
@@ -105,7 +105,7 @@ pub(super) fn decoration(look: Look) -> (Option<Type>, HighlightStyle) {
 }
 
 /// The look of the words of a link in formatted text, for a note that is there or is `missing`.
-pub(super) fn link_words(style: &mut HighlightStyle, missing: bool) {
+pub fn link_words(style: &mut HighlightStyle, missing: bool) {
     let c = colors();
     if missing {
         style.color = Some(c.muted);
@@ -124,7 +124,7 @@ pub(super) fn skip_spelling(look: Look) -> bool {
 }
 
 /// The styles of `text` from byte `start` on, as part of the whole text.
-pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
+pub fn style_from(text: &str, start: usize) -> SourceStyle {
     let runs = source_looks(text);
     let shown = runs.iter().filter(|(range, _)| range.end > start);
     let shown = shown.map(|(at, look)| (at.start.saturating_sub(start)..at.end - start, *look));
@@ -158,7 +158,7 @@ gpui::actions!(
 );
 
 /// Only Markdown source acts on the first three.
-pub(crate) fn bindings() -> [KeyBinding; 4] {
+pub fn bindings() -> [KeyBinding; 4] {
     [
         KeyBinding::new("ctrl-b", ToggleStrong, Some("Input")),
         KeyBinding::new("ctrl-shift-v", PastePlain, Some("Input")),

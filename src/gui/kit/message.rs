@@ -288,7 +288,7 @@ impl Message {
         })
     }
 
-    pub(crate) fn copy_named(
+    pub fn copy_named(
         self,
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,

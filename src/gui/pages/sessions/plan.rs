@@ -341,7 +341,7 @@ fn add_strip(
         .into_any_element()
 }
 
-impl kit::Identity for AddFile {}
+impl kit::Identity<SplatRoot> for AddFile {}
 
 type FilePicker = kit::picker::Hosted<
     SplatRoot,
@@ -1150,7 +1150,13 @@ fn plan_rows(
             let reveal = if line.open {
                 asked
             } else {
-                kit::results::follow_row(crate::Page::Sessions, &line.key, asked, window, cx)
+                kit::results::follow_row(
+                    crate::Page::Sessions as usize,
+                    &line.key,
+                    asked,
+                    window,
+                    cx,
+                )
             };
             let row = line.render(place, cx);
             if reveal { wanted(row) } else { row }

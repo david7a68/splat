@@ -281,7 +281,7 @@ pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
     give_keyboard(&frame, window, cx);
 }
 
-pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let opener = window.focused(cx);
     let no_return = super::pane_step::no_return(window, cx);
     let frame_focus = cx.focus_handle();
@@ -367,7 +367,7 @@ pub(super) fn behind_layer(field: &FocusHandle, window: &Window, cx: &App) -> bo
 }
 
 #[cfg(test)]
-pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
+pub fn keyboard_inside(window: &Window, cx: &App) -> bool {
     focused_layer(window, cx).is_some()
 }
 
@@ -500,7 +500,7 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     scrolled
 }
 
-pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
+pub fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
     open(window, cx).map(|popup| popup.scroll.clone())
 }
 
@@ -704,7 +704,7 @@ impl LayerMenu {
     }
 
     /// Under the row. It starts at the pointer: near the button of the row or a right-click.
-    pub(crate) fn on_row(mut self) -> Div {
+    pub fn on_row(mut self) -> Div {
         self.of_row = true;
         div()
             .absolute()
@@ -712,7 +712,7 @@ impl LayerMenu {
             .child(self.on_trigger(div().size_full()))
     }
 
-    pub(crate) fn on_trigger(mut self, trigger: Div) -> Self {
+    pub fn on_trigger(mut self, trigger: Div) -> Self {
         self.trigger = trigger;
         self
     }

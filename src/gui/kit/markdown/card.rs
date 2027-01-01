@@ -11,14 +11,14 @@ use gpui::{
 use std::rc::Rc;
 
 #[derive(Default)]
-pub(crate) struct CardHits {
+pub struct CardHits {
     lines: Vec<(TextLayout, Rc<Map>)>,
     /// The height of the lines that the card shows.
-    pub(crate) height: Pixels,
+    pub height: Pixels,
 }
 
 impl CardHits {
-    pub(crate) fn at(&self, point: Point<Pixels>) -> usize {
+    pub fn at(&self, point: Point<Pixels>) -> usize {
         let hit = self
             .lines
             .iter()
@@ -38,7 +38,7 @@ pub(super) fn prefix(words: &str, width: Pixels, height: Pixels) -> &str {
     &words[..end.map_or(words.len(), |(at, _)| at)]
 }
 
-pub(crate) fn card(
+pub fn card(
     words: &str,
     width: Pixels,
     height: Pixels,

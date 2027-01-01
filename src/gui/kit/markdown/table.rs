@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Action {
+pub enum Action {
     Insert(Insert),
     Delete(Delete),
     Source,
@@ -31,7 +31,7 @@ pub(crate) enum Action {
 type Act = Rc<dyn Fn(Cell, Action, &mut Window, &mut App)>;
 type Owner = (EntityId, splat_note_editor::Revision);
 
-pub(crate) struct Editor {
+pub struct Editor {
     pub owner: Owner,
     pub active: Option<Cell>,
     pub input_height: Pixels,
@@ -46,12 +46,12 @@ const INSERTIONS: [(Insert, &str, &str); 4] = [
     (Insert::Right, "right", "Insert column right"),
 ];
 
-pub(crate) fn insertion(key: &str) -> Option<Insert> {
+pub fn insertion(key: &str) -> Option<Insert> {
     let found = INSERTIONS.into_iter().find(|(_, arrow, _)| *arrow == key);
     found.map(|(how, ..)| how)
 }
 
-pub(crate) fn cell_menu(
+pub fn cell_menu(
     mut layer: menu::LayerMenu,
     cell: Cell,
     editor: &Editor,
@@ -87,7 +87,7 @@ pub(crate) fn cell_menu(
 const TABLE_GROUP: &str = "editable-table";
 const CELL_GROUP: &str = "table-cell";
 pub(crate) const TABLE_GAP: Pixels = M;
-pub(crate) const MORE_COLUMNS: &str = "More columns: scroll sideways or use Shift+wheel.";
+pub const MORE_COLUMNS: &str = "More columns: scroll sideways or use Shift+wheel.";
 
 fn buttons(row: usize, column: usize) -> Pixels {
     MIN_TARGET * (usize::from(row == 0) + usize::from(column == 0)) as f32

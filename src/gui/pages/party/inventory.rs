@@ -145,7 +145,7 @@ fn add_item(root: &mut SplatRoot, bag: Option<Bag>) {
 
 struct Definitions(splat_content::matching::Shown);
 
-impl RowIds for Definitions {
+impl RowIds<SplatRoot> for Definitions {
     fn id(&self, row: usize) -> Option<SharedString> {
         Some(self.0.at(row)?.to_string().into())
     }

@@ -240,7 +240,7 @@ fn hinted<T: StatefulInteractiveElement>(element: T, words: SharedString, place:
 }
 
 /// Each move of the pointer starts with no hint, also a move to the same place.
-pub(crate) fn forget_on_move() -> impl IntoElement {
+pub fn forget_on_move() -> impl IntoElement {
     super::on_paint(|_, window, _| {
         window.on_mouse_event(|_: &gpui::MouseMoveEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
@@ -383,7 +383,7 @@ pub fn above(element: Control, words: impl Into<SharedString>) -> Control {
     hinted(element, words.into(), Place::Above(at))
 }
 
-pub(super) fn line_tip(
+pub fn line_tip(
     words: SharedString,
     line: Bounds<Pixels>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {

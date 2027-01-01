@@ -20,7 +20,7 @@ struct Word {
 /// Goes to the row whose words start with the letters typed now, or whose name after its kind does,
 /// as in `Package · Ashen`. One letter again and again goes through its rows. A space is a letter only
 /// while a row goes on with it, as `Ashen Marches` does. The answer is whether the key was a letter.
-pub(crate) fn type_ahead<S: AsRef<str>>(
+pub fn type_ahead<S: AsRef<str>>(
     key: &gpui::Keystroke,
     at: usize,
     rows: &[FocusHandle],
@@ -163,7 +163,7 @@ pub(super) fn arrived(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
 }
 
 /// A jump must reveal its new control even when a mouse click sent it there.
-pub(crate) fn jump(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+pub fn jump(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(focus, cx);
     super::layer::of(window, cx).focus.due = true;
 }
@@ -178,7 +178,7 @@ pub(super) fn note_page_ask(ask: (Bounds<Pixels>, Align), window: &Window, cx: &
 }
 
 /// A part of `area` asks in this frame to be in view.
-pub(super) fn page_asks_in(area: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
+pub fn page_asks_in(area: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
     let ask = super::layer::get(window, cx).and_then(|state| state.focus.page_ask);
     ask.is_some_and(|(bounds, _)| area.intersects(&bounds))
 }
@@ -219,7 +219,7 @@ pub fn own_stop(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandl
 
 /// On this frame, give this stop the keyboard only if the whole control fits.
 /// The caller supplies the usual initial focus as a fallback.
-pub(crate) fn restore_if_visible(focus: &FocusHandle, window: &Window, cx: &mut App) {
+pub fn restore_if_visible(focus: &FocusHandle, window: &Window, cx: &mut App) {
     super::layer::of(window, cx).focus.in_view = Some(focus.downgrade());
 }
 

@@ -326,10 +326,7 @@ impl Run {
 mod page;
 pub use page::{Keyboard, KeyboardAt, NotesBeside, RunPage};
 
-/// A roll belongs to this fight, its last act and the selected participant.
-/// Reading HP from a sheet updates the fight without taking a turn or changing the roster.
-#[derive(Clone, Copy, PartialEq)]
-pub struct RollOwner(Uuid, RunAct, usize);
+pub use crate::rolls::RollOwner;
 
 #[derive(Default)]
 pub struct Run {

@@ -1,6 +1,5 @@
 //! What the last frame drew, for the tests of the pages.
 pub(crate) use super::placed::PlacedReport;
-use crate::gui::harness::Shell;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -20,9 +19,9 @@ pub(crate) struct RowsBuilt {
 }
 
 /// The rows that the documents of one frame built, of all their rows.
-pub(crate) fn rows_built(shell: &mut Shell) -> RowsBuilt {
+pub(crate) fn rows_built(draw: impl FnOnce()) -> RowsBuilt {
     ROWS_BUILT.take();
-    shell.settle();
+    draw();
     let counts = ROWS_BUILT.take();
     RowsBuilt {
         built: counts.values().map(|(built, _)| built).sum(),

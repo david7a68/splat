@@ -364,7 +364,7 @@ fn result_id(row: &ResultRow) -> SharedString {
 
 struct CreatureIds(Arc<Found>);
 
-impl kit::RowIds for CreatureIds {
+impl kit::RowIds<SplatRoot> for CreatureIds {
     fn id(&self, row: usize) -> Option<SharedString> {
         kit::key_list::visit(1);
         Some(result_id(&self.0.rows.get(row)?))
@@ -873,7 +873,7 @@ fn other_search(
 
 fn other_keys(
     count: usize,
-    index: Rc<impl kit::RowIds + 'static>,
+    index: Rc<impl kit::RowIds<SplatRoot> + 'static>,
     add: impl Fn(&mut SplatRoot, usize) + 'static,
 ) -> kit::Keys<SplatRoot> {
     kit::Keys::new(
@@ -975,7 +975,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     panel.child(div().flex_1().min_h_0().child(list))
 }
 
-impl kit::RowIds for FoundGroups {
+impl kit::RowIds<SplatRoot> for FoundGroups {
     fn id(&self, row: usize) -> Option<SharedString> {
         Some(self.get(row)?.id.to_string().into())
     }

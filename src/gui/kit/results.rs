@@ -1,7 +1,7 @@
 //! The window shows one result for completed actions. A page still owns its refusals and questions.
 use super::{Button, Message, NavItem, layer, motion};
-use crate::Page;
 use crate::design::ResultOrder;
+#[cfg(test)]
 use crate::gui::SplatRoot;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS,
@@ -53,8 +53,9 @@ pub(super) struct Results {
     /// What the bar stays off in this frame.
     clear: Vec<Bounds<Pixels>>,
     /// A row can ask for a reveal before the result has its final size.
-    requested: Option<(Page, String)>,
-    follow: Option<(Page, String)>,
+    // Use the page discriminant. Two pages can have the same label.
+    requested: Option<(usize, String)>,
+    follow: Option<(usize, String)>,
     /// Where a pane shows its messages in this frame.
     messages: Vec<Bounds<Pixels>>,
     place: Option<Place>,
@@ -87,7 +88,7 @@ struct Shown {
 
 /// Where the bar stands. The next one starts there, on the same page in a window of this height.
 struct Place {
-    page: Page,
+    page: usize,
     foot: Pixels,
     bar: Bounds<Pixels>,
     in_header: bool,
@@ -105,7 +106,7 @@ struct Came {
     pressed: bool,
 }
 
-pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
+pub(crate) fn begin<V: 'static>(window: &Window, cx: &mut Context<V>) {
     let owner = cx.entity_id();
     let layers = layer::of(window, cx);
     layers.root = Some(owner);
@@ -126,7 +127,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
 /// Reveal the same row once more after the result and the column's extra room
 /// have been measured. A later wheel turn or key never keeps following the row.
 pub(crate) fn follow_row(
-    page: Page,
+    page: usize,
     key: &str,
     requested: bool,
     window: &Window,
@@ -448,12 +449,12 @@ pub(super) fn undo_target(order: ResultOrder) -> impl IntoElement {
     })
 }
 
-pub(super) fn shows_undo(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
+pub(super) fn shows_undo<V: 'static>(cx: &Context<V>, order: ResultOrder) -> bool {
     layer::for_root(cx).results.undo_buttons.contains(&order)
 }
 
-pub(crate) fn report(
-    cx: &Context<SplatRoot>,
+pub(crate) fn report<V: 'static>(
+    cx: &Context<V>,
     order: ResultOrder,
     build: impl FnOnce() -> Message,
     dismissed: bool,
@@ -464,7 +465,10 @@ pub(crate) fn report(
 }
 
 /// A pane shows a refusal or a question at its foot, where the results lie.
-pub(super) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> impl IntoElement + use<> {
+pub(super) fn in_pane<V: 'static>(
+    cx: &Context<V>,
+    order: ResultOrder,
+) -> impl IntoElement + use<V> {
     layer::for_root(cx).results.local.borrow_mut().push(order);
     super::on_prepaint(move |bounds, window, cx| {
         let results = &layer::of(window, cx).results;
@@ -474,7 +478,7 @@ pub(super) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> impl IntoE
     })
 }
 
-pub(super) fn reveal_in_pane(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
+pub(super) fn reveal_in_pane<V: 'static>(cx: &Context<V>, order: ResultOrder) -> bool {
     let results = &layer::for_root(cx).results;
     if !results.local.borrow().contains(&order) {
         return false;
@@ -592,7 +596,7 @@ fn place(
 #[derive(IntoElement)]
 pub(crate) struct Overlay {
     pub(crate) width: Pixels,
-    pub(crate) page: Page,
+    pub(crate) page: usize,
     /// What Ctrl+Z said. It stands above a result.
     pub(crate) notice: Option<String>,
 }
@@ -643,7 +647,7 @@ impl RenderOnce for Overlay {
 
 fn settle(
     bar: &mut AnyElement,
-    page: Page,
+    page: usize,
     (page_width, most): (Pixels, Pixels),
     area: Bounds<Pixels>,
     away: f32,

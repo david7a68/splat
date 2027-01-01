@@ -18,7 +18,7 @@ pub(super) struct Shown<'a> {
     pub input: Option<&'a Input>,
 }
 
-pub(crate) struct Input {
+pub struct Input {
     pub range: Range<usize>,
     pub cell: Option<Cell>,
     pub projection: Option<Arc<Projection>>,
@@ -82,7 +82,7 @@ impl Input {
         AreaLines::top(self.editor.read(cx), self.local(at))
     }
 
-    pub(crate) fn tint(
+    pub fn tint(
         &self,
         found: &[Match],
         clip: Bounds<Pixels>,
@@ -110,7 +110,7 @@ impl Input {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Match {
+pub struct Match {
     pub block: usize,
     pub place: Place,
     /// Its first to its last letter in the source, with the marks between them (`Map::under`). It
@@ -145,7 +145,7 @@ impl Match {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
+pub enum Place {
     Words(Range<usize>),
     Cell { row: usize, position: usize },
     Whole,
