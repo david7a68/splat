@@ -539,7 +539,7 @@ pub fn roll(
 }
 
 /// The printed rule that owns a roll. The dice alone cannot identify its counter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Occurrence {
     Action(dice_text::ActionPlace),
     Spell(SpellOccurrence),
@@ -555,7 +555,7 @@ impl Occurrence {
 }
 
 /// A spell's printed position, which a reload does not shift.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SpellOccurrence {
     pub paragraph: usize,
     pub line: usize,

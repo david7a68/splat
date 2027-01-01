@@ -467,7 +467,7 @@ fn sentence_end(text: &str, from: usize) -> usize {
 
 /// Where an action is printed in the visible stat block. The first list item keeps
 /// the paragraph's place in a saved fight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ActionPlace {
     pub paragraph: usize,
     pub item: usize,

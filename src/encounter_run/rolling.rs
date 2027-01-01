@@ -12,7 +12,7 @@ use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct Armed {
@@ -31,7 +31,7 @@ pub struct Armed {
 }
 
 /// Charge the turn in which the DM armed the action, even if a save waits until later.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 enum Allowance {
     Attack(u64),
     Strike {
@@ -45,7 +45,7 @@ enum Allowance {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) struct Usage {
     actor: String,
     occurrence: Occurrence,
@@ -65,6 +65,20 @@ impl FirstUse {
     pub fn record(self, step: &mut super::Step) {
         step.spells.extend(self.spells);
         step.used.extend(self.used);
+    }
+}
+
+/// Costs and casts that still stand after a sheet update or the Undo limit removes their step.
+#[derive(Default)]
+pub(super) struct Committed {
+    spells: BTreeSet<u64>,
+    used: HashSet<Usage>,
+}
+
+impl Committed {
+    pub fn keep(&mut self, step: &mut super::Step) {
+        self.spells.extend(step.spells.drain(..));
+        self.used.extend(step.used.drain(..));
     }
 }
 
@@ -685,6 +699,9 @@ impl Run {
             return;
         };
         let old = std::mem::replace(&mut armed.id, id);
+        if self.committed.spells.contains(&old) {
+            self.committed.spells.insert(id);
+        }
         for step in &mut self.steps {
             if step.spells.contains(&old) {
                 step.spells.push(id);
@@ -750,7 +767,7 @@ impl Run {
     /// A step that stands cast the spell of this attack or save.
     pub(super) fn is_cast(&self, id: u64) -> bool {
         let mut stands = self.steps.iter().filter(|step| step.applied());
-        stands.any(|step| step.spells.contains(&id))
+        self.committed.spells.contains(&id) || stands.any(|step| step.spells.contains(&id))
     }
 
     fn uncast(&self) -> Option<&Armed> {
@@ -788,6 +805,7 @@ impl Run {
         self.steps
             .iter()
             .any(|step| step.applied() && step.used.contains(usage))
+            || self.committed.used.contains(usage)
     }
 
     /// Both a live roll and a later ruling can be the first decision on this action.
@@ -4532,6 +4550,7 @@ mod tests {
         };
         let full = ["Legendary actions 4 of 4", "Gaze ready"];
         let spent = ["Legendary actions 2 of 4", "Gaze spent"];
+        run.fixture_row(1).name = "Mira".into();
         run.arm_by_number(1);
         for row in [1, 2] {
             run.fixture_row(row).side = "party".into();
@@ -4546,6 +4565,17 @@ mod tests {
         run.undo();
         assert_eq!(limits(&run), full);
         run.redo();
+        assert_eq!(limits(&run), spent);
+
+        // Sync takes the first ruling out of Undo, but the caster has paid for both targets.
+        let steps = run.step_count();
+        run.note_sheet_update(&["Mira: HP changed".into()]);
+        assert!(run.step_count() < steps);
+        run.choose(2, "Full: apply 6 damage");
+        assert_eq!(run.row(2).hp(), Some(14));
+        assert_eq!(limits(&run), spent);
+        run.undo();
+        assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
         assert_eq!(limits(&run), spent);
 
         // Re-arming in the same turn and a remaining share after a restart are both free.
@@ -4597,6 +4627,21 @@ mod tests {
         reopened.choose(1, "Full: apply 8 damage");
         assert_eq!(reopened.row(1).hp(), Some(12));
         assert_eq!(reopened.row(ACTOR).conc_spell(), Some("Hold Person"));
+
+        // A sheet change can remove the step that first cast a stopped spell.
+        let mut run = moonbeam();
+        run.fixture_row(1).name = "Mira".into();
+        run.fixture_row(2).side = "party".into();
+        run.target(2, None);
+        run.type_amount("6");
+        run.armed_action(ArmedAction::Stop);
+        run.choose(1, "Full: apply 6 damage");
+        assert_eq!(run.row(ACTOR).conc_spell(), Some("Moonbeam"));
+        run.note_sheet_update(&["Mira: HP changed".into()]);
+        run.concentrate_on(ACTOR, "Hold Person");
+        run.choose(2, "Full: apply 6 damage");
+        assert_eq!(run.row(2).hp(), Some(14));
+        assert_eq!(run.row(ACTOR).conc_spell(), Some("Hold Person"));
     }
 
     #[test]
