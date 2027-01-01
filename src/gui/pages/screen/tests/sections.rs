@@ -326,7 +326,10 @@ fn section_tiles_share_the_notes_one_draft() {
         shell.expect_text(Query::under(tile, caption));
         let title = shell.expect_unclipped(Query::under(tile, "tab What happened"));
         let width = shell.read_window(|window, _| super::super::tile::title_width(window, caption));
-        assert!(title.size.width >= width, "{caption} needs {width:?} in {title:?}");
+        assert!(
+            title.size.width >= width,
+            "{caption} needs {width:?} in {title:?}"
+        );
         shell.expect_unclipped(Query::under(tile, state).role(gpui::Role::Status))
     };
     let edited = full_title(&mut shell, "Edited");
@@ -898,7 +901,11 @@ fn missing_sections_name_both_session_files() {
     }
     shell.capture_step("screen-section-files__missing");
     let name = crate::sessions::file_stem(&south.path);
-    shell.expect_tile_text("south", &format!("Watch order · South/{name}"), "its own folder");
+    shell.expect_tile_text(
+        "south",
+        &format!("Watch order · South/{name}"),
+        "its own folder",
+    );
 }
 
 /// Both notes have the same heading and body. Only the source in each title
@@ -919,7 +926,9 @@ fn selected_sections_name_their_files_across_tiles() {
             ("south", 8, 0, 4, 5, of_note(&path, heading)),
         ];
         let mut file: serde_json::Value = serde_json::from_str(&sections_file(&tiles)).unwrap();
-        file["grids"][0]["tiles"][2]["tabs"].as_array_mut().unwrap()
+        file["grids"][0]["tiles"][2]["tabs"]
+            .as_array_mut()
+            .unwrap()
             .push(serde_json::json!({"id": "due", "kind": "due"}));
         write_screen(shell, &file.to_string());
         for id in ["live", "first", "south"] {
@@ -930,27 +939,47 @@ fn selected_sections_name_their_files_across_tiles() {
         shell.press("alt-1 enter");
         shell.type_text("Rain.");
         let status = |shell: &mut Shell, state: &str| {
-            shell.expect_unclipped(Query::under("screen-tile-notes-live-box", state).role(gpui::Role::Status))
+            shell.expect_unclipped(
+                Query::under("screen-tile-notes-live-box", state).role(gpui::Role::Status),
+            )
         };
         let edited = status(shell, "Edited");
         shell.press("ctrl-s");
         assert_eq!(status(shell, "Saved"), edited);
         shell.capture_layout("screen-section-sources");
-        let title = shell.expect_unclipped(Query::under("screen-tile-notes-live-box", "tab What happened"));
+        let title = shell.expect_unclipped(Query::under(
+            "screen-tile-notes-live-box",
+            "tab What happened",
+        ));
         if shell.size().width >= px(1920.) {
             shell.expect_tile_text("live", "What happened · This session", "the live log");
             shell.expect_tile_text("south", &south_title, "the file in the strip");
             let first_tile = tile_box(shell, "first");
-            let first = shell.texts().into_iter().find(|(words, at)| {
-                first_tile.contains(&at.center()) && words.starts_with("What happened · ")
-            }).unwrap().0;
+            let first = shell
+                .texts()
+                .into_iter()
+                .find(|(words, at)| {
+                    first_tile.contains(&at.center()) && words.starts_with("What happened · ")
+                })
+                .unwrap()
+                .0;
             assert!(first.ends_with(&name) && first != south_title, "{first}");
             shell.expect_unclipped(&format!("tab {south_title}"));
         }
-        (title.size.width, tile_box(shell, "live").size.height, edited.size.width)
+        (
+            title.size.width,
+            tile_box(shell, "live").size.height,
+            edited.size.width,
+        )
     });
-    assert!(sizes.minimum.1 < sizes.narrow.1 && sizes.desktop.1 < sizes.tall.1, "{sizes:?}");
-    assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 < sizes.full_4k.0, "{sizes:?}");
+    assert!(
+        sizes.minimum.1 < sizes.narrow.1 && sizes.desktop.1 < sizes.tall.1,
+        "{sizes:?}"
+    );
+    assert!(
+        sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 < sizes.full_4k.0,
+        "{sizes:?}"
+    );
     assert_eq!(sizes.minimum.2, crate::gui::kit::status::ICON_WIDTH);
     assert!(sizes.desktop.2 > sizes.minimum.2);
 }

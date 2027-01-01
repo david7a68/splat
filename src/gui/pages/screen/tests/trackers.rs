@@ -792,9 +792,10 @@ fn a_due_notice_keeps_the_rolls_and_the_change_in_sight() {
             if shell.size().width >= px(1920.) {
                 let change = "4 rolls to make · Then Crowd Favor +1";
                 let summary = shell.expect_text(in_table("due", change));
-                let end = summary.left() + shell.in_window(|window, _| {
-                    crate::gui::kit::measure::width(window, Type::Small, change)
-                });
+                let end = summary.left()
+                    + shell.in_window(|window, _| {
+                        crate::gui::kit::measure::width(window, Type::Small, change)
+                    });
                 assert!(
                     review.left() >= end && review.left() - end <= crate::gui::theme::L,
                     "Review {review:?} belongs beside the change ending at {end:?}"
@@ -1367,8 +1368,12 @@ fn remove_both_action_lists(shell: &mut Shell, mut gone: String) -> Pixels {
         let label = shell.expect_text(in_table("twins", name));
         assert_eq!(label, place, "showing the reserved digit moves no words");
         let digit = shell.expect_text(in_table("twins", key));
-        assert!(digit.left() >= label.right() && digit.center().y >= label.top()
-            && digit.center().y <= label.bottom(), "{key} beside {name}");
+        assert!(
+            digit.left() >= label.right()
+                && digit.center().y >= label.top()
+                && digit.center().y <= label.bottom(),
+            "{key} beside {name}"
+        );
     }
     shell.capture_layout("screen-fixed-amount-removed-keys");
     shell.press("1 2");

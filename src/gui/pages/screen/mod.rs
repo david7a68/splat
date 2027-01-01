@@ -560,13 +560,18 @@ fn section_captions<'a>(
     let mut headings = HashMap::<_, Vec<_>>::new();
     for (key, tile) in order {
         let tile = *tile;
-        let Some(tab) = selected(root, key, tile) else { continue };
+        let Some(tab) = selected(root, key, tile) else {
+            continue;
+        };
         if let Kind::Section(section) = &tab.kind {
             let path = match &section.target {
                 screen::Target::Note(path) => Some(path.as_str()),
                 screen::Target::ThisSession => None,
             };
-            headings.entry(tab.kind.title()).or_default().push((tile, tab, path));
+            headings
+                .entry(tab.kind.title())
+                .or_default()
+                .push((tile, tab, path));
         }
     }
     let mut captions = HashMap::new();
@@ -585,7 +590,10 @@ fn section_captions<'a>(
                 None if repeats => "This session",
                 _ => continue,
             };
-            captions.insert(tile.id.as_str(), (tab.id.as_str(), format!("{title} · {source}")));
+            captions.insert(
+                tile.id.as_str(),
+                (tab.id.as_str(), format!("{title} · {source}")),
+            );
         }
     }
     captions
@@ -602,7 +610,9 @@ fn tab_names(
         let source = source_name(root, &tab.kind);
         let detail = source.map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
         if titles.iter().filter(|other| *other == title).count() == 1 {
-            let caption = section.filter(|(id, _)| *id == tab.id).map(|(_, name)| name);
+            let caption = section
+                .filter(|(id, _)| *id == tab.id)
+                .map(|(_, name)| name);
             return (caption.unwrap_or(title).to_owned(), detail);
         }
         let entry = pinned_entry(root, &tab.kind);
@@ -1433,7 +1443,9 @@ fn grid(
             tile,
             number: number + 1,
             rect,
-            section: captions.get(tile.id.as_str()).map(|(id, title)| (*id, title.as_str())),
+            section: captions
+                .get(tile.id.as_str())
+                .map(|(id, title)| (*id, title.as_str())),
             titles: titles.as_ref(),
         };
         let trackers = root.app.lookup.on_trackers()
