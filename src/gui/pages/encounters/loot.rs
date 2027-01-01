@@ -10,6 +10,7 @@ use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
 use splat_content_ui::creature_filter::facet_word;
 use splat_content_ui::lookup::card::Destination;
 use splat_encounters_ui::encounter_run::loot::plain_roll;
+use splat_encounters_ui::encounters::LootField;
 use splat_encounters_ui::loot_editor::{
     self, Catalogue, ItemRows, MAX_QTY, Mode, Reward, Roll, Search,
 };
@@ -376,12 +377,12 @@ fn row(
     root: &mut SplatRoot,
     list: &List,
     at: usize,
-    (number, line): &(usize, String),
+    (fields, line): &(LootField, String),
     catalogue: Option<&Catalogue>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let number = *number;
+    let number = fields.number;
     let name = format!("{} loot line {}", list.name, at + 1);
     let id = |part: &str| list.id(&format!("{part}:{number}"));
     // The fields follow the line. After Remove, the keyboard stays at its place.
@@ -540,7 +541,8 @@ fn row(
                     leaving.remove(root, number, "an empty line");
                 }
             };
-            let mut field = kit::TextField::new(id("field"), words)
+            let description = list.id(&format!("field:{}", fields.description));
+            let mut field = kit::TextField::new(description, words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
@@ -1237,7 +1239,9 @@ fn tables(
         let accept = kit::Button::secondary(list.id("accept"), take_now)
             .blocked(blocked.or(problem))
             .on_click(take(false, cx));
-        panel = panel.children(problem.map(kit::secondary_text)).child(kit::h_flex().child(accept));
+        panel = panel
+            .children(problem.map(kit::secondary_text))
+            .child(kit::h_flex().child(accept));
     }
     let shown = list.shown(page, table.rows.len());
     panel = panel

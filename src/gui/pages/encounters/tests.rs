@@ -5216,18 +5216,28 @@ fn only_visible_roll_results_can_block_adding_loot() {
     shell.click("Decrease loot rolls");
     shell.expect_no_target("Reroll result 2", "only the first result is visible");
     shell.expect_words("A topaz");
-    assert!(!shell.shows_text(NESTED), "the hidden roll no longer blocks Add");
+    assert!(
+        !shell.shows_text(NESTED),
+        "the hidden roll no longer blocks Add"
+    );
     shell.click("Increase loot rolls");
     shell.expect_words(NESTED);
     shell.click("Reroll result 1");
     shell.expect_words(NESTED);
     shell.click("Reroll result 2");
     shell.expect_unclipped("Reroll result 2");
-    assert!(!shell.shows_text(NESTED), "the reroll corrected the second result");
+    assert!(
+        !shell.shows_text(NESTED),
+        "the reroll corrected the second result"
+    );
     shell.click("Add to loot");
     let now = loot(&mut shell);
     assert_eq!(now.len(), before.len() + 2);
-    assert!(now[before.len()..].iter().all(|line| line.ends_with(" gp)")));
+    assert!(
+        now[before.len()..]
+            .iter()
+            .all(|line| line.ends_with(" gp)"))
+    );
     shell.click("Undo add loot");
     assert_eq!(loot(&mut shell), before);
 
@@ -5243,9 +5253,15 @@ fn only_visible_roll_results_can_block_adding_loot() {
     assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), carried);
     shell.click("Reroll all");
     shell.scroll_into_view("Add to loot");
-    assert!(!shell.shows_text(NO_SEPARATOR), "both results now fit the roster cell");
+    assert!(
+        !shell.shows_text(NO_SEPARATOR),
+        "both results now fit the roster cell"
+    );
     shell.click("Add to loot");
-    assert_eq!(shell.read_app(|app| app.encounters.loot(&key)).len(), carried.len() + 2);
+    assert_eq!(
+        shell.read_app(|app| app.encounters.loot(&key)).len(),
+        carried.len() + 2
+    );
     assert_eq!(loot(&mut shell), before);
 }
 
@@ -5767,12 +5783,40 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell), three[..1]);
     shell.press("ctrl-z ctrl-z");
     assert_eq!(loot(&mut shell), three);
+
+    // Keep the editor mounted. Only the last reward changes in the file.
+    let kept = "Quantity for the encounter loot line 2";
+    let replaced = "Quantity for the encounter loot line 3";
+    for count in [kept, replaced] {
+        shell.replace_in(count, "0");
+        shell.press("tab");
+    }
+    shell.click(replaced);
+    shell.press("ctrl-a ctrl-c tab");
+    shell.expect_clipboard("0", "the pearl has a rejected quantity before refresh");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let outside = saved.replace("A pearl ring", "5× silk scarves");
+    assert_ne!(outside, saved);
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    let mut refreshed = three.clone();
+    refreshed[2] = "5× silk scarves".into();
+    assert_eq!(loot(&mut shell), refreshed);
+    shell.click(replaced);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("5", "the scarves did not inherit the pearl’s rejection");
+    shell.click(kept);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("0", "the unchanged line keeps its rejection");
+    shell.press("escape");
+
     let reward = "An amber key with a tiny map of the old tunnels";
     shell.type_in(field, reward);
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().unwrap(), reward);
     shell.press("ctrl-z");
-    assert_eq!(loot(&mut shell), three);
+    assert_eq!(loot(&mut shell), refreshed);
     assert!(!shell.encounter_dirty());
     shell.click("All items for the encounter");
     shell.expect_unclipped("Back to participants");
@@ -6360,9 +6404,11 @@ fn browse_loot_sources() {
         shell.scroll_into_view("Add to loot");
         shell.capture_step("loot-sources__00-preview");
         let die = shell.expect_unclipped("Reroll result 1");
-        let (_, gem) = shell.unique_text(|words, at| {
-            words.ends_with(" gp)") && (die.top()..die.bottom()).contains(&at.center().y)
-        }).expect("the gem beside its reroll button");
+        let (_, gem) = shell
+            .unique_text(|words, at| {
+                words.ends_with(" gp)") && (die.top()..die.bottom()).contains(&at.center().y)
+            })
+            .expect("the gem beside its reroll button");
         let gap = gem.left() - die.right();
         assert!(
             gap >= px(0.) && gap <= crate::gui::theme::L,

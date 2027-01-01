@@ -6,21 +6,29 @@ use crate::difficulty::Difficulty;
 use crate::loot_editor::Roll;
 use splat_content_ui::roster::GroupXp;
 
-/// The field for a line survives changes to its description, quantity and position.
+/// A refreshed line keeps the keyboard in its description. Only the same
+/// reward can keep its count, pending actions and Undo.
+#[derive(Clone, Copy, PartialEq)]
+pub struct LootField {
+    pub number: usize,
+    pub description: usize,
+}
+
+/// The field for a line survives local changes to its description, quantity and position.
 /// Only a roll with results belongs in the saved draft. A table choice waits here.
 #[derive(Clone, Default)]
 pub(super) struct LootFields {
-    numbers: Vec<usize>,
+    ids: Vec<LootField>,
     next: usize,
     choice: Option<Roll>,
-    removed: Option<usize>,
+    removed: Option<LootField>,
     /// While the draft holds rejected words, Escape can restore this list’s last number.
     accepted_quantity: Option<i64>,
 }
 
 #[derive(Clone, PartialEq)]
 struct LootLine {
-    number: usize,
+    field: LootField,
     line: String,
     typed: Option<String>,
 }
@@ -33,22 +41,38 @@ impl LootFields {
         self.removed = None;
     }
 
-    fn fresh(&mut self) -> usize {
+    fn fresh(&mut self) -> LootField {
         let number = self.next;
         self.next += 1;
-        number
+        LootField {
+            number,
+            description: number,
+        }
+    }
+
+    pub(super) fn replace_lines(&mut self, before: &[String], after: &[String]) {
+        if before.len() != after.len() {
+            self.ids.clear();
+            return;
+        }
+        for (field, (old, new)) in self.ids.iter_mut().zip(before.iter().zip(after)) {
+            if old != new {
+                field.number = self.next;
+                self.next += 1;
+            }
+        }
     }
 
     /// The saved roll records a position in this exact list. If Remove took its
     /// line, keep the field number for Undo, but no valid position for a restart.
     fn follow(&mut self, lines: &[LootLine], roll: Option<&mut Roll>) {
         if let Some((at, _)) = roll.and_then(|roll| roll.replace.as_mut()) {
-            let target = self.numbers.get(*at).copied().or(self.removed);
-            let found = target.and_then(|id| lines.iter().position(|line| line.number == id));
+            let target = self.ids.get(*at).copied().or(self.removed);
+            let found = target.and_then(|id| lines.iter().position(|line| line.field == id));
             self.removed = target.filter(|_| found.is_none());
             *at = found.unwrap_or(usize::MAX);
         }
-        self.numbers = lines.iter().map(|line| line.number).collect();
+        self.ids = lines.iter().map(|line| line.field).collect();
     }
 }
 
@@ -73,6 +97,15 @@ pub struct SyncState {
     pub on: bool,
     pub line: Option<String>,
     pub connect: bool,
+}
+
+impl Row {
+    pub(super) fn loot(&self) -> Vec<String> {
+        Overrides::parse(&self.overrides)
+            .ok()
+            .and_then(|values| values.loot)
+            .map_or_else(Vec::new, |loot| content::loot::parts(&loot))
+    }
 }
 
 impl Encounters {
@@ -276,10 +309,7 @@ impl Encounters {
     pub fn loot(&self, key: &str) -> Vec<String> {
         match &self.open.draft {
             Some(draft) if draft.key.to_string() == key => draft.loot.clone(),
-            _ => self
-                .row(key)
-                .and_then(|row| Overrides::parse(&row.overrides).ok()?.loot)
-                .map_or_else(Vec::new, |loot| content::loot::parts(&loot)),
+            _ => self.row(key).map_or_else(Vec::new, Row::loot),
         }
     }
 
@@ -301,24 +331,23 @@ impl Encounters {
         Some(lists.entry(key.to_owned()).or_default())
     }
 
-    pub fn loot_lines(&mut self, key: &str) -> Vec<(usize, String)> {
+    pub fn loot_lines(&mut self, key: &str) -> Vec<(LootField, String)> {
         let lines = self.loot(key);
         let Some(fields) = self.loot_fields(key) else {
             return Vec::new();
         };
         // First read, or a different list read from the file.
-        if fields.numbers.len() != lines.len() {
-            fields.numbers = (fields.next..fields.next + lines.len()).collect();
-            fields.next += lines.len();
+        if fields.ids.len() != lines.len() {
+            fields.ids = (0..lines.len()).map(|_| fields.fresh()).collect();
         }
-        fields.numbers.iter().copied().zip(lines).collect()
+        fields.ids.iter().copied().zip(lines).collect()
     }
 
     pub fn loot_position(&mut self, key: &str, number: usize) -> Option<usize> {
         self.loot_fields(key)?
-            .numbers
+            .ids
             .iter()
-            .position(|n| *n == number)
+            .position(|field| field.number == number)
     }
 
     pub fn loot_quantity(&mut self, key: &str) -> PendingCount {
@@ -421,8 +450,8 @@ impl Encounters {
         self.loot_lines(key)
             .into_iter()
             .enumerate()
-            .map(|(at, (number, line))| LootLine {
-                number,
+            .map(|(at, (field, line))| LootLine {
+                field,
                 line,
                 typed: self
                     .typed(key, &format!("loot line {at}"))
@@ -438,7 +467,7 @@ impl Encounters {
         }
         let mut roll = self.loot_roll(key);
         let fields = self.loot_fields(key).expect("the list just written");
-        let old = fields.numbers.len();
+        let old = fields.ids.len();
         fields.follow(draft, roll.as_mut());
         if roll.is_some() {
             self.set_loot_roll(key, roll);
@@ -492,7 +521,7 @@ impl Encounters {
         lines.splice(
             start..end,
             rewards.into_iter().map(|line| LootLine {
-                number: fields.fresh(),
+                field: fields.fresh(),
                 line,
                 typed: None,
             }),

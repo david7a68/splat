@@ -4169,7 +4169,8 @@ the field, in the picker and in the result. When a name repeats in the roster or
 number in that name and on Edit, as in `Cinder Wolf (row 6)`. When a row has several creatures, say
 `each of 3` so the DM knows that each carries the loot. Each line starts with a count of items or rolls.
 The field and any rejected count follow their line when another line moves or goes away.
-Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
+When the file replaces a reward in place, show its new count. Keep the keyboard in the
+description if the DM was editing it. Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
 A quantity above one is part of the words (`2× A pearl`).
 Undo and Redo of an addition, removal or replacement check only that owner’s list, including unfinished
 descriptions. They restore the exact links and quantities and keep other owners’ changes.
