@@ -362,17 +362,10 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
                 ..View::body(Body::Fills(reader(room, &index, one.at())))
             };
         }
-        Resolved::Many(files) => {
-            let names = files.iter().map(|file| {
-                let path = file.path(&index);
-                path.rsplit('/').next().unwrap_or(path)
-            });
-            let names = splat_campaign::and_list(&names.collect::<Vec<_>>());
-            format!(
-                "More than one file has “{}”: {names}. Splat shows none of them. Keep one in Library.",
-                pin.name
-            )
-        }
+        Resolved::Many(files) => format!(
+            "{} Splat shows none of them. Keep one in Library.",
+            pin.conflict(&index, &files)
+        ),
         Resolved::None => format!("Splat cannot find “{}”.", pin.name),
     };
     if room.arranging {

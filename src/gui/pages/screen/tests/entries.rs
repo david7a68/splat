@@ -682,6 +682,38 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
 }
 
 #[test]
+fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
+    let mut shell = world("screen-disputed-pin", SIZES[1]);
+    let folder = shell.campaign().path;
+    let creature = crate::library::note_text("Wayglass", "creature", None);
+    for side in ["East", "West"] {
+        fs::create_dir_all(folder.join(side)).unwrap();
+    }
+    fs::write(folder.join("East/Wayglass.md"), &creature).unwrap();
+    shell.reload_index(None);
+    let (pin, file) = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let at = index.items.iter().position(|item| item.entry.path == "East/Wayglass.md").unwrap();
+        let one = crate::screen::resolve_at(&index, at);
+        (crate::screen::Pin::of(&index, *one.one().unwrap()), index.entry_file(at).unwrap())
+    });
+    show(&mut shell, &[serde_json::to_value(&pin).unwrap()], 6, 8);
+    shell.expect_unclipped("Open in Lookup");
+    let saved = shell.screen_file().read().unwrap();
+    fs::write(folder.join("West/Wayglass.md"), format!("{creature}\nOther numbers.\n")).unwrap();
+    shell.reload_index(None);
+    let why = shell.read_app(|app| pin.check(&app.lookup.index().unwrap(), &file).unwrap_err());
+    for path in ["East/Wayglass.md", "West/Wayglass.md"] {
+        assert!(why.contains(path), "{why}");
+    }
+    shell.expect_unclipped("Replace entry");
+    shell.expect_tile_text("pins", &why, "the same warning in Play");
+    shell.click("Arrange");
+    shell.expect_tile_text("pins", &why, "the same warning in Arrange");
+    shell.screen_file().expect_bytes(&saved, "neither file replaced the pin");
+}
+
+#[test]
 fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let mut shell = world_at("screen-entries-links", SIZES[1]);
     shell.click("DM screen");
