@@ -566,6 +566,12 @@ impl Encounters {
                         "{name} stays. An encounter or a group uses it. Remove its row and save first."
                     ));
                 }
+                let mut removed = world.removed_rows.iter().filter_map(std::sync::Weak::upgrade);
+                if removed.any(|row| row.uses_creature(id)) {
+                    return Err(format!(
+                        "{name} stays. A removed row still needs it for Undo. Restore the row or save its removal first."
+                    ));
+                }
                 act.undo()?;
                 if open {
                     world.open.creature = None;

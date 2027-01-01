@@ -145,6 +145,12 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
 }
 
 impl Row {
+    pub(super) fn uses_creature(&self, id: Uuid) -> bool {
+        self.creature
+            .as_ref()
+            .is_some_and(|reference| reference.id == Some(id))
+    }
+
     /// Group members inherit their side. Once copied, a member keeps its override.
     pub fn edits_base_side(&self) -> bool {
         !self.side.is_empty() && !self.overrides.contains_key("side")
@@ -489,7 +495,7 @@ impl Encounters {
         let made: Vec<_> = rows.iter().filter(|row| !kept(row)).cloned().collect();
         let was = before.iter().enumerate().filter(|(_, row)| !kept(row));
         let was: Vec<_> = was
-            .map(|(at, row)| (Place::of(&before, at), row.clone()))
+            .map(|(at, row)| (Place::of(&before, at), Arc::new(row.clone())))
             .collect();
         // Half-typed words go and come back with their row.
         let gone = |key: &str| index(&before, key).is_some() && index(rows, key).is_none();
@@ -503,6 +509,10 @@ impl Encounters {
         let lost = was
             .iter()
             .find(|(_, row)| row.key == changed && gone(changed));
+        if let Some((_, row)) = lost {
+            self.removed_rows.retain(|row| row.strong_count() > 0);
+            self.removed_rows.push(Arc::downgrade(row));
+        }
         let removed = lost
             .and_then(|(_, row)| row.roster_identity(self.snapshot.as_ref()?))
             .map(|id| {
@@ -537,13 +547,16 @@ impl Encounters {
             // A count or a replacement changes a row in place. Only a removed row
             // needs its neighbours to find its old place.
             rows.retain(|row| {
-                !made.contains(row) || was.iter().any(|(_, old)| old.key == row.key && old != row)
+                !made.contains(row)
+                    || was
+                        .iter()
+                        .any(|(_, old)| old.key == row.key && old.as_ref() != row)
             });
             for (place, row) in &was {
                 if let Some(at) = index(rows, &row.key) {
-                    rows[at] = row.clone();
+                    rows[at] = row.as_ref().clone();
                 } else {
-                    place.restore(rows, row.clone());
+                    place.restore(rows, row.as_ref().clone());
                 }
             }
             typed.extend(half.clone());

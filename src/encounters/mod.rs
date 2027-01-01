@@ -129,6 +129,8 @@ pub struct Encounters {
 
     // The editors.
     pub open: Open,
+    /// Undo owns the row, even while its editor is parked or discarded.
+    removed_rows: Vec<std::sync::Weak<Row>>,
     pending_save: Option<save::PendingSave>,
     waiting: BTreeMap<Uuid, Open>,
     drafts: list::DraftIndex,

@@ -3928,8 +3928,9 @@ note with the file. Keep untouched fields from that file. **Replace file** names
 and saves the reviewed version immediately. **Edit my draft** returns to unfinished fields and
 leaves the file alone. Undo of a new creature removes its note and the row it added, if the original
 table is still open and the row is untouched.
-Unfinished input counts as a change. Any other use in a draft or saved roster stops Undo. A row that now
-holds another creature stays.
+Unfinished input counts as a change. Any other use in a draft or saved roster stops Undo.
+A removed row still needs the creature while its Undo can bring it back. Restore the row or save
+its removal before undoing creation. A row that now holds another creature stays.
 
 **The layout.** Below 760 px of page width, the roster and the finder take turns under two tabs, with the rating
 beside the tabs. From there up, the finder stands at the right with a width that the DM can drag. The text is

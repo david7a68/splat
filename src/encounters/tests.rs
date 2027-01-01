@@ -4184,6 +4184,46 @@ fn undo_make_creature_keeps_a_reused_slot_after_reload() {
 }
 
 #[test]
+fn undo_make_creature_keeps_the_file_while_undo_can_restore_its_row() {
+    for edited in [false, true] {
+        let (mut desk, owl) = Desk::arena_with_owl();
+        if edited {
+            desk.page
+                .change(&owl.key, |own| own.note = Some("Wait by the gate.".into()));
+            desk.page.set_count(&owl.key, &Err("2d".into()));
+        }
+        let removed = desk.page.row(&owl.key).unwrap().clone();
+        desk.page.remove_row(&owl.key);
+        let undo = desk
+            .page
+            .row_results()
+            .next()
+            .unwrap()
+            .undo
+            .clone()
+            .unwrap();
+        assert!(undo.starts_with("Undo remove Owl"));
+        desk.draft().notes.loaded("An unrelated edit.");
+        let why = desk
+            .undo("Undo make creature Owl")
+            .expect("the row can still come back");
+        assert!(why.contains("removed row"), "{why}");
+        assert!(desk.holds("Creatures/Owl.md"));
+        assert_eq!(desk.undo(&undo), None);
+        assert_eq!(desk.page.row(&owl.key), Some(&removed));
+        assert_eq!(desk.page.typed(&owl.key, "count"), edited.then_some("2d"));
+        assert_eq!(desk.draft().notes.as_str(), "An unrelated edit.");
+        if edited {
+            desk.page.remove_row(&owl.key);
+            desk.saves();
+        }
+        assert_eq!(desk.undo("Undo make creature Owl"), None);
+        assert!(!desk.holds("Creatures/Owl.md"));
+        assert!(desk.page.row(&owl.key).is_none());
+    }
+}
+
+#[test]
 fn undo_make_creature_checks_the_owner_of_an_identical_row() {
     let (mut desk, owl) = Desk::arena_with_owl();
     desk.page.remove_row(&owl.key);

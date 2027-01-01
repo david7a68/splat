@@ -293,8 +293,7 @@ impl Open {
     pub(super) fn uses(&self, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
         fn uses<M>(doc: &Doc<M>, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
             doc.rows.iter().enumerate().any(|(at, row)| {
-                !new.is_some_and(|added| added.is_at(doc.key, at))
-                    && row.creature.as_ref().is_some_and(|c| c.id == Some(id))
+                !new.is_some_and(|added| added.is_at(doc.key, at)) && row.uses_creature(id)
             })
         }
         let groups = self.draft.iter().flat_map(|draft| &draft.groups);
