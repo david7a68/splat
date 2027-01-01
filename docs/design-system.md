@@ -4000,9 +4000,10 @@ including Party. After Remove, adding the same character or NPC again blocks the
 Undo can restore a duplicate that the DM removed from a file that already had both rows.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
-(Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. A result gives the size and type with its stats and says
+(Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. Reserve the
+space for a filter count so Type stays in place when the DM chooses a CR. A result gives the size and type with its stats and says
 how many are already in the chosen roster or group. Mark the first match. Arrows move the mark. Show
-`Enter` on its Add button and the difficulty with the requested number of creatures (`After add · XP 450 · Low`).
+`Enter` in a fixed space after Add, as in loot suggestions. Show the difficulty with the requested number of creatures (`After add · XP 450 · Low`).
 For a search such as `6 goblin minion`, use six in the result, the stat block, the Add menu and the XP preview.
 Hover or focus on another Add button gives the same preview for that creature.
 

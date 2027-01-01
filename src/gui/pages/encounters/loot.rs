@@ -637,7 +637,7 @@ impl Suggestion {
         };
         let add = kit::Button::row_add(name_id(format!("loot-suggest-{}", self.id)))
             .name(label)
-            .key_when("Enter", selected && listens)
+            .key_slot("Enter", selected && listens)
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
@@ -725,7 +725,7 @@ fn quantity(root: &mut SplatRoot, list: &List, enter: bool, cx: &mut Context<Spl
         .review(wrong, review);
     let empty = list.typed(root).trim().is_empty();
     let manual = kit::Button::quiet(list.id("manual"), "Add as text")
-        .key_when("Enter", enter && !empty)
+        .key_slot("Enter", enter && !empty)
         .blocked(blocked.or(empty.then_some("Type a description first.")))
         .on_click(list.press(cx, |root, list| submit(root, list, None)));
     let line = kit::wrapping_row()

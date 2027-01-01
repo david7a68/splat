@@ -5054,6 +5054,14 @@ fn the_loot_field_says_what_its_keys_do() {
     };
     shell.type_in(FIELD, "veil");
     let item = shell.target_starting(ITEM);
+    let labels = |shell: &mut Shell| {
+        let id = super::name_id(item.strip_prefix("id:").unwrap().to_owned());
+        [
+            shell.expect_unclipped(Query::under(id, "label:Add")).left(),
+            shell.expect_unclipped("label:Add as text").left(),
+        ]
+    };
+    let unmarked = labels(&mut shell);
     assert!(enter_on(&mut shell, "Add as text"), "Enter adds the words");
     assert!(!enter_on(&mut shell, &item));
     let creature = first_add(&mut shell);
@@ -5067,6 +5075,7 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.click(FIELD);
     shell.press("down");
     assert!(enter_on(&mut shell, &item), "Enter adds the marked item");
+    assert_eq!(labels(&mut shell), unmarked, "Enter moves without shifting either label");
     assert!(!enter_on(&mut shell, "Add as text"));
     shell.capture("loot-field-keys__01-marked__1200x1400");
     shell.press("escape");
@@ -7808,8 +7817,13 @@ fn creature_finder_layout() {
         } else {
             shell.expect_no_target(title, "results wait for a press");
         }
+        let first_label = |shell: &mut Shell| {
+            shell.expect_unclipped(Query::child("encounter-results", "row-0", "label:Add")).left()
+        };
+        let marked = first_label(shell);
         shell.press("down");
         shell.expect_contains("After add · XP 475");
+        let unmarked = first_label(shell);
         if let Some(origin) = origin {
             assert_eq!(
                 shell
@@ -7858,6 +7872,7 @@ fn creature_finder_layout() {
             );
         }
         {
+            let type_button = shell.expect_unclipped("Filter by Type");
             shell.click("Filter by CR");
             shell.expect_unclipped("Filter CR 1");
             shell.expect_unclipped("Fits the party");
@@ -7870,6 +7885,11 @@ fn creature_finder_layout() {
             shell.click("Filter CR 1");
             shell.press("escape");
             shell.expect_unclipped("Remove filter CR 1");
+            assert_eq!(
+                (unmarked, shell.expect_unclipped("Filter by Type")),
+                (marked, type_button),
+                "moving the mark and counting CR must keep the Add label and Type button in place"
+            );
             shell.click("Filter by Type");
             shell.expect_words("Catalogue counts ignore search and filters.");
             shell.expect_unclipped("Filter Type: Fey");
@@ -7880,6 +7900,7 @@ fn creature_finder_layout() {
             shell.expect_unclipped("Add Goblin Boss");
             shell.expect_no_target("Add Goblin Minion", "CR excludes the minion");
             shell.click("Clear filters");
+            assert_eq!(shell.expect_unclipped("Filter by Type"), type_button, "clearing CR and Type moved Type");
             shell.expect_unclipped("Add Goblin Minion");
             // The button stands lower than in the Library, so the menu has less room.
             shell.click("Filter creatures");
