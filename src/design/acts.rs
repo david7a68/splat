@@ -212,13 +212,22 @@ impl<T> Step<T> {
         }
     }
 
-    pub fn live(&self) -> bool {
+    fn undone(&self) -> Option<ResultOrder> {
         match self.state {
-            State::Undone(undone) | State::RefusedRedo { undone, .. } => {
-                undone > ResultOrder::latest()
-            }
-            _ => self.applied(),
+            State::Undone(when) | State::RefusedRedo { undone: when, .. } => Some(when),
+            _ => None,
         }
+    }
+
+    pub fn live(&self) -> bool {
+        self.undone()
+            .map_or_else(|| self.applied(), |when| when > ResultOrder::latest())
+    }
+
+    // An older button can still do an Undo after an unrecorded edit.
+    // The new Redo starts at that Undo, even if it later needs a retry.
+    fn after(&self, ended: ResultOrder) -> bool {
+        self.undone().unwrap_or(self.id) > ended
     }
 
     pub fn next<'a>(steps: impl Iterator<Item = &'a Self>, redo: bool) -> Option<&'a Self> {
@@ -880,11 +889,9 @@ impl<W: ?Sized> Acts<W> {
     /// Whether this step can still bring its object back, even before the
     /// next keyboard command removes expired Redos.
     pub fn pending_redo(&self, id: ResultOrder) -> bool {
-        id > self.ended
-            && self
-                .here
-                .iter()
-                .any(|act| act.id == id && !act.applied() && act.live())
+        self.here
+            .iter()
+            .any(|act| act.id == id && act.after(self.ended) && !act.applied() && act.live())
     }
 
     /// A dismissed or replaced result can still be the latest change to an object.
@@ -997,7 +1004,7 @@ impl<W: ?Sized> Acts<W> {
     /// The newest step that refused its Undo and still has the button. With nothing else left, the
     /// key tries it again as the button does. An edit after the step ends this, as it ends `next`.
     pub fn refused(&self) -> Option<Choice> {
-        let mut acts = self.newest_first().filter(|act| act.id > self.ended);
+        let mut acts = self.newest_first().filter(|act| act.after(self.ended));
         let act =
             acts.find(|act| act.refused.is_some() && act.undo.is_some() && act.run.is_some())?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
@@ -1009,7 +1016,7 @@ impl<W: ?Sized> Acts<W> {
         let act = self
             .here
             .iter()
-            .filter(|act| act.id > self.ended && act.retry_redo())
+            .filter(|act| act.after(self.ended) && act.retry_redo())
             .min_by_key(|act| act.order())?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
@@ -1027,7 +1034,7 @@ impl<W: ?Sized> Acts<W> {
         let steps = self
             .here
             .iter()
-            .filter(|a| a.id > self.ended && a.refused.is_none() && a.waiting.is_none());
+            .filter(|a| a.after(self.ended) && a.refused.is_none() && a.waiting.is_none());
         let act = Step::next(steps, redo)?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
@@ -1298,6 +1305,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_named_undo_after_an_edit_starts_a_new_redo() {
+        let mut world = World::default();
+        world.names.push("Ash");
+        world.acts.swap(
+            "Ash",
+            "Added Ash.",
+            "Undo add",
+            Redo::retry("Ash"),
+            |world| {
+                if world.names.contains(&"Ash") {
+                    world.names.retain(|name| *name != "Ash");
+                    Ok(())
+                } else {
+                    Err("Cannot add Ash.".into())
+                }
+            },
+        );
+        let ash = world.acts.of("Ash").unwrap().id;
+        world.names.push("Bell");
+        world.acts.end_steps();
+        assert!(world.acts.next(false).is_none());
+        assert_eq!(undo(&mut world, |world| &mut world.acts, ash), None);
+        assert_eq!(world.names, ["Bell"]);
+        assert_eq!(world.acts.next(true).map(|step| step.id), Some(ash));
+        assert!(world.acts.pending_redo(ash));
+        let why = undo(&mut world, |world| &mut world.acts, ash).unwrap();
+        assert!(why.contains("Cannot add Ash."));
+        assert_eq!(world.acts.refused_redo().map(|step| step.id), Some(ash));
+        assert!(world.acts.pending_redo(ash));
+        assert_eq!(world.names, ["Bell"]);
+        world.acts.end_steps();
+        assert!(world.acts.refused_redo().is_none());
+        assert!(!world.acts.pending_redo(ash));
     }
 
     #[test]
