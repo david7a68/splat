@@ -3084,7 +3084,8 @@ Splat reads. JSON Canvas text from another app makes cards too. **Paste** (Ctrl+
 puts the cards on the open canvas, with the lead card selected and one Undo. They go to the pointer if they cover no card there, or else in the next free
 space. A canvas keeps one card for each note: when it has a card of a pasted note, name the note and join the pasted
 arrows to that card. When it has them all, add only the arrows that are missing between them, and select the cards.
-Match each arrow once by its direction, number of heads and label. Keep parallel arrows.
+Each existing arrow matches one copied arrow with the same start and end, heads, label, sides, colour and other fields.
+The arrow IDs can differ. An omitted head setting means the JSON Canvas default. Keep parallel arrows.
 Follow the single head for direction. With two heads or none, use file order.
 Two cards of one note in the clipboard become one. When only one card has a note ID, join them
 only if the file still has that ID. Otherwise keep the missing card and its arrows for **Reconnect**.

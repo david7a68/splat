@@ -212,7 +212,7 @@ pub struct Edge {
 }
 
 /// How many ends of an arrow have a head.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heads {
     One,
     Both,
@@ -245,22 +245,24 @@ impl Edge {
 
     /// Follow the only head. With two heads or none, keep the file's order.
     pub fn direction(&self) -> (&str, &str) {
-        self.directed(&self.from, &self.to)
-    }
-
-    fn directed<'a>(&self, from: &'a str, to: &'a str) -> (&'a str, &'a str) {
         match self.heads() {
-            [true, false] => (to, from),
-            _ => (from, to),
+            [true, false] => (&self.to, &self.from),
+            _ => (&self.from, &self.to),
         }
     }
 
-    fn connection<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> ((&'a str, &'a str), Heads, &'a str) {
-        (self.directed(from, to), Heads::of(self), &self.label)
+    /// Paste compares the relationship after mapping both cards. Keep file order for
+    /// Move start/end, and compare sides, colour and extension fields as written.
+    fn relationship(&self, item: &Item, from: &str, to: &str) -> Value {
+        let mut key = (**item).clone();
+        key.as_object_mut().unwrap().remove("id");
+        key["fromNode"] = from.into();
+        key["toNode"] = to.into();
+        let [start, end] = self.heads();
+        key["fromEnd"] = start.into();
+        key["toEnd"] = end.into();
+        key["label"] = self.label.as_str().into();
+        key
     }
 
     /// The arrow between the names of its two cards.
@@ -315,6 +317,14 @@ struct Layout {
 }
 
 impl Layout {
+    /// A dangling arrow has source fields but no edge in the layout.
+    fn arrows(&self) -> impl Iterator<Item = (&Item, &Edge)> {
+        self.document.edges.iter().filter_map(|item| {
+            let at = self.edge_positions.get(item["id"].as_str()?)?;
+            Some((item, &self.edges[*at]))
+        })
+    }
+
     fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
         let document = Document::read(bytes).map_err(|error| error.to_string());
         let layout = document.and_then(Self::of);
@@ -1279,33 +1289,33 @@ impl Board {
             });
             Some(node)
         });
-        // One arrow here can account for only one of the clip's parallel arrows.
+        // Each arrow already on the board accounts for at most one in the clip.
         let mut known = HashMap::new();
-        for edge in self.edges() {
-            *known
-                .entry(edge.connection(&edge.from, &edge.to))
-                .or_insert(0usize) += 1;
+        if !paste.here.is_empty() {
+            for (item, edge) in self.layout.arrows() {
+                let key = edge.relationship(item, &edge.from, &edge.to);
+                *known.entry(key).or_insert(0usize) += 1;
+            }
         }
         let end = |id: &str| {
             let id = paste.seconds.get(id).copied().unwrap_or(id);
             copies.get(id).or_else(|| paste.here.get(id))
         };
-        let edges = clip.0.document.edges.iter().filter_map(|raw| {
-            let at = clip.0.edge_positions.get(raw["id"].as_str()?)?;
-            let edge = &clip.0.edges[*at];
+        let edges = clip.0.arrows().filter_map(|(item, edge)| {
             let (from, to) = (end(&edge.from)?, end(&edge.to)?);
-            if let Some(count) = known.get_mut(&edge.connection(from, to))
+            if !known.is_empty()
+                && let Some(count) = known.get_mut(&edge.relationship(item, from, to))
                 && *count > 0
             {
                 *count -= 1;
                 return None;
             }
-            let mut item = raw.clone();
-            item.edit(|edge| {
+            let mut copy = item.clone();
+            copy.edit(|edge| {
                 edge["id"] = json!(new_id());
                 (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
             });
-            Some(item)
+            Some(copy)
         });
         let (nodes, edges): (Vec<_>, Vec<_>) = (nodes.collect(), edges.collect());
         let object = match (nodes.len(), edges.len()) {
@@ -1764,8 +1774,8 @@ mod tests {
             board.refresh().unwrap();
             board
         };
-        // Same two notes, different IDs. One existing arrow accounts for
-        // just the first of the two forward arrows, even in reverse file order.
+        // The first two arrows point the same way. Only the second has the
+        // same saved start and end as the existing arrow.
         let parallel = open(
             "Both banks",
             &[note("a", "Hob.md", None), note("b", "Rook.md", None)],
@@ -1796,7 +1806,7 @@ mod tests {
             directions,
             [
                 ("1", "→", "2"),
-                ("1", "→", "2"),
+                ("2", "←", "1"),
                 ("1", "←", "2"),
                 ("1", "↔", "2"),
                 ("1", "–", "2"),
@@ -1917,6 +1927,59 @@ mod tests {
             pair.wrote.take().unwrap().text.as_deref(),
             Some(expected.as_str())
         );
+
+        // Same two notes, different card IDs. Explicit default heads match the
+        // existing debt once. Parallel and opposite debts are separate arrows.
+        let mut debts = json!({
+            "nodes": [&*from.layout.document.nodes[0], &*from.layout.document.nodes[1]],
+            "edges": []
+        });
+        let mut debt = (*from.layout.document.edges[0]).clone();
+        debt["fromEnd"] = json!("none");
+        debt["toEnd"] = json!("arrow");
+        let mut arrows = Vec::new();
+        for (i, extra) in [
+            json!({}),
+            json!({}),
+            json!({"fromEnd":"arrow", "toEnd":"none"}),
+            json!({"fromEnd":"arrow"}),
+            json!({"color":"4"}),
+            json!({"fromSide":"top"}),
+            json!({"plugin":{"n":2}}),
+            json!({"fromNode":"b","toNode":"a"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut arrow = debt.clone();
+            arrow["id"] = json!(i.to_string());
+            arrow
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            arrows.push(arrow);
+        }
+        debts["edges"] = json!(arrows);
+        let clip = Clip::read(&debts.to_string()).unwrap();
+        let paste = |board: &mut Board| board.paste(&clip, (0, 0), ("Pasted", "paste")).unwrap();
+        assert!(paste(&mut to).is_empty());
+        let saved: Value = serde_json::from_slice(&to.bytes).unwrap();
+        let new = &saved["edges"].as_array().unwrap()[4..];
+        assert_eq!(new.len(), 7, "one existing arrow can match only once");
+        for (saved, mut expected) in new.iter().zip(arrows.into_iter().skip(1)) {
+            expected["id"] = saved["id"].clone();
+            for end in ["fromNode", "toNode"] {
+                let mapped = if expected[end] == "a" { "4" } else { "2" };
+                expected[end] = json!(mapped);
+            }
+            assert_eq!(saved, &expected, "keep the direction and all other fields");
+        }
+        let pasted = to.bytes.clone();
+        to.wrote = None;
+        assert!(paste(&mut to).is_empty());
+        assert!(to.wrote.is_none(), "an identical paste has no Undo");
+        assert_eq!(fs::read(&to.path).unwrap(), pasted);
+
         // Two cards of one note in the clip, by the file and by the ID.
         let twice = open(
             "Twice",
