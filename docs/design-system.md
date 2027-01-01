@@ -4148,7 +4148,7 @@ note comes after the conditions and their count, with its icon and as many of it
 its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
 in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`).
 Before counting hidden states, try short rule names (`Rstr. · Poisoned`, `Conc. · Exh 3`) if they let
-every state fit. Keep the full names in the hint, accessible text and rule links. The name of the
+every state fit. Shorten the fewest names by taking the largest savings first. Keep the full names in the hint, accessible text and rule links. The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
 room before the other states. Beside a pending save, keep the failed death save count even if
