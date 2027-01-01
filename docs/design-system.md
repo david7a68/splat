@@ -6777,7 +6777,8 @@ the banner, the rail and the session list draw their icon and words from it.
   stay until the DM acts on that recording, dismisses the message or starts its next job. An act on one
   recording ends only its own messages. If the status file cannot be saved, keep the reason on the
   row while the alert lasts. Opening a text or a marked event hides that recording’s temporary
-  success. It stays in **Recent actions**.
+  success. It stays in **Recent actions**. Both the processing result and its history name
+  the session and recording time, including the copy number.
 - Below every page, one banner holds what cannot wait: a stopped recorder or job whose row is not on screen, and
   drafts that need a choice. A cancellation or failure names the session and recording time in the
   message and the accessible names of both actions. A recording alert stays until the row shows

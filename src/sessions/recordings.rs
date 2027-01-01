@@ -1064,7 +1064,7 @@ impl Sessions {
             Ok(warning) => {
                 let clip = warning.map_or(Clip::Processed, |_| Clip::Warned);
                 let next = "Read the result, and add the events you want to the Timeline.";
-                (clip, None, format!("“{label}” is processed. {next}"))
+                (clip, None, format!("{subject} is processed. {next}"))
             }
             Err(error) if error == processing::CANCELLED => {
                 let advice = job.cancellation_advice();

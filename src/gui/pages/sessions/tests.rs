@@ -7777,7 +7777,11 @@ fn a_synced_summary_survives_process_again_and_delete() {
     let (recording, menu) = first_recording(&mut shell);
     let summary = crate::processing::summary_path(&recording);
     let read = || std::fs::read_to_string(&summary).unwrap();
-    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    let success = format!(
+        "“Session 1: The Bridge” · {} is processed.",
+        crate::sessions::recording_title(&recording)
+    );
+    shell.expect_contains(&success);
     // Reading another recording leaves this result and its history alone.
     let other = recording.with_file_name("Earlier.wav");
     let previous = crate::processing::summary_path(&other);
@@ -7786,7 +7790,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     let view = crate::sessions::Made::Summary as usize;
     shell.click(&format!("id:recording-read-{}-{view}", other.display()));
     shell.expect_contains("At the old crossing.");
-    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    shell.expect_contains(&success);
     shell.click("Back to recordings");
     std::fs::remove_file(previous).unwrap();
     shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
@@ -7796,7 +7800,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.click("Summary");
     assert!(!shell.has_text(|words| words.contains("is processed.")));
     shell.click("Recent actions");
-    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    shell.expect_contains(&success);
     shell.press("escape");
     // The warning is already above the draft. Find searches only what the DM reads.
     shell.type_in("Find in recording", "LLM");
