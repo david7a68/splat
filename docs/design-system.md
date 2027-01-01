@@ -1294,6 +1294,7 @@ In World, use the space below a short note before covering the list of names. If
 longer note, keep the result in that column under the pointer. Fit it beside Connections. If the
 end of the note is near, scroll it clear of the result. Leave a long note at the reading position.
 When Recordings or Events stand alone beside the draft, use the foot of the draft to leave the rows clear.
+In Packages, wrap the result of a campaign file repair in the package column to leave the entries clear.
 When Tab reaches Process, bring the recipients and Preview into view together. On the DM screen,
 use empty space beside Trackers in Lookup. When there is room above all the tiles, allow for the
 expanded list there before the DM reaches for the older actions, even for a single low tile.
@@ -2702,7 +2703,8 @@ alone. Any draft stays open.
 With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing campaign file,
 `Write <file> again` writes the copy that Splat last read at its last path. With no copy,
-`Write a new Campaign.md` makes one with the default packages. Both have Undo. If a note uses
+`Write a new Campaign.md` makes one with the default packages. The result and Undo name the file
+and say whether Splat restored or created it. If a note uses
 the destination, ask the DM to move or rename the note and offer `Try again`. If another note also
 blocks the restore, keep the destination in view and name the other note separately. When the campaign
 file is damaged, offer `Try again`. If Splat can identify
@@ -2724,7 +2726,8 @@ box includes the whole package, the name shows its entries. Only a whole package
 `Whole package · 2,065`. When the DM ticks every entry one by one, the box stays mixed and the row says
 `6 of 6 chosen`: a whole package also takes the entries that the DM adds later, a list of entries does not. The
 list beside it counts entries in its kinds (`All kinds`) and nowhere else. Count
-required entries separately (`5 of 6 chosen · 1 required`). The package's heading also says what the campaign uses.
+required entries separately (`5 of 6 chosen · 1 required`). Let the row grow so both counts fit.
+The package's heading also says what the campaign uses.
 `Clear <N>` on a list stops when other entries need all of it: `339 entries stay, because other entries need them.`
 The package stays whole, so entries that the DM adds later stay included.
 
@@ -6868,8 +6871,9 @@ apply](#how-settings-apply) for saving.
   and footer. Below that, they stand in one column, campaigns first. The state of the campaigns lock shows its
   reason under the heading.
 - A row gives the campaign's name, `Current` or `Open`, the path of its folder and its link to D&D Beyond. A
-  missing folder says so. Add the folder to names that repeat. The row's menu, also on a right-click, has the
-  rest: `Rename…`, `Clean up archives…`, `Open folder`, `Copy path` and `Remove from Splat`. While the campaigns
+  missing folder says so. Until the campaign file gives a reliable link, show `Link unknown`
+  and withhold link choices in both Settings and Link and folder. Add the folder to names that repeat.
+  The row's menu, also on a right-click, has the rest: `Rename…`, `Clean up archives…`, `Open folder`, `Copy path` and `Remove from Splat`. While the campaigns
   are locked, the menu opens and only the acts that change something wait.
 - **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
   name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
@@ -6899,7 +6903,7 @@ apply](#how-settings-apply) for saving.
   [first steps](#the-first-steps) of the campaign.
 - **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
   outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
-  and the next Enter takes its place.
+  and only the next Enter takes its place. Tab or a press outside leaves the choice open.
 - **A moved folder.** When the old file name is gone, show `Checking folder…` until the first check
   finishes. If a file needs repair, name its current path in the error, even when it changed
   while Splat was open. A failed check keeps the last good name, link and file copy. While the folder or its
@@ -6916,6 +6920,10 @@ apply](#how-settings-apply) for saving.
   the picker leaves the DM on the same tab.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
+  Refresh keeps the local edits and updates the destination in `Open and link`. After a local edit,
+  `Discard` replaces `Cancel`. `Undo clear import` restores that campaign’s name and folder without submitting.
+  Escape keeps each edited import with its remote campaign. Show its local name and `Resume…` on that row.
+  When the list is folded, the Settings header offers the way back to the unsaved imports.
 - An added copy, a removal and a discarded form each have their own Undo. `Remove from Splat` changes only the
   registration and keeps the folder. Undo is refused when the settings file or the folder no longer allows it,
   and it follows the campaign lock.

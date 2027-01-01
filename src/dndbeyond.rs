@@ -134,7 +134,6 @@ pub struct DndBeyond {
     /// Keep the last good list for this account through a retry or failure.
     pub remotes: Vec<Remote>,
     read: ListRead,
-    save_error: Option<String>,
 }
 
 /// One choice of a campaign's link: its ID, its label and why the DM cannot take it.
@@ -153,7 +152,6 @@ impl DndBeyond {
             account: (0, true),
             remotes: list.iter().map(remote).collect(),
             read: ListRead::Listed,
-            ..Default::default()
         }
     }
 
@@ -179,6 +177,7 @@ impl DndBeyond {
                 ..Default::default()
             };
             local.pause_import();
+            local.link_error = None;
             return;
         }
         if let ListRead::Reading(rx) | ListRead::Refreshing(rx) = &self.read {
@@ -192,16 +191,19 @@ impl DndBeyond {
             self.read = match result {
                 Ok(remotes) => {
                     self.remotes = remotes;
-                    self.save_error = self.save_linked_name(local).err();
+                    local.link_error = self.save_linked_name(local).err();
                     ListRead::Listed
                 }
                 Err(why) => ListRead::Failed(why),
             };
         }
-        if let Some(id) = local.import_id()
-            && (self.remote(id).is_none() || local.linked_campaign(id).is_some())
-        {
-            local.pause_import();
+        if let Some(id) = local.import_id() {
+            match self.remote(id) {
+                Some(remote) if local.linked_campaign(id).is_none() => {
+                    local.refresh_import(&remote.name)
+                }
+                _ => local.pause_import(),
+            }
         }
     }
 
@@ -217,7 +219,6 @@ impl DndBeyond {
 
     pub fn refresh(&mut self, session: Session, ctx: &StateContext) {
         if self.account == (session.epoch(), true) {
-            self.save_error = None;
             self.read.start(ctx.background(move || fetch(session)));
         }
     }
@@ -243,10 +244,6 @@ impl DndBeyond {
             ListRead::Failed(why) => Some(why),
             _ => None,
         }
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.save_error.as_deref().or_else(|| self.refresh_error())
     }
 
     pub fn remote(&self, id: &str) -> Option<&Remote> {
@@ -308,7 +305,7 @@ impl DndBeyond {
     }
 
     pub fn link_choices(&self, local: &Campaigns) -> Vec<LinkChoice> {
-        let Some(campaign) = local.active_campaign() else {
+        let Some(campaign) = local.active_campaign().filter(|c| local.link_known(c.id)) else {
             return Vec::new();
         };
         let mut choices = vec![(None, "Not linked".to_owned(), None)];
@@ -329,7 +326,7 @@ impl DndBeyond {
     }
 
     pub fn choose_link(&mut self, local: &mut Campaigns, selected: Option<String>) {
-        let Some(campaign) = local.active_campaign() else {
+        let Some(campaign) = local.active_campaign().filter(|c| local.link_known(c.id)) else {
             return;
         };
         if selected == campaign.dndbeyond_campaign_id {
@@ -337,34 +334,7 @@ impl DndBeyond {
         }
         let name = selected.as_deref().and_then(|id| self.remote(id));
         let name = name.map(|remote| remote.name.clone());
-        match local.write_link(campaign.id, selected, name) {
-            Ok(()) => self.record_link(local, campaign),
-            Err(error) => self.save_error = Some(error),
-        }
-    }
-
-    /// The open campaign has a new link. Undo puts back the link that it had in `before`.
-    pub fn record_link(&mut self, local: &mut Campaigns, before: Campaign) {
-        self.save_error = None;
-        let saved = local
-            .campaign(before.id)
-            .map(|c| c.dndbeyond_campaign_id.clone());
-        local.links.done(
-            before.id,
-            "Campaign link saved.",
-            "Undo link campaign",
-            move |page| {
-                let now = page.campaign(before.id);
-                if now.map(|c| c.dndbeyond_campaign_id.clone()) != saved {
-                    return Err("The campaign link changed. Reload before undoing.".into());
-                }
-                let (link, name) = (
-                    &before.dndbeyond_campaign_id,
-                    &before.dndbeyond_campaign_name,
-                );
-                page.write_link(before.id, link.clone(), name.clone())
-            },
-        );
+        local.link_error = local.write_link(campaign.id, selected, name).err();
     }
 }
 
