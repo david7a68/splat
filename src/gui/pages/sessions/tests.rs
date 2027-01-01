@@ -7193,10 +7193,13 @@ fn a_live_recording_survives_outside_changes() {
     let folder = file.parent().unwrap();
     std::fs::rename(folder, folder.with_file_name("Moved sessions")).unwrap();
     shell.refresh_sessions();
-    shell.expect_unclipped("Edit session folder");
+    shell.expect_no_target("Edit session folder", "recording locks the folder");
+    shell.expect_unclipped("View session folder settings");
+    shell.capture_step("recording-folder-moved__locked");
     recorder_health(&mut shell, Health::Stalled);
     shell.expect_no_target("Record again", "the session folder is missing");
     shell.click("Stop recording");
+    shell.expect_unclipped("Edit session folder");
     shell.expect_contains("check the Recordings folder");
     assert!(!folder.exists(), "Stop makes no folder at the old place");
 
