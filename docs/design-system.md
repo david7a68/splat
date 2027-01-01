@@ -6313,6 +6313,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 - It shows and edits the words under one heading: a heading of **this session's** note, so the tile follows to
   the next session, or a heading of **a note** by its path.
+- When selected sections share a heading across tiles, show `This session` or the file name with enough
+  folders to tell the notes apart. Include the source when measuring the title for the save status.
 - Before play the tile reads this session's note and opens no draft. Its title shows a lock and `Play to edit`.
   A note that the tile cannot edit shows the lock and `Read-only`. This also applies in play while another
   note waits for the DM. A task explains why on focus and hover. Enter on the tile also gives the reason.

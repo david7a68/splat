@@ -3,7 +3,7 @@ use super::{acts_on, tabs, tiles};
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey};
+use crate::screen::{Kind, Rect, ShownGrid, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
@@ -165,7 +165,7 @@ pub(super) struct Slot<'a> {
     pub tile: &'a Tile,
     pub number: usize,
     pub rect: Rect,
-    pub headings: &'a HashMap<&'a str, usize>,
+    pub section: Option<(&'a str, &'a str)>,
     pub titles: Option<&'a Rc<super::Titles>>,
 }
 
@@ -211,7 +211,7 @@ pub(super) fn render(
     let focus = root.pages.screen.tile(key, cx).focus.clone();
     let focused = focus.contains_focused(window, cx);
     let has_strip = tile.tabs.len() > 1;
-    let tab_names = has_strip.then(|| tabs::Names::of(root, tile, window));
+    let tab_names = has_strip.then(|| tabs::Names::of(root, tile, slot.section, window));
     let title = match (&active, &tab_names) {
         (Some((tab, _)), Some(names)) => {
             names.title(tile, &tab.tab).unwrap_or_else(|| tile.title())
@@ -223,9 +223,10 @@ pub(super) fn render(
     let of = kind.map_or_else(|| title.clone(), |kind| super::live_title(root, kind));
     let (width, height) = (px(rect.width), px(rect.height));
     let line = width - theme::SCROLL_BAR_WIDTH;
+    let caption = slot.section.map_or(title.as_str(), |(_, words)| words);
     let title_width = match has_strip {
         true => tabs::minimum_width(),
-        false => title_width(window, &title),
+        false => title_width(window, caption),
     };
     let compact = line < tabs::minimum_width() + CONTROL * 5.0;
     // The names come first: the tab's menu has the settings too.
@@ -247,7 +248,23 @@ pub(super) fn render(
         .flatten();
     let searching = picker.is_some();
 
-    let actions = (line - title_width - CONTROL * 2. - settings_room - S).max(px(0.));
+    // A section with a source can keep both the full caption and its status
+    // by using the smaller gap between controls before giving up status words.
+    let tight = compact || line < names + CONTROL * 3.0 + settings_room;
+    let title_gap = if tight {
+        px(0.)
+    } else if !has_strip && slot.section.is_some() {
+        XS
+    } else {
+        S
+    };
+    let tools = if !has_strip && slot.section.is_some() {
+        let count = if settings.is_some() { 3. } else { 2. };
+        (kit::IconButton::SIZE + title_gap) * count + title_gap
+    } else {
+        CONTROL * 2. + settings_room + S
+    };
+    let actions = (line - title_width - tools).max(px(0.));
     let above = TITLE_LINE + theme::UNDERLINE_WIDTH;
     let second_line = !arranging
         && !searching
@@ -355,7 +372,7 @@ pub(super) fn render(
         tabs::strip(root, key, (tile, line), arranging, window, cx)
     } else {
         let taken = (kit::IconButton::SIZE + XS) * (quiet.len() + view.actions.len()) as f32;
-        let words = shown_title(root, kind, &title, slot.headings, line - taken, window);
+        let words = shown_title(root, kind, caption, line - taken, window);
         let full = kind.and_then(|kind| super::source_name(root, kind));
         let full = full.map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
         let tip = match kind.filter(|_| arranging).and_then(Kind::summary) {
@@ -419,9 +436,8 @@ pub(super) fn render(
                 .group_hover(SharedString::from(name.clone()), |style| style.opacity(1.)),
         }
     });
-    let tight = compact || line < names + CONTROL * 3.0 + settings_room;
     let title_line = kit::h_flex()
-        .gap(if tight { px(0.0) } else { S })
+        .gap(title_gap)
         .h(TITLE_LINE)
         .flex_none()
         .when(focused, |line| {
@@ -553,7 +569,6 @@ fn shown_title(
     root: &SplatRoot,
     kind: Option<&Kind>,
     title: &str,
-    headings: &HashMap<&str, usize>,
     room: Pixels,
     window: &Window,
 ) -> String {
@@ -563,20 +578,6 @@ fn shown_title(
             if fits { "Actions" } else { "Quick" }.to_owned()
         }
         Some(Kind::Lookup) if root.app.lookup.tracker_view() => "Trackers".to_owned(),
-        Some(Kind::Section(section)) => {
-            let repeats = headings
-                .get(section.heading.as_str())
-                .is_some_and(|count| *count > 1);
-            let source = match &section.target {
-                Target::Note(path) => {
-                    let file = path.rsplit('/').next().unwrap_or(path);
-                    file.strip_suffix(".md").unwrap_or(file)
-                }
-                Target::ThisSession if repeats => "This session",
-                Target::ThisSession => return title.to_owned(),
-            };
-            format!("{title} · {source}")
-        }
         _ => title.to_owned(),
     }
 }
