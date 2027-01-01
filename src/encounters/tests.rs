@@ -2639,6 +2639,43 @@ fn summaries_and_group_replacement_keep_the_creature_file() {
     assert_eq!(desk.group().rows[0], original);
 }
 
+#[test]
+fn restoring_a_group_keeps_the_clean_parents_row_history() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    let mut desk = Desk::arena();
+    let parent = desk.draft().id;
+    let group = desk.group().id;
+    desk.group().notes.loaded("Bring the torch.");
+    desk.page.delete_owned(group);
+    set_test_trash(TestTrash {
+        data: Some(home.path().into()),
+        top: None,
+    });
+    desk.saves();
+    set_test_trash(Default::default());
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    let key = desk.draft().rows[2].key.clone();
+    desk.page
+        .change(&key, |values| values.note = Some("Watch the road.".into()));
+    let removed = desk.page.row(&key).unwrap().clone();
+    desk.page.remove_row(&key);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    desk.page.back();
+    assert!(!desk.page.unsaved());
+    assert_eq!(desk.undo("Undo delete group Rivals"), None);
+    assert!(desk.page.resume_draft(parent));
+    assert_eq!(desk.group().notes.as_str(), "Bring the torch.");
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|act| act.id),
+        Some(step),
+        "restoring a group must keep the parent’s history"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.draft().rows[2], removed);
+    assert_eq!(desk.group().notes.as_str(), "Bring the torch.");
+}
+
 fn remove_guard_from_rivals(desk: &mut Desk, roster: Roster) -> Row {
     let id = desk.page.all_groups().next().unwrap().id;
     if matches!(roster, Roster::Encounter) && desk.draft().add_to != Some(id) {

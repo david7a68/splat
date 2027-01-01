@@ -404,9 +404,7 @@ impl Encounters {
         if self.open.id() == Some(id) {
             return Some(edit(self));
         }
-        let mut parked = self
-            .take_parked(id)
-            .or_else(|| self.clean_history.remove(&id))?;
+        let mut parked = self.take_parked(id)?;
         std::mem::swap(&mut self.open, &mut parked);
         let result = edit(self);
         std::mem::swap(&mut self.open, &mut parked);
@@ -485,7 +483,9 @@ impl Encounters {
     }
 
     pub(super) fn take_parked(&mut self, id: Uuid) -> Option<Open> {
-        let open = self.waiting.remove(&id)?;
+        let Some(open) = self.waiting.remove(&id) else {
+            return self.clean_history.remove(&id);
+        };
         self.waiting_rows.remove(&id);
         self.drafts.unpark(id);
         Some(open)
@@ -565,13 +565,7 @@ impl Encounters {
         } else {
             Some(
                 self.take_parked(owner)
-                    .or_else(|| {
-                        let history = self.clean_history.remove(&owner)?;
-                        if restoring {
-                            return None;
-                        }
-                        Some(history)
-                    })
+                    .filter(|open| !restoring || open.kept())
                     .or(file)
                     .or_else(|| self.read_note(owner))
                     .ok_or("This note is no longer in the campaign. Open it from Encounters.")?,
@@ -755,6 +749,7 @@ impl Encounters {
             if let Some(draft) = self
                 .waiting
                 .get_mut(&owner)
+                .or_else(|| self.clean_history.get_mut(&owner))
                 .and_then(|open| open.draft.as_mut())
             {
                 draft.restore_order(group.id, order);
