@@ -1630,7 +1630,8 @@ fn scene_link_keeps_a_refused_search() {
     shell.expect_unclipped("Find a note");
     shell.type_text(" tower");
     shell.expect_unclipped("Create “High bell tower”");
-    shell.press("escape");
+    shell.press("escape escape");
+    shell.expect_no_target("Find a note", "the search cleared and the picker closed");
     shell.click("id:plan-scene-add");
     shell.expect_in_note("- [ ] Meet the ferryman", "the link was refused");
     assert!(!shell.has_text(|text| text.contains("already exists")));
@@ -1676,6 +1677,10 @@ fn redo_removed_scene(editor: bool) {
     flush(shell);
     shell.reload_index(None);
     shell.expect_note(&before, "the task is gone before the file");
+    if editor {
+        // Only Undo in the result bar brings the previous result into view.
+        shell.click("Recent actions");
+    }
     shell.click("Undo create Night sentry");
     assert!(!file.exists());
     if editor {

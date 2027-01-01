@@ -5624,10 +5624,15 @@ Encounters with that name and the keyboard in the search, and its first save add
 larger share of the row so the DM can see more of a long title. **Add** stays one `S` after
 **Link a note**. Both move below the scene field when the line is too short. **Close** and the reason
 to wait stand below the fields. Enter writes `- [ ] <words>` in the plan section.
+Join pasted lines with a space and keep spaces within each line. A link can need two adjacent
+spaces to name the right file. In **Link a note**, explain a taken name in place of **Create**.
+If the file arrives after the search, keep the search open with its words and the reason.
 The note shows that line while the keyboard stays in the field for the next scene.
 Unfinished words stay with their session. Undo of a note created here takes back its link
 while the scene is unchanged. If an unfinished scene still needs the note, name the scene
 and its session and tell the DM to remove the link in **Scene** before retrying Undo.
+If Undo removes the new file after Undo of **Add**, neither the note editor nor the session
+history can restore the broken link. Keep the submitted words for the DM to copy and repair.
 **Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
