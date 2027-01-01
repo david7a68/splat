@@ -2677,25 +2677,23 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert!(copy.contains("- Iron key") && copy.contains("\nsplat_origin: "));
     // Sync adds a real ended fight after the copy opens. A fresh folder read
     // must see it, even though no Markdown changed.
-    let ended = shell.read_app(|app| {
-        app.encounters
-            .saved_runs()
-            .iter()
-            .find(|run| run.standing == crate::encounter_run::Standing::Ended)
-            .unwrap()
-            .path
-            .clone()
+    let (folder, participants) = shell.read_app(|app| {
+        let run = app.encounters.run().unwrap();
+        let folder = run.path().unwrap().parent().unwrap().to_owned();
+        (folder, run.state().participants.clone())
     });
-    let mut fight =
-        splat_combat::encounter_run::SavedRun::reopen(&std::fs::read(&ended).unwrap(), None)
-            .unwrap();
-    fight.id = uuid::Uuid::from_u128(18);
-    fight.name = "Shrine of Cinders copy".into();
-    fight.source = crate::content_workspace::note_id(&copy).unwrap();
-    let synced = ended.with_file_name(format!("{}.json", fight.id));
-    let bytes = serde_json::to_vec(&fight).unwrap();
-    assert!(!synced.exists());
-    std::fs::write(&synced, &bytes).unwrap();
+    let fight = crate::encounter_run::write_ended_run(
+        shell.campaign().id,
+        &folder,
+        "Shrine of Cinders copy",
+        crate::content_workspace::note_id(&copy).unwrap(),
+        "Won",
+        participants,
+        &copy,
+    )
+    .unwrap();
+    let synced = folder.join(format!("{}.json", fight.id));
+    let bytes = std::fs::read(&synced).unwrap();
     shell.click("Undo copy encounter Shrine of Cinders copy");
     assert!(encounters.join("Shrine of Cinders copy.md").exists(),);
     let why = "Shrine of Cinders copy stays. Its saved fights keep it. Delete them first.";
