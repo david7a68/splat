@@ -462,6 +462,35 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     );
     shell.capture_step("screen-quick-amount__cancelled");
     assert_eq!(fs::read(&ledger).ok(), before);
+    // Both effects still have the same tracker, line and label. Space on the new
+    // checkbox adds it without unchecking the old one. Move the old one alone.
+    let layout = shell.screen_file();
+    let original = layout.read().unwrap();
+    click_in(&mut shell, "quick", "Tab actions for Quick actions");
+    shell.click(Query::menu("Change actions…"));
+    let new = "Fight minute… · Elapsed race time −amount";
+    let old = "Fight minute (not in play)";
+    shell.expect_unclipped(Query::under("quick-choices", old).role(gpui::Role::CheckBox));
+    shell.tab_into(new, 40);
+    shell.press("space");
+    shell.expect_text(Query::under("quick-order", old));
+    shell.expect_text(Query::under("quick-order", "Key 5"));
+    shell.tab_into("Move key 3 down", 40);
+    shell.press("space");
+    shell.expect_focus("Move key 4 down");
+    shell.capture_step("screen-quick-amount__both-effects");
+    shell.press("ctrl-s");
+    let read: serde_json::Value = serde_json::from_slice(&layout.read().unwrap()).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_str(RACE_ACTIONS).unwrap();
+    let mut replacement = expected[2].clone();
+    replacement["does"]["add"] = "-ask".into();
+    let actions = expected.as_array_mut().unwrap();
+    actions.swap(2, 3);
+    actions.push(replacement);
+    assert_eq!(read["grids"][0]["tiles"][0]["tabs"][0]["actions"], expected);
+    shell.click("Undo change to settings for “Quick actions”");
+    layout.expect_bytes(&original, "Undo restores the old order");
+    assert_eq!(fs::read(&ledger).ok(), before, "settings never act");
     changed(&mut shell, &words);
     // A rule refresh cannot bring a dismissed refusal back.
     ask(&mut shell, "+06");
@@ -1300,9 +1329,7 @@ fn remove_both_action_lists(shell: &mut Shell, mut gone: String) -> Pixels {
         assert!(shell.read_app(|app| app.trackers.rules.def(key).unwrap().quick.is_empty()));
     }
     let names = [UNAVAILABLE, "Crowd Favor · Fight minute (not in play)"];
-    for name in names {
-        shell.expect_text(in_table("twins", name));
-    }
+    let positions = names.map(|name| shell.expect_text(in_table("twins", name)));
     shell.expect_text(in_table("quick", "Fight minute (not in play)"));
     let tile = tile_box(shell, "twins");
     let height = shell
@@ -1324,6 +1351,14 @@ fn remove_both_action_lists(shell: &mut Shell, mut gone: String) -> Pixels {
     let before = shell.read_app(|app| app.trackers.ledger.clone());
     shell.press("alt-3");
     shell.expect_tile_focus("twins", "the unavailable actions have the keyboard");
+    for ((name, place), key) in names.into_iter().zip(positions).zip(["1", "2"]) {
+        let label = shell.expect_text(in_table("twins", name));
+        assert_eq!(label, place, "showing the reserved digit moves no words");
+        let digit = shell.expect_text(in_table("twins", key));
+        assert!(digit.left() >= label.right() && digit.center().y >= label.top()
+            && digit.center().y <= label.bottom(), "{key} beside {name}");
+    }
+    shell.capture_layout("screen-fixed-amount-removed-keys");
     shell.press("1 2");
     assert_eq!(typed(shell), None);
     assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), before);
