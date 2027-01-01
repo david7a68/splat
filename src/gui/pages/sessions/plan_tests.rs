@@ -80,7 +80,17 @@ fn plan_rewards_layout() {
             let text = fs::read_to_string(&tonight.path).unwrap();
             let award =
                 format!("## Loot and rewards\n\n- [[Timeline#^{event}|{fight}]]\n  - XP 200\n");
-            fs::write(&tonight.path, format!("{text}\n{award}")).unwrap();
+            let awarded = format!("{text}\n{award}");
+            let broken = awarded.replacen("session_id:", "session_id: [", 1);
+            fs::write(&tonight.path, broken).unwrap();
+            shell.refresh_sessions();
+            shell.settle();
+            let warning = format!("Splat cannot check for rewards in {}.", tonight.label());
+            shell.expect_words(&warning);
+            shell.expect_unclipped(&format!("Add rewards: {fight}"));
+            let unchecked = shell.expect_unclipped("Note text");
+            shell.capture_step("plan-rewards__unchecked");
+            fs::write(&tonight.path, awarded).unwrap();
             shell.refresh_sessions();
             shell.settle();
             shell.expect_no_target(
@@ -101,7 +111,7 @@ fn plan_rewards_layout() {
             shell.click(&link);
             assert_eq!(shell.selected_session(), Some(tonight.id));
             assert!(note_words(shell).contains(&award));
-            (before, note)
+            (before, note, unchecked)
         },
     );
     assert!(
@@ -109,6 +119,8 @@ fn plan_rewards_layout() {
         "a taller window leaves more of the session note in view"
     );
     assert!(views.tall.1.size.height > views.desktop.1.size.height);
+    assert!(views.tall.2.size.height > views.desktop.2.size.height);
+    assert!(views.desktop.2.left() > views.compact.2.left());
     assert!(
         views.desktop.1.left() > views.compact.1.left(),
         "room for Compare"

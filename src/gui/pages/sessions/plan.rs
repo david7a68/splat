@@ -92,6 +92,9 @@ pub(crate) fn other_reward_notes(
     offer
         .other_notes()
         .map(|(note, words)| {
+            let Some(note) = note else {
+                return warning(words);
+            };
             let key = id(format!("reward-note-{}-{note}", offer.run));
             kit::Link::new(key, words)
                 .small()

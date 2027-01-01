@@ -84,7 +84,14 @@ pub struct RewardOffer {
     pub include_xp: bool,
     pub file: Option<RunTarget>,
     review: Option<Arc<RecordedRewards>>,
-    elsewhere: Vec<(Uuid, String, Arc<RecordedRewards>)>,
+    elsewhere: Vec<OtherAward>,
+}
+
+/// A linked note can have an award in its open draft even when its file cannot be checked.
+#[derive(Clone, Debug, PartialEq)]
+enum OtherAward {
+    Listed(Uuid, String, Arc<RecordedRewards>),
+    Unchecked(Uuid, String),
 }
 
 impl RewardOffer {
@@ -93,29 +100,38 @@ impl RewardOffer {
     }
 
     pub fn action(&self) -> &'static str {
-        if self.elsewhere.is_empty() {
-            "Add rewards"
-        } else {
+        if self.listed().next().is_some() {
             "Add another copy"
+        } else {
+            "Add rewards"
         }
     }
 
-    pub fn other_notes(&self) -> impl Iterator<Item = (Uuid, String)> + '_ {
-        self.elsewhere.iter().map(|(id, label, record)| {
-            let words = if record.review {
-                format!("Check possible rewards in {label}")
-            } else {
-                format!("Rewards already in {label}")
-            };
-            (*id, words)
+    fn listed(&self) -> impl Iterator<Item = &RecordedRewards> {
+        self.elsewhere.iter().filter_map(|award| match award {
+            OtherAward::Listed(_, _, record) => Some(record.as_ref()),
+            OtherAward::Unchecked(..) => None,
+        })
+    }
+
+    pub fn other_notes(&self) -> impl Iterator<Item = (Option<Uuid>, String)> + '_ {
+        self.elsewhere.iter().map(|award| match award {
+            OtherAward::Listed(id, label, record) => {
+                let words = if record.review {
+                    format!("Check possible rewards in {label}")
+                } else {
+                    format!("Rewards already in {label}")
+                };
+                (Some(*id), words)
+            }
+            OtherAward::Unchecked(_, label) => {
+                (None, format!("Splat cannot check for rewards in {label}."))
+            }
         })
     }
 
     pub fn xp_warning(&self) -> Option<&'static str> {
-        let counted = self
-            .elsewhere
-            .iter()
-            .any(|(_, _, record)| record.xp.is_some());
+        let counted = self.listed().any(|record| record.xp.is_some());
         (self.include_xp && counted).then_some("This will count the XP again.")
     }
 
@@ -258,18 +274,19 @@ impl Sessions {
         self.recorded(&(id, event.to_owned())).or(disk)
     }
 
-    fn other_awards(
-        &mut self,
-        note: Uuid,
-        event: &timeline::Event,
-    ) -> Vec<(Uuid, String, Arc<RecordedRewards>)> {
+    fn other_awards(&mut self, note: Uuid, event: &timeline::Event) -> Vec<OtherAward> {
         let mut elsewhere = Vec::new();
         for id in event.sessions().flatten().filter(|id| *id != note) {
-            let Some((_, label)) = self.gv_labeled_note(id) else {
-                continue;
-            };
-            if let Some(record) = self.linked_award(id, &event.id) {
-                elsewhere.push((id, label, record));
+            if self.folder_read.unique(id).is_none() {
+                let label = self
+                    .scene_owner_name(id)
+                    .unwrap_or_else(|| "another linked session".into());
+                elsewhere.push(OtherAward::Unchecked(id, label));
+            }
+            if let Some(record) = self.linked_award(id, &event.id)
+                && let Some(label) = self.distinct_name(id)
+            {
+                elsewhere.push(OtherAward::Listed(id, label, record));
             }
         }
         elsewhere
@@ -341,13 +358,10 @@ impl Sessions {
     ) -> (Option<Uuid>, SessionLabels) {
         let (mut labels, mut listed) = (Vec::new(), Vec::new());
         for id in event.sessions().flatten() {
-            let Some((_, label)) = self
-                .gv_labeled_note(id)
-                .filter(|(note, _)| note.also.is_empty())
-            else {
+            let Some(note) = self.folder_read.unique(id) else {
                 continue;
             };
-            labels.push((id, label));
+            labels.push((id, self.distinct_label(note)));
             let record = self.linked_award(id, &event.id);
             if record.is_some_and(|record| !record.review) {
                 listed.push(id);

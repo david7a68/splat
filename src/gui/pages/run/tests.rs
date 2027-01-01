@@ -3044,8 +3044,22 @@ fn choose_the_session_file_for_rewards_and_undo_from_world() {
     shell.settle();
     shell.expect_words("2 loot lines ready");
     shell.click("Add rewards");
+    assert_eq!(read(), added);
+    let broken = "---\nsession_id: [\n---\n";
+    outside::write(&south.path, broken).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    shell.expect_unclipped("Session for rewards");
     shell.click("Session for rewards");
     shell.click(Query::menu(&root));
+    let warning = format!("Splat cannot check for rewards in {target}.");
+    shell.expect_words(&warning);
+    shell.expect_unclipped("Add rewards");
+    shell.capture_step("run-reward-folders__unchecked");
+    outside::write(&south.path, &added[1]).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    assert!(!shell.shows_text(&warning));
     shell.expect_no_target("Add rewards", "the South file already has these rewards");
     shell.expect_unclipped("Add another copy");
     let link = format!("Rewards already in {target}");
@@ -3069,6 +3083,20 @@ fn choose_the_session_file_for_rewards_and_undo_from_world() {
     shell.expect_unclipped("Add another copy");
     shell.expect_unclipped(&link);
     shell.capture_step("run-reward-folders__history");
+    // Close the awarded note so History can only check its file.
+    shell.update_and_notify(|root| root.app.sessions.select(Some(first.id)));
+    outside::write(&south.path, broken).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    shell.scroll_into_view("Add rewards");
+    shell.expect_words(&warning);
+    shell.expect_no_target(&link, "History cannot confirm the award");
+    shell.capture_step("run-reward-folders__history-unchecked");
+    outside::write(&south.path, &added[1]).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    shell.scroll_into_view(&link);
+    shell.expect_unclipped(&link);
     assert_eq!(read(), added);
 }
 
