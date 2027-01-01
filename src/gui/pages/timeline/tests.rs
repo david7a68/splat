@@ -3026,6 +3026,48 @@ fn journey_checks_fit_between_the_panels() {
     }
 }
 
+#[test]
+fn a_blocked_move_leaves_the_next_visible_title_clear() {
+    let views = crate::gui::harness::layouts("timeline-filtered-move", Seed::Campaign, |shell| {
+        shell.update_app(|app| {
+            let book = &mut app.timeline;
+            book.events_mut().extend((0..100).map(|at| {
+                let mut event = crate::timeline::fixture_event();
+                event.title = format!("Stop {at:02}");
+                if at == 1 {
+                    event.kind = Kind::Travel;
+                } else if at == 2 {
+                    event.title = "The ruined mill".into();
+                }
+                event
+            }));
+            book.touch();
+            book.save();
+        });
+        shell.click_through(&["Timeline", "Major events"]);
+        let ids = ids(shell);
+        shell.update(super::focus_list);
+        shell.press("home space");
+        let title = |shell: &mut Shell| {
+            shell.expect_text(Query::under(
+                format!("timeline-row-{}", ids[2]),
+                "The ruined mill",
+            ))
+        };
+        let before = title(shell);
+        shell.press("alt-down");
+        let hint = shell.expect_text("The next event is hidden. Clear the filters first.".into());
+        let active = shell.expect_unclipped("Keyboard row");
+        shell.capture_layout("timeline-filtered-move");
+        assert_eq!(title(shell), before, "the list stayed in place");
+        assert!(hint.left() > before.right(), "{hint:?} over {before:?}");
+        assert!(hint.left() >= active.center().x && hint.right() <= active.right());
+        (active.size.width, shell.whole_rows("timeline-row-t-"))
+    });
+    assert!(views.narrow.0 < views.desktop.0);
+    assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
+}
+
 fn long_timeline(name: &str, count: usize) -> (Shell, Vec<String>) {
     let mut shell = Shell::with_size(name, Seed::Campaign, size(px(1200.), px(640.)));
     shell.update_app(|app| {
