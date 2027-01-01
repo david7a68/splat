@@ -823,7 +823,7 @@ impl Run {
         self.kept_temp = kept;
         self.let_go(from.all());
         if let Some(step) = self.steps.last_mut() {
-            first.record(step);
+            first.record(&mut self.state, step);
             (step.cast, step.numbers) = (cast, from);
         }
         if own {

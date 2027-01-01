@@ -6,6 +6,7 @@ pub use splat_content::content::dice_text::ActionPlace;
 use splat_content::content::overrides::{one_condition, same_condition};
 use splat_content::content::spell_list;
 use splat_content::dice::Random;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -146,14 +147,63 @@ fn rolled_to(spent: bool) -> &'static str {
     if spent { "still spent" } else { "ready again" }
 }
 
+/// Only the current turn. Charges belong to a creature and a printed action. Recharge
+/// results belong to the creature whose turn began, by counter source.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnCounters {
+    pub paid: BTreeSet<(String, String)>,
+    recharges: BTreeMap<String, bool>,
+}
+
+impl TurnCounters {
+    /// Earlier files kept only the Log and reminders. Accept a spend only when one
+    /// printed counter explains the whole line and its remaining count still agrees.
+    pub(super) fn from_log(state: &State) -> Self {
+        let mut found = Self::default();
+        let lines = state.log.iter().rev().take_while(|line| super::turn_in(line).is_none());
+        let lines: BTreeSet<_> = lines.map(String::as_str).collect();
+        for (row, p) in state.participants.iter().enumerate() {
+            let who = p.shown_name();
+            for condition in &p.conditions {
+                let Condition::Effect(effect) = condition else { continue };
+                let name = &effect.name;
+                if p.conditions.iter().filter(|other| other.name() == name).count() != 1 {
+                    continue;
+                }
+                match effect.time {
+                    Time::Uses { left, uses } if left < uses => {
+                        let Some(source) = &effect.from else { continue };
+                        let line = format!("{who}: {name}: {left} of {uses} left.");
+                        if source != "legendary" && lines.contains(line.as_str()) {
+                            found.paid.insert((p.key.clone(), source.clone()));
+                        }
+                    }
+                    Time::Recharge { spent, .. } if state.current() == Some(row) => {
+                        let roll = format!("{name}{ROLLED}");
+                        if state.said.iter().any(|line| line.starts_with(&roll) && line.ends_with(rolled_to(spent))) {
+                            found.recharges.insert(effect.source(), spent);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found
+    }
+}
+
+impl Effect {
+    fn source(&self) -> String {
+        self.from.clone().unwrap_or_else(|| format!("typed {}", self.name))
+    }
+}
+
 /// The start of this turn rolled the recharge, and the action still has that result.
 pub fn rolled_now(state: &State, row: usize, condition: &Condition) -> bool {
-    let Some(Time::Recharge { spent, .. }) = condition.time() else {
-        return false;
-    };
-    let roll = format!("{}{ROLLED}", condition.name());
-    let result = |said: &String| said.starts_with(&roll) && said.ends_with(rolled_to(spent));
-    state.current() == Some(row) && state.said.iter().any(result)
+    let Condition::Effect(effect) = condition else { return false };
+    let Time::Recharge { spent, .. } = effect.time else { return false };
+    state.current() == Some(row) && state.turn_counters.as_ref()
+        .is_some_and(|turn| turn.recharges.get(&effect.source()) == Some(&spent))
 }
 
 const NO_COUNTER: &str = "That effect has no uses or recharge.";
@@ -378,6 +428,12 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
                     &mut state.random,
                 )?
             {
+                if stepped.1 && key == whose && edge == Edge::Start
+                    && let Time::Recharge { spent, .. } = effect.time
+                    && let Some(turn) = &mut state.turn_counters
+                {
+                    turn.recharges.insert(effect.source(), spent);
+                }
                 lines.push(stepped);
             }
         }

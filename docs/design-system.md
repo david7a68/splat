@@ -4619,7 +4619,11 @@ When both limits apply, spend both together.
 The creature rolls for recharge and regains its legendary uses at the start of its turn. Daily uses stay spent.
 The counter `Legendary actions` can be from the stat block or
 typed by the DM. One Undo step has the uses and the concentration that the roll starts. In one turn, a spell, a save
-or a legendary action spends its use one time, also when the DM arms it again. An attack with uses per day
+or a legendary action spends its use one time, also when the DM arms it again after a pause. The fight
+keeps the paid actions by actor and printed place, and each recharge result by its counter, until the next
+turn. Undo and Redo move them with the spend or turn. When an older file opens, use the current turn’s Log
+and reminders only for unique counters with matching counts or results. The next save writes these records.
+An attack with uses per day
 (`Spear (2/Day)`) spends one for each attack. A spell that its caster still holds spends no more, but a legendary
 action that casts it does.
 The card shows `Ready` or `Spent` on the line of the action's name. Undo names both the action and the

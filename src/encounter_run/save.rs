@@ -492,7 +492,7 @@ impl Run {
                 let kept = step
                     .file
                     .clone()
-                    .filter(|_| target.past_outcomes == state.past_outcomes);
+                    .filter(|_| target.past_outcomes == state.past_outcomes && target.turn_counters == state.turn_counters);
                 self.write_state(&state, kept)
             }
         };

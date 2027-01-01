@@ -546,6 +546,9 @@ pub struct State {
     /// The reminders at a count that the start of this turn said. The next turn replaces them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<String>,
+    /// None in Setup and in files written before the fight kept its turn counters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_counters: Option<effect::TurnCounters>,
     pub phase: Phase,
     /// Exact outcomes the Timeline can still hold, even after Undo removed the log entry.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -749,6 +752,7 @@ impl State {
         let first = self.total(self.order[self.cursor]);
         self.count = Some(first);
         self.said = effect::passed(self, &[(i64::MAX, first)]);
+        self.turn_counters = Some(Default::default());
         Ok(self.turn_line(Vec::new()))
     }
 
@@ -797,6 +801,7 @@ impl State {
             false => effect::passed(self, &[(from, to)]),
         };
         // What the new turn starts stands in its line, not in the turn before.
+        self.turn_counters = Some(Default::default());
         let started = effect::turn(self, Start, starting)?;
         // The header says the rolls with the reminders of this turn.
         let own = format!("{}: ", self.participants[starting].shown_name());
@@ -1054,7 +1059,7 @@ pub struct SavedRun {
 
 impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self =
+        let mut saved: Self =
             serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
         let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
         if saved.version != 1 || other || saved.id.is_nil() {
@@ -1062,6 +1067,9 @@ impl SavedRun {
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
+        }
+        if saved.state.phase != Phase::Setup && saved.state.turn_counters.is_none() {
+            saved.state.turn_counters = Some(effect::TurnCounters::from_log(&saved.state));
         }
         Ok(saved)
     }

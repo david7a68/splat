@@ -53,6 +53,21 @@ pub(super) struct Usage {
     legendary: Option<usize>,
 }
 
+impl Usage {
+    /// A delayed ruling still belongs to its original turn. A daily attack is always a new use.
+    fn this_turn(&self, state: &super::State) -> Option<(String, String)> {
+        let Allowance::Turn { round, current } = &self.allowance else { return None };
+        if state.round != *round || state.participants[state.current()?].key != *current {
+            return None;
+        }
+        let source = match self.occurrence {
+            Occurrence::Action(place) => place.source(),
+            Occurrence::Spell(at) => format!("spells {}.{}.{}", at.paragraph, at.line, at.item),
+        };
+        Some((self.actor.clone(), source))
+    }
+}
+
 /// The costs and spells of a roll or ruling. Commit these with its damage, as one Undo step.
 #[derive(Default)]
 pub(super) struct FirstUse {
@@ -62,9 +77,15 @@ pub(super) struct FirstUse {
 }
 
 impl FirstUse {
-    pub fn record(self, step: &mut super::Step) {
+    pub fn record(self, state: &mut super::State, step: &mut super::Step) {
         step.spells.extend(self.spells);
-        step.used.extend(self.used);
+        for usage in self.used {
+            if let Some(key) = usage.this_turn(state) {
+                state.turn_counters.get_or_insert_default().paid.insert(key);
+                step.rest[1].turn_counters.clone_from(&state.turn_counters);
+            }
+            step.used.push(usage);
+        }
     }
 }
 
@@ -793,7 +814,7 @@ impl Run {
         if (!changes || self.try_command(super::view::on_each(commands)))
             && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
-            first.record(step);
+            first.record(&mut self.state, step);
             if changes {
                 // This step belongs to the action, so the choices for the action stay.
                 self.dock.chosen = std::mem::take(&mut step.chosen);
@@ -802,6 +823,9 @@ impl Run {
     }
 
     pub(super) fn has_used(&self, usage: &Usage) -> bool {
+        if let Some(key) = usage.this_turn(&self.state) {
+            return self.state.turn_counters.as_ref().is_some_and(|turn| turn.paid.contains(&key));
+        }
         self.steps
             .iter()
             .any(|step| step.applied() && step.used.contains(usage))
@@ -4204,6 +4228,31 @@ mod tests {
     }
 
     #[test]
+    fn only_the_printed_recharge_that_rolled_reports_its_result() {
+        let mut run = started();
+        let body = "Gaze (Recharge 6). Wisdom Saving Throw: DC 14.\n\nGaze (Recharge 6). Wisdom Saving Throw: DC 17.";
+        let row = run.fixture_row(1);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let results = |run: &Run| [0, 1].map(|at| {
+            super::super::effect::rolled_now(run.state(), 1, &run.row(1).conditions[at])
+        });
+        run.play(Command::Counter(1, 1, Move::Recharge));
+        run.faces([6]);
+        run.play(Command::Next);
+        assert_eq!(run.current(), Some(1));
+        assert_eq!(results(&run), [false, true]);
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut run = Run::open(run.path().unwrap(), campaign).unwrap();
+        assert_eq!(results(&run), [false, true]);
+        run.play(Command::Next);
+        assert_eq!(results(&run), [false, false]);
+        run.undo();
+        assert_eq!(results(&run), [false, true]);
+    }
+
+    #[test]
     fn repeating_a_bonus_attack_spends_its_own_daily_use() {
         let claw = "Claw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage, and the target must make a DC 12 Constitution saving throw.";
         let body = format!(
@@ -4851,6 +4900,32 @@ mod tests {
             // The DM can arm the action again in its turn.
             roll(&mut run);
             is(&run, spent, starts, "another roll in the same turn");
+            if file == "mage" {
+                run.disarm();
+                let dir = tempfile::tempdir().unwrap();
+                let campaign = stored(&mut run, dir.path());
+                let path = run.path().unwrap();
+                let bytes = std::fs::read(path).unwrap();
+                let mut old: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                old["state"].as_object_mut().unwrap().remove("turn_counters");
+                for (kind, bytes) in [("resumed", bytes), ("converted", serde_json::to_vec(&old).unwrap())] {
+                    splat_campaign::file_batch::outside::write(path, bytes).unwrap();
+                    let mut resumed = Run::open(path, campaign).unwrap();
+                    resumed.content.clone_from(&index);
+                    assert_eq!(resumed.step_count(), 0);
+                    roll(&mut resumed);
+                    is(&resumed, spent, starts, kind);
+                    resumed.disarm();
+                    resumed.play(Command::Note(2, "Unrelated".into()));
+                    resumed.save().unwrap();
+                    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                    assert_eq!(saved["state"]["turn_counters"]["paid"].as_array().unwrap().len(), 1);
+                    resumed.play(Command::Next);
+                    roll(&mut resumed);
+                    is(&resumed, later, starts, "after advancing the resumed turn");
+                    assert!(resumed.row(2).notes.contains("Unrelated"));
+                }
+            }
             run.play(Command::Next);
             roll(&mut run);
             is(&run, later, starts, "a roll on a later turn");
