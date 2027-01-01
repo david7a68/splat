@@ -1400,6 +1400,23 @@ impl EntryRef {
         }
     }
 
+    /// Replace the address and its backup together. A package key can become
+    /// an ID, so keep the words of a Markdown link as the wiki link's label.
+    fn redirected(id: Uuid, raw: Option<&str>) -> Self {
+        let mut result = Self::id(id);
+        result.link = raw.map(|raw| {
+            if let Some(link) = content::links::Inside::whole(raw) {
+                let heading = link.target.find('#').map_or("", |at| &link.target[at..]);
+                let label = link.label.unwrap_or(link.target);
+                format!("[[{id}{heading}|{label}]]")
+            } else {
+                let label = content::list_formats::package_label(raw).unwrap_or(raw);
+                format!("[[{id}|{label}]]")
+            }
+        });
+        result
+    }
+
     fn value(&self) -> Value {
         serde_yaml_ng::to_value(self).expect("entry reference")
     }
@@ -3709,8 +3726,12 @@ impl Redirects {
         if let Some(at) = at.into_iter().flatten().min()
             && let Some(map) = value.as_mapping_mut()
         {
+            let raw = map.get("link").and_then(Value::as_str);
+            let new = EntryRef::redirected(self.replacements[at], raw);
             map.remove("key");
-            map.remove("link");
+            if let Some(link) = new.link {
+                map.insert("link".into(), link.into());
+            }
             map.insert("id".into(), self.replacements[at].to_string().into());
         }
         if let Some(related) = value.get_mut("related").and_then(Value::as_mapping_mut) {
@@ -3739,9 +3760,16 @@ impl Redirects {
     }
 
     fn redirect_single(&self, value: &mut Value) {
-        if let Some(id) = value.as_str().and_then(|raw| self.replacement(raw)) {
-            *value = EntryRef::id(id).value();
+        if let Some(raw) = value.as_str()
+            && let Some(id) = self.replacement(raw)
+        {
+            *value = Self::property(id, raw).value();
         }
+    }
+
+    fn property(id: Uuid, raw: &str) -> EntryRef {
+        let Some(link) = content::links::Inside::whole(raw) else { return EntryRef::id(id) };
+        EntryRef::redirected(id, (link.label.is_some() || link.target.contains('#')).then_some(raw))
     }
 
     fn redirect_world(&self, world: &mut Value) {
@@ -3753,8 +3781,10 @@ impl Redirects {
         for &field in content::formats::WORLD_LISTS {
             if let Some(values) = world.get_mut(field).and_then(Value::as_sequence_mut) {
                 for value in values {
-                    if let Some(id) = value.as_str().and_then(|raw| self.replacement(raw)) {
-                        *value = id.to_string().into();
+                    if let Some(raw) = value.as_str()
+                        && let Some(id) = self.replacement(raw)
+                    {
+                        *value = Self::property(id, raw).link.unwrap_or_else(|| id.to_string()).into();
                     }
                 }
             }
@@ -5105,6 +5135,47 @@ mod tests {
         assert_eq!(creature["id"], Value::from(new_id.to_string()));
         assert!(!changed.contains("test:creatures/wolf"));
         assert!(changed.contains("HP +5 | keep"));
+        for raw in [
+            "[the elder wolf](splat:test:creatures/wolf)".to_owned(),
+            format!("[the elder wolf](splat:test:creatures/wolf) %% splat id={} %%", old.id),
+        ] {
+            let labelled = source.replace(&format!("[Wolf](splat:test:creatures/wolf) %% splat id={} %%", old.id), &raw);
+            assert!(labelled.contains(&raw));
+            let changed = redirect_reference(&labelled, &old, new_id).unwrap();
+            let parsed = Entry::parse("Wolves.md", &changed).unwrap();
+            let creature = &parsed.fields["splat_encounter_group"]["members"][0]["creature"];
+            assert_eq!(creature["id"], Value::from(new_id.to_string()));
+            assert_eq!(creature["link"], Value::from(format!("[[{new_id}|the elder wolf]]")));
+            assert!(changed.contains("HP +5 | keep"));
+            assert!(!changed.contains("test:creatures/wolf"));
+        }
+    }
+
+    #[test]
+    fn a_world_copy_keeps_the_heading_and_label_of_each_property() {
+        let source = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Watch\nsplat_type: organization\nsplat_leader: '[[Watch#Ranks|our captain]]'\nsplat_allies: ['[[Watch#Crew|our friends]]', '[[West#Crew|their friends]]']\n---\n",
+            Uuid::new_v4()
+        );
+        let own = Entry::parse("Watch.md", &source).unwrap();
+        let (copy_id, copied) = fresh_copy(&source, &own, "Dawn").unwrap();
+        let repair = Uuid::new_v4();
+        let repaired = new_note_identity(&source, "Watch.md", repair).unwrap();
+        let (_dir, campaign) = temp_campaign(campaign);
+        for (id, after) in [(copy_id, copied), (repair, repaired)] {
+            let entry = Entry::parse("Watch.md", &after).unwrap();
+            let world = &entry.fields["splat_world"];
+            assert_eq!(world["leader"]["link"], Value::from(format!("[[{id}#Ranks|our captain]]")));
+            assert_eq!(world["leader"]["id"], Value::from(id.to_string()));
+            assert_eq!(world["allies"][0], Value::from(format!("[[{id}#Crew|our friends]]")));
+            assert_eq!(world["allies"][1], Value::from("[[West#Crew|their friends]]"));
+            fs::write(campaign.path.join("Watch.md"), &after).unwrap();
+            let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let own = index.position(id).unwrap();
+            for value in [&world["leader"], &world["allies"][0]] {
+                assert_eq!(index.world_value_target(value), Some(own));
+            }
+        }
     }
 
     #[test]

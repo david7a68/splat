@@ -766,7 +766,11 @@ fn world_link<'a, At: Copy>(
         let found = found.into_iter().map(|(at, ..)| at).collect();
         return exact(&id(raw).unwrap_or_else(|| key(raw))).or_else(|| only(found));
     };
-    let name = splat::content::links::LinkText::of(link).lower()?;
+    let link = splat::content::links::LinkText::of(link);
+    if let Some(target) = id(link.name) {
+        return exact(&target);
+    }
+    let name = link.lower()?;
     let mut found = named(&name);
     found.retain(|(_, entry, own)| names_file(entry, *own, &name));
     let own = found.iter().any(|(.., own)| *own);
