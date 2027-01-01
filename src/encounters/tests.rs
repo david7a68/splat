@@ -664,6 +664,14 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
     assert_eq!(desk.alone().name, "Other work");
 }
 
+fn protect(path: &Path) -> fs::Permissions {
+    let writable = fs::metadata(path).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(path, locked).unwrap();
+    writable
+}
+
 #[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
     let path = "Encounter Groups/Patrol.md";
@@ -677,6 +685,17 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.page.add_creature(Roster::Group, desk.scout, true);
     let new = desk.alone().rows[1].key.clone();
     desk.page.move_row(&new, &RowMove::Up);
+    let patrol = desk.dir.path().join(path);
+    let writable = protect(&patrol);
+    desk.refuses();
+    assert_eq!(desk.text(path), named);
+    assert!(
+        desk.page
+            .save_error()
+            .unwrap()
+            .contains("Patrol.md is read only")
+    );
+    fs::set_permissions(patrol, writable).unwrap();
     desk.saves();
     let line = original
         .lines()
@@ -706,6 +725,27 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
         desk.alone().rows[0].creature.as_ref().unwrap().id,
         Some(guard)
     );
+
+    // A protected group also keeps the encounter pending, with both edits.
+    let mut desk = Desk::arena();
+    let before = [desk.text(ARENA), desk.text(RIVALS)];
+    let rivals = desk.dir.path().join(RIVALS);
+    let writable = protect(&rivals);
+    desk.draft().notes.loaded("Guard the gate.");
+    desk.group().notes.loaded("Wait outside.");
+    desk.refuses();
+    assert!(
+        desk.page
+            .save_error()
+            .unwrap()
+            .contains("Rivals.md is read only")
+    );
+    assert_eq!([desk.text(ARENA), desk.text(RIVALS)], before);
+    assert!(fs::metadata(&rivals).unwrap().permissions().readonly());
+    fs::set_permissions(rivals, writable).unwrap();
+    desk.saves();
+    assert!(desk.text(ARENA).contains("Guard the gate."));
+    assert!(desk.text(RIVALS).contains("Wait outside."));
 
     // The second save must use the path written by the first save.
     let mut desk = Desk::arena();
@@ -6238,6 +6278,20 @@ fn settings_are_the_edited_fields_over_the_file() {
     // A comment beside a folder stays with a new folder, also after a tab.
     set(&mut desk, "splat_run_folder:\tRuns # my own folder\n");
     desk.page.set_folder(CombatFolder::Runs, "Elsewhere");
+    let path = active.path.join("Campaign.md");
+    let before = manifest(&desk);
+    let writable = protect(&path);
+    desk.page.save_folder(CombatFolder::Runs, &active);
+    assert_eq!(manifest(&desk), before);
+    assert_eq!(desk.page.folder(CombatFolder::Runs), Some("Elsewhere"));
+    assert!(desk.page.folder_unsaved(CombatFolder::Runs));
+    assert!(
+        desk.page
+            .folder_notes(CombatFolder::Runs, &active)
+            .iter()
+            .any(|note| note.words.contains("Campaign.md is read only"))
+    );
+    fs::set_permissions(path, writable).unwrap();
     desk.page.save_folder(CombatFolder::Runs, &active);
     assert!(!desk.page.folder_unsaved(CombatFolder::Runs));
     let text = manifest(&desk);

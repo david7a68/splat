@@ -6,6 +6,7 @@ pub enum Kind {
     NotText,
     ReadDenied,
     WriteDenied,
+    FileReadOnly,
     ReadOnly,
     Gone,
     FolderIsFile,
@@ -113,6 +114,15 @@ impl FileFault {
         Self::of(Act::Save, path, error)
     }
 
+    pub fn read_only(act: Act, path: impl AsRef<Path>) -> Self {
+        Self {
+            path: shown(path),
+            kind: Kind::FileReadOnly,
+            act,
+            system: String::new(),
+        }
+    }
+
     pub fn make_folder(path: impl AsRef<Path>, error: &io::Error) -> Self {
         Self::of(Act::MakeFolder, path, error)
     }
@@ -127,6 +137,7 @@ impl FileFault {
             Kind::NotText => format!("Splat cannot read {path} as text."),
             Kind::ReadDenied => format!("Splat has no permission to read {path}."),
             Kind::WriteDenied => format!("Splat has no permission to {}.", act(path)),
+            Kind::FileReadOnly => format!("{path} is read only."),
             Kind::ReadOnly => format!("The disk is read-only, so Splat cannot {}.", act(path)),
             Kind::Gone => format!("Splat cannot find {path}."),
             Kind::FolderIsFile => {
@@ -159,6 +170,7 @@ impl FileFault {
                 "Give your user account permission to change the file and its folder.",
                 false,
             ),
+            Kind::FileReadOnly => ("Make the file writable", true),
             Kind::ReadOnly => (
                 "Make the disk writable, or move the campaign to a disk you can write to.",
                 false,
@@ -218,6 +230,7 @@ impl FileFault {
                 Act::Trash => "No permission to move to the Trash",
                 Act::MakeFolder => "No permission to make the folder",
             },
+            Kind::FileReadOnly => "File is read only",
             Kind::ReadOnly => "Disk is read-only",
             Kind::Gone => "File not found",
             Kind::FolderIsFile => "A folder in its path is a file",
