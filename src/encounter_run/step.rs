@@ -13,8 +13,8 @@ pub(super) struct Step {
     pub cast: Option<rolling::Cast>,
     /// The attacks and saves whose spell is cast while this step stands.
     pub spells: Vec<u64>,
-    /// The use that is spent while this step stands.
-    pub used: Option<rolling::Used>,
+    /// Applying several amounts can spend uses of several actions together.
+    pub used: Vec<rolling::Usage>,
     /// What the DM chose for the armed action before this step. Undo gives it back.
     pub chosen: Vec<rolling::Chosen>,
     /// The numbers that this step applied. Undo gives them back.

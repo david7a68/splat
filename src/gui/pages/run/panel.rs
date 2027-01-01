@@ -519,7 +519,7 @@ fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
     let source = entry.into();
     Ask {
         roller: Some(row),
-        ..Ask::action(None, &source, chip.link.clone(), chip.spell_occurrence)
+        ..Ask::action(None, &source, chip.link.clone(), chip.occurrence)
     }
 }
 

@@ -394,6 +394,7 @@ impl Run {
                     turns |= step.turns();
                     phase |= step.rest[0].phase != step.rest[1].phase;
                     if step.applied() {
+                        self.committed.keep(step);
                         ended.insert(0, step.words.clone());
                     } else {
                         missing_lines += step.log.1.len();

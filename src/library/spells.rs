@@ -480,11 +480,11 @@ impl Resolved {
                 item: tile.item,
             });
             if let Some(save) = &mut tile.hit_or_miss {
-                save.spell_occurrence = tile.occurrence;
+                save.occurrence = tile.occurrence.map(crate::rolls::Occurrence::Spell);
             }
             if let Some(chip) = &mut tile.chip {
                 tile.place = Some(self.rolls.len());
-                chip.spell_occurrence = tile.occurrence;
+                chip.occurrence = tile.occurrence.map(crate::rolls::Occurrence::Spell);
                 self.rolls.push(chip.clone());
             }
         }
@@ -877,7 +877,7 @@ mod tests {
         for (item, tile) in choices.iter().enumerate() {
             let chip = &fiend.rolls[tile.place.unwrap()];
             assert_eq!(chip.label, format!("{} DC 21", tile.name));
-            assert_eq!(chip.spell_occurrence.unwrap().item, item);
+            assert_eq!(chip.occurrence.unwrap().spell().unwrap().item, item);
             assert_eq!(chip.concentration, item != 0);
         }
         let fireball = line("1/Day: Fireball", numbers, &[], &index).unwrap();

@@ -160,6 +160,7 @@ pub struct Options {
     entry: Option<SharedString>,
     rules: Option<Rules>,
     roll_source: Option<(Arc<str>, Option<usize>)>,
+    roll_occurrence: Option<crate::rolls::Occurrence>,
     managed: Option<Managed>,
     find: Option<FindHandle>,
     find_input: Option<found::Input>,
@@ -517,6 +518,12 @@ impl Markdown {
 
     pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
         self.heading_folds = Some(folds);
+        self
+    }
+
+    /// A secondary save in the rule belongs to the action that printed it.
+    pub(crate) fn roll_occurrence(mut self, occurrence: Option<crate::rolls::Occurrence>) -> Self {
+        self.roll_occurrence = occurrence;
         self
     }
 
