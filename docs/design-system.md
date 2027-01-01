@@ -3080,6 +3080,9 @@ An empty new card leaves no file change. Keep a local draft for unsaved words. C
 before replacing outside changes. After a restart, let the DM choose what to keep.
 If the draft has a place for a new card and the canvas has no such card, explain that saving
 adds it to the current canvas. Offer **Discard draft** and **Add card** for those words.
+Keep that place through **Keep draft** and Undo of **Discard draft**, even after an idle save.
+When the canvas cannot be read, show the read error and the draft alone. Compare them only
+after the file can be read again.
 Use the same size and text inset while editing, with room for at least one whole line.
 Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
 Show the saved card. When a press on the board ends the visit, move the board only for a card that is

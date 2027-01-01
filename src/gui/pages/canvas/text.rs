@@ -405,7 +405,8 @@ impl State {
         };
         self.error.take_if(|why| why == CHOOSE_FIRST);
         if let Some(wrote) = v.card.wrote.take() {
-            v.card.at = None;
+            // The step owns the saved version. Keep the proposed position with
+            // the draft in case the saved card is gone when the DM returns.
             if let Some(tab) = self
                 .tab_mut()
                 .filter(|tab| tab.board.name() == v.card.board)
@@ -555,6 +556,17 @@ pub(super) fn editor(
     Some((at, field.into_any_element()))
 }
 
+impl State {
+    /// Keep the last good layout for navigation, but never offer it as the disk version.
+    pub(super) fn draft_read_error(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Text(v) if matches!(v.save, Save::Review(_))
+                && self.active.current.as_ref() == Some(&v.card.board) => self.read_error.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
     let state = &root.pages.canvas;
     let Mode::Text(v) = &state.mode else {
@@ -563,17 +575,18 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     let Save::Review(reason) = &v.save else {
         return None;
     };
-    let board = state
-        .tab()
-        .map(|tab| &tab.board)
-        .filter(|b| b.name() == v.card.board && state.read_error.is_none());
+    let error = state.draft_read_error();
+    let board = state.tab().map(|tab| &tab.board)
+        .filter(|b| b.name() == v.card.board && error.is_none());
     let current = board.and_then(|b| b.card(&v.card.id));
     let saved = current.and_then(|c| match &c.content {
         Content::Text(words) => Some(words),
         _ => None,
     });
     let new_card = v.card.at.is_some() && current.is_none();
-    let reason = if saved.is_none() && v.card.at.is_none() {
+    let reason = if let Some(why) = error {
+        why.to_owned()
+    } else if saved.is_none() && v.card.at.is_none() {
         format!(
             "The text card is missing from {}.canvas. You can copy the draft.",
             v.card.board
@@ -581,9 +594,20 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     } else {
         reason.clone()
     };
-    let words = saved.cloned().unwrap_or_default();
-    let comparison =
-        kit::DraftComparison::new("canvas-text-compare", v.card.words.clone(), words).source();
+    let comparison = if error.is_some() {
+        let text = kit::text(Type::Mono, theme::colors().text, v.card.words.clone());
+        let draft = kit::v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(kit::group_heading("Your draft", 0, true))
+            .child(kit::scroll_column("canvas-draft-only", text).reading());
+        kit::target(draft, "Text card draft").into_any_element()
+    } else {
+        let words = saved.cloned().unwrap_or_default();
+        kit::DraftComparison::new("canvas-text-compare", v.card.words.clone(), words)
+            .source()
+            .into_any_element()
+    };
     let keep = kit::Button::quiet("canvas-text-back", "Keep draft")
         .on_click(kit::clicked(cx, super::cancel));
     let message = kit::Message::new(kit::Tone::Warning, reason)
@@ -604,7 +628,7 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
             ("canvas-text-discard", discard),
             kit::message::DraftRisk::Undo,
             cx.listener(move |root, choice: &DraftChoice, window, cx| {
-                if super::at_revision(root, revision) {
+                if super::at_revision(root, revision) && root.pages.canvas.draft_read_error().is_none() {
                     let state = &mut root.pages.canvas;
                     match choice {
                         DraftChoice::Keep => state.use_text(window),

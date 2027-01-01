@@ -3191,6 +3191,47 @@ fn a_new_text_card_review_shows_what_will_be_added() {
 }
 
 #[test]
+fn a_text_review_waits_for_a_readable_board() {
+    let views = crate::gui::harness::layouts("canvas-review-unreadable", Seed::Campaign, |shell| {
+        low_water(shell);
+        shell.click_through(&["World", "Canvases", "Card Mara Venn"]);
+        shell.press("escape");
+        shell.type_text("Low tide");
+        shell.press("escape");
+        let saved = read(shell, BOARD);
+        pick_card(shell, "Low tide");
+        shell.press("enter ctrl-a");
+        let draft = "By boat at daybreak.\n".repeat(140);
+        shell.insert_text(&draft);
+        let broken = format!("{saved}!");
+        write(shell, BOARD, &broken);
+        shell.focus_window_again();
+        shell.expect_contains("Cannot read Low water.canvas");
+        shell.expect_unclipped("Copy my draft");
+        shell.expect_unclipped("Discard draft");
+        assert!(!shell.has_text(|words| words.contains("text card is missing")));
+        shell.expect_no_target("In the file now", "the disk version is unknown");
+        shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "no file to compare");
+        shell.expect_no_target("Add card", "no evidence the card is gone");
+        shell.capture_layout("canvas-review-unreadable");
+        let draft_area = shell.expect_unclipped("Text card draft").size;
+        shell.click("Copy my draft");
+        shell.expect_clipboard(&draft, "the whole draft survives the read error");
+        assert_eq!(read(shell, BOARD), broken);
+        write(shell, BOARD, &saved);
+        shell.focus_window_again();
+        shell.expect_unclipped("In the file now");
+        shell.expect_contains("Low tide");
+        shell.expect_unclipped(crate::design::OVERWRITE_DRAFT);
+        assert_eq!(read(shell, BOARD), saved, "reading again submits nothing");
+        draft_area
+    });
+    assert!(views.minimum.width < views.compact.width && views.compact.width < views.desktop.width);
+    assert!(views.desktop.width < views.full_4k.width);
+    assert!(views.minimum.height < views.narrow.height && views.desktop.height < views.tall.height);
+}
+
+#[test]
 fn pasted_text_survives_sync_and_restart() {
     let mut shell = world("canvas-text-sync", 1200., 800.);
     shell.click("Card Mara Venn");
@@ -3273,6 +3314,11 @@ fn pasted_text_survives_sync_and_restart() {
         board(&mut shell).cards().last().unwrap().caption(),
         "Low water"
     );
+    let position = |shell: &mut Shell| {
+        let frame = board(shell).cards().last().unwrap().frame();
+        (frame.x, frame.y)
+    };
+    let proposed = position(&mut shell);
     shell.press("ctrl-end");
     shell.insert_text(" at dusk");
     write(&mut shell, BOARD, &outside);
@@ -3280,7 +3326,15 @@ fn pasted_text_survives_sync_and_restart() {
     shell.expect_words("This card is not on the current canvas. Saving adds it.");
     shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "the card was removed");
     assert_eq!(read(&mut shell, BOARD), outside);
+    shell.click_through(&["Keep draft", "Review text"]);
+    shell.expect_unclipped("Add card");
+    shell.click("Discard draft");
+    shell.click_starting("Undo discard text");
+    shell.click("Review text");
+    shell.expect_unclipped("Add card");
+    assert_eq!(read(&mut shell, BOARD), outside, "review never writes");
     shell.click("Add card");
+    assert_eq!(position(&mut shell), proposed);
     let restored = board(&mut shell);
     assert_eq!(
         restored.cards().last().unwrap().caption(),
