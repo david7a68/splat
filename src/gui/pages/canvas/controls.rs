@@ -377,7 +377,7 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
 fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     crate::gui::pages::world::protect(root);
     *root.pages.canvas.form_error() = None;
-    match root.pages.canvas.submit(&mut root.app.world_page.files) {
+    match root.pages.canvas.submit(&mut root.app) {
         Ok(Some(note)) => super::from_world(root, &note, window),
         Ok(None) => {}
         Err(why) => *root.pages.canvas.form_error() = Some(why),

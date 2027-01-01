@@ -1333,10 +1333,11 @@ impl Seen {
             }
             Action::Remove => {
                 state.select(None);
-                state.change(|board| board.remove_edge(id));
+                let name = state.tab().unwrap().arrow_name(&root.app, &edge);
+                state.change_with(|board| board.remove_edge(id), |tab| tab.identify(name));
             }
             Action::Reverse | Action::Color(_) | Action::Heads(_) => {
-                let changed = state.change(|board| match action {
+                let changed = state.change_arrow(&root.app, Some(id), |board| match action {
                     Action::Color(code) => board.set_edge_color(id, code),
                     Action::Heads(heads) => board.set_heads(id, heads),
                     _ => board.reverse_edge(id),

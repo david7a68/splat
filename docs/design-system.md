@@ -3208,6 +3208,8 @@ file**, **Copy note link** and **Remove from canvas**. To remove a card removes 
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. For Cut and Remove, use the pre-change name from
 **Find a card** in the result and Undo. Count both incoming and outgoing arrows, including on a group.
+A group rename names the saved group. An arrow result and its Undo identify both ends of the arrow,
+its direction, number and label. Use the saved arrow after an edit and the original arrow after removal.
 Show only the last result for each canvas.
 For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
 Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.

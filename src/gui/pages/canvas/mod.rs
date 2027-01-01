@@ -20,7 +20,7 @@ use crate::persistence::Campaign;
 use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
 use crate::world::{
-    files::{Files, Note},
+    files::Note,
     texts::{DraftPart, DraftUse},
 };
 use gpui::{
@@ -172,6 +172,26 @@ impl Tab {
             unreadable: false,
             view: Default::default(),
             search: Default::default(),
+        }
+    }
+
+    /// Attach the same saved name to the visible result and its Undo.
+    fn identify(&mut self, name: String) {
+        if let Some(wrote) = &mut self.board.wrote {
+            wrote.words = format!("{} “{name}”.", wrote.words.trim_end_matches('.'));
+            wrote.undo = format!("{} “{name}”", wrote.undo);
+        }
+    }
+
+    /// Read the new direction, number and label only after the checked write.
+    /// A newly drawn arrow is appended to the file.
+    fn saved_arrow(&mut self, app: &crate::Splat, id: Option<&str>) {
+        let edge = match id {
+            Some(id) => self.board.edge(id),
+            None => self.board.edges().last(),
+        };
+        if let Some(edge) = edge {
+            self.identify(self.arrow_name(app, edge));
         }
     }
 
@@ -1028,11 +1048,32 @@ impl State {
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
     fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+        self.change_with(write, |_| {})
+    }
+
+    fn change_arrow(
+        &mut self,
+        app: &crate::Splat,
+        id: Option<&str>,
+        write: impl FnOnce(&mut Board) -> Result<(), String>,
+    ) -> Option<()> {
+        self.change_with(write, |tab| tab.saved_arrow(app, id))
+    }
+
+    fn change_with<T>(
+        &mut self,
+        write: impl FnOnce(&mut Board) -> Result<T, String>,
+        describe: impl FnOnce(&mut Tab),
+    ) -> Option<T> {
         if !self.settle_text() {
             return None;
         }
-        match self.tab_mut()?.follow_arrows(write) {
+        let tab = self.tab_mut()?;
+        match tab.follow_arrows(write) {
             Ok(did) => {
+                if tab.board.wrote.is_some() {
+                    describe(tab);
+                }
                 self.error = None;
                 self.wrote(None);
                 Some(did)
@@ -1164,7 +1205,7 @@ impl State {
         self.resume();
     }
 
-    fn submit(&mut self, files: &mut Files) -> Result<Option<Box<Note>>, String> {
+    fn submit(&mut self, app: &mut crate::Splat) -> Result<Option<Box<Note>>, String> {
         let Some(form) = self.form_mut() else {
             return Ok(None);
         };
@@ -1189,7 +1230,7 @@ impl State {
                         tab.board.name()
                     ));
                 }
-                tab.board.make_note(files, &id, &words)?;
+                tab.board.make_note(&mut app.world_page.files, &id, &words)?;
                 self.select(Some(id));
             }
             (Field::Group(id), Some(tab)) => {
@@ -1204,11 +1245,12 @@ impl State {
                 }
                 let tab = self.tab_mut().unwrap();
                 tab.board.name_group(&id, words.trim())?;
+                tab.identify(tab.card_name(app, &id));
                 self.back_to_group(&id);
             }
             (Field::Rename, Some(tab)) => {
                 let old = tab.board.name().to_owned();
-                tab.board.rename(files, &words)?;
+                tab.board.rename(&mut app.world_page.files, &words)?;
                 self.renamed(&old);
             }
             (Field::Duplicate, Some(tab)) => {
@@ -1220,7 +1262,7 @@ impl State {
                     return Err(why);
                 }
                 let form = tab.labels.last_mut().unwrap();
-                match edge {
+                match &edge {
                     Arrow::Saved(id) => {
                         let Ok(Some(now)) = form.field.label(&tab.board) else {
                             // The footer says why.
@@ -1229,12 +1271,13 @@ impl State {
                         if !form.was.accepts(now, &words) {
                             return Ok(None);
                         }
-                        tab.board.label(&id, &words)?;
+                        tab.board.label(id, &words)?;
                     }
                     Arrow::New(side) => {
-                        tab.board.connect_from(&ends.from, &ends.to, &words, side)?;
+                        tab.board.connect_from(&ends.from, &ends.to, &words, *side)?;
                     }
                 }
+                tab.saved_arrow(app, edge.id());
                 tab.labels.pop();
                 self.resume();
             }

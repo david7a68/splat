@@ -219,8 +219,8 @@ impl End {
         }
         let Some((to, side)) = target else { return };
         let state = &mut root.pages.canvas;
-        let moved = state.change(|board| {
-            let id = board.edges()[self.index].id.clone();
+        let id = state.tab().unwrap().board.edges()[self.index].id.clone();
+        let moved = state.change_arrow(&root.app, Some(&id), |board| {
             board.move_end(&id, self.start, to, side)
         });
         if moved.is_some() {
@@ -296,7 +296,9 @@ impl Pull {
         }
         root.pages
             .canvas
-            .change(|board| board.connect_from(&self.source.id, to, "", Some(self.side)))
+            .change_arrow(&root.app, None, |board| {
+                board.connect_from(&self.source.id, to, "", Some(self.side))
+            })
             .is_some()
     }
 }

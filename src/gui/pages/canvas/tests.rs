@@ -592,7 +592,7 @@ fn arrows_on_the_board() {
                 );
                 assert!(matches!(added.from_side, Some(crate::canvas::Side::Bottom)));
                 assert!(matches!(added.to_side, Some(crate::canvas::Side::Left)));
-                shell.click("Undo add arrow");
+                shell.click("Undo add arrow “Mara Venn → Fallow Reach”");
                 assert_eq!(read(shell, BOARD), before);
                 shell.press("escape");
             }
@@ -1368,12 +1368,12 @@ fn obsidian_canvas_layout() {
                 let linked = board(shell);
                 assert_eq!(linked.cards().len(), 10);
                 assert_eq!(linked.edges().last().unwrap().to, "there");
-                shell.click("Undo add arrow");
+                shell.click("Undo add arrow “Arrow 2 · Setting → Verori”");
                 assert_eq!(read(shell, BOARD), before);
                 shell.click("Card Setting");
                 shell.drag(dot, group.origin + point(px(80.), px(10.)));
                 assert_eq!(board(shell).edges().last().unwrap().to, "bank");
-                shell.click("Undo add arrow");
+                shell.click("Undo add arrow “Setting → North bank”");
                 assert_eq!(read(shell, BOARD), before);
                 let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
                 let nodes = &mut doc["nodes"];
@@ -3804,7 +3804,11 @@ fn cards_and_arrows_by_key_and_menu() {
         let to = shell.expect_unclipped("Card Fallow Reach").center();
         shell.drag(handle.center(), to);
         assert_eq!(board(&mut shell).edges().len(), 2, "{label}");
-        shell.click("Undo add arrow");
+        shell.click(if label.is_empty() {
+            "Undo add arrow “Arrow 2 · Mara Venn → Fallow Reach”"
+        } else {
+            "Undo add arrow “Mara Venn → Fallow Reach”"
+        });
     }
 
     // The vertical line is clear of both quarter points but its hover label reaches them.
@@ -4000,7 +4004,8 @@ fn cards_and_arrows_by_key_and_menu() {
     let remaining = board(&mut shell);
     assert_eq!(remaining.edges().len(), 1);
     assert_eq!(remaining.edges()[0].id, "trip");
-    shell.click("Undo remove arrow");
+    shell.expect_contains("Removed arrow “Fallow Reach → Mara Venn, Lives here?”.");
+    shell.click("Undo remove arrow “Fallow Reach → Mara Venn, Lives here?”");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("ctrl-k");
     shell.click_through(&["Card Mara Venn", "Draw arrow"]);
@@ -4722,6 +4727,8 @@ fn selected_cards_move_and_leave_together() {
         "a double click edits the name"
     );
     assert_eq!(renamed.len(), 10, "and makes no card");
+    shell.expect_contains("Renamed group “Old ferry”.");
+    shell.expect_unclipped("Undo rename group “Old ferry”");
     // With the keyboard only: the group keeps the keyboard through its form and its menu.
     shell.expect_focus("Canvas item Old ferry");
     shell.press("enter");
@@ -8173,7 +8180,8 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     let edge = saved.edge("trip").unwrap();
     let ends = (&*edge.from, &*edge.to, &*edge.label);
     assert_eq!(ends, ("mara", "reach", "Went home"));
-    shell.click("Undo change to arrow label");
+    shell.expect_contains("Changed arrow label “Mara Venn → Fallow Reach, Went home”.");
+    shell.click("Undo change to arrow label “Mara Venn → Fallow Reach, Went home”");
     assert_eq!(read(&mut shell, BOARD), outside);
     // Reusing an id with a different end must not arm Delete on that connection.
     shell.click_through(&["Mara Venn → Fallow Reach, Paid in full", "Edit label"]);
@@ -8907,6 +8915,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
             shell.press("ctrl-z");
         } else {
             shell.expect_no_target("Undo change arrow heads", "nothing changed");
+            assert!(!probe::names().iter().any(|name| name.starts_with("Undo change arrow heads")));
         }
         assert_eq!(read(&mut shell, BOARD), original, "{choice}");
     }
