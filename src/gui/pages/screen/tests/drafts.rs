@@ -50,7 +50,7 @@ fn a_draft_names_its_tab_and_outlives_it() {
             grid: from.into(),
             tile: "right".into(),
         };
-        shell.update_app(|app| app.screen.send_tile(&key, to).unwrap());
+        shell.update(|root, _, _| super::super::arrange::send_tile(root, &key, to).unwrap());
         shell.settle();
         let drafts = shell.update(|root, _, _| {
             let edits = &root.pages.screen.loaded.as_ref().unwrap().edits;
@@ -97,8 +97,32 @@ fn a_draft_names_its_tab_and_outlives_it() {
     assert_eq!(shell.clipboard_text().as_deref(), Some("Recap draft"));
     shell.click_through(&["Discard draft", "id:close-draft-review"]);
 
-    // The file comes back: the other draft still has its words.
+    // The file comes back. The tile moves while Undo still holds the first draft.
     write_screen(&mut shell, FILE);
+    let right = crate::screen::TileKey {
+        grid: "table".into(),
+        tile: "right".into(),
+    };
+    let sent = shell.update(|root, _, cx| {
+        let sent = super::super::arrange::send_tile(root, &right, "other").unwrap();
+        cx.notify();
+        sent
+    });
+    shell.settle();
+    shell.click_through(&[menu, "Discarded drafts"]);
+    shell.click_starting("Undo discard of Recap");
+    shell.settle();
+    shell.read(|root| {
+        let field = Field::tab(&sent.with("first"), SettingsKind::Section);
+        let edits = &root.pages.screen.loaded.as_ref().unwrap().edits;
+        assert!(
+            edits.get(&field) == Some(&(section("Recap"), section("Recap draft"))),
+            "Undo restored the held draft to its tile"
+        );
+    });
+    shell.update_and_notify(|root| super::super::arrange::send_tile(root, &sent, "table").unwrap());
+    shell.settle();
+    // The other draft still has its words.
     shell.click_through(&[menu, log]);
     shell.click("id:screen-section-heading");
     shell.press("ctrl-a ctrl-c");
@@ -108,4 +132,99 @@ fn a_draft_names_its_tab_and_outlives_it() {
     assert!(
         words.contains("Log draft") && words.contains("Recap") && !words.contains("Recap draft")
     );
+}
+
+/// A removed copy and a tile moved into its space have the same tab ids.
+#[test]
+fn moving_into_a_copy_keeps_both_settings_drafts() {
+    use crate::screen::TileKey;
+    let name = "screen-drafts-copy";
+    let mut shell = Shell::small(name, Seed::Campaign);
+    shell.click("DM screen");
+    write_screen(&mut shell, FILE);
+    let copy = shell.update_app(|app| app.screen.copy_grid("table").unwrap());
+    let key = |grid: &str, tile: &str| TileKey {
+        grid: grid.into(),
+        tile: tile.into(),
+    };
+    let original = key("table", "right");
+    let removed = key(&copy, "right");
+    let tab = |tile: &TileKey| Field::tab(&tile.with("first"), SettingsKind::Section);
+    let add = |tile: &TileKey| Field::AddSection(tile.grid.clone(), tile.tile.clone());
+    let drafts = |tile: &TileKey, words: &str| {
+        [
+            (tab(tile), (section("Recap"), section(words))),
+            (add(tile), (section(""), section(&format!("{words} next")))),
+        ]
+    };
+    for (tile, words) in [(&original, "  First  "), (&removed, "  Second  ")] {
+        shell.update_and_notify(|root| {
+            root.pages.screen.loaded().edits.extend(drafts(tile, words));
+        });
+        shell = shell.reopen(name);
+        shell.expect_index();
+    }
+    if shell.page() != Page::Screen {
+        shell.click("DM screen");
+    }
+    shell.click("Arrange");
+    let check = |shell: &mut Shell, at: &TileKey, missing: bool| {
+        shell.settle();
+        shell.read(|root| {
+            let screen = &root.app.screen;
+            let state = &root.pages.screen;
+            let edits = &state.loaded.as_ref().unwrap().edits;
+            assert_eq!(edits.len(), 4, "each tile still owns both drafts");
+            assert!(screen.tile(at).is_some());
+            assert_eq!(screen.tile(&removed).is_none(), missing);
+            let campaign = root.app.campaigns.active_id().unwrap();
+            for (tile, words, blocked) in
+                [(at, "  First  ", false), (&removed, "  Second  ", missing)]
+            {
+                for (field, edit) in drafts(tile, words) {
+                    assert!(edits.get(&field) == Some(&edit), "{field:?} lost {words:?}");
+                    let mut rows = state.draft_fields(campaign, screen);
+                    let (_, _, why) = rows
+                        .find(|(owner, ..)| owner == &field)
+                        .expect("recovery row");
+                    assert_eq!(why.is_some(), blocked, "{field:?}");
+                }
+            }
+        });
+    };
+    check(&mut shell, &original, false);
+    shell.update_and_notify(|root| root.app.screen.remove_tile(&removed).unwrap());
+    check(&mut shell, &original, true);
+    let send = |shell: &mut Shell, from: &TileKey, to: &str| {
+        shell.update(|root, _, cx| {
+            let sent = super::super::arrange::send_tile(root, from, to).unwrap();
+            cx.notify();
+            sent
+        })
+    };
+    let sent = send(&mut shell, &original, &copy);
+    check(&mut shell, &sent, true);
+    shell.press("ctrl-z");
+    check(&mut shell, &original, true);
+    shell.press("ctrl-z");
+    check(&mut shell, &original, false);
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    check(&mut shell, &sent, true);
+
+    // The second move and the removal leave no tabs to match when the layout returns.
+    let last = send(&mut shell, &sent, "other");
+    check(&mut shell, &last, true);
+    shell.update_and_notify(|root| root.app.screen.remove_tile(&last).unwrap());
+    shell.settle();
+    shell.click("Put the layout back");
+    check(&mut shell, &original, false);
+    shell.press("ctrl-z ctrl-z");
+    check(&mut shell, &last, true);
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    check(&mut shell, &original, false);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    check(&mut shell, &sent, true);
+    let mut shell = shell.reopen(name);
+    shell.expect_index();
+    check(&mut shell, &sent, true);
 }

@@ -65,7 +65,7 @@ impl Field {
         }
     }
 
-    fn tile(&self) -> Option<TileKey> {
+    pub(super) fn tile(&self) -> Option<TileKey> {
         let (Self::AddSection(grid, tile) | Self::Tab(grid, tile, ..)) = self else {
             return None;
         };

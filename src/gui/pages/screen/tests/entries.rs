@@ -549,10 +549,18 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     shell.press("down up enter");
     shell.expect_tab("Goblin Boss", "an entry pinned already is shown");
     file.expect_bytes(&held, "and nothing is written");
+    shell.screen_reader();
     shell.press("alt-n");
     shell.type_text("goblin");
-    shell.press("down enter");
+    shell.press("down");
+    let second = shell.target_starting("Goblin Minion · ");
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    refuse_pin_write(&mut shell, |shell| shell.press("enter"));
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    shell.press("enter");
+    shell.expect_no_target("Search entries to pin", "the retry succeeded");
     let pinned = pins_in_file(&file);
+    assert_eq!(pinned[2], "Goblin Minion");
     assert!(
         pinned.len() == 3 && pinned[2] != "Goblin Boss",
         "the second result"

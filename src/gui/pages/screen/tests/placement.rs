@@ -94,6 +94,53 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     assert_eq!(place_of(&mut shell, "left").unwrap().col, 6);
     shell.press("ctrl-z");
     file.expect_bytes(outside.as_bytes(), "Undo of a swap");
+
+    // Keep Table in play while the map points to a different grid.
+    shell.press("ctrl-2 ctrl-1");
+    market(&mut shell);
+    shell.click("id:pin-grid");
+    shell.press("down enter");
+    shell.expect_words("New tile, top left");
+    let mut reordered: Value = serde_json::from_str(FILE).unwrap();
+    reordered["grids"][1]["name"] = json!("Notes");
+    reordered["grids"].as_array_mut().unwrap().reverse();
+    let changed = reordered.to_string();
+    write_screen(&mut shell, &changed);
+    shell.expect_unclipped("Refresh map");
+    shell.click("id:pin-grid");
+    let open = shell
+        .read_window(|window, cx| crate::gui::kit::menu::is_open(&"pin-grids".into(), window, cx));
+    assert!(!open, "the stale grid menu must wait for Refresh");
+    shell.click("Refresh map");
+    shell.expect_words("New tile, top left");
+    shell.expect_accessible_focus("New tile at column 1, row 1");
+    shell.press("enter");
+    let pinned: Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+    assert_eq!(pinned["grids"][0]["id"], "other");
+    assert_eq!(
+        pinned["grids"][0]["tiles"][0]["tabs"][0]["heading"],
+        "Market"
+    );
+    assert_eq!(
+        pinned["grids"][1], reordered["grids"][1],
+        "Table stayed as it was"
+    );
+    shell.press("ctrl-z");
+    file.expect_bytes(changed.as_bytes(), "only the pin went back");
+
+    // Removing Notes must not make Table the destination of a second Enter.
+    shell.press("ctrl-1");
+    market(&mut shell);
+    reordered["grids"].as_array_mut().unwrap().remove(0);
+    let remaining = reordered.to_string();
+    write_screen(&mut shell, &remaining);
+    shell.click("Refresh map");
+    shell.press("enter");
+    file.expect_bytes(remaining.as_bytes(), "the missing grid needs a new choice");
+    shell.expect_accessible_focus("That grid is gone. Choose another grid.");
+    shell.choose_menu("id:pin-grid", "Table");
+    shell.expect_unclipped("Add tab to Party");
+    shell.press("escape");
 }
 
 /// From Lookup and from a session's outline. The heading is checked in the file at the press.

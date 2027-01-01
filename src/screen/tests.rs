@@ -253,7 +253,10 @@ fn a_tile_goes_to_another_grid_in_one_step() {
 
     // The same cells are free there.
     desk.move_to("fight", 8, 0).unwrap();
-    let sent = desk.screen.send_tile(&desk.key("fight"), "Notes").unwrap();
+    let sent = desk
+        .screen
+        .send_tile(&desk.key("fight"), "Notes", std::iter::empty())
+        .unwrap();
     let words = "Moved “Fight” to Notes, column 9, row 1.";
     assert_eq!(desk.words(), [words], "the older result of the tile ends");
     assert_eq!((&*sent.grid, &*sent.tile), ("Notes", "fight"));
@@ -288,7 +291,10 @@ fn a_tile_goes_to_another_grid_in_one_step() {
 
     // The cells are taken in a copy, and the copy has a tile of the same id.
     let copy = desk.screen.copy_grid("table").unwrap();
-    let sent = desk.screen.send_tile(&party, &copy).unwrap();
+    let sent = desk
+        .screen
+        .send_tile(&party, &copy, std::iter::empty())
+        .unwrap();
     assert_ne!(sent.tile, "party");
     let words = "Moved “Party” to Table copy, column 9, row 1.";
     assert_eq!(desk.words()[0], words);
@@ -297,7 +303,9 @@ fn a_tile_goes_to_another_grid_in_one_step() {
     let here = vec![tile("Fight", 4, 0)];
     assert_eq!(grids(&desk), [here, vec![], all.clone()]);
     // No cells of its size are free, so it goes under the others.
-    desk.screen.send_tile(&desk.key("fight"), &copy).unwrap();
+    desk.screen
+        .send_tile(&desk.key("fight"), &copy, std::iter::empty())
+        .unwrap();
     all.push(tile("Fight", 0, 3));
     assert_eq!(grids(&desk), [vec![], vec![], all]);
     desk.step(false);
@@ -305,8 +313,46 @@ fn a_tile_goes_to_another_grid_in_one_step() {
     let fight = desk.key("fight");
     let to = Place::new(0, 0, Span { cols: 4, rows: 3 }).unwrap();
     desk.screen.place_tile(&fight, to, By::Pointer).unwrap();
+    desk.screen.moved.clear();
     let why = desk.undo(words).expect("a refused Undo");
     assert!(why.starts_with("Another tile uses this space."), "{why}");
+    assert!(
+        desk.screen.moved.is_empty(),
+        "a refused Undo moved no drafts"
+    );
+
+    // Two identical sets of tabs, moved in the opposite order from their grids.
+    let mut desk = Desk::new(Some(&with_grids(&["a", "b"])));
+    front(&mut desk, true);
+    let copy = desk.screen.copy_grid("table").unwrap();
+    let other = TileKey {
+        grid: copy,
+        tile: party.tile.clone(),
+    };
+    desk.screen.arrange(true);
+    let a = desk
+        .screen
+        .send_tile(&other, "a", std::iter::empty())
+        .unwrap();
+    let b = desk
+        .screen
+        .send_tile(&party, "b", std::iter::empty())
+        .unwrap();
+    let expected = [(a, other), (b, party)];
+    desk.screen.moved.clear();
+    desk.screen.put_layout_back().unwrap();
+    let check_reset = |desk: &mut Desk| {
+        let mut moves = std::mem::take(&mut desk.screen.moved);
+        moves.sort();
+        assert_eq!(moves, expected, "each copy goes to its own grid");
+    };
+    check_reset(&mut desk);
+    desk.step(false).unwrap();
+    let mut moves = std::mem::take(&mut desk.screen.moved);
+    moves.sort_by_key(|(_, key)| key.clone());
+    assert_eq!(moves, expected.clone().map(|(from, to)| (to, from)));
+    desk.step(true).unwrap();
+    check_reset(&mut desk);
 
     // Each grid has one Lookup.
     let lookup = |screen: &mut DmScreen| {
@@ -318,10 +364,15 @@ fn a_tile_goes_to_another_grid_in_one_step() {
     let mut desk = Desk::new(Some(&with_grids(&["Notes"])));
     lookup(&mut desk.screen).unwrap();
     let key = desk.key("lookup");
-    desk.screen.send_tile(&key, "Notes").unwrap();
+    desk.screen
+        .send_tile(&key, "Notes", std::iter::empty())
+        .unwrap();
     lookup(&mut desk.screen).unwrap();
     let held = desk.disk();
-    let why = desk.screen.send_tile(&key, "Notes").unwrap_err();
+    let why = desk
+        .screen
+        .send_tile(&key, "Notes", std::iter::empty())
+        .unwrap_err();
     assert_eq!(why, "This grid already has Lookup.");
     assert_eq!(desk.disk(), held);
 }

@@ -998,7 +998,7 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
             grid: from.into(),
             tile: "book".into(),
         };
-        shell.update_app(|app| app.screen.send_tile(&key, to).unwrap());
+        shell.update(|root, _, _| super::super::arrange::send_tile(root, &key, to).unwrap());
         shell.settle();
     }
     assert_eq!(offset(&mut shell), line, "the reading place goes with it");

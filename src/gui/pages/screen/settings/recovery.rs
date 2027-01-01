@@ -4,6 +4,7 @@ use super::{Field, SettingsKind, Value, open};
 use crate::gui::{SplatRoot, pages::screen::tabs};
 use crate::screen::{DmScreen, Tile};
 use splat_content::recovery;
+use std::rc::Rc;
 use uuid::Uuid;
 
 fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
@@ -172,13 +173,17 @@ pub(crate) fn resume_draft(
     let field = field.clone();
     root.review_draft(format!("{field:?}"), label, why, words, move |root| {
         locate(&field, &root.app.screen).1?;
-        let edits = &mut root.pages.screen.loaded_for(campaign)?.edits;
-        if edits.get(&field) != Some(&edit) {
+        let loaded = root.pages.screen.loaded_for(campaign)?;
+        if loaded.edits.get(&field) != Some(&edit) {
             return None;
         }
-        edits.remove(&field);
-        let (field, edit) = (field.clone(), edit.clone());
+        loaded.edits.remove(&field);
+        let owner = Rc::new(std::cell::RefCell::new(field.clone()));
+        loaded.discarded.retain(|field| field.strong_count() > 0);
+        loaded.discarded.push(Rc::downgrade(&owner));
+        let edit = edit.clone();
         Some(Box::new(move |root| {
+            let field = owner.borrow().clone();
             let loaded = root.pages.screen.loaded_for(campaign);
             let free = loaded.filter(|loaded| !loaded.edits.contains_key(&field));
             free.map(|loaded| loaded.edits.insert(field.clone(), edit.clone()))

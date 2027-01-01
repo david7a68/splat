@@ -66,10 +66,23 @@ pub(crate) struct Loaded {
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
+    /// Discarded drafts still have an owner while their Undo exists.
+    discarded: Vec<std::rc::Weak<std::cell::RefCell<settings::Field>>>,
     resume: Option<settings::Field>,
 }
 
 impl Loaded {
+    fn draft_tiles(&self) -> impl Iterator<Item = TileKey> {
+        let discarded = self
+            .discarded
+            .iter()
+            .filter_map(|field| field.upgrade()?.borrow().tile());
+        self.edits
+            .keys()
+            .filter_map(settings::Field::tile)
+            .chain(discarded)
+    }
+
     /// A tile that went to another grid keeps its reading place and its unsaved settings.
     fn rekey(&mut self, from: &TileKey, to: &TileKey) {
         if let Some(tile) = self.tiles.remove(from) {
@@ -78,6 +91,11 @@ impl Loaded {
         let tabs = self.tabs.extract_if(|key, _| key.tile == *from);
         let tabs: Vec<_> = tabs.map(|(key, tab)| (to.with(&key.tab), tab)).collect();
         self.tabs.extend(tabs);
+        self.resume = self.resume.take().map(|field| field.moved(from, to));
+        for field in self.discarded.iter().filter_map(std::rc::Weak::upgrade) {
+            let moved = field.borrow().clone().moved(from, to);
+            field.replace(moved);
+        }
         let edits = std::mem::take(&mut self.edits).into_iter();
         self.edits = edits
             .map(|(field, edit)| (field.moved(from, to), edit))
@@ -251,12 +269,15 @@ fn follow(root: &mut SplatRoot) {
         tiles_hidden(root);
         return;
     }
-    let loaded = state.loaded();
+    let loaded = state.loaded.get_or_insert_default();
     if loaded.seen.replace(revision) == Some(revision) {
         return;
     }
     for (from, to) in std::mem::take(&mut root.app.screen.moved) {
         loaded.rekey(&from, &to);
+        if let Some(form) = &mut state.form {
+            form.field = form.field.clone().moved(&from, &to);
+        }
     }
     let screen = &root.app.screen;
     if let Ok(screen) = screen.screen() {

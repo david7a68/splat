@@ -600,13 +600,18 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     // Two entries of one name: each row names its source.
     let npc = shell.world_entry("NPCs/Cinder Wolf.md", "npc", "");
     shell.reload_index(Some(npc));
+    shell.screen_reader();
     for add in ["Add tile", "Add tab"] {
         shell.click_through(&[add, "Entry"]);
         shell.type_text("cinder wolf");
         let row = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with("Cinder Wolf · ") && name.contains("Campaign")
         });
-        shell.click(&row.expect("the campaign's own"));
+        let row = row.expect("the campaign's own");
+        refuse_pin_write(&mut shell, |shell| shell.click(&row));
+        shell.expect_accessible_toggle("Button", &row, "True");
+        shell.press("enter");
+        shell.expect_no_target("Search entries to pin", "the retry succeeded");
         assert!(
             file.read_to_string().unwrap().contains(&npc.to_string()),
             "{add}"

@@ -93,18 +93,18 @@ pub(super) fn can_leave(
         .is_none_or(|key| !super::tiles::composing_in(root, &key, window, cx))
 }
 
+/// A composition can keep the current tab. A search stays open until the add succeeds.
 pub(super) fn add(
     root: &mut SplatRoot,
     key: &TileKey,
     kind: Kind,
     window: &mut Window,
     cx: &mut gpui::App,
-) {
-    if can_leave(root, key, window, cx) {
-        let new = New::tab(&key.tile, kind);
-        let added = put(root, &key.grid, new);
-        taken(root, added);
+) -> Result<Option<TileKey>, String> {
+    if !can_leave(root, key, window, cx) {
+        return Ok(None);
     }
+    put(root, &key.grid, New::tab(&key.tile, kind)).map(Some)
 }
 
 /// Add a tile, or a tab in front of the others, and answer the tile that shows it.
@@ -345,7 +345,10 @@ pub(super) fn catalog(
                     let field = Field::AddSection(key.grid.clone(), key.tile.clone());
                     settings::open(root, field, true, window, cx);
                 }
-                Destination::Tile(key, _) => add(root, key, kind.clone(), window, cx),
+                Destination::Tile(key, _) => {
+                    let added = add(root, key, kind.clone(), window, cx);
+                    taken(root, added);
+                }
             },
         );
         let item = kit::MenuItem::new(spec.title).detail(spec.about);

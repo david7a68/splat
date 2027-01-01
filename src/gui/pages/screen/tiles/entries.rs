@@ -577,17 +577,37 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
     if !search.check(&index, one) {
         return;
     }
-    match search.replaces.clone() {
-        None => {
-            close(root, key, window, cx);
-            pin(root, key, &index, one, window, cx);
-        }
+    let result = match search.replaces.clone() {
+        None => pin(root, key, &index, one, window, cx),
         Some((tab, was)) => {
             let entry = Kind::Entry(Pin::of(&index, one));
-            match root.app.screen.set_kind(&tab, &was, entry) {
-                Ok(()) => close(root, key, window, cx),
-                Err(why) => search.refuse(&index, id, Some(Refusal::Grid(why))),
+            root.app
+                .screen
+                .set_kind(&tab, &was, entry)
+                .map(|()| Some(tab.tile))
+        }
+    };
+    if finish_pin(root, Some(key), &index, id, result, cx).is_some() {
+        close(root, key, window, cx);
+    }
+}
+
+/// A refused write belongs to the search that submitted it. Keep the selected file for retry.
+pub(crate) fn finish_pin(
+    root: &mut SplatRoot,
+    search: Option<&TileKey>,
+    index: &ContentIndex,
+    id: Uuid,
+    result: Result<Option<TileKey>, String>,
+    cx: &mut gpui::App,
+) -> Option<TileKey> {
+    match result {
+        Ok(tile) => tile,
+        Err(why) => {
+            if let Some(search) = search_at(root, search, cx) {
+                search.refuse(index, id, Some(Refusal::Grid(why)));
             }
+            None
         }
     }
 }
@@ -599,13 +619,13 @@ pub(crate) fn pin(
     one: Found,
     window: &mut Window,
     cx: &mut gpui::App,
-) {
+) -> Result<Option<TileKey>, String> {
     let tile = root.app.screen.tile(key);
     let tab = tile
         .and_then(|tile| tile.entry(index, one))
         .map(|tab| key.with(&tab.id));
     match tab {
-        Some(tab) => drop(tabs::choose(root, &tab, window, cx)),
+        Some(tab) => Ok(tabs::choose(root, &tab, window, cx).then_some(tab.tile)),
         None => tabs::add(root, key, Kind::Entry(Pin::of(index, one)), window, cx),
     }
 }
@@ -652,10 +672,10 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
     if window.modifiers().control
         && let Some(Resolved::One(one)) = found.map(|at| resolve_at(&index, at))
     {
-        match one.check(&index) {
-            Ok(()) => pin(root, &key.tile, &index, one, window, cx),
-            Err(why) => super::super::refuse(root, why),
-        }
+        let pinned = one
+            .check(&index)
+            .and_then(|()| pin(root, &key.tile, &index, one, window, cx));
+        super::super::taken(root, pinned);
         return;
     }
     lookup_for_link(root, key, window, cx, |root| match to {

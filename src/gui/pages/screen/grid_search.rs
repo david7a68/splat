@@ -38,15 +38,18 @@ fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Co
             cx.notify();
             return;
         }
-        let dest = state.dest.clone();
-        close(root, window, cx);
-        match dest {
+        let result = match state.dest.clone() {
             Destination::NewTile(grid, at) => {
                 let entry = Kind::Entry(Pin::of(&index, found));
-                super::arrange::add(root, &grid, Some(entry), at, window, cx);
+                super::placement::add(root, &grid, Some(entry), at, window, cx).map(Some)
             }
             Destination::Tile(key, _) => entries::pin(root, &key, &index, found, window, cx),
+        };
+        if let Some(tile) = entries::finish_pin(root, None, &index, id, result, cx) {
+            close(root, window, cx);
+            super::arrange::focus(root, &tile, window, cx);
         }
+        cx.notify();
     }
 }
 
