@@ -1,4 +1,5 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
+use super::keys::RunKey;
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::content::dice_text::RollLink;
 use crate::design::{HpState, hp_state, hp_word};
@@ -1570,9 +1571,11 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     } else {
         "Press for half damage, rounded down"
     };
-    let key = match run.letters_are_keys() {
-        true => " (H)",
-        false => "",
+    let key = RunKey::Half;
+    let key = if key.matches(run, view::FightAction::Half(index)) {
+        format!(" ({})", key.label())
+    } else {
+        String::new()
     };
     let id = named(format!("run-row-{}-half", p.key));
     kit::IconButton::new(id, "½", format!("Half damage for {}", p.name))
@@ -1703,24 +1706,21 @@ fn tools(
     let shown = p.shown_name();
     let armed = run.armed().filter(|armed| armed.actor == index);
     let shows = selected || armed.is_some() || kit::menu::is_open(&opener, window, cx);
-    let button = match armed {
+    let hint = RunKey::row_menu_hint(run, index);
+    let (button, hint) = match armed {
         Some(armed) => {
             let action = crate::rolls::link_label(&armed.link);
             let label = format!("Acting: {shown} · {action}");
             let spell = run.save_caster().is_some();
-            let key = if run.key_row() == index {
-                " (Shift+F10)"
-            } else {
-                ""
-            };
             let icon = if spell { icons::SPELL } else { icons::ATTACK };
-            kit::IconButton::new(id, icon, label.clone())
-                .hint(format!("{label}. More actions{key}"))
+            let hint = format!("{label}. {hint}");
+            (kit::IconButton::new(id, icon, label), hint)
         }
-        None => kit::IconButton::more(id, &shown),
+        None => (kit::IconButton::more(id, &shown), hint),
     };
     let button = button
         .row_menu(&opener, window, cx)
+        .hint(hint)
         .on_click(move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
             cx.stop_propagation();
@@ -2042,11 +2042,11 @@ fn row(
         .into_any_element()
 }
 
+// A menu has the keyboard. Its row can also differ from the one that page keys act on.
 pub(super) fn remove_item() -> kit::MenuItem {
     kit::MenuItem::new("Remove from fight")
         .removal()
         .rule_before()
-        .key("Delete")
         .detail("The Log keeps its lines")
 }
 
@@ -2135,7 +2135,7 @@ fn row_menu(
         conditions.heading_before(name)
     };
     menu = menu
-        .item(conditions.key("C").on_click(on_row(Run::conditions_for)))
+        .item(conditions.on_click(on_row(Run::conditions_for)))
         .item(kit::MenuItem::new("Edit").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::CorrectTotal);
         })))
@@ -2147,14 +2147,9 @@ fn row_menu(
         .item(kit::MenuItem::new("Note").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::Note);
         })))
-        .item(
-            kit::MenuItem::new(mark)
-                .key("Alt+C")
-                .on_click(on_row(Run::toggle_concentration)),
-        )
+        .item(kit::MenuItem::new(mark).on_click(on_row(Run::toggle_concentration)))
         .item(
             kit::MenuItem::new(turns)
-                .key("Alt+A")
                 .detail(hint)
                 .on_click(on_row(Run::toggle_turns)),
         );

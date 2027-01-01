@@ -24,16 +24,39 @@ pub enum KeyboardAt {
     Roster,
     /// A button or a menu. It borrows the keyboard from the place that the DM used last.
     Button,
-    /// A text field of the fight, or the list of conditions by key. A turn shows another creature,
-    /// so it ends this place.
+    /// The grid takes letters to find a condition. Modified commands still reach the fight.
+    Conditions,
+    /// A text field of the fight. A new turn ends this place.
     Field,
     /// A dialog or another page.
     Away,
 }
 
+impl KeyboardAt {
+    fn requested(target: &FocusTarget) -> Self {
+        match target {
+            FocusTarget::Amount | FocusTarget::TypeAmount => Self::Amount,
+            FocusTarget::Roster => Self::Roster,
+            FocusTarget::Side => Self::Side,
+            FocusTarget::Row(_, RowFocus::Conditions) => Self::Conditions,
+            _ => Self::Field,
+        }
+    }
+
+    pub fn takes_commands(self) -> bool {
+        matches!(
+            self,
+            Self::Roster | Self::Button | Self::Amount | Self::Conditions
+        )
+    }
+}
+
 #[derive(Debug)]
 pub struct Keyboard {
     now: KeyboardAt,
+    /// The place for shortcuts at the current draw or key press. Drawing never changes
+    /// where the last act began or where to return after it.
+    pub keys_at: KeyboardAt,
     /// The last of the panel, Amount and the roster. It is also what the last request gave.
     used: KeyboardAt,
     /// Amount is empty after a number that began outside it, and the DM did not leave it since.
@@ -45,6 +68,7 @@ impl Default for Keyboard {
         let (now, used) = (KeyboardAt::Button, KeyboardAt::Side);
         Self {
             now,
+            keys_at: now,
             used,
             for_words: false,
         }
@@ -110,25 +134,27 @@ impl RunPage {
         matches!(&self.focus, Some(FocusTarget::Row(owner, target)) if owner == key && *target == field)
     }
 
-    /// A letter in Amount is a key of the fight. Elsewhere beside Notes it is a word for the note.
-    pub fn letters_are_keys(&self) -> bool {
-        self.notes == NotesBeside::Closed
-            || match &self.focus {
-                Some(target) => matches!(target, FocusTarget::Amount | FocusTarget::TypeAmount),
-                None => self.keyboard.used == KeyboardAt::Amount,
-            }
+    /// Focus requested for this draw takes precedence over the previous frame.
+    pub fn show_keys_at(&mut self, at: KeyboardAt) {
+        self.keyboard.keys_at = match at {
+            KeyboardAt::Away => at,
+            _ => self.focus.as_ref().map_or(at, KeyboardAt::requested),
+        };
     }
 
     /// The draw gave the keyboard to the place that asked for it.
     pub fn focus_given(&mut self) {
         // An act of the DM gives the keyboard to Amount for the next number.
         self.keyboard.for_words &= self.focus != Some(FocusTarget::Amount);
-        self.keyboard.used = match self.focus.take() {
-            Some(FocusTarget::Amount | FocusTarget::TypeAmount) => KeyboardAt::Amount,
-            Some(FocusTarget::Side) => KeyboardAt::Side,
-            Some(FocusTarget::Roster) => KeyboardAt::Roster,
-            _ => return,
-        };
+        if let Some(request) = self.focus.take() {
+            let at = KeyboardAt::requested(&request);
+            if matches!(
+                at,
+                KeyboardAt::Amount | KeyboardAt::Roster | KeyboardAt::Side
+            ) {
+                self.keyboard.used = at;
+            }
+        }
     }
 
     /// A form, a field or a dialog closes, or a button is done: beside a panel, the keyboard goes
@@ -155,7 +181,7 @@ impl RunPage {
             KeyboardAt::Side => self.focus = None,
             // The DM comes back to the panel that is open there.
             KeyboardAt::Away if self.lookup_open => self.focus = None,
-            KeyboardAt::Field if !starts_turn => self.focus = None,
+            KeyboardAt::Field | KeyboardAt::Conditions if !starts_turn => self.focus = None,
             _ if starts_turn => self.follow_with_keyboard(),
             _ if self.lookup_open => self.give_keyboard_back(),
             _ => {}

@@ -300,6 +300,21 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("space h 9");
     assert_eq!(aim(&mut shell).1, [key_row]);
     let held = aim(&mut shell);
+    // The keyboard can leave both targets while the dock still addresses the pair.
+    shell.press("ctrl-up");
+    assert!(shell.read_run(|run| !run.is_target(run.key_row())));
+    assert_eq!(aim(&mut shell), held);
+    for (button, hint) in [
+        ("Conditions for 2 targets", "Conditions for 2 targets"),
+        (
+            "Effect on 2 targets",
+            "Effect on 2 targets, such as Bless 10 rounds",
+        ),
+    ] {
+        assert_eq!(shell.accessible("Button", button)["description"], hint);
+    }
+    shell.press("ctrl-down");
+    assert_eq!(shell.read_run(Run::key_row), key_row);
     // Letters find a condition by its name. Space goes on, and Enter ends the visit.
     shell.press("c");
     assert_eq!(panel(&mut shell), Panel::Conditions);
@@ -327,15 +342,22 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(before[0], before[1]);
     give(&mut shell, CASTER, "Frightened");
     let one = both(&mut shell);
+    shell.click("Amount");
+    shell.expect_focus("Amount");
+    assert_eq!(
+        shell.accessible("Button", "Effect on 2 targets")["description"],
+        "Effect on 2 targets, such as Bless 10 rounds (E)"
+    );
     shell.press("c");
     whole(
         &mut shell,
         &["Selected: 2 targets", "Conditions for 2 targets"],
     );
     shell.expect_words("1 of 2 targets");
+    shell.expect_accessible_focus("Blinded");
     assert_eq!(
         shell.accessible("Button", "Effect on 2 targets")["description"],
-        "Effect on 2 targets, such as Bless 10 rounds (E)"
+        "Effect on 2 targets, such as Bless 10 rounds"
     );
     shell.expect_unclipped("Other effect on 2 targets");
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
@@ -1338,6 +1360,23 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     });
     shell.click(OTHER);
     shell.right_click(WOLF);
+    assert_eq!(shell.read_run(Run::key_row), index(&mut shell, OTHER));
+    for (item, key) in [
+        ("Conditions", "C"),
+        ("Mark concentration", "Alt+C"),
+        ("Mark absent", "Alt+A"),
+        ("Remove from fight", "Delete"),
+    ] {
+        let area = shell.expect_unclipped(Query::menu(item));
+        let words: Vec<_> = shell
+            .drawn_words()
+            .into_iter()
+            .filter(|(_, bounds)| area.contains(&bounds.center()))
+            .map(|(words, _)| words)
+            .collect();
+        assert!(words.iter().any(|word| word == item), "{item}: {words:?}");
+        assert!(!words.iter().any(|word| word == key), "{key}: {words:?}");
+    }
     shell.click(Query::menu("Remove from fight"));
     shell.capture("fight-dead__03-show-the-note__1200x800");
     shell.click("Show the note");
@@ -1459,7 +1498,30 @@ fn a_concentration_save_waits_on_its_row() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.click(CASTER);
-    shell.press("alt-c 2 enter");
+    shell.screen_reader();
+    shell.press("alt-c");
+    let hint =
+        |shell: &mut Shell| shell.accessible("Button", "Concentrating")["description"].clone();
+    assert_eq!(
+        hint(&mut shell),
+        "Clear concentration (Alt+C). It records your ruling only."
+    );
+    shell.press("ctrl-up");
+    let other = shell.read_run(|run| run.keyboard_mark().unwrap());
+    assert_eq!(selected(&mut shell), CASTER);
+    assert_eq!(
+        hint(&mut shell),
+        "Clear concentration. It records your ruling only."
+    );
+    assert!(!shell.read_run(|run| run.rows()[other].concentrates()));
+    shell.press("alt-c");
+    assert!(shell.read_run(|run| run.rows()[other].concentrates()));
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.press("ctrl-z");
+    assert!(!shell.read_run(|run| run.rows()[other].concentrates()));
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.click(CASTER);
+    shell.press("2 enter");
     let at = index(&mut shell, CASTER);
     let due = |shell: &mut Shell| shell.read_run(|run| run.conc_save_dc(at));
     assert_eq!(due(&mut shell), Some(10));
@@ -5186,8 +5248,14 @@ fn keys_go_to_the_pane_that_has_them() {
             "the key shows"
         );
     };
+    shell.screen_reader();
     shell.press("ctrl-k");
     key(&mut shell);
+    let hint = |shell: &mut Shell| shell.accessible("Button", EFFECT)["description"].clone();
+    assert_eq!(
+        hint(&mut shell),
+        "Pin words to this row, such as Bless 10 rounds"
+    );
     shell.type_text("fire");
     shell.press("ctrl-enter");
     moves(&mut shell, true, "from the search of Lookup");
@@ -5208,6 +5276,10 @@ fn keys_go_to_the_pane_that_has_them() {
     // E opens Effect in the head beside Lookup, and the keyboard goes there from Amount.
     shell.click("Amount");
     shell.type_text("9");
+    assert_eq!(
+        hint(&mut shell),
+        "Pin words to this row, such as Bless 10 rounds (E)"
+    );
     let held = aim(&mut shell);
     let (from, before) = (shell.read_window(Window::focused), row_now(&mut shell));
     shell.press("e");
@@ -5252,6 +5324,10 @@ fn keys_go_to_the_pane_that_has_them() {
             shell.click_at(blank);
         }
         let before = (aim(&mut shell), panel(&mut shell));
+        assert_eq!(
+            hint(&mut shell),
+            "Pin words to this row, such as Bless 10 rounds"
+        );
         shell.type_text("he came if a");
         assert_eq!((aim(&mut shell), panel(&mut shell)), before, "{place}");
         let open = shell.read_run(|run| run.page.effect_open.clone());

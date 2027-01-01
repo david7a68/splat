@@ -4288,7 +4288,8 @@ selects its row. A roll's result goes under the states when the row is 52 px or 
 **Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
 menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
 counter offers for this row, each under a heading. Then `Conditions`, `Edit`, `Short note`, `Note`, concentration, the row's
-turns, `Read <condition>` and `Remove from fight`.
+turns, `Read <condition>` and `Remove from fight`. A right-click leaves the keyboard row in place.
+Only its menu button names Shift+F10. The open menu takes the keys, so its items omit page shortcuts.
 
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
   `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
@@ -4538,8 +4539,14 @@ goes back to the last one. An act from a dialog or from the strip on another pag
 while a panel is open there. With no panel beside the fight, the keyboard goes to Amount after an amount and after
 a turn, also from the strip. `KeyboardAt` names each place. `note_keyboard` reads it at each key and at each press
 and release of the pointer outside a menu and a dialog, before the act, because a frame shows only where the
-keyboard was. `RunPage::end_act` is the one end of an act. Beside Notes, the hints name `F` and `H` only while a
-letter is a key (`Run::letters_are_keys`).
+keyboard was. `RunPage::end_act` is the one end of an act.
+
+**Shortcuts on controls.** The dock and roster name a shortcut only when it does the same thing
+on the same row as a press (`RunKey::resolve`). A key that gives a refusal has no shortcut label.
+H answers an open save before it can change any share. Show the attack, Conditions, Effect and
+repeat keys when the fight has them, even beside Lookup. A field in Lookup or Notes keeps its
+letters. So does the Conditions grid. Beside Notes, the hints name `F` and `H` only while a letter
+is a key (`Run::letters_are_keys`).
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the

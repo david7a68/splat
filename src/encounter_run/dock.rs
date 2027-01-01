@@ -1,7 +1,7 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
 use super::rolling::{FirstUse, RowChoice, SAVE_NEEDED, Share, Usage};
-use super::{Command, FocusTarget, NotesBeside, Panel, Run};
+use super::{Command, FocusTarget, KeyboardAt, NotesBeside, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -271,10 +271,19 @@ impl Run {
         }
     }
 
-    /// A letter is a key of the fight, and no word for the note.
+    /// Beside Notes these letters start words, even if no note can receive them.
+    pub fn letters_for_note(&self) -> bool {
+        self.page.notes != NotesBeside::Closed
+            && match self.page.keyboard.keys_at {
+                KeyboardAt::Amount => self.amount_is_words(),
+                KeyboardAt::Roster | KeyboardAt::Button => true,
+                _ => false,
+            }
+    }
+
     pub fn letters_are_keys(&self) -> bool {
-        let words = self.page.notes != NotesBeside::Closed && self.amount_is_words();
-        self.page.letters_are_keys() && !words
+        let at = self.page.keyboard.keys_at;
+        at.takes_commands() && at != KeyboardAt::Conditions && !self.letters_for_note()
     }
 
     /// The number in Amount as it leaves.
@@ -1158,13 +1167,13 @@ impl Run {
                 Some(Enter::RollDamage) => "rolls the damage",
                 _ => "deals damage",
             };
-            let row = self.key_row();
-            let share = self.letters_are_keys() && self.can_toggle_half(row);
-            let share = share.then(|| {
+            let keys = self.save_keys().or_else(|| {
+                let super::view::FightAction::Half(row) = self.ruling_key(true)? else {
+                    return None;
+                };
                 let share = if self.takes_half(row) { "full" } else { "half" };
-                format!("H: {share} for {}.", self.rows()[row].shown_name())
+                Some(format!("H: {share} for {}.", self.rows()[row].shown_name()))
             });
-            let keys = self.save_keys().or(share);
             let keys = keys.map(|keys| format!(" {keys}")).unwrap_or_default();
             many.then(|| format!("{count} targets. Enter {does}.{keys}"))
         }

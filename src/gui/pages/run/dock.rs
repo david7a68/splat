@@ -1,9 +1,11 @@
 //! The selected participant's fixed controls, and the free dice.
+use super::keys::RunKey;
 use super::{measure, named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::Act;
 use crate::encounter_run::dying::Fate;
-use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
+use crate::encounter_run::view::FightAction;
+use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -396,20 +398,42 @@ pub(super) fn death_verdict(run: &Run, turn: f32) -> Option<AnyElement> {
     Some(kit::named_target(line, gpui::Role::Status, words).into_any_element())
 }
 
+/// Use the same answer for the visible key and the hint, including on a narrow card.
+fn shortcut(
+    button: kit::Button,
+    run: &Run,
+    key: RunKey,
+    click: Option<FightAction>,
+    show: bool,
+    hint: impl FnOnce(&str) -> String,
+) -> kit::Button {
+    let active = click.is_some_and(|act| key.matches(run, act));
+    let label = key.label();
+    let suffix = if active {
+        format!(" ({label})")
+    } else {
+        String::new()
+    };
+    button
+        .hint(hint(&suffix))
+        .when(show, |button| button.key_slot(label, active))
+}
+
 /// One press gives the other verdict.
 pub(super) fn overrule(run: &Run, cx: &Context<SplatRoot>) -> Option<kit::Button> {
     let strike = run.strike().filter(|strike| !strike.words().is_empty())?;
     let hits = strike.hit != Some(false);
     let (words, key) = match hits {
-        true => ("Make it a miss", "M"),
-        false => ("Make it a hit", "I"),
+        true => ("Make it a miss", RunKey::Miss),
+        false => ("Make it a hit", RunKey::Hit),
     };
+    let act = FightAction::RuleHit(!hits);
     let button = kit::Button::secondary("run-overrule", words)
         .density(Density::Read)
-        .hint(format!("Your ruling ({key}). The damage goes with it."))
-        .when(!run.page.lookup_open, |button| button.key(key))
-        .on_click(on_run(cx, move |run| run.make_it(!hits)));
-    Some(button)
+        .on_click(on_run(cx, move |run| act.apply(run)));
+    Some(shortcut(button, run, key, Some(act), true, |key| {
+        format!("Your ruling{key}. The damage goes with it.")
+    }))
 }
 
 /// One press can answer them all.
@@ -462,17 +486,18 @@ pub(super) fn amount_feedback(
             "Normal roll"
         };
         let spoken = format!("{label}. {method}");
-        let hint = format!(
-            "{spoken}. To change the target or roll with advantage or disadvantage, choose the action on the card."
-        );
-        let show_key = !run.page.lookup_open && run.page.notes == NotesBeside::Closed;
+        let act = FightAction::Repeat;
         let button = kit::Button::secondary("run-again", label)
             .density(Density::Read)
             .fit()
-            .name(spoken)
-            .hint(hint)
-            .when(show_key, |button| button.key("Alt+Enter"))
-            .on_click(on_run(cx, Run::attack_again));
+            .name(spoken.clone())
+            .on_click(on_run(cx, move |run| act.apply(run)));
+        let key = RunKey::Repeat;
+        let button = shortcut(button, run, key, Some(act), true, |key| {
+            format!(
+                "{spoken}{key}. To change the target or roll with advantage or disadvantage, choose the action on the card."
+            )
+        });
         // Use the line below the button so a narrow card keeps the target's name.
         let repeat = kit::v_flex()
             .id("run-repeat")
@@ -550,29 +575,41 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
 fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let index = run.page.selected;
     let p = &run.rows()[index];
-    let keys = !narrow && !run.page.lookup_open && run.key_row() == index;
     let open = run.page.panel == Panel::Conditions;
     let several = run.several();
     let who = several.map_or_else(
         || "this participant".to_owned(),
         |count| format!("{count} targets"),
     );
+    let act = FightAction::Conditions(index);
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
         .name(format!("Conditions for {who}"))
-        .hint(format!("Conditions for {who} (C)"))
-        .when(keys, |button| button.key("C"))
         .selected(open)
         .on_click(on_run(cx, move |run| {
             if open {
                 super::panel::leave(run)
             } else {
-                run.conditions_for(run.page.selected)
+                act.apply(run)
             }
         }));
+    // When already open the button closes Conditions, while C moves into the grid.
+    let conditions = shortcut(
+        conditions,
+        run,
+        RunKey::Conditions,
+        (!open).then_some(act),
+        !narrow,
+        |key| format!("Conditions for {who}{key}"),
+    );
     let on = several.is_none() && p.concentrates();
     let action = if on { "Clear" } else { "Mark" };
+    let act = run.concentration_action(index);
+    let blocked = match act {
+        FightAction::Refuse(why) => Some(why),
+        _ => None,
+    };
     let concentration = kit::Button::quiet(
         "run-dock-conc",
         if on { "Concentrating" } else { "Concentrate" },
@@ -581,27 +618,35 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .icon(icons::CONCENTRATING)
     .density(Density::Read)
     .selected(on)
-    .blocked(several.map(|_| view::ONE_FIRST))
-    .hint(format!(
-        "{action} concentration (Alt+C). It records your ruling only."
-    ))
-    .on_click(on_run(cx, move |run| run.toggle_concentration(index)));
+    .blocked(blocked)
+    .on_click(on_run(cx, move |run| act.apply(run)));
+    let concentration = shortcut(
+        concentration,
+        run,
+        RunKey::Concentration,
+        Some(act),
+        false,
+        |key| format!("{action} concentration{key}. It records your ruling only."),
+    );
+    let act = FightAction::Effect(index);
+    let (name, hint) = match several {
+        Some(count) => {
+            let name = effect_name("Effect", count);
+            (name.clone(), name)
+        }
+        None => (
+            "Effect: words for this row".to_owned(),
+            "Pin words to this row".to_owned(),
+        ),
+    };
     let effect = kit::Button::quiet("run-dock-effect", "Effect")
         .icon(icons::PIN)
         .density(Density::Read)
-        .map(|button| match several {
-            Some(count) => {
-                let name = effect_name("Effect", count);
-                button
-                    .hint(format!("{name}, such as Bless 10 rounds (E)"))
-                    .name(name)
-            }
-            None => button
-                .name("Effect: words for this row")
-                .hint("Pin words to this row, such as Bless 10 rounds (E)"),
-        })
-        .when(keys, |button| button.key("E"))
-        .on_click(on_run(cx, |run| run.effect_for(run.page.selected)));
+        .name(name)
+        .on_click(on_run(cx, move |run| act.apply(run)));
+    let effect = shortcut(effect, run, RunKey::Effect, Some(act), !narrow, |key| {
+        format!("{hint}, such as Bless 10 rounds{key}")
+    });
     kit::button::line([conditions, concentration, effect]).pl(theme::ICON_SLOT)
 }
 

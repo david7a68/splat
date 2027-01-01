@@ -1155,6 +1155,20 @@ fn a_save_hits_each_target_by_its_own_result() {
     dice(&mut shell, &[3, 14, 3, 4]);
     shell.click_through(&[WOLF, OTHER]);
     shell.expect_unclipped(&ember_result(OTHER, "Saved (16)"));
+    shell.screen_reader();
+    let half_hint = |shell: &mut Shell, name: &str| {
+        let mark = format!("Half damage for {name}");
+        shell.accessible("Button", &mark)["description"].clone()
+    };
+    assert_eq!(shell.read_run(Run::key_row), index(&mut shell, WOLF));
+    assert_eq!(
+        half_hint(&mut shell, WOLF),
+        "Press for half damage, rounded down (H)."
+    );
+    assert_eq!(
+        half_hint(&mut shell, OTHER),
+        "Half damage, rounded down. Press for full damage."
+    );
     shell.capture("run-rolls__07-save-targets__1200x800");
     let chosen = shell.expect_unclipped(OTHER).center();
     let words = shell.texts().len();
@@ -1324,6 +1338,11 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.key_up("f");
     shell.repeat_key("h");
     shell.expect_contains("Brannoch Vale: F failed, H saved.");
+    assert_eq!(shell.read_run(Run::key_row), index(&mut shell, HERO));
+    assert_eq!(
+        half_hint(&mut shell, HERO),
+        "Press for half damage, rounded down."
+    );
     shell.press("h");
     shell.expect_contains("Iselle Marrowind: F failed, H saved.");
     whole(&mut shell, &[&*failed]);
@@ -3084,11 +3103,27 @@ fn fight_layouts() {
             ],
         );
         enter_is_on(shell, "Damage");
+        shell.expect_focus("Amount");
+        let shortcut = |shell: &mut Shell, button: &str, key: &str| {
+            let area = shell.expect_unclipped(button);
+            let mut texts = shell.texts().into_iter();
+            assert!(
+                texts.any(|(text, at)| text == key && area.contains(&at.center())),
+                "missing {key} on {button}"
+            );
+        };
+        shortcut(shell, "Make it a miss", "M");
+        if shell.size().width >= px(1920.0) {
+            shortcut(shell, "Conditions for this participant", "C");
+            shortcut(shell, "Effect: words for this row", "E");
+        }
         shell.capture_step("fight-phases__06-beside-lookup");
-        on_run(shell, |run| run.make_it(false));
+        shell.press("m");
+        shortcut(shell, "Make it a hit", "I");
         enter_is_on(shell, "Go on");
         // After the attack the actions still say whose they are.
         on_run(shell, Run::enter);
+        shortcut(shell, "id:run-again", "Alt+Enter");
         if shell.shows_text("Ember Cultist:") {
             let actor = shell.expect_text(Query::from("Ember Cultist:"));
             let action = shell.target_starting("Scorching Sickle");
