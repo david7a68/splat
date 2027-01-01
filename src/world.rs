@@ -1987,7 +1987,15 @@ fn stored_link(entry: &Entry) -> Value {
 fn picked_link(index: &ContentIndex, at: usize, multiple: bool) -> Value {
     let entry = &index.items[at].entry;
     let link = if multiple {
-        index.link_to(at).into()
+        // The picker adds a new value. A generated ID needs no display label
+        // in the property. Labels the DM wrote belong to the existing links.
+        let text = index.link_to(at);
+        if splat::content::links::Inside::whole(&text)
+            .is_some_and(|link| Uuid::parse_str(link.target) == Ok(entry.id))
+        {
+            return entry.id.to_string().into();
+        }
+        text.into()
     } else {
         stored_link(entry)
     };
