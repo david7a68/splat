@@ -2,7 +2,7 @@ use super::Button;
 use crate::Page::{self, *};
 use crate::design::{
     Acts, ResultOrder,
-    acts::{self, Choice, undo_result},
+    acts::{self, Choice, RedoPreview, undo_result},
 };
 use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
@@ -221,7 +221,7 @@ impl Site {
 enum Command<'a> {
     Find(bool, Option<Choice>),
     Refused(bool, Option<Choice>),
-    Copies(&'a dyn Fn(ResultOrder, &str, &Arc<str>)),
+    Copies(&'a dyn Fn(ResultOrder, &str, &Arc<str>, RedoPreview)),
     Take(ResultOrder, Option<(ResultOrder, String)>),
     /// Whether the store has this act, and whether it applies now.
     #[cfg(test)]
@@ -235,8 +235,8 @@ impl Command<'_> {
             Self::Refused(false, found) => *found = store(owner).refused(),
             Self::Refused(true, found) => *found = store(owner).refused_redo(),
             Self::Copies(show) => {
-                for (id, result, text) in store(owner).copies() {
-                    show(id, result, text);
+                for (id, result, text, preview) in store(owner).copies() {
+                    show(id, result, text, preview);
                 }
             }
             Self::Take(id, why) => *why = undo_result(owner, store, *id),
@@ -457,8 +457,8 @@ impl SplatRoot {
     /// A missing note or a changed canvas can hide its pane. Keep Copy in
     /// Recent actions even there, without presenting an undone act as done.
     pub(crate) fn report_redo_copies(&mut self, cx: &Context<Self>) {
-        let show = |id, result: &str, text: &Arc<str>| {
-            let line = || super::acts::redo_copy(id, result, text.clone());
+        let show = |id, result: &str, text: &Arc<str>, preview| {
+            let line = || super::acts::redo_copy(id, result, text.clone(), preview);
             super::results::report(cx, id, line, true);
         };
         let mut command = Command::Copies(&show);

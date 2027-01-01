@@ -1339,7 +1339,7 @@ fn redo_of_a_log_line_waits_for_its_note_and_keeps_unrelated_edits() {
         format!("{repair} You can also copy the text from Recent actions.")
     );
     assert_eq!(desk.read(HOB), edited);
-    let (id, _, copy) = desk.reader.acts.copies().next().unwrap();
+    let (id, _, copy, ..) = desk.reader.acts.copies().next().unwrap();
     assert_eq!((id, copy.as_ref()), (step, words));
     assert_eq!(retry(&mut desk), None);
     assert_eq!(

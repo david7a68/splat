@@ -1301,7 +1301,7 @@ impl Encounters {
             },
         );
         self.acts
-            .keep_redo(crate::design::acts::RedoWords::Retry(text.into()));
+            .keep_redo_note(crate::design::acts::RedoWords::Retry(text.into()));
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {

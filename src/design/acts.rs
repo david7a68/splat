@@ -61,6 +61,13 @@ pub enum RedoWords {
     Copy(Arc<str>),
 }
 
+/// A complete note has a name in the result. Its first lines are file properties.
+#[derive(Clone, Copy)]
+pub enum RedoPreview {
+    Excerpt,
+    Named,
+}
+
 impl RedoWords {
     fn text(&self) -> &Arc<str> {
         match self {
@@ -216,7 +223,7 @@ pub type Act<W> = Step<ResultLine<W>>;
 impl<W: ?Sized> Step<ResultLine<W>> {
     fn retry_redo(&self) -> bool {
         matches!(self.state, State::RefusedRedo { .. })
-            && matches!(self.redo_words, Some(RedoWords::Retry(_)))
+            && matches!(self.redo_words, Some((RedoWords::Retry(_), _)))
             && self.live()
             && self.waiting.is_none()
             && self.run.is_some()
@@ -257,7 +264,7 @@ pub struct ResultLine<W: ?Sized> {
     /// The result that has the next steps now, and the steps that come back with its Undo.
     handed: Option<(ResultOrder, Offers<W>)>,
     kind: Kind,
-    redo_words: Option<RedoWords>,
+    redo_words: Option<(RedoWords, RedoPreview)>,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
     run: Option<UndoFn<W>>,
@@ -267,6 +274,12 @@ impl<W: ?Sized> ResultLine<W> {
     /// Nothing changed the object after this act, so its Undo can work.
     pub fn stands(&self) -> bool {
         !self.replaced
+    }
+
+    fn keep_redo(&mut self, words: RedoWords, preview: RedoPreview) {
+        if self.kind == Kind::Swap && !words.text().is_empty() {
+            self.redo_words = Some((words, preview));
+        }
     }
 
     fn settle(&mut self) {
@@ -479,18 +492,22 @@ impl<W: ?Sized> Acts<W> {
 
     /// Give the last swap its own copy. A one-way action has no Redo to protect.
     pub fn keep_redo(&mut self, words: RedoWords) {
-        if let Some(act) = self.here.last() {
-            self.keep_redo_at(act.id, words);
+        if let Some(act) = self.here.last_mut() {
+            act.keep_redo(words, RedoPreview::Excerpt);
+        }
+    }
+
+    /// Keep every byte for Copy text. The result already names the note.
+    pub fn keep_redo_note(&mut self, words: RedoWords) {
+        if let Some(act) = self.here.last_mut() {
+            act.keep_redo(words, RedoPreview::Named);
         }
     }
 
     /// An Undo can take later words with it. Keep what actually came out.
     pub fn keep_redo_at(&mut self, id: ResultOrder, words: RedoWords) {
-        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id)
-            && act.kind == Kind::Swap
-            && !words.text().is_empty()
-        {
-            act.redo_words = Some(words);
+        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id) {
+            act.keep_redo(words, RedoPreview::Excerpt);
         }
     }
 
@@ -672,8 +689,8 @@ impl<W: ?Sized> Acts<W> {
     pub fn object_gone(&mut self, object: &str) {
         self.changed(object);
         for act in self.here.iter_mut().filter(|act| act.object == object) {
-            if let Some(RedoWords::Retry(text)) = &act.redo_words {
-                act.redo_words = Some(RedoWords::Copy(text.clone()));
+            if let Some((RedoWords::Retry(text), preview)) = &act.redo_words {
+                act.redo_words = Some((RedoWords::Copy(text.clone()), *preview));
             }
         }
     }
@@ -881,7 +898,7 @@ impl<W: ?Sized> Acts<W> {
         } else {
             let owner = act.owner.clone();
             let copies = std::mem::take(&mut act.refusal_copies);
-            if let Some(words) = &act.redo_words
+            if let Some((words, _)) = &act.redo_words
                 && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
                 && act.live()
             {
@@ -943,12 +960,13 @@ impl<W: ?Sized> Acts<W> {
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
 
-    pub fn copies(&self) -> impl Iterator<Item = (ResultOrder, &str, &Arc<str>)> {
+    pub fn copies(&self) -> impl Iterator<Item = (ResultOrder, &str, &Arc<str>, RedoPreview)> {
         self.here.iter().filter_map(|act| {
             if !matches!(act.state, State::RefusedRedo { .. }) || !act.live() {
                 return None;
             }
-            Some((act.id, act.words.as_str(), act.redo_words.as_ref()?.text()))
+            let (words, preview) = act.redo_words.as_ref()?;
+            Some((act.id, act.words.as_str(), words.text(), *preview))
         })
     }
 
