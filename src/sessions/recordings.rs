@@ -881,6 +881,9 @@ impl Sessions {
         recording: &Recording,
         settings: &ProcessingSettings,
     ) -> Option<ProcessBlock> {
+        if let Some(job) = self.job_of(&recording.path) {
+            return Some((job.progress.words(), None));
+        }
         let words = if recording.bytes.is_none() {
             "Audio removed. Restore the WAV file to process it."
         } else if self.recorder_may_write(&recording.path) {

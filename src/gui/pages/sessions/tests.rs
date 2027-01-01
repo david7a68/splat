@@ -7406,6 +7406,33 @@ fn process_read_and_add_markers() {
             shell.capture_step("recording-partial__no-audio");
             shell.click("Back to recordings");
             std::fs::rename(&away, &recording).unwrap();
+
+            // The held job writes a transcript. Put the partial text back before opening it.
+            let partial = std::fs::read(&raw).unwrap();
+            let progress = crate::processing::Progress::Transcribing { part: 2, of: 3 };
+            shell.update_and_notify(|root| root.app.sessions.simulate_job(progress));
+            std::fs::write(&raw, &partial).unwrap();
+            refresh(&mut shell);
+            shell.expect_contains("Processing · Transcribing part 2 of 3");
+            shell.click("Raw transcript");
+            shell.expect_contains("1 of 3 parts. Transcribing part 2 of 3");
+            let waiting = "One recording is processed at a time.";
+            assert!(!shell.has_text(|words| words.contains(waiting)));
+            shell.capture_step("recording-partial__processing");
+            shell.click("Back to recordings");
+
+            let other = recording.with_file_name("2025-12-31 17-00.wav");
+            let other_raw = crate::processing::transcript_path(&other);
+            std::fs::copy(&recording, &other).unwrap();
+            std::fs::write(&other_raw, partial).unwrap();
+            refresh(&mut shell);
+            let view = crate::sessions::Made::Transcript as usize;
+            shell.click(&format!("id:recording-read-{}-{view}", other.display()));
+            shell.expect_contains(&format!("1 of 3 parts. {waiting}"));
+            shell.click("Back to recordings");
+            std::fs::remove_file(other).unwrap();
+            std::fs::remove_file(other_raw).unwrap();
+            shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
         } else {
             assert!(!shell.has_text(|words| words.contains("api.openai.com")));
         }
