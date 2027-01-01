@@ -358,22 +358,20 @@ pub(super) enum Destination {
 impl Encounters {
     /// A discarded or replaced document takes its reader results with it.
     /// Call after the documents have traded places, including on Undo.
-    pub(super) fn exchange_reader_steps(&mut self, held: &mut Open) {
+    fn exchange_reader_steps(&mut self, held: &mut Open) {
         if let Some(draft) = &held.draft {
-            let owner = format!("roster:{}", draft.key);
-            if self.acts.last_step_for(Some(&owner)).is_some() {
-                self.acts.move_owner(owner, &mut held.row_acts);
-            }
+            Self::move_reader_steps(draft, &mut self.acts, &mut held.row_acts);
         }
-        self.restore_reader_steps();
+        // A note swap moves the document, but leaves its reader results in the held editor.
+        if let Some(draft) = &self.open.draft {
+            Self::move_reader_steps(draft, &mut held.row_acts, &mut self.acts);
+        }
     }
 
-    fn restore_reader_steps(&mut self) {
-        if let Some(draft) = &self.open.draft {
-            let owner = format!("roster:{}", draft.key);
-            if self.open.row_acts.last_step_for(Some(&owner)).is_some() {
-                self.open.row_acts.move_owner(owner, &mut self.acts);
-            }
+    fn move_reader_steps(draft: &Encounter, from: &mut Acts<Self>, to: &mut Acts<Self>) {
+        let owner = format!("roster:{}", draft.key);
+        if from.last_step_for(Some(&owner)).is_some() {
+            from.move_owner(owner, to);
         }
     }
 
@@ -788,8 +786,10 @@ impl Encounters {
         {
             self.drafts.put_title(id, &mut next);
         }
+        if let Some(draft) = &next.draft {
+            Self::move_reader_steps(draft, &mut next.row_acts, &mut self.acts);
+        }
         self.open = next;
-        self.restore_reader_steps();
         self.ledger.forget();
         let empty = self
             .open

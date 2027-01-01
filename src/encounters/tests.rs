@@ -2977,6 +2977,37 @@ fn reader_results_end_on_row_edit_and_recheck_the_saved_row() {
 
 #[test]
 fn a_reader_step_waits_with_the_discarded_opening() {
+    // Taking the disk version trades one document. A closed editor returns whole.
+    for leave in [false, true] {
+        let mut desk = Desk::arena();
+        let id = desk.draft().id;
+        let before = desk.draft().rows.clone();
+        let step = desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
+        let made = desk.draft().rows.clone();
+        let outside = desk.text(ARENA).replace("splat_schema:", TAGGED);
+        desk.write(ARENA, &outside);
+        desk.refuses();
+        desk.page.disk_choice(id, false);
+        assert_eq!(desk.page.acts.applied(step), None);
+        assert_eq!(desk.keys().len(), 2);
+        if leave {
+            desk.page.back();
+        }
+        assert_eq!(desk.undo("Undo discard of Arena"), None);
+        assert_eq!(desk.draft().rows, made);
+        assert_eq!(
+            desk.page.acts.applied(step),
+            Some(true),
+            "Undo must return the reader Add"
+        );
+        assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
+        assert_eq!(desk.draft().rows, before);
+        assert_eq!(desk.page.acts.next(true).unwrap().id, step);
+        assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
+        assert_eq!(desk.draft().rows, made);
+        assert_eq!(desk.text(ARENA), outside);
+    }
+
     let mut desk = Desk::arena();
     let id = desk.draft().id;
     let step = desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
