@@ -1214,7 +1214,6 @@ pub enum Reveal {
 pub struct Scenes {
     pub show_changes: bool,
     pub show_log: bool,
-    pub link_error: Option<String>,
     /// The Scene field takes the keyboard on its next draw.
     pub focus_now: bool,
     /// The open event or item link, identified by RowId::key.
@@ -1606,7 +1605,6 @@ impl Sessions {
     pub fn open_scene_field(&mut self) {
         if let Some(id) = self.selected {
             self.scene_drafts.open(id);
-            self.scenes.link_error = None;
             self.scenes.focus_now = true;
         }
     }
@@ -1614,13 +1612,11 @@ impl Sessions {
     pub fn type_scene(&mut self, session: Uuid, words: String) {
         if self.scene_drafts.open == Some(session) {
             self.scene_drafts.set_words(words);
-            self.scenes.link_error = None;
         }
     }
 
     pub fn close_scene_field(&mut self) {
         self.scene_drafts.park();
-        self.scenes.link_error = None;
     }
 
     /// The scene can be parked while the DM takes back the note that its picker created.

@@ -1559,6 +1559,57 @@ fn plan_scene_field() {
     assert_eq!(words(shell), Some(linked));
 }
 
+#[test]
+fn scene_link_keeps_its_file_and_refused_search() {
+    let mut shell = Shell::sized("plan-scene-files", Seed::Campaign, 1920., 1080.);
+    let shell = &mut shell;
+    plan_open(shell, TITLE);
+    let gate = shell.flat_note("Notes/River  Gate.md", "", "At the ford.");
+    shell.reload_index(Some(gate));
+    shell.type_in("Add a scene", "Visit");
+    shell.type_in("Link a note", "River  Gate");
+    shell.expect_contains("Notes/River  Gate.md already exists");
+    shell.expect_no_target("Create “River  Gate”", "the existing file is still listed");
+    shell.press("enter");
+    shell.click("id:plan-scene-add");
+    let check = |shell: &mut Shell| {
+        let words = note_words(shell);
+        let line = words.lines().find_map(|line| line.strip_prefix("- [ ] Visit ")).unwrap();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let target = splat::content::links::Inside::whole(line).unwrap().target;
+            let crate::world::Go::Item(at, _) = index.resolve_link(target, None) else {
+                panic!("Broken link {line}");
+            };
+            assert_eq!(Some(at), index.position(gate), "{line}");
+        });
+    };
+    check(shell);
+    shell.click("Note text");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert!(!note_words(shell).contains("Visit [["));
+    shell.press("ctrl-shift-z");
+    shell.settle();
+    check(shell);
+
+    shell.replace_in(SCENE_FIELD, "Meet the ferryman");
+    shell.type_in("Link a note", "High bell");
+    shell.expect_unclipped("Create “High bell”");
+    let path = shell.campaign().path.join("Notes/High bell.md");
+    fs::write(&path, "Outside words").unwrap();
+    shell.press("enter");
+    shell.expect_contains("High bell.md already exists");
+    shell.expect_unclipped("Find a note");
+    shell.type_text(" tower");
+    shell.expect_unclipped("Create “High bell tower”");
+    shell.press("escape");
+    shell.click("id:plan-scene-add");
+    shell.expect_in_note("- [ ] Meet the ferryman", "the link was refused");
+    assert!(!shell.shows_text("already exists"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "Outside words");
+}
+
 /// On one page or in two columns, keep writing with the last submission in sight.
 #[test]
 fn plan_scene_entry_layout() {

@@ -1459,7 +1459,8 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
 }
 
 pub fn add_scene(body: &mut String, words: &str) -> Result<Range<usize>, NotShown> {
-    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A link can name a file with two adjacent spaces.
+    let words = words.split(['\r', '\n']).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
     insert_in_plan(body, &format!("- [ ] {words}"))
 }
 

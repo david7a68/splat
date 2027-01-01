@@ -1693,6 +1693,14 @@ impl kit::PickerSource<SplatRoot> for Notes {
         root.app.lookup.index().is_some()
     }
 
+    fn unusable(&self, root: &SplatRoot, _: &Offers, name: &str, creates: bool) -> Option<gpui::SharedString> {
+        if !creates {
+            return None;
+        }
+        let index = root.app.lookup.index()?;
+        crate::world::destination(&index, name, &WorldType::NONE).err().map(Into::into)
+    }
+
     fn preselect(&self, _: &SplatRoot, found: &Offers, _: &str) -> Option<usize> {
         Some(found.enter(true))
     }
