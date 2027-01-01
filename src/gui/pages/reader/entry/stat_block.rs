@@ -27,7 +27,7 @@ pub(super) struct Prose(Vec<Step>);
 
 enum Step {
     /// The paragraph of the note, and the roll in it.
-    Action(String, Action, Option<String>),
+    Action(String, Box<Action>, Option<String>),
     Paragraph(SharedString, Option<String>),
     List {
         words: String,
@@ -74,7 +74,11 @@ impl Prose {
             };
             if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
                 let action = (plain::place_of(&all, chip), chip.clone());
-                steps.push(Step::Action(paragraph.to_owned(), action, counter));
+                steps.push(Step::Action(
+                    paragraph.to_owned(),
+                    Box::new(action),
+                    counter,
+                ));
                 continue;
             }
             steps.push(Step::Paragraph(super::prose_text(paragraph), counter));
