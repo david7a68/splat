@@ -389,11 +389,11 @@ pub const NO_CHECK_WARNING: &str =
 
 fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     let bytes = file_fault::if_there(fs::read(path)).map_err(file_fault::on_read(path))?;
-    Ok(bytes.map(|bytes| {
-        let text = String::from_utf8_lossy(&bytes);
-        let text = splat_content_ui::note_editor::normalise_line_endings(&text).into_owned();
-        (bytes, text)
-    }))
+    let Some(bytes) = bytes else { return Ok(None) };
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| format!("Save {} as UTF-8. Nothing was sent.", path.display()))?;
+    let text = splat_content::normalise_line_endings(text).into_owned();
+    Ok(Some((bytes, text)))
 }
 
 #[derive(Clone, Debug)]
@@ -497,27 +497,59 @@ impl Transcript {
         Self::parse(&read_file(&transcript_path(recording)).ok()??.1)
     }
 
+    fn split(text: &str) -> (&str, &str) {
+        let body = crate::sessions::body_of(text).trim_start_matches('\n');
+        (&text[..text.len() - body.len()], body)
+    }
+
     fn parse(text: &str) -> Option<Self> {
-        let (front, body) = text.strip_prefix("---\n")?.split_once("\n---\n")?;
-        let count = |name: &str| {
-            let mut lines = front.lines();
-            lines.find_map(|line| line.strip_prefix(name)?.parse().ok())
-        };
+        let yaml = splat_content::properties_yaml(text)?;
+        let fields: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml).ok()?;
+        let parts_done = fields.get("transcript_parts_done")?.as_u64()?;
+        let parts = fields.get("transcript_parts")?.as_u64()?;
+        if parts == 0 || parts_done > parts {
+            return None;
+        }
         Some(Self {
-            parts_done: count("transcript_parts_done: ")?,
-            parts: count("transcript_parts: ")?,
-            body: body.trim_start_matches('\n').to_owned(),
+            parts_done,
+            parts,
+            body: Self::split(text).1.to_owned(),
         })
     }
 
+    fn append(&mut self, at: u64, text: &str) {
+        let (hours, minutes, seconds) = (at / 3600, (at / 60) % 60, at % 60);
+        self.body.push_str(&format!(
+            "## {hours:02}:{minutes:02}:{seconds:02}\n\n{text}\n\n"
+        ));
+        self.parts_done += 1;
+    }
+
     fn write(&self, path: &Path, model: &str, seen: Option<&[u8]>) -> Result<Vec<u8>, String> {
-        let text = format!(
-            "---\ntranscript_parts_done: {}\ntranscript_parts: {}\ntranscript_model: {}\n---\n\n{}",
-            self.parts_done,
-            self.parts,
-            json!(model),
-            self.body
-        );
+        // Edit the same words that guard the write, including the DM's properties,
+        // comments and blank lines. Only a new file needs a new header.
+        let mut text = if let Some(bytes) = seen {
+            let old = std::str::from_utf8(bytes)
+                .map_err(|_| format!("Save {} as UTF-8.", path.display()))?;
+            let old = splat_content::normalise_line_endings(old);
+            let (header, _) = Self::split(&old);
+            crate::content::patch_fields(
+                header,
+                &[
+                    ("transcript_parts_done", Some(self.parts_done.into())),
+                    ("transcript_model", Some(model.into())),
+                ],
+            )
+            .map_err(|why| format!("{} was kept. {why}", path.display()))?
+        } else {
+            format!(
+                "---\ntranscript_parts_done: {}\ntranscript_parts: {}\ntranscript_model: {}\n---\n\n",
+                self.parts_done,
+                self.parts,
+                json!(model)
+            )
+        };
+        text.push_str(&self.body);
         match file_batch::write(path, seen, text.as_bytes()) {
             Ok(()) => Ok(text.into_bytes()),
             Err(reason) => Err(reason.words(path)),
@@ -664,9 +696,11 @@ fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
     let parts = plan.len() as u64;
     let (seen, text) = read_file(&transcript_path(recording))?.unzip();
     let saved = text.as_deref().and_then(Transcript::parse);
-    let counted = |t: &Transcript| t.parts > 0 && t.parts_done <= t.parts;
-    if text.is_some() && !saved.as_ref().is_some_and(counted) {
-        return Err("The raw transcript has no valid part count. Nothing was sent. Check the transcript before processing.".into());
+    if text.is_some() && saved.is_none() {
+        return Err(format!(
+            "Check the properties and part counts in {}. Nothing was sent.",
+            transcript_path(recording).display()
+        ));
     }
     if saved.as_ref().is_some_and(|old| old.parts != parts) {
         return Err("The recording and raw transcript have different part counts. Nothing was sent. Restore the matching files before processing.".into());
@@ -904,12 +938,7 @@ impl Run<'_> {
             // Most services answer in JSON. Some answer in plain text.
             let answer: Value = serde_json::from_str(&body).unwrap_or_default();
             let text = answer["text"].as_str().unwrap_or(&body).trim();
-            let at = layout.seconds_at(part);
-            let (hours, minutes, seconds) = (at / 3600, (at / 60) % 60, at % 60);
-            transcript.body.push_str(&format!(
-                "## {hours:02}:{minutes:02}:{seconds:02}\n\n{text}\n\n"
-            ));
-            transcript.parts_done += 1;
+            transcript.append(layout.seconds_at(part), text);
             seen = Some(request.write_transcript(&transcript, model, seen.as_deref())?);
         }
         Ok(transcript.body)
@@ -1277,13 +1306,20 @@ mod simulated {
     }
 
     pub(super) fn run(request: &Request, approved: AudioPlan) -> Result<Option<String>, String> {
-        let start = read_start(request, approved)?;
-        let transcript = Transcript {
-            parts_done: 1,
-            parts: 1,
-            body: "## 00:00:00\n\nThe wolves came out of the ash at dusk.\n\n".into(),
-        };
-        request.write_transcript(&transcript, "test", start.seen.as_deref())?;
+        let Start {
+            layout,
+            plan,
+            mut transcript,
+            mut seen,
+            ..
+        } = read_start(request, approved)?;
+        for part in plan.into_iter().skip(transcript.parts_done as usize) {
+            transcript.append(
+                layout.seconds_at(part),
+                "The wolves came out of the ash at dusk.",
+            );
+            seen = Some(request.write_transcript(&transcript, "test", seen.as_deref())?);
+        }
         let mut results = Results {
             request,
             kept: Vec::new(),
@@ -1603,6 +1639,9 @@ mod tests {
         assert!(!text.contains("splat_"), "no catalogue entry");
         fs::write(&raw, text.replace('\n', "\r\n")).unwrap();
         assert_eq!(Transcript::read(&recording), Some(started));
+        let mine = "tags: [bridge] # keep this\nnotes: |\n  A ford.\n  At dusk.\n";
+        let edited = text.replacen("---\n", &format!("---\n{mine}"), 1);
+        fs::write(&raw, edited.replace('\n', "\r\n")).unwrap();
         let (url, seen) = serve(vec![
             speech("Second part."),
             speech("Third part."),
@@ -1617,6 +1656,11 @@ mod tests {
         assert!(sent[1].1.contains("Second part.") && sent[1].1.contains("Emberfall Marches"));
         assert!(!sent[1].1.contains("Corrected by the DM."));
         let whole = read(&raw);
+        assert!(
+            whole.contains(mine),
+            "Continue must keep the DM’s properties"
+        );
+        assert!(!sent[2].1.contains("A ford."), "properties stay local");
         assert!(whole.contains("## 00:00:00\n\nCorrected by the DM.\n\n## 00:10:00\n\nSecond"));
         assert!(whole.contains("## 00:20:00\n\nThird part.") && !whole.contains('\r'));
         assert_eq!(transcript_short_of(&recording), None);
@@ -1648,6 +1692,26 @@ mod tests {
         let late = Transcript::default().write(&raw, "model", Some(&bytes));
         assert!(late.unwrap_err().contains("night.transcript.md"));
         assert_eq!(read(&raw), "Notes with no part counts.");
+    }
+
+    #[test]
+    fn ambiguous_or_unreadable_transcripts_stop_before_speech() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request(dir.path(), "", Provider::Anthropic);
+        let raw = transcript_path(&request.recording);
+        let header = "---\ntranscript_parts_done: 0\ntranscript_parts: 1\n";
+        for bytes in [
+            format!("{header}transcript_parts_done: 1\n---\n\nNotes.").into_bytes(),
+            [format!("{header}---\n\nNotes.").as_bytes(), &[0xff]].concat(),
+        ] {
+            fs::write(&raw, &bytes).unwrap();
+            let error = run(&request, &|step| assert_eq!(step, Progress::Reading)).unwrap_err();
+            assert!(
+                error.contains("night.transcript.md") && error.contains("Nothing was sent"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&raw).unwrap(), bytes);
+        }
     }
 
     #[test]
