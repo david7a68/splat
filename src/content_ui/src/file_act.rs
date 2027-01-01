@@ -496,20 +496,20 @@ pub fn reorder_blocks<'a>(
 #[derive(Debug)]
 pub enum Refusal {
     Disk(file_batch::Refusal),
-    Reason(String),
+    ReadOnly(ReadOnly),
 }
 
 impl Refusal {
     pub fn save_words(self) -> Option<String> {
         match self {
-            Self::Reason(words) => Some(words),
+            Self::ReadOnly(why) => Some(why.reason()),
             Self::Disk(error) => error.fault("").map(|fault| not_saved_because(&fault)),
         }
     }
 
     pub(crate) fn words(self, path: &Path) -> String {
         match self {
-            Self::Reason(words) => words,
+            Self::ReadOnly(why) => why.reason(),
             Self::Disk(error) => error.words(path),
         }
     }
@@ -526,7 +526,7 @@ pub(crate) fn writable(root: Option<&Path>, path: &Path) -> Result<(), Refusal> 
         return Err(Refusal::Disk(file_batch::Refusal::Io(failed)));
     }
     match ReadOnly::of(root.unwrap_or(path), path) {
-        Some(read_only) => Err(Refusal::Reason(read_only.reason())),
+        Some(read_only) => Err(Refusal::ReadOnly(read_only)),
         None => Ok(()),
     }
 }

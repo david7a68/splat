@@ -419,7 +419,8 @@ fn source(
         }
         TextState::Writing => {
             let read_only = view.read_only.filter(|_| editable);
-            source.notice = read_only.map(|words| (kit::Tone::Warning, words.to_owned()));
+            source.notice =
+                read_only.map(|why| (kit::Tone::Warning, why.draft_warning().to_owned()));
         }
     }
     source.words = Words::Live(view.snapshot);

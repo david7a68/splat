@@ -990,7 +990,7 @@ impl PendingEdits {
             Entry::parse(&path, &after)?;
             let file = note_path(&root, &path)?;
             writable(Some(&root), &file).map_err(|e| match e {
-                crate::file_act::Refusal::Reason(why) => format!("{path}: {why}"),
+                crate::file_act::Refusal::ReadOnly(why) => format!("{path}: {}", why.reason()),
                 e => e.note_words(&path),
             })?;
             changes.push(Change {

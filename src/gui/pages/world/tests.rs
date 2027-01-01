@@ -6811,6 +6811,12 @@ fn world_table_rolls_with_no_marker() {
     let writable = std::fs::metadata(&keepers_path).unwrap().permissions();
     let mut locked = writable.clone();
     locked.set_readonly(true);
+    // The write sees the lock before the reader's next permission check.
+    shell.settle();
+    shell.update_app(|app| {
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        assert_eq!(app.world_notes.poll(later), crate::lookup::Changed::Nothing);
+    });
     std::fs::set_permissions(&keepers_path, locked.clone()).unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
@@ -6833,7 +6839,23 @@ fn world_table_rolls_with_no_marker() {
     );
     shell.capture("world-refused-redo__log-read-only__960x1080");
     shell.clip("other".to_owned());
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    let at = shell.expect_unclipped("Copy text").center();
+    shell.mouse(harness::MouseInput::Down, at, Default::default());
+    let poll = |shell: &mut Shell| {
+        shell.update_app(|app| app.world_notes.check_next_poll());
+        shell.settle();
+    };
+    poll(&mut shell);
+    let button = shell.bounds("Copy text");
+    shell.release(at);
+    assert!(
+        button.is_some_and(|button| button.contains(&at)),
+        "Copy must stay under the pointer through the permission check"
+    );
+    shell.expect_unclipped("Window results");
+    one_refusal(&mut shell);
+    shell.expect_words("Changes stay in your local draft.");
     shell.expect_clipboard(
         &copied,
         "the Log line remains available while the file is locked",
@@ -6853,6 +6875,10 @@ fn world_table_rolls_with_no_marker() {
 
     // The same refusal still needs the keyboard notice when the reader is hidden.
     std::fs::set_permissions(&keepers_path, locked).unwrap();
+    // This time the poll sees the lock before Redo.
+    let warning = "This file is read only. Changes stay in your local draft.";
+    poll(&mut shell);
+    shell.expect_words(warning);
     shell.click("Party");
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
@@ -6863,9 +6889,20 @@ fn world_table_rolls_with_no_marker() {
         Some(advice)
     );
     assert_eq!(read_note(&keepers_path), unlogged);
-    std::fs::set_permissions(&keepers_path, writable).unwrap();
     shell.click("World");
     shell.show_note(keepers);
+    one_refusal(&mut shell);
+    shell.expect_words("Changes stay in your local draft.");
+    // Lookup shares the text but does not show World's refusal.
+    look_up(&mut shell, "Bell Keepers");
+    shell.expect_words(warning);
+    shell.click("Close Lookup");
+    one_refusal(&mut shell);
+    shell.click("Dismiss this message");
+    shell.expect_words(warning);
+    assert!(!shell.shows_text(advice));
+    std::fs::set_permissions(&keepers_path, writable).unwrap();
+    poll(&mut shell);
     let campaign = shell.campaign().id;
     shell.update(|root, window, cx| {
         let editor = root.pages.world.jump.editor(campaign, keepers);

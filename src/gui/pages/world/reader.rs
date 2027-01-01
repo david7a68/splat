@@ -1092,7 +1092,14 @@ fn stopped_save(
     }
     let message = match (view.state, view.read_only) {
         (TextState::Conflict { disk, seen_at }, _) => Err((disk, seen_at)),
-        (TextState::Writing, Some(words)) => Ok(warning(words)),
+        (TextState::Writing, Some(why)) if host.reader(root).explains_permission(item, why) => {
+            let detail = kit::secondary_text("Changes stay in your local draft.");
+            return Stopped {
+                message: Some(detail.into_any_element()),
+                compared: None,
+            };
+        }
+        (TextState::Writing, Some(why)) => Ok(warning(why.draft_warning())),
         (TextState::Failed(words), _) if !root.has_draft_warning(campaign, id) => {
             let retry = host.id("world-text-retry");
             let retry = SplatRoot::retry_text(retry, campaign, id, cx);
