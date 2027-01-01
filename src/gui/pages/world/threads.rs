@@ -61,7 +61,7 @@ impl Fields {
         };
         self.acts
             .discarded(object(key), name, move |fields: &mut Self| {
-                if fields.open.contains_key(&key) {
+                if matches!(fields.open.get(&key), Some(Field::Edited(_))) {
                     return Err("Save or discard the new thread first.".into());
                 }
                 fields.open.insert(key, Field::Edited(words.clone()));
@@ -149,8 +149,13 @@ impl super::State {
 }
 
 /// Writes a session's threads of a note.
-fn change(root: &mut SplatRoot, index: &ContentIndex, (_, note, session): Key, edit: Edit) -> bool {
-    root.app.sessions.change_thread(index, session, note, edit)
+fn change(root: &mut SplatRoot, index: &ContentIndex, key: Key, edit: Edit) {
+    let adding = matches!(edit, Edit::Add(_));
+    if root.app.sessions.change_thread(index, key.2, key.1, edit) && adding {
+        let fields = &mut root.pages.world.threads;
+        fields.acts.changed(object(key));
+        fields.open.remove(&key);
+    }
 }
 
 fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
@@ -159,9 +164,8 @@ fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
         .open
         .get(&key)
         .and_then(|field| field.words(index, key.1))
-        && change(root, index, key, Edit::Add(words))
     {
-        root.pages.world.threads.open.remove(&key);
+        change(root, index, key, Edit::Add(words));
     }
 }
 
@@ -214,7 +218,7 @@ pub(super) fn render(
     if key.is_none() && waiting.is_empty() {
         return None;
     }
-    let name = format!("thread on {}", item.entry.name);
+    let name = format!("thread on {}", index.shown_name(at));
     let focus = root
         .pages
         .world
@@ -291,8 +295,7 @@ pub(super) fn render(
                 cx,
                 move |root| {
                     let threads = &mut root.pages.world.threads;
-                    threads.acts.changed(object(key));
-                    threads.open.insert(key, Field::Suggested);
+                    threads.open.entry(key).or_insert(Field::Suggested);
                     threads.focus = Some(key);
                 },
             ))
@@ -301,12 +304,7 @@ pub(super) fn render(
         return Some(column.child(add).into_any_element());
     };
     let words = field.words(index, id)?;
-    let name = match &threads {
-        Some(open) if root.app.sessions.shares_label(open.session) => {
-            format!("{name} in {}", open.label)
-        }
-        _ => name,
-    };
+    let name = format!("{name} in {}", threads.as_ref()?.label);
     let discard = if field.draft().is_some() {
         "Discard"
     } else {
@@ -326,7 +324,11 @@ pub(super) fn render(
         .placeholder("Link the people involved")
         .focus(focus == Some(key))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            if let Some(field) = root.pages.world.threads.open.get_mut(&key) {
+            let fields = &mut root.pages.world.threads;
+            if let Some(field) = fields.open.get_mut(&key) {
+                if matches!(field, Field::Suggested) {
+                    fields.acts.changed(object(key));
+                }
                 *field = Field::Edited(words.to_owned());
             }
         }))

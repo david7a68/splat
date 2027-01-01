@@ -3486,7 +3486,9 @@ links, and refuses when the list changed since the DM saw it. One plan (`Creatio
 place loop, also through a link that finds the new note, and a name that a note has as its name or alias. The
 search then offers no **Create by type…**. When a link of the value finds no note and its target is the new one,
 Splat makes the note and keeps the words of that link. Else the value, its Log line and the new note have one
-Undo. In both cases a later change of the note with the link ends the Undo.
+Undo. Give back the linked form on Undo, including a name typed in the picker unless the original
+link already keeps that name. If the source has a new linked form, keep it and both files until the
+DM creates or discards that form. In both cases a later change of the note with the link ends the Undo.
 
 `part_of` is **Member of** on an NPC and **Part of** on other notes, also in the Log and in results. An
 organization shows **Add member** also with an empty list. It writes the NPC's Member of, and the result shows
@@ -3622,7 +3624,10 @@ excerpts and say `Updating…`.
 
 **Open threads** lists the open tasks of the session in play that link to this note. World can tick a task and
 add one with **Add thread…**. A story also offers `Add to <session>`. Lookup only shows them. The suggested
-link alone starts no draft. Keep the DM’s words, even when they match that link. An unfinished thread
+link alone starts no draft. Opening or closing the suggestion keeps Undo of a discard until the DM
+edits or saves a new thread for the same note and session. Name both in each discard. Name the task
+and session in the result and Undo for adding or completing a thread.
+Keep the DM’s words, even when they match that link. An unfinished thread
 stays with its note and its session. The draft menu names both. When two sessions have the same
 number and title, include their paths from the sessions folder in the menu, the thread source, the
 earlier draft, its help and the discard result. Choosing a draft in play puts the keyboard in its field.
@@ -3685,14 +3690,19 @@ the list. Follow the top row through a return or an edit. Keep the list at the s
 ### New notes and NPCs
 
 The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its field.
-It shows the folder, then the file, and the campaign's own template before the DM creates the note. A missing name
+It shows the folder, then the file, and the campaign's own template before the DM creates the note.
+If the last read failed, show why above the form or generated NPC and say that later edits may stay
+in a draft. **Try again** reads the files and keeps the form. A missing name
 is a fault only after the DM typed or tried to create the note. Say a fault of the name once, above the buttons.
 Suggest the place that the list keeps to first, then the place of the note that is open. A storyline and an organization
 start with no place. A new place for the value Place stands in the place that holds the old one. The result says
 where a note was made: `Made “<name>” in <place>.` A note without a type has no place.
 For a path that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the
 form, and the link `Unsaved note <name>` in the header brings it back. One form exists at a time: `Create or
-discard this note to start another.` The new note opens with the caret in its text.
+discard this note to start another.` Changing or clearing the suggested Place also keeps the form.
+The new note opens with the caret in its text. Undo of a note made here or named in Lookup gives
+back the form in World. When another note is open, leave it open and show the returned form under
+**Unsaved note**. If a form already waits, keep both it and the file until the DM frees the form.
 
 **Generate NPC** makes a card at once with a name, look, manner and want. World, Lookup and the note editor draw
 it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Reroll all** makes a new person.

@@ -226,59 +226,7 @@ struct GroupsKept {
     best: Option<RoaringBitmap>,
 }
 
-/// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct NewForm {
-    /// Tells the fields of this form from those of the form before it.
-    pub id: Uuid,
-    pub kind: String,
-    pub name: String,
-    pub note_type: String,
-    pub place: Option<SuggestedPlace>,
-    /// The name that Splat put there.
-    #[serde(skip)]
-    given: String,
-    #[serde(skip)]
-    focus_name: bool,
-    /// The DM asked for the note without a name.
-    #[serde(skip)]
-    pub tried: bool,
-}
-
-impl NewForm {
-    fn new(kind: &str, name: &str, place: Option<SuggestedPlace>) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            kind: kind.to_owned(),
-            name: name.to_owned(),
-            note_type: String::new(),
-            place,
-            given: name.to_owned(),
-            focus_name: true,
-            tried: false,
-        }
-    }
-
-    /// Whether the DM typed in it. Such a form stays until Create or Discard.
-    pub fn touched(&self) -> bool {
-        self.name != self.given || !self.note_type.is_empty()
-    }
-
-    pub fn title(&self) -> &str {
-        match self.name.trim() {
-            "" => "New note",
-            name => name,
-        }
-    }
-
-    pub fn world_type(&self) -> WorldType {
-        WorldType::from_words(if self.kind == "note" {
-            &self.note_type
-        } else {
-            &self.kind
-        })
-    }
-}
+pub use crate::world::files::NewForm;
 
 /// A question to tick, answer or open again, by its name as the DM saw it.
 #[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -614,7 +562,6 @@ pub struct WorldPage {
     pub deleted: Option<Uuid>,
     campaign: Option<Uuid>,
     draft_editor: Editor,
-    form: Option<NewForm>,
     repairs: Vec<Repair>,
     repair_seen: u64,
     card: Option<OpenCard<GeneratedCard>>,
@@ -675,8 +622,8 @@ impl WorldPage {
         });
 
         let (claim, saved) = drafts.claim::<NewForm>(&self.draft_editor, Kind::WORLD_FORM);
-        self.form = self.form.take().or(saved);
-        let form = self.form.as_ref().filter(|form| form.touched());
+        self.files.form = self.files.form.take().or(saved);
+        let form = self.files.form.as_ref().filter(|form| form.touched());
         claim.changes(drafts, form.is_some(), || form);
 
         let (claim, saved) = drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWER);
@@ -744,7 +691,7 @@ impl WorldPage {
         self.resume_scroll = self.scroll;
         self.acts.campaign(Some(id));
         self.widened = None;
-        self.form = None;
+        self.files.form = None;
         self.repairs.clear();
         self.draft_rows.take();
         self.card = None;
@@ -923,7 +870,11 @@ impl WorldPage {
         let answers = answers
             .filter(|tick| !tick.answer.is_empty())
             .map(|tick| DraftUse::of(index, Some(tick.note), &tick.answer));
-        let place = self.form.as_ref().and_then(|form| form.place.as_ref());
+        let place = self
+            .files
+            .form
+            .as_ref()
+            .and_then(|form| form.place.as_ref());
         let card = self
             .card
             .as_ref()
@@ -979,7 +930,7 @@ impl WorldPage {
         self.reader.focus_text = None;
         self.answers.retain(|draft| !draft.tick.answer.is_empty());
         self.close_repair();
-        self.form.take_if(|form| !form.touched());
+        self.files.form.take_if(|form| !form.touched());
         self.acts.take_refusal();
         self.files.acts.take_refusal();
     }
@@ -1111,6 +1062,18 @@ impl WorldPage {
                         self.reveal = None;
                     }
                     let card = match card {
+                        Some(SavedCard::Form(form)) => {
+                            if shown
+                                && self
+                                    .files
+                                    .form
+                                    .as_ref()
+                                    .is_some_and(|current| current.id == form.id)
+                            {
+                                self.open = Open::Form;
+                            }
+                            None
+                        }
                         Some(SavedCard::Lookup(card)) => Some(card),
                         Some(SavedCard::World(card)) => {
                             self.card = Some(OpenCard::new(card));
@@ -1182,8 +1145,8 @@ impl WorldPage {
     /// Opens a new form, or the one that the DM did not finish.
     pub fn begin_form(&mut self, kind: &str, name: &str, place: Option<SuggestedPlace>) {
         self.open_held_form();
-        match &self.form {
-            None => self.form = Some(NewForm::new(kind, name, place)),
+        match &self.files.form {
+            None => self.files.form = Some(NewForm::new(kind, name, place)),
             Some(form) if form.kind != kind || !(name.is_empty() || form.name == name) => {
                 let why = "Create or discard this note to start another.";
                 self.acts.refuse(why);
@@ -1194,7 +1157,7 @@ impl WorldPage {
 
     pub fn open_held_form(&mut self) {
         self.open_view(View::Reader);
-        if let Some(form) = &mut self.form {
+        if let Some(form) = &mut self.files.form {
             form.focus_name = true;
         }
         self.open = Open::Form;
@@ -1202,34 +1165,32 @@ impl WorldPage {
 
     /// The form that waits, when the pane does not show it.
     pub fn held_form(&self) -> Option<&NewForm> {
-        self.form.as_ref().filter(|_| self.open != Open::Form)
+        self.files.form.as_ref().filter(|_| self.open != Open::Form)
     }
 
     pub fn new_form(&self) -> Option<&NewForm> {
-        self.form.as_ref().filter(|_| self.open == Open::Form)
+        self.files.form.as_ref().filter(|_| self.open == Open::Form)
     }
 
     pub fn edit_form(&mut self, edit: impl FnOnce(&mut NewForm)) {
-        if let Some(form) = &mut self.form {
+        if let Some(form) = &mut self.files.form {
             edit(form);
             self.acts.take_refusal();
         }
     }
 
     pub fn take_focus_new_name(&mut self) -> bool {
-        let form = self.form.as_mut().filter(|_| self.open == Open::Form);
+        let form = self.files.form.as_mut().filter(|_| self.open == Open::Form);
         form.is_some_and(|form| std::mem::take(&mut form.focus_name))
     }
 
     pub fn discard_form(&mut self) {
         self.leave_pane();
-        if let Some(form) = self.form.take() {
+        if let Some(form) = self.files.form.take() {
             let name = form.title().to_owned();
             self.acts.discarded(self.object("form"), name, move |page| {
-                if let Some(other) = &page.form {
-                    return Err(format!("Create or discard {} first.", other.title()));
-                }
-                page.form = Some(form.clone());
+                page.files.check_form_slot()?;
+                page.files.form = Some(form.clone());
                 page.open_held_form();
                 Ok(())
             });
@@ -1245,7 +1206,7 @@ impl WorldPage {
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex, read: IndexRead<'_>) {
-        let form = self.form.as_mut().filter(|_| self.open == Open::Form);
+        let form = self.files.form.as_mut().filter(|_| self.open == Open::Form);
         let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
             return;
         };
@@ -1260,8 +1221,8 @@ impl WorldPage {
         }
         match world::create_placed(campaign, Some(index), place, &form.name, &kind, "") {
             Ok(made) => {
-                self.form = None;
-                self.made(campaign, made, None, read);
+                let saved = self.files.form.take().map(NewForm::submitted);
+                self.made(campaign, made, saved, read);
             }
             Err(error) => self.refused_create(campaign, error),
         }
@@ -2070,7 +2031,7 @@ impl WorldPage {
             )
             && self.at.search.trim().is_empty()
             && self.at.filter.is_empty()
-            && self.form.is_none()
+            && self.files.form.is_none()
             && self.card.is_none()
             && self.answers.is_empty()
             && !self.dirty()

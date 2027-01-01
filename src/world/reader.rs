@@ -23,7 +23,14 @@ pub enum Nav {
     Show(Uuid),
 }
 
-/// A written change of one note, with the notes made for its links.
+/// A link action can create one file. The original link may already hold the name.
+#[derive(Clone)]
+pub(super) struct CreatedLink {
+    note: MadeNote,
+    draft: Option<LinkDraft>,
+}
+
+/// A written change of one note, with any file made for its link.
 #[derive(Clone)]
 pub struct Change {
     pub campaign: Uuid,
@@ -31,7 +38,7 @@ pub struct Change {
     pub undo: WriteUndo,
     pub word: String,
     pub label: String,
-    pub created: Vec<MadeNote>,
+    pub(super) created: Option<Box<CreatedLink>>,
 }
 
 impl Change {
@@ -43,13 +50,13 @@ impl Change {
             texts.guard_identity(id)?;
             crate::canvas::check_retired_id(&campaign.path, id)?;
         }
-        for made in &self.created {
-            made_unchanged(&campaign.path, made)?;
+        if let Some(created) = &self.created {
+            made_unchanged(&campaign.path, &created.note)?;
         }
         texts.undo_write(campaign, &self.path, &self.undo)?;
-        for made in &self.created {
-            made.act.undo()?;
-            texts.file_written(&campaign.path.join(&made.relative));
+        if let Some(created) = &self.created {
+            created.note.act.undo()?;
+            texts.file_written(&campaign.path.join(&created.note.relative));
         }
         Ok(())
     }
@@ -844,14 +851,7 @@ impl Reader {
                 let name = link.creation.name.clone();
                 let owner = object(campaign, note, "link");
                 self.acts.discarded(owner, &name, move |reader| {
-                    let mut links = reader.texts.links.borrow_mut();
-                    match links.entry((campaign, note)) {
-                        std::collections::btree_map::Entry::Vacant(slot) => {
-                            slot.insert(link.clone());
-                            Ok(())
-                        }
-                        _ => Err(TAKEN.into()),
-                    }
+                    reader.restore_link((campaign, note), &link, || Ok(()))
                 });
             }
             Part::Field(field) => {
@@ -931,7 +931,7 @@ impl Reader {
         let object = object(campaign.id, note, "");
         self.changed_files(&change);
         self.elsewhere.retain(|(other, _)| *other != object);
-        if change.created.is_empty() && change.ids() == Some((note, note)) {
+        if change.created.is_none() && change.ids() == Some((note, note)) {
             self.watch.forget(&object);
             let (path, mut undo) = (change.path, change.undo);
             self.acts
@@ -966,7 +966,7 @@ impl Reader {
         let made = change
             .created
             .iter()
-            .map(|made| (path(&made.relative), made.text()));
+            .map(|created| (path(&created.note.relative), created.note.text()));
         let files = std::iter::once((path(&change.path), change.undo.written())).chain(made);
         self.watch.keep(
             &object,
@@ -980,20 +980,26 @@ impl Reader {
                 let campaign = reader.campaign.clone().ok_or(NOT_SHOWN)?;
                 let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                 no_loop_back(index, note, &change.path, &change.undo)?;
-                if !change.created.is_empty() {
+                if let Some(created) = &change.created {
                     let fresh = files::fresh(&reader.texts, index)?;
                     fresh.other_campaigns.check_destination(&change.path)?;
-                    for made in &change.created {
-                        Target::made(made, &fresh)?.unused(
-                            &campaign,
-                            &fresh,
-                            &reader.texts,
-                            Some(&change.path),
-                            None,
-                        )?;
-                    }
+                    Target::made(&created.note, &fresh)?.unused(
+                        &campaign,
+                        &fresh,
+                        &reader.texts,
+                        Some(&change.path),
+                        None,
+                    )?;
                 }
-                change.undo(&reader.texts, &campaign)?;
+                let undo = || change.undo(&reader.texts, &campaign);
+                match change
+                    .created
+                    .as_ref()
+                    .and_then(|created| created.draft.as_ref())
+                {
+                    Some(link) => reader.restore_link((campaign.id, note), link, undo)?,
+                    None => undo()?,
+                }
                 reader.wrote = Some(change.undo.replaced().to_owned());
                 reader.changed_files(&change);
                 if let Some((left, back)) = change.ids()
@@ -1010,9 +1016,9 @@ impl Reader {
     fn changed_files(&mut self, change: &Change) {
         self.reload
             .add(Changed::note(change.campaign, &change.path));
-        for made in &change.created {
+        if let Some(created) = &change.created {
             self.reload
-                .add(Changed::note(change.campaign, &made.relative));
+                .add(Changed::note(change.campaign, &created.note.relative));
         }
     }
 
@@ -1248,7 +1254,7 @@ impl Reader {
         key: &str,
         to: Option<Value>,
         out: Option<(&[Value], Range<usize>)>,
-        plan: Option<PlannedNote>,
+        plan: Option<(PlannedNote, LinkDraft)>,
     ) -> Result<Option<String>, String> {
         let campaign = self.campaign.clone().ok_or(NOT_SHOWN)?;
         let index = self.index.clone().ok_or(NOT_SHOWN)?;
@@ -1275,6 +1281,7 @@ impl Reader {
         let texts = self.texts.clone();
         let (mut word, mut made) = (String::new(), None);
         let mut saved = Value::Null;
+        let (plan, draft) = plan.unzip();
         let making = plan.as_ref().and_then(PlannedNote::words);
         let written = texts.write(&campaign, &entry.path, entry.id, |now| {
             // A link joins the list as it is now. One value takes the place of what the DM saw.
@@ -1327,7 +1334,7 @@ impl Reader {
         });
         match change {
             Ok(Some(mut change)) => {
-                change.created.extend(made);
+                change.created = made.map(|note| Box::new(CreatedLink { note, draft }));
                 self.wrote = Some(change.undo.written().to_owned());
                 Ok(Some(self.record_field(
                     &campaign,
@@ -1358,7 +1365,7 @@ impl Reader {
         key: &str,
         to: Option<Value>,
         out: Option<(&[Value], Range<usize>)>,
-        plan: Option<PlannedNote>,
+        plan: Option<(PlannedNote, LinkDraft)>,
     ) -> Result<(), String> {
         let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         self.link(&index.items[at], key, to, out, plan)?;
@@ -1517,7 +1524,7 @@ impl Reader {
                 self.change(key, Some(link), None, None)
             }
             PickAct::Clear => self.change(key, None, None, None),
-            PickAct::Create(new) => match self.create(key, new) {
+            PickAct::Create(new) => match self.create(key, new, false) {
                 Ok(()) => Ok(()),
                 Err(CreateError::Other(why)) => Err(why),
                 Err(CreateError::Template(..)) => return true,
@@ -1532,6 +1539,22 @@ impl Reader {
     pub fn link_draft(&self, note: Uuid) -> Option<LinkDraft> {
         let owner = (self.campaign.as_ref()?.id, note);
         self.texts.links.borrow().get(&owner).cloned()
+    }
+
+    /// Reserve the shared draft before removing a file. A refusal changes neither.
+    fn restore_link(
+        &self,
+        owner: (Uuid, Uuid),
+        link: &LinkDraft,
+        undo: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut links = self.texts.links.borrow_mut();
+        let std::collections::btree_map::Entry::Vacant(slot) = links.entry(owner) else {
+            return Err(TAKEN.into());
+        };
+        undo()?;
+        slot.insert(link.clone());
+        Ok(())
     }
 
     fn take_link(&self, note: Uuid) -> Option<LinkDraft> {
@@ -1574,7 +1597,7 @@ impl Reader {
         if self.showing() == Some(note)
             && let Some(link) = self.link_draft(note)
         {
-            match self.create(link.key, link.creation) {
+            match self.create(link.key, link.creation, true) {
                 Ok(()) => drop(self.take_link(note)),
                 Err(CreateError::Other(why)) => self.acts.refuse(why),
                 Err(CreateError::Template(..)) => {} // The draft shows the current reason.
@@ -1598,18 +1621,29 @@ impl Reader {
 
     /// Makes the note that the value names. A link that finds it as it stands keeps its words, and
     /// then only the new file is written.
-    fn create(&mut self, key: &str, new: FieldCreation) -> Result<(), CreateError> {
+    fn create(
+        &mut self,
+        key: &'static str,
+        new: FieldCreation,
+        from_form: bool,
+    ) -> Result<(), CreateError> {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let entry = &index.items[at].entry;
+        let draft = LinkDraft {
+            source: entry.name.clone(),
+            key,
+            creation: new,
+        };
         let (link, plan) =
-            PlannedNote::of(&campaign, &index, (entry.id, key), new).inspect_err(|why| {
-                if matches!(why, CreateError::Template(..)) {
-                    self.reload.add(Changed::templates(campaign.id));
-                }
-            })?;
+            PlannedNote::of(&campaign, &index, (entry.id, key), draft.creation.clone())
+                .inspect_err(|why| {
+                    if matches!(why, CreateError::Template(..)) {
+                        self.reload.add(Changed::templates(campaign.id));
+                    }
+                })?;
         if let Some(link) = link {
             return self
-                .change(key, Some(link.into()), None, Some(plan))
+                .change(key, Some(link.into()), None, Some((plan, draft)))
                 .map_err(Into::into);
         }
         let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
@@ -1620,6 +1654,12 @@ impl Reader {
             .map(|place| format!(" It is in {place}."));
         let made = plan.make(&self.texts, &campaign)?;
         let place = place.unwrap_or_default();
+        // A one-click repair of an existing link leaves its original name in the note.
+        let in_value = held(entry, key)
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|words| words.contains(&draft.creation.name));
+        let draft = (from_form || !in_value).then_some(draft);
         let change = Change {
             campaign: campaign.id,
             path: entry.path.clone(),
@@ -1629,7 +1669,7 @@ impl Reader {
                 made.name, made.relative
             ),
             label: format!("Undo create {}", made.name),
-            created: vec![made],
+            created: Some(Box::new(CreatedLink { note: made, draft })),
         };
         self.record(&campaign, entry.id, change, Redo::NoWords);
         self.picker = None;

@@ -960,6 +960,23 @@ fn world_list_and_new_npc() {
     shell.settle();
     assert!(file.exists(), "the loot link still needs this note");
     shell.update_app(|app| app.encounters.edit_encounter(|draft| draft.loot.clear()));
+    // A second form now waits behind the open storyline.
+    shell.update_app(|app| {
+        let page = &mut app.world_page;
+        page.begin_form("note", "", None);
+        page.edit_form(|form| form.name = "The later letter".into());
+        page.leave_pane();
+    });
+    shell.click(undo);
+    shell.settle();
+    assert!(
+        file.exists(),
+        "Undo must have room to return the original form"
+    );
+    shell.read_app(|app| {
+        assert_eq!(app.world_page.held_form().unwrap().name, "The later letter");
+    });
+    shell.update_app(|app| app.world_page.discard_form());
     shell.click(undo);
     shell.settle();
     shell.read_app(|app| {
@@ -968,6 +985,9 @@ fn world_list_and_new_npc() {
         assert!(index.position(story).is_some());
         assert!(app.world_page.reader.unsaved(story));
         assert_eq!(app.world_page.at.note, Some(story));
+        let restored = app.world_page.held_form().expect("Undo returned the form");
+        assert_eq!(restored.name, "The guild");
+        assert_eq!(restored.note_type, "quest");
     });
     shell.click("Close Lookup");
 }
@@ -975,6 +995,44 @@ fn world_list_and_new_npc() {
 #[test]
 fn world_opens_its_new_note_after_a_failed_read() {
     first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::BeforeForm);
+}
+
+#[test]
+fn retrying_the_read_keeps_the_world_creation_form() {
+    let layout = harness::layouts("world-create-warning", Seed::World, |shell| {
+        shell.show_page(Page::World);
+        shell.expect_index();
+        let campaign = shell.campaign();
+        let manifest = campaign.path.join("Campaign.md");
+        let own = read_note(&manifest);
+        let other = own.replace(&campaign.id.to_string(), &Uuid::from_u128(42).to_string());
+        std::fs::write(&manifest, other).unwrap();
+        shell.update_app(|app| app.lookup.check_files());
+        shell.settle();
+        shell.press("ctrl-n");
+        shell.expect_contains("Later edits may stay in a draft.");
+        shell.expect_contains("different ID");
+        shell.type_text("Wind beacon");
+        let retry = shell.expect_unclipped("Try again");
+        let name = shell.expect_unclipped("Name");
+        assert!(retry.bottom() <= name.top());
+        shell.expect_unclipped("Create note");
+        shell.capture_layout("world-create-warning");
+        std::fs::write(&manifest, own).unwrap();
+        shell.click("Try again");
+        shell.settle();
+        shell.expect_no_target(
+            "id:world-creation-retry",
+            "a successful read ends the warning",
+        );
+        shell.read_app(|app| assert_eq!(new_name(app), "Wind beacon"));
+        assert!(!campaign.path.join("Notes/Wind beacon.md").exists());
+        (retry.top(), name.size.width)
+    });
+    // More width gives the reason fewer lines, up to the measure of the form.
+    assert!(layout.minimum.0 >= layout.compact.0 && layout.compact.0 >= layout.desktop.0);
+    assert!(layout.minimum.1 <= layout.compact.1 && layout.compact.1 <= layout.desktop.1);
+    assert_eq!(layout.desktop.1, layout.full_4k.1);
 }
 
 #[test]
@@ -1062,6 +1120,11 @@ fn first_words_after_a_failed_read(host: super::reader::Host, sync: ManifestChan
     };
     if sync != ManifestChange::BeforeForm {
         replace(&mut shell);
+    }
+    if host == Host::World && sync != ManifestChange::BeforeCheck {
+        shell.expect_contains("Later edits may stay in a draft.");
+        shell.expect_contains("different ID");
+        shell.expect_unclipped(&create);
     }
     shell.click(&create);
     shell.settle();
@@ -7191,6 +7254,15 @@ fn a_linked_note_is_made_only_by_create() {
     write(&mut shell, "# Fog\n\nNo one waits.\n");
     shell.click(undo);
     assert!(!made.exists());
+    shell.settle();
+    let restored = shell
+        .read_app(|app| app.world_page.reader.link_draft(watch))
+        .unwrap();
+    assert_eq!(restored.key, "leader");
+    assert_eq!(restored.creation.name, "Nerava");
+    assert_eq!(restored.creation.kind.as_str(), "captain");
+    assert_eq!(restored.creation.place, Some(quay));
+    shell.expect_unclipped("Create and link");
 }
 
 #[test]
@@ -9230,8 +9302,8 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_world_note(ira, "the thread has words now");
     shell.expect_words("Kept the draft open because it had unsaved changes.");
-    shell.click("Discard thread on Ira");
-    shell.click("Undo discard of thread on Ira");
+    shell.click("Discard thread on Ira in Session 1: Fog");
+    shell.click("Undo discard of thread on Ira in Session 1: Fog");
     show(&mut shell, esen);
     shell.expect_no_target("Thread", "Ira's thread is Ira's");
     let mut shell = shell.reopen(NAME);
@@ -9257,6 +9329,17 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.reload_index(None);
     shell.open_draft(DAY);
     shell.expect_focus("Thread");
+    let restore = "Undo discard of thread on Ira in Session 2: Daybreak";
+    shell.click("Discard thread on Ira in Session 2: Daybreak");
+    shell.click("Add thread…");
+    shell.press("escape");
+    shell.expect_unclipped(restore);
+    shell.click_through(&["Add thread…", "Cancel thread on Ira in Session 2: Daybreak"]);
+    shell.expect_unclipped(restore);
+    shell.click_through(&["Add thread…", restore]);
+    shell.expect_focus("Thread");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(later));
     shell.open_draft(FOG);
     shell.expect_focus(COPY_FOG);
     shell.press("enter");
@@ -9302,12 +9385,52 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.click_through(&["DM screen", "Resume session"]);
     shell.open_draft("Thread · Esen · Session 1: Fog · World");
     shell.press("escape");
-    shell.expect_unclipped("Discard thread on Esen");
-    shell.click("Discard thread on Esen");
-    shell.click("Undo discard of thread on Esen");
+    shell.expect_unclipped("Discard thread on Esen in Session 1: Fog");
+    shell.click("Discard thread on Esen in Session 1: Fog");
+    shell.click("Undo discard of thread on Esen in Session 1: Fog");
     shell.clip("other".to_owned());
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some(link.as_str()));
+
+    // A real edit replaces the discard.
+    let discard = "Discard thread on Esen in Session 1: Fog";
+    let undo = "Undo discard of thread on Esen in Session 1: Fog";
+    let reopen = |shell: &mut Shell| {
+        shell.click_through(&[discard, "Add thread…"]);
+        shell.expect_unclipped(undo);
+        shell.read(|root| {
+            let acts = &root.pages.world.threads.acts;
+            acts.newest_first()
+                .find(|act| act.undo.as_deref() == Some(undo))
+                .expect("the discarded words still have an Undo")
+                .id
+        })
+    };
+    let edited = reopen(&mut shell);
+    shell.replace_in("Thread", "[[Esen]] sails with [[Ira]].");
+    shell.expect_no_target(undo, "Esen has a new draft");
+    assert!(shell.read(|root| root.pages.world.threads.acts.applied(edited).is_none()));
+    shell.click("Save thread");
+    shell.settle();
+    show(&mut shell, ira);
+    for task in ["Ira owes a chart.", "Esen sails with Ira."] {
+        shell.click(&format!("Complete {task}"));
+        shell.settle();
+    }
+    shell.click("Recent actions");
+    for task in ["Ira owes a chart.", "Esen sails with Ira."] {
+        shell.expect_unclipped(&format!("Undo tick thread “{task}” in Session 1: Fog"));
+    }
+    shell.press("escape");
+    show(&mut shell, esen);
+    shell.click("Add thread…");
+    shell.replace_in("Thread", "[[Esen]] stays ashore.");
+    let submitted = reopen(&mut shell);
+    shell.click("Save thread");
+    shell.settle();
+    shell.expect_bounds("Complete Esen", "the suggested link was saved");
+    shell.expect_no_target(undo, "saving also replaces the discard");
+    assert!(shell.read(|root| root.pages.world.threads.acts.applied(submitted).is_none()));
 }
 
 #[test]
@@ -9500,12 +9623,13 @@ fn world_continuity() {
     };
     shell.click(complete);
     followed(&mut shell, "- [x]");
+    shell.expect_contains("Completed “Ira promised Esen a chart.” in Session 4: The chart.");
     let saved = read_note(&fourth);
     assert!(
         saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
         "completion keeps the live draft: {saved}"
     );
-    shell.click_starting("Undo tick thread");
+    shell.click("Undo tick thread “Ira promised Esen a chart.” in Session 4: The chart");
     followed(&mut shell, "- [ ]");
     assert_eq!(
         read_note(&fourth),
@@ -9529,11 +9653,12 @@ fn world_continuity() {
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
     shell.press("ctrl-s");
     followed(&mut shell, "will take");
+    shell.expect_contains("Added “Ira will take Esen to the beacon.” in Session 4: The chart.");
     let added = "Complete Ira will take Esen to the beacon.";
     shell.show_note(pilot);
     shell.expect_bounds(added, "a new thread appears on both entries");
     shell.show_note(keeper);
-    shell.click_starting("Undo add thread");
+    shell.click("Undo add thread “Ira will take Esen to the beacon.” in Session 4: The chart");
     followed(&mut shell, "- [x]");
     shell.expect_no_target(added, "the addition was undone");
     assert_eq!(read_note(&fourth), saved);
@@ -10888,6 +11013,33 @@ fn a_new_place_is_not_made_in_the_place_that_was_left() {
         shell.read_app(|app| proposed_place(app).map(str::to_owned)),
         None
     );
+    shell.click("Cancel");
+    shell.type_in("Search the world", "Tess");
+    shell.choose_menu("New ▾", "NPC…");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", Some("Low Quay")))));
+    shell.type_in("Place for new note", "Harbor");
+    shell.press("enter");
+    shell.expect_focus("Place for new note");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", Some("Harbor")))));
+    shell.press("escape");
+    shell.expect_target("Unsaved note Tess", "Escape after changing Place");
+    shell.click("Unsaved note Tess");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", Some("Harbor")))));
+    shell.click("Clear place");
+    shell.expect_focus("Place for new note");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", None))));
+    shell.press("escape");
+    shell.expect_target("Unsaved note Tess", "Escape after clearing Place");
+    shell.click("Unsaved note Tess");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", None))));
+    shell.click("Create NPC");
+    shell.settle();
+    shell.click("Undo create Tess");
+    shell.settle();
+    shell.expect_focus("Name");
+    shell.read_app(|app| assert_eq!(form(app), Some(("Tess", "", None))));
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved note Tess");
 }
 
 /// The DM crops a portrait in another program and saves it under the same name.

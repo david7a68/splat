@@ -105,9 +105,23 @@ fn creation(
         return div().into_any_element();
     };
     let leave = kit::on_act(cx, |root| root.app.world_page.leave_pane());
+    let warning = root.app.lookup.error.as_ref().map(|why| {
+        let retry = kit::Button::secondary("world-creation-retry", "Try again")
+            .on_click(kit::clicked(cx, |root| root.app.lookup.read_again()));
+        kit::Message::new(
+            kit::Tone::Warning,
+            "Splat could not read the latest files. Later edits may stay in a draft.",
+        )
+        .detail(kit::secondary_text(why.clone()))
+        .action(retry)
+    });
     let column =
         kit::pane_step::page_form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
-    pane("world-creation", footer, column.child(body))
+    pane(
+        "world-creation",
+        footer,
+        column.gap(theme::S).children(warning).child(body),
+    )
 }
 
 fn suggested_place(
@@ -116,9 +130,10 @@ fn suggested_place(
     cx: &mut Context<SplatRoot>,
     set: impl Fn(&mut SplatRoot, Option<SuggestedPlace>) + Clone + 'static,
 ) -> gpui::Div {
+    const PLACE: &str = "world-new-place";
     let clear = set.clone();
     let menu = kit::world_type::place(
-        "world-new-place",
+        PLACE,
         kit::world_type::Place::Suggested(place),
         index,
         super::reader::new_place_choices(Uuid::nil()),
@@ -134,8 +149,14 @@ fn suggested_place(
         .gap(theme::S)
         .child(div().flex_1().min_w_0().child(menu))
         .children(place.map(|_| {
-            kit::Button::quiet("world-clear-proposed", "Clear place")
-                .on_click(kit::clicked(cx, move |root| clear(root, None)))
+            kit::Button::quiet("world-clear-proposed", "Clear place").on_click(cx.listener(
+                move |root, _, window, cx| {
+                    clear(root, None);
+                    // Clear disappears. Keep the keyboard in the form, as the picker does.
+                    kit::pane_step::request(PLACE.into(), window, cx);
+                    cx.notify();
+                },
+            ))
         }))
 }
 
