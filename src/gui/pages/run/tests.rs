@@ -3044,8 +3044,48 @@ fn choose_the_session_file_for_rewards_and_undo_from_world() {
     shell.settle();
     shell.expect_words("2 loot lines ready");
     shell.click("Add rewards");
+    assert_eq!(read(), added);
+    let broken = "---\nsession_id: [\n---\n";
+    outside::write(&south.path, broken).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    shell.expect_unclipped("Session for rewards");
     shell.click("Session for rewards");
     shell.click(Query::menu(&root));
+    let warning = format!("Splat cannot check for rewards in {target}.");
+    shell.expect_words(&warning);
+    shell.expect_unclipped("Add rewards");
+    let check_warning = |shell: &mut Shell| {
+        let at = shell.expect_text(Query::from(&warning));
+        assert_eq!(shell.drawn_in(at), warning);
+        at.size.height
+    };
+    let mut view = |width, height| {
+        shell.resize(width, height);
+        if height == 640. {
+            shell.click("Show loot and rewards");
+        }
+        shell.expect_unclipped("Add rewards");
+        shell.capture_step("run-reward-folders__unchecked");
+        let room = shell.read(|root| root.pages.run.final_scroll.bounds().size);
+        (check_warning(&mut shell), room.height)
+    };
+    let narrow = view(960., 1080.);
+    let compact = view(1200., 800.);
+    let desktop = view(1920., 1080.);
+    let tall = view(1920., 2160.);
+    let full = view(3840., 2160.);
+    let minimum = view(960., 640.);
+    let line = px(crate::gui::theme::Type::Small.line());
+    assert_eq!(narrow.0, line * 2., "the full session path wraps");
+    assert_eq!(minimum.0, narrow.0);
+    assert_eq!([compact.0, desktop.0, tall.0, full.0], [line; 4]);
+    assert!(minimum.1 < narrow.1 && desktop.1 < tall.1);
+    shell.resize(960., 1080.);
+    outside::write(&south.path, &added[1]).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    assert!(!shell.shows_text(&warning));
     shell.expect_no_target("Add rewards", "the South file already has these rewards");
     shell.expect_unclipped("Add another copy");
     let link = format!("Rewards already in {target}");
@@ -3069,6 +3109,21 @@ fn choose_the_session_file_for_rewards_and_undo_from_world() {
     shell.expect_unclipped("Add another copy");
     shell.expect_unclipped(&link);
     shell.capture_step("run-reward-folders__history");
+    // Close the awarded note so History can only check its file.
+    shell.update_and_notify(|root| root.app.sessions.select(Some(first.id)));
+    outside::write(&south.path, broken).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    shell.scroll_into_view("Add rewards");
+    shell.expect_words(&warning);
+    shell.expect_no_target(&link, "History cannot confirm the award");
+    shell.capture_step("run-reward-folders__history-unchecked");
+    check_warning(&mut shell);
+    outside::write(&south.path, &added[1]).unwrap();
+    shell.refresh_sessions();
+    shell.settle();
+    shell.scroll_into_view(&link);
+    shell.expect_unclipped(&link);
     assert_eq!(read(), added);
 }
 

@@ -281,6 +281,15 @@ fn session_messages(
             );
             kit::Message::new(kit::Tone::Warning, words)
                 .action(review.blocked(root.app.blocked_campaign_edit()))
+        } else if sessions.can_retry_saved_folder() {
+            let retry = Button::secondary("session-folder-retry", "Retry saved folder")
+                .density(Density::Read)
+                .blocked(root.app.blocked_campaign_edit())
+                .on_click(kit::clicked(cx, |root| {
+                    let lock = root.app.blocked_campaign_edit();
+                    root.app.sessions.retry_saved_folder(lock);
+                }));
+            kit::Message::new(kit::Tone::Error, words).action(retry)
         } else {
             kit::Message::new(kit::Tone::Error, words)
         }

@@ -734,34 +734,66 @@ impl Draw {
         });
         let room = XL * paragraph.depth as f32;
         let lead = flex_row().flex_none().min_w(room).justify_end();
-        let end = self.task_end(at, paragraph, window, cx);
-        // Fit the formatted line to its words, including any link styles. The open
-        // text area needs the full writing width for the source and the caret.
-        let body = div()
-            .flex_1()
-            .min_w_0()
-            .when(recorded && end.is_some(), |body| {
-                let text = &paragraph.words;
-                let width =
-                    measure::runs_width(window, paragraph.size, &text.text, &runs(&text.looks));
-                // A one-letter link still takes a whole target.
-                body.max_w(width.ceil().max(MIN_TARGET))
-            });
-        flex_row()
-            .child(lead.children(mark))
-            .child(body.child(words))
-            .children(end)
+        let row = flex_row().child(lead.children(mark));
+        let body = div().flex_1().min_w_0();
+        let Some(end) = self.task_end(at, paragraph, window, cx) else {
+            return row.child(body.child(words)).into_any_element();
+        };
+        // Reserve the same writing width before and after the tick. The control
+        // follows the words without changing the width or wrapping of the input.
+        let text = &paragraph.words;
+        let width = self.task_width(paragraph, recorded, window);
+        let line = div()
+            .mr(S + end.width)
+            .when_some(width.filter(|_| recorded), Div::max_w);
+        let action = end.control.map(|control| {
+            let space = div().flex_1().min_w_0().when_some(width, Div::max_w);
+            let button = flex_row()
+                .flex_none()
+                .items_center()
+                .h(text.line)
+                .occlude()
+                .child(control);
+            flex_row()
+                .absolute()
+                .top_0()
+                .w_full()
+                .gap(S)
+                .child(space)
+                .child(source::control(button, self.presses.as_ref()))
+        });
+        row.child(body.relative().child(line.child(words)).children(action))
             .into_any_element()
     }
 
-    /// It takes the height of the line, so a tick moves no row.
+    /// The editor shows the same styled words, plus any spaces the DM just
+    /// typed. Stay at the edge while composing or showing different source.
+    fn task_width(&self, paragraph: &Paragraph, recorded: bool, window: &Window) -> Option<Pixels> {
+        let text = &paragraph.words;
+        let size = paragraph.size;
+        let mut width = measure::runs_width(window, size, &text.text, &runs(&text.looks));
+        if !recorded {
+            let super::View::Formatted(visual) = &self.doc.view else {
+                return None;
+            };
+            let input = visual.task_input.as_deref()?;
+            let extra = input.strip_prefix(text.text.as_str())?;
+            if !extra.trim_matches(' ').is_empty() {
+                return None;
+            }
+            width += measure::shaped(window, Type::Prose.font(), size, extra);
+        }
+        // A one-letter link still takes a whole target.
+        Some(width.ceil().max(MIN_TARGET))
+    }
+
     fn task_end(
         &self,
         at: usize,
         paragraph: &Paragraph,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Div> {
+    ) -> Option<super::AtEnd> {
         let super::View::Formatted(visual) = &self.doc.view else {
             return None;
         };
@@ -780,13 +812,7 @@ impl Draw {
             links,
             focus: self.focus("task-end", start, words, window, cx),
         };
-        let end = end(&task, window, cx)?;
-        let place = flex_row().flex_none().items_center().pl(S);
-        let place = place.h(paragraph.words.line);
-        Some(match end {
-            super::AtEnd::Control(end) => source::control(place.child(end), self.presses.as_ref()),
-            super::AtEnd::Room(width) => place.child(div().w(width)),
-        })
+        end(&task, window, cx)
     }
 
     fn words(

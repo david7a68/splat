@@ -573,6 +573,8 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
 
 #[test]
 fn review_the_new_session_folder_before_moving_its_files() {
+    use std::fs;
+
     let mut shell = Shell::sized("session-folder-review", Seed::Campaign, 960., 640.);
     let campaign = shell.campaign();
     shell.click_through(&["Campaign", "Link and folder"]);
@@ -580,8 +582,8 @@ fn review_the_new_session_folder_before_moving_its_files() {
     shell.replace_in("id:session_folder", "Nights");
     let archive = crate::sessions::save_folder(&campaign, "Archive").unwrap();
     let mine = archive.join("Templates/Mine.md");
-    std::fs::create_dir(archive.join("Templates")).unwrap();
-    std::fs::write(&mine, "My words").unwrap();
+    fs::create_dir(archive.join("Templates")).unwrap();
+    fs::write(&mine, "My words").unwrap();
     shell.press("ctrl-s");
     assert_eq!(crate::sessions::folder(&campaign).unwrap(), archive);
     assert!(shell.read_app(|app| app.sessions.typed_folder() == "Nights"));
@@ -612,17 +614,35 @@ fn review_the_new_session_folder_before_moving_its_files() {
     shell.capture_step("session-folder-review__02-files");
     shell.click("Move files and save");
     shell.expect_contains("Moved 1 file to Nights.");
-    assert_eq!(
-        std::fs::read(campaign.path.join("Nights/Templates/Mine.md")).unwrap(),
-        b"My words"
-    );
+    let moved = campaign.path.join("Nights/Templates/Mine.md");
+    assert_eq!(fs::read(&moved).unwrap(), b"My words");
     assert!(!mine.exists());
 
     // The saved location has not arrived. Discard still releases the campaign switch.
     shell.scroll_into_view("id:session_folder");
     shell.replace_in("id:session_folder", "Elsewhere");
     let pending = crate::sessions::save_folder(&campaign, "Pending").unwrap();
-    std::fs::remove_dir(&pending).unwrap();
+    fs::remove_dir(&pending).unwrap();
+    let file = campaign.path.join("Campaign.md");
+    let saved = fs::read(&file).unwrap();
+    let unchanged = || {
+        assert_eq!(fs::read(&file).unwrap(), saved);
+        assert_eq!(fs::read(&moved).unwrap(), b"My words");
+        assert!(!campaign.path.join("Elsewhere").exists());
+        assert!(!pending.join("Templates").exists());
+    };
+    let using = |shell: &mut Shell, name: &str| {
+        let folder = campaign.path.join(name);
+        shell.read_app(|app| {
+            assert_eq!(app.sessions.typed_folder(), name);
+            assert_eq!(app.sessions.saved_folder(), name);
+            assert_eq!(app.sessions.note_folder(), Some(folder.as_path()));
+            assert_eq!(
+                app.timeline.path(),
+                Some(folder.join("Timeline.md").as_path())
+            );
+        });
+    };
     shell.scroll_into_view("id:session-folder-discard");
     shell.click("id:session-folder-discard");
     assert!(shell.read_app(|app| app.blocked_switch().is_none()));
@@ -630,14 +650,68 @@ fn review_the_new_session_folder_before_moving_its_files() {
     shell.expect_no_target("id:session-folder-discard", "the edit was discarded");
     let advice = shell.target_starting("Folder edit discarded. Still using Nights.");
     assert!(advice.contains("Pending"), "{advice}");
-    let middle = shell.scroll_into_view(&advice);
-    let (words, view) = Query::from(&advice).control();
-    if words.bottom() > view.bottom() {
+    const RETRY: &str = "Retry saved folder";
+    shell.expect_target(RETRY, "Discard must leave a way to open the saved folder");
+    let middle = shell.scroll_into_view(RETRY);
+    let (button, view) = Query::from(RETRY).control();
+    if button.bottom() > view.bottom() {
         let down = gpui::ScrollDelta::Lines(gpui::point(0., -6.));
         shell.scroll(middle, down, Default::default());
     }
     shell.expect_unclipped(&advice);
+    shell.expect_unclipped(RETRY);
+    shell.expect_unclipped("label:Retry saved folder");
     shell.capture_step("session-folder-review__03-unavailable");
+    shell.click(RETRY);
+    shell.expect_unclipped(&advice);
+    shell.expect_unclipped(RETRY);
+    assert!(!pending.exists());
+    unchanged();
+    using(&mut shell, "Nights");
+
+    fs::create_dir(&pending).unwrap();
+    let note = crate::sessions::create_note(
+        &pending,
+        &crate::sessions::NewNote {
+            number: 1,
+            title: "At the ford",
+            date: "2026-11-01",
+            campaign: &campaign.name,
+            template: "The ferry has gone.",
+        },
+    )
+    .unwrap();
+    let words = fs::read(&note.path).unwrap();
+    shell.focus_window_again();
+    shell.press("f5");
+    using(&mut shell, "Nights");
+
+    // A new Session form can hold the switch even after the folder arrives.
+    shell.update_and_notify(|root| {
+        let sessions = &mut root.app.sessions;
+        sessions.gv_open_form();
+        sessions.gv_form_set(crate::sessions::page::FormField::Title, "Unsent");
+    });
+    shell.click(RETRY);
+    shell.expect_contains("Finish or cancel the form");
+    assert!(shell.read_app(|app| app.sessions.form.as_ref().unwrap().title == "Unsent"));
+    using(&mut shell, "Nights");
+    shell.update_and_notify(|root| root.app.sessions.gv_form_cancel());
+    shell.click("id:session_folder");
+    shell.tab_into(RETRY, 5);
+    shell.expect_focus(RETRY);
+    shell.press("enter");
+    using(&mut shell, "Pending");
+    shell.read_app(|app| {
+        assert_eq!(app.sessions.gv_notes(), std::slice::from_ref(&note));
+        assert_eq!(app.sessions.gv_selected_note(), Some(&note));
+    });
+    shell.expect_no_target(RETRY, "the saved folder is open");
+    assert!(shell.read_app(|app| app.sessions.folder_problem().is_none()));
+    unchanged();
+    assert_eq!(fs::read(&note.path).unwrap(), words);
+    shell.scroll_into_view("id:session_folder");
+    shell.capture_step("session-folder-review__04-retried");
 }
 
 #[test]

@@ -110,6 +110,7 @@ pub(super) enum FolderDecision {
     Discard(Option<&'static str>),
     /// Discard released the edit, but the saved folder could not be opened.
     Discarded(String),
+    Retry(Option<&'static str>),
 }
 
 impl FolderDecision {
@@ -118,7 +119,11 @@ impl FolderDecision {
         match self {
             Self::Idle | Self::Refused(_) => *self = Self::Recheck(notice.to_owned()),
             Self::Interrupted(why) => *self = Self::Recheck(format!("{why} {notice}")),
-            Self::Recheck(_) | Self::Changed(..) | Self::Discard(_) | Self::Discarded(_) => {}
+            Self::Recheck(_)
+            | Self::Changed(..)
+            | Self::Discard(_)
+            | Self::Retry(_)
+            | Self::Discarded(_) => {}
         }
     }
 }
@@ -1319,14 +1324,23 @@ impl Sessions {
         self.folder_decision = FolderDecision::Discard(lock);
     }
 
+    pub fn can_retry_saved_folder(&self) -> bool {
+        matches!(self.folder_decision, FolderDecision::Discarded(_))
+    }
+
+    pub fn retry_saved_folder(&mut self, lock: Option<&'static str>) {
+        if self.can_retry_saved_folder() {
+            self.folder_decision = FolderDecision::Retry(lock);
+        }
+    }
+
     pub(super) fn finish_folder_discard(&mut self, book: &Book) {
-        if let FolderDecision::Discard(lock) = self.folder_decision
+        if let FolderDecision::Discard(lock) | FolderDecision::Retry(lock) = self.folder_decision
             && let Err(why) = self.follow_setting(book, lock, false)
         {
             self.folder_text.clone_from(&self.saved_folder_text);
             self.folder_review = None;
-            self.folder_decision =
-                FolderDecision::Discarded(format!("Folder edit discarded. {why}"));
+            self.folder_decision = FolderDecision::Discarded(why);
         }
     }
 
@@ -1369,8 +1383,8 @@ impl Sessions {
             FolderDecision::Refused(why)
             | FolderDecision::Interrupted(why)
             | FolderDecision::Recheck(why)
-            | FolderDecision::Changed(_, why)
-            | FolderDecision::Discarded(why) => Some(why.clone()),
+            | FolderDecision::Changed(_, why) => Some(why.clone()),
+            FolderDecision::Discarded(why) => Some(format!("Folder edit discarded. {why}")),
             _ => self.folder_fault(),
         }
     }
@@ -1534,8 +1548,13 @@ impl Sessions {
             .map_err(|why| using(format!("{}: {why}", document.path)))?
             .to_owned();
         let reason = |why: String| using(format!("Cannot switch to {name}. {why}"));
+        // A lock keeps the original choice available, even after the edit is gone.
+        let blocked: fn(String) -> FolderDecision = match self.folder_decision {
+            FolderDecision::Retry(_) => FolderDecision::Discarded,
+            _ => FolderDecision::Refused,
+        };
         if let Some(wait) = lock.or_else(|| self.folder_busy(book)) {
-            self.folder_decision = FolderDecision::Refused(reason(wait.to_owned()));
+            self.folder_decision = blocked(reason(wait.to_owned()));
             return Ok(());
         }
         let choice = setting.choice(campaign).map_err(reason)?;
@@ -1548,7 +1567,7 @@ impl Sessions {
             .map_err(reason)?;
         self.flush();
         if let Some(wait) = self.folder_busy(book) {
-            self.folder_decision = FolderDecision::Refused(reason(wait.to_owned()));
+            self.folder_decision = blocked(reason(wait.to_owned()));
             return Ok(());
         }
         if !keep {

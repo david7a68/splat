@@ -80,7 +80,17 @@ fn plan_rewards_layout() {
             let text = fs::read_to_string(&tonight.path).unwrap();
             let award =
                 format!("## Loot and rewards\n\n- [[Timeline#^{event}|{fight}]]\n  - XP 200\n");
-            fs::write(&tonight.path, format!("{text}\n{award}")).unwrap();
+            let awarded = format!("{text}\n{award}");
+            let broken = awarded.replacen("session_id:", "session_id: [", 1);
+            fs::write(&tonight.path, broken).unwrap();
+            shell.refresh_sessions();
+            shell.settle();
+            let warning = format!("Splat cannot check for rewards in {}.", tonight.label());
+            shell.expect_words(&warning);
+            shell.expect_unclipped(&format!("Add rewards: {fight}"));
+            let unchecked = shell.expect_unclipped("Note text");
+            shell.capture_step("plan-rewards__unchecked");
+            fs::write(&tonight.path, awarded).unwrap();
             shell.refresh_sessions();
             shell.settle();
             shell.expect_no_target(
@@ -101,7 +111,7 @@ fn plan_rewards_layout() {
             shell.click(&link);
             assert_eq!(shell.selected_session(), Some(tonight.id));
             assert!(note_words(shell).contains(&award));
-            (before, note)
+            (before, note, unchecked)
         },
     );
     assert!(
@@ -109,6 +119,8 @@ fn plan_rewards_layout() {
         "a taller window leaves more of the session note in view"
     );
     assert!(views.tall.1.size.height > views.desktop.1.size.height);
+    assert!(views.tall.2.size.height > views.desktop.2.size.height);
+    assert!(views.desktop.2.left() > views.compact.2.left());
     assert!(
         views.desktop.1.left() > views.compact.1.left(),
         "room for Compare"
@@ -421,16 +433,41 @@ fn the_note_shows_its_plan() {
                 let shown = shell.texts().into_iter().filter(|(text, _)| text == words);
                 assert_eq!(shown.count(), 1, "{words}");
             }
-            shell.expect_unclipped(&*format!("Add to Log: {told}"));
+            let log = format!("Add to Log: {told}");
+            let before = shell.expect_unclipped(&log);
             expect_log_beside_task(shell, &told);
             let note = shell.expect_unclipped("Note text");
             let lines = shell.texts().into_iter();
             let whole = |at: &gpui::Bounds<gpui::Pixels>| {
                 note.top() <= at.top() && at.bottom() <= note.bottom()
             };
-            lines
+            let visible = lines
                 .filter(|(text, at)| text.starts_with("Check district") && whole(at))
-                .count()
+                .count();
+            // Start editing the last word, then type through the button's old position.
+            let words = shell.expect_text(told.as_str().into());
+            shell.click_at(gpui::point(words.right() - px(12.), words.center().y));
+            shell.capture_layout("session-plan-edit-task");
+            let editor = note_handle(shell);
+            assert!(shell.read_window(|window, cx| editor.focused(window, cx)));
+            assert_eq!(
+                shell.expect_unclipped(&log),
+                before,
+                "opening the task moved Add to Log"
+            );
+            shell.press("end");
+            shell.type_text(" ");
+            assert!(shell.expect_unclipped(&log).left() < before.right());
+            shell.type_text("before dawn");
+            let changed = format!("{log} before dawn");
+            let after = shell.expect_unclipped(&changed);
+            let caret = shell.inspect(|cx| editor.caret_bounds(cx)).unwrap();
+            assert_eq!(after.top(), before.top());
+            assert!(before.left() < caret.left() && caret.right() < after.left());
+            assert!(after.top() <= caret.center().y && caret.center().y <= after.bottom());
+            shell.click(&changed);
+            shell.expect_unclipped(&format!("Log line for {VARRA}"));
+            visible
         },
     );
     let larger = [layout.minimum, layout.narrow, layout.desktop, layout.tall];
@@ -1485,6 +1522,10 @@ fn plan_scene_entry_layout() {
             .map(|name| shell.expect_unclipped(name).dilate(HAIRLINE_WIDTH));
         let close = shell.expect_unclipped("id:plan-scene-cancel");
         assert_eq!(link.center().y, add.center().y);
+        assert_eq!(
+            link.size.height, add.size.height,
+            "Link a note fits on one line"
+        );
         assert_eq!(link.right() + S, add.left());
         assert!(add.right() - title.left() <= READER_MEASURE);
         assert!(close.top() >= title.bottom());
@@ -1557,6 +1598,20 @@ fn plan_scene_entry_layout() {
             shell.press("enter");
             let draft = shell.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
             assert_eq!(draft, format!("Hunt the [[{}]]", title("West")));
+            shell.capture_layout("session-scene-long-title");
+            let room = shell.expect_unclipped(&format!("{field} words")).size.width;
+            let opening = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(
+                    window,
+                    crate::gui::theme::Type::Body,
+                    "Hunt the [[Reports from the lighthouse on",
+                )
+            });
+            assert!(room >= opening, "the title has {room:?} for {opening:?}");
+            assert_eq!(
+                shell.expect_unclipped("Note text").size.height,
+                note.size.height
+            );
             shell.choose_menu("Left panel view", "Outline");
             shell.press("ctrl-k");
             shell.capture_layout("session-scene-beside-lookup");
@@ -5515,8 +5570,11 @@ fn planner_moves_through_the_sections() {
         shell.press("ctrl-k");
         shell.click("Tower");
         assert!(shell.lookup_open());
+        shell.screen_reader();
+        shell.accessible("Button", "Insert link at the cursor");
         let cursor = shell.expect_text("At the cursor".into());
-        let link = shell.expect_unclipped("Link a note at the cursor");
+        let link = shell.expect_unclipped("Insert link at the cursor");
+        assert!(shell.drawn_in(link).contains("Insert link"));
         let story = shell.expect_unclipped("Make storyline…");
         let pin = shell.expect_unclipped("Pin selected section");
         let tower = shell.expect_unclipped(Query::under("outline-scroll", "Tower"));

@@ -872,13 +872,13 @@ fn controls<V: Host>(
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
-    // Tick the task. Its action takes the space reserved beside the words.
+    // The action follows the styled words and leaves the next line in place.
     let toll = if gallery.toll_paid { "[x]" } else { "[ ]" };
     let log = std::rc::Rc::new(press(cx, "Add to Log"));
     let tick = kit::on_edit(cx, |root: &mut V, task: &kit::markdown::TaskAct| {
         root.gallery_mut().toll_paid = !task.done;
     });
-    let receipt = kit::markdown("g-toll", format!("- {toll} Paid the toll."))
+    let receipt = kit::markdown("g-toll", format!("- {toll} Paid the **ferry toll**."))
         .on_task_press(move |task, window, cx| tick(&task, window, cx))
         .written_with_tasks(Some(std::rc::Rc::new(move |task, window, _| {
             let add = kit::Button::quiet("g-toll-log", "Add to Log");
@@ -1043,7 +1043,7 @@ fn controls<V: Host>(
     let error = kit::secondary_text(kit::markdown::image_error(map));
     let skipped = kit::Message::new(
         kit::Tone::Warning,
-        "Splat skipped 1 image (“Bridge.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
+        "Splat skipped 2 images (“Bridge.png”, “Pier.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
     );
     let page = page.child(
         example

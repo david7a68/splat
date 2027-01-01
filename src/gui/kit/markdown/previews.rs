@@ -68,19 +68,18 @@ impl DrawnTask<'_> {
         control: impl FnOnce(Button) -> AnyElement,
     ) -> AtEnd {
         let button = button.in_line().track(&self.focus);
-        if self.done {
-            AtEnd::Control(control(button))
-        } else {
-            AtEnd::Room(button.width(window))
+        AtEnd {
+            width: button.width(window),
+            control: self.done.then(|| control(button)),
         }
     }
 }
 
 /// What the page puts at the end of a task's first line.
-pub(crate) enum AtEnd {
-    Control(AnyElement),
-    /// Free space of this width. It belongs to the line: a press there moves the caret.
-    Room(Pixels),
+pub(crate) struct AtEnd {
+    pub(super) width: Pixels,
+    /// Until the tick this space belongs to the line. A press there moves the caret.
+    pub(super) control: Option<AnyElement>,
 }
 
 pub(crate) type TaskEnd = Rc<dyn Fn(&DrawnTask, &mut Window, &mut App) -> Option<AtEnd>>;
@@ -89,6 +88,8 @@ pub(crate) type TaskEnd = Rc<dyn Fn(&DrawnTask, &mut Window, &mut App) -> Option
 pub(crate) struct Visual {
     pub previews: Option<Previews>,
     pub task_end: Option<TaskEnd>,
+    /// The text area can show different words from the formatted task.
+    pub task_input: Option<SharedString>,
     pub on_embed: Option<OnEmbed>,
     pub edit_embed: Option<EditEmbed>,
     pub on_destination: Option<super::OnNote>,

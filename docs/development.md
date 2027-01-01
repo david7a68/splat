@@ -474,6 +474,7 @@ window to clear the samples. You can leave Splat running.
   Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
   with the first letter of **Create campaign folder** on the next line.
   Below Ash, **At the pier** starts the section without an extra gap. Hover over the task or use Tab to see why it waits.
+  Tick **Paid the ferry toll**. **Add to Log** appears next to the bold words, and the line below stays in place.
   Below **Find “key”**, check that the Level table has no roll button. The image warning
   names `Keep.png` and says how to try again.
   Type six lines in **Directions**. The field grows while its help stays in view.
@@ -502,6 +503,8 @@ window to clear the samples. You can leave Splat running.
 The gallery uses the plain text editor. In the Session page tests, `notebook_layout` shows both
 editors with Ctrl+H and the party bar. The replacement buttons wait for a match.
 `discarded_npc_layout` shows the table size example after `/` and the Save NPC key after `/gen`.
+In `the_note_shows_its_plan`, compare `session-plan-in-note` and `session-plan-edit-task` at each size.
+**Add to Log** stays in place when the task opens for editing.
 For the note editor with campaign links, run
 `devenv shell -- gui-test an_empty_event_note_shows_only_the_scroll_it_needs`.
 Compare the six `empty-event-note` captures with `event-note-end`. The hint wraps without a scroll

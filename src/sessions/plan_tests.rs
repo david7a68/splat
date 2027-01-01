@@ -1656,24 +1656,39 @@ fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
 
 #[test]
 fn a_linked_session_can_gain_rewards_between_review_and_press() {
-    for source in ["closed", "open", "draft"] {
+    for source in ["closed", "open", "draft", "missing"] {
         let mut fights = Fights::new(LOOT);
         let [mine, other] = [0, 1].map(|at| fights.page.notes[at].id);
         fights.book.edit_event(&fights.events[0], |event| {
             event.record_play(Some(other), 9);
         });
         fights.book.save();
-        if source != "closed" {
+        let original = fights.page.file(1);
+        if source == "missing" {
+            fs::remove_file(&fights.page.notes[1].path).unwrap();
+            fights.page.it.refresh();
+        } else if source != "closed" {
             fights.page.it.select(Some(other));
         }
         fights.page.it.gv_choose_reward_session(fights.ids[0], mine);
         let shown = fights.shown().unwrap();
         let before = fights.page.file(0);
         let block = fights.block(0);
+        if source == "missing" {
+            let name = crate::sessions::path_name(&fights.page.notes[1].path);
+            let warning = format!("Splat cannot check for rewards in {name}.");
+            assert!(shown.offer.other_notes().any(|(_, words)| words == warning));
+            assert_eq!(shown.offer.action(), "Add rewards");
+            assert_eq!(shown.offer.xp_warning(), None);
+            fights.press(&shown);
+            assert!(fights.page.file(0).contains(&block));
+            assert_eq!(fights.undo(0), None);
+            assert_eq!(fights.page.file(0), before);
+        }
         if source == "draft" {
             fights.page.type_words(&block);
         } else {
-            let award = fights.page.file(1).replace(
+            let award = original.replace(
                 LOOT,
                 &format!("## Loot and rewards\n\n{block}\n## Open threads\n"),
             );

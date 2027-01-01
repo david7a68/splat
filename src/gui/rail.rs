@@ -199,7 +199,7 @@ fn statuses(
                 "{session} · {state} · Ctrl+Shift+R to stop recording. Open the recording in Session."
             ),
             (_, Some(notice)) => {
-                let action = if notice.missing {
+                let action = if notice.missing() {
                     "Check again in Session."
                 } else {
                     "Open Recordings in Session."

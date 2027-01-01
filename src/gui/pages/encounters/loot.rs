@@ -1061,18 +1061,36 @@ fn draw(root: &mut SplatRoot, list: &List, at: Option<usize>) {
     list.set_roll(root, Some(roll));
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RollTarget {
+    New,
+    Replace(usize),
+    Changed,
+}
+
+/// Keep the original target in the draft. Undo can bring that exact line back.
+fn roll_target(root: &SplatRoot, list: &List, roll: &Roll) -> RollTarget {
+    match &roll.replace {
+        None => RollTarget::New,
+        Some((at, line)) if root.app.encounters.loot(&list.key).get(*at) == Some(line) => {
+            RollTarget::Replace(*at)
+        }
+        Some(_) => RollTarget::Changed,
+    }
+}
+
 /// Put the results in the list, or the roll itself for play.
-fn accept(root: &mut SplatRoot, list: &List, later: bool) {
+fn accept(root: &mut SplatRoot, list: &List, later: bool, shown: RollTarget) {
     let Some(mut roll) = list.roll(root) else {
         return;
     };
-    let lines = root.app.encounters.loot(&list.key);
-    let gone = |(at, line): &mut (usize, String)| lines.get(*at) != Some(line);
-    if roll.replace.take_if(gone).is_some() {
-        list.set_roll(root, Some(roll));
-        list.state(root).reason = Some("The loot changed. Review the roll as new loot.".into());
+    if roll_target(root, list, &roll) != shown {
         return;
     }
+    let at = match shown {
+        RollTarget::Replace(at) => Some(at),
+        RollTarget::New | RollTarget::Changed => None,
+    };
     let rewards: Vec<_> = if later {
         let (times, key) = (roll.times, roll.table.clone());
         vec![Loot::Roll { times, key }.line()]
@@ -1087,7 +1105,8 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool) {
         list.state(root).reason = Some(why.into());
         return;
     }
-    if list.add(root, rewards, roll.replace.take().map(|(at, _)| at)) {
+    if list.add(root, rewards, at) {
+        roll.replace = None;
         roll.results.clear();
         list.set_roll(root, Some(roll));
     }
@@ -1107,8 +1126,8 @@ fn tables(
         return find_table(root, list, catalogue, cx);
     };
     let page = list.state(root).page;
-    let (key, times, wrong, replaces) =
-        (roll.table, roll.times, roll.wrong, roll.replace.is_some());
+    let target = roll_target(root, list, &roll);
+    let (key, times, wrong) = (roll.table, roll.times, roll.wrong);
     let results = roll.results.into_iter().take(times as usize);
     let results: Vec<_> = results.collect();
     let table = catalogue.sources.table(&key);
@@ -1120,7 +1139,7 @@ fn tables(
             list.set_table_search(root, Some(String::new()));
             list.state(root).focus_table.set(true);
         }));
-    let clear = (!results.is_empty() || replaces || wrong.is_some()).then(|| {
+    let clear = (!results.is_empty() || target != RollTarget::New || wrong.is_some()).then(|| {
         let clear = list.press(cx, |root, list| {
             list.set_roll(root, None);
             list.state(root).turn(0);
@@ -1128,7 +1147,9 @@ fn tables(
         kit::Button::quiet(list.id("clear"), "Clear roll").on_click(clear)
     });
     let top = kit::h_flex().gap(S).child(choose).children(clear);
-    let panel = kit::v_flex().gap(XS).child(top);
+    let changed = (target == RollTarget::Changed)
+        .then(|| kit::secondary_text("The loot changed. Review the roll as new loot."));
+    let panel = kit::v_flex().gap(XS).child(top).children(changed);
     let Some(table) = table else {
         return only(panel.child(kit::secondary_text(no_table(&key))));
     };
@@ -1160,15 +1181,15 @@ fn tables(
         list.press(cx, move |root, list| draw(root, list, at))
     };
     let take = |later: bool, cx: &mut Context<SplatRoot>| {
-        list.press(cx, move |root, list| accept(root, list, later))
+        list.press(cx, move |root, list| accept(root, list, later, target))
     };
     let again = match results.is_empty() {
         true => "Roll now",
         false => "Reroll all",
     };
-    let (save, take_now) = match replaces {
-        true => ("Update roll", "Replace roll"),
-        false => ("Save rolls for play", "Add to loot"),
+    let (save, take_now) = match target {
+        RollTarget::Replace(_) => ("Update roll", "Replace roll"),
+        RollTarget::New | RollTarget::Changed => ("Save rolls for play", "Add to loot"),
     };
     let buttons = [
         kit::Button::secondary(list.id("roll"), again)

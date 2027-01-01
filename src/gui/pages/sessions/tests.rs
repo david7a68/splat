@@ -1458,7 +1458,7 @@ fn notebook_layout() {
                     capture(shell, "outline-actions");
                     let story = shell.expect_unclipped("Make storyline…");
                     let pin = shell.expect_unclipped("id:outline-pin");
-                    let link = shell.expect_unclipped("Link a note at the cursor");
+                    let link = shell.expect_unclipped("Insert link at the cursor");
                     let cursor = shell.expect_text("At the cursor".into());
                     let list = shell.expect_unclipped("Session outline");
                     assert!(cursor.bottom() <= link.top());
@@ -7406,6 +7406,33 @@ fn process_read_and_add_markers() {
             shell.capture_step("recording-partial__no-audio");
             shell.click("Back to recordings");
             std::fs::rename(&away, &recording).unwrap();
+
+            // The held job writes a transcript. Put the partial text back before opening it.
+            let partial = std::fs::read(&raw).unwrap();
+            let progress = crate::processing::Progress::Transcribing { part: 2, of: 3 };
+            shell.update_and_notify(|root| root.app.sessions.simulate_job(progress));
+            std::fs::write(&raw, &partial).unwrap();
+            refresh(&mut shell);
+            shell.expect_contains("Processing · Transcribing part 2 of 3");
+            shell.click("Raw transcript");
+            shell.expect_contains("1 of 3 parts. Transcribing part 2 of 3");
+            let waiting = "One recording is processed at a time.";
+            assert!(!shell.has_text(|words| words.contains(waiting)));
+            shell.capture_step("recording-partial__processing");
+            shell.click("Back to recordings");
+
+            let other = recording.with_file_name("2025-12-31 17-00.wav");
+            let other_raw = crate::processing::transcript_path(&other);
+            std::fs::copy(&recording, &other).unwrap();
+            std::fs::write(&other_raw, partial).unwrap();
+            refresh(&mut shell);
+            let view = crate::sessions::Made::Transcript as usize;
+            shell.click(&format!("id:recording-read-{}-{view}", other.display()));
+            shell.expect_contains(&format!("1 of 3 parts. {waiting}"));
+            shell.click("Back to recordings");
+            std::fs::remove_file(other).unwrap();
+            std::fs::remove_file(other_raw).unwrap();
+            shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
         } else {
             assert!(!shell.has_text(|words| words.contains("api.openai.com")));
         }
@@ -7901,6 +7928,24 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.expect_contains(&later.display().to_string());
     shell.expect_unclipped("Check again");
     shell.capture_step("recording-failed__missing");
+    for check in [2, 3] {
+        shell.click("Check again");
+        let checked = format!("Check {check} complete. {}", cancelled(&later));
+        shell.expect_contains(&checked);
+        shell.expect_contains(&later.display().to_string());
+        shell.expect_unclipped("Check again");
+        shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+        shell.expect_contains(&checked);
+    }
+    shell.capture_step("recording-failed__still-missing");
+    folder_mode(folder, 0o111);
+    shell.click("Check again");
+    shell.expect_unclipped("id:retry-recordings");
+    shell.expect_no_target("Check again", "the latest scan is incomplete");
+    assert!(!shell.has_text(|words| words.contains("Check 3 complete.")));
+    folder_mode(folder, 0o755);
+    shell.click("id:retry-recordings");
+    shell.expect_unclipped("Check again");
     for path in &files {
         std::fs::rename(away(path), path).unwrap();
     }
