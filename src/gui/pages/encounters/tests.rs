@@ -7912,6 +7912,8 @@ fn a_missing_package_keeps_the_rejected_count_after_reopening() {
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     let count = "id:roster-count:actor_cultist_2-well";
+    let dozen = "id:roster-count:actor_cultist_1-well";
+    shell.replace_in(dozen, "12");
     shell.replace_in(count, "-");
     std::fs::rename(&package, package.with_file_name("away")).unwrap();
     let mut shell = shell.reopen(name);
@@ -7927,6 +7929,28 @@ fn a_missing_package_keeps_the_rejected_count_after_reopening() {
     shell.type_text("1");
     shell.expect_no_target(count, "the count has been corrected");
     assert!(shell.read_app(|app| app.encounters.typed("actor_cultist_2", "count").is_none()));
+
+    let missing = |shell: &mut Shell| {
+        shell
+            .roster_lines()
+            .into_iter()
+            .find(|line| line.key == "actor_cultist_1" && line.gone.is_some())
+            .expect("the other creature is also unavailable")
+    };
+    assert_eq!(missing(&mut shell).count, 12);
+    shell.replace_in(dozen, "1");
+    shell.expect_focus(dozen);
+    assert_eq!(
+        missing(&mut shell).count_limit,
+        12,
+        "the first digit keeps the original limit"
+    );
+    shell.type_text("2");
+    assert_eq!(missing(&mut shell).count, 12);
+    shell.press("tab");
+    assert_eq!(missing(&mut shell).count, 12);
+    assert!(shell.read_app(|app| app.encounters.typed("actor_cultist_1", "count").is_none()));
+    shell.capture_step("roster-unavailable__two-digits");
 }
 
 #[test]

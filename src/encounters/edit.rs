@@ -112,6 +112,14 @@ pub enum RowMove {
 
 const CHANGED: &str = "This changed since. Nothing was undone.";
 
+/// The count edit that stopped keyboard Undo. A missing creature keeps its
+/// starting limit while valid digits update the draft one at a time.
+pub(super) struct CountEdit {
+    owner: Uuid,
+    key: String,
+    missing_limit: Option<(EntryRef, u64)>,
+}
+
 /// What the DM typed that is not a value yet, by `row:field`.
 pub(super) type Typed = BTreeMap<String, String>;
 
@@ -379,18 +387,42 @@ impl Encounters {
         true
     }
 
+    /// Ordinary group members can repeat even when missing. A person with a
+    /// hand-edited count can only move down towards one.
+    pub(super) fn count_limit(&self, snapshot: &Snapshot, table: Table, row: &Row) -> u64 {
+        if row.can_repeat(snapshot)
+            || matches!(table, Table::Group(_)) && row.roster_identity(snapshot).is_none()
+        {
+            return content::encounter_group::MAX_COUNT;
+        }
+        if table == Table::Roster
+            && let Some(edit) = &self.open.count_edit
+            && edit.key == row.key
+            && self.result_owner(Owner::Rows(table)) == Some(edit.owner)
+            && let Some((missing, limit)) = &edit.missing_limit
+            && row.npc_id().is_none()
+            && row.missing_creature(&snapshot.catalogue) == Some(missing)
+        {
+            return row.number().max(*limit);
+        }
+        row.number()
+    }
+
     pub fn set_count(&mut self, key: &str, count: &Result<i64, String>) {
         let Some(table) = self.table_of(key) else {
             return;
         };
+        let Some((row, snapshot)) = self.row(key).zip(self.snapshot.as_ref()) else {
+            return;
+        };
+        let limit = self.count_limit(snapshot, table, row);
+        let missing_limit = row
+            .missing_creature(&snapshot.catalogue)
+            .map(|missing| (missing.clone(), limit));
         let mut changed = false;
         if let Ok(count) = count {
             let count = RowCount::new(u64::try_from(*count).unwrap_or(1));
-            let group = matches!(table, Table::Group(_));
-            let Some((row, snapshot)) = self.row(key).zip(self.snapshot.as_ref()) else {
-                return;
-            };
-            if count.get() > row.count_limit(snapshot, group) {
+            if count.get() > limit {
                 return;
             }
             changed = self.write_row(key, |row| row.count = count);
@@ -399,15 +431,19 @@ impl Encounters {
             self.unrecorded_edit();
             self.open.count_edit = self
                 .result_owner(Owner::Rows(table))
-                .map(|owner| (owner, key.to_owned()));
+                .map(|owner| CountEdit {
+                    owner,
+                    key: key.to_owned(),
+                    missing_limit,
+                });
         }
     }
 
     pub fn count_stops_undo(&self) -> bool {
-        self.open.count_edit.as_ref().is_some_and(|(owner, key)| {
-            self.table_of(key)
+        self.open.count_edit.as_ref().is_some_and(|edit| {
+            self.table_of(&edit.key)
                 .and_then(|table| self.result_owner(Owner::Rows(table)))
-                == Some(*owner)
+                == Some(edit.owner)
         })
     }
 

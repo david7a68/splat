@@ -3865,7 +3865,8 @@ Drag a row, use the menu or press Alt+Up and Alt+Down to move it within its bloc
 among Party rows. A group has one block. `Change one` splits one creature into the next row and opens
 its name. Duplicate adds the whole count and says how many it added. A rejected count blocks both
 actions. Keep its field until the DM corrects it, even if Undo or a missing package leaves a single
-unavailable creature. `Show the row` takes the keyboard to that field. The menu also
+unavailable creature. When the DM retypes a missing creature’s count, keep the starting count as
+the limit through the edit so each digit can be entered. `Show the row` takes the keyboard to that field. The menu also
 has Open in Lookup, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
 Remove. A character with a sheet and a World NPC each count once and have no Duplicate. If a file gives
 one of them a larger count, let the DM reduce it to one. Other creatures keep their count on every side,
