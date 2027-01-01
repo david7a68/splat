@@ -789,6 +789,18 @@ fn a_due_notice_keeps_the_rolls_and_the_change_in_sight() {
             for part in ["4 rolls to make", "Crowd Favor +1"] {
                 assert!(drawn.contains(part), "missing {part} in {drawn}");
             }
+            if shell.size().width >= px(1920.) {
+                let change = "4 rolls to make · Then Crowd Favor +1";
+                let summary = shell.expect_text(in_table("due", change));
+                let end = summary.left() + shell.in_window(|window, _| {
+                    crate::gui::kit::measure::width(window, Type::Small, change)
+                });
+                assert!(
+                    review.left() >= end && review.left() - end <= crate::gui::theme::L,
+                    "Review {review:?} belongs beside the change ending at {end:?}"
+                );
+                shell.expect_unclipped(in_table("due", "Dismiss Bell without applying changes"));
+            }
             (
                 review.top() - row.top(),
                 tile_box(shell, "due").bottom() - row.bottom(),

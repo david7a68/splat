@@ -670,6 +670,8 @@ pub(super) struct RowContent {
     pub hover: Option<String>,
     pub detail: Option<(String, bool)>,
     pub content: AnyElement,
+    /// Stop beside short words while keeping the whole row clickable.
+    pub text_width: Option<Pixels>,
     pub act: RowAct,
     pub button: Option<Control>,
     pub below: bool,
@@ -686,6 +688,7 @@ impl RowContent {
             hover: None,
             detail: None,
             content: content.into_any_element(),
+            text_width: None,
             act,
             button: None,
             below: false,
@@ -999,6 +1002,7 @@ impl Room<'_, '_> {
             .id(row_id("words", name))
             .flex_1()
             .min_w_0()
+            .when_some(given.text_width, |content, width| content.max_w(width))
             .child(given.content)
             .when_some(given.hover, |content, hover| content.with_tooltip(hover));
         let act = given.act;
