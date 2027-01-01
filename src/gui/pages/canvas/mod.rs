@@ -31,6 +31,7 @@ use splat_content::matching::choices::ChoiceList;
 use splat_content_ui::link_rename::kept_links;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -137,6 +138,8 @@ impl Compact {
 struct Tab {
     /// The first revision names this tab through a rename and its Undo.
     opened: Revision,
+    /// Undo of creation can own this tab until Redo restores it or gives it up.
+    alive: Rc<()>,
     board: Board,
     labels: Vec<Form>,
     /// The layout that its last act left. The result ends when the layout changes again.
@@ -156,6 +159,7 @@ impl Tab {
     fn new(board: Board) -> Self {
         Self {
             opened: board.revision(),
+            alive: Rc::new(()),
             board,
             labels: Vec::new(),
             acted: None,
@@ -910,6 +914,9 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
+        let redo = wrote.text.map(|text| {
+            crate::design::acts::RedoWords::RetryWhile(text, Rc::downgrade(&tab.alive))
+        });
         self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
@@ -946,10 +953,8 @@ impl State {
                 notes.reverse();
                 Ok(())
             });
-        if let Some(text) = wrote.text {
-            self.active
-                .acts
-                .keep_redo(crate::design::acts::RedoWords::Retry(text));
+        if let Some(words) = redo {
+            self.active.acts.keep_redo(words);
         }
         if let Some(why) = renamed {
             kept_links(&mut self.active.acts, beside, why);

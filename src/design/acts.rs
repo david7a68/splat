@@ -1,6 +1,6 @@
 //! What an act left behind: its words and its Undo, ordered across the stores of one campaign visit.
 use super::{HasUndo, ResultOrder};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -58,6 +58,8 @@ enum Kind {
 /// attempt, or offer only a copy when the action itself must end.
 pub enum RedoWords {
     Retry(Arc<str>),
+    /// The step owns the words, but only the original object can take them back.
+    RetryWhile(Arc<str>, Weak<()>),
     Copy(Arc<str>),
 }
 
@@ -71,12 +73,20 @@ pub enum RedoPreview {
 impl RedoWords {
     fn text(&self) -> &Arc<str> {
         match self {
-            Self::Retry(text) | Self::Copy(text) => text,
+            Self::Retry(text) | Self::RetryWhile(text, _) | Self::Copy(text) => text,
+        }
+    }
+
+    fn can_retry(&self) -> bool {
+        match self {
+            Self::Retry(_) => true,
+            Self::RetryWhile(_, owner) => owner.strong_count() > 0,
+            Self::Copy(_) => false,
         }
     }
 
     fn advise(&self, why: &mut String) {
-        if matches!(self, Self::Copy(_)) {
+        if !self.can_retry() {
             why.push_str(" Copy the text from Recent actions.");
             return;
         }
@@ -223,7 +233,10 @@ pub type Act<W> = Step<ResultLine<W>>;
 impl<W: ?Sized> Step<ResultLine<W>> {
     fn retry_redo(&self) -> bool {
         matches!(self.state, State::RefusedRedo { .. })
-            && matches!(self.redo_words, Some((RedoWords::Retry(_), _)))
+            && self
+                .redo_words
+                .as_ref()
+                .is_some_and(|(words, _)| words.can_retry())
             && self.live()
             && self.waiting.is_none()
             && self.run.is_some()
@@ -684,19 +697,12 @@ impl<W: ?Sized> Acts<W> {
         });
     }
 
-    /// This identity cannot return. The first Redo still explains the refusal,
-    /// but even an earlier refusal can now offer only the saved words.
+    /// Remove the result and any old retry advice when its owner leaves.
+    /// The step keeps the words for Copy even after the owner is gone.
     pub fn object_gone(&mut self, object: &str) {
         self.changed(object);
-        self.here.retain_mut(|act| {
-            if act.object == object
-                && let Some((RedoWords::Retry(text), preview)) = &act.redo_words
-            {
-                act.redo_words = Some((RedoWords::Copy(text.clone()), *preview));
-            }
-            // An earlier refusal can still point to a retry that just ended.
-            !Self::is_refusal(act) || act.owner.as_deref() != Some(object)
-        });
+        self.here
+            .retain(|act| !Self::is_refusal(act) || act.owner.as_deref() != Some(object));
     }
 
     /// The object has other words now, so no act on it can be undone or made again.

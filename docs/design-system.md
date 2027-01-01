@@ -3204,7 +3204,8 @@ Undo and Redo exchange the whole canvas file. Check each path for the expected w
 including both names of a rename. A later write that was undone does not prevent the exchange.
 Keep an outside edit and name the file on refusal. For a text card or label, keep the last saved
 words for **Copy text**. The DM can retry Redo after restoring the file while the original tab is open.
-If a reload closed the tab, offer only the copy, even if a new tab has the same name and contents.
+Undo of creation holds the original tab until Redo restores it or fails. When the original tab is
+gone, offer only the copy, even if a new tab has the same name and contents.
 A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and

@@ -3421,6 +3421,44 @@ fn a_reopened_canvas_offers_only_a_copy_of_the_original_card() {
         shell.expect_clipboard(words, "the lost tab still owns the whole text card");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+
+    // Undo of creation holds the tab for Redo until that step itself is lost.
+    let mut shell = world("canvas-redo-held", 1200., 800.);
+    shell.type_in("New canvas", "High water");
+    shell.press("enter");
+    let file = "Canvases/High water.canvas";
+    let blank = read(&mut shell, file);
+    let empty = shell.expect_unclipped("Canvas area").center();
+    shell.click_at_count(empty, 2);
+    let words = "Bring the ferry home.";
+    shell.insert_text(words);
+    shell.press("escape");
+    let with_card = read(&mut shell, file);
+    assert!(with_card.contains(words));
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, file), blank);
+    shell.press("ctrl-z");
+    assert!(!shell.campaign().path.join(file).exists());
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(read(&mut shell, file), with_card);
+    shell.press("ctrl-z ctrl-z");
+    assert!(!shell.campaign().path.join(file).exists());
+    let other = read(&mut shell, BOARD);
+    write(&mut shell, file, &other);
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("High water.canvas already exists");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains(
+        "The original High water.canvas is not open. Copy the text from Recent actions.",
+    );
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard(words, "the discarded creation keeps the card for Copy");
+    assert_eq!(read(&mut shell, file), other);
 }
 
 fn move_campaign(shell: &mut Shell) -> std::path::PathBuf {
