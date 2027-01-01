@@ -1,5 +1,7 @@
 use super::{button::Press, h_flex, target};
-use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, Type, TypeExt, XS, colors};
+use crate::gui::theme::{
+    Density, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors,
+};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -17,6 +19,7 @@ pub struct NavItem {
     key: Option<SharedString>,
     selected: bool,
     waiting: bool,
+    compact: bool,
     count: Option<super::Button>,
     room: Pixels,
 }
@@ -35,6 +38,7 @@ impl NavItem {
             key: None,
             selected: false,
             waiting: false,
+            compact: false,
             count: None,
             room: Pixels::MAX,
         }
@@ -47,7 +51,7 @@ impl NavItem {
         self
     }
 
-    properties! { key(text), selected(bool), waiting(bool), }
+    properties! { key(text), selected(bool), waiting(bool), compact, }
     properties! { in press: hint(text), on_click(fn(&gpui::ClickEvent)), }
 }
 
@@ -101,7 +105,11 @@ impl RenderOnce for NavItem {
             .id(self.press.id.clone())
             .relative()
             .w_full()
-            .h(Density::Scan.control())
+            .h(if self.compact {
+                MIN_TARGET
+            } else {
+                Density::Scan.control()
+            })
             .flex_none()
             .rounded(RADIUS_CONTROL)
             .text_color(words)

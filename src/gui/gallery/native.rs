@@ -37,6 +37,8 @@ impl Browser {
             kit::menu::take_lost_focus(&root.focus, window, cx);
         });
         let escape = cx.intercept_keystrokes(|event, window, cx| {
+            // Check before dispatch, even if the last press moved focus into a field.
+            // A window with panel shortcuts calls keys::hold_panel_toggle after this check.
             if kit::key_table::waiting(&event.keystroke, window, cx) {
                 return cx.stop_propagation();
             }

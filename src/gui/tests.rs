@@ -1244,10 +1244,9 @@ fn the_rail_and_the_tabs_change_the_page() {
 /// Faults and drafts can fill the rail; its controls and the microphone warning stay in place.
 #[test]
 fn the_rail_shows_every_fault_and_draft() {
-    for (w, h) in [super::WINDOW_MIN_SIZE, (1920., 1080.)] {
-        let mut shell = Shell::sized("shell-statuses", Seed::Campaign, w, h);
+    let space = super::harness::layouts("shell-statuses", Seed::Campaign, |shell| {
         shell.block_campaign_drafts();
-        super::pages::sessions::tests::new_session_on_page(&mut shell, "The crossing");
+        super::pages::sessions::tests::new_session_on_page(shell, "The crossing");
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
         shell.click_through(&["Record this session", "Start recording"]);
         shell.press("ctrl-n");
@@ -1259,8 +1258,8 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.click_through(&["Party", "id:party-add"]);
         shell.type_in("Name", "Taryn");
         shell.click("Library");
-        super::pages::library::tests::loaded(&mut shell);
-        super::pages::library::tests::manage_packages(&mut shell);
+        super::pages::library::tests::loaded(shell);
+        super::pages::library::tests::manage_packages(shell);
         shell.type_in("Package folder", "Sources/Weather");
         shell.press("escape");
         shell.update_and_notify(|root| {
@@ -1276,7 +1275,7 @@ fn the_rail_shows_every_fault_and_draft() {
             ["Recording silence", "id:nav-lookup", "id:nav-settings"]
                 .map(|name| shell.expect_unclipped(name))
         };
-        let [live, lookup, settings] = fixed(&mut shell);
+        let [live, lookup, settings] = fixed(shell);
         shell.expect_contains("0:00 · Check mute");
         assert!(
             live.bottom() < lookup.top(),
@@ -1285,14 +1284,15 @@ fn the_rail_shows_every_fault_and_draft() {
         let fault = shell.expect_bounds("Timeline not readable", "an unsupported file");
         let drafts = shell.expect_bounds(DRAFTS, "the drafts menu");
         assert!(fault.bottom() <= drafts.top());
-        shell.capture(&format!("shell-statuses__01__{w}x{h}"));
+        shell.capture_step("shell-statuses__01");
         shell.scroll(
             point(fault.center().x, (live.bottom() + lookup.top()) / 2.),
             ScrollDelta::Lines(point(0., -10.)),
             Modifiers::default(),
         );
         assert!(shell.expect_unclipped(DRAFTS).bottom() <= lookup.top());
-        assert_eq!(fixed(&mut shell), [live, lookup, settings]);
+        assert_eq!(fixed(shell), [live, lookup, settings]);
+        let space = busy_rail(shell);
         shell.click("Timeline not readable");
         assert_eq!(shell.page(), Page::Timeline);
         shell.click("Draft not saved");
@@ -1301,12 +1301,113 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.expect_words("“Taryn” in Party has unsaved changes.");
         shell.expect_words("“Sources/Weather” in Library has unsaved changes.");
         assert!(!shell.has_text(|line| line.contains("Closing stops")));
-        shell.capture(&format!("shell-statuses__02-draft__{w}x{h}"));
+        shell.capture_step("shell-statuses__02-draft");
         shell.press("escape");
         shell.expect_unclipped("Recording silence");
         shell.press("ctrl-q");
         shell.expect_contains("Closing stops the recording.");
+        space
+    });
+    let pages = space.map(|(size, _)| *size);
+    assert!(pages.minimum.height >= super::theme::MIN_TARGET);
+    assert!(pages.minimum.height < pages.narrow.height);
+    assert_eq!(pages.compact.height, pages.desktop.height);
+    assert!(pages.compact.width < pages.desktop.width);
+    assert_eq!(pages.desktop, pages.full_4k);
+    let notices = space.map(|(_, whole)| *whole);
+    assert!(notices.minimum > 0 && notices.minimum < notices.compact);
+    assert!(notices.compact <= notices.desktop);
+    for whole in [
+        notices.compact,
+        notices.narrow,
+        notices.desktop,
+        notices.tall,
+        notices.full_4k,
+    ] {
+        assert_eq!(whole, 5, "all five notices fit without scrolling");
     }
+}
+
+/// Both fixed links can appear during a silent recording. The notices still have a full target.
+fn busy_rail(shell: &mut Shell) -> (gpui::Size<gpui::Pixels>, usize) {
+    use splat::character::campaign_package::{Move, Proposal};
+    let page = shell.expect_unclipped("id:nav-Library");
+    let undone = Rc::new(Cell::new(false));
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        let row = Proposal::for_tests("Rod", "Rod", "item", Move::Forget, None);
+        app.campaign_content.review.rows = [row].into();
+        change(&mut app.library.acts, "first", undone.clone());
+        app.library.acts.say("second", "Updated another entry.");
+    });
+    shell.settle();
+    let review = "1 to review";
+    let recent = "Recent actions";
+    let link = shell.expect_unclipped(review);
+    let live = shell.expect_unclipped("Recording silence");
+    let history = shell.expect_unclipped(recent);
+    assert_eq!(shell.expect_unclipped("id:nav-Library"), page);
+    assert!(link.bottom() <= live.top());
+    assert!(history.bottom() <= shell.expect_unclipped("id:nav-lookup").top());
+    shell.expect_contains("0:00 · Check mute");
+    shell.expect_unclipped("Window results");
+    shell.expect_no_target("Undo the change", "the older action starts folded");
+    let (draft, view) = Query::from(DRAFTS).control();
+    assert!(
+        view.size.height >= draft.size.height,
+        "{draft:?} in {view:?}"
+    );
+    shell.turn_wheel(view.center(), -500.);
+    let draft = shell.expect_unclipped(DRAFTS);
+    assert!(live.bottom() <= draft.top() && draft.bottom() <= history.top());
+    shell.capture_layout("shell-statuses-busy");
+    let whole = [
+        "Rolls offline",
+        "Draft not saved",
+        "Timeline not readable",
+        "Sync paused",
+        DRAFTS,
+    ]
+    .into_iter()
+    .filter(|name| {
+        let (bounds, view) = Query::from(*name).control();
+        bounds.intersect(&view) == bounds
+    })
+    .count();
+    let keyboard = shell.size().height == px(super::WINDOW_MIN_SIZE.1);
+    if keyboard {
+        shell.click_at(draft.center());
+        shell.expect_unclipped(Query::menu("Taryn · Party"));
+        shell.press("escape");
+        shell.turn_wheel(view.center(), 500.);
+        shell.tab_into(review, 80);
+        shell.expect_focus(review);
+        shell.tab_into(DRAFTS, 12);
+        shell.expect_focus(DRAFTS);
+        shell.press("enter");
+        shell.expect_unclipped(Query::menu("Taryn · Party"));
+        shell.press("escape");
+        shell.tab_into(recent, 4);
+        shell.expect_focus(recent);
+        shell.press("enter");
+    } else {
+        shell.click_at(history.center());
+    }
+    shell.expect_unclipped("Undo the change");
+    shell.click("Undo the change");
+    assert!(undone.get());
+    assert_eq!(shell.expect_unclipped(recent), history);
+    assert_eq!(shell.expect_unclipped(review), link);
+    if keyboard {
+        shell.tab_into(review, 80);
+        shell.expect_focus(review);
+        shell.press("enter");
+    } else {
+        shell.click_at(link.center());
+    }
+    assert_eq!(shell.page(), Page::Campaign);
+    assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
+    (page.size, whole)
 }
 
 /// The usual keys show, a group opens on demand, and the filter finds any key.
@@ -1519,6 +1620,22 @@ fn the_global_keys_open_and_close_panels() {
 
     let mut shell = Shell::new("gpui-keys", Seed::Campaign);
     let keys_open = |shell: &mut Shell| shell.read_window(super::keys::open);
+    shell.click("Library");
+    for key in ["ctrl-j", "ctrl-t"] {
+        let open = |shell: &mut Shell| match key {
+            "ctrl-j" => shell.notes_open(),
+            _ => shell.trackers_open(),
+        };
+        for expected in [true, false] {
+            shell.key_down(key);
+            assert_eq!(open(&mut shell), expected, "{key} after release");
+            shell.key_down(key);
+            assert_eq!(open(&mut shell), expected, "{key} without release");
+            shell.repeat_key(key);
+            assert_eq!(open(&mut shell), expected, "{key} on an OS repeat");
+            shell.key_up(key);
+        }
+    }
     shell.press("ctrl-k");
     assert!(shell.lookup_open());
     shell.press("escape ctrl-j");

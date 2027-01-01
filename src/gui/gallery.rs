@@ -950,7 +950,18 @@ fn controls<V: Host>(
             ),
         )
         .child(kit::field("Spell level", None, warning, levels))
-        .child(kit::h_flex().gap(S).child(kit::body_text("HP")).child(hp));
+        .child(kit::h_flex().gap(S).child(kit::body_text("HP")).child(hp))
+        .child(kit::help(
+            "In a short window, recording uses compact page buttons. In Splat, holding Ctrl+J or Ctrl+T changes the panel only once.",
+        ))
+        .child(
+            div().w(theme::RAIL_WIDTH).child(
+                kit::NavItem::new("g-rail-page", icons::NOTES, "Sample page")
+                    .compact()
+                    .selected(true)
+                    .on_click(press(cx, "Sample page")),
+            ),
+        );
     let lead = "The ferryman saw a wagon by the old stone ";
     let check = format!("{lead}bridge just before the last light faded over the harbour.");
     let passage = kit::text::match_line(
