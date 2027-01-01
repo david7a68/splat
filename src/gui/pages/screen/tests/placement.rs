@@ -138,6 +138,8 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     shell.press("enter");
     file.expect_bytes(remaining.as_bytes(), "the missing grid needs a new choice");
     shell.expect_accessible_focus("That grid is gone. Choose another grid.");
+    shell.expect_unclipped("id:pin-grid");
+    shell.capture_step("screen-pin__grid-removed");
     shell.choose_menu("id:pin-grid", "Table");
     shell.expect_unclipped("Add tab to Party");
     shell.press("escape");

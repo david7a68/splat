@@ -610,6 +610,12 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
         let row = row.expect("the campaign's own");
         refuse_pin_write(&mut shell, |shell| shell.click(&row));
         shell.expect_accessible_toggle("Button", &row, "True");
+        shell.expect_unclipped(&row);
+        shell.capture_step(if add == "Add tile" {
+            "screen-arrange-pin__01-tile-refused"
+        } else {
+            "screen-arrange-pin__02-tab-refused"
+        });
         shell.press("enter");
         shell.expect_no_target("Search entries to pin", "the retry succeeded");
         assert!(

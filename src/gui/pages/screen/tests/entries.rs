@@ -556,6 +556,8 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     let second = shell.target_starting("Goblin Minion · ");
     assert_eq!(shell.accessible("Button", &second)["selected"], true);
     refuse_pin_write(&mut shell, |shell| shell.press("enter"));
+    shell.expect_unclipped(&second);
+    shell.capture_step("screen-entries-search__04-pin-refused");
     assert_eq!(shell.accessible("Button", &second)["selected"], true);
     shell.press("enter");
     shell.expect_no_target("Search entries to pin", "the retry succeeded");
