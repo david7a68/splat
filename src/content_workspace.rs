@@ -576,8 +576,8 @@ pub struct NewIdentities {
 
 impl NewIdentities {
     /// Undo restores the old IDs and retires all the replacements together.
-    pub fn new_ids(&self) -> &[Uuid] {
-        &self.redirects.replacements
+    pub fn new_ids(&self) -> Vec<Uuid> {
+        self.redirects.replacements.values().copied().collect()
     }
 
     /// `notes` have the folder, the note, its text as the page showed it, and its new id.

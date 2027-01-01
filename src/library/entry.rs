@@ -1896,7 +1896,7 @@ impl Library {
         {
             self.read_file(file, self.campaign);
         }
-        let ids = notes.new_ids().to_vec();
+        let ids = notes.new_ids();
         self.did_checking(
             file_object(&object),
             changing.clone(),

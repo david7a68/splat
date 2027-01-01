@@ -647,10 +647,10 @@ impl Library {
                     .rosters
                     .borrow()
                     .as_ref()
-                    .map(|edits| edits.restored_rosters(ids))
+                    .map(|edits| edits.restored_rosters(&ids))
                     .transpose()?
                     .unwrap_or_default();
-                Self::check_retiring_ids(desk, Retiring::Reidentified(ids), &restored)
+                Self::check_retiring_ids(desk, Retiring::Reidentified(&ids), &restored)
             },
             move |library, campaigns| library.undo_copy(&copied, campaigns),
         );
