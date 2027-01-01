@@ -70,8 +70,10 @@ pub fn casting_rows(casting: &Value) -> Vec<(&'static str, String)> {
     rows
 }
 
+/// A heading in the DM's personal notes is not the spell's.
 pub(super) fn description_section(body: &str) -> Option<super::layout::Section<'_>> {
-    Document::new(body).section_at_level(DESCRIPTION, Some(HeadingLevel::H2))
+    let own = super::generated::above_notes(body);
+    Document::new(own).section_at_level(DESCRIPTION, Some(HeadingLevel::H2))
 }
 
 pub fn description(body: &str) -> Option<&str> {

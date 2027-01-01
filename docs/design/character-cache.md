@@ -128,16 +128,25 @@ gaps. Full provider responses remain only in the private JSON cache. See the
 publication behavior.
 
 Each file has a checksum for generated content and a Personal notes section.
-Refreshes preserve everything after the checksum. A file that fails its checksum, or an
-unmanaged file, blocks replacement and produces a visible warning. A copy that Splat cannot
+Refreshes preserve everything after the checksum. A byte order mark and `\r\n` line endings
+make no difference: such a file is intact and refreshes with no question. A file that fails its
+checksum, or an unmanaged file, blocks replacement and produces a visible warning. A copy that Splat cannot
 read follows the same checksum, and its properties say which note it is. When they name the note
 that the refresh writes there and the generated text is unchanged, the refresh writes it again.
 Any other file that Splat cannot read counts as edited, whatever its checksum. A
 mention in the body never identifies a sheet. If a file changes during a save,
-Splat reads it again. To resume updates, move the edited file aside or choose
-**Replace with D&D Beyond sheet**. Splat fetches the character again, keeps each edited
-file's exact bytes in an archive, and then replaces it. Personal notes carry over when
-the checksum line is still readable. Files without edits do not change their personal
+Splat reads it again. To resume updates, move the edited files aside or choose
+**Replace with D&D Beyond sheet**. Party names every edited file of the character before the press,
+and each kept copy after it. Splat fetches the character again, keeps each edited
+file's exact bytes in an archive, and then replaces it. The press agrees only to the files and
+versions in the message. Another edit, or an edited file that changed back or went away, stops the
+Replace before its first write, and Party asks again. When no edited file is left, the Replace is an
+ordinary refresh. If a file refuses its write, the files before it go back. Personal notes carry over:
+everything from the first checksum line or the first `## Personal notes` heading, whichever is higher.
+Splat writes no such heading above its checksum line: in a description from D&D Beyond it gets a
+backslash. A lower checksum line came with pasted words.
+When both are gone, nothing shows where the DM's words start, and the archive has the whole file.
+Files without edits do not change their personal
 notes, and nothing is written until every check passes. Writes use a temporary file
 and atomic replacement, with a check for edits before replacement. External editors can still race the
 final rename. Campaign/account cancellation uses the same gate as cache writes.

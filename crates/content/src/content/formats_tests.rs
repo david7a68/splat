@@ -317,6 +317,21 @@ fn bad_values_are_flagged_where_they_were_written() {
             entry.flags
         );
     }
+    // A Description heading in the DM's personal notes is not the spell's, whatever the state of
+    // the checksum line.
+    for checksum in [
+        "<!-- splat-generated-sha256:0 -->\n",
+        "<!- damaged -->\n",
+        "",
+    ] {
+        let personal = "## Personal notes\n\n## Description\n\nMine.\n";
+        let text = fixture("spell").replace("## Description\n\nKeep this prose.\n", "");
+        let entry = parse(&format!("{text}\n{checksum}\n{personal}"));
+        let missing = |flag: &layout::Flag| flag.message.contains("Add a Description heading");
+        let told = entry.flags.iter().any(missing);
+        assert!(told, "{checksum:?}: {:?}", entry.flags);
+        assert_eq!(entry.spell().unwrap().description, "", "{checksum:?}");
+    }
     let text = fixture("creature").replace("Challenge |  |", "Challenge | 5 |");
     assert_eq!(
         parse(&text).fields["splat_creature"]["cr_text"],

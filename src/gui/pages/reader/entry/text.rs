@@ -40,7 +40,8 @@ impl EntryText {
         crate::library::view::entry_work(crate::library::view::EntryWork::Text);
         let stats = entry.filter(|entry| reading.is_none() && creature::has_stats(entry));
         let own = entry.filter(|entry| entry.copy).map(|entry| {
-            let notes = without_comments(splat_content::content::generated::parts(body).notes);
+            let copy = splat_content::content::generated::parts(body);
+            let notes = without_comments(copy.notes().unwrap_or_default());
             let sections = presentation::entry_sections(Some(entry), &notes, name);
             details::creature_parts(entry, &sections)
         });

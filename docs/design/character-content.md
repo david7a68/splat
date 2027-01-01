@@ -319,8 +319,10 @@ per file. Personal notes survive refresh, and edited generated content blocks th
 whole character's publication. A disk failure or an editor racing the writes can
 still leave some updated dependencies; this is not a multi-file transaction.
 
-**Replace with D&D Beyond sheet** uses the same checks and order. It saves each edited note as an
-`.md.splat-archive` file before replacing it. The content reader skips these files.
+**Replace with D&D Beyond sheet** uses the same checks and order. It replaces only the edited
+notes and versions that Party named. It saves each of them as an
+`.md.splat-archive` file before replacing it. If a write fails, the notes already replaced go
+back. The content reader skips these files.
 If an archive already holds the same words, Splat reuses it. For different words,
 Splat uses the next free name, `.md.splat-archive.1` and so on.
 

@@ -3,7 +3,7 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
-use crate::gui::harness::{Query, Shell};
+use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::kit::file::file_url;
 use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
@@ -11,6 +11,7 @@ use crate::gui::pages::run::tests::index_in;
 use crate::gui::pages::run::tests_open::{read_fights, resume_saved};
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{Bounds, Pixels, px};
+use splat_campaign::file_batch::outside;
 use splat_campaign::party_hp::fixture::{Told, told};
 use splat_character::character::EntitySnapshot;
 use splat_party::party::SHEETS_ASKED;
@@ -2004,6 +2005,145 @@ fn party_read_feedback() {
     shell.expect_unclipped("New character…");
     shell.expect_unclipped("Refresh party");
     shell.capture_step("party-read__failed");
+}
+
+/// The DM edited files of a sheet by hand. Party names each before the DM replaces it, and after.
+#[test]
+fn edited_sheet_files_layout() {
+    const ID: &str = "9100001";
+    const REPLACE: &str = "Replace with D&D Beyond sheet";
+    let edit = |path: &std::path::Path, words: &str| {
+        let text = std::fs::read_to_string(path).unwrap();
+        let edited = text.replacen("\n# ", &format!("\n{words}\n\n# "), 1);
+        assert_ne!(edited, text);
+        outside::write(path, edited).unwrap();
+    };
+    // A read with another HP saves the sheet, and the save finds the edits.
+    let read_again = |shell: &mut Shell| {
+        shell.read_changed(ID, |sheet| {
+            let (mut source, at) = (sheet.source.clone(), sheet.source.fetched_at + 1);
+            let lost = source.raw["removedHitPoints"].as_i64().unwrap_or(0);
+            source.raw["removedHitPoints"] = (lost + 1).into();
+            let campaign = source.campaign_id;
+            *sheet =
+                EntitySnapshot::from_beyond(source.raw, source.computed, &campaign, ID, at, at)
+                    .unwrap();
+        });
+        shell.settle();
+    };
+    let sizes = layouts("party-edited-files", Seed::Campaign, |shell| {
+        shell.open_linked_party();
+        read_again(shell);
+        let folder = shell.campaign().path;
+        let sheet = shell.read_app(|app| app.party.sheet(ID).unwrap().campaign_path(&folder));
+        // The name of an item's note ends with its id.
+        let items = ["Plate Armor ", "Rations "].map(|name| {
+            let notes = std::fs::read_dir(folder.join("Campaign Package/Items")).unwrap();
+            let mut notes = notes.map(|note| note.unwrap().path());
+            notes
+                .find(|note| {
+                    note.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(name)
+                })
+                .unwrap_or_else(|| panic!("no note for {name}"))
+        });
+        // The message names each file, or its copy, with a link beside the name.
+        let named = |shell: &mut Shell, files: &[(&std::path::PathBuf, &str)], copies: bool| {
+            for (file, kept) in files {
+                let file = file.strip_prefix(&folder).unwrap().display();
+                let file = format!("{file}{}", if copies { kept } else { "" });
+                let words = shell.expect_text(file.as_str().into());
+                let show = shell.expect_unclipped(&format!("Show file: {file}"));
+                assert!(show.left() > words.right() && show.size.height >= px(24.));
+            }
+        };
+        // The DM edits a file again after the press, before D&D Beyond answers.
+        let press_then_edit = |shell: &mut Shell, files: &[&std::path::PathBuf]| {
+            let finish = shell.update_app(|app| app.party.reader.hold_roster());
+            shell.click(REPLACE);
+            edit(files[0], "The smith asks for 20 gp.");
+            let bytes = || files.iter().map(|file| std::fs::read(file).unwrap());
+            let mine: Vec<_> = bytes().collect();
+            let roster = shell.read_app(|app| app.party.reader.members.clone());
+            finish(Ok(roster));
+            shell.settle();
+            assert!(
+                bytes().eq(mine.iter().cloned()),
+                "an edit after the press stops the whole Replace"
+            );
+            mine
+        };
+        // The second press replaces each file, and the message about the copies names them.
+        let replace =
+            |shell: &mut Shell, files: &[(&std::path::PathBuf, &str)], mine: &[Vec<u8>]| {
+                shell.click(REPLACE);
+                shell.wait_until("the files are replaced", |root| {
+                    root.app.party.reader.conflicts.is_empty()
+                });
+                for ((file, kept), mine) in files.iter().zip(mine) {
+                    let kept = format!("{}{kept}", file.display());
+                    assert_eq!(&std::fs::read(kept).unwrap(), mine);
+                    assert_ne!(&std::fs::read(file).unwrap(), mine);
+                }
+            };
+        // One edited file can be the sheet or an item.
+        for (file, capture) in [(&sheet, "one"), (&items[1], "one-item")] {
+            let files = [(file, ".splat-archive")];
+            edit(file, "He owes the smith.");
+            read_again(shell);
+            shell.expect_contains("sheet has 1 file with your own edits, so Splat stopped updating it. Replacing keeps your version as a copy.");
+            named(shell, &files, false);
+            let show = format!(
+                "Show file: {}",
+                file.strip_prefix(&folder).unwrap().display()
+            );
+            let row = [&show, REPLACE].map(|name| shell.expect_unclipped(name).center().y);
+            assert_eq!(row[0], row[1], "one file keeps its choices on one line");
+            shell.capture_layout(&format!("party-edited-files__{capture}"));
+            let mine = press_then_edit(shell, &[file]);
+            shell.expect_contains("files changed after you chose Replace, so nothing was replaced. 1 file has your own edits. Replacing keeps your version as a copy.");
+            named(shell, &files, false);
+            shell.capture_layout(&format!("party-edited-files__{capture}-changed"));
+            replace(shell, &files, &mine);
+            shell.expect_contains("sheet now matches D&D Beyond. Your edited version is kept.");
+            named(shell, &files, true);
+            shell.capture_layout(&format!("party-edited-files__{capture}-kept"));
+            shell.click("Dismiss this message");
+        }
+
+        for file in items.iter().chain([&sheet]) {
+            edit(file, "Dented at the ford.");
+        }
+        read_again(shell);
+        // The first copies stay, so the second ones have the next name.
+        let files = [
+            (&items[0], ".splat-archive"),
+            (&items[1], ".splat-archive.1"),
+            (&sheet, ".splat-archive.1"),
+        ];
+        named(shell, &files, false);
+        let question = shell.text_bounds(|words| words.contains("has 3 files with your own edits"));
+        let question = question.expect("the question about three files");
+        shell.expect_unclipped(REPLACE);
+        shell.capture_layout("party-edited-files__several");
+        let mine = press_then_edit(shell, &files.map(|(file, _)| file));
+        shell.expect_contains("files changed after you chose Replace, so nothing was replaced.");
+        named(shell, &files, false);
+        shell.capture_layout("party-edited-files__changed");
+        replace(shell, &files, &mine);
+        shell.expect_contains("files now match D&D Beyond. Your edited versions are kept.");
+        named(shell, &files, true);
+        shell.capture_layout("party-edited-files__kept");
+        shell.click("Dismiss this message");
+        assert!(!shell.has_text(|words| words.contains("files now match")));
+        question
+    });
+    // A wider window has the question on one line. A higher one leaves more of the sheet above it.
+    assert!(sizes.compact.size.height < sizes.minimum.size.height);
+    assert!(sizes.desktop.size.height <= sizes.compact.size.height);
+    assert!(sizes.minimum.top() < sizes.narrow.top() && sizes.desktop.top() < sizes.tall.top());
 }
 
 #[test]
