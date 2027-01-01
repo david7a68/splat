@@ -672,30 +672,19 @@ fn unmake_linked(
     if !link.follow(&body) || link.restored() {
         return Err(kit::MadeKind::Note.words_changed(&made.name, true));
     }
-    let header = words
+    words
         .strip_suffix(body.words.as_ref())
         .ok_or_else(changed)?;
-    let range = link
-        .range()
-        .map(|range| header.len() + range.start..header.len() + range.end);
     // A second copy still needs the file. Its words never identify the insertion.
-    if words.matches(link.link.as_str()).count() > usize::from(range.is_some()) {
+    if words.matches(link.link.as_str()).count() > usize::from(link.range().is_some()) {
         return Err(format!(
             "“{}” still uses this link. Remove the other links first.",
             entry.name
         ));
     }
     unmake(root, campaign, made).map_err(UnmakeError::reason)?;
-    if let Some(range) = range {
-        let back = |now: &str| {
-            if now != words {
-                return Err(changed());
-            }
-            let mut after = now.to_owned();
-            after.replace_range(range, &link.replaced);
-            Ok(after)
-        };
-        let written = texts.write(campaign, &path, host, back);
+    if link.range().is_some() {
+        let written = texts.remove_link(campaign, &path, host, words, link);
         written.map_err(|why| format!("“{}” was removed. Its link stays: {why}", made.name))?;
         note_written(root, campaign.id, &path);
     } else {

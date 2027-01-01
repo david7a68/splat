@@ -765,7 +765,8 @@ impl Texts {
                 && !text.draft.unsaved()
                 && text.dropped.is_none()
         }) {
-            if text.draft.state == DraftState::Saved && text.draft.body.steps() != (0, 0) {
+            // Undo of a file can end typing history while earlier links still use the log.
+            if text.draft.state == DraftState::Saved {
                 if store.recent.len() == RECENT_EDITS {
                     store.recent.pop_front();
                 }
@@ -999,11 +1000,43 @@ impl Texts {
         let before = self.whole(campaign, relative, note)?;
         check_owner(relative, &before, note)?;
         let after = patch(&before)?;
-        let written = self.commit(campaign, relative, Some(note), before, after)?;
-        if written.changed() {
-            self.with(campaign.id, note, |text| text.draft.follow_disk());
+        self.commit(campaign, relative, Some(note), before, after, None)
+    }
+
+    /// Use the link's real range for the file and the log. A diff cannot distinguish
+    /// identical phrases or infer which part of the typed label survived.
+    pub fn remove_link(
+        &self,
+        campaign: &Campaign,
+        relative: &str,
+        note: Uuid,
+        before: String,
+        link: &InsertedLink,
+    ) -> Result<(), String> {
+        let changed = || crate::library::NOTE_CHANGED.to_owned();
+        if self.whole(campaign, relative, note)? != before {
+            return Err(changed());
         }
-        Ok(written)
+        let body = self
+            .saved_body(campaign.id, note, relative, &before)
+            .ok_or_else(changed)?;
+        let edit = link.removal().ok_or_else(changed)?;
+        if body.revision != link.base()
+            || body.words.get(edit.range.clone()) != Some(link.link.as_str())
+        {
+            return Err(changed());
+        }
+        let head = before
+            .strip_suffix(body.words.as_ref())
+            .ok_or_else(changed)?;
+        let mut after = before.clone();
+        after.replace_range(
+            head.len() + edit.range.start..head.len() + edit.range.end,
+            &edit.text,
+        );
+        check_owner(relative, &before, note)?;
+        self.commit(campaign, relative, Some(note), before, after, Some(edit))?;
+        Ok(())
     }
 
     pub(super) fn repair(
@@ -1017,7 +1050,7 @@ impl Texts {
         if before != baseline {
             return Err(crate::library::NOTE_CHANGED.into());
         }
-        self.commit(campaign, relative, None, before, draft.to_owned())
+        self.commit(campaign, relative, None, before, draft.to_owned(), None)
     }
 
     fn replace(
@@ -1042,6 +1075,7 @@ impl Texts {
         owner: Option<Uuid>,
         before: String,
         after: String,
+        removal: Option<Edit>,
     ) -> Result<Written, String> {
         let mut undo = None;
         if after != before {
@@ -1051,8 +1085,21 @@ impl Texts {
             }
             undo = Some(Self::replace(campaign, relative, &before, &after)?);
             campaign_note_written(&campaign.path, campaign.id, relative);
-            self.file_written(&campaign.path.join(relative));
-            self.store.borrow_mut().writes += 1;
+            let mut store = self.store.borrow_mut();
+            store.writes += 1;
+            if let Some(id) = owner
+                && let Some(text) = store.with_history(campaign.id, id)
+                && text.relative == relative
+            {
+                let draft = &mut text.draft;
+                if let Some(edit) = removal {
+                    draft.body.edit(draft.body.revision(), edit);
+                }
+                draft.follow_write();
+            } else {
+                drop(store);
+                self.file_written(&campaign.path.join(relative));
+            }
         }
         Ok(Written {
             before,
@@ -1136,9 +1183,10 @@ impl Texts {
         campaign_note_written(&campaign.path, campaign.id, relative);
         store.writes += 1;
         if let Some(id) = owners[1]
-            && let Some(text) = store.at_path(campaign.id, id, &path)
+            && let Some(text) = store.with_history(campaign.id, id)
+            && text.draft.path == path
         {
-            text.draft.follow_disk();
+            text.draft.follow_write();
             text.stale = true;
         } else {
             drop(store);

@@ -224,6 +224,17 @@ impl InsertedLink {
         }
     }
 
+    /// World has removed the file and replaced this exact span on disk.
+    pub fn removal(&self) -> Option<Edit> {
+        let range = self.range()?;
+        let before = Selection::of(range.clone(), false);
+        let after = Selection::caret(range.start + self.replaced.len());
+        Some(Edit {
+            joining: Joining::UndoFile,
+            ..Edit::exact(range, self.replaced.clone(), before, after)
+        })
+    }
+
     /// Undo already took the link out. Removing its file ends only a Redo
     /// history that can still restore this insertion.
     pub fn end_redo(&self) -> Edit {
