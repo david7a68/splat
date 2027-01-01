@@ -7,6 +7,8 @@ use crate::content::{Entry, Reference};
 use crate::design::Tone;
 use splat_content_ui::requests::Ask;
 
+pub use splat_combat::encounter_run::SetupBlock;
+
 pub struct Note {
     pub tone: Tone,
     pub words: String,
@@ -344,6 +346,10 @@ impl Run {
     }
 
     pub fn setup_blocked(&self) -> Option<String> {
+        self.setup_block().map(|reason| reason.to_string())
+    }
+
+    pub fn setup_block(&self) -> Option<SetupBlock> {
         let typed = || {
             let mut rows = self.rows().iter().filter(|p| p.present);
             let bad = |p: &&Participant| {
@@ -351,17 +357,19 @@ impl Run {
                 words.is_some_and(Self::invalid_total)
             };
             let name = rows.find(bad)?.shown_name();
-            Some(format!("Enter a whole initiative total for {name}."))
+            Some(SetupBlock::Message(format!(
+                "Enter a whole initiative total for {name}."
+            )))
         };
         if !self.roster_faults.is_empty() {
-            return Some("Fix the unread row first.".to_owned());
+            return Some(SetupBlock::Message("Fix the unread row first.".to_owned()));
         }
         let mut people = super::ad_hoc::Npcs::fight([]);
         for (_, row) in self.state.here() {
             if let Some(id) = crate::world::run_npc_id(&row.definition)
                 && let Err(why) = people.add(id, &row.name, 1)
             {
-                return Some(why);
+                return Some(SetupBlock::Message(why));
             }
         }
         typed().or_else(|| self.state.not_ready(&self.initiative))
