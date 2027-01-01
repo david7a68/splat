@@ -275,8 +275,14 @@ impl Open {
     }
 
     pub(super) fn follow(&mut self, snapshot: &Snapshot, files: &disk::Files<'_>) {
+        let refreshed = self.refresh(snapshot);
+        self.check_files(files, refreshed);
+    }
+
+    // Navigation can follow Save before the campaign has been read again.
+    // Check the actual files without importing the old roster from the snapshot.
+    fn check_files(&mut self, files: &disk::Files<'_>, mut result: Result<(), String>) {
         let conflict = self.conflict();
-        let mut result = self.refresh(snapshot);
         if let Some(draft) = self.draft.as_mut().filter(|d| !d.source.is_empty()) {
             result = result.and(draft.check_disk(files));
         }
@@ -745,10 +751,10 @@ impl Encounters {
             && let Ok(files) = disk::Files::new(&active.path, snapshot)
         {
             if let Some((_, was)) = &mut old {
-                was.follow(snapshot, &files);
+                was.check_files(&files, Ok(()));
             }
             if check {
-                next.follow(snapshot, &files);
+                next.check_files(&files, Ok(()));
             }
         }
         if let Some((id, was)) = old

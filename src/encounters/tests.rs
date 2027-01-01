@@ -3005,6 +3005,11 @@ fn a_reader_step_waits_with_the_discarded_opening() {
     assert_eq!(desk.keys().len(), 3);
     desk.saves();
     let saved = desk.text(ARENA);
+    // Saving resolves the Guard’s file link. Keep that exact row through Redo.
+    let mut expected = desk.draft().rows.clone();
+    assert_eq!(expected[2].key, both[3].key);
+    assert_eq!(expected[2].creature.as_ref().unwrap().id, Some(desk.guard));
+    expected.insert(2, both[2].clone());
     assert!(desk.page.acts.pending_redo(step));
     assert_eq!(desk.page.acts.applied(later), Some(true));
     desk.page.back();
@@ -3016,7 +3021,8 @@ fn a_reader_step_waits_with_the_discarded_opening() {
     );
     assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
     assert!(desk.page.resume_draft(id));
-    assert_eq!(desk.draft().rows, both);
+    assert_eq!(desk.draft().rows, expected);
+    assert!(desk.page.disk_views().is_empty());
     assert_eq!(desk.text(ARENA), saved);
 }
 
