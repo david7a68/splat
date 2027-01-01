@@ -64,6 +64,9 @@ pub(crate) struct State {
     reconnect: actions::State,
     blank: viewport::State,
     board_focus: Option<gpui::FocusHandle>,
+    /// The place on the board survives a trip to the toolbar or a menu.
+    /// It belongs to this visit, never to a selection or a keyboard action.
+    visit_group: Option<(Revision, String)>,
 }
 
 struct Selection {
@@ -686,6 +689,15 @@ impl State {
 
     fn tab(&self) -> Option<&Tab> {
         self.active.open.get(self.active.current.as_ref()?)
+    }
+
+    fn visit_source(&self) -> Option<&str> {
+        let tab = self.tab()?;
+        tab.selected().or_else(|| {
+            let (opened, id) = self.visit_group.as_ref()?;
+            (*opened == tab.opened && tab.board.card(id).is_some_and(canvas::Card::is_group))
+                .then_some(id)
+        })
     }
 
     fn tab_mut(&mut self) -> Option<&mut Tab> {
@@ -1401,7 +1413,7 @@ fn card_visit(root: &SplatRoot, tab: &Tab, id: Option<&str>) -> CardVisit {
 }
 
 fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
-    let from = from.or_else(|| selected(root));
+    let from = from.or_else(|| root.pages.canvas.visit_source());
     if !connect_mode(root)
         && from != Some(to)
         && let Some(tab) = root.pages.canvas.tab()
@@ -1920,14 +1932,28 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool, window: &Window, c
             !tab.unreadable
         });
     }
+    let tab = state.tab().filter(|tab| visible && !tab.unreadable);
+    state.visit_group = match tab {
+        Some(tab) if tab.selection.is_none() => {
+            let group = tab.view.group_visit(&tab.board, window, cx);
+            if let Some(id) = group {
+                Some((tab.opened, id.to_owned()))
+            } else if state
+                .board_focus
+                .as_ref()
+                .is_some_and(|area| area.contains_focused(window, cx))
+            {
+                None
+            } else {
+                let opened = tab.opened;
+                state.visit_group.take().filter(|(at, _)| *at == opened)
+            }
+        }
+        _ => None,
+    };
     if visible && root.places.card().is_some() {
         let tab = root.pages.canvas.tab().filter(|tab| !tab.unreadable);
-        let current = tab.map(|tab| {
-            let id = tab
-                .selected()
-                .or_else(|| tab.view.group_visit(&tab.board, window, cx));
-            card_visit(root, tab, id)
-        });
+        let current = tab.map(|tab| card_visit(root, tab, root.pages.canvas.visit_source()));
         root.places.follow_selection(current);
     }
 }

@@ -6780,6 +6780,30 @@ fn back_and_forward_follow_the_cards() {
         shell.expect_focus("Canvas item Far bank");
         shell.expect_target("Resize Far bank", "Forward restores the group handles");
         assert_eq!(selected(&mut shell), None);
+
+        shell.right_click("Go back");
+        shell.click(&*format!("Iron Factors · Low water · {page}"));
+        expect(&mut shell, "guild", "Back through the menu");
+        shell.press("alt-right");
+        shell.expect_focus("Canvas item Far bank");
+        shell.expect_target("Resize Far bank", "a menu keeps the source group");
+        assert_eq!(selected(&mut shell), None);
+
+        pick_card(&mut shell, "Iron Factors");
+        expect(&mut shell, "guild", "leaving a group through the picker");
+        shell.press("alt-left");
+        shell.expect_focus("Canvas item Far bank");
+        shell.expect_target("Resize Far bank", "Back restores the group handles");
+        assert_eq!(selected(&mut shell), None);
+
+        let empty = shell.expect_unclipped("Canvas area").bottom_right() - point(px(32.), px(32.));
+        shell.click_at(empty);
+        shell.expect_focus("Canvas area");
+        pick_card(&mut shell, "Iron Factors");
+        shell.press("alt-left");
+        shell.expect_focus("Canvas area");
+        shell.expect_no_target("Resize Far bank", "the board replaced the group");
+        pick_card(&mut shell, "Far bank");
         shell.press("delete");
         assert!(board(&mut shell).card("bank").is_none());
         shell.press("ctrl-z");
