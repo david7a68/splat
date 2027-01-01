@@ -3369,9 +3369,10 @@ For an unclosed list or group, point to the line with its opening bracket and sa
 **Values.** The line uses the pane up to `LIST_MEASURE`, with room beside it for a portrait.
 It wraps, with `·` between the values. The type is first, then who or what the note is, its
 status, its place and its links. A category, an occupation, a species, pronouns, a status and a place say what
-they are, so they have no label. The other values have a muted one. Show the values that the note has. **Add
-field**, at the end, starts with **Edit text fields** and has the unset values that the type offers. Values that
-the DM wrote on another type stay.
+they are, so they have no label. A relationship that gives its own word and a linked name also needs no label.
+The other values have a muted one. Show the values that the note has. Keep **Add field** beside the last
+value when they fit together. Its menu starts with **Edit text fields** and has the unset values that the
+type offers. Values that the DM wrote on another type stay.
 
 **The picture.** `ContentIndex::picture` gives it: the one that the field names, else the first in its text.
 A person has a round portrait of 72 px at the right of the title. A place has a banner over the
@@ -3393,8 +3394,8 @@ saves it. The menu also has `Remove <word> <name>` and **Relationships as text**
 The result names the source note and uses the reader’s names for the linked notes, including the
 folder when names repeat.
 
-A press on a value changes it in its place. The line keeps its height, so the text below moves only when a
-narrow pane has to wrap the open field:
+A press on a value changes it in its place. The field keeps the space it opened with until the new words
+need more room. It can then grow to the form width. The text below moves only when the line wraps.
 
 - Words become a field. **Status**, **Priority** and **Visibility** open a menu of the usual words first, and
   **Other…** opens the field. Visibility has no other words. **Clear value** comes last while there is a value.
@@ -3456,9 +3457,11 @@ another pane stays open.
 In World and Lookup, a text field without preset choices has a drop-down when the campaign has
 saved values for that field. Open the arrow to see the saved spellings. Type in the field first
 to show only values that contain those letters, ignoring case. The DM can still type a new value
-or undo a choice in the field. For tags and aliases, a choice completes the last item being typed.
+or undo a choice in the field. For tags and aliases, a choice completes the item at the caret.
 When that item is intact or came from a choice, show all spellings and append the choice.
-This holds through an edit to an earlier item and a timed save. A relationship suggests its name and leaves the note to the DM.
+This holds through an edit to an earlier item and a timed save. When only this note has the spelling
+just saved by the timer, offer a longer match first. A relationship suggests its name and leaves
+the note to the DM.
 
 Words that cannot be saved stay in the field. The reason stands under the line, with **Discard**, which has an
 Undo, and **Save**. This is so for a relationship without a link, a failed write and words that came back after
