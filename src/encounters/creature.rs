@@ -353,9 +353,7 @@ impl Encounters {
         let mut rosters = self.held_rosters.iter().filter_map(Weak::upgrade);
         // A new edit ends Redo even before the keyboard next prunes expired steps.
         let held = rosters.find(|held| {
-            held.redo
-                .is_none_or(|when| when > design::ResultOrder::latest())
-                && held.ids.contains(&id)
+            held.ids.contains(&id) && held.redo.is_none_or(|step| self.acts.pending_redo(step))
         })?;
         Some(format!(
             "“{}” can restore a removed row that uses this creature.",

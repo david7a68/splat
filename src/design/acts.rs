@@ -771,6 +771,16 @@ impl<W: ?Sized> Acts<W> {
         self.here.iter().find(|a| a.id == id).map(Step::applied)
     }
 
+    /// Whether this step can still bring its object back, even before the
+    /// next keyboard command removes expired Redos.
+    pub fn pending_redo(&self, id: ResultOrder) -> bool {
+        id > self.ended
+            && self
+                .here
+                .iter()
+                .any(|act| act.id == id && !act.applied() && act.live())
+    }
+
     /// A dismissed or replaced result can still be the latest change to an object.
     pub fn changed_since(&self, object: &str, id: ResultOrder) -> bool {
         self.here

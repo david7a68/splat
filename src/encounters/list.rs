@@ -1278,7 +1278,9 @@ impl Encounters {
         let rosters: Vec<_> = notes.clone().filter_map(note_id).collect();
         let text = notes.collect::<Vec<_>>().join("\n");
         let mut redo = None;
-        self.acts.swap(
+        let step = design::ResultOrder::step(design::HasUndo::Now);
+        self.acts.swap_at(
+            step,
             format!("note:{id}"),
             format!("Created “{name}”."),
             format!("Undo create {name}"),
@@ -1293,13 +1295,8 @@ impl Encounters {
                     Some(snapshot.roster_ids(rosters.iter().copied()))
                 };
                 world.unmake(id, &name, || act.swap())?;
-                redo = ids.map(|ids| {
-                    world.hold_roster(
-                        ids,
-                        format!("Redo create {name}"),
-                        Some(design::ResultOrder::issue()),
-                    )
-                });
+                redo = ids
+                    .map(|ids| world.hold_roster(ids, format!("Redo create {name}"), Some(step)));
                 Ok(())
             },
         );

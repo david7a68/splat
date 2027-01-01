@@ -581,6 +581,7 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
     desk.page.add_creature(Roster::Encounter, desk.guard, true);
     desk.page.new_creature();
     desk.save_owl();
+    let owl = desk.group().rows[1].creature.as_ref().unwrap().id.unwrap();
     for file in [ARENA, RIVALS] {
         let folder = desk.active.path.join(file).parent().unwrap().to_owned();
         fs::create_dir_all(&folder).unwrap();
@@ -624,6 +625,7 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
     assert_eq!(desk.undo("Undo create Arena"), None);
     desk.page.new_group();
     desk.page.rename("Other work");
+    assert_eq!(desk.page.draft_uses_creature(owl), None);
     assert!(desk.page.acts.next(true).is_none());
     assert_eq!(desk.undo("Undo make creature Owl"), None);
     assert_eq!(desk.alone().name, "Other work");
