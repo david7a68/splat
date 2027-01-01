@@ -1131,6 +1131,18 @@ fn create_has_one_plan_for_each_held_value_name_and_folder() {
                 (original.clone(), false),
                 "{row}"
             );
+            if &expected[at..=at] == "w" {
+                let draft = desk
+                    .reader
+                    .link_draft(hob)
+                    .expect("Undo returned the typed name");
+                assert_eq!(
+                    (draft.key, draft.creation.name.as_str()),
+                    (key, *name),
+                    "{row}"
+                );
+            }
+            desk.reader.discard_waiting(hob, Part::Link);
             desk.load();
         }
         // The name and the alias of a note are taken, also with a folder before them.
@@ -1232,8 +1244,34 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     assert_eq!(desk.read(HOB), endings(&linked));
     desk.load();
     fs::set_permissions(&file, writable).unwrap();
+    let source = desk.item(HOB).entry.id;
+    let mut other = desk.lookup();
+    let start = |reader: &mut Reader, note, name| {
+        reader.press_change("in");
+        assert!(reader.start_link(note, "in", FieldCreation::of("in", name, None).unwrap()));
+    };
+    start(&mut other, source, "Upper crossing");
+    let refused = undo(&mut desk);
+    assert!(
+        refused.is_some(),
+        "the other reader has a new draft for Hob"
+    );
+    assert_eq!(desk.read(HOB), endings(&linked));
+    assert_eq!(desk.read(ford), endings(&made));
+    assert_eq!(
+        other.link_draft(source).unwrap().creation.name,
+        "Upper crossing"
+    );
+    other.discard_waiting(source, Part::Link);
+    let gate = desk.item("Locations/Gate.md");
+    other.open_item(gate);
+    let gate = gate.entry.id;
+    start(&mut other, gate, "Gatehouse");
     assert_eq!(undo(&mut desk), None);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, hob()));
+    assert_eq!(other.link_draft(source).unwrap().creation.name, "Old Ford");
+    assert_eq!(other.link_draft(gate).unwrap().creation.name, "Gatehouse");
+    other.discard_waiting(source, Part::Link);
 
     // The file already holds another place: no note is made for a link that is not there. The link
     // that Splat read finds no note, or there is none.

@@ -7211,6 +7211,15 @@ fn a_linked_note_is_made_only_by_create() {
     write(&mut shell, "# Fog\n\nNo one waits.\n");
     shell.click(undo);
     assert!(!made.exists());
+    shell.settle();
+    let restored = shell
+        .read_app(|app| app.world_page.reader.link_draft(watch))
+        .unwrap();
+    assert_eq!(restored.key, "leader");
+    assert_eq!(restored.creation.name, "Nerava");
+    assert_eq!(restored.creation.kind.as_str(), "captain");
+    assert_eq!(restored.creation.place, Some(quay));
+    shell.expect_unclipped("Create and link");
 }
 
 #[test]

@@ -348,7 +348,7 @@ impl Written {
             undo: self.undo.ok_or("Nothing changed.")?,
             word,
             label,
-            created: Vec::new(),
+            created: None,
         })
     }
 }
@@ -812,7 +812,7 @@ impl Texts {
             word: super::edit::saved(&name, &path),
             label: format!("Undo change to {name}"),
             path,
-            created: Vec::new(),
+            created: None,
         })
     }
 
