@@ -894,7 +894,10 @@ impl Encounters {
                 .values_mut()
                 .chain(self.clean_history.values_mut())
             {
-                if parent.groups().any(|card| card.id == group.id && !card.dirty()) {
+                if parent
+                    .groups()
+                    .any(|card| card.id == group.id && !card.dirty())
+                {
                     parent.take_card(group.id);
                 }
             }
