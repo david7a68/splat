@@ -2955,7 +2955,7 @@ fn a_new_text_card_review_shows_what_will_be_added() {
             shell.click_through(&["Keep draft", "Review text"]);
         },
         |shell| {
-            shell.expect_words("This card is new. Saving adds it to the current canvas.");
+            shell.expect_words("This card is not on the current canvas. Saving adds it.");
             shell.expect_unclipped("Add card");
             shell.expect_unclipped("Discard draft");
             let width = shell.expect_unclipped("Your draft").size.width;
@@ -3058,6 +3058,36 @@ fn pasted_text_survives_sync_and_restart() {
     shell.insert_text("At dusk with [[Mara Venn]]");
     assert_eq!(shell.update(|root, _, _| rename_mara(root)), None);
     assert!(read(&mut shell, BOARD).contains("At dusk with [[Mara Vane]]"));
+    // The card can be absent even after a successful idle save in this visit.
+    let mut shell = world("canvas-removed-after-save", 1200., 800.);
+    let outside = read(&mut shell, BOARD).replace("Goes home?", "By ferry");
+    shell.click("Card Mara Venn");
+    shell.press("escape");
+    shell.type_text("Low water");
+    shell.advance_clock(SECOND * 2);
+    shell.settle();
+    shell.expect_unclipped("Text card · Saved");
+    assert_eq!(
+        board(&mut shell).cards().last().unwrap().caption(),
+        "Low water"
+    );
+    shell.press("ctrl-end");
+    shell.insert_text(" at dusk");
+    write(&mut shell, BOARD, &outside);
+    shell.focus_window_again();
+    shell.expect_words("This card is not on the current canvas. Saving adds it.");
+    shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "the card was removed");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.click("Add card");
+    let restored = board(&mut shell);
+    assert_eq!(
+        restored.cards().last().unwrap().caption(),
+        "Low water at dusk"
+    );
+    assert_eq!(restored.edges()[0].label, "By ferry");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), outside);
+
     let mut shell = world("canvas-recovered", 1200., 800.);
     let before = read(&mut shell, BOARD);
     shell.click("Card Mara Venn");
@@ -3069,7 +3099,7 @@ fn pasted_text_survives_sync_and_restart() {
     pick_card(&mut shell, "Mara Venn");
     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
     shell.click("Review text");
-    shell.expect_words("This card is new. Saving adds it to the current canvas.");
+    shell.expect_words("This card is not on the current canvas. Saving adds it.");
     shell.expect_unclipped("Discard draft");
     shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "there is no saved card");
     shell.click("Add card");
@@ -3092,7 +3122,7 @@ fn pasted_text_survives_sync_and_restart() {
         if later {
             shell.capture("canvas-review-first");
         }
-        shell.expect_words("This card is new. Saving adds it to the current canvas.");
+        shell.expect_words("This card is not on the current canvas. Saving adds it.");
         shell.click("Add card");
         let told = shell.shows_text(super::text::CHOOSE_FIRST);
         assert!(!told, "the reason ends with the review");
