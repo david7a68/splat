@@ -5497,7 +5497,13 @@ fn the_encounters_loot_list() {
     );
     shell.press("ctrl-shift-z");
     shell.expect_contains("The loot changed.");
+    shell.expect_contains("Copy the text from Recent actions.");
     shell.show_page(Page::Timeline);
+    shell.settle();
+    assert!(
+        shell.has_target("Recent actions"),
+        "the refused loot must be available to copy on another page"
+    );
     shell.click("Recent actions");
     shell.expect_unclipped("Copy text");
     shell.capture_step("run-loot__refused-redo");
