@@ -1773,10 +1773,10 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         return error(root, why);
     }
     let entry = &item.entry;
-    let typed = (entry.kind == "world").then_some(entry.id);
-    if !matches!(placement, Some(Placement::Reconnect(_)))
-        && let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id))
-    {
+    if !same_note(root, item) {
+        return error(root, changed_note(&entry.path));
+    }
+    if let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id)) {
         let id = card.id.clone();
         if let Some(from) = placement.as_ref().and_then(Placement::pull)
             && !from.connect(root, &id)
@@ -1786,9 +1786,7 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         root.pages.canvas.search().placed();
         return go_to(root, &id);
     }
-    if !same_note(root, item) {
-        return error(root, changed_note(&entry.path));
-    }
+    let typed = (entry.kind == "world").then_some(entry.id);
     let height = note::fitted(root, item, window);
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return;

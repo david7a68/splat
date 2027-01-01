@@ -2262,6 +2262,43 @@ fn a_card_whose_file_moved_is_reconnected() {
 }
 
 #[test]
+fn reconnect_visits_the_card_already_linked_to_the_moved_note() {
+    let mut shell = world("canvas-reconnect-placement", 1920., 1080.);
+    let mut original: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+    original["nodes"].as_array_mut().unwrap().truncate(2);
+    original["nodes"][0]["file"] = json!("Notes/Before.md");
+    let original = original.to_string();
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    // The missing card has an outgoing arrow. The new placement has an incoming one.
+    shell.right_click("Card Fallow Reach");
+    shell.click("Add linked note…");
+    shell.insert_text("Mara Venn");
+    shell.press("enter");
+    let saved = board(&mut shell);
+    let placed = saved.placement(MARA, stable_id(MARA)).unwrap();
+    assert_ne!(placed.id, "mara");
+    assert_eq!(saved.edges().len(), 2);
+    assert_eq!(saved.edges()[0].from, "mara");
+    assert_eq!(saved.edges()[1].to, placed.id);
+    let linked = read(&mut shell, BOARD);
+    shell.click_through(&["Card Notes/Before.md", "Reconnect"]);
+    assert_eq!(finding(&mut shell), "Mara Venn");
+    shell.expect_unclipped("Mara Venn · NPC · Notes/Mara Venn.md · On canvas");
+    shell.capture_step("world-canvas__reconnect-on-canvas");
+    shell.press("enter");
+    assert_eq!(read(&mut shell, BOARD), linked, "both sets of links stay");
+    assert_eq!(selected(&mut shell).as_ref(), Some(&placed.id));
+    shell.expect_focus("Card Mara Venn");
+    shell.press("ctrl-z");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "Undo takes only the placement"
+    );
+}
+
+#[test]
 fn new_notes_start_in_their_world_template() {
     let mut shell = Shell::new("session-canvas-new", Seed::World);
     new_session_on_page(&mut shell, "Low water");
