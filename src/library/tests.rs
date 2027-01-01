@@ -3664,6 +3664,9 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     bench.press_offer();
     let read = |path: &Path| fs::read_to_string(path).unwrap();
     assert_eq!(read(&other), unrelated, "The campaign filename wins over a package title");
+    let result = bench.library.acts.newest_first()
+        .find(|act| act.undo.as_deref() == Some("Undo source change")).unwrap();
+    assert!(result.words.contains("Bridge · East") && !result.words.contains("Bridge · West"), "{}", result.words);
     assert_eq!(read(&fight), before.replace("[[Cinder Wolf#Den\\|the stranger]]",
         &format!("[[{copied}#Den\\|the stranger]] %% splat id={copied} %%")));
     assert_eq!(read(&group), pack.replace(&key, &format!("[[{copied}\\|{label}]] %% splat id={copied} %%")));

@@ -671,7 +671,7 @@ impl NewIdentities {
             if unresolved {
                 unread.push(entry.path.clone());
             } else if before != after {
-                names.push(entry.name.clone());
+                names.push(catalogue.note_label(entry));
                 files.push((campaign.path.clone(), entry.path.clone(), before, after));
             }
         }
@@ -1631,6 +1631,8 @@ pub struct Catalogue {
     sources: Arc<CatalogueKey>,
     pub modules: Vec<ModuleIndex>,
     package_labels: HashMap<Uuid, String>,
+    /// A namesake matters even when only one of the two rosters needs a package.
+    roster_labels: HashMap<Uuid, String>,
     registered: Vec<Registered>,
     packages: content::formats::Readable,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
@@ -2554,7 +2556,30 @@ impl Catalogue {
             self.insert_file(entry, owner, true, &campaign.path, text)?;
         }
         self.modules.extend(package);
+        let rosters = folder.entries.iter().filter(|entry| {
+            matches!(entry.kind.as_str(), "encounter" | "encounter_group")
+        });
+        let peers = rosters.clone().map(|entry| {
+            let folder = Path::new(&entry.path).parent().unwrap_or(Path::new(""));
+            (entry.name.as_str(), folder)
+        });
+        let mut counts = HashMap::new();
+        for peer in peers.clone() {
+            *counts.entry(peer).or_insert(0usize) += 1;
+        }
+        let labels = crate::campaigns::folder_labels(peers.clone());
+        for ((entry, peer), label) in rosters.zip(peers).zip(labels) {
+            if counts[&peer] > 1 {
+                self.roster_labels.insert(entry.id, format!("{} · {}", entry.name, entry.path));
+            } else if label != entry.name {
+                self.roster_labels.insert(entry.id, label);
+            }
+        }
         Ok(())
+    }
+
+    fn note_label(&self, entry: &Entry) -> String {
+        self.roster_labels.get(&entry.id).unwrap_or(&entry.name).clone()
     }
 
     fn foreign_file(&mut self, campaign: &Campaign, path: &str, what: &str) {
@@ -2747,7 +2772,7 @@ impl Catalogue {
             let owners = issue
                 .owners
                 .iter()
-                .map(|id| self.entries[id].entry.name.clone())
+                .map(|id| self.note_label(&self.entries[id].entry))
                 .collect();
             let owners = needed_by(&owners);
             let needs = if issue.owners.len() == 1 {
@@ -2830,7 +2855,7 @@ impl Closure {
             .faults
             .iter()
             .filter(|(_, faults)| faults.iter().any(gone));
-        let names = notes.map(|(id, _)| catalogue.entries[id].entry.name.clone());
+        let names = notes.map(|(id, _)| catalogue.note_label(&catalogue.entries[id].entry));
         let names: BTreeSet<_> = names.collect();
         let need = if names.len() == 1 { "needs" } else { "need" };
         (!names.is_empty()).then(|| format!("{} {need} {what}.", needed_by(&names)))
@@ -5862,6 +5887,30 @@ mod tests {
                 )]
             );
         }
+    }
+
+    #[test]
+    fn a_missing_package_names_each_affected_roster_among_all_its_peers() {
+        let (dir, campaign) = temp_campaign(campaign);
+        let missing = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        for (folder, id) in [("West", missing), ("East", missing), ("North", other)] {
+            let root = dir.path().join(folder);
+            fs::create_dir(&root).unwrap();
+            let group = format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Pack\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [[{id}]] | | | |\n",
+                Uuid::new_v4()
+            );
+            fs::write(root.join("Pack.md"), group).unwrap();
+        }
+        let cat = Catalogue::load(&[], Some(&campaign)).unwrap();
+        let closure = cat.closure(&[], campaign.id);
+        let needs = |id| closure.needs_missing(&cat, &Selection::Selected {
+            entries: vec![EntryRef::id(id)],
+        }).unwrap();
+        assert_eq!(needs(missing), "Pack · East, Pack · West need its entries.");
+        assert_eq!(needs(other), "Pack · North needs its entries.");
+        assert!(closure.errors.iter().any(|why| why.starts_with("Pack · East, Pack · West need ")));
     }
 
     #[test]
