@@ -7827,12 +7827,17 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     let here = json!({"nodes": [mara("old", 0), reach], "edges": []}).to_string();
     write(&mut shell, OTHER, &here);
     shell.click("Upstream");
+    pick_card(&mut shell, "Mara Venn");
+    shell.expect_unclipped("Card Mara Venn");
+    shell.expect_no_target("Card Fallow Reach", "the first clipboard note is offscreen");
     let mut clip = serde_json::from_str::<serde_json::Value>(&here).unwrap();
     clip["nodes"].as_array_mut().unwrap().reverse();
     shell.clip(clip.to_string());
     for (lead, title) in [("old", "Card Mara Venn"), ("reach", "Card Fallow Reach")] {
         if lead == "reach" {
             shell.click("Fit");
+            shell.expect_unclipped("Card Mara Venn");
+            shell.expect_unclipped("Card Fallow Reach");
         }
         for _ in 0..8 {
             shell.press("ctrl-v");
@@ -9372,6 +9377,8 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.right_click("Card Mara Venn");
         shell.click(Query::menu("Arrow 2 to Clue 2…"));
         shell.click(Query::menu("Remove arrow"));
+        shell.expect_contains("Removed arrow “Arrow 2 · Mara Venn → Clue 2”.");
+        shell.expect_unclipped("Undo remove arrow “Arrow 2 · Mara Venn → Clue 2”");
         let saved = board(&mut shell);
         assert!(saved.edge("first").is_some() && saved.edge("second").is_some());
         assert!(saved.edge("third").is_none());
