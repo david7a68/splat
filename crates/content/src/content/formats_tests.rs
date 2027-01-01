@@ -1051,6 +1051,33 @@ fn a_hint_that_touches_the_stat_table_leaves_the_table_readable() {
 }
 
 #[test]
+fn a_new_spell_hint_starts_below_the_last_table() {
+    let spell = fixture("spell").replace("| Range |  |", "| Range | 60 feet |");
+    let table = spell.split_once("## Description").unwrap().0.trim_end();
+    for ending in ["", "\n"] {
+        let saved = edit(&format!("{table}{ending}"), "splat_spell", |spell| {
+            let fields = spell.as_mapping_mut().unwrap();
+            fields.remove("range");
+            fields.insert("range_text".into(), "Self".into());
+        });
+        assert!(
+            saved.contains("| Duration |  |\n\n%% splat shape=range_text %%"),
+            "{saved}"
+        );
+        assert_eq!(parse(&saved).fields["splat_spell"]["range_text"], "Self");
+    }
+    let short = table.split_once("\n| Range |").unwrap().0;
+    let saved = edit(short, "splat_spell", |spell| {
+        spell["range_text"] = "Self".into();
+        spell["duration"] = "Instantaneous".into();
+    });
+    assert!(
+        saved.contains("| Casting Time |  |\n| Range | Self |\n| Duration | Instantaneous |\n\n%% splat shape=range_text %%"),
+        "{saved}"
+    );
+}
+
+#[test]
 fn added_spell_range_keeps_the_written_range_and_import_coverage() {
     use super::character::{Import, rule_fingerprint};
 

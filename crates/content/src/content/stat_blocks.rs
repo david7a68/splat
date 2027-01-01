@@ -1648,7 +1648,7 @@ pub(super) fn patch(
         (&old_rendered, &old_section),
         (&rendered, &desired_section),
     ));
-    layout::apply(&mut after, edits);
+    layout::apply_table_edits(&mut after, edits);
     for root in roots(kind) {
         let key = format!("{root}_extras");
         let empty = Value::Mapping(Mapping::new());
