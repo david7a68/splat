@@ -647,6 +647,10 @@ monospace (`family::MONO` in `src/gui/theme.rs`). It uses the real Vulkan render
 own renderer. When the last window handle releases it, another test can reuse its
 pipelines and buffers. The harness clears every glyph and image first.
 
+The fixture keeps its files and cached campaign reads across a window restart.
+When it closes, it releases unused folder readers under its own temporary
+directory. This frees their Linux watches before the next test.
+
 For an interaction that only needs one window size, use `Shell::new`. For layout changes,
 also [test the layout](#test-a-layout).
 

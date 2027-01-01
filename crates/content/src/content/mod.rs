@@ -1910,10 +1910,10 @@ pub fn campaign_note_written(root: &Path, owner: Uuid, relative: &str) {
 }
 
 type FolderCache = Mutex<Vec<((PathBuf, Option<Uuid>), Arc<FolderRead>)>>;
+static FOLDER_CACHE: FolderCache = Mutex::new(Vec::new());
 
 fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
-    static CACHE: FolderCache = Mutex::new(Vec::new());
-    cached_slot(&CACHE, root, owner)
+    cached_slot(&FOLDER_CACHE, root, owner)
 }
 
 fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {

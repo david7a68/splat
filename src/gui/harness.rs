@@ -199,7 +199,8 @@ pub(crate) struct Shell {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
     root: Entity<SplatRoot>,
-    _home: tempfile::TempDir,
+    // Drop the app and its campaign readers before releasing the fixture.
+    home: fixture::Home,
     profile: profile::Profile,
     acts: undo::Acts,
     keyboard: keyboard::Keyboard,
@@ -319,7 +320,7 @@ impl Shell {
     }
 
     /// The app over a state the test built itself.
-    pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
+    pub(crate) fn over(app: Splat, home: fixture::Home, window: Size<Pixels>) -> Self {
         let started = profile::start();
         // A timer of the frame logic comes due only when the test moves the clock.
         splat_design::frame_clock::hold();
@@ -357,7 +358,7 @@ impl Shell {
             cx,
             window: handle.into(),
             root: root.expect("the root view"),
-            _home: home,
+            home,
             profile: profile::Profile::default(),
             acts: undo::Acts::default(),
             keyboard: keyboard::Keyboard::default(),
@@ -391,11 +392,15 @@ impl Shell {
     }
 
     /// For a window that a choice in the close prompt has closed.
-    pub(crate) fn restart_after_close(mut self, name: &str, window: Size<Pixels>) -> Self {
-        let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
-        drop(self);
+    pub(crate) fn restart_after_close(self, name: &str, window: Size<Pixels>) -> Self {
+        let home = self.into_home();
         let app = World::existing(&home.path().join(name)).app();
         Self::over(app, home, window)
+    }
+
+    /// Drop the old app before opening its files again.
+    fn into_home(self) -> fixture::Home {
+        self.home
     }
 
     /// Press the platform's close button. A veto can open the save dialog.
@@ -1471,7 +1476,7 @@ impl Shell {
     }
 
     pub(crate) fn home(&self) -> &std::path::Path {
-        self._home.path()
+        self.home.path()
     }
 
     fn dispatch(&mut self, input: PlatformInput) -> u64 {

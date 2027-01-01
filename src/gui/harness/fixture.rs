@@ -9,6 +9,27 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tempfile::TempDir;
 
+/// Own the cached reads for as long as the files, including across restarts.
+pub(crate) struct Home(TempDir);
+
+impl Home {
+    pub(crate) fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn keep(mut self) -> PathBuf {
+        self.0.disable_cleanup(true);
+        self.path().to_owned()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        crate::content::work::release_fixture(self.path());
+    }
+}
+
 struct Built {
     scenario: String,
     seed: Seed,
@@ -104,21 +125,21 @@ fn home_at(path: &Path) -> TempDir {
 }
 
 /// `name`'s folder and world. The caller has set the scenario's first id.
-pub(crate) fn open(name: &str, seed: Seed) -> (TempDir, World) {
+pub(crate) fn open(name: &str, seed: Seed) -> (Home, World) {
     BUILT.with_borrow_mut(|built| {
         // While an earlier window still has the folder, this one gets a folder of its own.
         if let Some(built) = built
             .iter()
             .find(|built| built.scenario == name && built.seed == seed && !built.home.exists())
         {
-            let home = built.restore();
+            let home = Home(built.restore());
             let world = World::existing(&home.path().join(name));
             return (home, world);
         }
         #[cfg(target_os = "linux")]
-        let home = new_home(built.len());
+        let home = Home(new_home(built.len()));
         #[cfg(not(target_os = "linux"))]
-        let home = tempfile::tempdir().expect("a test folder");
+        let home = Home(tempfile::tempdir().expect("a test folder"));
         let world = World::build(&home.path().join(name), &character_cache(), name, seed);
         built.push(Built::read(name, seed, home.path()));
         (home, world)
@@ -179,7 +200,9 @@ fn read_folder(folder: &Path, entries: &mut Vec<Entry>) {
 #[cfg(target_os = "linux")]
 #[test]
 fn fixture_paths_repeat_across_runs_and_live_windows_stay_separate() {
+    use crate::content::{keep_campaign_reader, read_campaign};
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::sync::Arc;
 
     let outside = tempfile::tempdir().unwrap();
     let read_only = std::fs::Permissions::from_mode(0o555);
@@ -197,7 +220,23 @@ fn fixture_paths_repeat_across_runs_and_live_windows_stay_separate() {
                 let parent = File::open(path.parent().unwrap()).unwrap();
                 let held = matches!(parent.try_lock(), Err(std::fs::TryLockError::WouldBlock));
                 assert!(!path.join("stale").exists());
+                // The cache owns the campaign watch even after the last read.
+                let owner = Some(uuid::Uuid::nil());
+                let other = second.path().join("repeat");
+                let _reader = keep_campaign_reader(&other, owner);
+                let live = read_campaign(&other, owner).unwrap();
+                // Keep eviction by a busy sibling test out of the setup.
+                let here = path.join("repeat");
+                let reader = keep_campaign_reader(&here, owner);
+                let closed = Arc::downgrade(&read_campaign(&here, owner).unwrap());
+                assert!(closed.upgrade().is_some());
+                drop(reader);
                 drop(first);
+                assert!(
+                    closed.upgrade().is_none(),
+                    "the closed fixture still has a cached campaign reader"
+                );
+                assert!(Arc::ptr_eq(&live, &read_campaign(&other, owner).unwrap()));
                 let (restored, _) = open("repeat", Seed::Empty);
                 assert_eq!(restored.path(), path);
                 assert!(second.path().join("repeat").is_dir());
