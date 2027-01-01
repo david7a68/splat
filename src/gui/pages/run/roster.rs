@@ -2046,7 +2046,8 @@ fn row_menu(
         for (at, (words, choice)) in items.into_iter().enumerate() {
             use RowChoice as C;
             let id = match &choice {
-                C::Rule(number, _) => format!("{key}:save:{}:{at}", number.id()),
+                C::Correct(number) => format!("{key}:correct:{}", number.id()),
+                C::Rule(number, share) => format!("{key}:rule:{}:{share:?}", number.id()),
                 _ => format!("{key}:{heading}:{at}:{words}"),
             };
             let mut item = match choice {

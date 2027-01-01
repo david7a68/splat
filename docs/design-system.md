@@ -4373,7 +4373,9 @@ only the reviewed shares. The number in Amount stays.
 
 - If Splat cannot read an entry, its row says `Check “5-”`. The row menu lets the DM correct
   that entry in Amount or drop it after confirmation. Apply on the row and in the footer skips
-  incomplete entries. The footer lists them separately from the ready amounts.
+  incomplete entries. When the same words wait more than once on one row, number them oldest
+  first and name the source when known in both menu choices and the Drop dialog.
+  The footer lists incomplete entries separately from the ready amounts.
   Correct resumes an action put aside with all its targets and rulings. After Stop or recovery,
   the action is gone. Enter or Review puts the corrected damage on the row for a fresh ruling.
 - An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes

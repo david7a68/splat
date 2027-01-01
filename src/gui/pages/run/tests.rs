@@ -881,6 +881,56 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
 }
 
 #[test]
+fn matching_unfinished_amounts_keep_their_place_in_the_menu_and_drop_dialog() {
+    let mut shell = Shell::small("run-matching-amounts", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    for _ in 0..2 {
+        shell.click(CASTER);
+        shell.press("ctrl-2");
+        shell.click(HERO);
+        shell.replace_in("Amount", "5-");
+        shell.click("Stop action");
+    }
+    let source = |at| format!("{at} of 2 · Ember Cultist, Ember Burst");
+    let review = |at| format!("“5-” for {HERO} (save needed) · {}", source(at));
+    shell.screen_reader();
+    shell.click(HERO);
+    shell.press("shift-f10");
+    for at in 1..=2 {
+        let correct = format!("Correct “5-” · {}", source(at));
+        shell.expect_accessible_focus(&correct);
+        shell.expect_unclipped(Query::menu(&correct));
+        shell.press("down");
+        shell.expect_accessible_focus(&format!(
+            "Check amount · Drop “5-” · {} after confirmation. For {HERO}",
+            source(at)
+        ));
+        if at == 1 {
+            shell.press("down");
+        }
+    }
+    shell.capture_step("fight-words__11-matching-amounts");
+    shell.press("enter");
+    shell.expect_words(&review(2));
+    shell.capture_step("fight-words__12-drop-matching-amount");
+    shell.press("escape");
+    shell.right_click(HERO);
+    shell.click(Query::menu(&format!("Drop “5-” · {}…", source(1))));
+    shell.expect_words(&review(1));
+    shell.press("escape");
+    shell.right_click(HERO);
+    shell.click(Query::menu(&format!("Correct “5-” · {}", source(2))));
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "5-");
+    assert_eq!(
+        shell
+            .read_run(|run| run.incomplete(index_in(run, HERO)))
+            .as_deref(),
+        Some("“5-”")
+    );
+}
+
+#[test]
 fn lookup_returns_to_the_edit_in_amount() {
     let moved = crate::gui::harness::layouts("run-lookup-amount", Seed::Campaign, |shell| {
         open_saved(shell, RUN);

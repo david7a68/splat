@@ -3041,20 +3041,24 @@ mod tests {
             assert_eq!(run.unapplied_note(), None);
         }
 
-        let mut run = started();
         // Same target and amount, different casters. The chosen save owns the Log line.
-        for (actor, action) in [(0, "Odd Light"), (2, "Fire Breath")] {
-            run.arm(
-                actor,
-                save(action, "2d6", OnSave::Half),
-                None,
-                Mode::Normal,
-                false,
-            );
-            run.add_save_target(1);
-            run.edit_amount("6".into());
-            run.disarm();
-        }
+        let repeated = |words: &str| {
+            let mut run = started();
+            for (actor, action) in [(0, "Odd Light"), (2, "Fire Breath")] {
+                run.arm(
+                    actor,
+                    save(action, "2d6", OnSave::Half),
+                    None,
+                    Mode::Normal,
+                    false,
+                );
+                run.add_save_target(1);
+                run.edit_amount(words.into());
+                run.disarm();
+            }
+            run
+        };
+        let mut run = repeated("6");
         let headings = |run: &Run| {
             run.row_menu(1)
                 .into_iter()
@@ -3093,6 +3097,28 @@ mod tests {
             lines,
             ["6 damage for Guard 2 (save needed) · Guard 1, Odd Light"]
         );
+
+        // Two actions left the same unfinished words. Correct the second after recovery.
+        let run = repeated("5-");
+        let mut reopened = started();
+        reopened.recover_numbers(Some(&key), run.numbers_to_keep(Some(&key)));
+        let first = "“5-” · 1 of 2 · Guard 1, Odd Light";
+        let second = "“5-” · 2 of 2 · Guard 3, Fire Breath";
+        for run in [&run, &reopened] {
+            for entry in [first, second] {
+                for act in ["Correct", "Drop"] {
+                    let label = format!("{act} {entry}");
+                    assert!(run.choice(1, &label).is_some(), "{label}");
+                }
+            }
+        }
+        reopened.choose(1, &format!("Correct {second}"));
+        reopened.edit_amount("8".into());
+        reopened.enter();
+        reopened.choose(1, "Half: apply 4 damage");
+        assert!(reopened.last_log().contains("Guard 3, Fire Breath"));
+        reopened.choose(1, "Correct “5-”");
+        assert_eq!(reopened.amount(), "5-");
     }
 
     type Owed = BTreeMap<String, i64>;

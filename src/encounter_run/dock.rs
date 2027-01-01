@@ -550,25 +550,30 @@ impl Run {
         }
     }
 
-    /// The menu and Drop review give a save the same place among all that wait on its
-    /// target, even when the DM reviews just one. Undo can return an older one last.
-    fn save_sources(&self) -> impl Iterator<Item = (&Number, String)> {
-        let mut rows = BTreeMap::<_, Vec<_>>::new();
-        for number in self
-            .waits()
-            .filter(|number| number.waiting_for() == Wait::Save)
-        {
-            rows.entry(number.row.as_deref()).or_default().push(number);
+    /// Number saves on a row together, and corrections only among matching words.
+    /// Use the same order for one Drop as for the whole menu, even after Undo.
+    fn pending_sources(&self) -> impl Iterator<Item = (&Number, String)> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for number in self.waits() {
+            let correction = match number.waiting_for() {
+                Wait::Save => None,
+                Wait::Correction => Some(number.words.as_str()),
+                Wait::Target | Wait::Ready => continue,
+            };
+            let group = (number.row.as_deref(), correction);
+            groups.entry(group).or_default().push(number);
         }
-        rows.into_values().flat_map(|mut saves| {
-            saves.sort_unstable_by_key(|number| number.id);
-            let count = saves.len();
-            saves.into_iter().enumerate().map(move |(at, number)| {
+        groups.into_iter().flat_map(|((_, correction), mut group)| {
+            group.sort_unstable_by_key(|number| number.id);
+            let count = group.len();
+            group.into_iter().enumerate().map(move |(at, number)| {
                 let mut source = String::new();
                 if count > 1 {
                     source = format!(" · {} of {count}", at + 1);
                 }
-                if let Some(from) = &number.from {
+                if (count > 1 || correction.is_none())
+                    && let Some(from) = &number.from
+                {
                     source.push_str(&format!(" · {from}"));
                 }
                 (number, source)
@@ -585,25 +590,23 @@ impl Run {
             sections.push(("Not applied".into(), choices));
         }
         let key = &self.rows()[row].key;
-        let corrections = self
-            .waits_for(Some(key))
-            .into_iter()
-            .filter(|number| number.waiting_for() == Wait::Correction);
+        let (mut corrections, saves): (Vec<_>, Vec<_>) = self
+            .pending_sources()
+            .filter(|(number, _)| number.row.as_ref() == Some(key))
+            .partition(|(number, _)| number.waiting_for() == Wait::Correction);
+        corrections.sort_unstable_by_key(|(number, _)| number.id);
         let mut choices = Vec::new();
-        for number in corrections {
+        for (number, source) in corrections {
             let words = amount_words(&number.words);
             let edit = RowChoice::Correct(number.clone());
             let drop = RowChoice::Rule(number.clone(), Share::Zero);
-            choices.push((format!("Correct {words}"), edit));
-            choices.push((format!("Drop {words}"), drop));
+            choices.push((format!("Correct {words}{source}"), edit));
+            choices.push((format!("Drop {words}{source}"), drop));
         }
         if !choices.is_empty() {
             sections.push(("Check amount".into(), choices));
         }
-        let own = self
-            .save_sources()
-            .filter(|(number, _)| number.row.as_ref() == Some(key));
-        for (number, source) in own {
+        for (number, source) in saves {
             let Some((open, amount)) = number.open.zip(Amount::read(&number.words).ok()) else {
                 continue;
             };
@@ -706,7 +709,7 @@ impl Run {
             return None;
         };
         let sources: BTreeMap<_, _> = self
-            .save_sources()
+            .pending_sources()
             .map(|(number, source)| ((number.row.as_deref(), number.id), source))
             .collect();
         let line = |number: &Number| {
@@ -823,8 +826,11 @@ impl Run {
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
     pub(super) fn numbers_to_keep(&self, row: Option<&String>) -> Vec<Number> {
         let mut waits = self.waits_for(row);
-        // Recovery assigns new ids in draft order. Keep the order of the saves after Undo.
-        waits.sort_by_key(|number| number.open.map(|_| number.id));
+        // Recovery assigns new ids in draft order. Keep the action order after Undo.
+        waits.sort_by_key(|number| match number.waiting_for() {
+            Wait::Correction | Wait::Save => Some(number.id),
+            Wait::Ready | Wait::Target => None,
+        });
         let keep = |mut number: Number| {
             number.spell.take_if(|_| self.is_cast(number.id));
             number
