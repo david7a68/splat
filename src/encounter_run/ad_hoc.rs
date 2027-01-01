@@ -712,6 +712,10 @@ impl Run {
         let Some(index) = join.absent else {
             return self.add_members(std::iter::once(&join), carry);
         };
+        self.mark_present(index, &join);
+    }
+
+    pub(super) fn mark_present(&mut self, index: usize, join: &MemberToJoin) {
         let has_field = join.needs_total(self);
         let total = if has_field {
             self.member_total(&join.member)
@@ -729,7 +733,7 @@ impl Run {
         let left = !self.state.has(index);
         if self.arrives(super::ON_RUN, command) {
             if has_field {
-                self.keep_arrival_total(id);
+                self.keep_arrival_total(join.member.entry.id);
             }
         } else if left {
             // Edit needs a row for what is missing. The creature comes back absent.

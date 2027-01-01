@@ -2324,6 +2324,22 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     let late = HERO;
     let at = index(&mut shell, late);
     play(&mut shell, Command::Presence(at, false));
+    let member = row(&mut shell, late).definition.id.to_string();
+    let here = format!("Here: {late}");
+    on_run(&mut shell, |run| run.type_in(&member, Field::Total, "19x"));
+    shell.click(&here);
+    assert!(!row(&mut shell, late).present);
+    shell.expect_contains(&format!("Initiative for {late}: Enter a whole number"));
+    on_run(&mut shell, |run| run.type_in(&member, Field::Total, "+19"));
+    shell.click(&here);
+    assert_eq!(row(&mut shell, late).initiative, Some(19));
+    on_run(&mut shell, Run::undo);
+    on_run(&mut shell, |run| {
+        assert_eq!(
+            run.take_typed(&member, Field::Total).as_deref(),
+            Some("+19")
+        );
+    });
     let players = [PLAYER, "Kestrel Dunmoor", "Oren Thistlewick", SABLE];
     for (name, total) in players.iter().zip(["19", "21", "11", "x"]) {
         shell.type_in(&format!("Initiative for {name}"), total);
@@ -2556,6 +2572,19 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     assert!(sides.contains(&more.center().x), "{item:?} from {more:?}");
     shell.capture("run-absent-player__07-menu-at-button__1200x800");
     shell.click(Query::menu("Mark present"));
+    assert_eq!(there(&mut shell), (true, Some(23), now.clone()));
+    shell.click("id:run-undo");
+    on_run(&mut shell, |run| {
+        assert_eq!(run.typed(&member, Field::Total), Some("23"));
+        run.select(run.row_of(&key).unwrap());
+    });
+    shell.press("alt-a");
+    assert_eq!(there(&mut shell), (true, Some(23), now.clone()));
+    shell.click("id:run-undo");
+    on_run(&mut shell, |run| {
+        assert_eq!(run.take_typed(&member, Field::Total).as_deref(), Some("23"));
+        run.toggle_turns(run.row_of(&key).unwrap());
+    });
     shell.click(&format!("No initiative for {late}"));
     shell.type_text("20");
     shell.press("enter");

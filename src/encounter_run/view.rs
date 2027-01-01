@@ -454,6 +454,15 @@ impl Run {
 
     pub fn toggle_turns(&mut self, row: usize) {
         let (.., command) = self.turns_action(row);
+        // Only the row offered in Add to fight owns that member’s pending total.
+        if matches!(command, Command::Presence(_, true))
+            && let Some(join) = self
+                .members_to_join()
+                .into_iter()
+                .find(|join| join.absent == Some(row))
+        {
+            return self.mark_present(row, &join);
+        }
         self.run_command(command);
     }
 

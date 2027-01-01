@@ -4811,7 +4811,8 @@ An icon still gives its name.
   Keep the roster numbers in the Log and Undo. The row menu shows the number and the sheet file in
   Setup and during play, including after a pause.
   Redo uses the original totals and keeps later edits for the next Undo. An absent member who already
-  has a total keeps it when marked present.
+  has a total keeps it when marked present. Otherwise the row menu, Alt+A and Setup’s `Here` use
+  the same total and validation as `Mark present` in the panel.
 - **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
   Give the number shown and the total this encounter can find. Point to search for the rest.
   If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
