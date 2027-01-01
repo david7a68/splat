@@ -141,11 +141,31 @@ impl Plan {
         let rows = if ended { 0 } else { run.page.most_rows } as f32;
         let count = rows.max(order.len() as f32).max(1.0);
         let wide = width >= WIDE;
-        let tight = 52.0 * count > room;
+        // A sheet update and its sync alert can stand below a refusal. Budget both
+        // before they arrive so the next target stays under the pointer. A narrow
+        // summary can put its Log action on another line.
+        let sheets = !ended
+            && (run.connected || run.simulate_connection)
+            && !run.linked_participants().is_empty();
+        let extra = if sheets {
+            let lines = if px(width) < super::header::NARROW {
+                3.
+            } else {
+                2.
+            };
+            f32::from(Density::Read.control()) * lines
+        } else {
+            0.
+        };
+        let available = room - extra;
+        let tight = 52.0 * count > available;
         let roomy = ROOMY
             .into_iter()
             .filter(|_| !ended)
-            .find(|(scale, floor, _)| floor * count <= room && width >= scale.max_width - 120.0);
+            .filter(|(scale, floor, _)| floor * count <= room && width >= scale.max_width - 120.0)
+            // The same type still fits when the rows give up a little padding.
+            .map(|(scale, floor, top)| (scale, floor - f32::from(theme::XS), top))
+            .find(|(_, floor, _)| floor * count <= available);
         let beside = roomy.is_none() && (wide || (tight && (width >= 560.0 || count >= 10.0)));
         let (floor, top) = match (roomy, beside, wide) {
             (Some((_, floor, top)), ..) => (floor, top),
@@ -153,7 +173,11 @@ impl Plan {
             (_, true, true) => (32.0, 68.0),
             (_, true, false) => (28.0, 52.0),
         };
-        let heights = Heights { room, floor, top };
+        let heights = Heights {
+            room: available,
+            floor,
+            top,
+        };
         let height = heights.of(count);
         let scale = match roomy {
             Some((scale, ..)) => scale,

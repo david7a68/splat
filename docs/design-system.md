@@ -4196,6 +4196,8 @@ is armed the column says `HIT` and gives the chance to hit.
   window shows 12 rows in the large type and 15 in the regular one. The turn heading grows with the rows.
 - The size fits the most rows that the fight had (`RunPage::most_rows`). When a creature leaves, the rows keep
   their size, so the list never jumps in both directions.
+- With connected sheets, leave room for a sheet update and a sync alert beside a refusal before choosing
+  the row height. Keep the rows still as messages appear and clear. Two-line rows can give up 4 px of padding.
 - In a list with more rows, from 760 px the roster uses the regular type and a separate states column. Below
   that it uses the compact type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.

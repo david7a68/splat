@@ -2329,16 +2329,54 @@ fn long_names_keep_the_header_and_the_roster_readable() {
             assert_eq!(shell.read_run(|run| run.page.panel), Panel::Record);
         }
     }
-    let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
-    open_saved(&mut shell, RUN_12);
-    connected(&mut shell);
-    on_run(&mut shell, |run| {
-        run.simulate_sync_state(HERO, SyncState::Conflict);
-        let changed = "Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18";
-        run.note_sheet_update(&[changed.to_owned()]);
-        run.simulate_error("The turn order cannot change here.");
+    let views = layouts("run-roster-conflict", Seed::LargeRosters, |shell| {
+        open_saved(shell, RUN_12);
+        connected(shell);
+        let positions = |shell: &mut Shell| {
+            shell.settle();
+            let view = shell.read(|root| root.pages.run.roster_scroll.bounds());
+            let names = shell.read_run(|run| {
+                run.state()
+                    .listed()
+                    .into_iter()
+                    .map(|i| run.rows()[i].shown_name())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(names.len(), 12);
+            names
+                .iter()
+                .map(|name| {
+                    let row = shell.expect_unclipped(name);
+                    assert!(
+                        view.top() <= row.top() && row.bottom() <= view.bottom(),
+                        "{name} at {row:?} outside {view:?}"
+                    );
+                    row.center().y
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = positions(shell);
+        on_run(shell, |run| {
+            run.simulate_sync_state(HERO, SyncState::Conflict);
+            let changed = "Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18";
+            run.note_sheet_update(&[changed.to_owned()]);
+            run.simulate_error("The turn order cannot change here.");
+        });
+        shell.expect_contains("The turn order cannot change here.");
+        shell.expect_contains("sheet changed");
+        shell.expect_unclipped(&format!("Review conflict for {HERO}"));
+        shell.capture_step("run-roster-conflict__04-loaded-roster-of-12");
+        assert_eq!(positions(shell), before);
+        on_run(shell, |run| {
+            run.fix(crate::encounter_run::notes::Fix::Dismiss);
+            run.simulate_sync_state(HERO, SyncState::Matching);
+        });
+        assert_eq!(positions(shell), before);
+        shell.capture_step("run-roster-conflict__05-cleared-notices");
+        before[1] - before[0]
     });
-    shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
+    assert!(views.minimum < views.compact && views.compact < views.desktop);
+    assert!(views.desktop < views.tall && views.tall == views.full_4k);
 }
 
 /// The words of a name on its row.
