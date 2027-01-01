@@ -4730,8 +4730,9 @@ go on is the selected row, so Enter resumes it. After the end no row is selected
 
 Two paths to the same folder give one row for the fight. Keep its original save path and skip
 the folder question when only the spelling changed.
-If sync changed the run folder, ask before pausing a fight or closing a setup that will stay on disk.
-Name the original file with its path and offer `Open folder`. Let the DM go back or pause and edit
+If sync changed the run folder, ask before pausing a fight or closing a setup or result that will stay on disk.
+For an ended fight, explain how to see the results in History. Keep them open until the DM chooses.
+Name the original file with its path and offer `Open folder`. Let the DM go back or close and edit
 the run folder in Campaign. Suggest the original folder unless the DM has already edited the field.
 Keep the file in place. Only Save changes the folder that Encounters and the DM screen use for Resume.
 

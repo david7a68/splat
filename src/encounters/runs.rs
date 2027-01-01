@@ -113,7 +113,11 @@ impl Encounters {
 
     /// An open fight that a new one cannot close by itself.
     fn run_holds(&self) -> bool {
-        let closes = |run: &Run| run.ended() && run.closes_without_asking();
+        let closes = |run: &Run| {
+            run.ended()
+                && run.closes_without_asking()
+                && self.closing_outside_folder(false).is_none()
+        };
         self.run.as_ref().is_some_and(|run| !closes(run))
     }
 
@@ -179,13 +183,13 @@ impl Encounters {
         self.snapshot.as_ref()?.runs_directory(active).ok()
     }
 
-    /// The campaign's Resume lists read one folder. The open fight always writes
+    /// Resume and History read one folder. The open fight always writes
     /// to its own file, even after sync changes that setting.
-    pub fn pause_outside_folder(&self, pending_forms: bool) -> Option<&Path> {
+    pub fn closing_outside_folder(&self, pending_forms: bool) -> Option<&Path> {
         let active = self.active.as_ref()?;
         let run = self.run()?;
         let path = run.path_in(active.id)?;
-        if run.ended() || run.untouched_setup(pending_forms) {
+        if run.untouched_setup(pending_forms) {
             return None;
         }
         self.snapshot.as_ref()?;
@@ -193,7 +197,7 @@ impl Encounters {
     }
 
     /// A change can arrive after the last draw, or while a close question is open.
-    pub fn review_pause(&mut self, pending_forms: bool, reviewed: Option<&Path>) -> bool {
+    pub fn review_close(&mut self, pending_forms: bool, reviewed: Option<&Path>) -> bool {
         if let Some(active) = &self.active
             && self.snapshot.as_ref().is_none_or(|snapshot| {
                 let path = active.path.join(&snapshot.campaign_path);
@@ -205,7 +209,7 @@ impl Encounters {
         }
         // A link can change its destination without an edit to Campaign.md.
         self.share_run_index();
-        if let Some(path) = self.pause_outside_folder(pending_forms)
+        if let Some(path) = self.closing_outside_folder(pending_forms)
             && Some(path) != reviewed
             && let Some(run) = self.run_mut()
         {
@@ -216,7 +220,7 @@ impl Encounters {
         false
     }
 
-    /// Suggest the paused fight’s folder without replacing another edit or saving it.
+    /// Suggest the fight’s folder without replacing another edit or saving it.
     pub fn suggest_run_folder(&mut self, file: &Path) {
         let kind = crate::encounter_settings::CombatFolder::Runs;
         if !self.folder_unsaved(kind)

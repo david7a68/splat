@@ -734,6 +734,63 @@ fn pause_after_folder_change(shell: &mut Shell) {
     assert_eq!(shell.read_run(|run| run.path().unwrap().to_owned()), path);
 }
 
+#[test]
+fn closing_results_after_sync_names_the_original_file() {
+    let mut shell = at("close-results-folder", SIZES[0]);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, RUN);
+    let id = shell.read_run(|run| run.id());
+    let path = shell.read_run(|run| run.path().unwrap().to_owned());
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+    shell.advance_clock(std::time::Duration::from_secs(3));
+    shell.settle();
+    assert!(shell.read_run(|run| run.ended() && !run.needs_save()));
+
+    let campaign = shell.campaign();
+    let file = campaign.path.join("Campaign.md");
+    let folder = campaign.path.join("Other fights");
+    fs::create_dir(&folder).unwrap();
+    let synced = fs::read_to_string(&file).unwrap().replacen(
+        "splat_schema: 2",
+        "splat_schema: 2\nsplat_run_folder: Other fights",
+        1,
+    );
+    fs::write(&file, &synced).unwrap();
+    shell.update_app(read_fights);
+    let edit = "Another folder";
+    let kind = crate::CombatFolder::Runs;
+    shell.update_app(|app| app.encounters.set_folder(kind, edit));
+    shell.click("Close fight");
+    assert!(
+        shell.read_app(|app| app.encounters.has_run()),
+        "Close hid the results"
+    );
+    shell.expect_contains("see the results in History");
+    shell.expect_contains(
+        &path
+            .strip_prefix(&campaign.path)
+            .unwrap()
+            .display()
+            .to_string(),
+    );
+    shell.expect_unclipped("Open folder");
+    shell.expect_unclipped("Close and edit run folder");
+    shell.capture_step("close-results-folder__history");
+    shell.click("Back to fight");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.plan_blocked()),
+        Some(crate::encounters::BLOCKED_BY_RUN),
+        "a new fight must not quietly replace these results"
+    );
+    assert_eq!(shell.read_run(|run| run.id()), id);
+    shell.click_through(&["Close fight", "Close and edit run folder"]);
+    assert_eq!(shell.page(), Page::Campaign);
+    assert!(shell.read_app(|app| app.encounters.folder(kind) == Some(edit)));
+    assert_eq!(fs::read_to_string(&file).unwrap(), synced);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    let saved = crate::encounter_run::Run::open(&path, campaign.id).unwrap();
+    assert!(saved.ended() && saved.id() == id);
+}
+
 /// One row of tiles, with free room below.
 pub(super) const THREE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
     { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
