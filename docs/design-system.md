@@ -3708,6 +3708,9 @@ text opens in no editor: name the file and its fault in the footer.
 When several files claim the ID of a draft’s note, World and Lookup name the files and offer
 **Check copies**. Open the existing repair choices without submitting the draft. Keep **Copy my draft**
 and **Discard** available. Once a single file has the ID, its reader can resume the draft.
+In Lookup, leave room for the draft and its repair choices together. At minimum height
+show one search result, with the open file in view. Share extra height between the list
+and the reader. The list still scrolls through all the matches that **Show all** adds.
 
 ### Roll tables in a note
 

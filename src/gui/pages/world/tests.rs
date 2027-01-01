@@ -5826,17 +5826,39 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             shell.expect_unclipped(check);
             shell.expect_unclipped("Copy my draft");
             shell.expect_unclipped("Discard");
+            let separate = "Make Garrow Watch copy.md a separate note";
+            let second = "Make Garrow Watch.md a separate note";
+            let choices = |shell: &mut Shell, others: &[&str]| {
+                let first = shell.expect_unclipped(separate);
+                let draft = shell.expect_unclipped(check);
+                for action in others {
+                    let button = shell.expect_unclipped(*action);
+                    assert!(button.top() > first.top() && button.bottom() < draft.top());
+                }
+                shell.expect_unclipped("Copy my draft");
+                shell.expect_unclipped("Discard");
+            };
+            let expanded = if host == Host::Lookup {
+                choices(shell, &[second]);
+                let row = shell.read_app(|app| app.lookup.here.highlight.unwrap());
+                shell.expect_unclipped(&format!("id:lookup-result-{row}"));
+                shell.expect_unclipped("Results").size.height
+            } else {
+                Pixels::ZERO
+            };
             shell.capture_layout(name);
             shell.click(check);
-            let separate = "Make Garrow Watch copy.md a separate note";
+            if host == Host::Lookup {
+                shell.expect_unclipped("Show the results");
+                choices(shell, &[second]);
+            }
             shell.scroll_into_view(separate);
             shell.expect_contains("2 files share this ID.");
             shell.expect_contains("Path links still open the same files.");
             shell.expect_contains("A name can match several notes.");
-            for (at, action, changed, kept) in [
-                (0usize, separate, other, file),
-                (1, "Make Garrow Watch.md a separate note", file, other),
-            ] {
+            for (at, action, changed, kept) in
+                [(0usize, separate, other, file), (1, second, file, other)]
+            {
                 let button = shell.expect_unclipped(action);
                 let key = host.id(("world-separate", at));
                 shell.expect_unclipped(Query::under(key, "label:Separate"));
@@ -5868,6 +5890,14 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             shell.screen_reader();
             shell.expect_contains("3 files share this ID.");
             shell.expect_contains("2 files will still share the ID. The Log draft waits.");
+            let others = [
+                "Make Factions/Garrow Watch.md a separate note",
+                "Make South/Garrow Watch.md a separate note",
+            ];
+            if host == Host::Lookup {
+                shell.expect_unclipped("Show the results");
+                choices(shell, &others);
+            }
             for path in [file, third] {
                 let action = format!("Make {path} a separate note");
                 shell.scroll_into_view(&action);
@@ -5882,6 +5912,17 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
                 }));
             }
             shell.capture_layout(&format!("{name}-three"));
+            let three = if host == Host::Lookup {
+                shell.click("Show the results");
+                shell.settle();
+                choices(shell, &others);
+                let height = shell.expect_unclipped("Results").size.height;
+                shell.capture_layout("lookup-log-copies-three-results");
+                shell.click(check);
+                height
+            } else {
+                Pixels::ZERO
+            };
             shell.click("Make South/Garrow Watch.md a separate note");
             shell.reload_index(None);
             shell.settle();
@@ -5913,8 +5954,20 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             shell.expect_no_target(check, "the copy no longer has that ID");
             shell.click("Copy my draft");
             assert_eq!(shell.clipboard_text().as_deref(), Some("A second line."));
-            room
+            (room, expanded, three)
         });
+        if host == Host::Lookup {
+            let two = rooms.map(|view| view.1);
+            let three = rooms.map(|view| view.2);
+            assert!(
+                two.minimum < two.narrow
+                    && two.minimum < two.compact
+                    && three.minimum < three.compact
+                    && three.compact < three.desktop,
+                "a taller panel shows more matches beside the repairs: {two:?} {three:?}"
+            );
+        }
+        let rooms = rooms.map(|view| view.0);
         assert!(
             rooms.minimum.height < rooms.narrow.height && rooms.desktop.height < rooms.tall.height,
             "{name}: a taller reader shows more of the copy above the draft: {rooms:?}"
