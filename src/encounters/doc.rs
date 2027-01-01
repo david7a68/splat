@@ -154,20 +154,34 @@ impl Row {
         (self.party_slot.is_none() && self.entry(catalogue).is_none()).then_some(reference)
     }
 
-    pub(super) fn base_name(&self, snapshot: &Snapshot) -> String {
+    fn known_base_name(&self, snapshot: &Snapshot) -> Option<String> {
         if let Some(entry) = self.entry(&snapshot.catalogue) {
-            return entry.name.clone();
+            return Some(entry.name.clone());
         }
-        let reference = self.creature.as_ref();
-        reference
-            .and_then(|reference| snapshot.known_names.get(&reference.label()).cloned())
-            .or_else(|| link_name(reference?.link.as_deref()?))
-            .unwrap_or_else(|| "Missing creature".into())
+        let reference = self.creature.as_ref()?;
+        snapshot
+            .known_names
+            .get(&reference.label())
+            .cloned()
+            .or_else(|| link_name(reference.link.as_deref()?))
+    }
+
+    pub(super) const MISSING: &str = "Missing creature";
+
+    pub(super) fn base_name(&self, snapshot: &Snapshot) -> String {
+        self.known_base_name(snapshot)
+            .unwrap_or_else(|| Self::MISSING.into())
+    }
+
+    pub(super) fn known_name(&self, snapshot: &Snapshot) -> Option<String> {
+        changed_name(&self.overrides)
+            .map(|name| name.trim().to_owned())
+            .or_else(|| self.known_base_name(snapshot))
     }
 
     pub(super) fn name(&self, snapshot: &Snapshot) -> String {
-        changed_name(&self.overrides)
-            .map_or_else(|| self.base_name(snapshot), |name| name.trim().to_owned())
+        self.known_name(snapshot)
+            .unwrap_or_else(|| Self::MISSING.into())
     }
 
     /// The row may have a name of its own. Its file still identifies the original choice.
@@ -441,7 +455,7 @@ impl Kind for Team {
 /// The rolled loot of a list, as typed words that hold nothing: they wait in the local draft.
 pub const ROLL: &str = "roll";
 
-fn unfinished_label(field: &str) -> String {
+pub(super) fn unfinished_label(field: &str) -> String {
     if let Some(at) = field
         .strip_prefix("loot line ")
         .and_then(|s| s.parse::<usize>().ok())

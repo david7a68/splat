@@ -860,6 +860,7 @@ impl Encounters {
     /// A draft moves whole. Only the editor on screen owns its editable values.
     fn show(&mut self, mut next: Open) {
         self.pending_save = None;
+        next.row_acts.take_refusal();
         self.end_session_route();
         self.keep_rolls(None);
         self.open.row_acts.move_copies(&mut self.acts);

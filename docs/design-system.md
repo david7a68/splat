@@ -3889,7 +3889,9 @@ on an unchanged frame.
 
 ### Rosters and search
 
-Party is one fold with its member count and levels. A party row that is changed or has a fault shows while the
+Party is one fold with its member count and levels. Count allies separately from characters so
+the levels still describe the budget. Say when a character’s level is unknown.
+A party row that is changed or has a fault shows while the
 fold is closed. Enemies follow. When a creature on the roster has another side, the heading says
 `Other participants` and counts all of them.
 
@@ -3923,9 +3925,13 @@ the previous fight or rest. Otherwise carry over HP and any temp HP the DM left 
 a fault or unfinished text. After the DM folds it, a new problem or `Show the row` opens it again.
 
 Drag a row, use the menu or press Alt+Up and Alt+Down to move it within its block. Party rows move
-among Party rows. A group has one block. `Change one` splits one creature into the next row and opens
-its name. Duplicate adds the whole count and says how many it added. A rejected count blocks both
-actions. Keep its field until the DM corrects it, even if Undo or a missing package leaves a single
+among Party rows. A group has one block. For Move, Remove, Duplicate and Change one, the result and
+Undo identify the source by its count, side and group. When the table has several rows, include
+the row number and table size before the action. A move also names the destination row.
+`Change one` splits one creature into the next row and opens
+its name. Duplicate adds the whole count and says how many it added. An unfinished count, stat or
+starting value blocks both actions. Name the field in the menu. Ignore HP fields hidden by sync.
+Keep a rejected count until the DM corrects it, even if Undo or a missing package leaves a single
 unavailable creature. When the DM retypes a missing creature’s count, keep the starting count as
 the limit through the edit so each digit can be entered. `Show the row` takes the keyboard to that field. The menu also
 has Open in Lookup, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
@@ -3970,12 +3976,16 @@ A creature of a package that the campaign does not use offers `Choose for this c
 joins with the stat block of its creature. When names match, show the source or the shortest file
 or folder label that tells them apart. Include it in the spoken names of the link, Add and Use.
 Keep it beside the name in roster and group rows, previews and the stat block title, and include it
-in row controls, summaries, Stat block confirmations, Add and Replace results and Undo. Put a
+in row controls, summaries, Stat block confirmations, Add and Replace results and Undo.
+The change link speaks the same row and file as Edit before it reads the changes. Put a
 repeated row’s number first beside a file. In Undo, keep the new file with the replacement’s name.
 Keep the DM’s display name separate from the file label.
 
 A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
 replaces one row or, by default, all rows with that creature, and keeps their names and starting values.
+If the roster knows no name, use the replacement’s name. Never save a placeholder as a display name.
+When a missing creature hides an unfinished field, ask for the repair first. Keep the input and
+show its correction when the field returns. The count stays available throughout.
 The checkbox and result name the rows that share the missing creature. A party slot shows its key and
 points to Library. It never offers Replace. A creature file that Splat cannot read offers its repair in place of Edit. A row that Splat cannot read stays
 above the table with its line and its file. The fight waits until the DM repairs or removes that row, and names
@@ -4038,10 +4048,13 @@ when a long name is shortened. `Show group` (`Show` beside the name in the tabbe
 takes the keyboard to that card’s name without changing the destination.
 
 The card's menu moves the group to another encounter, makes it available to any, or deletes it. Each happens on
-Save. Until then a group that moves stays editable under `Moving on save`. A group whose encounter was deleted
+Save. Until then a group that moves stays editable under `Moving on save`. Keep its destination
+visible in `Belongs to`. Edits to the group keep Undo move. It restores only the destination.
+A group whose encounter was deleted
 says that no fight offers it. Encounters and the plan put such groups under `Encounter deleted`.
 
-Delete group waits for Save, including Save and start and Overwrite. The comparison names the group
+Delete group waits for Save, including Save and start and Overwrite. Name the group in the
+pending result and Undo. Include the file for names that repeat. The comparison names the group
 files that Save will delete. Move each saved group to the Trash. On a disk without Trash, ask about
 each file before writing any of them. **Keep the file** cancels the save and puts that group back with
 its edits. A retry needs fresh answers. Recovery cancels queued deletions in open and parked drafts
