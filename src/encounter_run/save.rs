@@ -582,6 +582,7 @@ impl Run {
     /// A typed total goes when its row gets another one.
     pub(super) fn install(&mut self, state: State) -> Phase {
         self.continue_refusal = None;
+        self.reviewed_save = None;
         // Both commands and Undo start with the current state. Only End adds to the set.
         debug_assert!(self.state.past_outcomes.is_subset(&state.past_outcomes));
         let old = std::mem::replace(&mut self.state, state);

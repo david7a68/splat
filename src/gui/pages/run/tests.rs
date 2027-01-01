@@ -873,10 +873,22 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.capture("encounter-run__15c-review-correction__1200x800");
     shell.click("Review");
     assert_eq!(hp(&mut shell, WOLF), wolf);
-    shell.click(&format!("Review {WOLF}’s save"));
+    assert!(
+        shell.read_run(|run| run.error.is_none()),
+        "Review succeeded"
+    );
+    let ink = crate::gui::theme::colors().result;
+    shell.capture_message("encounter-run__15d-corrected-amount", ink.info, |line| {
+        line.contains("Corrected the amount.")
+    });
+    let review = format!("Review {WOLF}’s save");
+    shell.expect_unclipped(&review);
+    shell.click(HERO);
+    shell.click(&review);
     shell.expect_words("Save needed for 8 damage · Ember Cultist, Ember Burst");
     shell.click(Query::menu("Half: apply 4 damage"));
     assert_eq!(hp(&mut shell, WOLF), wolf - 4);
+    shell.expect_no_target(&review, "the corrected share was applied");
     assert_eq!(shell.read_run(|run| run.unruled(index_in(run, HERO))), left);
 }
 

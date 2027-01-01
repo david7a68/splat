@@ -462,13 +462,22 @@ impl Run {
         self.unapplied_words(Some(row), Wait::Save)
     }
 
-    pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
-        // Review the selected creature's correction before another pending save.
-        let row = self
-            .waits()
+    fn waiting_saves(&self) -> impl Iterator<Item = (u64, usize)> {
+        self.waits()
             .filter(|it| it.waiting_for() == Wait::Save)
-            .filter_map(|it| self.row_of(it.row.as_deref()?))
-            .min_by_key(|row| *row != self.page.selected)?;
+            .filter_map(|it| Some((it.id, self.row_of(it.row.as_deref()?)?)))
+    }
+
+    pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
+        let (_, row) = self
+            .waiting_saves()
+            .min_by_key(|(_, row)| *row != self.page.selected)?;
+        Some(&self.rows()[row])
+    }
+
+    pub(super) fn reviewed_save(&self) -> Option<&super::Participant> {
+        let share = self.reviewed_save?;
+        let (_, row) = self.waiting_saves().find(|waiting| *waiting == share)?;
         Some(&self.rows()[row])
     }
 
@@ -670,6 +679,7 @@ impl Run {
     /// also includes open saves and amounts without a target.
     pub fn request_unapplied(&mut self, row: Option<usize>, apply: bool) {
         if row.is_none() && apply && self.blocking_save().is_some() {
+            self.reviewed_save = None;
             self.error = Some(SAVE_FIRST.into());
             return;
         }
@@ -818,9 +828,7 @@ impl Run {
     fn let_go(&mut self, numbers: &[Number]) {
         self.numbers.retain(|number| !numbers.contains(number));
         self.waiting.take_if(|cast| cast.owns_any(numbers));
-        if self.error.as_deref() == Some(SAVE_FIRST) {
-            self.error = None;
-        }
+        self.error.take_if(|why| why.as_str() == SAVE_FIRST);
     }
 
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
@@ -923,9 +931,10 @@ impl Run {
 
     pub fn use_amount(&mut self, press: Option<Act>) {
         if matches!(press, None | Some(Act::Damage)) && self.review_damage() {
+            self.reviewed_save = self.dock.held.map(|id| (id, self.page.selected));
             self.leave_amount();
             self.dock.refused = None;
-            self.error = self.blocking_save().map(|_| SAVE_FIRST.into());
+            self.error.take_if(|why| why.as_str() == SAVE_FIRST);
             return self.follow_with_keyboard();
         }
         let Some(number) = self.leaving() else {

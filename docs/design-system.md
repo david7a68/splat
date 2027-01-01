@@ -4378,6 +4378,8 @@ only the reviewed shares. The number in Amount stays.
   The footer lists incomplete entries separately from the ready amounts.
   Correct resumes an action put aside with all its targets and rulings. After Stop or recovery,
   the action is gone. Enter or Review puts the corrected damage on the row for a fresh ruling.
+  An informational message links to that row’s save until the DM settles it, dismisses the message,
+  tries to apply all amounts or takes another fight step.
 - An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes
   how much it is and adds no second one. A number that the DM types while the action's own waits on its row is a
   number of its own, and it adds a second hit. The next turn waits for none of them.

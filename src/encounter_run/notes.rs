@@ -85,6 +85,14 @@ impl Note {
     fn dismiss(self) -> Self {
         self.choice("Dismiss", Fix::Dismiss)
     }
+
+    fn review_save(mut self, row: &Participant) -> Self {
+        self.link = Some(Link::ReviewSave {
+            key: row.key.clone(),
+            name: row.shown_name(),
+        });
+        self
+    }
 }
 
 impl Run {
@@ -172,10 +180,7 @@ impl Run {
             if error == super::dock::SAVE_FIRST
                 && let Some(p) = self.blocking_save()
             {
-                note.link = Some(Link::ReviewSave {
-                    key: p.key.clone(),
-                    name: p.shown_name(),
-                });
+                note = note.review_save(p);
             }
             // `Save or clear the note for Guard 2 first.` has the way to that note, while it waits.
             let named = |(words, _): &(String, Draft)| error.ends_with(&format!("{words} first."));
@@ -184,6 +189,13 @@ impl Run {
                 note = note.choice(format!("Show the {what}"), Fix::Show(draft));
             }
             notes.push(note.dismiss());
+        }
+        if let Some(row) = self.reviewed_save() {
+            notes.push(
+                Note::new(Tone::Info, "Corrected the amount. Review the save.")
+                    .review_save(row)
+                    .dismiss(),
+            );
         }
         if let Some(words) = self.unapplied_note() {
             let mut note = Note::new(Tone::Warning, words);
@@ -311,6 +323,7 @@ impl Run {
             }
             Fix::Dismiss => {
                 self.continue_refusal = None;
+                self.reviewed_save = None;
                 (self.error, self.notice, self.kept_temp) = (None, None, None);
                 self.page.give_keyboard_back();
             }

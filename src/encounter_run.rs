@@ -345,6 +345,8 @@ pub struct Run {
     typed: BTreeMap<(String, Field), String>,
     /// Each number that is not applied: the one in Amount and those that wait.
     numbers: Vec<dock::Number>,
+    /// The corrected share returned to its row, until dismissal or the next fight step.
+    reviewed_save: Option<(u64, usize)>,
     next_number: u64,
     pub dice: String,
     pub dice_error: Option<String>,
