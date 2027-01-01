@@ -684,6 +684,15 @@ impl Lookup {
             self.here.moved = None;
             // An earlier read cannot clear the refusal while its check is queued.
             world::CreateError::follow(&mut self.here.create_error, &index);
+            // Save can find a file before the index does. The new preview
+            // now owns the name check, even if the card is put away.
+            if let Some(error) = &self.here.create_error
+                && let Some(path) = world::occupied_entry(error.message())
+                && let Some(npc) = self.generated()
+                && path == world::new_entry_path(self.index.as_deref(), &npc.name, &WorldType::NPC)
+            {
+                self.here.create_error = None;
+            }
         }
         self.reader.many = None;
         let mut check = ReaderCheck::None;
