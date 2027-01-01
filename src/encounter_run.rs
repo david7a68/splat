@@ -2226,7 +2226,11 @@ mod tests {
         assert_eq!(run.state().phase, Phase::Running);
         assert_eq!(run.redo_label(), None, "Undo End ends that step");
         assert_eq!(run.outcome.as_str(), "Enemies fled");
-        assert!(run.drafts().iter().any(|(_, draft)| *draft == Draft::Outcome));
+        assert!(
+            run.drafts()
+                .iter()
+                .any(|(_, draft)| *draft == Draft::Outcome)
+        );
     }
 
     /// Each hit on a concentrating row gives it one more save, its DC 10, or half
@@ -5396,7 +5400,11 @@ mod tests {
         run.unend(&mut book);
         tell(&mut book, &mut said, &mut run);
         assert_eq!(result(&book, &run), "Round 1");
-        assert_eq!(run.outcome.as_str(), "Won", "the next End offers the last outcome");
+        assert_eq!(
+            run.outcome.as_str(),
+            "Won",
+            "the next End offers the last outcome"
+        );
         assert_eq!(
             run.info(PathBuf::new(), None, true).standing,
             Standing::Unfinished
@@ -5892,7 +5900,11 @@ mod tests {
             }
             let before = json(&restored);
             restored.recover(&mut saved);
-            assert_eq!(restored.outcome.as_str(), "A truce", "Continue first: {resume}");
+            assert_eq!(
+                restored.outcome.as_str(),
+                "A truce",
+                "Continue first: {resume}"
+            );
             assert_eq!(words(&restored)[1][3], "Wait here");
             assert_eq!(json(&restored), before);
             assert_eq!(fs::read(path).unwrap(), ending);
@@ -5937,14 +5949,20 @@ mod tests {
         fs::write(&path, &ended).unwrap();
         run.undo();
         run.recover(&mut drafts);
-        assert_eq!(run.retry_label(false).as_deref(), Some("Undo: continue fight"));
+        assert_eq!(
+            run.retry_label(false).as_deref(),
+            Some("Undo: continue fight")
+        );
         assert_eq!(run.state.phase, Phase::Running);
         assert_eq!(run.outcome.as_str(), words);
         assert_eq!(fs::read(&path).unwrap(), ended);
         fs::write(&path, &playing).unwrap();
         run.undo();
         run.recover(&mut drafts);
-        assert!(run.ended() && drafts.is_open(&key), "Undo Continue lost the new outcome");
+        assert!(
+            run.ended() && drafts.is_open(&key),
+            "Undo Continue lost the new outcome"
+        );
         assert_eq!(fs::read(&path).unwrap(), ended);
         let seen = FightDraft::review(Some(&run), Some(&drafts), &key).unwrap();
         assert_eq!(seen.contents().1, words);
@@ -5966,11 +5984,18 @@ mod tests {
         let mut loaded = Run::open(&path, campaign).unwrap();
         let unchanged = json(&loaded);
         loaded.recover(&mut drafts);
-        assert_eq!(json(&loaded), unchanged, "recovery never submits the outcome");
+        assert_eq!(
+            json(&loaded),
+            unchanged,
+            "recovery never submits the outcome"
+        );
         assert_eq!(loaded.typed(&other, Field::Note), Some("Keep the seal"));
         loaded.play(Command::Continue);
         assert_eq!(loaded.outcome.as_str(), words);
-        assert!(seen.discard(Some(&mut loaded), &mut drafts).is_none(), "now editable");
+        assert!(
+            seen.discard(Some(&mut loaded), &mut drafts).is_none(),
+            "now editable"
+        );
         loaded.play(Command::End(words.into()));
         loaded.save().unwrap();
         // Direct Continue can precede recovery of the same checkpoint.

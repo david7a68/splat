@@ -156,7 +156,9 @@ impl FightDraft {
                 if run.can_edit_outcome() {
                     return None;
                 }
-                return Some(Saved::Outcome(run.outcome.draft(&run.state.phase)?.to_owned()));
+                return Some(Saved::Outcome(
+                    run.outcome.draft(&run.state.phase)?.to_owned(),
+                ));
             }
             if !run.ended() {
                 return None;

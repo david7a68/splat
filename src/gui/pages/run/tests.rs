@@ -1872,7 +1872,11 @@ fn unsent_words_stay_with_their_row() {
     shell.click_through(&[&review, "Copy draft"]);
     assert_eq!(shell.clipboard_text().as_deref(), Some(outcome));
     shell.click_through(&["Discard draft", "id:close-draft-review", menu]);
-    assert!(names().iter().any(|name| name.starts_with("Review effect “Warded")));
+    assert!(
+        names()
+            .iter()
+            .any(|name| name.starts_with("Review effect “Warded"))
+    );
     assert!(!names().iter().any(|name| name.starts_with(prefix)));
     shell.click("Discarded drafts");
     shell.click_starting("Undo discard of outcome");
@@ -2478,7 +2482,9 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     let setup = state(&mut shell);
     shell.click("id:rail-saved-drafts-trigger");
     assert!(
-        names().iter().any(|name| name.starts_with("Review outcome · ")),
+        names()
+            .iter()
+            .any(|name| name.starts_with("Review outcome · ")),
         "Setup must let the DM read the draft before starting the round"
     );
     shell.click_starting("Review outcome · ");
@@ -2983,7 +2989,11 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click_starting("Review outcome “The envoys");
     shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some(words));
-    assert_eq!(fs::read(path).unwrap(), closed, "review left the Log intact");
+    assert_eq!(
+        fs::read(path).unwrap(),
+        closed,
+        "review left the Log intact"
+    );
 }
 
 #[test]
