@@ -2040,6 +2040,25 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     std::fs::write(&file, &changed).unwrap();
     std::fs::write(game, other).unwrap();
     shell.focus_window_again();
+    let focused_copy = |shell: &mut Shell, step| {
+        shell.expect_focus("Copy my draft");
+        let picture = shell.capture_pixels(step);
+        shell.expect_ring_color(&picture, "Copy my draft", crate::gui::theme::colors().focus);
+    };
+    focused_copy(&mut shell, "library-other-campaign__returned__960x640");
+    // Let Library finish first, then deliver the same change from Lookup.
+    let folder = shell.campaign().path;
+    shell.update_app(|app| {
+        app.lookup.hold_reads = true;
+        app.folder_changed(&folder);
+    });
+    assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    shell.expect_focus("Copy my draft");
+    shell.update_app(|app| {
+        app.lookup.hold_reads = false;
+        app.lookup.files_changed = true;
+    });
+    focused_copy(&mut shell, "library-other-campaign__rechecked__960x640");
     shell.expect_unclipped("Save my draft to Elsewhere/Oath.md");
     shell.expect_unclipped("Library file comparison");
     shell.expect_unclipped("Use disk version");
@@ -2079,6 +2098,7 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     shell.press("ctrl-s");
     shell.settle();
     shell.expect_unclipped("Save my draft to Shrine/Oath.md");
+    shell.expect_focus("Copy my draft");
     let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
     assert_eq!(compared.as_deref(), Some(version.as_str()));
     assert_eq!(shell.library_draft(), draft);

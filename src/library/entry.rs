@@ -1003,6 +1003,11 @@ impl Library {
             *pending = Some(then);
             return;
         }
+        // A second reader can report the old folder while the DM is
+        // comparing a move. Keep Copy my draft in place during that check.
+        if search && self.disk.is_some() {
+            return self.set_disk(Ok(Some(DiskChange::Looking(then))));
+        }
         self.set_disk(disk);
         if search {
             if let Some(DraftCheck::Owner(_, pending)) = &mut self.draft_check {
