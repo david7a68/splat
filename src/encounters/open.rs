@@ -83,6 +83,10 @@ impl DiskChoice {
     }
 
     fn check(&self, world: &Encounters) -> Result<(), String> {
+        self.checked_file(world).map(drop)
+    }
+
+    fn checked_file(&self, world: &Encounters) -> Result<Option<(String, String)>, String> {
         let root = &world.active.as_ref().ok_or(STILL_READING)?.path;
         let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
         let files = disk::Files::new(root, snapshot)?;
@@ -101,7 +105,7 @@ impl DiskChoice {
                 "{path} changed again. Check the file before discarding the draft."
             ));
         }
-        Ok(())
+        Ok(text.map(|text| (path.to_owned(), text)))
     }
 }
 
@@ -200,10 +204,10 @@ impl Open {
 
     fn unchanged_editor(&self) -> impl Fn(&Open) -> bool + use<> {
         let same = self.unchanged_note();
-        let cards = self
-            .draft
-            .as_ref()
-            .map(|d| (d.groups.clone(), d.deleted.clone()));
+        let cards = self.draft.as_ref().map(|d| {
+            let edited: Vec<_> = d.groups.iter().filter(|g| g.dirty()).cloned().collect();
+            (edited, d.deleted.clone())
+        });
         move |open| {
             if !same(open) || open.creature.is_some() {
                 return false;
@@ -1110,12 +1114,23 @@ impl Encounters {
                     return Ok(());
                 }
             } else {
-                if !world.editor(owner).is_some_and(&same) {
-                    return Err(NEWER.into());
-                }
-                disk.check(world)?;
-                if owner == id && old.id().is_none() {
-                    old = world.read_note(id).ok_or("Open the original note first.")?;
+                let current = world.editor(owner).filter(|open| same(open)).ok_or(NEWER)?;
+                // Undo can recover the draft without a card, or over a different
+                // file. Redo installs the bytes just checked, never that other card.
+                let file = disk.checked_file(world)?;
+                if DiskChoice::of(current, id, Some(&old)).seen != disk.seen {
+                    old = match file {
+                        None => Open::default(),
+                        Some((path, text)) => {
+                            let links = &world.snapshot.as_ref().ok_or(STILL_READING)?.group_links;
+                            if let Some(draft) = current.draft.as_ref().filter(|d| d.id == id) {
+                                Encounter::with_doc(draft.doc.version(&path, text, links)?).into()
+                            } else {
+                                let group = current.groups().find(|g| g.id == id).ok_or(NEWER)?;
+                                group.version(&path, text, links)?.into()
+                            }
+                        }
+                    };
                 }
             }
             if world.open.id() != Some(owner) {

@@ -889,7 +889,7 @@ impl<M: Kind> Doc<M> {
         self.saved.rows.clone_from(&self.now.rows);
     }
 
-    fn version(
+    pub(super) fn version(
         &self,
         path: &str,
         text: String,

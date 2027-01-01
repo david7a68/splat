@@ -1620,6 +1620,45 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
 }
 
 #[test]
+fn redo_discard_keeps_clean_group_history_with_the_draft() {
+    let mut desk = Desk::arena();
+    let removed = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+    desk.draft().notes.loaded("Hold the line.");
+    desk.page.discard();
+    assert_eq!(desk.undo("Undo discard of Arena"), None);
+    desk.page.read_owned_groups();
+    assert_eq!(desk.draft().notes.as_str(), "Hold the line.");
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.draft().notes.as_str(), "");
+    assert_eq!(desk.undo("Undo discard of Arena"), None);
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.group().rows[1], removed);
+}
+
+#[test]
+fn redo_take_disk_after_a_group_returns_uses_the_checked_version() {
+    let mut desk = Desk::arena();
+    let id = desk.group().id;
+    desk.group().notes.loaded("Draft for Rivals.");
+    desk.draft().notes.loaded("Other work.");
+    let outside = format!("{}\nWord from outside.\n", desk.text(RIVALS));
+    desk.write(RIVALS, &outside);
+    desk.refuses();
+    desk.page.disk_choice(id, false);
+    assert!(desk.group().notes.as_str().contains("Word from outside."));
+    desk.page.back();
+    desk.remove(RIVALS);
+    assert_eq!(desk.undo("Undo discard of Rivals"), None);
+    assert_eq!(desk.group().notes.as_str(), "Draft for Rivals.");
+    desk.write(RIVALS, &outside);
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.draft().notes.as_str(), "Other work.");
+    let card = desk.page.group(id).expect("the checked group came back");
+    assert!(card.notes.as_str().contains("Word from outside."));
+    assert_eq!(desk.text(RIVALS), outside);
+}
+
+#[test]
 fn redo_take_disk_rechecks_only_the_chosen_note_and_keeps_its_row_history() {
     let mut desk = Desk::arena();
     let id = desk.group().id;
