@@ -654,7 +654,7 @@ impl<W: ?Sized> Acts<W> {
                 owner.is_none_or(|key| act.owner.as_deref() == Some(key))
                     && act.undo.is_some()
                     && act.live()
-                    && (act.applied() || act.id > self.ended)
+                    && (act.applied() || act.after(self.ended))
             })
             .map(|act| act.id)
     }
@@ -1357,14 +1357,17 @@ mod tests {
         assert_eq!(world.names, ["Bell"]);
         assert_eq!(world.acts.next(true).map(|step| step.id), Some(ash));
         assert!(world.acts.pending_redo(ash));
+        assert_eq!(world.acts.last_step_for(None), Some(ash));
         let why = undo(&mut world, |world| &mut world.acts, ash).unwrap();
         assert!(why.contains("Cannot add Ash."));
         assert_eq!(world.acts.refused_redo().map(|step| step.id), Some(ash));
         assert!(world.acts.pending_redo(ash));
+        assert_eq!(world.acts.last_step_for(None), Some(ash));
         assert_eq!(world.names, ["Bell"]);
         world.acts.end_steps();
         assert!(world.acts.refused_redo().is_none());
         assert!(!world.acts.pending_redo(ash));
+        assert_eq!(world.acts.last_step_for(None), None);
     }
 
     #[test]
