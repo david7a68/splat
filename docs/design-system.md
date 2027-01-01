@@ -6341,7 +6341,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   to `+5` before moving HP under the name. Give conditions a line when they would crowd the name.
   As on Run, a star marks the current turn and a chevron marks the next. When one creature has both turns,
   keep the star. Show as many whole rows as fit. A short list starts at the current turn and ends with
-  `N more`. When the next row has no room, name it on that last line. Count only participants that the
+  `N more`. When the next row has no room, name it on that last line. Reserve room for the count.
+  Shorten it to `+N` when the next name and its copy number need the space. When the current row
+  would push out the last line, keep its name in the heading and use the row for HP and conditions.
+  Count only participants that the
   heading, rows and last line have yet to name. Omit a zero count. Hover over a shortened name in the
   heading, a row or the last line to see it in full. Enter or a
   press opens the Run page. Without a fight, offer `Open Encounters`.
