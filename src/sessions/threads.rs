@@ -236,12 +236,16 @@ impl Sessions {
             Err(fault) => return refuse(self, &fault.words_of(Some(&label))),
         };
         use crate::design::acts::Redo;
-        let (done, verb, redo) = match change {
-            Edit::Complete(_) => ("Completed", "tick", Redo::NoWords),
-            Edit::Add(text) => ("Added", "add", Redo::retry(text)),
+        let (done, verb, task, redo) = match change {
+            Edit::Complete(thread) => ("Completed", "tick", thread.words.clone(), Redo::NoWords),
+            Edit::Add(text) => {
+                let visible = without_comments(text.trim());
+                let task = crate::sessions::plain_links(crate::sessions::task_text(&visible));
+                ("Added", "add", task, Redo::retry(text))
+            }
         };
-        let words = format!("{done} the thread in {label}.");
-        let act = format!("Undo {verb} thread");
+        let words = format!("{done} “{task}” in {label}.");
+        let act = format!("Undo {verb} thread “{task}” in {label}");
         let entries = entries.iter().map(Uuid::to_string).collect::<Vec<_>>();
         self.thread_acts
             .swap(entries.join(" "), words, act, redo, move |sessions| {

@@ -3622,7 +3622,10 @@ excerpts and say `Updating…`.
 
 **Open threads** lists the open tasks of the session in play that link to this note. World can tick a task and
 add one with **Add thread…**. A story also offers `Add to <session>`. Lookup only shows them. The suggested
-link alone starts no draft. Keep the DM’s words, even when they match that link. An unfinished thread
+link alone starts no draft. Opening or closing the suggestion keeps Undo of a discard until the DM
+edits or saves a new thread for the same note and session. Name both in each discard. Name the task
+and session in the result and Undo for adding or completing a thread.
+Keep the DM’s words, even when they match that link. An unfinished thread
 stays with its note and its session. The draft menu names both. When two sessions have the same
 number and title, include their paths from the sessions folder in the menu, the thread source, the
 earlier draft, its help and the discard result. Choosing a draft in play puts the keyboard in its field.

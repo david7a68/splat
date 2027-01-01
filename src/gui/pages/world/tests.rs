@@ -9230,8 +9230,8 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_world_note(ira, "the thread has words now");
     shell.expect_words("Kept the draft open because it had unsaved changes.");
-    shell.click("Discard thread on Ira");
-    shell.click("Undo discard of thread on Ira");
+    shell.click("Discard thread on Ira in Session 1: Fog");
+    shell.click("Undo discard of thread on Ira in Session 1: Fog");
     show(&mut shell, esen);
     shell.expect_no_target("Thread", "Ira's thread is Ira's");
     let mut shell = shell.reopen(NAME);
@@ -9257,6 +9257,17 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.reload_index(None);
     shell.open_draft(DAY);
     shell.expect_focus("Thread");
+    let restore = "Undo discard of thread on Ira in Session 2: Daybreak";
+    shell.click("Discard thread on Ira in Session 2: Daybreak");
+    shell.click("Add thread…");
+    shell.press("escape");
+    shell.expect_unclipped(restore);
+    shell.click_through(&["Add thread…", "Cancel thread on Ira in Session 2: Daybreak"]);
+    shell.expect_unclipped(restore);
+    shell.click_through(&["Add thread…", restore]);
+    shell.expect_focus("Thread");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(later));
     shell.open_draft(FOG);
     shell.expect_focus(COPY_FOG);
     shell.press("enter");
@@ -9302,12 +9313,41 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.click_through(&["DM screen", "Resume session"]);
     shell.open_draft("Thread · Esen · Session 1: Fog · World");
     shell.press("escape");
-    shell.expect_unclipped("Discard thread on Esen");
-    shell.click("Discard thread on Esen");
-    shell.click("Undo discard of thread on Esen");
+    shell.expect_unclipped("Discard thread on Esen in Session 1: Fog");
+    shell.click("Discard thread on Esen in Session 1: Fog");
+    shell.click("Undo discard of thread on Esen in Session 1: Fog");
     shell.clip("other".to_owned());
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some(link.as_str()));
+
+    // A real edit replaces the discard.
+    let discard = "Discard thread on Esen in Session 1: Fog";
+    let undo = "Undo discard of thread on Esen in Session 1: Fog";
+    shell.click_through(&[discard, "Add thread…"]);
+    shell.expect_unclipped(undo);
+    shell.replace_in("Thread", "[[Esen]] sails with [[Ira]].");
+    shell.expect_no_target(undo, "Esen has a new draft");
+    shell.click("Save thread");
+    shell.settle();
+    show(&mut shell, ira);
+    for task in ["Ira owes a chart.", "Esen sails with Ira."] {
+        shell.click(&format!("Complete {task}"));
+        shell.settle();
+    }
+    shell.click("Recent actions");
+    for task in ["Ira owes a chart.", "Esen sails with Ira."] {
+        shell.expect_unclipped(&format!("Undo tick thread “{task}” in Session 1: Fog"));
+    }
+    shell.press("escape");
+    show(&mut shell, esen);
+    shell.click("Add thread…");
+    shell.replace_in("Thread", "[[Esen]] stays ashore.");
+    shell.click_through(&[discard, "Add thread…"]);
+    shell.expect_unclipped(undo);
+    shell.click("Save thread");
+    shell.settle();
+    shell.expect_bounds("Complete Esen", "the suggested link was saved");
+    shell.expect_no_target(undo, "saving also replaces the discard");
 }
 
 #[test]
@@ -9500,12 +9540,13 @@ fn world_continuity() {
     };
     shell.click(complete);
     followed(&mut shell, "- [x]");
+    shell.expect_contains("Completed “Ira promised Esen a chart.” in Session 4: The chart.");
     let saved = read_note(&fourth);
     assert!(
         saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
         "completion keeps the live draft: {saved}"
     );
-    shell.click_starting("Undo tick thread");
+    shell.click("Undo tick thread “Ira promised Esen a chart.” in Session 4: The chart");
     followed(&mut shell, "- [ ]");
     assert_eq!(
         read_note(&fourth),
@@ -9529,11 +9570,12 @@ fn world_continuity() {
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
     shell.press("ctrl-s");
     followed(&mut shell, "will take");
+    shell.expect_contains("Added “Ira will take Esen to the beacon.” in Session 4: The chart.");
     let added = "Complete Ira will take Esen to the beacon.";
     shell.show_note(pilot);
     shell.expect_bounds(added, "a new thread appears on both entries");
     shell.show_note(keeper);
-    shell.click_starting("Undo add thread");
+    shell.click("Undo add thread “Ira will take Esen to the beacon.” in Session 4: The chart");
     followed(&mut shell, "- [x]");
     shell.expect_no_target(added, "the addition was undone");
     assert_eq!(read_note(&fourth), saved);
