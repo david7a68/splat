@@ -473,6 +473,18 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         self.verify_relative_to(None)
     }
 
+    /// Check before undoing a related action in another file. The write checks again.
+    pub fn verify_undo(&self) -> Result<(), String> {
+        self.check_receipts()?;
+        for file in &self.files {
+            let print = file.after.bytes().map(Print::of);
+            let seen = print.as_ref().map_or(Seen::Absent, Seen::Print);
+            seen.check_change(&file.path, file.before.bytes())
+                .map_err(|why| why.words(&file.path))?;
+        }
+        Ok(())
+    }
+
     /// Name a failed file as it appears in the caller's folder.
     pub fn verify_relative_to(&self, folder: Option<&Path>) -> Result<(), String> {
         match self.faults().next() {
