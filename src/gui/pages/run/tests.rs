@@ -500,6 +500,43 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert!(!shell.shows_text(why));
     shell.press("enter");
     assert!(states(&mut shell, HERO).contains("Bless"));
+
+    // A change on another row keeps the refusal. Removing Bless ends it without editing the draft.
+    shell.click(CASTER);
+    ctrl_click(&mut shell, WOLF);
+    shell.click("Conditions for 2 targets");
+    shell.replace_in("Other effect on 2 targets", "Bless");
+    shell.press("enter");
+    let refusal = |shell: &mut Shell| {
+        shell.settle();
+        shell.read_run(|run| {
+            run.effect_refusal(&run.rows()[index_in(run, CASTER)].key)
+                .map(str::to_owned)
+        })
+    };
+    assert_eq!(refusal(&mut shell).as_deref(), Some(why));
+    give(&mut shell, HERO, "Veil of mist");
+    assert_eq!(refusal(&mut shell).as_deref(), Some(why));
+    shell.click("Remove");
+    let check_draft = |shell: &mut Shell| {
+        assert_eq!(refusal(shell), None);
+        shell.scroll_into_view("Other effect on 2 targets");
+        assert_eq!(
+            typed(shell, CASTER, Field::Effect).as_deref(),
+            Some("Bless")
+        );
+        assert!(!shell.shows_text(why));
+    };
+    check_draft(&mut shell);
+    for name in [CASTER, WOLF] {
+        assert!(!states(&mut shell, name).contains("Bless"));
+    }
+    on_run(&mut shell, Run::undo);
+    check_draft(&mut shell);
+    for name in [CASTER, WOLF] {
+        assert!(states(&mut shell, name).contains("Bless 10"));
+    }
+    assert!(states(&mut shell, HERO).contains("Veil of mist"));
 }
 
 /// `Next turn` never gets the keyboard back by itself: Enter goes on with the armed attack.

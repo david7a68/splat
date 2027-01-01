@@ -4495,8 +4495,9 @@ too.
 
 An effect is words that the DM pins to one or more rows, with or without a time. The dock's field and Other
 effect in Conditions share one draft for each row and one reader (`Condition::read_for`). A refused effect
-keeps its words. Both fields show the reason until the DM edits, clears or submits the draft successfully,
-or changes the selection. Number names alike when they differ only in English letter case or spacing.
+keeps its words. Both fields show the reason until it no longer applies, the DM edits, clears or
+submits the draft successfully, or the selection changes. Number names alike when they differ only
+in English letter case or spacing.
 Use that same comparison for a named turn. If several rows of a saved fight match, refuse the effect.
 
 | At the end of the words | Meaning |

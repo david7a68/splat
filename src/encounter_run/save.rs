@@ -370,6 +370,7 @@ impl Run {
     }
 
     pub(super) fn count_step(&mut self) {
+        self.recheck_effect_refusal();
         self.revision.revise(|steps| {
             *steps += 1;
             crate::design::memo::Changed::Yes
