@@ -2460,6 +2460,11 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.press("ctrl-s");
     shell.click("id:run-strip-back");
     play(&mut shell, Command::Note(0, "Redo after Begin".into()));
+    let outcome = "The guard offered passage";
+    shell.click_through(&["Fight menu", "End fight…"]);
+    shell.type_text(outcome);
+    shell.press("escape");
+    assert!(shell.read_run(|run| run.outcome.as_str() == outcome));
     let fought = state(&mut shell);
     let [one, two, other] = [PLAYER, &*npc, SABLE].map(|name| index(&mut shell, name));
     on_run(&mut shell, |run| {
@@ -2470,10 +2475,28 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("ctrl-z ctrl-z");
     assert_eq!(phase(&mut shell), Phase::Setup);
+    let setup = state(&mut shell);
+    shell.click("id:rail-saved-drafts-trigger");
+    assert!(
+        names().iter().any(|name| name.starts_with("Review outcome · ")),
+        "Setup must let the DM read the draft before starting the round"
+    );
+    shell.click_starting("Review outcome · ");
+    shell.expect_unclipped("Copy draft");
+    shell.capture_step("run-setup__review-outcome");
+    shell.click_through(&["Copy draft", "id:close-draft-review"]);
+    assert_eq!(shell.clipboard_text().as_deref(), Some(outcome));
+    assert_eq!(state(&mut shell), setup);
     shell.click(&format!("Detail of {SABLE}"));
     let subjects = shell.read_run(Run::subjects);
     assert_eq!(subjects, [other], "Setup has no second target");
     shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(state(&mut shell), fought);
+    shell.open_draft("outcome · Run");
+    assert!(shell.read_run(|run| run.ending() && run.outcome.as_str() == outcome));
+    shell.type_text("Revised");
+    assert!(shell.read_run(|run| run.outcome.as_str() == "Revised"));
+    shell.press("ctrl-a backspace escape");
     assert_eq!(state(&mut shell), fought);
     let events = fights(&mut shell);
     assert_eq!((events.len(), &*events[0].title), (1, "The shrine at dusk"));

@@ -1742,6 +1742,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   Say the file is unavailable and keep the fight ID. Show the title of the Timeline event
   if exactly one event has that ID.
   Copy, Discard and Undo leave the fight and its Log unchanged, even after a later fight or rest.
+  If Undo takes the fight back to Setup, **Review draft** still opens the outcome. Once the
+  fight starts again, the same row opens the field for editing.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
   **Discarded drafts**, which stays in the menu after the last draft goes. When the session folder

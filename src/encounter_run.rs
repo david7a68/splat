@@ -160,8 +160,12 @@ impl Run {
         self.open_dialog(Dialog::End);
     }
 
+    fn can_edit_outcome(&self) -> bool {
+        self.state.phase == Phase::Running
+    }
+
     pub fn confirm_end(&mut self) {
-        if self.ending() && self.state.phase == Phase::Running {
+        if self.ending() && self.can_edit_outcome() {
             self.dismiss_dialog();
             let outcome = self.outcome.as_str().trim().to_owned();
             if self.try_command(Command::End(outcome))
@@ -440,7 +444,7 @@ pub(crate) fn continue_blocked(
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
     /// The recovery key of work that only the read-only review can show.
-    Ended(String),
+    Review(String),
     /// A number with no target.
     Amount,
     Creature,
@@ -604,7 +608,7 @@ impl Run {
                 let words = format!("{what} for {}", p.shown_name());
                 let draft = if self.ended() && field.is_some() {
                     let row = draft_row(&format!("run/{}", self.id), p);
-                    Draft::Ended(splat_content::recovery::key::run(&row, what))
+                    Draft::Review(splat_content::recovery::key::run(&row, what))
                 } else {
                     Draft::Row(p.key.clone(), panel, field)
                 };
@@ -616,17 +620,17 @@ impl Run {
         }
         if self.ad_hoc.has_input() {
             let draft = if self.ended() {
-                Draft::Ended(self.arrival_key())
+                Draft::Review(self.arrival_key())
             } else {
                 Draft::Creature
             };
             drafts.push((self.ad_hoc.draft_label(), draft));
         }
         if self.outcome.draft(&self.state.phase).is_some() {
-            let draft = if self.ended() {
-                Draft::Ended(self.outcome_key())
-            } else {
+            let draft = if self.can_edit_outcome() {
                 Draft::Outcome
+            } else {
+                Draft::Review(self.outcome_key())
             };
             drafts.push(("outcome".to_owned(), draft));
         }
@@ -656,8 +660,8 @@ impl Run {
         match draft {
             Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
-            Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
-            Draft::Outcome | Draft::Ended(_) => {}
+            Draft::Outcome if self.can_edit_outcome() => self.open_dialog(Dialog::End),
+            Draft::Outcome | Draft::Review(_) => {}
             Draft::Row(key, panel, field) => {
                 if let Some(index) = self.row_of(key) {
                     self.select(index);

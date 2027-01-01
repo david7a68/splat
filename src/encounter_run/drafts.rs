@@ -152,11 +152,14 @@ impl FightDraft {
 
     fn read(run: Option<&Run>, drafts: Option<&Drafts>, key: &str) -> Option<Saved> {
         if let Some(run) = run.filter(|run| run.owns_draft(key)) {
+            if key == run.outcome_key() {
+                if run.can_edit_outcome() {
+                    return None;
+                }
+                return Some(Saved::Outcome(run.outcome.draft(&run.state.phase)?.to_owned()));
+            }
             if !run.ended() {
                 return None;
-            }
-            if key == run.outcome_key() {
-                return Some(Saved::Outcome(run.outcome.draft(&run.state.phase)?.to_owned()));
             }
             if key == run.arrival_key() {
                 return run
