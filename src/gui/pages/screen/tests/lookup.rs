@@ -305,6 +305,16 @@ fn a_second_lookup_tile_says_so_and_can_go() {
     file.expect_bytes(alone.as_bytes(), "its Undo");
     shell.expect_entry(&chosen, "the live tile keeps its entry");
     assert!(shell.lookup_query() == "goblin" && shell.has_target(SEARCH_NAME));
+    shell.press("ctrl-k");
+    shell.type_text("Guard");
+    shell.press("enter");
+    shell.expect_entry("Guard", "the creature in the narrow tile");
+    // This tile has less room than the panel. Pin stays available in the menu.
+    shell.expect_no_target("Pin to DM screen", "it would take a line of its own");
+    let name = shell.lookup_entry_name().unwrap();
+    shell.click(&format!("More actions for {name}"));
+    shell.expect_unclipped(Query::menu("Pin to DM screen…"));
+    shell.capture_step("screen-lookup-second-pin-menu");
 }
 
 /// The starter grid's tile in the smallest window: the message and a comparison scroll together.

@@ -11,5 +11,6 @@ mod entry;
 pub use entry::stat_block;
 pub use entry::{
     EntryLink, EntryText, EntryView, LibraryWidth, Member, OnNamed, OnNote, RosterWords, Source,
-    art_beside, combat, lookup_subtitle, name_line, sheet_read, title_width, title_with_art,
+    art_beside, combat, lookup_subtitle, measured_art, name_line, sheet_read, title_width,
+    title_with_art,
 };

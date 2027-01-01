@@ -2405,8 +2405,9 @@ link, the name after `Generate NPC`, else the search. So no key runs a command o
 Lookup closes Lookup first, also beside an open Library form. Escape with a generated NPC on screen puts its
 card away, and the next Escape closes Lookup.
 
-**The reader.** In a narrow panel the acts of a creature fill one line, and `Pin to DM screen…` stands in the menu
-beside its name. Back and Forward put back the words that stood beside the entry, its row when those words
+**The reader.** A creature keeps `Pin…` beside `Add to encounter…` even when both wrap below the fight
+and count. If those two buttons cannot fit together beside the picture, `Pin to DM screen…` moves to the
+menu beside the name. Back and Forward put back the words that stood beside the entry, its row when those words
 found it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that
 matches several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
 change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`, `Open this

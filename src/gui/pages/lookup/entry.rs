@@ -29,9 +29,9 @@ pub(super) fn render(
     let results = results(root, Some(id), deleted, cx);
     let lock = super::panel::opens(&root.app).and_then(|(_, blocked)| blocked);
     let lock = lock.map(|reason| kit::secondary_text(reason).pb(S));
-    let (body, stopped) =
+    let (body, stopped, pin_in_menu) =
         render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
-    let header = lookup_header(root, position, &index, &campaign, window, cx);
+    let header = lookup_header(root, position, &index, &campaign, pin_in_menu, window, cx);
     let pane = pane(root, id, index.reader_title(item))
         .header(header)
         .children(lock)

@@ -1394,6 +1394,15 @@ fn notebook_layout() {
             }
             shell.choose_menu("Left panel view", "Compare");
             capture(shell, "reference");
+            let pin = shell.expect_unclipped("Pin to DM screen");
+            let add = shell.expect_unclipped("id:lookup-world-add-to-encounter");
+            let fight = shell.expect_unclipped("id:lookup-world-start-fight");
+            if shell.size().width <= gpui::px(crate::gui::WINDOW_SIZE.0) {
+                assert!(add.top() >= fight.bottom());
+                assert_eq!(pin.center().y, add.center().y, "Pin shares the second row");
+            } else {
+                assert!(add.top() < fight.bottom(), "Add moves up beside the fight");
+            }
             expect_draft_alignment(shell);
             let value = shell.expect_unclipped("Session picker value");
             assert_eq!(shell.drawn_in(value), "Session 2: The drowned bell");
