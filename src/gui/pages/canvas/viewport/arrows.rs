@@ -824,7 +824,7 @@ fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
 }
 
 /// A dot at the middle of each edge, where a new arrow starts. An arrow that is there already goes
-/// under the dot, and a click on the dot still selects it. Gives the dots and the places where they show.
+/// under the dot, and a click on the dot still selects it. Gives the dots and their targets.
 pub(super) fn handles(
     root: &SplatRoot,
     layout: &Rc<geometry::Layout>,
@@ -871,11 +871,13 @@ pub(super) fn handles(
             };
             let hit = Rect::centered_at(at + d * f32::from(outside), square);
             let shown = Rect::centered_at(at + d * f32::from(XS), size(DOT, DOT));
+            // Two whole targets can touch, also after GPUI rounds them to pixels.
+            let own = hit.inset(px(0.5));
             let clear = view.contains(&hit.origin)
                 && view.contains(&hit.bottom_right())
                 && !bar.is_some_and(|r| r.intersects(&hit))
                 && !names.iter().any(|name| name.intersects(&hit))
-                && !rings.iter().any(|ring| ring.intersects(&shown))
+                && !rings.iter().any(|ring| ring.intersects(&own))
                 && !cards.iter().any(|other| {
                     other.id != card.id
                         && !other.is_group()
@@ -888,7 +890,7 @@ pub(super) fn handles(
             if !clear {
                 continue;
             }
-            places.push(shown);
+            places.push(own);
             let revision = layout.revision;
             let seen = arrows.clone();
             let click = cx.listener(move |root, event: &gpui::ClickEvent, _, cx| {

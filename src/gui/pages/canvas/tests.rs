@@ -9523,6 +9523,105 @@ fn both_ends_of_a_stacked_arrow_work_at_reduced_zoom() {
     );
 }
 
+/// Near the edge of the board a ring moves inside. At each distance and side, with the arrow under
+/// the pointer and selected, no ring may reach the target of a dot that shows.
+#[test]
+fn no_ring_covers_the_target_of_a_dot() {
+    let mut shell = world("world-canvas-rings-and-dots", 1200., 800.);
+    let text = |id: &str, x: i32, y: i32| json!({"id": id, "type": "text", "text": id, "x": x, "y": y, "width": 220, "height": 100});
+    let sides = ["left", "right", "top", "bottom"];
+    let facing = ["right", "left", "bottom", "top"];
+    let edges = sides.iter().zip(facing).map(|(side, to)| {
+        json!({"id": side, "fromNode": "Hub", "fromSide": side, "toNode": *side, "toSide": to})
+    });
+    let file = json!({"nodes": [
+        text("Hub", 0, 0), text("left", -1600, 0), text("right", 1600, 0),
+        text("top", 0, -1600), text("bottom", 0, 1600)
+    ], "edges": edges.collect::<Vec<_>>()});
+    let words = file.to_string();
+    write(&mut shell, BOARD, &words);
+    shell.focus_window_again();
+    pick_card(&mut shell, "Hub");
+    shell.press("escape");
+    let area = shell.expect_unclipped("Canvas area");
+    let overlap = |shell: &mut Shell, place: &str| {
+        let bounds = |name: String| shell.bounds(&name);
+        let dots = sides.map(|side| format!("Drag from {side} of Hub"));
+        let dots: Vec<_> = dots.into_iter().filter_map(bounds).collect();
+        let rings = sides.iter().flat_map(|side| {
+            ["start", "end"].map(|part| format!("Move the {part} of Hub → {side}"))
+        });
+        let rings: Vec<_> = rings.filter_map(|name| shell.bounds(&name)).collect();
+        for (dot, ring) in dots
+            .iter()
+            .flat_map(|dot| rings.iter().map(move |r| (dot, r)))
+        {
+            assert!(
+                !dot.inset(px(1.)).intersects(ring),
+                "{place}: {ring:?} over {dot:?}"
+            );
+        }
+        rings.len()
+    };
+    for side in sides {
+        let (mut drawn, mut hovered, mut selected) = (0, 0, 0);
+        for gap in 0..=64 {
+            let gap = px(gap as f32);
+            let hub = shell.expect_bounds("Canvas item Hub", "the card in the middle");
+            let middle = area.center() - hub.size.center();
+            let to = match side {
+                "left" => point(area.left() + gap, middle.y),
+                "right" => point(area.right() - gap - hub.size.width, middle.y),
+                "top" => point(middle.x, area.top() + gap),
+                _ => point(middle.x, area.bottom() - gap - hub.size.height),
+            };
+            let from = area.center() + point(px(200.), px(150.));
+            middle_drag(&mut shell, from, from + to - hub.origin);
+            let hub = shell.expect_bounds("Canvas item Hub", "the card in the middle");
+            assert!(
+                (hub.origin - to).magnitude() <= 1.5,
+                "{side} {gap}: {hub:?}"
+            );
+            let out = px(12.);
+            let at = match side {
+                "left" => point(hub.left() - out, hub.center().y),
+                "right" => point(hub.right() + out, hub.center().y),
+                "top" => point(hub.center().x, hub.top() - out),
+                _ => point(hub.center().x, hub.bottom() + out),
+            };
+            hover(&mut shell, at);
+            hovered += overlap(&mut shell, &format!("{side} {gap} hovered"));
+            if let Some(dot) = shell.bounds(&format!("Drag from {side} of Hub")) {
+                // The middle of the target draws a new arrow, and the old one stays.
+                let empty = hub.center() + point(px(180.), px(120.));
+                shell.drag(
+                    dot.center(),
+                    if side == "right" || side == "bottom" {
+                        hub.center() - point(px(180.), px(120.))
+                    } else {
+                        empty
+                    },
+                );
+                shell.expect_focus("Find or create a note to link from Hub");
+                // Close the picker, then clear the selection with its bar.
+                shell.press("escape escape");
+                assert_eq!(read(&mut shell, BOARD), words, "{side} {gap}");
+                drawn += 1;
+                hover(&mut shell, at);
+                shell.click_at(at);
+                shell.expect_unclipped("Remove arrow");
+                selected += overlap(&mut shell, &format!("{side} {gap} selected"));
+                shell.press("escape");
+            }
+        }
+        // Each state was there to check.
+        assert!(
+            drawn > 30 && hovered > 0 && selected > 30,
+            "{side}: {drawn} {hovered} {selected}"
+        );
+    }
+}
+
 #[test]
 fn the_ends_of_an_arrow_move_by_drag() {
     let mut shell = world("world-canvas-arrow-ends", 1200., 800.);
@@ -9902,10 +10001,7 @@ fn the_ends_of_an_arrow_move_by_drag() {
         2,
         "a drag from a dot draws a new arrow"
     );
-    assert_eq!(
-        (&*saved.edges()[0].from, &*saved.edges()[0].to),
-        ("Low", "High")
-    );
+    assert_eq!(edge(&mut shell), full["edges"][0], "the first arrow stays");
     assert_eq!(
         (&*saved.edges()[1].from, &*saved.edges()[1].to),
         ("High", "Moon")
