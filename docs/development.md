@@ -213,6 +213,7 @@ default target directory. Test both checks with
 | `src/trackers` | Trackers state and history (`splat-trackers`) |
 | `src/content_ui` | Content catalogue, Lookup, Campaign registration, and shared readers (`splat-content-ui`) |
 | `src/note_editor` | Interactive Markdown editing, keyboard commands and tables (`splat-note-editor`) |
+| `src/screen` | DM screen layouts, file changes and Undo (`splat-screen`) |
 | `src/canvas` | Board, card, arrow and text editing (`splat-canvas`) |
 | `src/library_page` | Library browsing and authoring state (`splat-library-page`) |
 | `src/world_page` | World page state (`splat-world-page`) |
@@ -246,6 +247,8 @@ An edit to the catalogue, Lookup, or a shared reader rebuilds Content UI and the
 The desktop and kit both use the note editor. A Markdown command edit also rebuilds
 the kit, the entry view and the desktop. Sessions uses the editor in tests. Content UI keeps the
 shared Markdown parser, the mapping between displayed text and source, and draft history.
+Check the DM screen model without building GPUI with
+`devenv shell -- cargo test --locked -p splat-screen --lib`. The desktop draws the grids.
 Only the desktop depends on the Canvas editor. Edits to board actions rebuild Canvas and
 the desktop. Content UI owns the shared document format and the checks World needs to
 rename or remove a note. It supplies the note for a conversion so Canvas can write both

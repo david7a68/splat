@@ -18,6 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const WHAT_HAPPENED: &str = "What happened";
 pub const FOLDER_FIELD: &str = "splat_session_folder";
 pub const DEFAULT_FOLDER: &str = "Sessions";
 pub const TEMPLATES: &str = "Templates";

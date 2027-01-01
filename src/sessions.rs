@@ -733,8 +733,6 @@ pub fn path_name(path: &Path) -> String {
         .into_owned()
 }
 
-pub const WHAT_HAPPENED: &str = "What happened";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotShown {
     pub in_code: bool,

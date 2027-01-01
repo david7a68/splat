@@ -23,7 +23,6 @@ mod gui;
 mod places;
 mod recovery;
 mod rests;
-mod screen;
 mod settings;
 mod text_size;
 mod touchpad;
@@ -48,6 +47,7 @@ use splat_encounters_ui::{
 };
 use splat_library_page::library;
 use splat_party::party;
+use splat_screen::screen;
 use splat_sessions_ui::{
     credentials, processing, sessions, sessions::NewName, sessions::page::PlanAct, timeline,
 };

@@ -6703,6 +6703,7 @@ dependencies = [
  "splat-note-editor",
  "splat-party",
  "splat-party-page",
+ "splat-screen",
  "splat-sessions-ui",
  "splat-trackers",
  "splat-world-page",
@@ -6995,6 +6996,20 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-party",
+]
+
+[[package]]
+name = "splat-screen"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "splat-campaign",
+ "splat-content",
+ "splat-content-ui",
+ "splat-design",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

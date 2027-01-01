@@ -1,0 +1,22 @@
+[package]
+name = "splat-screen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+splat-campaign = { path = "../../crates/campaign" }
+splat-content = { path = "../../crates/content" }
+splat-content-ui = { path = "../content_ui" }
+splat-design = { path = "../design" }
+uuid = { version = "1", features = ["serde"] }
+
+[features]
+test-support = ["splat-content-ui/test-support"]
+
+[dev-dependencies]
+splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
+splat-content-ui = { path = "../content_ui", features = ["test-support"] }
+tempfile = "3"

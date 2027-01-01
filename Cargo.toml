@@ -32,6 +32,7 @@ default-members = [
     "src/gui_kit",
     "src/library_page",
     "src/note_editor",
+    "src/screen",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -47,6 +48,7 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 gpui = { path = ".devenv/gpui" }
 
 [dependencies]
+splat-screen = { path = "src/screen" }
 splat-gui-kit = { path = "src/gui_kit" }
 splat-entry-view = { path = "src/entry_view" }
 splat-canvas = { path = "src/canvas" }
@@ -99,6 +101,7 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 tikv-jemallocator = "0.7.0"
 
 [dev-dependencies]
+splat-screen = { path = "src/screen", features = ["test-support"] }
 splat-entry-view = { path = "src/entry_view", features = ["test-support"] }
 # Match the design lint's target features. Otherwise switching between gui-test
 # and workspace tests rebuilds the desktop and its dependency tree.
@@ -128,6 +131,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.splat-entry-view]
+opt-level = "s"
+
+[profile.release.package.splat-screen]
 opt-level = "s"
 
 [profile.release.package.splat-canvas]
@@ -182,6 +188,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.splat-character]
+opt-level = 2
+
+[profile.test.package.splat-screen]
 opt-level = 2
 
 [profile.test.package.splat-canvas]
