@@ -2722,8 +2722,14 @@ fn deleting_a_group_or_its_parent_releases_the_parked_card() {
         let group = desk.group().id;
         let original = desk.text(path);
         let removed = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+        let step = desk.page.open.row_acts.next(false).unwrap().id;
+        desk.page.back();
+        // Typing ends keyboard Undo in the other draft only.
+        desk.page.new_encounter();
+        desk.page.rename("Watch");
         desk.page.back();
         desk.read();
+        assert_eq!(desk.page.row_step(false, false).map(|s| s.id), Some(step));
         let ledger = desk.ledger();
         let at = ledger.row_of(&row).unwrap();
         let note = match &ledger.rows[at].kind {
@@ -2756,6 +2762,11 @@ fn deleting_a_group_or_its_parent_releases_the_parked_card() {
         desk.page.back();
         assert_eq!(desk.undo(undo), None);
         assert_eq!(desk.text(path), original);
+        assert_eq!(
+            desk.page.row_step(false, false).map(|s| s.id),
+            Some(step),
+            "restoring {path} must keep the removed row in keyboard history"
+        );
         desk.open(ARENA);
         set_test_trash(TestTrash {
             data: Some(home.path().into()),

@@ -225,12 +225,6 @@ impl<T> Step<T> {
             .map_or_else(|| self.applied(), |when| when > ResultOrder::latest())
     }
 
-    // An older button can still do an Undo after an unrecorded edit.
-    // The new Redo starts at that Undo, even if it later needs a retry.
-    fn after(&self, ended: ResultOrder) -> bool {
-        self.undone().unwrap_or(self.id) > ended
-    }
-
     pub fn next<'a>(steps: impl Iterator<Item = &'a Self>, redo: bool) -> Option<&'a Self> {
         steps
             .filter(|s| !matches!(s.state, State::RefusedRedo { .. }))
@@ -272,6 +266,12 @@ impl<T> Step<T> {
 pub type Act<W> = Step<ResultLine<W>>;
 
 impl<W: ?Sized> Step<ResultLine<W>> {
+    // An older button can still do an Undo after an unrecorded edit.
+    // The new Redo starts at that Undo, even if it later needs a retry.
+    fn on_keys(&self) -> bool {
+        self.undone().unwrap_or(self.id) > self.ended
+    }
+
     /// A refusal changes the retry order, never the time that Undo removed the words.
     fn refuse_redo(&mut self) -> Option<&RedoWords> {
         let undone = self.undone()?;
@@ -330,6 +330,8 @@ pub struct ResultLine<W: ?Sized> {
     /// A warning or a question stays at its object while it needs the DM's attention.
     pub attention: Option<super::Tone>,
     replaced: bool,
+    /// The keyboard cutoff travels with this result when its owner moves.
+    ended: ResultOrder,
     pub offers: Offers<W>,
     pub pair: Option<Rc<NamePair>>,
     /// Named values needed for a repair. They belong to this attempt alone.
@@ -374,6 +376,7 @@ pub struct Acts<W: ?Sized> {
     here: Vec<Act<W>>,
     campaign: Option<Uuid>,
     open: String,
+    /// Also applies to a late reply for an earlier action.
     ended: ResultOrder,
 }
 
@@ -609,6 +612,7 @@ impl<W: ?Sized> Acts<W> {
             dismissed: false,
             attention: None,
             replaced: false,
+            ended: self.ended,
             offers: Vec::new(),
             pair: None,
             refusal_copies: Vec::new(),
@@ -654,7 +658,7 @@ impl<W: ?Sized> Acts<W> {
                 owner.is_none_or(|key| act.owner.as_deref() == Some(key))
                     && act.undo.is_some()
                     && act.live()
-                    && (act.applied() || act.after(self.ended))
+                    && (act.applied() || act.on_keys())
             })
             .map(|act| act.id)
     }
@@ -667,7 +671,6 @@ impl<W: ?Sized> Acts<W> {
         });
         to.here.extend(mine);
         to.here.sort_by_key(|act| act.id);
-        to.ended = to.ended.max(self.ended);
     }
 
     /// Keep completed copies in reach when the owner closes or parks an editor.
@@ -932,7 +935,7 @@ impl<W: ?Sized> Acts<W> {
     fn pending_redos(&self) -> impl Iterator<Item = &Act<W>> {
         self.here
             .iter()
-            .filter(|act| act.after(self.ended) && !act.applied() && act.live())
+            .filter(|act| act.on_keys() && !act.applied() && act.live())
     }
 
     /// A dismissed or replaced result can still be the latest change to an object.
@@ -966,6 +969,9 @@ impl<W: ?Sized> Acts<W> {
     /// An unrecorded edit ends keyboard travel past it. The owner still checks its buttons.
     pub fn end_steps(&mut self) {
         self.ended = ResultOrder::step(HasUndo::No("the older steps end here"));
+        for act in &mut self.here {
+            act.ended = self.ended;
+        }
     }
 
     /// Reserve the order now. Tell the writer whether this is an Undo.
@@ -1038,7 +1044,7 @@ impl<W: ?Sized> Acts<W> {
     /// The newest step that refused its Undo and still has the button. With nothing else left, the
     /// key tries it again as the button does. An edit after the step ends this, as it ends `next`.
     pub fn refused(&self) -> Option<Choice> {
-        let mut acts = self.newest_first().filter(|act| act.after(self.ended));
+        let mut acts = self.newest_first().filter(|act| act.on_keys());
         let act =
             acts.find(|act| act.refused.is_some() && act.undo.is_some() && act.run.is_some())?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
@@ -1050,7 +1056,7 @@ impl<W: ?Sized> Acts<W> {
         let act = self
             .here
             .iter()
-            .filter(|act| act.after(self.ended) && act.retry_redo())
+            .filter(|act| act.on_keys() && act.retry_redo())
             .min_by_key(|act| act.order())?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
@@ -1068,7 +1074,7 @@ impl<W: ?Sized> Acts<W> {
         let steps = self
             .here
             .iter()
-            .filter(|a| a.after(self.ended) && a.refused.is_none() && a.waiting.is_none());
+            .filter(|a| a.on_keys() && a.refused.is_none() && a.waiting.is_none());
         let act = Step::next(steps, redo)?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
@@ -1360,8 +1366,19 @@ mod tests {
             },
         );
         let ash = world.acts.of("Ash").unwrap().id;
+        let mut other = Acts::<World>::default();
+        other.done("Birch", "Added Birch.", "Undo add", |_| Ok(()));
+        let birch = other.of("Birch").unwrap().id;
         world.names.push("Bell");
         world.acts.end_steps();
+        // Moving an expired step must neither block its neighbour nor revive it.
+        world.acts.move_owner("Ash", &mut other);
+        assert_eq!(other.next(false).map(|step| step.id), Some(birch));
+        other.move_owner("Birch", &mut world.acts);
+        assert!(other.next(false).is_none());
+        assert_eq!(world.acts.next(false).map(|step| step.id), Some(birch));
+        world.acts.move_owner("Birch", &mut other);
+        other.move_owner("Ash", &mut world.acts);
         assert!(world.acts.next(false).is_none());
         assert_eq!(undo(&mut world, |world| &mut world.acts, ash), None);
         assert_eq!(world.names, ["Bell"]);
