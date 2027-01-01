@@ -1451,6 +1451,14 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     shell.accessible("MenuItem", &format!("Pin to DM screen…. {file}"));
     shell.click(Query::menu("Pin to DM screen…"));
     shell.expect_words(&format!("Pin “{title}” to"));
+    for col in [4, 7] {
+        let action = format!("New tile at column {col}, row 8");
+        let label = format!("bottom column {col}");
+        let button = shell.expect_unclipped(&action);
+        assert!(shell.drawn_in(button).contains(&label), "the free place names column {col}");
+        shell.click(&action);
+        shell.expect_words(&format!("New tile, {label}"));
+    }
     shell.click("Add tab to Lookup");
     assert_eq!(
         shell.accessible("Button", "Add tab to Lookup")["description"],

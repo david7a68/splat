@@ -6383,7 +6383,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `Pin section…` (`placement::file_command`). A map of the grid shows each place as a button; its
   menu chooses another grid without a change of the grid in play. Name the entry above it and the action below it
   (`Add tab to Clues`, `Split below Clues` or `New tile, top left`). The focused map announces the selected
-  destination as the DM moves or changes grids.
+  destination as the DM moves or changes grids. Between the left and right edges, name each
+  free place by its column. Between the top and bottom rows, give its row number too.
 - The centre of a tile adds a tab, an edge splits the tile when each part fits its tabs, and a free area adds a
   tile. The map opens on the place that `Add tile` takes too (`placement::best`).
 - When a tile holds the pin already, its centre offers **Select existing tab**. Choose a free area for a second

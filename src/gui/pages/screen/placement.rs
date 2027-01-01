@@ -448,17 +448,18 @@ impl Picker {
     }
 
     fn free_place(&self, place: Place) -> String {
-        let across = match (place.col * 2 + place.span.cols) * 3 {
-            twice if twice < screen::COLUMNS * 2 => "left",
-            twice if twice > screen::COLUMNS * 4 => "right",
-            _ => "centre",
+        // Each edge has only one place per row. Between the edges,
+        // use the same column and row numbers as the spoken destination.
+        let across = match place.col {
+            0 => "left".to_owned(),
+            col if col + place.span.cols == screen::COLUMNS => "right".to_owned(),
+            col => format!("column {}", col + 1),
         };
-        let down = match place.row {
-            0 => "top",
-            row if row >= self.shown.grid.end_row() => "bottom",
-            _ => "middle",
-        };
-        format!("{down} {across}")
+        match place.row {
+            0 => format!("top {across}"),
+            row if row == self.shown.grid.end_row() => format!("bottom {across}"),
+            row => format!("row {}, {across}", row + 1),
+        }
     }
 }
 
