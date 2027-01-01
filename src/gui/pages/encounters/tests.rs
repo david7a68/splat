@@ -2451,6 +2451,12 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert!(shown(&mut shell, "Party in roster"));
     shell.capture("encounter-build__02b-party-source__1200x800");
     let party = roster_len(&mut shell);
+    let brannoch = shell
+        .roster_lines()
+        .iter()
+        .position(|row| row.name == "Brannoch Vale")
+        .unwrap()
+        + 1;
     shell.click("Remove Brannoch Vale from roster");
     shell.expect_bounds("Add Brannoch Vale", "the member can return");
     nearby(
@@ -2460,7 +2466,9 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "Add Brannoch Vale",
     );
     assert_eq!(roster_len(&mut shell), party - 1);
-    shell.click("Undo remove Brannoch Vale");
+    shell.click(&format!(
+        "Undo remove Brannoch Vale (row {brannoch} of {party}) · Party"
+    ));
     assert_eq!(roster_len(&mut shell), party);
     shell.click("id:participant-creatures");
     shell.type_in("Find a creature or party member", "wolf");
@@ -2822,7 +2830,11 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert_eq!(moved[0], names[1]);
     let other = shell.read_app(|app| app.encounters.roster_slots()[0].0.clone());
     shell.update_app(|app| app.encounters.set_initiative_group(&other, "Keep this"));
-    shell.click(&format!("Undo move {}", names[0]));
+    shell.click(&format!(
+        "Undo move {} (row 1 of {}) · Party to row 2",
+        names[0],
+        names.len()
+    ));
     let restored = shell.read_app(|app| app.encounters.roster_slots());
     assert_eq!(
         (&restored[1].0, restored[1].1.as_deref()),
@@ -2862,21 +2874,38 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         "the first enemy stays first"
     );
     shell.expect_words("Already first.");
+    shell.press("alt-down");
+    assert_eq!(shell.roster_lines()[monster + 1].key, key);
+    assert!(!shell.shows_text("Already first."), "the move succeeded");
+    shell.press("alt-up");
+    assert_eq!(shell.roster_lines()[monster].key, key);
+    shell.press("alt-up");
+    shell.expect_words("Already first.");
     shell.click(&menu);
     shell.expect_unclipped("Change one");
     shell.capture("encounter-undo__split-menu__1200x800");
     shell.click("Change one");
     shell.expect_focus("Display name");
+    assert!(
+        !shell.shows_text("Already first."),
+        "a split ends the refusal"
+    );
     let split = shell.roster_lines();
     assert_eq!((split[monster].count, split[monster + 1].count), (3, 1));
     assert_eq!(roster_difficulty(&mut shell), four, "a split keeps the XP");
-    shell.click(&format!("Undo split {}", names[monster]));
+    let source = format!(
+        "{} (row {} of {}) · Enemies",
+        names[monster],
+        monster + 1,
+        names.len()
+    );
+    shell.click(&format!("Undo split {source} from 4"));
     assert_eq!(roster_difficulty(&mut shell), four);
     assert_eq!(shell.roster_lines()[monster].count, 4);
     assert_eq!(shell.roster_names().unwrap(), moved);
     shell.click(&menu);
     shell.click("Duplicate");
-    shell.expect_words(&format!("Added 4 × {}.", names[monster]));
+    shell.expect_words(&format!("Added 4 × {source}."));
     assert_ne!(roster_difficulty(&mut shell), four, "four more cost XP");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
     let duplicated = shell.roster_names().unwrap_or_default();
@@ -2890,7 +2919,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         duplicated,
         "the count keeps the other row"
     );
-    shell.click(&format!("Undo add {}", duplicated[monster]));
+    shell.click(&format!("Undo add 4 × {source}"));
     assert_eq!(
         shell.roster_lines()[monster].count,
         5,
@@ -4662,8 +4691,13 @@ fn an_encounters_own_groups() {
             .target_starting("More changes")
             .contains("Starting HP 9")
     );
+    assert!(shell.read_app(|app| app.encounters.copy_row_blocked(&hero).is_some()));
     shell.click("id:encounter-sync");
     assert!(shell.read_app(|app| app.encounters.starting(&hero).is_none()));
+    assert_eq!(
+        shell.read_app(|app| app.encounters.copy_row_blocked(&hero)),
+        None
+    );
     assert_eq!(
         shell.target_starting("More changes"),
         "More changes",
@@ -6909,8 +6943,8 @@ fn encounter_comparison_layout() {
             );
             // The Undo of the draft is newer than the delete of the group.
             shell.click("Recent actions");
-            shell.expect_words("Save to delete the group file.");
-            let button = shell.expect_unclipped("Undo delete group");
+            shell.expect_words("Save to delete the group file for “Shrine Reserve”.");
+            let button = shell.expect_unclipped("Undo delete group Shrine Reserve");
             shell.capture_layout("encounter-delete-conflict");
             button.top()
         });
@@ -7150,6 +7184,13 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
                 old.name
             ));
             let number = rows.iter().position(|line| line.key == key).unwrap() + 1;
+            shell.accessible(
+                "Link",
+                &format!(
+                    "{} (row {number}) · Twin Hound 1.md · as Twin Hound",
+                    old.name
+                ),
+            );
             let area = shell.expect_unclipped(&format!("Facts of row {number}"));
             let words = shell.drawn_in(area);
             assert!(
@@ -8210,6 +8251,17 @@ fn unfinished_roster_numbers_wait_for_correction() {
     shell.replace_in(hp, "7-");
     shell.click_through(&["Done with changes", "Save encounter"]);
     assert!(text() == original, "saved unfinished starting HP");
+    shell.click("id:roster-menu:actor_cultist_2-button");
+    for action in ["Change one", "Duplicate"] {
+        let item = shell.expect_unclipped(Query::menu(action));
+        assert!(
+            shell.texts().iter().any(|(text, at)| {
+                text == "Correct Starting HP first." && item.contains(&at.center())
+            }),
+            "{action} names the rejected number"
+        );
+    }
+    shell.press("escape");
     shell = shell.reopen("roster-numbers");
     ready(&mut shell);
     shell.click(edit);
@@ -8306,6 +8358,50 @@ fn a_missing_package_keeps_the_rejected_count_after_reopening() {
 }
 
 #[test]
+fn mixed_party_and_moving_group_layout() {
+    let views = crate::gui::harness::layouts("encounter-mixed-party", Seed::OwnedGroups, |shell| {
+        let (id, key, _) = open_shrine_reserve(shell);
+        shell.update_and_notify(|root| {
+            let page = &mut root.app.encounters;
+            page.set_count("actor_cultist_2", &Ok(4));
+            page.set_side("actor_cultist_2", "party");
+        });
+        shell.settle();
+        shell.expect_unclipped("id:roster-party");
+        shell.expect_words("Party · 5 characters · Levels 5–6 · 4 allies");
+        shell.capture_layout("encounter-mixed-party");
+        let allies = side_editor_choices(shell);
+        shell.update_and_notify(|root| {
+            let page = &mut root.app.encounters;
+            page.set_owner(id, None);
+            page.edit_group(id, |group| group.name = "Shrine Guard".into());
+            page.set_default_side(&key, "Watch");
+        });
+        shell.settle();
+        let owner = format!("id:group-belongs:{id}");
+        shell.scroll_into_view(&owner);
+        shell.expect_unclipped(&owner);
+        shell.expect_words("Any encounter");
+        shell.expect_unclipped("Undo move Shrine Guard");
+        shell.capture_layout("encounter-moving-group");
+        let moving = side_editor_choices(shell);
+        shell.click("Undo move Shrine Guard");
+        shell.expect_no_target(&owner, "the card is back in this encounter");
+        assert!(shell.read_app(|app| {
+            let page = &app.encounters;
+            let group = page.group(id).unwrap();
+            group.owner() == page.open_encounter()
+                && group.name == "Shrine Guard"
+                && group.more.side == "Watch"
+                && page.row("actor_cultist_2").unwrap().number() == 4
+        }));
+        (allies, moving)
+    });
+    expect_more_choices(views.map(|v| v.0));
+    expect_more_choices(views.map(|v| v.1));
+}
+
+#[test]
 fn allied_creatures_keep_their_count_in_a_saved_fight() {
     let mut shell = Shell::new("roster-allies", Seed::Campaign);
     ready(&mut shell);
@@ -8315,6 +8411,7 @@ fn allied_creatures_keep_their_count_in_a_saved_fight() {
     shell.click_starting("id:roster-side:");
     shell.click(Query::menu("Party"));
     shell.click("id:roster-count:actor_cultist_2-more");
+    shell.expect_words("Party · 5 characters · Levels 5–6 · 4 allies");
     shell.capture("roster-allies__01-allies__1200x800");
     shell.click_through(&["Done with changes", "Save encounter", "id:encounter-back"]);
     shell.click("Select Shrine of Cinders");

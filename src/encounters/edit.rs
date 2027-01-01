@@ -9,6 +9,11 @@ fn place_of(row: &str) -> String {
     format!("place of {row}")
 }
 
+/// Editing a card ends its creation result. Only another move replaces its destination.
+fn owner_of(group: Uuid) -> String {
+    format!("owner:{group}")
+}
+
 /// The roster of the open encounter, or the members of a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Table {
@@ -77,13 +82,19 @@ pub struct Replacement {
 struct ReplacementRow {
     at: usize,
     key: String,
-    name: String,
+    name: Option<String>,
+}
+
+impl ReplacementRow {
+    fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(Row::MISSING)
+    }
 }
 
 impl Replacement {
     pub fn all_rows(&self) -> Option<String> {
         (self.rows.len() > 1).then(|| {
-            let names: Vec<_> = self.rows.iter().map(|row| row.name.clone()).collect();
+            let names: Vec<_> = self.rows.iter().map(|row| row.label().to_owned()).collect();
             check::counted_rows(&names)
         })
     }
@@ -634,11 +645,27 @@ impl Encounters {
         self.type_in(key, field, typed);
     }
 
-    fn row_title(&self, key: &str) -> String {
-        let row = self.row(key).zip(self.snapshot.as_ref());
-        row.map_or_else(String::new, |(row, snapshot)| {
-            crate::library::presentation::list_subtitle(&row.name(snapshot), row.file(snapshot))
-        })
+    /// Freeze the source before changing the table. Two successive removals can
+    /// have the same row number, but the second has fewer rows to choose from.
+    fn row_title(&self, table: Table, at: usize) -> String {
+        let Some(snapshot) = &self.snapshot else {
+            return String::new();
+        };
+        let rows = self.rows(table);
+        let row = &rows[at];
+        let mut name = row.name(snapshot);
+        if rows.len() > 1 {
+            name.push_str(&format!(" (row {} of {})", at + 1, rows.len()));
+        }
+        let mut title = crate::library::presentation::list_subtitle(&name, row.file(snapshot));
+        let side = row.side_now(self.group_side(table));
+        title.push_str(&format!(" · {}", design::reader::human_label(side)));
+        if let Table::Group(id) = table
+            && let Some(group) = self.editor_group_label(id)
+        {
+            title.push_str(&format!(" · {group}"));
+        }
+        title
     }
 
     fn row_swap(
@@ -803,16 +830,41 @@ impl Encounters {
                     rows.iter().rposition(|r| r.key != key)
                 }
             });
+        let name = self.row_title(table, at);
+        let count = times(rows[at].number());
         self.row_focus = next.map(|at| rows[at].key.clone());
-        let name = self.row_title(key);
-        let said = (format!("Removed “{name}”."), format!("Undo remove {name}"));
+        let said = (
+            format!("Removed {count}“{name}”."),
+            format!("Undo remove {count}{name}"),
+        );
         self.row_act(table, key, said, &Sides::default(), |rows| {
             rows.retain(|row| row.key != key);
         });
     }
 
-    pub fn copy_row_blocked(&self, key: &str) -> Option<&'static str> {
+    fn count_blocked(&self, key: &str) -> Option<&'static str> {
         self.typed(key, "count").map(|_| "Correct the count first.")
+    }
+
+    /// A copy gets accepted numbers only. Check the fields in use, just as Save does.
+    pub fn copy_row_blocked(&self, key: &str) -> Option<String> {
+        if let Some(why) = self.count_blocked(key) {
+            return Some(why.into());
+        }
+        let number = |(row, field): (&str, &str)| {
+            (row == key
+                && (matches!(field, "hp" | "temporary_hp")
+                    || STATS.iter().any(|stat| stat.key == field)))
+            .then(|| format!("Correct {} first.", doc::unfinished_label(field)))
+        };
+        match self.table_of(key)? {
+            Table::Roster => {
+                let draft = self.open.draft.as_ref()?;
+                let synced = self.snapshot.as_ref().filter(|_| draft.more.combat_sync);
+                draft.typed_fields(synced).find_map(number)
+            }
+            Table::Group(id) => self.group(id)?.typed_fields(None).find_map(number),
+        }
     }
 
     /// A name match offers a choice in the row menu. Only the DM can make the link.
@@ -828,7 +880,7 @@ impl Encounters {
             .iter()
             .map(|person| {
                 let blocked = self
-                    .copy_row_blocked(key)
+                    .count_blocked(key)
                     .map(str::to_owned)
                     .or_else(|| {
                         (row.number() != 1)
@@ -883,7 +935,7 @@ impl Encounters {
             return None;
         }
         let mut copy = row.copy();
-        let name = self.row_title(key);
+        let name = self.row_title(table, at);
         let count = copy.number();
         let made = copy.key.clone();
         let said = if split {
@@ -891,7 +943,7 @@ impl Encounters {
             copy.count = RowCount::ONE;
             (
                 format!("Separated one “{name}” from {count}."),
-                format!("Undo split {name}"),
+                format!("Undo split {name} from {count}"),
             )
         } else {
             let what = if count > 1 {
@@ -899,7 +951,10 @@ impl Encounters {
             } else {
                 format!("“{name}”")
             };
-            (format!("Added {what}."), format!("Undo add {name}"))
+            (
+                format!("Added {what}."),
+                format!("Undo add {}{name}", times(count)),
+            )
         };
         self.row_act(table, &made, said, &Sides::default(), |rows| {
             if split {
@@ -934,8 +989,11 @@ impl Encounters {
             return;
         };
         self.row_focus = Some(key.to_owned());
-        let name = self.row_title(key);
-        let (words, label) = (format!("Moved “{name}”."), format!("Undo move {name}"));
+        let name = self.row_title(table, from);
+        let count = times(self.rows(table)[from].number());
+        let destination = to + 1;
+        let words = format!("Moved {count}“{name}” to row {destination}.");
+        let label = format!("Undo move {count}{name} to row {destination}");
         let Some((rows, _)) = self.rows_mut(table) else {
             return;
         };
@@ -979,7 +1037,7 @@ impl Encounters {
             .map(|(at, row)| ReplacementRow {
                 at,
                 key: row.key.clone(),
-                name: row.name(snapshot),
+                name: row.known_name(snapshot),
             })
             .collect();
         Some(Replacement {
@@ -1007,7 +1065,7 @@ impl Encounters {
             return false;
         }
         let to = EntryRef::id(chosen.id);
-        let name = &source.name;
+        let name = source.label();
         let targets = if all {
             &offer.rows[..]
         } else {
@@ -1018,7 +1076,7 @@ impl Encounters {
             .filter(|_| all)
             .unwrap_or_else(|| format!("“{name}”"));
         let words = format!("Replaced {target} with {}.", chosen.choice_name());
-        let undo = if targets.iter().any(|row| row.name != *name) {
+        let undo = if targets.iter().any(|row| row.label() != name) {
             format!("Undo replace {target}")
         } else {
             format!("Undo replace {name}")
@@ -1037,9 +1095,11 @@ impl Encounters {
             |rows| {
                 for target in targets {
                     let row = &mut rows[target.at];
-                    if table == Table::Roster {
-                        row.overrides
-                            .insert("name".into(), target.name.clone().into());
+                    if table == Table::Roster
+                        && !row.overrides.contains_key("name")
+                        && let Some(name) = &target.name
+                    {
+                        row.overrides.insert("name".into(), name.clone().into());
                     }
                     row.creature = Some(to.clone());
                 }
@@ -1297,7 +1357,7 @@ impl Encounters {
     fn card_swap(
         &mut self,
         key: Uuid,
-        id: Uuid,
+        object: String,
         words: String,
         label: String,
         mut exchange: impl FnMut(&mut Self, design::ResultOrder) -> Option<()> + 'static,
@@ -1305,7 +1365,7 @@ impl Encounters {
         let step = design::ResultOrder::step(design::HasUndo::Now);
         self.open.row_acts.swap_at(
             step,
-            format!("{key}:group:{id}"),
+            format!("{key}:{object}"),
             words,
             label,
             design::acts::Redo::NoWords,
@@ -1353,47 +1413,69 @@ impl Encounters {
         let mut targeted = false;
         let label = format!("{label} {name}");
         let redo = label.replacen("Undo", "Redo", 1);
-        self.card_swap(made.key, id, words, label, move |world, step| {
-            let draft = world
-                .open
-                .draft
-                .as_mut()
-                .filter(|draft| draft.id == parent)?;
-            if held.is_some() {
-                if draft
-                    .groups
-                    .iter()
-                    .chain(&draft.deleted)
-                    .any(|group| group.id == id)
-                {
-                    return None;
+        self.card_swap(
+            made.key,
+            format!("group:{id}"),
+            words,
+            label,
+            move |world, step| {
+                let draft = world
+                    .open
+                    .draft
+                    .as_mut()
+                    .filter(|draft| draft.id == parent)?;
+                if held.is_some() {
+                    if draft
+                        .groups
+                        .iter()
+                        .chain(&draft.deleted)
+                        .any(|group| group.id == id)
+                    {
+                        return None;
+                    }
+                    draft.restore_card(made.clone(), &[]);
+                    if targeted && draft.add_to.is_none() {
+                        draft.add_to = Some(id);
+                    }
+                    held = None;
+                } else {
+                    let at = draft
+                        .groups
+                        .iter()
+                        .position(|group| group.same_draft(&made))?;
+                    draft.groups.remove(at);
+                    targeted = draft.add_to.take_if(|target| *target == id).is_some();
+                    let ids = world.creature_ids(made.rows.iter());
+                    held = Some(world.hold_roster(ids, redo.clone(), Some(step)));
                 }
-                draft.restore_card(made.clone(), &[]);
-                if targeted && draft.add_to.is_none() {
-                    draft.add_to = Some(id);
-                }
-                held = None;
-            } else {
-                let at = draft
-                    .groups
-                    .iter()
-                    .position(|group| group.same_draft(&made))?;
-                draft.groups.remove(at);
-                targeted = draft.add_to.take_if(|target| *target == id).is_some();
-                let ids = world.creature_ids(made.rows.iter());
-                held = Some(world.hold_roster(ids, redo.clone(), Some(step)));
-            }
-            Some(())
-        });
+                Some(())
+            },
+        );
         self.focus_group = Some(id);
         self.pane = NarrowPane::Roster;
     }
 
     pub fn edit_group(&mut self, id: Uuid, edit: impl FnOnce(&mut Doc<Team>)) {
         if let Some(group) = self.group_mut(id) {
+            let before = group.name.clone();
             edit(group);
+            let renamed = group.name != before;
+            let key = group.key;
             self.unrecorded_edit();
             self.settle_group(id);
+            if renamed {
+                let object = format!("{key}:{}", owner_of(id));
+                let (words, label) = self.move_words(id);
+                if let Some(act) = self
+                    .open
+                    .row_acts
+                    .current_mut()
+                    .find(|act| act.object == object)
+                {
+                    act.words = words;
+                    act.undo = Some(label);
+                }
+            }
         }
     }
 
@@ -1407,16 +1489,29 @@ impl Encounters {
         }
     }
 
+    fn move_words(&self, id: Uuid) -> (String, String) {
+        let group = self.group(id).expect("the open group");
+        let name = self.editor_group_label(id).expect("the open group");
+        let to = match group.owner() {
+            None => "any encounter".into(),
+            Some(owner) => self
+                .encounter_label(owner)
+                .unwrap_or_else(|| "a deleted encounter".into()),
+        };
+        (
+            format!("{name} moves to {to} when you save."),
+            format!("Undo move {name}"),
+        )
+    }
+
     pub fn set_owner(&mut self, id: Uuid, to: Option<Uuid>) {
         let Some(group) = self.group(id) else { return };
         let key = group.key;
-        let (mut from, name) = (group.more.encounter.clone(), group.name.clone());
+        let mut from = group.more.encounter.clone();
         let mut owner = to.map(EntryRef::id);
         if from == owner {
             return;
         }
-        let to = to.and_then(|to| self.encounter_label(to));
-        let to = to.unwrap_or_else(|| "any encounter".into());
         self.group_mut(id)
             .unwrap()
             .more
@@ -1427,14 +1522,9 @@ impl Encounters {
             .draft
             .as_mut()
             .and_then(|draft| draft.add_to.take_if(|target| *target == id));
-        let name = if name.trim().is_empty() {
-            "This group"
-        } else {
-            name.trim()
-        };
-        let words = format!("{name} moves to {to} when you save.");
-        let label = format!("Undo move {name}");
-        self.card_swap(key, id, words, label, move |world, _| {
+        self.settle_group(id);
+        let (words, label) = self.move_words(id);
+        self.card_swap(key, owner_of(id), words, label, move |world, _| {
             let group = world
                 .group_mut(id)
                 .filter(|g| g.key == key && g.more.encounter == owner)?;
@@ -1497,38 +1587,62 @@ impl Encounters {
         let key = draft.id;
         let expected = group.clone();
         let mut targeted = draft.add_to.take_if(|target| *target == id);
-        let words = if group.baseline.is_some() {
-            "Save to delete the group file.".into()
-        } else {
-            format!("Removed “{}”.", group.name)
-        };
-        draft.deleted.push(group);
-        let label = "Undo delete group".into();
-        self.card_swap(key, id, words, label, move |world, step| {
-            if world.result_owner(Owner::Groups) != Some(key) {
-                return None;
-            }
-            let restoring = world.open.row_acts.applied(step)?;
-            let draft = world.open.draft.as_mut()?;
-            if restoring {
-                let at = draft
-                    .deleted
-                    .iter()
-                    .position(|group| group.same_draft(&expected))?;
-                let group = draft.deleted.remove(at);
-                draft.restore_card(group, &[]);
+        // A second deletion must still distinguish the file of the first one.
+        let name = group.title();
+        let same = links::fold(name);
+        let mut others = draft.groups.iter().chain(&draft.deleted);
+        let name = if name.is_empty() || others.any(|g| links::fold(g.title()) == same) {
+            if group.baseline.is_some() {
+                crate::library::presentation::list_subtitle(shown_name(name), Some(&group.path))
             } else {
                 let at = draft
-                    .groups
+                    .group_order
                     .iter()
-                    .position(|group| group.same_draft(&expected))?;
-                draft.deleted.push(draft.groups.remove(at));
+                    .position(|g| *g == id)
+                    .unwrap_or(at);
+                format!("Group {} · {}", at + 1, shown_name(name))
             }
-            if draft.add_to.is_none() || draft.add_to == Some(id) {
-                std::mem::swap(&mut draft.add_to, &mut targeted);
-            }
-            Some(())
-        });
+        } else {
+            name.to_owned()
+        };
+        let words = if group.baseline.is_some() {
+            format!("Save to delete the group file for “{name}”.")
+        } else {
+            format!("Removed “{name}”.")
+        };
+        draft.deleted.push(group);
+        let label = format!("Undo delete group {name}");
+        self.card_swap(
+            key,
+            format!("group:{id}"),
+            words,
+            label,
+            move |world, step| {
+                if world.result_owner(Owner::Groups) != Some(key) {
+                    return None;
+                }
+                let restoring = world.open.row_acts.applied(step)?;
+                let draft = world.open.draft.as_mut()?;
+                if restoring {
+                    let at = draft
+                        .deleted
+                        .iter()
+                        .position(|group| group.same_draft(&expected))?;
+                    let group = draft.deleted.remove(at);
+                    draft.restore_card(group, &[]);
+                } else {
+                    let at = draft
+                        .groups
+                        .iter()
+                        .position(|group| group.same_draft(&expected))?;
+                    draft.deleted.push(draft.groups.remove(at));
+                }
+                if draft.add_to.is_none() || draft.add_to == Some(id) {
+                    std::mem::swap(&mut draft.add_to, &mut targeted);
+                }
+                Some(())
+            },
+        );
     }
 
     /// The choice this table can edit. An encounter's rule takes priority over a group's.

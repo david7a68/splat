@@ -152,7 +152,10 @@ pub(super) fn row(
         detail.extend([marked(icons::WARN, color, words), div().child(link)]);
     }
     if let Some(changed) = changed {
-        let link = kit::Link::new(id("change"), changed.clone()).small().wrap();
+        let link = kit::Link::new(id("change"), changed.clone())
+            .name(format!("{choice} · {changed}"))
+            .small()
+            .wrap();
         detail.push(marked(icons::CHANGED, c.muted, link.on_click(press(cx))));
     }
     let detail = kit::fact::dotted_facts(detail);
@@ -289,7 +292,7 @@ pub(super) fn row(
             });
             items.push(
                 kit::MenuItem::new("Change one")
-                    .blocked(blocked)
+                    .blocked(blocked.clone())
                     .on_click(split),
             );
         }
@@ -413,7 +416,7 @@ fn place(
         let page = &mut root.app.encounters;
         let edge = page.move_target(table, at, &to).is_none();
         match kit::key_list::move_blocked(up, edge) {
-            Some(why) => page.acts.refuse(why),
+            Some(why) => page.open.row_acts.refuse(why),
             None => page.move_row(&row.key, &to),
         }
         cx.stop_propagation();

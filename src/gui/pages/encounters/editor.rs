@@ -664,6 +664,7 @@ fn roster(
         let label = party_label(&party);
         let act = if open { "Collapse" } else { "Expand" };
         let fold = kit::Button::quiet("roster-party", label.clone())
+            .fit()
             .icon(kit::fold::caret(open))
             .name(format!("{act} {label}"))
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
@@ -768,17 +769,41 @@ fn roster(
 }
 
 fn party_label(party: &[&RowLine]) -> String {
-    let members = party.iter().map(|line| line.count as usize).sum();
-    let count = crate::design::count(members, "member", "members");
-    let levels: Option<Vec<_>> = party.iter().map(|line| line.level).collect();
-    let range = levels.and_then(|levels| {
-        let (low, high) = (levels.iter().min().copied()?, levels.iter().max().copied()?);
-        Some(match low == high {
-            true => format!(" · Level {low}"),
-            false => format!(" · Levels {low}–{high}"),
-        })
-    });
-    format!("Party · {count}{}", range.unwrap_or_default())
+    let mut members = 0;
+    let mut allies = 0;
+    for row in party {
+        let count = row.count as usize;
+        members += count;
+        if row.level.is_none() {
+            allies += count;
+        }
+    }
+    let levels: Option<Vec<_>> = party.iter().filter_map(|line| line.level).collect();
+    let mut parts = vec!["Party".to_owned()];
+    if allies == 0 || levels.is_none() {
+        parts.push(crate::design::count(members, "member", "members"));
+    } else if members > allies {
+        parts.push(crate::design::count(
+            members - allies,
+            "character",
+            "characters",
+        ));
+    }
+    if let Some(levels) = levels {
+        if let (Some(low), Some(high)) = (levels.iter().min(), levels.iter().max()) {
+            parts.push(if low == high {
+                format!("Level {low}")
+            } else {
+                format!("Levels {low}–{high}")
+            });
+        }
+        if allies > 0 {
+            parts.push(crate::design::count(allies, "ally", "allies"));
+        }
+    } else {
+        parts.push("Level not known".into());
+    }
+    parts.join(" · ")
 }
 
 fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
@@ -1062,7 +1087,8 @@ fn members(
         .w_full()
         .child(row::labelled("Default side", choice))
         .children(row::hostility(root, ids, table, &side, cx));
-    if alone || kit::menu::is_open(&owner_picker(id), window, cx) {
+    if alone || owner != page.open_encounter() || kit::menu::is_open(&owner_picker(id), window, cx)
+    {
         const ANY: &str = "Any encounter";
         let page = &root.app.encounters;
         let name = owner.map(|owner| page.encounter_label(owner));
