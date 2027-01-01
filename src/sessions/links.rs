@@ -378,8 +378,8 @@ impl Sessions {
         let of = |path: &Path, words: String| {
             DraftUse::in_file(crate::world::indexed_path(root, path), words)
         };
-        let drafts = self.edited_files().filter(|(_, draft)| draft.unsaved());
-        let mut uses: Vec<_> = drafts
+        let mut uses: Vec<_> = self
+            .pending_files()
             .map(|(_, draft)| of(&draft.path, draft.body.as_str().to_owned()))
             .collect();
         // A parked form can outlive a move. Resolve each owner in the current folder.

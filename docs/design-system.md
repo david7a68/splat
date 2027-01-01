@@ -3640,7 +3640,9 @@ alias. When notes use the old name without a link, the dialog says how many, and
 these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
 too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
 wait for unsaved words in each file that they write, and name that file. This includes Library drafts that
-wait to reopen, unfinished scenes and changes to session details. When an unfinished scene blocks
+wait to reopen, unfinished scenes and changes to session details. After Discard on a missing
+session note or template, its last saved text can stay on screen. It blocks no World file action.
+Undo or a new edit protects the draft again. When an unfinished scene blocks
 a file action, name the scene, session and file. If the scene links to the note, tell the DM to
 remove the link in Scene. If the action must write the session file, tell the DM to add the scene
 to the plan or clear the field. Name the action to try again. The Undo gives a file that holds the words

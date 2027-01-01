@@ -2400,8 +2400,14 @@ mod tests {
         sessions.select_template("Mine");
         let note = sessions.gv_selected_note().unwrap().path.clone();
         let template = sessions.editor_draft(true).unwrap().path.clone();
+        sessions.gv_note_set("Meet [[Hob]].");
+        sessions.flush();
+        assert!(fs::read_to_string(&note).unwrap().contains("[[Hob]]"));
         sessions.gv_note_set("Cross at dawn.");
-        typed(sessions.template_draft.as_mut().unwrap(), " The river.");
+        typed(
+            sessions.template_draft.as_mut().unwrap(),
+            " The river. [[Ford]]",
+        );
         fs::remove_file(&note).unwrap();
         fs::remove_file(&template).unwrap();
         sessions.flush();
@@ -2426,6 +2432,17 @@ mod tests {
             assert_eq!(sessions.unsaved_work().len(), count);
             assert_eq!(drafts.is_open(draft_key::SESSION_NOTE), note);
             assert_eq!(drafts.is_open(draft_key::TEMPLATE_BODY), template);
+            let uses = sessions.draft_uses(&campaign.path, &Book::default());
+            assert_eq!(uses.len(), count, "World protects only live edits");
+            assert!(!uses.iter().any(|draft| draft.words.contains("[[Hob]]")));
+            assert_eq!(
+                uses.iter().any(|draft| draft.words.contains("[[Ford]]")),
+                template
+            );
+            if note {
+                let words = sessions.editor_draft(false).unwrap().body.as_str();
+                assert!(uses.iter().any(|draft| draft.words == words));
+            }
         };
         check(&mut sessions, &mut drafts, true, true);
         discard(&mut sessions, false);
@@ -2448,7 +2465,7 @@ mod tests {
         check(&mut sessions, &mut drafts, false, true);
         assert_eq!(
             sessions.editor_draft(true).unwrap().body.as_str(),
-            "Mine The river."
+            "Mine The river. [[Ford]]"
         );
         discard(&mut sessions, true);
         check(&mut sessions, &mut drafts, false, false);

@@ -695,10 +695,7 @@ impl Sessions {
             (CloseWork::Form(form.owner()), name, line, String::new())
         });
         let mut items: Vec<_> = forms.collect();
-        for (item, draft) in self
-            .edited_files()
-            .filter(|(_, draft)| draft.pending_words())
-        {
+        for (item, draft) in self.pending_files() {
             let name = crate::sessions::file_stem(&draft.path);
             let (label, line) = if item == CloseWork::Note {
                 let title = self.note_name().unwrap_or_else(|| name.clone());
@@ -857,6 +854,12 @@ impl Sessions {
         let note = self.draft.iter().map(|draft| (CloseWork::Note, draft));
         let template = self.template_draft.iter();
         note.chain(template.map(|draft| (CloseWork::Template, draft)))
+    }
+
+    /// Drafts and World file actions protect the same unfinished words.
+    pub(super) fn pending_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {
+        self.edited_files()
+            .filter(|(_, draft)| draft.pending_words())
     }
 
     pub fn busy_with_edit(&self) -> bool {
