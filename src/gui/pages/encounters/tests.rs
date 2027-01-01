@@ -243,7 +243,15 @@ fn undo_parked_roster(name: &'static str, reader: bool) {
     shell.expect_contains("Watch");
     shell.expect_contains("Press again to undo.");
     shell.press("ctrl-z");
-    assert!(parked(&mut shell).is_none_or(|rows| rows.is_empty()));
+    assert_eq!(parked(&mut shell), None, "the clean file leaves the drafts");
+    assert!(checkpoint(&mut shell).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(parked(&mut shell), None);
+    shell.press("ctrl-shift-z");
+    assert_eq!(parked(&mut shell), Some(rows));
+    assert!(checkpoint(&mut shell).is_some());
     assert_eq!(std::fs::read(&path).unwrap(), original);
     assert_eq!(shell.draft_name().as_deref(), Some("Shrine of Cinders"));
     assert_eq!(

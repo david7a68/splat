@@ -1,12 +1,9 @@
 //! Add a creature to an encounter from any page that shows the creature.
-use super::doc::counts_up;
-use super::edit::half_typed;
 use super::*;
 
 /// The length of the short list.
 const PLACES: usize = 6;
 const GONE: &str = "This encounter is no longer in the campaign. Choose another one.";
-const CHANGED: &str = "The encounter changed since. Nothing was undone.";
 
 /// An encounter in the short list, and why it is there.
 pub struct AddPlace {
@@ -17,6 +14,33 @@ pub struct AddPlace {
 }
 
 impl Encounters {
+    /// The reader can keep a checked Add after Save, while the saved opening
+    /// remains on screen. A refresh can also replace an otherwise clean roster.
+    pub(super) fn reader_rows(&self) -> Vec<(design::ResultOrder, Row)> {
+        let Some(draft) = &self.open.draft else {
+            return Vec::new();
+        };
+        let prefix = format!("{}:", draft.key);
+        self.acts
+            .newest_first()
+            .filter_map(|act| {
+                let key = act.object.strip_prefix(&prefix)?;
+                Some((act.id, draft.row(key)?.clone()))
+            })
+            .collect()
+    }
+
+    pub(super) fn check_reader_rows(&mut self, rows: Vec<(design::ResultOrder, Row)>) {
+        let Some(draft) = &self.open.draft else {
+            return;
+        };
+        for (id, row) in rows {
+            if draft.row(&row.key) != Some(&row) {
+                self.acts.forget(id);
+            }
+        }
+    }
+
     /// The encounter in the editor, with its name.
     pub fn open_place(&self) -> Option<(Uuid, String)> {
         let draft = self.open.draft.as_ref()?;
@@ -125,28 +149,15 @@ impl Encounters {
         {
             return Err("Check the number of creatures.".into());
         }
-        let editor = to.and_then(|id| self.editor(id).or_else(|| self.clean_history.get(&id)));
-        let copy = editor.and_then(|editor| editor.copying_row().map(str::to_owned));
         let title = to
             .map(|id| self.listed_name(&Listed::Note(id)).ok_or(GONE))
             .transpose()?;
         let mut fresh = None;
-        let draft = match to {
-            None => fresh.insert(Encounter::for_party(snapshot)),
-            Some(id) if self.open_encounter() == Some(id) => {
-                self.open.draft.as_mut().ok_or(GONE)?
-            }
-            Some(id) if self.clean_history.contains_key(&id) => self
-                .clean_history
-                .get_mut(&id)
-                .and_then(|open| open.draft.as_mut())
-                .ok_or(GONE)?,
-            Some(id) if self.waiting.contains_key(&id) => self
-                .waiting
-                .get_mut(&id)
-                .and_then(|open| open.draft.as_mut())
-                .ok_or(GONE)?,
-            Some(id) => {
+        let editor = to.and_then(|id| self.editor(id).or_else(|| self.clean_history.get(&id)));
+        let draft = match (to, editor) {
+            (None, _) => &*fresh.insert(Encounter::for_party(snapshot)),
+            (_, Some(open)) => open.draft.as_ref().ok_or(GONE)?,
+            (Some(id), None) => {
                 let file = snapshot.templates.first_with_id(id).ok_or(GONE)?;
                 let active = self.active.as_ref().ok_or(STILL_READING)?;
                 let draft = fresh.insert(Encounter::open(&active.path, &file.path)?);
@@ -156,10 +167,10 @@ impl Encounters {
                         file.path
                     ));
                 }
-                draft
+                &*draft
             }
         };
-        let (id, opening) = (draft.id, draft.key);
+        let id = draft.id;
         let name = creature.choice_name();
         if snapshot
             .person_rows(&draft.rows, creature.id)
@@ -171,21 +182,6 @@ impl Encounters {
         }
         let mut made = creature.new_row(Table::Roster);
         made.count = RowCount::new(count);
-        let (rows, typed) = draft.doc.table();
-        let waits = |key: &str| copy.as_deref() == Some(key) || half_typed(typed, key);
-        let was = counts_up(rows, &made, &snapshot.catalogue, waits).cloned();
-        if let Some(was) = &was {
-            made = Row {
-                count: RowCount::new(was.number() + count),
-                ..was.clone()
-            };
-            rows.pop();
-        }
-        rows.push(made.clone());
-        draft.include_sides(&Sides::default());
-        if let Some(open) = self.clean_history.remove(&id) {
-            self.park(id, open);
-        }
         if let Some(draft) = fresh {
             if to.is_none() {
                 self.create(draft.into(), open::Destination::Page);
@@ -196,21 +192,9 @@ impl Encounters {
         }
         // Only the editor that stays open knows which draft number it received.
         let title = title.unwrap_or_else(|| self.editor_label(&self.open).expect("new encounter"));
-        let label = format!("Undo add {name}");
-        let how_many = times(count);
-        let mut words = format!("Added {how_many}“{name}” to the draft of “{title}”.");
-        let object = format!("{opening}:{}", made.key);
-        if was.is_some() {
-            // The editor's own result of this row has an older count.
-            let open = self.waiting.get_mut(&id).unwrap_or(&mut self.open);
-            open.row_acts.changed(&object);
-            words += &format!(" Count is now {}.", made.number());
-        }
-        self.acts.checked(object, words, label, move |page| {
-            page.take_back(id, opening, &made, was.as_ref())
-        });
-        self.acts.owned_by(format!("roster:{opening}"));
-        let result = self.acts.newest_first().next().expect("this add").id;
+        let result = self
+            .with_editor(id, |page| page.put_in_draft(made, &name, &title))
+            .ok_or(GONE)?;
         self.ledger.forget();
         Ok(result)
     }
@@ -228,36 +212,5 @@ impl Encounters {
                 Err(why) => page.fail(why),
             }
         });
-    }
-
-    /// `was`: the row before the add counted it up.
-    fn take_back(
-        &mut self,
-        id: Uuid,
-        opening: Uuid,
-        made: &Row,
-        was: Option<&Row>,
-    ) -> Result<(), String> {
-        let open = self.waiting.get_mut(&id).unwrap_or(&mut self.open);
-        let draft = open
-            .draft
-            .as_mut()
-            .filter(|d| d.id == id && d.key == opening)
-            .ok_or(CHANGED)?;
-        let (rows, typed) = draft.doc.table();
-        let at = edit::untouched(rows, typed, made).ok_or(CHANGED)?;
-        if let Some(was) = was {
-            rows[at] = was.clone();
-        } else {
-            rows.remove(at);
-            open.expanded.take_if(|open| *open == made.key);
-        }
-        if !open.kept()
-            && let Some(removed) = self.take_parked(id)
-        {
-            self.set_aside(id, removed);
-        }
-        self.ledger.forget();
-        Ok(())
     }
 }

@@ -275,8 +275,14 @@ impl Open {
     }
 
     pub(super) fn follow(&mut self, snapshot: &Snapshot, files: &disk::Files<'_>) {
+        let refreshed = self.refresh(snapshot);
+        self.check_files(files, refreshed);
+    }
+
+    // Navigation can follow Save before the campaign has been read again.
+    // Check the actual files without importing the old roster from the snapshot.
+    fn check_files(&mut self, files: &disk::Files<'_>, mut result: Result<(), String>) {
         let conflict = self.conflict();
-        let mut result = self.refresh(snapshot);
         if let Some(draft) = self.draft.as_mut().filter(|d| !d.source.is_empty()) {
             result = result.and(draft.check_disk(files));
         }
@@ -350,6 +356,25 @@ pub(super) enum Destination {
 }
 
 impl Encounters {
+    /// A discarded or replaced document takes its reader results with it.
+    /// Call after the documents have traded places, including on Undo.
+    fn exchange_reader_steps(&mut self, held: &mut Open) {
+        if let Some(draft) = &held.draft {
+            Self::move_reader_steps(draft, &mut self.acts, &mut held.row_acts);
+        }
+        // A note swap moves the document, but leaves its reader results in the held editor.
+        if let Some(draft) = &self.open.draft {
+            Self::move_reader_steps(draft, &mut held.row_acts, &mut self.acts);
+        }
+    }
+
+    fn move_reader_steps(draft: &Encounter, from: &mut Acts<Self>, to: &mut Acts<Self>) {
+        let owner = format!("roster:{}", draft.key);
+        if from.last_step_for(Some(&owner)).is_some() {
+            from.move_owner(owner, to);
+        }
+    }
+
     fn last_row_step(&self, open: &Open) -> Option<design::ResultOrder> {
         let key = open
             .draft
@@ -382,7 +407,7 @@ impl Encounters {
         }
     }
 
-    pub(super) fn set_aside(&mut self, id: Uuid, open: Open) {
+    fn set_aside(&mut self, id: Uuid, open: Open) {
         if open.kept() {
             self.park(id, open);
         } else {
@@ -699,11 +724,12 @@ impl Encounters {
         self.end_session_route();
         self.keep_rolls(None);
         self.open.row_acts.move_copies(&mut self.acts);
-        let keep = self.open.kept()
-            || self.open.row_acts.last_step_for(None).is_some()
-            || self
-                .last_row_step(&self.open)
-                .is_some_and(|id| self.acts.pending_redo(id));
+        let keep =
+            self.open.kept()
+                || self.open.row_acts.last_step_for(None).is_some()
+                || self.open.draft.as_ref().is_some_and(|draft| {
+                    self.acts.owner_has_redo(&format!("roster:{}", draft.key))
+                });
         let mut old = self.open.id().filter(|_| keep).map(|id| {
             let mut was = std::mem::take(&mut self.open);
             was.creature = was.creature.filter(CreatureDraft::dirty);
@@ -723,10 +749,10 @@ impl Encounters {
             && let Ok(files) = disk::Files::new(&active.path, snapshot)
         {
             if let Some((_, was)) = &mut old {
-                was.follow(snapshot, &files);
+                was.check_files(&files, Ok(()));
             }
             if check {
-                next.follow(snapshot, &files);
+                next.check_files(&files, Ok(()));
             }
         }
         if let Some((id, was)) = old
@@ -759,6 +785,9 @@ impl Encounters {
             && let Some(id) = next.id()
         {
             self.drafts.put_title(id, &mut next);
+        }
+        if let Some(draft) = &next.draft {
+            Self::move_reader_steps(draft, &mut next.row_acts, &mut self.acts);
         }
         self.open = next;
         self.ledger.forget();
@@ -900,6 +929,7 @@ impl Encounters {
             .map(|draft| draft.group_order.clone())
             .unwrap_or_default();
         self.open.swap_note(id, &mut old, &[])?;
+        self.exchange_reader_steps(&mut old);
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, gone);
         let ids = self.creature_ids(old.roster_rows(None));
@@ -928,7 +958,9 @@ impl Encounters {
             if world.open.id() != Some(owner) {
                 return Err("Open the original note first.".into());
             }
-            world.open.swap_note(id, &mut old, &order)
+            world.open.swap_note(id, &mut old, &order)?;
+            world.exchange_reader_steps(&mut old);
+            Ok(())
         });
         Ok(())
     }
@@ -941,6 +973,7 @@ impl Encounters {
         };
         let name = self.editor_label(&self.open).expect("discarded editor");
         let mut open = std::mem::take(&mut self.open);
+        self.exchange_reader_steps(&mut open);
         // The visit owns the return to the plan. The discarded draft never owns it.
         let retry = open.retry.take();
         open.release_clean_groups(&mut self.rolls);

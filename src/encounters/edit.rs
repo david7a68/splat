@@ -148,6 +148,158 @@ impl Place {
     }
 }
 
+/// A reader shows its result outside the editor. Both routes use the same change.
+#[derive(Clone, Copy)]
+enum Route {
+    Editor,
+    Reader(Uuid),
+}
+
+impl Route {
+    fn store(self, page: &mut Encounters) -> &mut Acts<Encounters> {
+        match self {
+            Self::Editor => &mut page.open.row_acts,
+            Self::Reader(_) => &mut page.acts,
+        }
+    }
+}
+
+/// Only rows touched by this action. Existing rows keep their current position and
+/// pending fields. A row leaving the table takes its pending fields with it.
+struct RowState {
+    rows: Vec<(Place, Row)>,
+    typed: Typed,
+    people: HashSet<(Uuid, String)>,
+    required: Vec<(Uuid, Uuid)>,
+}
+
+impl RowState {
+    fn capture(rows: &[Row], other: &[Row], snapshot: Option<&Snapshot>) -> Self {
+        let changed = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !other.contains(row));
+        let people = rows
+            .iter()
+            .filter_map(|row| Some((row.roster_identity(snapshot?)?, row.key.clone())))
+            .collect();
+        Self {
+            rows: changed
+                .map(|(at, row)| (Place::of(rows, at), row.clone()))
+                .collect(),
+            typed: Typed::new(),
+            people,
+            required: Vec::new(),
+        }
+    }
+
+    fn row(&self, key: &str) -> Option<&Row> {
+        self.rows
+            .iter()
+            .find(|(_, row)| row.key == key)
+            .map(|(_, row)| row)
+    }
+
+    /// A duplicate or split can become the only copy of a member’s words
+    /// if the DM edits the original before undoing the addition.
+    fn redo(&self, before: &Self) -> design::acts::Redo {
+        let mut copy = Vec::new();
+        for (_, row) in &self.rows {
+            let old = before.row(&row.key);
+            for (key, value) in &row.overrides {
+                if let Some(words) = value.as_str()
+                    && !words.is_empty()
+                    && old.and_then(|r| r.overrides.get(key)) != Some(value)
+                {
+                    copy.push(words);
+                }
+            }
+            if let Some(group) = row.extra.get("initiative_group").and_then(Value::as_str)
+                && !group.is_empty()
+                && old
+                    .and_then(|r| r.extra.get("initiative_group"))
+                    .and_then(Value::as_str)
+                    != Some(group)
+            {
+                copy.push(group);
+            }
+        }
+        if copy.is_empty() {
+            design::acts::Redo::NoWords
+        } else {
+            design::acts::Redo::copy(copy.join("\n\n"))
+        }
+    }
+
+    fn owns_field(&self, other: &Self, name: &str) -> bool {
+        name.rsplit_once(':')
+            .is_some_and(|(key, _)| self.row(key).is_some() && other.row(key).is_none())
+    }
+
+    /// Check the entire change before touching any row. A file may already have
+    /// duplicate slots for a person. Only a new slot blocks restoring the old one.
+    fn restore(&self, page: &mut Encounters, table: Table, expected: &Self) -> Option<()> {
+        for &(id, stat) in &self.required {
+            let creature = page.snapshot.as_ref()?.creature(id)?;
+            if creature.stat_id() != stat || creature.unavailable.is_some() {
+                return None;
+            }
+        }
+        for (_, row) in &self.rows {
+            if expected.row(&row.key).is_none() && page.table_of(&row.key).is_some() {
+                return None;
+            }
+            if let Some(id) = page.snapshot.as_ref().and_then(|s| row.roster_identity(s))
+                && page
+                    .person_rows(table, id)
+                    .any(|other| !self.people.contains(&(id, other.key.clone())))
+            {
+                return None;
+            }
+        }
+        let (rows, typed) = page.rows_mut(table)?;
+        for (_, row) in &expected.rows {
+            if rows.get(index(rows, &row.key)?)? != row {
+                return None;
+            }
+            if self.row(&row.key).is_some_and(|old| old.count != row.count)
+                && half_typed(typed, &row.key)
+            {
+                return None;
+            }
+        }
+        let pending = typed
+            .iter()
+            .filter(|(name, _)| expected.owns_field(self, name));
+        if !pending.eq(expected.typed.iter()) {
+            return None;
+        }
+        rows.retain(|row| expected.row(&row.key).is_none() || self.row(&row.key).is_some());
+        for (place, row) in &self.rows {
+            if let Some(at) = index(rows, &row.key) {
+                rows[at] = row.clone();
+            } else {
+                place.restore(rows, row.clone());
+            }
+        }
+        typed.retain(|name, _| !expected.owns_field(self, name));
+        typed.extend(self.typed.clone());
+        for (_, row) in &expected.rows {
+            if self.row(&row.key).is_none() {
+                for key in [
+                    row.key.clone(),
+                    place_of(&row.key),
+                    format!("loot:{}", row.key),
+                ] {
+                    page.row_changed(Owner::Rows(table), &key);
+                }
+            }
+        }
+        page.close_lost_row();
+        Some(())
+    }
+}
+
 pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
     rows.iter().position(|row| row.key == key)
 }
@@ -280,6 +432,7 @@ impl Encounters {
     pub(super) fn row_changed(&mut self, owner: Owner, object: &str) {
         if let Some(key) = self.result_owner(owner) {
             self.open.row_acts.changed(format!("{key}:{object}"));
+            self.acts.changed(format!("{key}:{object}"));
         }
     }
 
@@ -512,98 +665,130 @@ impl Encounters {
         })
     }
 
-    /// Edit the rows of a table and leave one result. Undo puts back each row that changed; it
-    /// refuses when one of them is not as this edit left it.
+    fn row_swap(
+        &mut self,
+        route: Route,
+        table: Table,
+        object: &str,
+        (words, label): (String, String),
+        redo: design::acts::Redo,
+        mut swap: impl FnMut(&mut Self) -> Option<()> + 'static,
+    ) -> design::ResultOrder {
+        let owner = Owner::Rows(table);
+        let opening = self.result_owner(owner).expect("the edited table");
+        let id = design::ResultOrder::step(design::HasUndo::Now);
+        self.row_changed(owner, object);
+        let changed = object.to_owned();
+        let object = format!("{opening}:{object}");
+        let acts = route.store(self);
+        acts.swap_at(id, object, words, label, redo, move |page| {
+            let mut apply = |page: &mut Self| {
+                (page.result_owner(owner) == Some(opening)).then_some(())?;
+                swap(page)?;
+                if route.store(page).applied(id) == Some(false) {
+                    page.row_changed(owner, &changed);
+                }
+                route.store(page).show_result(id);
+                Some(())
+            };
+            let done = match route {
+                Route::Editor => apply(page),
+                Route::Reader(to) => page.with_editor(to, apply).flatten(),
+            };
+            done.ok_or_else(|| {
+                if route.store(page).applied(id) == Some(false) {
+                    "This changed since. Nothing was redone.".into()
+                } else {
+                    CHANGED.into()
+                }
+            })
+        });
+        match route {
+            Route::Editor => acts.owned_by(opening),
+            Route::Reader(_) => acts.owned_by(format!("roster:{opening}")),
+        }
+        id
+    }
+
     fn row_act(
         &mut self,
         table: Table,
         changed: &str,
-        (words, label): (String, String),
+        said: (String, String),
         from: &Sides,
         edit: impl FnOnce(&mut Vec<Row>),
     ) {
-        let Some((rows, typed)) = self.rows_mut(table) else {
-            return;
-        };
+        self.change_rows(Route::Editor, table, changed, said, from, edit);
+    }
+
+    fn change_rows(
+        &mut self,
+        route: Route,
+        table: Table,
+        changed: &str,
+        said: (String, String),
+        from: &Sides,
+        edit: impl FnOnce(&mut Vec<Row>),
+    ) -> design::ResultOrder {
+        let (rows, _) = self.rows_mut(table).expect("the edited table");
         let before = rows.clone();
         edit(rows);
-        let kept = |row: &Row| row.key != changed && before.contains(row) && rows.contains(row);
-        let made: Vec<_> = rows.iter().filter(|row| !kept(row)).cloned().collect();
-        let was = before.iter().enumerate().filter(|(_, row)| !kept(row));
-        let was: Vec<_> = was
-            .map(|(at, row)| (Place::of(&before, at), row.clone()))
+        let rows = self.rows(table);
+        let mut was = RowState::capture(&before, rows, self.snapshot.as_ref());
+        let mut made = RowState::capture(rows, &before, self.snapshot.as_ref());
+        // Redo must not restore an addition or a link to a creature that left
+        // the catalogue. Undo of Remove can still bring back an incomplete row.
+        if let Some(snapshot) = &self.snapshot {
+            made.required = made
+                .rows
+                .iter()
+                .filter_map(|(_, row)| {
+                    let id = row.npc_id().or_else(|| row.id_in(&snapshot.catalogue))?;
+                    let creature = snapshot.creature(id)?;
+                    Some((id, creature.stat_id()))
+                })
+                .collect();
+        }
+        let (_, typed) = self.rows_mut(table).expect("the edited table");
+        was.typed = typed
+            .extract_if(.., |name, _| was.owns_field(&made, name))
             .collect();
-        // Half-typed words go and come back with their row.
-        let gone = |key: &str| index(&before, key).is_some() && index(rows, key).is_none();
-        let half: Typed = typed
-            .extract_if(.., |name, _| {
-                name.rsplit_once(':').is_some_and(|(key, _)| gone(key))
-            })
-            .collect();
-        // A person may already have two slots in the file. Only a fresh slot
-        // for that person blocks Undo of the removal.
         let lost = was
+            .rows
             .iter()
-            .find(|(_, row)| row.key == changed && gone(changed));
-        let held = lost.map(|(_, row)| {
-            self.hold_roster(self.creature_ids(std::iter::once(row)), label.clone(), None)
-        });
-        let removed = lost
-            .and_then(|(_, row)| row.roster_identity(self.snapshot.as_ref()?))
-            .map(|id| {
-                let existing: Vec<_> = self
-                    .person_rows(table, id)
-                    .map(|row| row.key.clone())
-                    .collect();
-                (id, existing)
-            });
-        let brought = self.include_sides(from);
+            .map(|(_, row)| row)
+            .filter(|row| made.row(&row.key).is_none());
+        let ids = self.creature_ids(lost);
+        let label = said.1.clone();
+        let hold = move |page: &mut Self| {
+            (!ids.is_empty()).then(|| page.hold_roster(ids.clone(), label.clone(), None))
+        };
+        let mut held = hold(self);
+        let mut brought = self.include_sides(from);
+        let from = from.clone();
         self.close_lost_row();
+        // A split or Replace all can affect reader results for more than one key.
+        if let Some(opening) = self.result_owner(Owner::Rows(table)) {
+            for (_, row) in &was.rows {
+                if row.key == changed {
+                    continue;
+                }
+                self.acts.changed(format!("{opening}:{}", row.key));
+            }
+        }
         self.row_changed(Owner::Rows(table), &place_of(changed));
-        self.row_done(Owner::Rows(table), changed, words, label, move |world| {
-            let _keep = &held;
-            if let Some((id, existing)) = &removed
-                && world
-                    .person_rows(table, *id)
-                    .any(|row| !existing.contains(&row.key))
-            {
-                return None;
-            }
-            let (rows, typed) = world.rows_mut(table)?;
-            let mine = |row: &Row| was.iter().any(|(_, old)| old.key == row.key);
-            let as_made = |row: &Row| {
-                if mine(row) {
-                    // A change in place leaves unfinished fields on the row.
-                    rows.contains(row)
-                } else {
-                    untouched(rows, typed, row).is_some()
-                }
-            };
-            made.iter().all(as_made).then_some(())?;
-            // A count or a replacement changes a row in place. Only a removed row
-            // needs its neighbours to find its old place.
-            rows.retain(|row| {
-                !made.contains(row) || was.iter().any(|(_, old)| old.key == row.key && old != row)
-            });
-            for (place, row) in &was {
-                if let Some(at) = index(rows, &row.key) {
-                    rows[at] = row.clone();
-                } else {
-                    place.restore(rows, row.clone());
-                }
-            }
-            typed.extend(half.clone());
-            let gone = made.iter().filter(|row| index(rows, &row.key).is_none());
-            for key in Vec::from_iter(gone.map(|row| &row.key)) {
-                world.row_gone(table, key);
-            }
+        self.row_swap(route, table, changed, said, made.redo(&was), move |world| {
+            was.restore(world, table, &made)?;
+            std::mem::swap(&mut was, &mut made);
             if let Some(draft) = &mut world.open.draft {
                 draft.doc.drop_sides(&brought);
             }
-            world.include_sides(&Sides::default());
-            world.close_lost_row();
+            brought = world.include_sides(&from);
+            if held.take().is_none() {
+                held = hold(world);
+            }
             Some(())
-        });
+        })
     }
 
     fn person_rows(&self, table: Table, id: Uuid) -> impl Iterator<Item = &Row> {
@@ -778,19 +963,29 @@ impl Encounters {
         let Some((rows, _)) = self.rows_mut(table) else {
             return;
         };
-        let place = Place::of(rows, from);
+        let mut place = Place::of(rows, from);
         let row = rows.remove(from);
         rows.insert(to, row);
         self.include_sides(&Sides::default());
         // The row stays as it is, so the result of its last change keeps its Undo, and the Undo of
         // the move keeps what the row has then.
         let (object, moved) = (place_of(key), key.to_owned());
-        self.row_done(Owner::Rows(table), &object, words, label, move |world| {
-            let (rows, _) = world.rows_mut(table)?;
-            let row = rows.remove(index(rows, &moved)?);
-            place.restore(rows, row);
-            Some(())
-        });
+        self.row_swap(
+            Route::Editor,
+            table,
+            &object,
+            (words, label),
+            design::acts::Redo::NoWords,
+            move |world| {
+                let (rows, _) = world.rows_mut(table)?;
+                let at = index(rows, &moved)?;
+                let here = Place::of(rows, at);
+                let row = rows.remove(at);
+                place.restore(rows, row);
+                place = here;
+                Some(())
+            },
+        );
     }
 
     pub fn replacement_for(&self, table: Table, key: &str) -> Option<Replacement> {
@@ -998,33 +1193,70 @@ impl Encounters {
 
     /// Add `new`, or with `more` count up the last row when it is the same creature.
     fn put(&mut self, table: Table, new: Row, name: &str, more: bool) {
-        let Some(snapshot) = &self.snapshot else {
+        if self.snapshot.is_none() {
             return;
-        };
+        }
         let place = match table {
             Table::Roster => String::new(),
             Table::Group(id) => self
                 .editor_group_label(id)
                 .map_or_else(String::new, |name| format!(" to {name}")),
         };
+        self.put_row(Route::Editor, table, new, name, more, &place);
+    }
+
+    pub(super) fn put_in_draft(
+        &mut self,
+        row: Row,
+        name: &str,
+        title: &str,
+    ) -> design::ResultOrder {
+        let id = self.open.id().expect("the destination");
+        let place = format!(" to the draft of “{title}”");
+        self.put_row(Route::Reader(id), Table::Roster, row, name, true, &place)
+    }
+
+    fn put_row(
+        &mut self,
+        route: Route,
+        table: Table,
+        new: Row,
+        name: &str,
+        more: bool,
+        place: &str,
+    ) -> design::ResultOrder {
+        let snapshot = self.snapshot.as_ref().expect("the creature list");
         let copy = self.open.copying_row();
         let waits = |key: &str| copy == Some(key) || self.row_unfinished(key);
-        let last = more.then(|| counts_up(self.rows(table), &new, &snapshot.catalogue, waits));
-        let last = last.flatten();
+        let last = more
+            .then(|| counts_up(self.rows(table), &new, &snapshot.catalogue, waits))
+            .flatten();
         let label = format!("Undo add {name}");
         let many = times(new.number());
         let mut words = format!("Added {many}“{name}”{place}.");
-        let Some(last) = last else {
-            self.append(table, vec![new], &Sides::default(), (words, label));
-            return;
-        };
-        let (key, count) = (last.key.clone(), last.number() + new.number());
-        self.row_added = Some(key.clone());
-        words += &format!(" Count is now {count}.");
-        self.row_act(table, &key, (words, label), &Sides::default(), |rows| {
-            let last = rows.last_mut().expect("the row that takes one more");
-            last.count = RowCount::new(count);
-        });
+        let key = last.unwrap_or(&new).key.clone();
+        let count = last.map(|row| row.number() + new.number());
+        if let Some(count) = count {
+            words += &format!(" Count is now {count}.");
+        }
+        if matches!(route, Route::Editor) {
+            self.row_added = Some(key.clone());
+        }
+        self.change_rows(
+            route,
+            table,
+            &key,
+            (words, label),
+            &Sides::default(),
+            |rows| {
+                if let Some(count) = count {
+                    rows.last_mut().expect("the row that takes one more").count =
+                        RowCount::new(count);
+                } else {
+                    rows.push(new);
+                }
+            },
+        )
     }
 
     pub fn add_party(&mut self) {
