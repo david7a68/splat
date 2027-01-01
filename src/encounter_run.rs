@@ -5912,6 +5912,38 @@ mod tests {
     }
 
     #[test]
+    fn continue_keeps_an_ending_that_never_reached_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let path = run.path().unwrap().to_owned();
+        let key = format!("run/{}/outcome", run.id);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        let mut sync = Run::open(&path, campaign).unwrap();
+        sync.play(Command::Damage(0, 1));
+        sync.save().unwrap();
+        let outside = fs::read(&path).unwrap();
+
+        let words = "They  accepted the terms";
+        run.outcome = words.into();
+        run.play(Command::End(words.into()));
+        assert!(run.save().is_err());
+        run.recover(&mut drafts);
+        assert!(drafts.is_open(&key));
+        run.play(Command::Continue);
+        assert_eq!(run.state.phase, Phase::Running);
+        run.recover(&mut drafts);
+        assert!(drafts.is_open(&key), "Continue lost the unwritten ending");
+        drop(run);
+        drafts.restart();
+        let mut resumed = Run::open(&path, campaign).unwrap();
+        resumed.recover(&mut drafts);
+        assert_eq!(resumed.outcome.as_str(), words);
+        assert_eq!(json(&resumed), json(&sync));
+        assert_eq!(fs::read(&path).unwrap(), outside);
+    }
+
+    #[test]
     fn undo_continue_keeps_the_outcome_edit_beside_the_saved_ending() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();

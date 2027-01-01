@@ -4803,9 +4803,10 @@ a retry. A later fight or rest blocks both [Continue](encounters-and-runs.md#run
 and its Redo. Show `This fight cannot go on: a later fight or rest was played.` under the header.
 Put the hints for Undo and Redo above the buttons on hover and keyboard focus so the reason stays
 in view. The next End starts with the unfinished outcome if there is one. Otherwise Continue
-offers the last recorded outcome. Undo of End takes that outcome out of the Log and returns it
-to the field as a draft. Undo of Continue and a restored fight file keep a different draft
-separate from the recorded outcome.
+offers the last saved outcome. Undo of End removes that outcome from the Log. It returns to the
+field as a draft unless a different draft is there. Continue also keeps an unsaved ending as a
+draft. Undo of Continue and a restored fight file keep a different draft separate from the
+recorded outcome.
 
 The body shows `Final state` with the fight's own rows, then the rewards. Beside the heading,
 `Show rewards` takes the keyboard and the view to `Copy rewards`. When the fight has loot, the

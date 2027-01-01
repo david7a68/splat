@@ -218,12 +218,14 @@ impl Run {
                 file.logged = file.logged.min(step.log.0);
             }
         }
+        // Continue can leave an End that never reached the fight file.
+        let keep_outcome = self.unsaved;
         self.unsaved = joins.is_none() || self.storage.is_none();
         let started = before.phase == Phase::Running;
         let replaced = cast.is_some();
         let keyboard = self.keyboard_in(&next);
         let step = Step::between(before, next.clone());
-        self.install(next, false);
+        self.install(next, keep_outcome);
         self.push_step(
             label,
             Step {

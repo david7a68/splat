@@ -2,8 +2,8 @@
 use super::{Field, NoteDraft, Participant, Phase, Run, ad_hoc::AdHoc, draft_row};
 use splat_content::recovery::{Drafts, Editor, key};
 
-/// Continue offers words that are still in the Log. Undo End removes that
-/// line and its step, so the field must keep those words as an edit.
+/// A suggestion belongs to the saved Log. Undo End removes that line.
+/// Continue can also leave an ending that has never been saved. Both need a draft.
 #[derive(Default)]
 pub enum OutcomeInput {
     #[default]
@@ -40,11 +40,11 @@ impl OutcomeInput {
         }
     }
 
-    pub(super) fn resume(&mut self, previous: &Phase, undo_end: bool) {
+    pub(super) fn resume(&mut self, previous: &Phase, keep_outcome: bool) {
         if let Phase::Ended { outcome } = previous
             && self.draft(previous).is_none()
         {
-            *self = if undo_end {
+            *self = if keep_outcome {
                 outcome.as_str().into()
             } else {
                 Self::Offered(outcome.clone())

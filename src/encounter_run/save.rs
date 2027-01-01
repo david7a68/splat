@@ -582,7 +582,7 @@ impl Run {
     }
 
     /// A typed total goes when its row gets another one.
-    pub(super) fn install(&mut self, state: State, undo_end: bool) -> Phase {
+    pub(super) fn install(&mut self, state: State, keep_outcome: bool) -> Phase {
         self.continue_refusal = None;
         self.reviewed_save = None;
         // Both commands and Undo start with the current state. Only End adds to the set.
@@ -596,7 +596,7 @@ impl Run {
             }
         }
         if self.state.phase == Phase::Running {
-            self.outcome.resume(&old.phase, undo_end);
+            self.outcome.resume(&old.phase, keep_outcome);
         } else {
             // Only a fight that runs has several targets.
             self.page.set_other_targets(BTreeSet::new());
