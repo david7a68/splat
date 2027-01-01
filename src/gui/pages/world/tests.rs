@@ -4616,6 +4616,19 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     shell.click_starting("Stone Walk ·");
     shell.press("ctrl-z");
     assert!(shell.read(|root| root.pages.world.made.refused().is_some()));
+    let refusal = shell.read(|root| {
+        root.pages
+            .world
+            .made
+            .of(walk)
+            .and_then(|act| act.refused.clone())
+    });
+    assert_eq!(
+        refusal.as_deref(),
+        Some(
+            "The link to “Stone Walk” changed, so Undo cannot put the words back. The file stays in the World."
+        )
+    );
     assert_eq!(read("Places/Quay.md"), kept);
     expect_disk(&path, &made, "the independent link still needs this note");
 }
