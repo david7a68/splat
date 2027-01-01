@@ -169,8 +169,8 @@ pub(crate) fn render_in(
     let problem = fields.problem.clone();
     let refused = fields.take_reveal();
     let empty = fields.empty(&block.waiting);
-    let help =
-        (!event.checks.is_empty()).then(|| kit::help("Changing tables keeps earlier rolls."));
+    let help = (!event.checks.is_empty())
+        .then(|| kit::help("Changing tables keeps earlier rolls.").min_w_0());
     if block.waiting.len() > 1 {
         // Keep the fields below this row still while the DM types the last roll.
         let blocked = block.blocked.clone().or_else(|| {
@@ -194,6 +194,7 @@ pub(crate) fn render_in(
         column = column.child(
             kit::button::toolbar(button.fit())
                 .flex_wrap()
+                .gap_y(px(0.))
                 .pb(XS)
                 .children(help),
         );

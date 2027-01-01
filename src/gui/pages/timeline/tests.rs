@@ -3069,9 +3069,25 @@ fn journey_checks_fit_between_the_panels() {
             assert_eq!(changed.checks_table.as_deref(), Some("north-ford"));
             assert_eq!(changed.checks, saved.checks);
 
-            // Two sets of four tables in one note. Show all the words that tell them apart.
             shell.press("ctrl-k");
             shell.scroll_into_view(&field);
+            let check_advice = |shell: &mut Shell, state: &str| {
+                shell.capture_layout(&format!("journey-{host}-{state}-lookup"));
+                let advice = "Changing tables keeps earlier rolls.";
+                let (_, drawn) = shell
+                    .drawn_words()
+                    .into_iter()
+                    .find(|(words, _)| words == advice)
+                    .expect("the advice about earlier rolls");
+                let visible = shell.expect_text(advice.into());
+                assert!(
+                    probe::layout::unclipped(drawn, visible),
+                    "{host}: advice {drawn:?} must fit in {visible:?}"
+                );
+            };
+            check_advice(shell, "earlier");
+
+            // Two sets of four tables in one note. Show all the words that tell them apart.
             shell.click(&field);
             let label = |name, key| format!("{name} · Patrol.md · {key}");
             for (name, choices) in groups {
@@ -3124,8 +3140,10 @@ fn journey_checks_fit_between_the_panels() {
             let chosen = on_disk(&path, &id);
             assert_eq!(chosen.checks_table.as_deref(), Some(key));
             assert_eq!(chosen.checks, saved.checks);
-            shell.click("Close Lookup");
             edit(shell, &id, |event| event.duration = "1 day".into());
+            shell.scroll_into_view("Clear the check for Day 1");
+            check_advice(shell, "last");
+            shell.click("Close Lookup");
             shell.scroll_into_view("Enter a roll for Day 1, 12:00");
             shell.expect_unclipped("Enter a roll for Day 1, 12:00");
             shell.expect_words("Changing tables keeps earlier rolls.");
