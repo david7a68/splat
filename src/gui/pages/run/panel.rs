@@ -158,7 +158,9 @@ pub(super) fn render(
         Panel::Encounter => body.child(prep(run, &scroll, cx)),
         Panel::Groups => {
             let room = inner - theme::SCROLL_BAR_WIDTH;
-            body.children(arrivals::render(run, room, window, cx))
+            body.relative()
+                .children(arrivals::render(run, room, window, cx))
+                .child(kit::results::spare_below())
         }
     };
     let footer = match panel {

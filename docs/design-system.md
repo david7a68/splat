@@ -4831,7 +4831,8 @@ and with `Campaign → Packages` when a package is missing. Add then says how ma
 join, the total is blocked and the handle does not drag. The field gives the reason on hover and
 omits the hint about a blank total.
 
-The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).` It has no
+The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).`
+In Setup and in play, use spare space below the arrivals before covering any roster row. It has no
 Undo on the Run page, because the header has that one. The new row shows `New` beside its HP until the next
 step, where a changed row shows `−13`. On a tie the result offers `Move A before B`, which puts the arrival
 before the whole block of one roll. If the action is too long, shorten both names and keep their

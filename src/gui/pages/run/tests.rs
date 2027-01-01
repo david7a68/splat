@@ -3913,6 +3913,19 @@ fn row_max(shell: &mut Shell) -> i64 {
     row(shell, PLAYER).max_hp.unwrap()
 }
 
+fn result_below_arrivals(shell: &mut Shell) {
+    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
+    let panel = shell.read(|root| root.pages.run.panel_scroll(&id).bounds());
+    let result = shell.expect_unclipped("Window results");
+    let search = shell.expect_unclipped("Find a creature or a group");
+    assert!(
+        result.left() >= panel.left()
+            && result.right() <= panel.right()
+            && result.top() > search.bottom(),
+        "{result:?} outside {panel:?} or over {search:?}"
+    );
+}
+
 #[test]
 fn late_players_of_one_name_keep_their_files_and_totals() {
     let views = crate::gui::harness::layouts("run-party-files", Seed::Campaign, |shell| {
@@ -3966,6 +3979,7 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
         shell.expect_unclipped("Add Mira · Ash.md to this fight");
         enter(shell, "Initiative total for Mira · Ash.md", "19");
         assert_eq!(shell.read_run(Run::undo_label), "Undo: add Mira 2");
+        result_below_arrivals(shell);
         shell.right_click("Mira 2");
         shell.expect_words("Mira 2 · Characters/Ash.md");
         shell.capture_layout("run-party-files-setup-menu");
@@ -4166,6 +4180,8 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
             "{shown}"
         );
         shell.capture_layout("run-group-files");
+        result_below_arrivals(shell);
+        shell.expect_unclipped(CASTER);
         if shell.size().width == px(960.) && shell.size().height == px(640.) {
             shell.tab_into("id:run-undo", 80);
             shell.expect_contains(&label);
