@@ -27,6 +27,8 @@ pub(super) struct Tables {
     pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: imbl::OrdMap<String, Vec<usize>>,
+    /// Distinguishing folder or path of each World note with a shared title.
+    pub shared_folders: Arc<HashMap<usize, String>>,
     pub world: imbl::Vector<usize>,
     pub world_set: RoaringBitmap,
     /// World notes and items whose saved requirements are literal and resolved here.
@@ -95,6 +97,27 @@ impl Tables {
                 t.literal_requirements.insert(at as u32);
             }
         }
+        // An in-place edit keeps the title and path. An incremental addition
+        // through add_plain has a new name. All other changes rebuild these tables.
+        let mut shared = HashMap::new();
+        for (title, named) in t.names.iter() {
+            if named.len() < 2 {
+                continue;
+            }
+            let notes = named.iter().copied().filter(|&at| {
+                let item = &items[at];
+                item.is_private() && item.in_world() && item.lower == *title
+            });
+            let folders: Vec<_> = notes.clone().map(|at| index.parent_folder(at)).collect();
+            if folders.len() >= 2 {
+                let ends = PathEnds::new(&folders);
+                for (at, folder) in notes.zip(folders) {
+                    let clue = ends.own(folder).unwrap_or(&items[at].entry.path);
+                    shared.insert(at, clue.to_owned());
+                }
+            }
+        }
+        t.shared_folders = Arc::new(shared);
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_cached_key(|&at| items[at].name_order());
         t.by_name = matching::order::Order::of(order.iter().map(|&at| at as u32));

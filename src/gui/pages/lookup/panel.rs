@@ -752,7 +752,7 @@ fn generate(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<Button> {
 
 /// What stands under a search with no words.
 struct Recent {
-    shown: Vec<(Shown, String, String)>,
+    shown: Vec<(Shown, String, Option<String>)>,
     /// The keys of the open list, also from the search. None while it is folded or empty.
     keys: Option<kit::Keys<SplatRoot>>,
 }
@@ -820,21 +820,10 @@ impl Recent {
                 kit::button::flush_line([open].into_iter().chain(generate)).into_any_element(),
             );
         };
-        let titles: Vec<_> = shown.iter().map(|(_, title, _)| title.clone()).collect();
-        let index = root.app.lookup.index();
         let rows = shown
             .into_iter()
             .enumerate()
-            .map(|(at, (place, title, detail))| {
-                let shared = titles.iter().filter(|other| **other == title).count() > 1;
-                // The other creature can still be open, or have fallen out of Recent.
-                let file = match (&index, place) {
-                    (Some(index), Shown::Entry(file)) => index
-                        .position(file.id)
-                        .is_some_and(|at| index.items[at].creature_file.is_some()),
-                    _ => false,
-                };
-                let detail = (shared || file).then_some(detail);
+            .map(|(at, (_, title, detail))| {
                 let name = match &detail {
                     Some(detail) => format!("{title} · {detail}"),
                     None => title.clone(),

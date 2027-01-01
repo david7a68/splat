@@ -1135,52 +1135,50 @@ impl Lookup {
         self.check_target();
     }
 
-    /// The entries and notes opened last, with a title and a detail.
-    pub fn recent(&self) -> Vec<(Shown, String, String)> {
+    /// The last visits, with a clue when another file could have the same title.
+    pub fn recent(&self) -> Vec<(Shown, String, Option<String>)> {
         let here = self.showing();
-        let mut found: Vec<(Shown, String, String)> = Vec::new();
-        let mut entries = Vec::new();
+        let mut found: Vec<(Shown, String, Showing)> = Vec::new();
         let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
         for place in self.here.recent.iter().cloned().chain(kept) {
             let Some(to) = self.find(&place).filter(|&to| to != here) else {
                 continue;
             };
+            if found.iter().any(|(_, _, other)| *other == to) {
+                continue;
+            }
             let Some(place) = self.place_of(to) else {
                 continue;
             };
-            if found.iter().any(|(other, ..)| *other == place) {
-                continue;
-            }
-            let (title, detail) = match (to, &self.index) {
-                (Showing::Entry(at), Some(index)) => {
-                    let title = index.name_of(&index.items[at]).to_owned();
-                    entries.push((found.len(), at));
-                    (title, index.result_detail(at))
-                }
-                (Showing::Written(at), _) => {
-                    let note = &self.here.written.notes[at];
-                    (note.title.clone(), note.detail.clone())
-                }
+            let title = match (to, &self.index) {
+                (Showing::Entry(at), Some(index)) => index.name_of(&index.items[at]),
+                (Showing::Written(at), _) => &self.here.written.notes[at].title,
                 _ => continue,
             };
-            found.push((place, title, detail));
+            found.push((place, title.to_owned(), to));
             if found.len() == RECENT_SHOWN {
                 break;
             }
         }
-        // Only compare the entries in Recent. A large campaign can have many more of one name.
-        if let Some(index) = &self.index {
-            for &(row, at) in &entries {
-                let named = entries
-                    .iter()
-                    .filter(|(other, _)| found[*other].1 == found[row].1);
-                if let Some(folder) = index.shared_folder_among(at, named.map(|(_, at)| *at)) {
-                    let detail = &mut found[row].2;
-                    *detail = format!("{folder} · {detail}");
+        let titles: Vec<_> = found.iter().map(|(_, title, _)| title.clone()).collect();
+        found.into_iter().map(|(place, title, to)| {
+            let shared = titles.iter().filter(|other| **other == title).count() > 1;
+            let detail = match (to, &self.index) {
+                (Showing::Entry(at), Some(index)) => {
+                    let item = &index.items[at];
+                    if item.duplicate_identity.is_some() || item.creature_file.is_some() {
+                        Some(index.result_detail(at))
+                    } else if let Some(folder) = index.shared_folder(at) {
+                        Some(format!("{folder} · {}", index.result_detail(at)))
+                    } else {
+                        shared.then(|| index.result_detail(at))
+                    }
                 }
-            }
-        }
-        found
+                (Showing::Written(at), _) if shared => Some(self.here.written.notes[at].detail.clone()),
+                _ => None,
+            };
+            (place, title, detail)
+        }).collect()
     }
 
     fn kept_here(&self) -> &[Kept] {
