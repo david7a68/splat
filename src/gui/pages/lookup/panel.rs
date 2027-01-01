@@ -461,10 +461,10 @@ fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatR
     cx.notify();
     let panel = root.app.lookup.open;
     let shown = root.app.lookup.visit();
-    open_page(root, cx);
-    if root.app.lookup.open {
+    if !open_page(root, cx) {
         return;
     }
+    root.app.lookup.close();
     if panel {
         root.places.left_lookup(shown);
     }
@@ -475,11 +475,9 @@ fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatR
     }
 }
 
-fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> bool {
     if let Some(id) = member(&root.app) {
-        root.app.lookup.close();
-        crate::gui::pages::party::open_member(root, id, cx);
-        return;
+        return crate::gui::pages::party::open_member(root, id, cx);
     }
     let state = &mut root.pages.lookup;
     let lookup = &root.app.lookup;
@@ -489,7 +487,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return root.app.open_written(place, excerpt.as_ref());
     }
     let Some(mut open) = root.app.lookup.entry_to_open() else {
-        return;
+        return false;
     };
     if let Some(found) = state.jump.find.current_match() {
         if let Some(campaign) = root.app.campaigns.active_id()
@@ -500,7 +498,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }
         open.find = Some(found);
     }
-    root.app.open_from_lookup(open);
+    root.app.open_from_lookup(open)
 }
 
 pub(crate) fn open_action(
