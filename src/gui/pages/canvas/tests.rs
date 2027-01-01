@@ -8100,28 +8100,42 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, OTHER), to);
     let changed = to.replace("Gate", "Bridge");
-    write(&mut shell, OTHER, &changed);
-    shell.press("ctrl-shift-z");
-    assert_eq!(read(&mut shell, OTHER), changed);
-    shell.read(|root| {
-        let copies = root
-            .pages
-            .canvas
-            .active
-            .acts
-            .copies()
-            .map(|(_, _, text, _)| &**text);
-        assert_eq!(
-            copies.collect::<Vec<_>>(),
-            ["Low tide"],
-            "menu paste keeps the whole card"
-        );
-    });
-    write(&mut shell, OTHER, &to);
-    shell.press("ctrl-shift-z");
-    assert_eq!(read(&mut shell, OTHER), at_pointer);
-    shell.press("ctrl-z");
-    assert_eq!(read(&mut shell, OTHER), to);
+    // An outside revision hides the original step only after Splat has read it.
+    for poll in [false, true] {
+        shell.update_and_notify(|root| root.pages.canvas.follow.hold());
+        write(&mut shell, OTHER, &changed);
+        shell.press("ctrl-shift-z");
+        assert_eq!(read(&mut shell, OTHER), changed);
+        shell.read(|root| {
+            let copies = root
+                .pages
+                .canvas
+                .active
+                .acts
+                .copies()
+                .map(|(_, _, text, _)| &**text);
+            assert_eq!(
+                copies.collect::<Vec<_>>(),
+                ["Low tide"],
+                "menu paste keeps the whole card"
+            );
+        });
+        if poll {
+            shell.update_and_notify(|root| root.pages.canvas.follow.go_to_its_wake());
+            shell.expect_target("Canvas item Bridge", "the poll read Upstream");
+            shell.update_and_notify(|root| root.pages.canvas.follow.hold());
+        }
+        write(&mut shell, OTHER, &to);
+        shell.press("ctrl-shift-z");
+        if poll {
+            shell.expect_contains("Press again to redo.");
+            assert_eq!(read(&mut shell, OTHER), to);
+            shell.press("ctrl-shift-z");
+        }
+        assert_eq!(read(&mut shell, OTHER), at_pointer);
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, OTHER), to);
+    }
 
     // JSON Canvas text from another app makes cards too.
     shell.press("escape");
