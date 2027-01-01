@@ -32,6 +32,10 @@ impl RunCreature {
         crate::library::presentation::list_subtitle(&self.entry.name, self.file.as_deref())
     }
 
+    fn member_file(&self) -> Option<String> {
+        self.file.as_deref().map(str::to_owned)
+    }
+
     fn base(&self, side: &str) -> Base {
         Base::of(self.npc_stat.as_ref().unwrap_or(&self.entry), side)
     }
@@ -306,7 +310,7 @@ impl AdHoc {
         };
         let id = self.arrival.unwrap_or_else(crate::hermetic::new_uuid);
         let member = (entry, checked.count, checked.overrides);
-        let file = self.picked.as_ref().and_then(|row| row.file.clone());
+        let file = self.picked.as_ref().and_then(|row| row.member_file());
         one_group(id, self.side(), name, member, file)
     }
 }
@@ -475,7 +479,7 @@ impl Run {
         let file = self
             .creatures
             .get(row.definition.id)
-            .and_then(|row| row.file.clone());
+            .and_then(|row| row.member_file());
         let group = one_group(crate::hermetic::new_uuid(), &row.side, name, member, file);
         self.run_command(Command::Join(group, None, Joins::Creature));
     }
