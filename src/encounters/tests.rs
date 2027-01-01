@@ -2996,6 +2996,28 @@ fn a_reader_step_waits_with_the_discarded_opening() {
     assert_eq!(desk.page.acts.next(true).unwrap().id, step);
     assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
     assert_eq!(desk.draft().rows, made);
+
+    // The older Add can be the most recent Undo while a later Add still stands.
+    let later = desk.page.add_to_encounter(Some(id), desk.guard, 1).unwrap();
+    let both = desk.draft().rows.clone();
+    assert_eq!(both.len(), 4);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
+    assert_eq!(desk.keys().len(), 3);
+    desk.saves();
+    let saved = desk.text(ARENA);
+    assert!(desk.page.acts.pending_redo(step));
+    assert_eq!(desk.page.acts.applied(later), Some(true));
+    desk.page.back();
+    assert!(!desk.page.unsaved());
+    assert_eq!(
+        desk.page.acts.next(true).map(|act| act.id),
+        Some(step),
+        "Back lost the named Undo behind a later reader Add"
+    );
+    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
+    assert!(desk.page.resume_draft(id));
+    assert_eq!(desk.draft().rows, both);
+    assert_eq!(desk.text(ARENA), saved);
 }
 
 #[test]
@@ -3054,6 +3076,37 @@ fn a_group_split_can_redo_without_overwriting_another_member() {
     assert_eq!(desk.alone().rows, before);
     assert_eq!(desk.page.row(&new), None);
     assert!(desk.page.open.row_acts.refusal().is_some());
+
+    // The duplicate can own the only copy of a note after the source changes.
+    let mut desk = Desk::patrol();
+    let first = desk.alone().rows[0].key.clone();
+    let words = "At dusk, signal the ferryman twice and hide the silver key.";
+    desk.page
+        .change(&first, |row| row.note = Some(words.into()));
+    desk.page.duplicate_row(&first);
+    let ticket = desk.page.open.row_acts.next(false).unwrap().id;
+    desk.page
+        .change(&first, |row| row.note = Some("Stay here.".into()));
+    assert_eq!(desk.alone().rows[1].overrides["note"], words);
+    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
+    assert_eq!(desk.alone().rows.len(), 1);
+    assert_eq!(desk.alone().rows[0].overrides["note"], "Stay here.");
+    desk.remove("Scout.md");
+    desk.read();
+    let redo = desk.page.open.row_acts.next(true).expect("Redo duplicate");
+    assert_eq!(redo.id, ticket);
+    let before = desk.alone().rows.clone();
+    let why = acts::undo(&mut desk.page, |p| &mut p.open.row_acts, ticket).unwrap();
+    assert_eq!(desk.alone().rows, before);
+    desk.page.back();
+    let (_, _, copy, _) = desk
+        .page
+        .acts
+        .copies()
+        .find(|(id, ..)| *id == ticket)
+        .expect("a refused Redo must keep the duplicate’s only copy");
+    assert!(copy.contains(words), "{copy}");
+    assert!(why.contains("Copy the text"), "{why}");
 }
 
 #[test]

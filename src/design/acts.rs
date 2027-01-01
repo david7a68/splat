@@ -920,9 +920,19 @@ impl<W: ?Sized> Acts<W> {
     /// Whether this step can still bring its object back, even before the
     /// next keyboard command removes expired Redos.
     pub fn pending_redo(&self, id: ResultOrder) -> bool {
+        self.pending_redos().any(|act| act.id == id)
+    }
+
+    /// Named Undo can leave any action for this owner waiting for Redo.
+    pub fn owner_has_redo(&self, owner: &str) -> bool {
+        self.pending_redos()
+            .any(|act| act.owner.as_deref() == Some(owner))
+    }
+
+    fn pending_redos(&self) -> impl Iterator<Item = &Act<W>> {
         self.here
             .iter()
-            .any(|act| act.id == id && act.after(self.ended) && !act.applied() && act.live())
+            .filter(|act| act.after(self.ended) && !act.applied() && act.live())
     }
 
     /// A dismissed or replaced result can still be the latest change to an object.

@@ -200,6 +200,31 @@ impl RowState {
             .map(|(_, row)| row)
     }
 
+    /// A duplicate or split can become the only copy of a member’s words
+    /// if the DM edits the original before undoing the addition.
+    fn redo(&self, before: &Self) -> design::acts::Redo {
+        let mut copy = Vec::new();
+        for (_, row) in &self.rows {
+            let old = before.row(&row.key);
+            for key in ["name", "note"] {
+                if let Some(words) = row.overrides.get(key).and_then(Value::as_str)
+                    && !words.is_empty()
+                    && old
+                        .and_then(|r| r.overrides.get(key))
+                        .and_then(Value::as_str)
+                        != Some(words)
+                {
+                    copy.push(words);
+                }
+            }
+        }
+        if copy.is_empty() {
+            design::acts::Redo::NoWords
+        } else {
+            design::acts::Redo::copy(copy.join("\n\n"))
+        }
+    }
+
     fn owns_field(&self, other: &Self, name: &str) -> bool {
         name.rsplit_once(':')
             .is_some_and(|(key, _)| self.row(key).is_some() && other.row(key).is_none())
@@ -640,6 +665,7 @@ impl Encounters {
         table: Table,
         object: &str,
         (words, label): (String, String),
+        redo: design::acts::Redo,
         mut swap: impl FnMut(&mut Self) -> Option<()> + 'static,
     ) -> design::ResultOrder {
         let owner = Owner::Rows(table);
@@ -649,35 +675,28 @@ impl Encounters {
         let changed = object.to_owned();
         let object = format!("{opening}:{object}");
         let acts = route.store(self);
-        acts.swap_at(
-            id,
-            object,
-            words,
-            label,
-            design::acts::Redo::NoWords,
-            move |page| {
-                let mut apply = |page: &mut Self| {
-                    (page.result_owner(owner) == Some(opening)).then_some(())?;
-                    swap(page)?;
-                    if route.store(page).applied(id) == Some(false) {
-                        page.row_changed(owner, &changed);
-                    }
-                    route.store(page).show_result(id);
-                    Some(())
-                };
-                let done = match route {
-                    Route::Editor => apply(page),
-                    Route::Reader(to) => page.with_editor(to, apply).flatten(),
-                };
-                done.ok_or_else(|| {
-                    if route.store(page).applied(id) == Some(false) {
-                        "This changed since. Nothing was redone.".into()
-                    } else {
-                        CHANGED.into()
-                    }
-                })
-            },
-        );
+        acts.swap_at(id, object, words, label, redo, move |page| {
+            let mut apply = |page: &mut Self| {
+                (page.result_owner(owner) == Some(opening)).then_some(())?;
+                swap(page)?;
+                if route.store(page).applied(id) == Some(false) {
+                    page.row_changed(owner, &changed);
+                }
+                route.store(page).show_result(id);
+                Some(())
+            };
+            let done = match route {
+                Route::Editor => apply(page),
+                Route::Reader(to) => page.with_editor(to, apply).flatten(),
+            };
+            done.ok_or_else(|| {
+                if route.store(page).applied(id) == Some(false) {
+                    "This changed since. Nothing was redone.".into()
+                } else {
+                    CHANGED.into()
+                }
+            })
+        });
         match route {
             Route::Editor => acts.owned_by(opening),
             Route::Reader(_) => acts.owned_by(format!("roster:{opening}")),
@@ -752,7 +771,7 @@ impl Encounters {
             }
         }
         self.row_changed(Owner::Rows(table), &place_of(changed));
-        self.row_swap(route, table, changed, said, move |world| {
+        self.row_swap(route, table, changed, said, made.redo(&was), move |world| {
             was.restore(world, table, &made)?;
             std::mem::swap(&mut was, &mut made);
             if let Some(draft) = &mut world.open.draft {
@@ -950,6 +969,7 @@ impl Encounters {
             table,
             &object,
             (words, label),
+            design::acts::Redo::NoWords,
             move |world| {
                 let (rows, _) = world.rows_mut(table)?;
                 let at = index(rows, &moved)?;

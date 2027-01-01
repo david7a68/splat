@@ -720,11 +720,12 @@ impl Encounters {
         self.end_session_route();
         self.keep_rolls(None);
         self.open.row_acts.move_copies(&mut self.acts);
-        let keep = self.open.kept()
-            || self.open.row_acts.last_step_for(None).is_some()
-            || self
-                .last_row_step(&self.open)
-                .is_some_and(|id| self.acts.pending_redo(id));
+        let keep =
+            self.open.kept()
+                || self.open.row_acts.last_step_for(None).is_some()
+                || self.open.draft.as_ref().is_some_and(|draft| {
+                    self.acts.owner_has_redo(&format!("roster:{}", draft.key))
+                });
         let mut old = self.open.id().filter(|_| keep).map(|id| {
             let mut was = std::mem::take(&mut self.open);
             was.creature = was.creature.filter(CreatureDraft::dirty);
