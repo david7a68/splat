@@ -3185,7 +3185,7 @@ impl CampaignDocument {
                     "Campaign settings changed on disk. {reload}, then save."
                 ));
             }
-            Self::with_metadata(&document.text, campaign, &document.campaign.old_names)?
+            Self::with_metadata(&document.text, campaign, Some(&document.campaign))?
         };
         Ok(crate::file_batch::Change::text(
             note_path(&campaign.path, &document.path)?,
@@ -3194,23 +3194,23 @@ impl CampaignDocument {
         ))
     }
 
-    /// `had` is the old names that `text` has.
-    fn with_metadata(text: &str, campaign: &Campaign, had: &[String]) -> Result<String, String> {
+    /// A rename and a link change own different lines, including lines the DM omitted.
+    fn with_metadata(text: &str, campaign: &Campaign, had: Option<&Campaign>) -> Result<String, String> {
         let optional =
             |value: &Option<String>| Some(value.clone().map_or(Value::Null, Value::String));
-        let fields = [
-            ("splat_name", Some(campaign.name.clone().into())),
-            (
-                DNDBEYOND_CAMPAIGN_ID,
-                optional(&campaign.dndbeyond_campaign_id),
-            ),
-            (
-                DNDBEYOND_CAMPAIGN_NAME,
-                optional(&campaign.dndbeyond_campaign_name),
-            ),
-        ];
+        let mut fields = Vec::new();
+        if had.is_none_or(|old| old.name != campaign.name) {
+            fields.push(("splat_name", Some(campaign.name.clone().into())));
+        }
+        let linking = had.is_none_or(|old| old.dndbeyond_campaign_id != campaign.dndbeyond_campaign_id);
+        if linking {
+            fields.push((DNDBEYOND_CAMPAIGN_ID, optional(&campaign.dndbeyond_campaign_id)));
+        }
+        if linking || had.is_some_and(|old| old.dndbeyond_campaign_name != campaign.dndbeyond_campaign_name) {
+            fields.push((DNDBEYOND_CAMPAIGN_NAME, optional(&campaign.dndbeyond_campaign_name)));
+        }
         let text = content::formats::patch_model(text, &fields)?;
-        if campaign.old_names == had {
+        if campaign.old_names == had.map_or(&[][..], |old| old.old_names.as_slice()) {
             return Ok(text);
         }
         with_old_names(&text, &campaign.old_names)
@@ -3234,7 +3234,7 @@ impl CampaignDocument {
             &Default::default(),
         )?
         .text;
-        let text = Self::with_metadata(&text, campaign, &[])?;
+        let text = Self::with_metadata(&text, campaign, None)?;
         let entry = Entry::parse("Campaign.md", &text)?;
         Self::from_entry(campaign.clone(), &entry, text, None)
     }

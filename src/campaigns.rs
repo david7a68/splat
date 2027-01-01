@@ -1269,6 +1269,10 @@ impl Campaigns {
             let after = self.data.campaigns.iter().find(|c| c.id == id);
             if before != after {
                 self.acts.changed(id);
+            }
+            if !before.zip(after).is_some_and(|(a, b)| {
+                a.path == b.path && a.name == b.name && a.old_names == b.old_names
+            }) {
                 self.forms.changed(id);
             }
             let link = |c: Option<&Campaign>| c.map(|c| c.dndbeyond_campaign_id.clone());
@@ -2276,6 +2280,30 @@ mod tests {
         assert_eq!(saved(&campaigns), "Ash");
         assert_eq!(undo(&mut campaigns), None);
         assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+        // The link and its cached name can each change without taking the local name's Undo.
+        campaigns
+            .write_link(north.id, Some("12".into()), Some("Sea".into()))
+            .unwrap();
+        campaigns.rename(north.id, "North", "Ash").unwrap();
+        campaigns
+            .cache_remote_name(north.id, "12", "Coast")
+            .unwrap();
+        assert!(
+            campaigns.forms.of(north.id).is_some(),
+            "refresh ended Undo rename"
+        );
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(saved(&campaigns), "North");
+        assert!(old(&campaigns).is_empty());
+        assert_eq!(
+            campaigns.all()[0].dndbeyond_campaign_name.as_deref(),
+            Some("Coast")
+        );
+        campaigns.rename(north.id, "North", "Ash").unwrap();
+        campaigns.write_link(north.id, None, None).unwrap();
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+
         // The DM can write the list too, or one name as a text. A rename leaves the rows there.
         let row = "\n  - 1492 # the first";
         for (by_hand, name, after) in [
