@@ -344,7 +344,14 @@ pub(crate) struct Rename {
     from: String,
     name: String,
     focus: bool,
-    refused: Option<String>,
+    save: RenameSave,
+}
+
+enum RenameSave {
+    Editing,
+    Refused(String),
+    /// Only Enter can replace the outside name that the warning identified.
+    Confirm(String),
 }
 
 /// Make the name a field, with its words selected.
@@ -354,7 +361,7 @@ pub(crate) fn start_rename(root: &mut SplatRoot, campaign: &Campaign) {
         from: campaign.name.clone(),
         name: campaign.name.clone(),
         focus: true,
-        refused: None,
+        save: RenameSave::Editing,
     });
 }
 
@@ -377,11 +384,15 @@ pub(crate) fn name(
     let focus = std::mem::take(&mut form.focus);
     let campaigns = &root.app.campaigns;
     let same = || campaigns.same_name(&form.name, Some(owner));
-    let warning = form.refused.clone().or_else(same);
+    let warning = match &form.save {
+        RenameSave::Editing => same(),
+        RenameSave::Refused(why) | RenameSave::Confirm(why) => Some(why.clone()),
+    };
+    let confirm = matches!(form.save, RenameSave::Confirm(_));
     let end = |save: bool| {
         kit::on_window_act(cx, move |root, window, cx| {
             if save {
-                save_name(root, true);
+                save_name(root, owner, true);
             } else {
                 root.pages.settings.rename = None;
             }
@@ -399,14 +410,16 @@ pub(crate) fn name(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             if let Some(form) = &mut root.pages.settings.rename {
                 form.name = words.to_owned();
-                form.refused = None;
+                if matches!(form.save, RenameSave::Refused(_)) {
+                    form.save = RenameSave::Editing;
+                }
             }
         }))
         .on_enter(end(true))
         .on_escape(end(false))
         .on_blur(kit::on_window_act(cx, |root, window, cx| {
             if window.is_window_active() {
-                save_name(root, false);
+                save_name(root, owner, false);
                 cx.notify();
             }
         }));
@@ -417,28 +430,38 @@ pub(crate) fn name(
         .max_w_full()
         .child(field)
         .children(warning)
+        .children(confirm.then(|| kit::help("Press Enter to replace that name or Escape to keep it.")))
         .into_any_element()
 }
 
 /// Save the name in the field. A refused name stays there with the reason. A press outside an empty
 /// field keeps the old name.
-fn save_name(root: &mut SplatRoot, enter: bool) {
-    let Some(mut form) = root.pages.settings.rename.take() else {
+fn save_name(root: &mut SplatRoot, owner: Uuid, enter: bool) {
+    let take = |form: &mut Rename| {
+        form.campaign == owner && (enter || matches!(form.save, RenameSave::Editing))
+    };
+    let Some(mut form) = root.pages.settings.rename.take_if(take) else {
         return;
     };
     let name = form.name.trim();
     if name == form.from || name.is_empty() && !enter {
         return;
     }
-    let locked = name_lock(root).map(str::to_owned);
+    let locked = name_lock(root);
     let campaigns = &mut root.app.campaigns;
-    let saved = locked.map_or_else(|| campaigns.rename(form.campaign, &form.from, name), Err);
+    let saved = locked.map_or_else(|| campaigns.rename(owner, &form.from, name), |why| Err(why.to_owned()));
     if let Err(why) = saved {
-        // The DM read the name that the file has now, so the next Enter takes its place.
-        if let Some(now) = campaigns.campaign(form.campaign) {
+        form.save = if locked.is_none() && !name.is_empty()
+            && let Some(now) = campaigns.campaign(owner)
+            && now.name != form.from
+        {
             form.from.clone_from(&now.name);
-        }
-        form.refused = Some(why);
+            RenameSave::Confirm(why)
+        } else if matches!(form.save, RenameSave::Confirm(_)) {
+            RenameSave::Confirm(format!("{why} The saved name is “{}”.", form.from))
+        } else {
+            RenameSave::Refused(why)
+        };
         root.pages.settings.rename = Some(form);
     }
 }

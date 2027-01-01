@@ -6896,7 +6896,7 @@ apply](#how-settings-apply) for saving.
   [first steps](#the-first-steps) of the campaign.
 - **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
   outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
-  and the next Enter takes its place.
+  and only the next Enter takes its place. Tab or a press outside leaves the choice open.
 - **A moved folder.** When the old file name is gone, show `Checking folder…` until the first check
   finishes. If a file needs repair, name its current path in the error, even when it changed
   while Splat was open. A failed check keeps the last good name, link and file copy. While the folder or its

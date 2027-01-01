@@ -391,6 +391,15 @@ fn a_campaign_gets_its_name_in_its_row() {
     shell.press("enter");
     shell.expect_words("Another program gave this campaign the name “Ash Coast”.");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), words);
+    shell.press("tab");
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        words,
+        "Tab cannot confirm a replacement"
+    );
+    shell.expect_words("Press Enter to replace that name or Escape to keep it.");
+    shell.click("Campaign name");
     shell.press("escape");
     shell.expect_unclipped("Active campaign: Ash Coast");
     shell.capture("settings__14-renamed-outside__1200x800");
@@ -1110,6 +1119,21 @@ fn campaign_rename_result_layout() {
                 shell.capture_step("settings-campaign-rename__about");
             }
             expect_settings_controls_clear(shell);
+            shell.choose_menu(&more, "Rename…");
+            shell.type_text("Mine");
+            let file = shell.campaign().path.join("Campaign.md");
+            let changed = std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("Emberfall revised", "Ash Coast");
+            shell.outside_change_of("Campaign.md", changed.as_bytes(), |root| {
+                root.app.campaigns.switcher_label() == "Ash Coast"
+            });
+            shell.press("enter");
+            shell.expect_unclipped("Campaign name");
+            shell.expect_words("Press Enter to replace that name or Escape to keep it.");
+            shell.capture_layout("settings-campaign-rename-conflict");
+            shell.press("enter");
+            assert_eq!(shell.campaign().name, "Mine");
             (visible, beside, width)
         },
     );
