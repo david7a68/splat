@@ -685,16 +685,16 @@ impl Campaigns {
         Ok((path, found?))
     }
 
-    /// Save the form. Answers the campaign as it was when the save also linked it.
-    pub fn commit_form(&mut self) -> Option<Campaign> {
+    /// True when the form opened and linked an existing campaign.
+    pub fn commit_form(&mut self) -> bool {
         self.form_error = None;
         self.save_form().unwrap_or_else(|error| {
             self.form_error = Some(error);
-            None
+            false
         })
     }
 
-    fn save_form(&mut self) -> Result<Option<Campaign>, String> {
+    fn save_form(&mut self) -> Result<bool, String> {
         if self.folder.campaign().is_none() {
             make_folder(self.fields.path.trim(), &self.data)?;
         }
@@ -728,10 +728,15 @@ impl Campaigns {
             data.campaigns.push(campaign);
         }
         data.active_campaign_id = Some(id);
-        self.persist(data)?;
+        let linked = linking.is_some();
+        if let Some(before) = linking {
+            self.save_link(data, before)?;
+        } else {
+            self.persist(data)?;
+        }
         self.close_form();
         self.form_open = false;
-        Ok(linking)
+        Ok(linked)
     }
 
     /// Give a campaign another name in place of `from`, the name that the DM saw.
@@ -783,6 +788,11 @@ impl Campaigns {
             return Err("The old names changed. Undo is not available.".into());
         }
         campaign.name = to.into();
+        self.save_metadata(data, undo)
+    }
+
+    /// Rename and Link each own only the lines they changed in one campaign.
+    fn save_metadata(&mut self, data: UserData, undo: Option<&Change>) -> Result<Option<Change>, String> {
         let mut changes = self.manifest_changes(&data)?;
         if let Some((undo, now)) = undo.zip(changes.first_mut()) {
             let [before, after, held] = [&undo.before, &undo.after, &now.before]
@@ -1393,9 +1403,41 @@ impl Campaigns {
             .iter_mut()
             .find(|c| c.id == id)
             .ok_or("That campaign is no longer in Splat.")?;
+        let before = c.clone();
         c.dndbeyond_campaign_id = remote;
         c.dndbeyond_campaign_name = name;
-        self.persist(data)
+        if c.dndbeyond_campaign_id == before.dndbeyond_campaign_id {
+            return self.persist(data);
+        }
+        self.save_link(data, before)
+    }
+
+    /// Both a direct choice and Open and link record the file they actually wrote.
+    fn save_link(&mut self, data: UserData, before: Campaign) -> Result<(), String> {
+        let wrote = self.save_metadata(data, None)?;
+        self.link_error = None;
+        let id = before.id;
+        let (Some(saved), Some(wrote)) = (self.campaign(id).cloned(), wrote) else {
+            return Ok(());
+        };
+        self.links.done(id, "Campaign link saved.", "Undo link campaign", move |page| {
+            let mut data = page.data.clone();
+            let current = data.campaigns.iter_mut().find(|c| c.id == id)
+                .filter(|c| c.dndbeyond_campaign_id == saved.dndbeyond_campaign_id)
+                .ok_or("The campaign link changed. Reload before undoing.")?;
+            // A refresh may have updated the label of this same link.
+            let mut undo = wrote.clone();
+            if current.dndbeyond_campaign_name != saved.dndbeyond_campaign_name {
+                let after = String::from_utf8_lossy(wrote.after.as_deref().unwrap_or_default());
+                let mut refreshed = saved.clone();
+                refreshed.dndbeyond_campaign_name.clone_from(&current.dndbeyond_campaign_name);
+                undo.after = Some(CampaignDocument::with_metadata(&after, &refreshed, Some(&saved))?.into_bytes());
+            }
+            current.dndbeyond_campaign_id.clone_from(&before.dndbeyond_campaign_id);
+            current.dndbeyond_campaign_name.clone_from(&before.dndbeyond_campaign_name);
+            page.save_metadata(data, Some(&undo)).map(drop)
+        });
+        Ok(())
     }
 
     pub(crate) fn cache_remote_name(
@@ -2236,6 +2278,36 @@ mod tests {
         assert!(campaigns.undo_campaign_write(&campaign, &write).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
     }
+    #[test]
+    fn undo_link_restores_omitted_properties_and_keeps_other_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(dir.path().join("settings.json"));
+        campaigns.add_folder("North", dir.path());
+        let id = campaigns.active_id().unwrap();
+        let file = dir.path().join("Campaign.md");
+        let original = std::fs::read_to_string(&file).unwrap();
+        let compact = original.replace("splat_dndbeyond_campaign_id: null\n", "")
+            .replace("splat_dndbeyond_campaign_name: null\n", "");
+        assert!(!compact.contains("splat_dndbeyond_campaign_"));
+        std::fs::write(&file, &compact).unwrap();
+        campaigns.reload_from_disk();
+        let mut account = crate::dndbeyond::DndBeyond::listed_for_test(&[("42", "Salt")]);
+        account.choose_link(&mut campaigns, Some("42".into()));
+        assert_eq!(campaigns.active_campaign().unwrap().dndbeyond_campaign_id.as_deref(), Some("42"));
+        campaigns.cache_remote_name(id, "42", "Coast").unwrap();
+        let undo = campaigns.links.of(id).unwrap().id;
+        let undo = |page: &mut Campaigns| design::acts::undo(page, |c| &mut c.links, undo);
+        let linked = std::fs::read_to_string(&file).unwrap();
+        let changed = linked.replace("Coast", "Outside");
+        assert_ne!(changed, linked);
+        std::fs::write(&file, &changed).unwrap();
+        assert!(undo(&mut campaigns).is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+        std::fs::write(&file, format!("{linked}\nWind from the east.\n")).unwrap();
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{compact}\nWind from the east.\n"));
+    }
+
     #[test]
     fn a_new_name_replaces_only_the_name_that_the_dm_saw() {
         let dir = tempfile::tempdir().unwrap();

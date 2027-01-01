@@ -671,10 +671,8 @@ pub(crate) fn commit(root: &mut SplatRoot) {
     if makes == AddAction::Add && root.app.campaigns.active_id() != open {
         root.app.page = crate::Page::Screen;
     }
-    if let Some(before) = linked {
-        let app = &mut root.app;
-        app.dndbeyond.record_link(&mut app.campaigns, before);
-        app.open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
+    if linked {
+        root.app.open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
     }
 }
 

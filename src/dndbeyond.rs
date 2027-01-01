@@ -332,34 +332,7 @@ impl DndBeyond {
         }
         let name = selected.as_deref().and_then(|id| self.remote(id));
         let name = name.map(|remote| remote.name.clone());
-        match local.write_link(campaign.id, selected, name) {
-            Ok(()) => self.record_link(local, campaign),
-            Err(error) => local.link_error = Some(error),
-        }
-    }
-
-    /// The open campaign has a new link. Undo puts back the link that it had in `before`.
-    pub fn record_link(&mut self, local: &mut Campaigns, before: Campaign) {
-        local.link_error = None;
-        let saved = local
-            .campaign(before.id)
-            .map(|c| c.dndbeyond_campaign_id.clone());
-        local.links.done(
-            before.id,
-            "Campaign link saved.",
-            "Undo link campaign",
-            move |page| {
-                let now = page.campaign(before.id);
-                if now.map(|c| c.dndbeyond_campaign_id.clone()) != saved {
-                    return Err("The campaign link changed. Reload before undoing.".into());
-                }
-                let (link, name) = (
-                    &before.dndbeyond_campaign_id,
-                    &before.dndbeyond_campaign_name,
-                );
-                page.write_link(before.id, link.clone(), name.clone())
-            },
-        );
+        local.link_error = local.write_link(campaign.id, selected, name).err();
     }
 }
 

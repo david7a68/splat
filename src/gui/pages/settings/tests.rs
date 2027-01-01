@@ -1923,6 +1923,12 @@ fn signed_in_remote_list_and_link() {
     shell.expect_unclipped("Undo link campaign");
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
+    let file = open.path.join("Campaign.md");
+    let compact = std::fs::read_to_string(&file).unwrap()
+        .replace("splat_dndbeyond_campaign_id: null\n", "")
+        .replace("splat_dndbeyond_campaign_name: null\n", "");
+    assert!(!compact.contains("splat_dndbeyond_campaign_"));
+    std::fs::write(&file, &compact).unwrap();
     let folder = open.path.to_string_lossy().into_owned();
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
@@ -1958,6 +1964,7 @@ fn signed_in_remote_list_and_link() {
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
 
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), compact);
     // This refresh was already in flight when the sign-in expired.
     shell.click_through(&["Campaign", "Link and folder"]);
     let reply = shell.update_app(|app| app.dndbeyond.request_for_test());

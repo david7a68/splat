@@ -3195,7 +3195,7 @@ impl CampaignDocument {
     }
 
     /// A rename and a link change own different lines, including lines the DM omitted.
-    fn with_metadata(text: &str, campaign: &Campaign, had: Option<&Campaign>) -> Result<String, String> {
+    pub(crate) fn with_metadata(text: &str, campaign: &Campaign, had: Option<&Campaign>) -> Result<String, String> {
         let optional =
             |value: &Option<String>| Some(value.clone().map_or(Value::Null, Value::String));
         let mut fields = Vec::new();
