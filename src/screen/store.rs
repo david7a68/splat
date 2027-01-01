@@ -395,13 +395,22 @@ impl Sides {
         let (Part::Tiles(now), Part::Tiles(other)) = (&self.now, &self.other) else {
             return None;
         };
-        let ([(key, Some((_, a)))], [(_, Some((_, b)))]) = (now.as_slice(), other.as_slice()) else {
+        let ([(key, Some((_, a)))], [(_, Some((_, b)))]) = (now.as_slice(), other.as_slice())
+        else {
             return None;
         };
-        let (a, b) = if a.tabs.len() >= b.tabs.len() { (a, b) } else { (b, a) };
+        let (a, b) = if a.tabs.len() >= b.tabs.len() {
+            (a, b)
+        } else {
+            (b, a)
+        };
         // Moving tabs changes the strip itself. Only an added, removed or
         // edited tab has a different value under its own ID.
-        let (at, tab) = a.tabs.iter().enumerate().find(|(at, tab)| b.tabs.get(*at) != Some(*tab))?;
+        let (at, tab) = a
+            .tabs
+            .iter()
+            .enumerate()
+            .find(|(at, tab)| b.tabs.get(*at) != Some(*tab))?;
         if a.tabs.len() == b.tabs.len() && b.tabs[at].id != tab.id {
             return None;
         }
@@ -1457,12 +1466,16 @@ impl DmScreen {
     /// An absent tab leaves a visible gap in its strip, unlike a hidden tab.
     pub(crate) fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
         parts(owner).all(|(grid, part)| {
-            let Some(tile) = part.strip_prefix('#') else { return true };
+            let Some(tile) = part.strip_prefix('#') else {
+                return true;
+            };
             let Some(shown) = shown else { return false };
             if grid != shown.grid.id {
                 return false;
             }
-            let Some((tile, tab)) = tile.split_once('\t') else { return true };
+            let Some((tile, tab)) = tile.split_once('\t') else {
+                return true;
+            };
             shown.grid.tile(tile).is_some_and(|held| {
                 let current = held.selected(kept.tab(shown.campaign, &shown.key(tile)));
                 held.tab(tab).is_none() || current.is_some_and(|shown| shown.id == tab)
