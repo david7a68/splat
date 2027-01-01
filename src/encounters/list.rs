@@ -1092,8 +1092,17 @@ impl Encounters {
         Ok((active, snapshot))
     }
 
+    /// A saved fight can arrive after the menu opens or after Undo. Reading
+    /// the campaign alone can reuse the old list when no note changed.
+    fn check_delete(&mut self, shown: &Shown) -> Result<(Campaign, &Snapshot), String> {
+        let (active, _) = self.read_shown(shown)?;
+        self.read_runs_again(&active);
+        self.check_removal(shown.id, &shown.name, &shown.path)?;
+        Ok((active, self.snapshot.as_ref().ok_or(STILL_READING)?))
+    }
+
     pub fn remove_note(&mut self, shown: Shown, plan: &NoteDeletion) -> Result<(), String> {
-        let (active, snapshot) = self.read_shown(&shown)?;
+        let (active, snapshot) = self.check_delete(&shown)?;
         let path = note_path(&active.path, &shown.path)?;
         let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
@@ -1125,9 +1134,7 @@ impl Encounters {
                     }
                     world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 } else {
-                    world.read_now()?;
-                    world.check_removal(shown.id, &shown.name, &shown.path)?;
-                    act = world.delete_again(shown.id, &shown.path, &act)?;
+                    act = world.delete_again(&shown, &act)?;
                     history = world.take_deleted_history(shown.id);
                 }
                 world.read_after_write();
@@ -1140,15 +1147,9 @@ impl Encounters {
 
     /// A permanent deletion was approved for one attempt only. Ask again
     /// through the normal Delete command if the disk still has no Trash.
-    fn delete_again(
-        &self,
-        id: Uuid,
-        path: &str,
-        note: &DeletedNote,
-    ) -> Result<DeletedNote, String> {
-        let active = self.active.as_ref().ok_or(STILL_READING)?;
-        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        snapshot.check_destination(path)?;
+    fn delete_again(&mut self, shown: &Shown, note: &DeletedNote) -> Result<DeletedNote, String> {
+        let (active, snapshot) = self.check_delete(shown)?;
+        let (id, path) = (shown.id, shown.path.as_str());
         let files = disk::Files::new(&active.path, snapshot)?;
         if let Some(other) = files.claiming(id).iter().find(|other| *other != path) {
             return Err(format!("{other} also uses the identity of {path}."));

@@ -4951,6 +4951,45 @@ fn a_removed_note_comes_back_and_never_over_another() {
         data: Some(home.path().into()),
         top: None,
     });
+    // Sync brings a saved fight back between Undo and Redo, before the next poll.
+    let mut desk = Desk::arena();
+    let (fight, _) = desk.paused();
+    let saved = fs::read(&fight).unwrap();
+    fs::remove_file(&fight).unwrap();
+    desk.page.read_runs_again(&desk.active);
+    desk.page.back();
+    desk.read();
+    let before = desk.text(ARENA);
+    let ledger = desk.ledger();
+    let at = ledger.row_of(&format!("encounter:{ARENA}")).unwrap();
+    let RowKind::Ready { note, .. } = &ledger.rows[at].kind else {
+        panic!("the saved encounter");
+    };
+    fs::write(&fight, &saved).unwrap();
+    desk.page
+        .list_act(ListAction::Remove(note.clone()), &desk.active);
+    assert!(
+        desk.page
+            .take_refusal()
+            .is_some_and(|why| why.contains("saved fights")),
+        "Delete must recheck saved fights before removing Arena"
+    );
+    assert_eq!(desk.text(ARENA), before);
+    assert_eq!(fs::read(&fight).unwrap(), saved);
+    fs::remove_file(&fight).unwrap();
+    desk.page
+        .list_act(ListAction::Remove(note.clone()), &desk.active);
+    assert!(!desk.holds(ARENA));
+    assert_eq!(desk.undo("Undo delete encounter Arena"), None);
+    fs::write(&fight, &saved).unwrap();
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("saved fights")),
+        "Redo must recheck saved fights before removing Arena"
+    );
+    assert_eq!(desk.text(ARENA), before);
+    assert_eq!(fs::read(&fight).unwrap(), saved);
+
     let (mut desk, _) = Desk::arena_with_owl();
     desk.saves();
     let original = desk.text(ARENA);
