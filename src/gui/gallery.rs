@@ -1043,7 +1043,7 @@ fn controls<V: Host>(
     let error = kit::secondary_text(kit::markdown::image_error(map));
     let skipped = kit::Message::new(
         kit::Tone::Warning,
-        "Splat skipped 1 image (“Bridge.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
+        "Splat skipped 2 images (“Bridge.png”, “Pier.png”) for “Locations/Quay.md”. The previous import was still in progress. Try again.",
     );
     let page = page.child(
         example

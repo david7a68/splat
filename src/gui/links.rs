@@ -741,40 +741,48 @@ fn image_name(image: &kit::NewImage) -> Option<String> {
     }
 }
 
-/// A report keeps only the file name of a single image, never its source folder or bytes.
+/// Keep a few file names per reason, never their source folders or bytes.
 #[derive(Default)]
 struct Images {
     count: usize,
-    name: Option<String>,
+    names: Vec<String>,
 }
 
 impl Images {
+    const LIMIT: usize = 3;
+
     fn of(images: &[kit::NewImage]) -> Self {
         Self {
             count: images.len(),
-            name: match images {
-                [image] => image_name(image),
-                _ => None,
-            },
+            names: images
+                .iter()
+                .filter_map(image_name)
+                .take(Self::LIMIT)
+                .collect(),
         }
     }
 
     fn add(&mut self, images: &Self) {
         self.count += images.count;
-        self.name = if self.count == 1 {
-            images.name.clone()
-        } else {
-            None
-        };
+        let room = Self::LIMIT - self.names.len();
+        self.names.extend(images.names.iter().take(room).cloned());
     }
 
     fn description(&self, unnamed: &str) -> String {
         let count = crate::design::count(self.count, "image", "images");
-        match &self.name {
-            Some(name) => format!("{count} (“{name}”)"),
-            None if self.count == 1 => format!("{count}{unnamed}"),
-            None => count,
+        if self.names.is_empty() {
+            return if self.count == 1 {
+                format!("{count}{unnamed}")
+            } else {
+                count
+            };
         }
+        let names = self.names.join("”, “");
+        let rest = match self.count - self.names.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!("{count} (“{names}”{rest})")
     }
 }
 
@@ -1746,6 +1754,45 @@ mod tests {
     use super::*;
     use crate::fixtures::Seed;
     use crate::gui::harness::{Exit, Shell};
+
+    #[test]
+    fn a_busy_import_names_the_skipped_files_in_drop_order() {
+        use kit::NewImage::{File, Pasted};
+        let mut imports = ImageImport::default();
+        let mut request = |images: &[kit::NewImage]| {
+            imports.start(
+                Uuid::nil(),
+                Path::new("Quay.md"),
+                ImagePlace::Panel,
+                (),
+                images,
+            )
+        };
+        let file = |name| File(Path::new("Private").join(name));
+        let _first = request(&[file("Ford.png")]).unwrap();
+        let warning = |names| {
+            format!(
+                "Splat skipped {names} for “Quay.md”. The previous import was still in progress. Try again."
+            )
+        };
+        assert_eq!(
+            request(&[file("Bridge.png")]).err().unwrap(),
+            warning("1 image (“Bridge.png”)")
+        );
+        assert_eq!(
+            request(&[file("Pier.png")]).err().unwrap(),
+            warning("2 images (“Bridge.png”, “Pier.png”)")
+        );
+        let batch = [
+            file("Mill.png"),
+            file("Boat.png"),
+            Pasted { bytes: vec![1] },
+        ];
+        assert_eq!(
+            request(&batch).err().unwrap(),
+            warning("5 images (“Bridge.png”, “Pier.png”, “Mill.png” and 2 more)")
+        );
+    }
 
     #[test]
     fn two_cards_and_one_missing_host() {
