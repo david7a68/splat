@@ -191,6 +191,14 @@ impl Open {
         draft.chain(self.group.iter_mut().map(|doc| (doc.key, doc.lists())))
     }
 
+    fn keep_rolls(&mut self, rolls: &mut Rolls, file: Option<Uuid>) {
+        for (_, list) in self.lists() {
+            if file.is_none_or(|id| id == list.0) {
+                keep_list(rolls, list);
+            }
+        }
+    }
+
     pub(super) fn dirty(&self, snapshot: Option<&Snapshot>) -> bool {
         self.draft.as_ref().is_some_and(|d| d.dirty(snapshot))
             || self.group.as_ref().is_some_and(Doc::dirty)
@@ -407,10 +415,12 @@ impl Encounters {
         }
     }
 
-    fn set_aside(&mut self, id: Uuid, open: Open) {
+    fn set_aside(&mut self, id: Uuid, mut open: Open) {
         if open.kept() {
             self.park(id, open);
         } else {
+            // A clean editor can disappear now or when its last row step expires.
+            open.keep_rolls(&mut self.rolls, None);
             self.drafts.forget_title(&open);
             if self.last_row_step(&open).is_some() {
                 self.clean_history.insert(id, open);
@@ -423,7 +433,16 @@ impl Encounters {
     /// A list deletion takes only the history of the deleted file. A surviving
     /// group can still open on its own until its encounter returns.
     pub(super) fn take_deleted_history(&mut self, id: Uuid) -> Option<Open> {
-        if let Some(mut removed) = self.clean_history.remove(&id) {
+        let editor = if self.open.id() == Some(id) {
+            self.open.row_acts.move_copies(&mut self.acts);
+            let old = std::mem::take(&mut self.open);
+            self.leave();
+            Some(old)
+        } else {
+            self.take_parked(id)
+        };
+        if let Some(mut removed) = editor {
+            self.drafts.forget_title(&removed);
             if let Some(draft) = &removed.draft {
                 self.acts
                     .move_owner(format!("roster:{}", draft.key), &mut removed.row_acts);
@@ -436,10 +455,10 @@ impl Encounters {
             return Some(removed);
         }
         let owner = self
-            .waiting
-            .iter()
-            .chain(&self.clean_history)
-            .find_map(|(&owner, open)| open.owns_card(id).then_some(owner))?;
+            .editors()
+            .chain(self.clean_history.values())
+            .find(|open| open.groups().any(|group| group.id == id))?
+            .id()?;
         self.with_editor(owner, |page| page.open.take_card(id))
             .flatten()
     }
@@ -449,6 +468,18 @@ impl Encounters {
             removed
                 .row_acts
                 .move_owner(format!("roster:{}", draft.key), &mut self.acts);
+        }
+        // A visible parent may already have read its groups while this file
+        // was absent. Return the card and its history to that same editor.
+        if let Some(draft) = &mut self.open.draft
+            && !draft.groups.iter().any(|card| card.id == id)
+            && let Some(group) = removed.group.take_if(|group| group.belongs_to(draft.id))
+        {
+            removed
+                .row_acts
+                .move_owner(group.key, &mut self.open.row_acts);
+            draft.restore_card(group, &[]);
+            return;
         }
         self.set_aside(id, removed);
     }
@@ -853,12 +884,7 @@ impl Encounters {
 
     /// Set aside rolls for the file being replaced, or for the whole editor on close or reload.
     pub(super) fn keep_rolls(&mut self, file: Option<Uuid>) {
-        for (_, list) in self.open.lists() {
-            if file.is_some_and(|file| file != list.0) {
-                continue;
-            }
-            keep_list(&mut self.rolls, list);
-        }
+        self.open.keep_rolls(&mut self.rolls, file);
     }
 
     pub(super) fn take_rolls(&mut self) {

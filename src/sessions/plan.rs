@@ -34,6 +34,13 @@ use uuid::Uuid;
 
 pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTarget as Target};
 
+/// One pending request. The step keeps its file until the ledger confirms success.
+pub(super) struct RunUndo {
+    order: crate::design::ResultOrder,
+    target: RunTarget,
+    held: Rc<std::cell::RefCell<Option<DeletedRun>>>,
+}
+
 /// A press in the plan that another page answers.
 #[derive(Clone, Debug)]
 pub enum PlanAct {
@@ -1744,12 +1751,27 @@ impl Sessions {
             Err(why) => return self.acts.refuse(why),
         };
         self.asks.push(Ask::ReadRuns);
-        self.acts.done(
-            target.path.display(),
-            deleted.message(),
-            deleted.undo(),
+        let order = crate::design::ResultOrder::step(crate::design::HasUndo::Now);
+        let words = deleted.message();
+        let label = deleted.undo();
+        let held = Rc::new(std::cell::RefCell::new(Some(deleted)));
+        let target = target.clone();
+        self.acts.swap_at(
+            order,
+            target.path.display().to_string(),
+            words,
+            label,
+            crate::design::acts::Redo::NoWords,
             move |sessions| {
-                deleted.restore()?;
+                if sessions.run_undo.is_some() {
+                    return Err("Wait for the saved fight to finish changing.".into());
+                }
+                sessions.acts.wait(order);
+                sessions.run_undo = Some(RunUndo {
+                    order,
+                    target: target.clone(),
+                    held: held.clone(),
+                });
                 sessions.asks.push(Ask::ReadRuns);
                 Ok(())
             },
@@ -1757,6 +1779,21 @@ impl Sessions {
         if let Some(session) = self.selected {
             self.acts.owned_by(session);
         }
+    }
+
+    /// The session owns the result. Encounters owns the file and the open fight.
+    pub fn answer_run_undo(
+        &mut self,
+        exchange: impl FnOnce(&RunTarget, &mut Option<DeletedRun>) -> Result<(), String>,
+    ) -> bool {
+        let Some(request) = self.run_undo.take() else {
+            return false;
+        };
+        if self.acts.applied(request.order).is_some() {
+            let answer = exchange(&request.target, &mut request.held.borrow_mut());
+            self.record_identity_answer(request.order, answer);
+        }
+        true
     }
 
     /// Why a run that the plan asked for did not open.

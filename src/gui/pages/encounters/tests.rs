@@ -2675,20 +2675,35 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert!(source.contains("splat_key") && source.contains("repeatable"));
     assert!(!copy.contains("splat_key") && !copy.contains("repeatable"));
     assert!(copy.contains("- Iron key") && copy.contains("\nsplat_origin: "));
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_ended_run("Shrine of Cinders copy", true);
+    // Sync adds a real ended fight after the copy opens. A fresh folder read
+    // must see it, even though no Markdown changed.
+    let (folder, participants) = shell.read_app(|app| {
+        let run = app.encounters.run().unwrap();
+        let folder = run.path().unwrap().parent().unwrap().to_owned();
+        (folder, run.state().participants.clone())
     });
+    let fight = crate::encounter_run::write_ended_run(
+        shell.campaign().id,
+        &folder,
+        "Shrine of Cinders copy",
+        crate::content_workspace::note_id(&copy).unwrap(),
+        "Won",
+        participants,
+        &copy,
+    )
+    .unwrap();
+    let synced = folder.join(format!("{}.json", fight.id));
+    let bytes = std::fs::read(&synced).unwrap();
     shell.click("Undo copy encounter Shrine of Cinders copy");
     assert!(encounters.join("Shrine of Cinders copy.md").exists(),);
     let why = "Shrine of Cinders copy stays. Its saved fights keep it. Delete them first.";
     assert!(shell.has_text(|words| words.starts_with(why)));
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_ended_run("Shrine of Cinders copy", false);
-    });
+    assert_eq!(std::fs::read(&synced).unwrap(), bytes);
+    std::fs::remove_file(synced).unwrap();
     shell.click("id:encounter-back");
     ready(&mut shell);
+    // The ended fight put its source in History. Duplicate the original in Ready.
+    shell.click_starting("Ready to run ");
     duplicate(&mut shell);
     assert_eq!(
         shell.draft_name(),

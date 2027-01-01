@@ -840,10 +840,25 @@ fn a_saved_run_is_deleted_from_its_row() {
     assert!(!path.exists());
     shell.expect_no_target("Resume fight: Bridge Ambush", "its run is gone");
     let undo = shell.target_starting("Undo delete fight “Bridge Ambush”");
+    let deletion = shell.read_app(|app| app.sessions.acts.of(path.display()).unwrap().id);
     let mine = shell.selected_session();
     new_session(&mut shell, "The Ford");
     shell.expect_no_target(&undo, "the result of another session");
     shell.open_session(mine);
+    // Recent actions leaves the keyboard where it was. Give the plan the key
+    // before Undo so the new session’s note cannot take Redo.
+    let menu = "Add a fight";
+    shell.click(menu);
+    shell.press("escape");
+    shell.click_through(&["Recent actions", &undo]);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    shell.expect_unclipped("Resume fight: Bridge Ambush");
+    shell.expect_focus(menu);
+    assert!(shell.read_app(|app| app.sessions.acts.pending_redo(deletion)));
+    shell.press("ctrl-shift-z");
+    assert!(!path.exists(), "Redo removes the same saved fight");
+    shell.expect_no_target("Resume fight: Bridge Ambush", "the save is gone again");
+    // Creating The Ford is still newer than the deletion.
     shell.click_through(&["Recent actions", &undo]);
     assert_eq!(fs::read(&path).unwrap(), original);
     shell.expect_unclipped("Resume fight: Bridge Ambush");

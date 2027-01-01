@@ -207,6 +207,7 @@ pub struct Sessions {
     #[cfg(any(test, feature = "test-support"))]
     hold_old_write: Option<std::sync::mpsc::Receiver<()>>,
     identity_undo: Option<files::IdentityUndo>,
+    run_undo: Option<plan::RunUndo>,
     /// A late Undo or Redo refusal for the window when the Session results are hidden.
     pub identity_refusal: Option<String>,
     /// The last Save wrote the folder that the field shows.
@@ -531,6 +532,7 @@ impl Sessions {
         self.old_write = Default::default();
         self.index_change = Default::default();
         self.identity_undo = None;
+        self.run_undo = None;
         self.identity_refusal = None;
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;

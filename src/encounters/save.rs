@@ -453,6 +453,22 @@ impl Encounters {
         }));
         // Save fixed the file print. Move rolls with a group leaving this editor.
         let own = draft.id;
+        // The first save of an encounter already holds the whole batch. On
+        // later saves each new group owns only the file that it introduced.
+        let mut creations = Vec::new();
+        if !new {
+            let made: HashMap<_, _> = act
+                .files()
+                .iter()
+                .filter(|file| file.before.is_none())
+                .map(|file| (&file.path, file))
+                .collect();
+            for group in &draft.groups {
+                if let Some(file) = made.get(&campaign.path.join(&group.path)) {
+                    creations.push((group.clone(), FileAct::completed(vec![(**file).clone()])));
+                }
+            }
+        }
         draft.groups.retain_mut(|group| {
             if group.belongs_to(own) {
                 return true;
@@ -484,6 +500,9 @@ impl Encounters {
         if let Some((id, name, path)) = made {
             self.created(id, name, path, act);
         }
+        for (group, act) in creations {
+            self.created_group(group, act);
+        }
         if let Some(order) = order {
             for (group, note) in removed {
                 self.deleted_group(own, group, note, order.clone());
@@ -507,7 +526,8 @@ impl Encounters {
         let old = group.baseline.is_some().then(|| group.saved_form());
         let was = old.filter(|old| old.more.encounter.is_none());
         let was = was.map(|old| old.name.trim().to_owned());
-        write(vec![group.change(&campaign, Some(&text))?], Vec::new(), &[])?;
+        let new = group.baseline.is_none();
+        let (act, _) = write(vec![group.change(&campaign, Some(&text))?], Vec::new(), &[])?;
         group.is_saved(text, snapshot);
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
@@ -525,6 +545,10 @@ impl Encounters {
             && !snapshot.group_names.taken(&old, id)
         {
             self.asks.push(Ask::GroupRenamed(old, name));
+        }
+        if new {
+            let made = group.clone();
+            self.created_group(made, act);
         }
         Ok(())
     }

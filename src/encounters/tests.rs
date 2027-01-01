@@ -532,6 +532,12 @@ impl Desk {
         );
     }
 
+    #[track_caller]
+    fn redo_ledger(&mut self) -> Option<String> {
+        let step = self.page.acts.next(true).expect("the ledger kept its Redo");
+        acts::undo(&mut self.page, |page| &mut page.acts, step.id)
+    }
+
     /// Press the Undo of this label. The answer is why it did nothing.
     #[track_caller]
     fn undo(&mut self, label: &str) -> Option<String> {
@@ -627,6 +633,11 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
         "{why}"
     );
     desk.remove(other);
+    // The picker has rolled, but the DM has not added either result to the note.
+    let scout = desk.draft().rows[0].key.clone();
+    let guard = desk.group().rows[0].key.clone();
+    desk.page.set_typed(&scout, ROLL, Some("coins".into()));
+    desk.page.set_typed(&guard, ROLL, Some("rings".into()));
     assert_eq!(desk.undo("Undo create Arena"), None);
     assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
     desk.owl_stays_for_undo();
@@ -636,6 +647,14 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
         None
     );
     assert!(desk.text(RIVALS).contains("Owl"));
+    desk.open(ARENA);
+    let scout = desk.draft().rows[0].key.clone();
+    let guard = desk.group().rows[0].key.clone();
+    assert_eq!(
+        [scout, guard].map(|key| desk.page.typed(&key, ROLL)),
+        [Some("coins"), Some("rings")],
+        "pending rolls for the encounter and its saved group"
+    );
     assert_eq!(desk.undo("Undo create Arena"), None);
     desk.page.new_group();
     desk.page.rename("Other work");
@@ -2716,8 +2735,14 @@ fn deleting_a_group_or_its_parent_releases_the_parked_card() {
         let group = desk.group().id;
         let original = desk.text(path);
         let removed = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+        let step = desk.page.open.row_acts.next(false).unwrap().id;
+        desk.page.back();
+        // Typing ends keyboard Undo in the other draft only.
+        desk.page.new_encounter();
+        desk.page.rename("Watch");
         desk.page.back();
         desk.read();
+        assert_eq!(desk.page.row_step(false, false).map(|s| s.id), Some(step));
         let ledger = desk.ledger();
         let at = ledger.row_of(&row).unwrap();
         let note = match &ledger.rows[at].kind {
@@ -2750,6 +2775,43 @@ fn deleting_a_group_or_its_parent_releases_the_parked_card() {
         desk.page.back();
         assert_eq!(desk.undo(undo), None);
         assert_eq!(desk.text(path), original);
+        assert_eq!(
+            desk.page.row_step(false, false).map(|s| s.id),
+            Some(step),
+            "restoring {path} must keep the removed row in keyboard history"
+        );
+        desk.open(ARENA);
+        set_test_trash(TestTrash {
+            data: Some(home.path().into()),
+            top: None,
+        });
+        assert_eq!(desk.redo_ledger(), None);
+        set_test_trash(Default::default());
+        assert!(!desk.holds(path));
+        if path == ARENA {
+            assert!(
+                !desk.page.editor_open(),
+                "Redo left the deleted editor open"
+            );
+        } else {
+            assert!(
+                desk.group_names().is_empty(),
+                "Redo left the deleted card open"
+            );
+            // Render the open encounter once while the group file is gone.
+            desk.page.read_owned_groups();
+            assert!(desk.group_names().is_empty());
+        }
+        assert_eq!(desk.undo(undo), None);
+        assert_eq!(desk.text(path), original);
+        if path == RIVALS {
+            desk.page.read_owned_groups();
+            assert_eq!(
+                desk.group_names(),
+                ["Rivals"],
+                "Undo must update open Arena"
+            );
+        }
         desk.open(ARENA);
         assert_eq!(desk.back(), None);
         assert_eq!(desk.group().rows[1], removed);
@@ -4148,6 +4210,96 @@ fn the_plan_reserves_fight_and_group_names_before_the_next_read() {
 }
 
 #[test]
+fn group_creation_checks_the_plan_and_exchanges_only_its_own_file() {
+    use splat_session_records::encounters::PlanForm;
+    let mut desk = Desk::patrol();
+    let path = "Encounter Groups/Patrol.md";
+    let original = desk.text(path);
+    let mut plans = PlannedIn::default();
+    plans.put(
+        Uuid::new_v4(),
+        1,
+        Path::new("Plan.md"),
+        vec![PlanForm::Links(vec![path.into()])].into(),
+    );
+    desk.page.plans_read(&Revised::new(plans));
+    let undo = "Undo create group Patrol";
+    assert!(
+        desk.page
+            .acts
+            .newest_first()
+            .any(|step| step.undo.as_deref() == Some(undo)),
+        "Save group must leave its own Undo"
+    );
+    assert!(desk.undo(undo).is_some_and(|why| why.contains("plan")));
+    assert_eq!(desk.text(path), original);
+    desk.page.plans_read(&Revised::new(PlannedIn::default()));
+    let scout = desk.alone().rows[0].key.clone();
+    desk.page.set_typed(&scout, ROLL, Some("gems".into()));
+    assert_eq!(desk.undo(undo), None);
+    assert!(!desk.holds(path));
+    assert!(!desk.page.editor_open());
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.text(path), original);
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    let scout = desk.alone().rows[0].key.clone();
+    assert_eq!(desk.page.typed(&scout, ROLL), Some("gems"));
+    assert_eq!(desk.undo(undo), None);
+    desk.write("Sync.md", &original);
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("Sync.md"))
+    );
+    assert_eq!(desk.text("Sync.md"), original);
+    assert!(!desk.holds(path));
+
+    let mut desk = Desk::arena();
+    desk.draft().notes.loaded("Save this with the group.");
+    desk.page.start_owned_group(None);
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    let card = desk.draft().groups.last_mut().unwrap();
+    card.name = "Relief".into();
+    card.notes.loaded("Keep these words.");
+    let key = card.key;
+    desk.saves();
+    let path = "Encounter Groups/Relief.md";
+    let words = desk.text(path);
+    let saved = desk.text(ARENA);
+    // Only the removal history holds the words of this extra row.
+    let first = desk.draft().groups[1].rows[0].key.clone();
+    desk.page.duplicate_row(&first);
+    let extra = desk.draft().groups[1].rows[1].key.clone();
+    desk.page.change(&extra, |values| {
+        values.note = Some("Wait for the second bell.".into())
+    });
+    let removed = desk.page.row(&extra).unwrap().clone();
+    desk.page.remove_row(&extra);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    assert!(!desk.page.open.kept());
+    desk.group().notes.loaded("Keep the first card.");
+    assert_eq!(desk.undo("Undo create group Relief"), None);
+    assert_eq!(desk.group_names(), ["Rivals"]);
+    assert_eq!(desk.text(ARENA), saved);
+    assert!(!desk.holds(path));
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.group_names(), ["Rivals", "Relief"]);
+    assert_eq!(desk.draft().groups[1].key, key);
+    assert_eq!(desk.draft().groups[1].notes.as_str(), "Keep these words.");
+    assert_eq!(desk.group().notes.as_str(), "Keep the first card.");
+    assert_eq!(desk.text(path), words);
+    assert_eq!(desk.text(ARENA), saved);
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|act| act.id),
+        Some(step),
+        "Redo must restore the row history of Relief"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.draft().groups[1].rows[1], removed);
+    assert_eq!(desk.group().notes.as_str(), "Keep the first card.");
+}
+
+#[test]
 fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";
@@ -4790,6 +4942,27 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
 }
 
 #[test]
+fn keep_in_ready_exchanges_only_the_listed_file() {
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    desk.page.back();
+    let original = desk.text(ARENA);
+    desk.page.list_act(ListAction::KeepReady(id), &desk.active);
+    let kept = desk.text(ARENA);
+    assert_ne!(kept, original);
+    let undo = "Undo change to Ready status for Arena";
+    assert_eq!(desk.undo(undo), None);
+    assert_eq!(desk.text(ARENA), original);
+    assert_eq!(desk.redo_ledger(), None);
+    assert_eq!(desk.text(ARENA), kept);
+    assert_eq!(desk.undo(undo), None);
+    let outside = format!("{original}Another note.");
+    desk.write(ARENA, &outside);
+    assert!(desk.redo_ledger().is_some());
+    assert_eq!(desk.text(ARENA), outside);
+}
+
+#[test]
 fn a_removed_note_comes_back_and_never_over_another() {
     use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
     let home = tempfile::tempdir().unwrap();
@@ -4797,6 +4970,45 @@ fn a_removed_note_comes_back_and_never_over_another() {
         data: Some(home.path().into()),
         top: None,
     });
+    // Sync brings a saved fight back between Undo and Redo, before the next poll.
+    let mut desk = Desk::arena();
+    let (fight, _) = desk.paused();
+    let saved = fs::read(&fight).unwrap();
+    fs::remove_file(&fight).unwrap();
+    desk.page.read_runs_again(&desk.active);
+    desk.page.back();
+    desk.read();
+    let before = desk.text(ARENA);
+    let ledger = desk.ledger();
+    let at = ledger.row_of(&format!("encounter:{ARENA}")).unwrap();
+    let RowKind::Ready { note, .. } = &ledger.rows[at].kind else {
+        panic!("the saved encounter");
+    };
+    fs::write(&fight, &saved).unwrap();
+    desk.page
+        .list_act(ListAction::Remove(note.clone()), &desk.active);
+    assert!(
+        desk.page
+            .take_refusal()
+            .is_some_and(|why| why.contains("saved fights")),
+        "Delete must recheck saved fights before removing Arena"
+    );
+    assert_eq!(desk.text(ARENA), before);
+    assert_eq!(fs::read(&fight).unwrap(), saved);
+    fs::remove_file(&fight).unwrap();
+    desk.page
+        .list_act(ListAction::Remove(note.clone()), &desk.active);
+    assert!(!desk.holds(ARENA));
+    assert_eq!(desk.undo("Undo delete encounter Arena"), None);
+    fs::write(&fight, &saved).unwrap();
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("saved fights")),
+        "Redo must recheck saved fights before removing Arena"
+    );
+    assert_eq!(desk.text(ARENA), before);
+    assert_eq!(fs::read(&fight).unwrap(), saved);
+
     let (mut desk, _) = Desk::arena_with_owl();
     desk.saves();
     let original = desk.text(ARENA);
@@ -4895,6 +5107,15 @@ fn a_removed_note_comes_back_and_never_over_another() {
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
     assert!(!trashed.exists());
+    assert_eq!(desk.redo_ledger(), None);
+    assert!(!desk.holds(path));
+    assert_eq!(fs::read_to_string(&trashed).unwrap(), synced);
+    assert_eq!(desk.undo("Undo delete group Patrol"), None);
+    assert_eq!(desk.text(path), synced);
+    let outside = format!("{synced}New words.");
+    desk.write(path, &outside);
+    assert!(desk.redo_ledger().is_some());
+    assert_eq!(desk.text(path), outside);
 
     // Splat makes another note at the path and takes it back before the Undo.
     for (mut desk, noun, source, copy) in [
@@ -4903,6 +5124,12 @@ fn a_removed_note_comes_back_and_never_over_another() {
             "group",
             "Encounter Groups/Patrol.md",
             "Encounter Groups/Patrol copy.md",
+        ),
+        (
+            Desk::arena(),
+            "group",
+            RIVALS,
+            "Encounter Groups/Rivals copy.md",
         ),
         (
             Desk::arena(),
@@ -4938,11 +5165,41 @@ fn a_removed_note_comes_back_and_never_over_another() {
         desk.read();
         duplicate(&mut desk);
         let name = Path::new(copy).file_stem().unwrap().to_str().unwrap();
-        assert_eq!(desk.undo(&format!("Undo copy {noun} {name}")), None);
+        let copied = desk.text(copy);
+        let label = format!("Undo copy {noun} {name}");
+        assert_eq!(desk.undo(&label), None);
+        assert!(!desk.holds(copy));
+        if source == RIVALS {
+            desk.open(ARENA);
+            assert_eq!(desk.group_names(), ["Rivals"]);
+        }
+        assert_eq!(desk.redo_ledger(), None);
+        assert_eq!(desk.text(copy), copied);
+        if source == RIVALS {
+            desk.read();
+            assert_eq!(desk.group_names(), ["Rivals", "Rivals copy"]);
+        }
+        assert_eq!(desk.undo(&label), None);
         assert!(!desk.holds(copy));
         assert_eq!(desk.undo(&format!("Undo delete {noun} {name}")), None);
         assert_eq!(desk.text(copy), words);
     }
+
+    // A confirmation belongs only to the deletion the DM saw.
+    set_test_trash(Default::default());
+    desk.read();
+    let note = shown(&mut desk);
+    let plan = note.deletion(&active).unwrap();
+    assert!(plan.needs_confirmation());
+    desk.page.remove_note(note, &plan.confirmed()).unwrap();
+    assert!(!desk.holds(path));
+    assert_eq!(desk.undo("Undo delete group Patrol"), None);
+    assert_eq!(desk.text(path), outside);
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("no Trash"))
+    );
+    assert_eq!(desk.text(path), outside);
 }
 
 impl Desk {
@@ -5947,6 +6204,17 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
     assert_eq!(desk.undo(&undo), None);
     assert_eq!(fs::read(&run.path).unwrap(), kept);
     assert_eq!(desk.page.saved_runs().paused().count(), 1);
+    assert_eq!(desk.redo_ledger(), None);
+    assert!(!run.path.exists());
+    assert_eq!(desk.page.saved_runs().paused().count(), 0);
+    assert_eq!(desk.undo(&undo), None);
+    assert_eq!(fs::read(&run.path).unwrap(), kept);
+    let copy = run.path.with_file_name("sync copy.json");
+    fs::write(&copy, &kept).unwrap();
+    assert!(desk.redo_ledger().is_some());
+    for path in [copy, run.path] {
+        assert_eq!(fs::read(path).unwrap(), kept);
+    }
 }
 
 #[test]

@@ -1373,7 +1373,10 @@ impl Splat {
                 }
             }
             Ask::ReadRuns => {
-                if let Some(campaign) = active {
+                let exchanged = self
+                    .sessions
+                    .answer_run_undo(|target, held| self.encounters.exchange_run(target, held));
+                if !exchanged && let Some(campaign) = active {
                     self.encounters.read_runs_again(&campaign);
                 }
             }
