@@ -2968,7 +2968,7 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
         why,
         "NPCs/Hob.md stays because the unfinished scene “[[Hob]]” in Session 13 (Sessions/13.md) links to it. Remove the link in Scene, then try Redo again. You can also copy the text from Recent actions."
     );
-    assert_eq!(desk.files.acts.next(true).unwrap().id, redo);
+    assert_eq!(desk.files.acts.refused_redo().unwrap().id, redo);
     let (id, _, copy, _) = desk.files.acts.copies().next().unwrap();
     assert_eq!((id, copy.as_ref()), (redo, "Rook"));
     assert_eq!(
@@ -2976,7 +2976,7 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
         files.map(|(_, words)| words)
     );
     texts.set_drafts(Vec::new());
-    assert_eq!(desk.key_file(true), None);
+    desk.undo_act(redo).unwrap();
     desk.load();
     assert!(!desk.exists(HOB) && desk.exists("NPCs/Rook.md"));
     assert_eq!(desk.read("Sessions/12.md"), "Met [[Rook]].\n");
