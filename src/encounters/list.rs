@@ -1094,15 +1094,16 @@ impl Encounters {
 
     /// A saved fight can arrive after the menu opens or after Undo. Reading
     /// the campaign alone can reuse the old list when no note changed.
-    fn check_delete(&mut self, shown: &Shown) -> Result<(Campaign, &Snapshot), String> {
+    fn check_delete(&mut self, shown: &Shown) -> Result<Campaign, String> {
         let (active, _) = self.read_shown(shown)?;
         self.read_runs_again(&active);
-        self.check_removal(shown.id, &shown.name, &shown.path)?;
-        Ok((active, self.snapshot.as_ref().ok_or(STILL_READING)?))
+        self.check_in_use(shown.id, &shown.name)?;
+        Ok(active)
     }
 
     pub fn remove_note(&mut self, shown: Shown, plan: &NoteDeletion) -> Result<(), String> {
-        let (active, snapshot) = self.check_delete(&shown)?;
+        let active = self.check_delete(&shown)?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let path = note_path(&active.path, &shown.path)?;
         let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
@@ -1148,7 +1149,9 @@ impl Encounters {
     /// A permanent deletion was approved for one attempt only. Ask again
     /// through the normal Delete command if the disk still has no Trash.
     fn delete_again(&mut self, shown: &Shown, note: &DeletedNote) -> Result<DeletedNote, String> {
-        let (active, snapshot) = self.check_delete(shown)?;
+        let active = self.check_delete(shown)?;
+        self.check_plan(shown.id, &shown.name, &shown.path)?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let (id, path) = (shown.id, shown.path.as_str());
         let files = disk::Files::new(&active.path, snapshot)?;
         if let Some(other) = files.claiming(id).iter().find(|other| *other != path) {
@@ -1270,12 +1273,23 @@ impl Encounters {
     }
 
     fn check_removal(&mut self, id: Uuid, name: &str, path: &str) -> Result<(), String> {
+        self.check_in_use(id, name)?;
+        self.check_plan(id, name, path)
+    }
+
+    fn check_in_use(&self, id: Uuid, name: &str) -> Result<(), String> {
         if self.has_draft(id) {
             return Err(creature::unsaved(name));
         }
         if self.saved_runs().any_of(id) {
             return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
         }
+        Ok(())
+    }
+
+    // A direct Delete can leave a plan to repair. History must not silently
+    // remove a target that the DM may have added to a plan since the step.
+    fn check_plan(&mut self, id: Uuid, name: &str, path: &str) -> Result<(), String> {
         let names = self.plan_kept().names;
         let stem = path
             .rsplit('/')
