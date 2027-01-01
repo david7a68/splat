@@ -1465,6 +1465,10 @@ impl DmScreen {
     /// The grid bar shows grid operations. A tile change needs its own grid.
     /// An absent tab leaves a visible gap in its strip, unlike a hidden tab.
     pub(crate) fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
+        // Play shows one grid. Put back can restore every grid and hidden tab.
+        if owner == ALL {
+            return false;
+        }
         parts(owner).all(|(grid, part)| {
             let Some(tile) = part.strip_prefix('#') else {
                 return true;

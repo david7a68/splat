@@ -449,6 +449,33 @@ fn one_history_leads_back_to_the_layout_at_the_start() {
         shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
         file.expect_bytes(outside.as_bytes(), "the outside change stays");
     }
+
+    let mut shell = arranged("screen-hidden-layout", crate::gui::WINDOW_SIZE, TWO_GRIDS);
+    let file = shell.screen_file();
+    shell.press("down");
+    let moved = file.read().unwrap();
+    assert_ne!(moved, TWO_GRIDS.as_bytes());
+    shell.click(BACK);
+    file.expect_bytes(TWO_GRIDS.as_bytes(), "both grids are back");
+    shell.press("ctrl-2");
+    shell.click("Done");
+    shell.expect_grid("Notes", "Table is hidden");
+    for (key, verb, before, after) in [
+        ("ctrl-z", "undo", TWO_GRIDS.as_bytes(), moved.as_slice()),
+        (
+            "ctrl-shift-z",
+            "redo",
+            moved.as_slice(),
+            TWO_GRIDS.as_bytes(),
+        ),
+    ] {
+        shell.press(key);
+        file.expect_bytes(before, "the first press must not move a hidden tile");
+        shell.expect_contains(&format!("Put back the layout. Press again to {verb}."));
+        shell.press(key);
+        file.expect_bytes(after, "the second press changes the layout");
+        shell.expect_grid("Notes", "Play stays on Notes");
+    }
 }
 
 /// `Split below` gives a half of the tile to an empty one, and Delete on a tab leaves the others.
