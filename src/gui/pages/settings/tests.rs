@@ -384,7 +384,11 @@ fn a_campaign_gets_its_name_in_its_row() {
     // Another program gives the open campaign a name. The rail and a new session use it.
     let file = first.path.join("Campaign.md");
     let words = std::fs::read_to_string(&file).unwrap();
-    let words = words.replace(&*first.name, "Ash Coast");
+    // Change only the campaign name. A changed link label would block even a confirmed save.
+    let words = words.replace(
+        &format!("splat_name: {}", first.name),
+        "splat_name: Ash Coast",
+    );
     shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
         root.app.campaigns.switcher_label() == "Ash Coast"
     });
@@ -1144,6 +1148,11 @@ fn campaign_rename_result_layout() {
             shell.expect_unclipped("Campaign name");
             shell.expect_words("Press Enter to replace that name or Escape to keep it.");
             shell.capture_layout("settings-campaign-rename-conflict");
+            shell.press("tab");
+            shell.settle();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+            shell.expect_words("Press Enter to replace that name or Escape to keep it.");
+            shell.click("Campaign name");
             shell.press("enter");
             assert_eq!(shell.campaign().name, "Mine");
             (visible, beside, width)
