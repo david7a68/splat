@@ -652,6 +652,39 @@ fn pause_after_folder_change(shell: &mut Shell) {
     let folder = campaign.path.join("Other fights");
     fs::create_dir(&folder).unwrap();
     let original = fs::read_to_string(&file).unwrap();
+    #[cfg(unix)]
+    {
+        let alias = campaign.path.join("Same fights");
+        std::os::unix::fs::symlink(path.parent().unwrap(), &alias).unwrap();
+        let linked = original.replacen(
+            "splat_schema: 2",
+            "splat_schema: 2\nsplat_run_folder: Same fights",
+            1,
+        );
+        let via_link = alias.join(path.file_name().unwrap());
+        for (manifest, listed) in [(&linked, &via_link), (&original, &path)] {
+            fs::write(&file, manifest).unwrap();
+            shell.update_app(read_fights);
+            let rows = shell.read_app(|app| app.encounters.saved_runs());
+            shell.click_through(&["Fight menu", "Pause fight"]);
+            assert!(
+                !shell.read_app(|app| app.encounters.has_run()),
+                "same folder"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), *manifest);
+            assert_eq!(rows.unique(id).unwrap().path, *listed);
+            assert_eq!(
+                shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone()),
+                *listed
+            );
+            crate::gui::pages::run::tests_open::open_saved(shell, RUN);
+            assert_eq!(shell.read_run(|run| run.id()), id);
+            assert_eq!(
+                shell.read_run(|run| run.path().unwrap().to_owned()),
+                *listed
+            );
+        }
+    }
     let synced = original.replacen(
         "splat_schema: 2",
         "splat_schema: 2\nsplat_run_folder: Other fights",

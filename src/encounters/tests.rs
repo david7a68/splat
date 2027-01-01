@@ -5069,6 +5069,26 @@ fn restored_fight_folder(mut desk: Desk, path: &Path, ended: &[u8]) {
     assert_eq!(check(&mut desk.page), duplicate(0), "one shared index");
     assert_eq!(desk.page.open_duplicate_reason(), Some(KEEP_ONE_SAVE));
 
+    #[cfg(unix)]
+    {
+        let link = active.path.join("Link");
+        std::os::unix::fs::symlink(folder, &link).unwrap();
+        desk.write(
+            "Campaign.md",
+            &manifest.replace("run_folder: Other", "run_folder: Link"),
+        );
+        desk.read();
+        assert_eq!(desk.page.open_duplicate_reason(), Some(KEEP_ONE_SAVE));
+        assert_eq!(check(&mut desk.page).0, Some(KEEP_ONE_SAVE.to_owned()));
+        fs::remove_file(&late).unwrap();
+        assert_eq!(
+            check(&mut desk.page).0,
+            None,
+            "the alias still names the original"
+        );
+        assert_eq!(desk.page.run().unwrap().path(), Some(path));
+    }
+
     let (_other, campaign) = temp_campaign(arena);
     campaigns.open_for_test(&campaign);
     let before = body_reads();

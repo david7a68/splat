@@ -6,7 +6,7 @@ use crate::encounter_run::{
     CarryHp, Participant as Fighter, Phase, PlanPlace, PlannedGroups, Run, RunFolderFault,
     RunTarget, SETUP_HEADING, SavedRunInfo,
 };
-use crate::encounter_settings::Initiative;
+use crate::encounter_settings::{Initiative, same_folder};
 use crate::file_batch::NoteDeletion;
 use snapshot::Again;
 use splat::content::list_formats;
@@ -188,8 +188,8 @@ impl Encounters {
         if run.ended() || run.untouched_setup(pending_forms) {
             return None;
         }
-        let selected = self.snapshot.as_ref()?.runs_directory(active);
-        (selected.as_deref().ok() != path.parent()).then_some(path)
+        self.snapshot.as_ref()?;
+        run.listed_folder.is_none().then_some(path)
     }
 
     /// A change can arrive after the last draw, or while a close question is open.
@@ -203,6 +203,8 @@ impl Encounters {
         {
             self.fail(error);
         }
+        // A link can change its destination without an edit to Campaign.md.
+        self.share_run_index();
         if let Some(path) = self.pause_outside_folder(pending_forms)
             && Some(path) != reviewed
             && let Some(run) = self.run_mut()
@@ -260,27 +262,28 @@ impl Encounters {
     /// The campaign list and the open fight can arrive in either order.
     /// Only share the index if both read the same folder for the same campaign.
     fn share_run_index(&mut self) {
-        let shared = self
-            .matching_run_list()
-            .map(|(_, files)| files.index.clone());
-        let copies = self.open_duplicate_reason().and_then(|_| {
-            let run = self.run()?;
-            Some(copy_advice(self.saved_files(), run.id(), run.path()?))
+        let Some(run) = &mut self.run else { return };
+        let listed = self.active.as_ref().and_then(|active| {
+            let folder = run.path_in(active.id)?.parent()?;
+            let snapshot = self.snapshot.as_ref()?;
+            let selected = snapshot.runs_directory(active).ok()?;
+            same_folder(folder, &selected).then_some((selected, &snapshot.runs))
         });
-        if let Some(run) = self.run_mut() {
-            run.listed_copies = copies;
-            if let Some(index) = shared {
-                run.run_index = index;
-            }
+        let Some((folder, files)) = listed else {
+            run.listed_folder = None;
+            run.listed_copies = None;
+            return;
+        };
+        // The index keys observations by the literal path. Keep those of the original
+        // folder for saves if the list reads through a different spelling.
+        if run.path().and_then(Path::parent) == Some(folder.as_path()) {
+            run.run_index = files.index.clone();
         }
-    }
-
-    fn matching_run_list(&self) -> Option<(&Campaign, &snapshot::Runs)> {
-        let active = self.active.as_ref()?;
-        let folder = self.run()?.path_in(active.id)?.parent()?;
-        let snapshot = self.snapshot.as_ref()?;
-        (snapshot.runs_directory(active).as_deref() == Ok(folder))
-            .then_some((active, &snapshot.runs))
+        run.listed_folder = Some(folder);
+        run.listed_copies = files
+            .rows
+            .duplicate_reason(run.id())
+            .and_then(|_| Some(copy_advice(&files.rows, run.id(), &run.row_path()?)));
     }
 
     fn open_paused(&mut self, path: &Path, active: &Campaign) -> Result<(), String> {
@@ -312,8 +315,8 @@ impl Encounters {
 
     pub fn open_duplicate_reason(&self) -> Option<&'static str> {
         let run = self.run()?;
-        let reason = self.saved_files().duplicate_reason(run.id())?;
-        self.matching_run_list().map(|_| reason)
+        run.listed_folder.as_ref()?;
+        self.saved_files().duplicate_reason(run.id())
     }
 
     /// Redo replays the original step, but the save and the Timeline may have changed since Undo.
@@ -351,6 +354,7 @@ impl Encounters {
 
     /// The open fight can have newer saves than its row. Its ID must still name just its own file.
     fn check_open_continue(&mut self, active: Option<&Campaign>) -> Option<ContinueRefusal> {
+        self.share_run_index();
         let run = self.run()?;
         let id = run.id();
         let place = active.and_then(|c| Some((c, run.path_in(c.id)?.to_owned())));
@@ -360,21 +364,20 @@ impl Encounters {
                 "Open the campaign that holds this fight.".into(),
             ));
         };
-        let folder = path.parent()?;
         let mut own;
-        let files = if let Some((listed, _)) = self.matching_run_list() {
+        let (files, path) = if run.listed_folder.is_some() {
             // The list keeps its original campaign path while the fight is open.
-            self.read_runs_again(&listed.clone());
-            &self.snapshot.as_ref()?.runs
+            self.read_runs_again(&self.active.clone()?);
+            (&self.snapshot.as_ref()?.runs, self.run()?.row_path()?)
         } else {
             // The open fight keeps its own file observations until the list covers it.
             own = snapshot::Runs {
                 index: run.run_index.clone(),
                 ..Default::default()
             };
-            let folder = Ok(folder.to_owned());
+            let folder = Ok(path.parent()?.to_owned());
             own.read(active, folder, Again::Changes { written: false });
-            &own
+            (&own, path)
         };
         if let Some(why) = files.unread.as_ref().or(files.missing.as_ref()) {
             return Some(ContinueRefusal::Message(
