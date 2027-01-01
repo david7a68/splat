@@ -1,6 +1,6 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Mode, SavedWords, Subject, board, properties, selected, title};
-use crate::canvas::{Card, Clip, Content, Frame, Side};
+use crate::canvas::{Card, Clip, Content, Edge, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, ICON_SLOT, S, Type, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -36,15 +36,17 @@ pub(super) struct Cards {
     source: Option<(Revision, Option<u64>)>,
     choices: ChoiceList<String>,
     rows: Vec<kit::PickerRow<String>>,
+    // Only the second and later equal arrows need a number.
+    parallel: HashMap<String, usize>,
 }
 
-fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
-    let index = root.app.lookup.index();
+fn list_names(app: &crate::Splat, cards: &[&Card]) -> Vec<(String, String)> {
+    let index = app.lookup.index();
     let mut names = Vec::with_capacity(cards.len());
     let mut folder_of = index.as_ref().map(|index| index.shared_folders());
     let mut common = HashMap::<&str, (&str, Option<usize>)>::new();
     for card in cards {
-        let note = index.as_ref().zip(super::resolve(&root.app, card));
+        let note = index.as_ref().zip(super::resolve(app, card));
         let title = note.map_or_else(
             || card.caption(),
             |(index, at)| index.items[at].entry.name.as_str(),
@@ -103,20 +105,18 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     shown
 }
 
-pub(super) fn index_cards(root: &mut SplatRoot) {
-    let Some(board) = board(root) else { return };
-    let generation = root.app.lookup.index().map(|index| index.generation());
-    let source = Some((board.revision(), generation));
-    if root.pages.canvas.cards.source == source {
-        return;
-    }
+fn index(
+    app: &crate::Splat,
+    board: &super::Board,
+    source: Option<(Revision, Option<u64>)>,
+) -> Cards {
     let mut cards: Vec<_> = board.cards().iter().collect();
     cards.sort_by_key(|card| (card.y, card.x));
     let mut rows = Vec::with_capacity(cards.len());
-    let names = list_names(root, &cards);
+    let names = list_names(app, &cards);
     let choices = ChoiceList::new(cards.into_iter().zip(names).map(|(card, (name, end))| {
         use kit::picker::Detail;
-        let kind = super::note::card_type(root, &card.id);
+        let kind = super::note::card_type(app, card);
         let row = kit::PickerRow {
             key: card.id.clone(),
             words: name.into(),
@@ -135,27 +135,83 @@ pub(super) fn index_cards(root: &mut SplatRoot) {
         rows.push(row);
         (card.id.clone(), words, None)
     }));
-    root.pages.canvas.cards = Cards {
+    let mut seen = HashMap::new();
+    let mut parallel = HashMap::new();
+    for edge in board.edges() {
+        let pair = edge.direction();
+        let count = seen.entry((pair, &edge.label)).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            parallel.insert(edge.id.clone(), *count);
+        }
+    }
+    Cards {
         source,
         choices,
         rows,
-    };
+        parallel,
+    }
+}
+
+impl super::Tab {
+    // History can visit several inactive boards in one refresh. Each board
+    // supplies its own names even when two boards use the same card IDs.
+    fn indexed(&self, app: &crate::Splat) -> std::rc::Rc<Cards> {
+        let generation = app.lookup.index().map(|index| index.generation());
+        let source = Some((self.board.revision(), generation));
+        let mut kept = self.names.borrow_mut();
+        if kept.source != source {
+            *kept = std::rc::Rc::new(index(app, &self.board, source));
+        }
+        kept.clone()
+    }
+
+    pub(super) fn arrow_number(&self, app: &crate::Splat, edge: &Edge) -> Option<usize> {
+        self.indexed(app).parallel.get(&edge.id).copied()
+    }
+
+    fn arrow_heading(&self, app: &crate::Splat, edge: &Edge) -> String {
+        let [from, to] = [&edge.from, &edge.to].map(|id| self.card_name(app, id));
+        let pair = format!("{from} {} {to}", edge.sign());
+        match self.arrow_number(app, edge) {
+            Some(n) => format!("Arrow {n} · {pair}"),
+            None => pair,
+        }
+    }
+
+    pub(super) fn arrow_name(&self, app: &crate::Splat, edge: &Edge) -> String {
+        let mut name = self.arrow_heading(app, edge);
+        if !edge.label.is_empty() {
+            name.push_str(&format!(", {}", edge.label));
+        }
+        name
+    }
+
+    pub(super) fn card_name(&self, app: &crate::Splat, id: &str) -> String {
+        let cards = self.indexed(app);
+        cards
+            .choices
+            .place(&id.to_owned())
+            .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
+    }
+}
+
+fn index_cards(root: &mut SplatRoot) {
+    if let Some(tab) = root.pages.canvas.tab() {
+        root.pages.canvas.cards = tab.indexed(&root.app);
+    }
 }
 
 /// Read the name from Find a card, including for a card outside the view.
 pub(super) fn card_name(root: &SplatRoot, id: &str) -> String {
-    let cards = &root.pages.canvas.cards;
-    cards
-        .choices
-        .place(&id.to_owned())
-        .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
+    let tab = root.pages.canvas.tab().expect("a card on a canvas");
+    tab.card_name(&root.app, id)
 }
 
-pub(super) fn spoken_name(root: &mut SplatRoot, card: &Card, window: &Window) -> Option<String> {
+pub(super) fn spoken_name(root: &SplatRoot, card: &Card, window: &Window) -> Option<String> {
     if !window.is_a11y_active() {
         return None;
     }
-    index_cards(root);
     Some(card_name(root, &card.id))
 }
 
@@ -332,7 +388,7 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
 fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     crate::gui::pages::world::protect(root);
     *root.pages.canvas.form_error() = None;
-    match root.pages.canvas.submit(&mut root.app.world_page.files) {
+    match root.pages.canvas.submit(&mut root.app) {
         Ok(Some(note)) => super::from_world(root, &note, window),
         Ok(None) => {}
         Err(why) => *root.pages.canvas.form_error() = Some(why),
@@ -363,14 +419,15 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
-            let saved = edge.id().zip(board(root));
-            let saved = saved.and_then(|(id, board)| ends.edge(board, id));
-            let sign = saved.map_or("→", crate::canvas::Edge::sign);
+            let tab = root.pages.canvas.tab()?;
             // Another program can turn the arrow around while the form is open.
-            let ends = saved.map_or_else(|| ends.clone(), super::Ends::of);
-            index_cards(root);
-            let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
-            let heading = format!("{from} {sign} {to}");
+            let heading = match edge.id().and_then(|id| ends.edge(&tab.board, id)) {
+                Some(saved) => tab.arrow_heading(&root.app, saved),
+                None => {
+                    let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
+                    format!("{from} → {to}")
+                }
+            };
             (
                 heading,
                 if edge.id().is_some() {
@@ -481,7 +538,7 @@ fn removal(root: &SplatRoot, id: &str) -> Option<String> {
 }
 
 pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
-    if super::at_revision(root, revision) {
+    if super::at_revision(root, revision) && root.pages.canvas.settle_text() {
         let ids = super::group(root, id);
         take_away(root, id, ids, ("Removed", "remove"));
     }
@@ -492,10 +549,10 @@ fn take_away(root: &mut SplatRoot, id: &str, ids: HashSet<String>, (did, verb): 
         .and_then(|board| board.card(id))
         .is_some_and(Card::is_group);
     let name = match ids.len() {
-        1 => format!("“{}”", title(root, id)),
+        1 => format!("“{}”", card_name(root, id)),
         n if group => format!(
             "“{}” and {} in it",
-            title(root, id),
+            card_name(root, id),
             crate::design::count(n - 1, "card", "cards")
         ),
         n => format!("{n} cards"),
@@ -504,12 +561,12 @@ fn take_away(root: &mut SplatRoot, id: &str, ids: HashSet<String>, (did, verb): 
     let removed = state.change(|board| {
         let count = board.remove_cards(&ids)?;
         if let Some(wrote) = &mut board.wrote {
-            wrote.words = match count {
-                0 => format!("{did} {name}."),
-                1 => format!("{did} {name} and 1 arrow."),
-                n => format!("{did} {name} and {n} arrows."),
+            let object = match count {
+                0 => name,
+                n => format!("{name} and {}", crate::design::count(n, "arrow", "arrows")),
             };
-            wrote.undo = format!("Undo {verb} {name}");
+            wrote.words = format!("{did} {object}.");
+            wrote.undo = format!("Undo {verb} {object}");
         }
         Ok(())
     });
@@ -591,10 +648,21 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
             Ok(board.wrote.is_some())
         });
         let Some(arrows) = arrows else { return };
-        let first = here.values().next().cloned();
-        state.mark(here.values().cloned().collect(), first.as_deref());
-        if let Some(first) = first {
-            state.viewport().return_to(&first);
+        // Prefer a visible title, breaking ties in clipboard order. Focus and
+        // reveal the selection itself, including when no arrow needed a write.
+        let order: HashMap<_, _> = clip
+            .cards()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, card)| Some((here.get(&card.id)?.as_str(), std::cmp::Reverse(at))))
+            .collect();
+        state.mark_by(here.values().cloned().collect(), |id| order[id]);
+        if let Some(lead) = state
+            .tab()
+            .and_then(super::Tab::selected)
+            .map(str::to_owned)
+        {
+            state.viewport().return_to(&lead);
         }
         if !arrows {
             state.error = names;

@@ -16,9 +16,9 @@ pub(super) fn type_name(item: &Item) -> Option<String> {
     (!item.is_world_note() && !kind.is_none()).then(|| crate::world::type_label(&kind))
 }
 
-pub(super) fn card_type(root: &SplatRoot, id: &str) -> Option<String> {
-    let index = root.app.lookup.index()?;
-    type_name(&index.items[super::resolved(root, id)?])
+pub(super) fn card_type(app: &crate::Splat, card: &crate::canvas::Card) -> Option<String> {
+    let index = app.lookup.index()?;
+    type_name(&index.items[super::resolve(app, card)?])
 }
 
 pub(super) fn card_words<'a>(item: &'a Item, held: Option<&'a TextView>) -> &'a str {

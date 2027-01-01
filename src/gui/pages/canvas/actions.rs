@@ -161,10 +161,7 @@ pub(super) fn render(
         let card = super::board(root)?.placement(&entry.path, entry.id)?;
         (card.id == *id).then_some(at)
     });
-    let linked = from.map(|id| {
-        super::controls::index_cards(root);
-        super::controls::card_name(root, &id)
-    });
+    let linked = from.map(|id| super::controls::card_name(root, &id));
     let state = root.pages.canvas.search();
     let focus = !std::mem::replace(&mut state.shown, true);
     let words = state.query.as_str().to_owned();

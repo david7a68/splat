@@ -20,7 +20,7 @@ use crate::persistence::Campaign;
 use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
 use crate::world::{
-    files::{Files, Note},
+    files::Note,
     texts::{DraftPart, DraftUse},
 };
 use gpui::{
@@ -57,7 +57,8 @@ pub(crate) struct State {
     name_choices: Revised<ChoiceList<String>>,
     follow: crate::screen::Follow,
     history: Option<(Revision, Option<u64>, bool)>,
-    cards: controls::Cards,
+    // The open picker borrows its list from the snapshot that supplied its rows.
+    cards: Rc<controls::Cards>,
     copied: Option<kit::Copied<Subject>>,
     read_error: Option<String>,
     error: Option<String>,
@@ -141,6 +142,7 @@ struct Tab {
     /// Undo of creation can own this tab until Redo restores it or gives it up.
     alive: Rc<()>,
     board: Board,
+    names: std::cell::RefCell<Rc<controls::Cards>>,
     labels: Vec<Form>,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
@@ -161,6 +163,7 @@ impl Tab {
             opened: board.revision(),
             alive: Rc::new(()),
             board,
+            names: Default::default(),
             labels: Vec::new(),
             acted: None,
             compact: None,
@@ -169,6 +172,26 @@ impl Tab {
             unreadable: false,
             view: Default::default(),
             search: Default::default(),
+        }
+    }
+
+    /// Attach the same saved name to the visible result and its Undo.
+    fn identify(&mut self, name: String) {
+        if let Some(wrote) = &mut self.board.wrote {
+            wrote.words = format!("{} “{name}”.", wrote.words.trim_end_matches('.'));
+            wrote.undo = format!("{} “{name}”", wrote.undo);
+        }
+    }
+
+    /// Read the new direction, number and label only after the checked write.
+    /// A newly drawn arrow is appended to the file.
+    fn saved_arrow(&mut self, app: &crate::Splat, id: Option<&str>) {
+        let edge = match id {
+            Some(id) => self.board.edge(id),
+            None => self.board.edges().last(),
+        };
+        if let Some(edge) = edge {
+            self.identify(self.arrow_name(app, edge));
         }
     }
 
@@ -1025,11 +1048,32 @@ impl State {
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
     fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+        self.change_with(write, |_| {})
+    }
+
+    fn change_arrow(
+        &mut self,
+        app: &crate::Splat,
+        id: Option<&str>,
+        write: impl FnOnce(&mut Board) -> Result<(), String>,
+    ) -> Option<()> {
+        self.change_with(write, |tab| tab.saved_arrow(app, id))
+    }
+
+    fn change_with<T>(
+        &mut self,
+        write: impl FnOnce(&mut Board) -> Result<T, String>,
+        describe: impl FnOnce(&mut Tab),
+    ) -> Option<T> {
         if !self.settle_text() {
             return None;
         }
-        match self.tab_mut()?.follow_arrows(write) {
+        let tab = self.tab_mut()?;
+        match tab.follow_arrows(write) {
             Ok(did) => {
+                if tab.board.wrote.is_some() {
+                    describe(tab);
+                }
                 self.error = None;
                 self.wrote(None);
                 Some(did)
@@ -1137,7 +1181,11 @@ impl State {
         self.resume();
     }
 
-    fn mark(&mut self, mut ids: HashSet<String>, preferred: Option<&str>) {
+    fn mark(&mut self, ids: HashSet<String>, preferred: Option<&str>) {
+        self.mark_by(ids, |id| preferred == Some(id));
+    }
+
+    fn mark_by<K: Ord>(&mut self, mut ids: HashSet<String>, priority: impl Fn(&str) -> K) {
         let Some(tab) = self.tab_mut() else { return };
         ids.retain(|id| tab.board.card(id).is_some_and(|card| !card.is_group()));
         let first = tab
@@ -1145,7 +1193,7 @@ impl State {
             .cards()
             .iter()
             .filter(|card| ids.contains(&card.id))
-            .max_by_key(|card| (tab.view.title_visible(card), preferred == Some(&card.id)))
+            .max_by_key(|card| (tab.view.title_visible(card), priority(&card.id)))
             .map(|card| card.id.as_str());
         tab.selection = first.map(|id| {
             ids.remove(id);
@@ -1157,7 +1205,7 @@ impl State {
         self.resume();
     }
 
-    fn submit(&mut self, files: &mut Files) -> Result<Option<Box<Note>>, String> {
+    fn submit(&mut self, app: &mut crate::Splat) -> Result<Option<Box<Note>>, String> {
         let Some(form) = self.form_mut() else {
             return Ok(None);
         };
@@ -1182,7 +1230,8 @@ impl State {
                         tab.board.name()
                     ));
                 }
-                tab.board.make_note(files, &id, &words)?;
+                tab.board
+                    .make_note(&mut app.world_page.files, &id, &words)?;
                 self.select(Some(id));
             }
             (Field::Group(id), Some(tab)) => {
@@ -1197,11 +1246,12 @@ impl State {
                 }
                 let tab = self.tab_mut().unwrap();
                 tab.board.name_group(&id, words.trim())?;
+                tab.identify(tab.card_name(app, &id));
                 self.back_to_group(&id);
             }
             (Field::Rename, Some(tab)) => {
                 let old = tab.board.name().to_owned();
-                tab.board.rename(files, &words)?;
+                tab.board.rename(&mut app.world_page.files, &words)?;
                 self.renamed(&old);
             }
             (Field::Duplicate, Some(tab)) => {
@@ -1213,7 +1263,7 @@ impl State {
                     return Err(why);
                 }
                 let form = tab.labels.last_mut().unwrap();
-                match edge {
+                match &edge {
                     Arrow::Saved(id) => {
                         let Ok(Some(now)) = form.field.label(&tab.board) else {
                             // The footer says why.
@@ -1222,12 +1272,14 @@ impl State {
                         if !form.was.accepts(now, &words) {
                             return Ok(None);
                         }
-                        tab.board.label(&id, &words)?;
+                        tab.board.label(id, &words)?;
                     }
                     Arrow::New(side) => {
-                        tab.board.connect_from(&ends.from, &ends.to, &words, side)?;
+                        tab.board
+                            .connect_from(&ends.from, &ends.to, &words, *side)?;
                     }
                 }
+                tab.saved_arrow(app, edge.id());
                 tab.labels.pop();
                 self.resume();
             }
@@ -1486,7 +1538,7 @@ fn card_visit(root: &SplatRoot, tab: &Tab, id: Option<&str>) -> CardVisit {
             Some(id) => CanvasTarget::Card(id.to_owned()),
             None => tab.view.place(),
         },
-        title: id.map_or_else(|| "Canvas".to_owned(), |id| title(root, id)),
+        title: id.map_or_else(|| "Canvas".to_owned(), |id| tab.card_name(&root.app, id)),
     }
 }
 
@@ -2018,10 +2070,10 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool, window: &Window, c
                 tab.refresh(true);
             }
             if let CanvasTarget::Card(id) = &visit.target {
-                let Some(card) = tab.board.card(id) else {
+                if tab.board.card(id).is_none() {
                     return false;
-                };
-                visit.title = card_title(&root.app, card);
+                }
+                visit.title = tab.card_name(&root.app, id);
             }
             !tab.unreadable
         });

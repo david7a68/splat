@@ -219,8 +219,8 @@ impl End {
         }
         let Some((to, side)) = target else { return };
         let state = &mut root.pages.canvas;
-        let moved = state.change(|board| {
-            let id = board.edges()[self.index].id.clone();
+        let id = state.tab().unwrap().board.edges()[self.index].id.clone();
+        let moved = state.change_arrow(&root.app, Some(&id), |board| {
             board.move_end(&id, self.start, to, side)
         });
         if moved.is_some() {
@@ -296,7 +296,9 @@ impl Pull {
         }
         root.pages
             .canvas
-            .change(|board| board.connect_from(&self.source.id, to, "", Some(self.side)))
+            .change_arrow(&root.app, None, |board| {
+                board.connect_from(&self.source.id, to, "", Some(self.side))
+            })
             .is_some()
     }
 }
@@ -1428,14 +1430,10 @@ fn card_key_down(
             super::controls::duplicate(root, id, drag.revision);
             return true;
         }
-        CardKey::Remove if group => {
-            if !event.is_held && super::at_revision(root, drag.revision) {
-                remove_group(root, id);
-            }
-            return true;
-        }
         CardKey::Remove => {
-            super::controls::remove(root, id, drag.revision);
+            if !group || !event.is_held {
+                super::controls::remove(root, id, drag.revision);
+            }
             return true;
         }
         CardKey::Menu | CardKey::Neighbour => {
@@ -1916,14 +1914,6 @@ fn group_at<'a>(
     named.or_else(|| cards.iter().rfind(border))
 }
 
-fn remove_group(root: &mut SplatRoot, id: &str) {
-    let state = &mut root.pages.canvas;
-    if state.change(|board| board.remove_group(id)).is_some() {
-        // A second Delete must not reach a selected card.
-        state.select(None);
-    }
-}
-
 /// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
 fn arrow_rows(
     root: &mut SplatRoot,
@@ -1931,24 +1921,20 @@ fn arrow_rows(
     id: &str,
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::MenuItem> {
-    super::controls::index_cards(root);
-    let Some(board) = super::board(root) else {
+    let Some(tab) = root.pages.canvas.tab() else {
         return Vec::new();
     };
     let revision = layout.revision;
-    let mut seen = HashMap::new();
-    let rows = layout.outgoing(board, id).enumerate();
+    let rows = layout.outgoing(&tab.board, id).enumerate();
     let rows = rows.map(|(row, (index, edge))| {
         let (_, to) = edge.direction();
         let mut words = super::controls::card_name(root, to);
         if !edge.label.is_empty() {
             words = format!("{words} · {}", edge.label);
         }
-        let count = seen.entry((to, &edge.label)).or_insert(0);
-        *count += 1;
-        let words = match *count {
-            1 => format!("Arrow to {words}…"),
-            count => format!("Arrow {count} to {words}…"),
+        let words = match tab.arrow_number(&root.app, edge) {
+            None => format!("Arrow to {words}…"),
+            Some(count) => format!("Arrow {count} to {words}…"),
         };
         let item = arrows::menu_item(arrows::Seen { revision, index }, edge, words, cx);
         if row == 0 { item.rule_before() } else { item }
@@ -1976,7 +1962,7 @@ fn group_menu(
     let remove = remove.key("Delete");
     let remove = remove.removal().rule_before();
     let remove = remove.on_click(seen(cx, revision, move |root| {
-        remove_group(root, &gone);
+        super::controls::remove(root, &gone, revision);
     }));
     let layer = kit::LayerMenu::new(menu);
     let part = geometry::Part::of([card]).map(Zoom::Part);
@@ -2502,7 +2488,7 @@ fn render_card(
         .into_any_element();
     }
     frame = frame.children(stripe);
-    let kind = super::note::card_type(root, id);
+    let kind = super::note::card_type(&root.app, card);
     let (fields, above) = super::properties::render(root, id, kind.clone(), drawn.chosen, cx);
     let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
     let height = rect.size.height - card_frame() - above;
@@ -3062,9 +3048,6 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
-    if !visible.lines.is_empty() || super::selected(root).is_some() {
-        super::controls::index_cards(root);
-    }
     let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),

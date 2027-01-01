@@ -467,7 +467,7 @@ fn canvas_layout() {
             shell.capture_step("world-canvas-25__duplicate");
             shell.replace_in("Canvas name", "Low/water?");
             shell.press("enter");
-            shell.expect_contains("/ cannot be in a name.");
+            shell.expect_contains("/ and ? cannot be in a name.");
             shell.capture_step("world-canvas-25__invalid");
             shell.click("Cancel");
             shell.choose_menu("More actions for Low water", "Remove canvas");
@@ -592,7 +592,7 @@ fn arrows_on_the_board() {
                 );
                 assert!(matches!(added.from_side, Some(crate::canvas::Side::Bottom)));
                 assert!(matches!(added.to_side, Some(crate::canvas::Side::Left)));
-                shell.click("Undo add arrow");
+                shell.click("Undo add arrow “Mara Venn → Fallow Reach”");
                 assert_eq!(read(shell, BOARD), before);
                 shell.press("escape");
             }
@@ -1368,12 +1368,12 @@ fn obsidian_canvas_layout() {
                 let linked = board(shell);
                 assert_eq!(linked.cards().len(), 10);
                 assert_eq!(linked.edges().last().unwrap().to, "there");
-                shell.click("Undo add arrow");
+                shell.click("Undo add arrow “Arrow 2 · Setting → Verori”");
                 assert_eq!(read(shell, BOARD), before);
                 shell.click("Card Setting");
                 shell.drag(dot, group.origin + point(px(80.), px(10.)));
                 assert_eq!(board(shell).edges().last().unwrap().to, "bank");
-                shell.click("Undo add arrow");
+                shell.click("Undo add arrow “Setting → North bank”");
                 assert_eq!(read(shell, BOARD), before);
                 let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
                 let nodes = &mut doc["nodes"];
@@ -3804,7 +3804,11 @@ fn cards_and_arrows_by_key_and_menu() {
         let to = shell.expect_unclipped("Card Fallow Reach").center();
         shell.drag(handle.center(), to);
         assert_eq!(board(&mut shell).edges().len(), 2, "{label}");
-        shell.click("Undo add arrow");
+        shell.click(if label.is_empty() {
+            "Undo add arrow “Arrow 2 · Mara Venn → Fallow Reach”"
+        } else {
+            "Undo add arrow “Mara Venn → Fallow Reach”"
+        });
     }
 
     // The vertical line is clear of both quarter points but its hover label reaches them.
@@ -4000,7 +4004,8 @@ fn cards_and_arrows_by_key_and_menu() {
     let remaining = board(&mut shell);
     assert_eq!(remaining.edges().len(), 1);
     assert_eq!(remaining.edges()[0].id, "trip");
-    shell.click("Undo remove arrow");
+    shell.expect_contains("Removed arrow “Fallow Reach → Mara Venn, Lives here?”.");
+    shell.click("Undo remove arrow “Fallow Reach → Mara Venn, Lives here?”");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("ctrl-k");
     shell.click_through(&["Card Mara Venn", "Draw arrow"]);
@@ -4722,6 +4727,8 @@ fn selected_cards_move_and_leave_together() {
         "a double click edits the name"
     );
     assert_eq!(renamed.len(), 10, "and makes no card");
+    shell.expect_contains("Renamed group “Old ferry”.");
+    shell.expect_unclipped("Undo rename group “Old ferry”");
     // With the keyboard only: the group keeps the keyboard through its form and its menu.
     shell.expect_focus("Canvas item Old ferry");
     shell.press("enter");
@@ -5060,6 +5067,21 @@ fn selected_cards_move_and_leave_together() {
         assert_eq!(read(&mut shell, BOARD), leaves.to_string());
     }
     shell.press("escape");
+    // Remove the frame, both directions of its arrows, and nothing inside it.
+    leaves["nodes"][2] = text("one", 10, 32);
+    leaves["nodes"][3] = text("two", 200, 32);
+    leaves["edges"].as_array_mut().unwrap().push(json!({
+        "id":"returns", "fromNode":"far", "toNode":"north"
+    }));
+    write(&mut shell, BOARD, &leaves.to_string());
+    shell.focus_window_again();
+    pick_card(&mut shell, "North ferry");
+    shell.press("delete");
+    shell.expect_contains("Removed “North ferry” and 2 arrows.");
+    assert_eq!(ids(&mut shell), ["far", "one", "two"]);
+    assert!(board(&mut shell).edges().is_empty());
+    shell.click("Undo remove “North ferry” and 2 arrows");
+    assert_eq!(read(&mut shell, BOARD), leaves.to_string());
     write(&mut shell, BOARD, &shifted(-16));
     shell.focus_window_again();
     // A second Delete does not reach the cards that made the group.
@@ -6976,8 +6998,11 @@ fn back_and_forward_follow_the_cards() {
             .unwrap();
         shell.focus_window_again();
         shell.right_click("Go back");
-        shell.expect_unclipped(&*format!("Nell · Low water · {page}"));
-        shell.press("escape alt-left alt-left");
+        // The reconnected card is above the original Nell card.
+        shell.expect_unclipped(&*format!("Nell 1 · Low water · {page}"));
+        shell.press("escape alt-left");
+        expect(&mut shell, "toll", "the first Nell is the reconnected card");
+        shell.press("alt-left");
         outside.remove_cards(&["toll".to_owned()].into()).unwrap();
         shell.press("alt-right");
         expect(&mut shell, "guild", "a removed card is passed over");
@@ -7030,6 +7055,38 @@ fn back_and_forward_follow_the_cards() {
         assert!(board(&mut shell).card("bank").is_none());
         shell.press("ctrl-z");
         assert!(board(&mut shell).card("bank").is_some());
+
+        // The back menu shows the same names as Find a card. Moving the
+        // cards exchanges their numbers, but each visit keeps its own ID.
+        let mut clues = json!({"nodes": [
+            {"id":"right","type":"text","text":"Clues\nTwo","x":300,"y":0,"width":180,"height":100},
+            {"id":"left","type":"text","text":"Clues\nOne","x":0,"y":0,"width":180,"height":100},
+            {"id":"group","type":"group","x":0,"y":200,"width":180,"height":100}
+        ],"edges":[]});
+        write(&mut shell, BOARD, &clues.to_string());
+        shell.focus_window_again();
+        for name in ["Clues 1", "Clues 2", "Unnamed group"] {
+            pick_card(&mut shell, name);
+        }
+        shell.right_click("Go back");
+        for n in [1, 2] {
+            shell.expect_unclipped(&*format!("Clues {n} · Low water · {page}"));
+        }
+        shell.press("escape");
+        clues["nodes"][1]["x"] = json!(600);
+        write(&mut shell, BOARD, &clues.to_string());
+        shell.focus_window_again();
+        shell.right_click("Go back");
+        shell.click(&*format!("Clues 2 · Low water · {page}"));
+        expect(
+            &mut shell,
+            "left",
+            "the refreshed number follows the original card",
+        );
+        shell.right_click("Go forward");
+        shell.expect_unclipped(&*format!("Unnamed group · Low water · {page}"));
+        shell.click(&*format!("Clues 1 · Low water · {page}"));
+        expect(&mut shell, "right", "Forward has the same refreshed names");
     }
 }
 
@@ -7167,9 +7224,9 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     assert_eq!(read(&mut shell, BOARD), original);
     shell.click("Card Mara Venn");
     shell.choose_menu("More actions for Low water", "Rename canvas…");
-    shell.replace_in("Canvas name", "High?water/");
+    shell.replace_in("Canvas name", "High?water/?");
     shell.press("enter");
-    shell.expect_contains("? cannot be in a name.");
+    shell.expect_contains("? and / cannot be in a name.");
     shell.replace_in("Canvas name", "Heist ?");
     shell.press("enter");
     shell.expect_contains("? cannot be in a name.");
@@ -7765,6 +7822,36 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
         assert_eq!(read(&mut shell, BOARD), from);
     }
 
+    // Paste keeps the visible note as the lead, even when the clipboard starts
+    // with one off screen. With both visible, clipboard order breaks the tie.
+    let mut reach = mara("reach", 3000);
+    reach["file"] = json!(REACH);
+    reach["splatNoteId"] = json!(stable_id(REACH));
+    let here = json!({"nodes": [mara("old", 0), reach], "edges": []}).to_string();
+    write(&mut shell, OTHER, &here);
+    shell.click("Upstream");
+    pick_card(&mut shell, "Mara Venn");
+    shell.expect_unclipped("Card Mara Venn");
+    shell.expect_no_target("Card Fallow Reach", "the first clipboard note is offscreen");
+    let mut clip = serde_json::from_str::<serde_json::Value>(&here).unwrap();
+    clip["nodes"].as_array_mut().unwrap().reverse();
+    shell.clip(clip.to_string());
+    for (lead, title) in [("old", "Card Mara Venn"), ("reach", "Card Fallow Reach")] {
+        if lead == "reach" {
+            shell.click("Fit");
+            shell.expect_unclipped("Card Mara Venn");
+            shell.expect_unclipped("Card Fallow Reach");
+        }
+        for _ in 0..8 {
+            shell.press("ctrl-v");
+            assert_eq!(selected(&mut shell).as_deref(), Some(lead));
+            shell.expect_focus(title);
+            shell.expect_unclipped("Remove 2 cards");
+            assert_eq!(read(&mut shell, OTHER), here);
+        }
+    }
+    write(&mut shell, OTHER, &to);
+
     // After a campaign switch neither the cut history nor the clipboard
     // can return these words once the DM copies something else.
     copy_both(&mut shell);
@@ -8106,7 +8193,8 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     let edge = saved.edge("trip").unwrap();
     let ends = (&*edge.from, &*edge.to, &*edge.label);
     assert_eq!(ends, ("mara", "reach", "Went home"));
-    shell.click("Undo change to arrow label");
+    shell.expect_contains("Changed arrow label “Mara Venn → Fallow Reach, Went home”.");
+    shell.click("Undo change to arrow label “Mara Venn → Fallow Reach, Went home”");
     assert_eq!(read(&mut shell, BOARD), outside);
     // Reusing an id with a different end must not arm Delete on that connection.
     shell.click_through(&["Mara Venn → Fallow Reach, Paid in full", "Edit label"]);
@@ -8840,6 +8928,11 @@ fn the_menus_of_an_arrow_and_a_text_card() {
             shell.press("ctrl-z");
         } else {
             shell.expect_no_target("Undo change arrow heads", "nothing changed");
+            assert!(
+                !probe::names()
+                    .iter()
+                    .any(|name| name.starts_with("Undo change arrow heads"))
+            );
         }
         assert_eq!(read(&mut shell, BOARD), original, "{choice}");
     }
@@ -9098,7 +9191,10 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 "Mara Venn → Fallow Reach, Owes money to",
             ),
             ("Arrow to Fallow Reach…", "Mara Venn → Fallow Reach"),
-            ("Arrow 2 to Fallow Reach…", "Mara Venn → Fallow Reach"),
+            (
+                "Arrow 2 to Fallow Reach…",
+                "Arrow 2 · Mara Venn → Fallow Reach",
+            ),
             (
                 "Arrow to Old quay · Lost a key at…",
                 "Mara Venn → Old quay, Lost a key at",
@@ -9135,6 +9231,12 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 }
                 shell.press("escape");
                 shell.expect_accessible_focus(arrow);
+                if matches!(n, 1 | 2) {
+                    shell.press("enter");
+                    shell.expect_unclipped("Save label");
+                    shell.expect_words(arrow);
+                    shell.click("Cancel");
+                }
             }
         }
         // An arrow above the view comes into it.
@@ -9279,6 +9381,8 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.right_click("Card Mara Venn");
         shell.click(Query::menu("Arrow 2 to Clue 2…"));
         shell.click(Query::menu("Remove arrow"));
+        shell.expect_contains("Removed arrow “Arrow 2 · Mara Venn → Clue 2”.");
+        shell.expect_unclipped("Undo remove arrow “Arrow 2 · Mara Venn → Clue 2”");
         let saved = board(&mut shell);
         assert!(saved.edge("first").is_some() && saved.edge("second").is_some());
         assert!(saved.edge("third").is_none());
@@ -9299,6 +9403,18 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.hint_at(cancel.center(), "Cancel the arrow from Clue 1");
         pan(&mut shell, 0., -60.);
         shell.expect_unclipped("Show selected card · Clue 1");
+        shell.press("escape");
+        let before = read(&mut shell, BOARD);
+        for (key, did, undo) in [("delete", "Removed", "remove"), ("ctrl-x", "Cut", "cut")] {
+            pick_card(&mut shell, "Clue 1");
+            assert_eq!(selected(&mut shell).as_deref(), Some("upper"));
+            shell.press(key);
+            shell.expect_contains(&format!("{did} “Clue 1”."));
+            let remaining = board(&mut shell);
+            assert!(remaining.card("upper").is_none() && remaining.card("lower").is_some());
+            shell.click(&*format!("Undo {undo} “Clue 1”"));
+            assert_eq!(read(&mut shell, BOARD), before);
+        }
     }
 }
 

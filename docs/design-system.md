@@ -3087,6 +3087,8 @@ arrows to that card. When it has them all, add only the arrows that are missing 
 Each existing arrow matches one copied arrow with the same start and end, heads, label, sides, colour and other fields.
 The arrow IDs can differ. An omitted head setting means the JSON Canvas default. Keep parallel arrows.
 Follow the single head for direction. With two heads or none, use file order.
+When all the notes are already there, give the keyboard to the first one in clipboard order whose title is visible.
+If none is visible, show the first one.
 Two cards of one note in the clipboard become one. When only one card has a note ID, join them
 only if the file still has that ID. Otherwise keep the missing card and its arrows for **Reconnect**.
 A cut takes the words of an open card too, and its Undo
@@ -3204,7 +3206,11 @@ opens the menu. Holding an arrow key previews the move and releasing it saves th
 The note card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
-the number of cards and count the arrows in the result. Show only the last result for each canvas.
+the number of cards and count the arrows in the result. For Cut and Remove, use the pre-change name from
+**Find a card** in the result and Undo. Count both incoming and outgoing arrows, including on a group.
+A group rename names the saved group. An arrow result and its Undo identify both ends of the arrow,
+its direction, number and label. Use the saved arrow after an edit and the original arrow after removal.
+Show only the last result for each canvas.
 For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
 Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
 When the DM edits a text card, hide the earlier toolbar Undo until the visit ends, even after an
@@ -3314,7 +3320,8 @@ at the end. Write only the field that changes, and leave out a JSON Canvas defau
 and shows its new colour at once. If the file changed outside Splat, write nothing and say so.
 The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`.
 Use the names, folders and numbers from **Find a card** for both ends. Number equal arrows to the same card
-separately, as in `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
+separately, as in `Arrow 2 to Old quay…`. Use the same number in the keyboard name and above the label field.
+The row selects the arrow and opens its menu. If no part of the arrow is
 in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
 When Splat moves an end, also with Undo, the selection and the unfinished words stay with the arrow.
@@ -3326,7 +3333,8 @@ even if the arrow has gone.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Find a card**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
-Back and Forward return the keyboard to a group without selecting it.
+Back and Forward return the keyboard to a group without selecting it. Their menus and hints use the
+current names from **Find a card** on each visited canvas, including folders and numbers.
 List each card's name and type on one line. Use World's folder names to tell equal names apart.
 Keep paths searchable. In both the list and the arrow target picker, call blank groups **Unnamed group**
 and blank cards **Empty card**. List the cards from top to bottom, then left to right on each row.

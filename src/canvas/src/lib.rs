@@ -718,11 +718,20 @@ impl Board {
         if name.is_empty() {
             return Err("Type a canvas name.".into());
         }
-        if let Some(c) = name
-            .chars()
-            .find(|&c| crate::session_notes::FORBIDDEN_IN_FILE.contains(c))
-        {
-            return Err(format!("{c} cannot be in a name."));
+        let mut invalid = String::new();
+        for c in name.chars() {
+            if crate::session_notes::FORBIDDEN_IN_FILE.contains(c) && !invalid.contains(c) {
+                if !invalid.is_empty() {
+                    invalid.push_str(", ");
+                }
+                invalid.push(c);
+            }
+        }
+        if let Some((first, last)) = invalid.rsplit_once(", ") {
+            return Err(format!("{first} and {last} cannot be in a name."));
+        }
+        if !invalid.is_empty() {
+            return Err(format!("{invalid} cannot be in a name."));
         }
         if crate::session_notes::file_safe(name) != name {
             return Err("Use one space between words.".into());
@@ -1466,16 +1475,6 @@ impl Board {
         }
         self.change(("Renamed", "rename"), "group", |file| {
             item(&mut file.nodes, id).edit(|node| node["label"] = label.into());
-        })
-    }
-
-    /// The frame goes with its arrows. The cards in it stay.
-    pub fn remove_group(&mut self, id: &str) -> Result<(), String> {
-        self.group_name(id)?;
-        self.change(("Removed", "remove"), "group", |file| {
-            file.nodes.retain(|node| node["id"] != id);
-            file.edges
-                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
         })
     }
 
