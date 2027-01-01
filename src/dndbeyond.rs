@@ -308,7 +308,7 @@ impl DndBeyond {
     }
 
     pub fn link_choices(&self, local: &Campaigns) -> Vec<LinkChoice> {
-        let Some(campaign) = local.active_campaign() else {
+        let Some(campaign) = local.active_campaign().filter(|c| local.link_known(c.id)) else {
             return Vec::new();
         };
         let mut choices = vec![(None, "Not linked".to_owned(), None)];
@@ -329,7 +329,7 @@ impl DndBeyond {
     }
 
     pub fn choose_link(&mut self, local: &mut Campaigns, selected: Option<String>) {
-        let Some(campaign) = local.active_campaign() else {
+        let Some(campaign) = local.active_campaign().filter(|c| local.link_known(c.id)) else {
             return;
         };
         if selected == campaign.dndbeyond_campaign_id {

@@ -396,6 +396,9 @@ fn link_choice(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let choices = root.app.dndbeyond.link_choices(&root.app.campaigns);
+    if choices.is_empty() {
+        return kit::v_flex().child(kit::help("Link unknown. Check the campaign file in Packages."));
+    }
     let options = choices
         .iter()
         .map(|(id, name, _)| (id.clone(), name.clone()));

@@ -323,6 +323,8 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     let mut shell = shell.reopen("campaign-admin");
     shell.click("Settings");
     shell.capture_step("campaign-admin__04-renamed-file");
+    shell.expect_words("Link unknown");
+    assert!(shell.read_app(|app| app.dndbeyond.link_choices(&app.campaigns).is_empty()));
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
@@ -333,6 +335,11 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.capture_step("campaign-admin__04b-renamed-repair");
     shell.click("Link and folder");
     shell.capture_step("campaign-admin__05-renamed-link");
+    shell.expect_words("Link unknown. Check the campaign file in Packages.");
+    shell.expect_no_target(
+        "D&D Beyond campaign link",
+        "a first failed read has no choices",
+    );
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
@@ -351,6 +358,11 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     fs::write(&renamed, &valid).unwrap();
     shell.focus_window_again();
     shell.expect_words("Folder available");
+    shell.expect_unclipped("D&D Beyond campaign link");
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_id,
+        active.dndbeyond_campaign_id
+    );
     shell.click("id:nav-settings");
     assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
 
@@ -551,6 +563,19 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
     shell.click("Link and folder");
     shell.expect_words("Campaign file missing");
     assert!(!shell.has_text(|words| words.contains("Campaign.md is missing")));
+    for (width, height) in [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ] {
+        shell.resize(width, height);
+        shell.expect_words("Link unknown. Check the campaign file in Packages.");
+        shell.expect_no_target("D&D Beyond campaign link", "no link read yet");
+        shell.capture_layout("campaign-link-unread");
+    }
     shell.click("Packages");
     shell.expect_campaign_content();
     shell.click("Write a new Campaign.md");

@@ -6865,7 +6865,8 @@ apply](#how-settings-apply) for saving.
   and footer. Below that, they stand in one column, campaigns first. The state of the campaigns lock shows its
   reason under the heading.
 - A row gives the campaign's name, `Current` or `Open`, the path of its folder and its link to D&D Beyond. A
-  missing folder says so. Add the folder to names that repeat. The row's menu, also on a right-click, has the
+  missing folder says so. Until the campaign file gives a reliable link, show `Link unknown`
+  and withhold link choices in both Settings and Link and folder. Add the folder to names that repeat. The row's menu, also on a right-click, has the
   rest: `Rename…`, `Clean up archives…`, `Open folder`, `Copy path` and `Remove from Splat`. While the campaigns
   are locked, the menu opens and only the acts that change something wait.
 - **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is

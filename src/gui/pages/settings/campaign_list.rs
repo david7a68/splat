@@ -258,6 +258,7 @@ fn row(
     });
     let ddb = &root.app.dndbeyond;
     let (icon, color, link) = match ddb.link_label(campaigns, campaign) {
+        None if !campaigns.link_known(campaign.id) => (icons::WARN, c.result.warning, "Link unknown".into()),
         None => (icons::SYNC_OFF, c.muted, "Not linked".into()),
         Some(name) if ddb.missing_link(campaign) => (icons::WARN, c.result.warning, name),
         Some(name) => (icons::LINK, c.muted, format!("Linked to {name}")),
@@ -762,7 +763,7 @@ fn import(
         .map(|(_, name)| f32::from(kit::measure::exact_width(window, Type::Strong, name)));
     let column = widths.fold(0.0, f32::max);
     let unlinked = campaigns.active_campaign();
-    let unlinked = unlinked.filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
+    let unlinked = unlinked.filter(|campaign| campaigns.link_known(campaign.id) && campaign.dndbeyond_campaign_id.is_none());
     let unlinked = unlinked.and_then(|campaign| campaigns.campaign_label(campaign.id));
     for (at, (remote, name)) in remotes.into_iter().enumerate() {
         let campaigns = &root.app.campaigns;

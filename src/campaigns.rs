@@ -1173,13 +1173,14 @@ impl Campaigns {
             return;
         };
         let words = (document.path.clone(), document.text.clone());
-        if let Some(check) = self
+        let check = self
             .names
             .get(&id)
-            .filter(|check| check.take != NameUse::Answered)
-        {
-            // Packages found the name too. Do not lose it when ending the older check.
-            let whole = check.take == NameUse::Whole;
+            .filter(|check| check.take != NameUse::Answered);
+        let whole = self.pending.contains_key(&id)
+            || check.is_some_and(|check| check.take == NameUse::Whole);
+        if whole || check.is_some() {
+            // Packages can answer a pending registration even before a name check starts.
             let found = name_read(then.clone(), document.campaign.clone(), words, whole);
             self.take_names(vec![found]);
         } else {
@@ -1403,6 +1404,12 @@ impl Campaigns {
             self.write_link(id, Some(remote.into()), Some(name.into()))?;
         }
         Ok(())
+    }
+
+    /// A registration alone cannot say whether its file has a link. A failed
+    /// name check after a good read leaves the known link in place.
+    pub fn link_known(&self, id: Uuid) -> bool {
+        !self.pending.contains_key(&id)
     }
 
     pub fn linked_campaign(&self, remote_id: &str) -> Option<&Campaign> {
@@ -2181,6 +2188,12 @@ mod tests {
         assert!(campaigns.holds_manifest(campaign.id));
         let missing = campaigns.active_campaign().unwrap();
         assert_eq!(missing.dndbeyond_campaign_id, None);
+        // Packages can be the first reader after a repair, before another focus check.
+        std::fs::write(&path, &text).unwrap();
+        campaigns.remember_campaign_document(&CampaignDocument::load(&campaign).unwrap());
+        assert_eq!(campaigns.active_campaign().unwrap(), campaign);
+        std::fs::remove_file(&path).unwrap();
+        campaigns.reload_from_disk();
         assert!(campaigns.write_campaign_again(&campaign).is_err());
         // An editor can create a note after the last check and before the press.
         std::fs::write(&path, "Keep this note.").unwrap();
