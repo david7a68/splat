@@ -591,10 +591,14 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
             Ok(board.wrote.is_some())
         });
         let Some(arrows) = arrows else { return };
-        let first = here.values().next().cloned();
-        state.mark(here.values().cloned().collect(), first.as_deref());
-        if let Some(first) = first {
-            state.viewport().return_to(&first);
+        // Prefer a visible title, breaking ties in clipboard order. Focus and
+        // reveal the selection itself, including when no arrow needed a write.
+        let order: HashMap<_, _> = clip.cards().iter().enumerate()
+            .map(|(at, card)| (here[&card.id].clone(), std::cmp::Reverse(at)))
+            .collect();
+        state.mark_by(here.into_values().collect(), |id| order[id]);
+        if let Some(lead) = state.tab().and_then(super::Tab::selected).map(str::to_owned) {
+            state.viewport().return_to(&lead);
         }
         if !arrows {
             state.error = names;

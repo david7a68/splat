@@ -1137,7 +1137,11 @@ impl State {
         self.resume();
     }
 
-    fn mark(&mut self, mut ids: HashSet<String>, preferred: Option<&str>) {
+    fn mark(&mut self, ids: HashSet<String>, preferred: Option<&str>) {
+        self.mark_by(ids, |id| preferred == Some(id));
+    }
+
+    fn mark_by<K: Ord>(&mut self, mut ids: HashSet<String>, priority: impl Fn(&str) -> K) {
         let Some(tab) = self.tab_mut() else { return };
         ids.retain(|id| tab.board.card(id).is_some_and(|card| !card.is_group()));
         let first = tab
@@ -1145,7 +1149,7 @@ impl State {
             .cards()
             .iter()
             .filter(|card| ids.contains(&card.id))
-            .max_by_key(|card| (tab.view.title_visible(card), preferred == Some(&card.id)))
+            .max_by_key(|card| (tab.view.title_visible(card), priority(&card.id)))
             .map(|card| card.id.as_str());
         tab.selection = first.map(|id| {
             ids.remove(id);

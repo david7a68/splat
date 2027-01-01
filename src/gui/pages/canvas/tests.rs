@@ -7765,6 +7765,30 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
         assert_eq!(read(&mut shell, BOARD), from);
     }
 
+    // Paste keeps the visible note as the lead, even when the clipboard starts
+    // with one off screen. With both visible, clipboard order breaks the tie.
+    let mut reach = mara("reach", 3000);
+    reach["file"] = json!(REACH);
+    reach["splatNoteId"] = json!(stable_id(REACH));
+    let here = json!({"nodes": [mara("old", 0), reach], "edges": []}).to_string();
+    write(&mut shell, OTHER, &here);
+    shell.click("Upstream");
+    let mut clip = serde_json::from_str::<serde_json::Value>(&here).unwrap();
+    clip["nodes"].as_array_mut().unwrap().reverse();
+    shell.clip(clip.to_string());
+    for (lead, title) in [("old", "Card Mara Venn"), ("reach", "Card Fallow Reach")] {
+        if lead == "reach" {
+            shell.click("Fit");
+        }
+        for _ in 0..8 {
+            shell.press("ctrl-v");
+            assert_eq!(selected(&mut shell).as_deref(), Some(lead));
+            shell.expect_focus(title);
+            shell.expect_unclipped("Remove 2 cards");
+            assert_eq!(read(&mut shell, OTHER), here);
+        }
+    }
+
     // After a campaign switch neither the cut history nor the clipboard
     // can return these words once the DM copies something else.
     copy_both(&mut shell);

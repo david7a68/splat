@@ -3087,6 +3087,8 @@ arrows to that card. When it has them all, add only the arrows that are missing 
 Each existing arrow matches one copied arrow with the same start and end, heads, label, sides, colour and other fields.
 The arrow IDs can differ. An omitted head setting means the JSON Canvas default. Keep parallel arrows.
 Follow the single head for direction. With two heads or none, use file order.
+When all the notes are already there, give the keyboard to the first one in clipboard order whose title is visible.
+If none is visible, show the first one.
 Two cards of one note in the clipboard become one. When only one card has a note ID, join them
 only if the file still has that ID. Otherwise keep the missing card and its arrows for **Reconnect**.
 A cut takes the words of an open card too, and its Undo
