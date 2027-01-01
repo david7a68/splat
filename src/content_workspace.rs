@@ -185,8 +185,15 @@ impl RepairKey {
         if let Some(path) = files.peek()
             && let OwnerKey::Package(id) = self.owner
         {
-            let module = campaigns.registered_module(id).filter(|m| m.path == self.root)
-                .ok_or_else(|| format!("Add the package with {} to Splat again, then undo.", path.display()))?;
+            let module = campaigns
+                .registered_module(id)
+                .filter(|m| m.path == self.root)
+                .ok_or_else(|| {
+                    format!(
+                        "Add the package with {} to Splat again, then undo.",
+                        path.display()
+                    )
+                })?;
             module.check_identity()?;
         }
         content::check_file_owners(&self.root, self.owner.campaign_id(), files)
@@ -1114,8 +1121,11 @@ pub struct ManifestRepair {
 
 pub(crate) fn occupied_manifest(folder: &content::Folder, path: &str) -> Option<String> {
     let occupied = folder.is_plain_note(path)
-        || folder.note(path).is_some_and(|entry| entry.kind != "package");
-    occupied.then(|| format!("{path} holds another note. Move it before writing the manifest again."))
+        || folder
+            .note(path)
+            .is_some_and(|entry| entry.kind != "package");
+    occupied
+        .then(|| format!("{path} holds another note. Move it before writing the manifest again."))
 }
 
 impl Module {
@@ -1128,7 +1138,9 @@ impl Module {
         }
         if manifest_path_in(folder, self) != path {
             let reload = crate::design::RELOAD;
-            return Err(format!("The package files changed. {reload}, then write the manifest."));
+            return Err(format!(
+                "The package files changed. {reload}, then write the manifest."
+            ));
         }
         Ok(())
     }
@@ -2479,8 +2491,8 @@ impl Catalogue {
             let text = folder.text(&path).map(str::to_owned);
             let text = text.or_else(|| fs::read_to_string(module.path.join(&path)).ok());
             let exists = module.path.join(&path).exists();
-            let problem = match (&replaced, &text) {
-                (Some(why), _) => why.clone(),
+            let problem = match &replaced {
+                Some(why) => why.clone(),
                 _ if !exists => DELETED_MANIFEST.to_owned(),
                 _ => occupied_manifest(folder, &path).unwrap_or_else(|| {
                     let line = text.as_ref().and_then(|text| repair_problem(&path, text).1);
@@ -5035,7 +5047,10 @@ mod tests {
                 .problem
                 .contains(OTHER_ID)
         );
-        assert!(!catalogue.entries.contains_key(&id), "a replacement supplied its entries under the registered ID");
+        assert!(
+            !catalogue.entries.contains_key(&id),
+            "a replacement supplied its entries under the registered ID"
+        );
         let repair = &catalogue.manifest_problems[&module.id];
         assert!(repair.write().is_err());
         assert_eq!(fs::read_to_string(&manifest).unwrap(), other);

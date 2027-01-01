@@ -531,14 +531,15 @@ impl Note {
     }
 
     pub fn is_manifest(&self) -> bool {
-        self.occupied_manifest() || matches!(self.owner, Owner::Package(_))
-            && match &self.entry {
-                Some(entry) => entry.kind == "package",
-                None => {
-                    self.path == "Package.md"
-                        || self.text.lines().any(|line| line == "splat_kind: package")
+        self.occupied_manifest()
+            || matches!(self.owner, Owner::Package(_))
+                && match &self.entry {
+                    Some(entry) => entry.kind == "package",
+                    None => {
+                        self.path == "Package.md"
+                            || self.text.lines().any(|line| line == "splat_kind: package")
+                    }
                 }
-            }
     }
 
     pub fn name(&self) -> &str {
@@ -949,7 +950,8 @@ impl Loaded {
         };
         let note = &self.notes[at];
         if let Owner::Package(module) = &note.owner
-            && note.is_manifest() && (entry.kind != "package" || entry.id != module.id)
+            && note.is_manifest()
+            && (entry.kind != "package" || entry.id != module.id)
         {
             return Some("Keep the registered package ID and use splat_kind: package.".into());
         }

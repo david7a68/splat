@@ -2920,7 +2920,10 @@ fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
     bench.library.create_entry(&bench.campaigns);
     assert_eq!(bench.files(), before, "Create wrote into Winter");
     let why = bench.refusal().unwrap();
-    assert!(why.contains("Test") && why.contains("Winter") && why.contains("Package.md"), "{why}");
+    assert!(
+        why.contains("Test") && why.contains("Winter") && why.contains("Package.md"),
+        "{why}"
+    );
     assert_eq!(bench.library.new_entry.name, "Oath");
     assert!(bench.library.form == Form::Entry);
     bench.write("Package.md", &original);
@@ -2932,11 +2935,21 @@ fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
     let before = bench.files();
     assert!(bench.undo(label).is_some_and(|why| why.contains("Winter")));
     assert_eq!(bench.files(), before);
-    assert!(bench.library.plan_delete(bench.at("Ash.md")).is_err_and(|why| why.contains("Winter")));
+    assert!(
+        bench
+            .library
+            .plan_delete(bench.at("Ash.md"))
+            .is_err_and(|why| why.contains("Winter"))
+    );
     let words = bench.draft("Ash.md", "My revision.");
     bench.library.save();
     assert_eq!(bench.library.draft_text(), words);
-    assert!(bench.library.failure().is_some_and(|why| why.contains("Winter")));
+    assert!(
+        bench
+            .library
+            .failure()
+            .is_some_and(|why| why.contains("Winter"))
+    );
     assert_eq!(bench.files(), before);
     bench.write("Package.md", &original);
     bench.library.save();
@@ -2947,7 +2960,10 @@ fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
     assert_eq!(bench.read("Ash.md"), words);
     bench.write("Package.md", &other);
     bench.watch();
-    assert_eq!(bench.library.loaded.as_ref().unwrap().file(owner, "Ash.md"), None);
+    assert_eq!(
+        bench.library.loaded.as_ref().unwrap().file(owner, "Ash.md"),
+        None
+    );
 }
 
 #[test]
@@ -4344,13 +4360,23 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     assert!(bench.library.manifest_repair().is_none());
     let front = "---\nsplat_id: [\nlicense: CC\ntags:\n  - house\n---\n";
     let own = "\n# House\n\nThe rules of my table.\n";
-    for seen in ["My README.\n\n---\n\nMore.\n", "", "---\ntags: [mine]\n---\nMy README."] {
+    for seen in [
+        "My README.\n\n---\n\nMore.\n",
+        "",
+        "---\ntags: [mine]\n---\nMy README.",
+    ] {
         bench.write("Package.md", seen);
         bench.watch();
         bench.open("Package.md");
-        assert!(bench.library.manifest_repair().is_none(), "a plain note is not a damaged manifest");
+        assert!(
+            bench.library.manifest_repair().is_none(),
+            "a plain note is not a damaged manifest"
+        );
         let why = bench.library.problem().unwrap();
-        assert!(why.contains("Package.md") && why.contains("Move it"), "{why}");
+        assert!(
+            why.contains("Package.md") && why.contains("Move it"),
+            "{why}"
+        );
         assert!(!bench.library.editable());
         bench.library.write_manifest();
         assert_eq!(bench.read("Package.md"), seen);

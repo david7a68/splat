@@ -1671,9 +1671,17 @@ impl Campaigns {
     ) -> Result<(), String> {
         self.still_registered(module.id, expected)?;
         // Undo can restore a missing location, but never a different package.
-        if module.path.try_exists().map_err(splat_content::file_fault::on_read(&module.path))? {
+        if module
+            .path
+            .try_exists()
+            .map_err(splat_content::file_fault::on_read(&module.path))?
+        {
             module.check_identity().map_err(|why| match expected {
-                Some(current) => format!("{why} Splat kept “{}” in {}.", current.name, current.path.display()),
+                Some(current) => format!(
+                    "{why} Splat kept “{}” in {}.",
+                    current.name,
+                    current.path.display()
+                ),
                 None => why,
             })?;
         }

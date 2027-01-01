@@ -520,7 +520,8 @@ impl Library {
     }
 
     pub fn editable(&self) -> bool {
-        self.open_note().is_some_and(|note| note.owner.editable() && !note.occupied_manifest())
+        self.open_note()
+            .is_some_and(|note| note.owner.editable() && !note.occupied_manifest())
     }
 
     pub fn can_save_and_close(&self) -> bool {
@@ -846,7 +847,14 @@ impl Library {
             ),
             [file] => {
                 let Note { owner, path, .. } = new.notes[file].clone();
-                if let Err(why) = new.notes[file].checked_file() {
+                // A draft for a missing manifest compares against an arriving
+                // file, even when the DM must move that file before saving.
+                let check = if note.manifest_gone() && here.is_some() {
+                    note.checked_file()
+                } else {
+                    new.notes[file].checked_file()
+                };
+                if let Err(why) = check {
                     return self.set_disk(Err(why));
                 }
                 // The old list can lack a known copy. Carry the check to both
@@ -974,13 +982,11 @@ impl Library {
         };
         let then = self.looking().unwrap_or(Then::Ask);
         let baseline = (!note.manifest_gone()).then_some(note.text.as_str());
-        let disk = note
-            .checked_file()
-            .map(|file| match file.read() {
-                Err(fault) => Some(DiskChange::Unreadable(fault)),
-                Ok(text) if text.as_deref() == baseline => None,
-                Ok(text) => Some(DiskChange::at_path(text)),
-            });
+        let disk = note.checked_file().map(|file| match file.read() {
+            Err(fault) => Some(DiskChange::Unreadable(fault)),
+            Ok(text) if text.as_deref() == baseline => None,
+            Ok(text) => Some(DiskChange::at_path(text)),
+        });
         self.check_move(disk, then);
     }
 
@@ -1467,9 +1473,9 @@ impl Library {
 
     /// What the package's manifest needs, when it cannot be read.
     pub fn manifest_repair(&self) -> Option<ManifestRepair> {
-        let note = self
-            .open_note()
-            .filter(|note| note.is_manifest() && !note.occupied_manifest() && note.fault.is_none())?;
+        let note = self.open_note().filter(|note| {
+            note.is_manifest() && !note.occupied_manifest() && note.fault.is_none()
+        })?;
         let (Owner::Package(module), Some(problem)) = (&note.owner, &note.error) else {
             return None;
         };

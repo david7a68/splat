@@ -528,9 +528,7 @@ impl Library {
             }
             let note = self.file_at(saved.file.0, &saved.file.1);
             let note = note.and_then(|at| self.note(at));
-            if note.is_some_and(|note| {
-                saved.is_saved(note) && note.checked_file().is_ok()
-            }) {
+            if note.is_some_and(|note| saved.is_saved(note) && note.checked_file().is_ok()) {
                 waiting.resolved(drafts);
                 continue;
             }

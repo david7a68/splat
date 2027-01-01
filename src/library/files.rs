@@ -346,7 +346,9 @@ impl Module {
             let why = crate::content_workspace::OTHER_ID;
             return Err(format!(
                 "{} {why}. It belongs to “{}”. Restore the folder of “{}” and try again.",
-                self.path.join(&manifest.path).display(), manifest.name, self.name
+                self.path.join(&manifest.path).display(),
+                manifest.name,
+                self.name
             ));
         }
         Ok(())
@@ -384,7 +386,10 @@ impl Owner {
         let Some(root) = self.root() else {
             return Ok(());
         };
-        let mut paths = files.iter().filter_map(|path| path.strip_prefix(root).ok()).peekable();
+        let mut paths = files
+            .iter()
+            .filter_map(|path| path.strip_prefix(root).ok())
+            .peekable();
         if paths.peek().is_none() {
             return Ok(());
         }
@@ -401,7 +406,8 @@ impl Note {
     /// file can use this exception, even if it occupies the usual path.
     pub fn checked_file(&self) -> Result<CheckedFile<'_>, String> {
         if let Owner::Package(module) = &self.owner
-            && self.is_manifest() && self.entry.is_none()
+            && self.is_manifest()
+            && self.entry.is_none()
         {
             let folder = content::read_folder(&module.path)?;
             // A changed baseline must still reach the comparison. A creation
@@ -575,20 +581,23 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
             errors.push(content::Diagnostic { path, message });
         }
     }
+    let own = folder
+        .entries
+        .iter()
+        .find(|e| e.kind == "package" && e.id == module.id);
     for entry in &folder.entries {
         let text = loaded_text(&module.path, folder, &entry.path)?;
         let mut note = Note::from_entry(entry.clone(), text, owner.clone());
-        if entry.kind == "package" && entry.id != module.id {
-            let own = |entry: &&Entry| entry.kind == "package" && entry.id == module.id;
+        if entry.kind == "package"
+            && entry.id != module.id
+            && let Some(own) = own
+        {
             note.entry = None;
             note.manifest_path = ManifestPath::Occupied;
-            note.error = Some(match folder.entries.iter().find(own) {
-                Some(own) => format!(
-                    "This is a second package file. Splat uses {}. Move this one out of the folder.",
-                    own.path
-                ),
-                None => "This file has another splat_id than the package. Put the first splat_id back, or replace the file.".into(),
-            });
+            note.error = Some(format!(
+                "This is a second package file. Splat uses {}. Move this one out of the folder.",
+                own.path
+            ));
         }
         notes.push(note);
     }
