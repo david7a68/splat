@@ -1355,12 +1355,18 @@ pub struct RedirectedRoster {
     pub protected: Vec<std::ops::Range<usize>>,
 }
 
+/// A folder copy can see fewer names than the reader that saved the roster.
+pub enum RosterSource<'a> {
+    Folder(&'a formats::Readable),
+    Catalogue(&'a formats::Readable),
+}
+
 /// Redirect just the creature cells. Resolving a clone keeps the reader's
 /// choice (including a backup ID) separate from the DM's exact link text.
 /// A source switch must not fill in slot keys, HP or other untouched cells.
 pub fn redirect_creatures(
     text: &str,
-    entries: &formats::Readable,
+    source: RosterSource<'_>,
     mut redirect: impl FnMut(Option<Uuid>, Option<&str>) -> Result<Option<Value>, String>,
 ) -> Result<RedirectedRoster, String> {
     let mut expected = Entry::parse("note.md", text)?;
@@ -1370,6 +1376,10 @@ pub fn redirect_creatures(
             text: text.into(),
             protected: Vec::new(),
         });
+    };
+    let (entries, folder_only) = match source {
+        RosterSource::Folder(entries) => (entries, true),
+        RosterSource::Catalogue(entries) => (entries, false),
     };
     let mut resolved = expected.clone();
     resolve(&mut resolved, entries, text);
@@ -1389,6 +1399,17 @@ pub fn redirect_creatures(
         let old = target["id"].as_str().or_else(|| target["key"].as_str());
         let id = old.and_then(|raw| entries.identity(raw));
         let value = &mut expected.fields[key][list][at]["creature"];
+        // A name unique in this folder can also belong to a package creature.
+        // Check the saved identity before the resolved name can replace it.
+        if folder_only
+            && ["id", "key"].into_iter().any(|field| {
+                value[field]
+                    .as_str()
+                    .is_some_and(|saved| entries.identity(saved).is_none())
+            })
+        {
+            continue;
+        }
         if let Some(next) = redirect(id, value["link"].as_str())? {
             let place = owned
                 .cell(row, Column::Creature)

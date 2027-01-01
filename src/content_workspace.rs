@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
 use splat::content::formats::{DNDBEYOND_CAMPAIGN_ID, DNDBEYOND_CAMPAIGN_NAME};
-use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
+use splat::content::list_formats::{
+    RosterSource, Take, Taken, package_words, swap_package_row, take_package,
+};
 use splat::content::package_names::{PackageNames, Registered, known_names};
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference};
@@ -668,7 +670,8 @@ impl NewIdentities {
                 continue;
             }
             let mut unresolved = false;
-            let after = content::list_formats::redirect_creatures(&before, &entries, |old, raw| {
+            let source = RosterSource::Catalogue(&entries);
+            let after = content::list_formats::redirect_creatures(&before, source, |old, raw| {
                 let Some(old) = old else {
                     unresolved = true;
                     return Ok(None);
@@ -3779,8 +3782,8 @@ pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<Strin
     Redirects::new([(old, new_id)]).apply(&old.path, text)
 }
 
-/// Resolve a link among its original neighbours before consulting this map.
-/// An entry that happens to be copied never wins a tie.
+/// Resolve links in the original catalogue when available. With only the copied
+/// folder, keep roster cells whose saved ID or key has no unique owner there.
 struct Redirects {
     readable: content::formats::Readable,
     replacements: HashMap<Uuid, Uuid>,
@@ -4054,8 +4057,12 @@ impl Rewrite<'_> {
         let mut updated = content::formats::patch_model(text, &changes)?;
         let mut protected = Vec::new();
         if matches!(entry.kind.as_str(), "encounter" | "encounter_group") {
+            let source = match self.catalogue {
+                Some(_) => RosterSource::Catalogue(self.entries),
+                None => RosterSource::Folder(self.entries),
+            };
             let roster =
-                content::list_formats::redirect_creatures(&updated, self.entries, |old, raw| {
+                content::list_formats::redirect_creatures(&updated, source, |old, raw| {
                     Ok(old
                         .and_then(|id| self.replacement(id))
                         .map(|id| EntryRef::redirected(id, raw).value()))
@@ -5414,6 +5421,20 @@ mod tests {
         );
         let changed = redirect_reference(&source, &old, new_id).unwrap();
         let changed_mixed = redirect_reference(&mixed, &old, new_id).unwrap();
+        // Only the folder is known. A backup outside it can disambiguate a shared file name.
+        for saved in [
+            format!("id={}", Uuid::new_v4()),
+            "key=other:creatures/wolf".into(),
+        ] {
+            let external = format!("| 1 | [[Wolf\\|Scout]] %% splat {saved} %% | | | keep |");
+            let both = format!("{external}\n{bad}");
+            let with_outside = mixed.replace(bad, &both);
+            assert_eq!(
+                redirect_reference(&with_outside, &old, new_id).unwrap(),
+                changed_mixed.replace(bad, &both),
+                "Separate must keep the other Wolf and still move the local one"
+            );
+        }
         assert_eq!(
             changed_mixed,
             changed.replace("| 2 |", &format!("{bad}\n| 2 |"))
@@ -5714,12 +5735,18 @@ mod tests {
         fs::copy(&file, &other).unwrap();
         let guard = note_text("Ford Guard", "creature", None);
         let creature = copy.path().join("Ford Guard.md");
+        let wolf = copy.path().join("Wolf.md");
+        let local = note_text("Grey Fang", "creature", None);
+        fs::write(&wolf, &local).unwrap();
+        let outside = Uuid::new_v4();
+        let package =
+            format!("| enemies | 1 | [[Wolf\\|Wolf]] %% splat id={outside} %% | | | keep |");
         fs::write(&creature, &guard).unwrap();
         let fight = copy.path().join("Bridge.md");
         let bad = "| enemies | 2d4 | [[Ford Guard]] | | | Ask [[Ford Guard]] |";
         let good = "| enemies | 2 | [[Ford Guard\\|the sentry]] | | HP +5 | wait |";
         let roster = format!(
-            "{}## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{bad}\n{good}\n",
+            "{}## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{bad}\n{package}\n{good}\n",
             note_text("Bridge", "encounter", None)
         );
         fs::write(&fight, &roster).unwrap();
@@ -5745,7 +5772,7 @@ mod tests {
         );
         let saved_fight = fs::read_to_string(&fight).unwrap();
         assert!(
-            saved_fight.ends_with(&format!("{bad}\n{redirected}\n")),
+            saved_fight.ends_with(&format!("{bad}\n{package}\n{redirected}\n")),
             "{saved_fight}"
         );
         let saved = fs::read_to_string(&other).unwrap();
@@ -5768,6 +5795,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&other).unwrap(), text);
         assert_eq!(fs::read_to_string(&fight).unwrap(), roster);
         assert_eq!(fs::read_to_string(&creature).unwrap(), guard);
+        assert_eq!(fs::read_to_string(&wolf).unwrap(), local);
         let before = CampaignDocument::load(&campaign).unwrap().campaign;
         CampaignDocument::save_metadata(&campaign, Some(&before)).unwrap();
         assert_eq!(
