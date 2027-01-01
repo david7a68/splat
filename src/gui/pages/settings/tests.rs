@@ -1965,7 +1965,8 @@ fn signed_in_remote_list_and_link() {
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
     let file = open.path.join("Campaign.md");
-    let compact = std::fs::read_to_string(&file).unwrap()
+    let compact = std::fs::read_to_string(&file)
+        .unwrap()
         .replace("splat_dndbeyond_campaign_id: null\n", "")
         .replace("splat_dndbeyond_campaign_name: null\n", "");
     assert!(!compact.contains("splat_dndbeyond_campaign_"));
@@ -2006,7 +2007,10 @@ fn signed_in_remote_list_and_link() {
         shell.campaign().dndbeyond_campaign_id.as_deref(),
         Some(salt.as_str())
     );
-    assert_eq!(shell.campaign().dndbeyond_campaign_name.as_deref(), Some("Salt Coast"));
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_name.as_deref(),
+        Some("Salt Coast")
+    );
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
 

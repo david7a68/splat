@@ -419,8 +419,14 @@ impl Campaigns {
             let owner = self.owner.clone();
             let mut fields = std::mem::take(&mut self.fields);
             let (words, label) = match &owner {
-                FormOwner::Local => ("Cleared the campaign name and folder.".to_owned(), "Undo clear"),
-                FormOwner::Import(_) => (format!("Cleared the import of “{}”.", fields.given), "Undo clear import"),
+                FormOwner::Local => (
+                    "Cleared the campaign name and folder.".to_owned(),
+                    "Undo clear",
+                ),
+                FormOwner::Import(_) => (
+                    format!("Cleared the import of “{}”.", fields.given),
+                    "Undo clear import",
+                ),
             };
             self.forms.done(owner.key(), words, label, move |page| {
                 match &owner {
@@ -434,7 +440,9 @@ impl Campaigns {
                         if page.linked_campaign(id).is_some() {
                             return Err("This campaign is already linked.".into());
                         }
-                        if page.held.contains_key(&owner) || page.owner == owner && page.form_edited() {
+                        if page.held.contains_key(&owner)
+                            || page.owner == owner && page.form_edited()
+                        {
                             return Err("This import has other edits.".into());
                         }
                     }
@@ -845,7 +853,11 @@ impl Campaigns {
     }
 
     /// Rename and Link each own only the lines they changed in one campaign.
-    fn save_metadata(&mut self, data: UserData, undo: Option<&Change>) -> Result<Option<Change>, String> {
+    fn save_metadata(
+        &mut self,
+        data: UserData,
+        undo: Option<&Change>,
+    ) -> Result<Option<Change>, String> {
         let mut changes = self.manifest_changes(&data)?;
         if let Some((undo, now)) = undo.zip(changes.first_mut()) {
             let [before, after, held] = [&undo.before, &undo.after, &now.before]
@@ -1415,7 +1427,11 @@ impl Campaigns {
         }
         let write = ManifestWrite::restore_campaign(campaign, &path, &text)?;
         self.reload_from_disk();
-        Ok(if from_copy { CampaignWrite::Restored(write) } else { CampaignWrite::Created(write) })
+        Ok(if from_copy {
+            CampaignWrite::Restored(write)
+        } else {
+            CampaignWrite::Created(write)
+        })
     }
 
     pub fn undo_campaign_write(
@@ -1475,23 +1491,40 @@ impl Campaigns {
         let (Some(saved), Some(wrote)) = (self.campaign(id).cloned(), wrote) else {
             return Ok(());
         };
-        self.links.done(id, "Campaign link saved.", "Undo link campaign", move |page| {
-            let mut data = page.data.clone();
-            let current = data.campaigns.iter_mut().find(|c| c.id == id)
-                .filter(|c| c.dndbeyond_campaign_id == saved.dndbeyond_campaign_id)
-                .ok_or("The campaign link changed. Reload before undoing.")?;
-            // A refresh may have updated the label of this same link.
-            let mut undo = wrote.clone();
-            if current.dndbeyond_campaign_name != saved.dndbeyond_campaign_name {
-                let after = String::from_utf8_lossy(wrote.after.as_deref().unwrap_or_default());
-                let mut refreshed = saved.clone();
-                refreshed.dndbeyond_campaign_name.clone_from(&current.dndbeyond_campaign_name);
-                undo.after = Some(CampaignDocument::with_metadata(&after, &refreshed, Some(&saved))?.into_bytes());
-            }
-            current.dndbeyond_campaign_id.clone_from(&before.dndbeyond_campaign_id);
-            current.dndbeyond_campaign_name.clone_from(&before.dndbeyond_campaign_name);
-            page.save_metadata(data, Some(&undo)).map(drop)
-        });
+        self.links.done(
+            id,
+            "Campaign link saved.",
+            "Undo link campaign",
+            move |page| {
+                let mut data = page.data.clone();
+                let current = data
+                    .campaigns
+                    .iter_mut()
+                    .find(|c| c.id == id)
+                    .filter(|c| c.dndbeyond_campaign_id == saved.dndbeyond_campaign_id)
+                    .ok_or("The campaign link changed. Reload before undoing.")?;
+                // A refresh may have updated the label of this same link.
+                let mut undo = wrote.clone();
+                if current.dndbeyond_campaign_name != saved.dndbeyond_campaign_name {
+                    let after = String::from_utf8_lossy(wrote.after.as_deref().unwrap_or_default());
+                    let mut refreshed = saved.clone();
+                    refreshed
+                        .dndbeyond_campaign_name
+                        .clone_from(&current.dndbeyond_campaign_name);
+                    undo.after = Some(
+                        CampaignDocument::with_metadata(&after, &refreshed, Some(&saved))?
+                            .into_bytes(),
+                    );
+                }
+                current
+                    .dndbeyond_campaign_id
+                    .clone_from(&before.dndbeyond_campaign_id);
+                current
+                    .dndbeyond_campaign_name
+                    .clone_from(&before.dndbeyond_campaign_name);
+                page.save_metadata(data, Some(&undo)).map(drop)
+            },
+        );
         Ok(())
     }
 
@@ -2341,14 +2374,22 @@ mod tests {
         let id = campaigns.active_id().unwrap();
         let file = dir.path().join("Campaign.md");
         let original = std::fs::read_to_string(&file).unwrap();
-        let compact = original.replace("splat_dndbeyond_campaign_id: null\n", "")
+        let compact = original
+            .replace("splat_dndbeyond_campaign_id: null\n", "")
             .replace("splat_dndbeyond_campaign_name: null\n", "");
         assert!(!compact.contains("splat_dndbeyond_campaign_"));
         std::fs::write(&file, &compact).unwrap();
         campaigns.reload_from_disk();
         let mut account = crate::dndbeyond::DndBeyond::listed_for_test(&[("42", "Salt")]);
         account.choose_link(&mut campaigns, Some("42".into()));
-        assert_eq!(campaigns.active_campaign().unwrap().dndbeyond_campaign_id.as_deref(), Some("42"));
+        assert_eq!(
+            campaigns
+                .active_campaign()
+                .unwrap()
+                .dndbeyond_campaign_id
+                .as_deref(),
+            Some("42")
+        );
         campaigns.cache_remote_name(id, "42", "Coast").unwrap();
         let undo = campaigns.links.of(id).unwrap().id;
         let undo = |page: &mut Campaigns| design::acts::undo(page, |c| &mut c.links, undo);

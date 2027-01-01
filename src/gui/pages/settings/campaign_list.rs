@@ -262,7 +262,9 @@ fn row(
     });
     let ddb = &root.app.dndbeyond;
     let (icon, color, link) = match ddb.link_label(campaigns, campaign) {
-        None if !campaigns.link_known(campaign.id) => (icons::WARN, c.result.warning, "Link unknown".into()),
+        None if !campaigns.link_known(campaign.id) => {
+            (icons::WARN, c.result.warning, "Link unknown".into())
+        }
         None => (icons::SYNC_OFF, c.muted, "Not linked".into()),
         Some(name) if ddb.missing_link(campaign) => (icons::WARN, c.result.warning, name),
         Some(name) => (icons::LINK, c.muted, format!("Linked to {name}")),
@@ -435,7 +437,9 @@ pub(crate) fn name(
         .max_w_full()
         .child(field)
         .children(warning)
-        .children(confirm.then(|| kit::help("Press Enter to replace that name or Escape to keep it.")))
+        .children(
+            confirm.then(|| kit::help("Press Enter to replace that name or Escape to keep it.")),
+        )
         .into_any_element()
 }
 
@@ -454,9 +458,13 @@ fn save_name(root: &mut SplatRoot, owner: Uuid, enter: bool) {
     }
     let locked = name_lock(root);
     let campaigns = &mut root.app.campaigns;
-    let saved = locked.map_or_else(|| campaigns.rename(owner, &form.from, name), |why| Err(why.to_owned()));
+    let saved = locked.map_or_else(
+        || campaigns.rename(owner, &form.from, name),
+        |why| Err(why.to_owned()),
+    );
     if let Err(why) = saved {
-        form.save = if locked.is_none() && !name.is_empty()
+        form.save = if locked.is_none()
+            && !name.is_empty()
             && let Some(now) = campaigns.campaign(owner)
             && now.name != form.from
         {
@@ -675,7 +683,8 @@ pub(crate) fn commit(root: &mut SplatRoot) {
         root.app.page = crate::Page::Screen;
     }
     if linked {
-        root.app.open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
+        root.app
+            .open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
     }
 }
 
@@ -708,18 +717,38 @@ pub(crate) fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
 /// A folded list has room for one reminder. The rows identify each draft.
 pub(crate) fn held_import(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::StatusLink> {
     let campaigns = &root.app.campaigns;
-    if root.pages.settings.import_open.unwrap_or(campaigns.all().is_empty())
+    if root
+        .pages
+        .settings
+        .import_open
+        .unwrap_or(campaigns.all().is_empty())
         || root.app.settings.campaign_session().1.is_none()
     {
         return None;
     }
-    let drafts = root.app.dndbeyond.remotes.iter().filter_map(|remote| {
-        let name = campaigns.held_import(&remote.id)?;
-        campaigns.linked_campaign(&remote.id).is_none().then_some((remote, name))
-    }).collect::<Vec<_>>();
+    let drafts = root
+        .app
+        .dndbeyond
+        .remotes
+        .iter()
+        .filter_map(|remote| {
+            let name = campaigns.held_import(&remote.id)?;
+            campaigns
+                .linked_campaign(&remote.id)
+                .is_none()
+                .then_some((remote, name))
+        })
+        .collect::<Vec<_>>();
     let (remote, name) = *drafts.first()?;
     let (kind, title) = match drafts.len() {
-        1 => ("import", if name.trim().is_empty() { remote.name.clone() } else { name.to_owned() }),
+        1 => (
+            "import",
+            if name.trim().is_empty() {
+                remote.name.clone()
+            } else {
+                name.to_owned()
+            },
+        ),
         count => ("imports", format!("({count})")),
     };
     let id = remote.id.clone();
@@ -727,7 +756,12 @@ pub(crate) fn held_import(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<k
         root.pages.settings.import_open = Some(true);
         resume_import(root, &id);
     });
-    Some(kit::pane_step::held_form("campaign-import-held", kind, &title, show))
+    Some(kit::pane_step::held_form(
+        "campaign-import-held",
+        kind,
+        &title,
+        show,
+    ))
 }
 
 fn resume_import(root: &mut SplatRoot, id: &str) {
@@ -799,14 +833,18 @@ fn import(
         .map(|(_, name)| f32::from(kit::measure::exact_width(window, Type::Strong, name)));
     let column = widths.fold(0.0, f32::max);
     let unlinked = campaigns.active_campaign();
-    let unlinked = unlinked.filter(|campaign| campaigns.link_known(campaign.id) && campaign.dndbeyond_campaign_id.is_none());
+    let unlinked = unlinked.filter(|campaign| {
+        campaigns.link_known(campaign.id) && campaign.dndbeyond_campaign_id.is_none()
+    });
     let unlinked = unlinked.and_then(|campaign| campaigns.campaign_label(campaign.id));
     for (at, (remote, name)) in remotes.into_iter().enumerate() {
         let campaigns = &root.app.campaigns;
         let importing = campaigns.import_id() == Some(&remote.id);
         let linked = campaigns.linked_campaign(&remote.id).map(|c| c.id);
         let title = kit::text::one_line(Type::Strong, c.text, name.clone());
-        let held = campaigns.held_import(&remote.id).filter(|_| linked.is_none());
+        let held = campaigns
+            .held_import(&remote.id)
+            .filter(|_| linked.is_none());
         let draft = held.map(|title| {
             let words = format!("Unsaved {title}").trim().to_owned();
             kit::text(Type::Small, c.document.unsaved, words)

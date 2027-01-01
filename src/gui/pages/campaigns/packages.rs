@@ -656,8 +656,16 @@ fn lists(
     let campaigns = &root.app.campaigns;
     let latest = campaigns.packages.newest_first().next();
     if let Some(repair) = latest
-        && campaigns.active_id().is_some_and(|id| repair.object == id.to_string())
-        && root.app.campaign_content.acts.newest_first().next().is_none_or(|act| act.id < repair.id)
+        && campaigns
+            .active_id()
+            .is_some_and(|id| repair.object == id.to_string())
+        && root
+            .app
+            .campaign_content
+            .acts
+            .newest_first()
+            .next()
+            .is_none_or(|act| act.id < repair.id)
     {
         kit::results::beside_editor(left_width, window, cx);
     }

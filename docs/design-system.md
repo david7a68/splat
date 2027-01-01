@@ -2703,7 +2703,8 @@ alone. Any draft stays open.
 With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing campaign file,
 `Write <file> again` writes the copy that Splat last read at its last path. With no copy,
-`Write a new Campaign.md` makes one with the default packages. The result and Undo name the file and say whether Splat restored or created it. If a note uses
+`Write a new Campaign.md` makes one with the default packages. The result and Undo name the file
+and say whether Splat restored or created it. If a note uses
 the destination, ask the DM to move or rename the note and offer `Try again`. If another note also
 blocks the restore, keep the destination in view and name the other note separately. When the campaign
 file is damaged, offer `Try again`. If Splat can identify
@@ -2725,7 +2726,8 @@ box includes the whole package, the name shows its entries. Only a whole package
 `Whole package · 2,065`. When the DM ticks every entry one by one, the box stays mixed and the row says
 `6 of 6 chosen`: a whole package also takes the entries that the DM adds later, a list of entries does not. The
 list beside it counts entries in its kinds (`All kinds`) and nowhere else. Count
-required entries separately (`5 of 6 chosen · 1 required`). Let the row grow so both counts fit. The package's heading also says what the campaign uses.
+required entries separately (`5 of 6 chosen · 1 required`). Let the row grow so both counts fit.
+The package's heading also says what the campaign uses.
 `Clear <N>` on a list stops when other entries need all of it: `339 entries stay, because other entries need them.`
 The package stays whole, so entries that the DM adds later stay included.
 
@@ -6867,8 +6869,8 @@ apply](#how-settings-apply) for saving.
   reason under the heading.
 - A row gives the campaign's name, `Current` or `Open`, the path of its folder and its link to D&D Beyond. A
   missing folder says so. Until the campaign file gives a reliable link, show `Link unknown`
-  and withhold link choices in both Settings and Link and folder. Add the folder to names that repeat. The row's menu, also on a right-click, has the
-  rest: `Rename…`, `Clean up archives…`, `Open folder`, `Copy path` and `Remove from Splat`. While the campaigns
+  and withhold link choices in both Settings and Link and folder. Add the folder to names that repeat.
+  The row's menu, also on a right-click, has the rest: `Rename…`, `Clean up archives…`, `Open folder`, `Copy path` and `Remove from Splat`. While the campaigns
   are locked, the menu opens and only the acts that change something wait.
 - **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
   name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder

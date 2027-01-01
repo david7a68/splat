@@ -200,7 +200,9 @@ impl DndBeyond {
         }
         if let Some(id) = local.import_id() {
             match self.remote(id) {
-                Some(remote) if local.linked_campaign(id).is_none() => local.refresh_import(&remote.name),
+                Some(remote) if local.linked_campaign(id).is_none() => {
+                    local.refresh_import(&remote.name)
+                }
                 _ => local.pause_import(),
             }
         }

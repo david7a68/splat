@@ -610,7 +610,10 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
         let divider = shell.expect_unclipped("Resize campaign packages column");
         let undo = shell.expect_unclipped("Undo create Campaign.md");
         assert!(result.contains(&undo.center()));
-        assert!(result.right() <= divider.left(), "repair covers the entries: {result:?}");
+        assert!(
+            result.right() <= divider.left(),
+            "repair covers the entries: {result:?}"
+        );
         shell.expect_unclipped("Entries in this package").size
     };
     let minimum = measure(960., 640.);
@@ -1025,10 +1028,13 @@ fn expect_package_counts(shell: &mut Shell, row: &crate::campaign_content::Packa
     let detail = row.detail();
     let at = shell.expect_unclipped(&format!("id:content-package-{}", row.id));
     let shown = shell.expect_text(detail.as_str().into());
-    let width = shell.read_window(|window, _| crate::gui::kit::measure::width(window, Type::Small, &detail));
+    let width = shell
+        .read_window(|window, _| crate::gui::kit::measure::width(window, Type::Small, &detail));
     assert!(at.contains(&shown.center()) && shown.bottom() <= at.bottom());
-    assert!(shown.size.width >= width || shown.size.height >= Type::Small.line_px() * 2.,
-        "the required count must fit or wrap: {detail} in {shown:?}");
+    assert!(
+        shown.size.width >= width || shown.size.height >= Type::Small.line_px() * 2.,
+        "the required count must fit or wrap: {detail} in {shown:?}"
+    );
 }
 
 #[test]
@@ -1475,8 +1481,13 @@ fn campaign_tab_layouts() {
             shell.type_in("Find an entry in this package", "Ability Modifier");
             shell.press("ctrl-k");
             shell.capture_layout("campaign-package-rules-beside");
-            let marches = shell.read_app(|app| app.campaign_content.package_rows().into_iter()
-                .find(|row| row.name == "Ashen Marches").unwrap());
+            let marches = shell.read_app(|app| {
+                app.campaign_content
+                    .package_rows()
+                    .into_iter()
+                    .find(|row| row.name == "Ashen Marches")
+                    .unwrap()
+            });
             expect_package_counts(shell, &marches);
             let width = |shell: &mut Shell, words: &str| {
                 shell.read_window(|window, _| {

@@ -99,7 +99,12 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
         let error = campaign_list::file_error(c, id, error);
         lines.push(kit::Message::new(kit::Tone::Error, error).into_any_element());
     }
-    if let Some(error) = c.switch_error.as_deref().or(c.link_error.as_deref()).or(root.app.dndbeyond.refresh_error()) {
+    if let Some(error) = c
+        .switch_error
+        .as_deref()
+        .or(c.link_error.as_deref())
+        .or(root.app.dndbeyond.refresh_error())
+    {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }
     if list {
