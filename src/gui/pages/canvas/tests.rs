@@ -1067,6 +1067,37 @@ fn obsidian_canvas_layout() {
             let link = shell.expect_unclipped(Query::link("Setting"));
             assert!(link.size.height >= px(24.) && link.size.width >= px(24.));
             shell.capture_step("world-canvas-text__one-line");
+
+            // Compare the actual ink, not the unclipped line boxes reported by Markdown.
+            // The last card has room for the full Display line with both insets.
+            let headings = [("short", 44), ("middle", 48), ("full", 56)];
+            let nodes = short["nodes"].as_array_mut().unwrap();
+            nodes.retain(|node| node["id"] != "tide" && node["id"] != "url");
+            for (i, (id, height)) in headings.iter().enumerate() {
+                nodes.push(json!({"id":id, "type":"text", "text":"# Harpy",
+                    "x":20, "y":48 + 60 * i, "width":260, "height":height}));
+            }
+            short["edges"] = json!([]);
+            write(shell, BOARD, &short.to_string());
+            shell.focus_window_again();
+            shell.capture_layout("world-canvas-text__headings");
+            let picture = shell.screenshot();
+            let ink = headings.map(|(id, _)| {
+                let text = shell.expect_bounds(&format!("Canvas text {id}"), "the heading");
+                let line = Type::Display.line_px().as_f32() as usize;
+                (0..line)
+                    .filter(|y| {
+                        let at = text.origin + point(px(0.), px(*y as f32));
+                        let row = gpui::Bounds::new(at, gpui::size(px(120.), px(1.)));
+                        shell.paints(&picture, row, crate::gui::theme::colors().text)
+                    })
+                    .count()
+            });
+            assert!(ink[2] > 0, "the reference heading has ink");
+            assert_eq!(
+                ink, [ink[2]; 3],
+                "visible rows of Harpy at 44, 48 and 56 px"
+            );
             write(shell, BOARD, &original);
             shell.focus_window_again();
             let tide = "Canvas item The tide turns at midnight.";
