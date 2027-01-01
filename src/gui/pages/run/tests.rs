@@ -4307,7 +4307,16 @@ fn matching_creatures_keep_their_files_in_the_list_and_form() {
         let picked = shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id);
         let at = ids.iter().position(|id| *id == picked).unwrap();
         shell.expect_contains(&format!("Twin Hound {at}.md"));
+        shell.expect_unclipped("Discard creature…");
         shell.capture_layout("run-hound-files-form");
+        shell.click("Discard creature…");
+        shell.expect_unclipped(Query::menu("Discard creature and edits"));
+        shell.capture_layout("run-hound-files-discard");
+        shell.press("down enter");
+        assert!(!shell.read_run(|run| run.ad_hoc.has_input()));
+        shell.type_text("twin hound");
+        hound_choices(shell);
+        shell.press("escape");
         shell.read(|root| root.pages.run.roster_scroll.bounds().size)
     });
     assert!(views.minimum.height < views.narrow.height);
@@ -4354,6 +4363,40 @@ fn a_creature_is_found_or_made_up_and_joins() {
     // The new row has a still mark.
     shell.expect_unclipped("New in the fight: Ghost of the Mill");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
+
+    // Undo gives back the entire entry. Reset keeps the name, discard ends only this draft.
+    shell.click("id:run-undo");
+    shell.press("ctrl-g");
+    shell.click("Reset to defaults");
+    let key = row(&mut shell, HERO).key;
+    on_run(&mut shell, |run| {
+        run.type_in(&key, Field::Effect, "Held at the gate")
+    });
+    let owner = format!("run/{}", shell.read_run(Run::id));
+    let draft = splat_content::recovery::key::run(&owner, "arrival");
+    assert!(crate::unsaved::tests::checkpoint(&mut shell, &draft).is_some());
+    shell.click("Discard creature…");
+    shell.press("enter");
+    assert_eq!(
+        shell.read_run(|run| run.ad_hoc.query.clone()),
+        "Ghost of the Mill"
+    );
+    shell.click_through(&["Discard creature…", "Discard creature and edits"]);
+    assert!(crate::unsaved::tests::checkpoint(&mut shell, &draft).is_none());
+    shell.type_text("West gate");
+    shell.expect_unclipped("Make up “West gate”");
+    shell.press("escape");
+    shell.click("id:run-redo");
+    assert_eq!(count(&mut shell), before + 1);
+    shell.click("id:run-undo");
+    assert_eq!(count(&mut shell), before);
+    assert!(!shell.read_run(|run| run.ad_hoc.has_input()));
+    assert_eq!(
+        typed(&mut shell, HERO, Field::Effect).as_deref(),
+        Some("Held at the gate")
+    );
+    on_run(&mut shell, |run| run.take_typed(&key, Field::Effect));
+    shell.click("id:run-redo");
 
     // Two creatures of one name are two choices, and the DM's fields stay when they choose.
     let ids = twin_hounds(&mut shell);

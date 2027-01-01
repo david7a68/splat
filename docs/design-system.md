@@ -4799,7 +4799,8 @@ An icon still gives its name.
   `Make up “words”` adds a creature that has no file, and
   `Make a group with this name` opens the editor.
 - **A creature.** Its Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The
-  keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
+  keyboard goes to HP. `Reset to defaults` clears the edits. `Discard creature…` asks before clearing
+  the choice and its edits, then returns the keyboard to search. The reason for a blocked Add stands above the
   button and keeps its line. A made-up creature needs HP.
 - **The party.** `Party not in the fight` offers Add for a member who has no row and `Mark present` for one who
   is absent. A member joins with the HP that the session carries. In the fight, a blank total rolls for a new

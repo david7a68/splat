@@ -550,6 +550,23 @@ fn creature_form(
     let total = total
         .id("run-creature-total-box")
         .with_tooltip(add.blank.hint());
+    let discard = kit::Button::destructive("run-creature-discard", "Discard creature…")
+        .density(Density::Read);
+    let confirm = kit::MenuItem::new("Discard creature and edits")
+        .destructive()
+        .on_click(cx.listener(|root, _, window, cx| {
+            let app = &mut root.app;
+            if let Some(run) = app.encounters.run_mut() {
+                run.discard_creature(app.recovery.drafts_mut());
+                run.page.group_search.clear();
+                root.checkpoint();
+                open(root, window, cx);
+            }
+        }));
+    let discard = kit::MenuButton::new("run-confirm-discard-creature", discard)
+        .heading("You cannot undo this.")
+        .item(kit::MenuItem::new("Cancel").on_click(|_, _, _| {}))
+        .item(confirm);
     let row = || kit::wrapping_row().gap(theme::S);
     column
         .child(row().child(count).child(hp).child(ac))
@@ -564,7 +581,7 @@ fn creature_form(
                 .min_h(Type::Small.line_px())
                 .children(blocked.map(kit::secondary_text)),
         )
-        .child(button)
+        .child(kit::button::form_actions(discard, button))
         .when(form.has_overrides(), |column| {
             let reset = kit::Button::quiet("run-creature-reset", "Reset to defaults")
                 .density(Density::Read)
