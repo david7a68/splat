@@ -143,7 +143,7 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     let sessions = &root.app.sessions;
     let missing = sessions
         .notices_elsewhere()
-        .any(|notice| notice.missing && Some(notice.session) == sessions.gv_selected());
+        .any(|notice| notice.missing() && Some(notice.session) == sessions.gv_selected());
     let (words, settings) = match &sessions.live {
         Some(live) if Some(live.session) == sessions.gv_selected() => {
             let words = "The recorder is starting. Its file appears here in a moment.";

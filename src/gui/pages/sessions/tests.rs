@@ -7901,6 +7901,24 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.expect_contains(&later.display().to_string());
     shell.expect_unclipped("Check again");
     shell.capture_step("recording-failed__missing");
+    for check in [2, 3] {
+        shell.click("Check again");
+        let checked = format!("Check {check} complete. {}", cancelled(&later));
+        shell.expect_contains(&checked);
+        shell.expect_contains(&later.display().to_string());
+        shell.expect_unclipped("Check again");
+        shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+        shell.expect_contains(&checked);
+    }
+    shell.capture_step("recording-failed__still-missing");
+    folder_mode(folder, 0o111);
+    shell.click("Check again");
+    shell.expect_unclipped("id:retry-recordings");
+    shell.expect_no_target("Check again", "the latest scan is incomplete");
+    assert!(!shell.has_text(|words| words.contains("Check 3 complete.")));
+    folder_mode(folder, 0o755);
+    shell.click("id:retry-recordings");
+    shell.expect_unclipped("Check again");
     for path in &files {
         std::fs::rename(away(path), path).unwrap();
     }

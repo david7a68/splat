@@ -40,13 +40,17 @@ pub struct Notice {
     pub subject: String,
     /// A failed start belongs to the session. It has no recording to dismiss or replace.
     pub recording: Option<PathBuf>,
-    /// Only a complete listing can establish that the recording is gone.
-    pub missing: bool,
+    /// Some only while a complete list lacks the row. Count requested checks, not background scans.
+    missing_checks: Option<usize>,
     /// Keep the reason until the row can read it from its status file.
     pending_status: Option<String>,
 }
 
 impl Notice {
+    pub fn missing(&self) -> bool {
+        self.missing_checks.is_some()
+    }
+
     fn on_row(&self, page: &Sessions) -> bool {
         self.recording
             .as_deref()
@@ -54,7 +58,7 @@ impl Notice {
     }
 
     pub fn banner(&self) -> (&'static str, String) {
-        let Some(path) = self.recording.as_ref().filter(|_| self.missing) else {
+        let (Some(path), Some(checks)) = (&self.recording, self.missing_checks) else {
             return ("Open in Session", self.words.clone());
         };
         let words = if self.clip == Clip::Check {
@@ -66,6 +70,10 @@ impl Notice {
                 "{reason} Splat could not find {}. Restore the recording and check again.",
                 path.display()
             )
+        };
+        let words = match checks {
+            0 => words,
+            _ => format!("Check {checks} complete. {words}"),
         };
         ("Check again", words)
     }
@@ -314,13 +322,12 @@ impl Sessions {
             .filter(|notice| Some(notice.session) == self.selected)
             .filter_map(|notice| {
                 let path = notice.recording.clone()?;
-                notice.missing = self.recordings_error.is_none();
                 Some((path, notice))
             })
             .collect();
         for row in &mut self.recordings {
             if let Some(notice) = notices.remove(&row.path) {
-                notice.missing = false;
+                notice.missing_checks = None;
                 let status = &mut notice.pending_status;
                 if row.status == *status {
                     *status = None;
@@ -329,6 +336,12 @@ impl Sessions {
                     row.status.clone_from(status);
                 }
             }
+        }
+        for notice in notices.into_values() {
+            notice.missing_checks = self
+                .recordings_error
+                .is_none()
+                .then_some(notice.missing_checks.unwrap_or_default());
         }
         self.check_recording_target();
         let Some(live) = &self.live else { return };
@@ -415,7 +428,7 @@ impl Sessions {
                 session,
                 subject,
                 recording: Some(recording.to_owned()),
-                missing: false,
+                missing_checks: None,
                 pending_status,
             });
         }
@@ -545,12 +558,12 @@ impl Sessions {
         let Some(target) = self.reveal_recording.as_ref() else {
             return;
         };
-        let Some(notice) = self.notices.iter().find(|notice| {
+        let Some(notice) = self.notices.iter_mut().find(|notice| {
             Some(notice.session) == self.selected && notice.recording.as_ref() == Some(target)
         }) else {
             return;
         };
-        if !notice.missing {
+        let Some(checks) = &mut notice.missing_checks else {
             // Only a requested check of this WAV can retire its warning. The list
             // has a duration only when the WAV header and data could be read.
             if notice.clip == Clip::Check
@@ -563,7 +576,8 @@ impl Sessions {
                 self.dismiss_notice(&path);
             }
             return;
-        }
+        };
+        *checks += 1;
         // A problem stays in the banner with its original reason and a way to check again.
         if let Some(path) = self.reveal_recording.take()
             && !notice.clip.needs_dm()
@@ -702,7 +716,7 @@ impl Sessions {
             session,
             recording: None,
             pending_status: None,
-            missing: false,
+            missing_checks: None,
         });
     }
 
