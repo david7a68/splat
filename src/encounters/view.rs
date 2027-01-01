@@ -448,6 +448,11 @@ impl Encounters {
         let Some(fields) = self.loot_fields(key) else {
             return false;
         };
+        let redo = if rewards.is_empty() {
+            design::acts::Redo::NoWords
+        } else {
+            design::acts::Redo::copy(rewards.join("\n"))
+        };
         lines.splice(
             start..end,
             rewards.into_iter().map(|line| LootLine {
@@ -465,7 +470,7 @@ impl Encounters {
         let id = design::ResultOrder::step(design::HasUndo::Now);
         self.open
             .row_acts
-            .swap_at(id, object, words, undo, move |world| {
+            .swap_at(id, object, words, undo, redo, move |world| {
                 if world.result_owner(owner) != Some(opening)
                     || world.loot_draft(&key) != after
                     || !world.put_loot(&key, &before)

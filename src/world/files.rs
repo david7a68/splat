@@ -1147,40 +1147,52 @@ impl Files {
         let kept = moved.links.report.short().unwrap_or_default();
         let list = moved.links.report.list();
         let (words, now, mut undone) = (moved.words(), object.clone(), false);
-        self.acts.swap(object.clone(), words, label, move |files| {
-            if undone {
-                let (campaign, index) = files.fresh()?;
-                let at = index.at_file(from, &moved.from);
-                let note = at.and_then(|at| Note::seen(&index.items[at]));
-                let note = note.filter(|note| note.name == moved.name);
-                let note =
-                    note.ok_or_else(|| batch::Refusal::Changed.words(Path::new(&moved.from)))?;
-                moved =
-                    files.make_move(&campaign, &index, &note, &moved.to, moved.retitle, "Redo")?;
-                files.follow_move(&campaign, [from, id], &moved);
-                files.say_kept(now.clone(), &moved.links.report);
-                undone = false;
-                return Ok(());
-            }
-            let campaign = files.campaign.clone().ok_or("Open the campaign first.")?;
-            let index = files.index.as_ref().ok_or("Open the campaign first.")?;
-            let index = index.checked()?;
-            let report = moved.undo(&files.texts, &campaign, &index, [id, from])?;
-            files.moved_files(&campaign, &moved);
-            files.went.push(Went::Moved {
-                from: (id, moved.to.clone()),
-                to: (from, moved.from.clone()),
+        let redo = if moved.retitle.is_some() {
+            design::acts::Redo::copy(path_and_stem(&moved.to).1)
+        } else {
+            design::acts::Redo::NoWords
+        };
+        self.acts
+            .swap(object.clone(), words, label, redo, move |files| {
+                if undone {
+                    let (campaign, index) = files.fresh()?;
+                    let at = index.at_file(from, &moved.from);
+                    let note = at.and_then(|at| Note::seen(&index.items[at]));
+                    let note = note.filter(|note| note.name == moved.name);
+                    let note =
+                        note.ok_or_else(|| batch::Refusal::Changed.words(Path::new(&moved.from)))?;
+                    moved = files.make_move(
+                        &campaign,
+                        &index,
+                        &note,
+                        &moved.to,
+                        moved.retitle,
+                        "Redo",
+                    )?;
+                    files.follow_move(&campaign, [from, id], &moved);
+                    files.say_kept(now.clone(), &moved.links.report);
+                    undone = false;
+                    return Ok(());
+                }
+                let campaign = files.campaign.clone().ok_or("Open the campaign first.")?;
+                let index = files.index.as_ref().ok_or("Open the campaign first.")?;
+                let index = index.checked()?;
+                let report = moved.undo(&files.texts, &campaign, &index, [id, from])?;
+                files.moved_files(&campaign, &moved);
+                files.went.push(Went::Moved {
+                    from: (id, moved.to.clone()),
+                    to: (from, moved.from.clone()),
+                });
+                // The file at the new name is gone, and that must not end the words about the Undo.
+                files.watch.forget(&now);
+                let owner = Self::object(&campaign, from);
+                if now != owner {
+                    link_rename::kept_links(&mut files.acts, now.clone(), String::new());
+                }
+                files.say_kept(owner, &report);
+                undone = true;
+                Ok(())
             });
-            // The file at the new name is gone, and that must not end the words about the Undo.
-            files.watch.forget(&now);
-            let owner = Self::object(&campaign, from);
-            if now != owner {
-                link_rename::kept_links(&mut files.acts, now.clone(), String::new());
-            }
-            files.say_kept(owner, &report);
-            undone = true;
-            Ok(())
-        });
         link_rename::kept_links(&mut self.acts, object, kept);
         self.offer_list(list);
     }
