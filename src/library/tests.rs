@@ -4478,7 +4478,7 @@ fn a_sorted_list_keeps_what_the_dm_reads_and_puts_a_missing_fact_last() {
             hover.contains("Small") && hover.contains("Forest"),
             "{hover}"
         );
-        row.line.facts
+        row.line.facts()
     };
     assert_eq!(shrub(&mut bench), "CR 0 · AC 9 · HP 10 · Plant · Small");
     bench.library.sort_by(Some(Fact::Of(Facet::Habitat)));

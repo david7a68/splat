@@ -4021,7 +4021,9 @@ fn the_comparison_picker_shows_the_end_of_long_titles() {
                     "{fact}"
                 );
             }
-            hint.is_some_and(|(_, at)| at.top() >= list.bottom())
+            let frame = crate::gui::kit::probe::layout::menu_bounds().expect("Compare picker");
+            let inset = crate::gui::theme::XS + crate::gui::theme::HAIRLINE_WIDTH;
+            hint.is_some_and(|(_, at)| at.top() - inset > frame.bottom())
         };
         let keys = [3, 4].map(|n| {
             shell.press("up");

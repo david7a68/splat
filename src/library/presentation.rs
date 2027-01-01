@@ -133,31 +133,33 @@ pub fn kind_label(entry: &Entry) -> String {
 }
 
 pub fn subtitle(entry: &Entry) -> String {
+    subtitle_parts(entry).join(" · ")
+}
+
+pub(super) fn subtitle_parts(entry: &Entry) -> Vec<String> {
     if entry.kind == "package" {
-        return "Package".into();
+        return vec!["Package".into()];
     }
-    let mut category = kind_label(entry);
+    let mut parts = vec![kind_label(entry)];
     if entry.kind == "world" {
-        return match &*crate::world::status_words(entry) {
-            "" => category,
-            status => format!("{category} · {status}"),
-        };
+        let status = crate::world::status_words(entry);
+        if !status.is_empty() {
+            parts.push(status);
+        }
+        return parts;
     }
     if let Some(fact) = list_fact(entry) {
-        category.push_str(" · ");
-        category.push_str(&fact);
+        parts.push(fact);
     }
-    let parent = entry.fields.conversion_heading().parent;
-    let line = match parent {
-        Some(parent) if !parent.eq_ignore_ascii_case(&entry.name) => {
-            format!("{category} · {parent}")
-        }
-        _ => category,
-    };
-    match values_not_read(entry) {
-        Some(words) => format!("{} {words} · {line}", design::icons::WARN),
-        None => line,
+    if let Some(parent) = entry.fields.conversion_heading().parent
+        && !parent.eq_ignore_ascii_case(&entry.name)
+    {
+        parts.push(parent.to_owned());
     }
+    if let Some(words) = values_not_read(entry) {
+        parts.insert(0, format!("{} {words}", design::icons::WARN));
+    }
+    parts
 }
 
 pub fn values_not_read(entry: &Entry) -> Option<String> {

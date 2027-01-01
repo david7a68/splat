@@ -181,6 +181,21 @@ pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     text(ty, color, words).truncate()
 }
 
+/// Keep a short ending with the name. GPUI reserves the whole replacement
+/// and draws it in the same line, so the suffix follows one word space.
+pub fn suffix_line(
+    ty: Type,
+    color: Hsla,
+    words: &str,
+    suffix: &str,
+    hint: impl Into<SharedString>,
+) -> Div {
+    let full = format!("{words} {suffix}");
+    let cut = format!("… {suffix}");
+    hinted_line(ty, color, full.into(), CutHint::Together(hint.into()))
+        .text_overflow(gpui::TextOverflow::Truncate(cut.into()))
+}
+
 /// A search result. Keep the label (a day or a kind) with the match in `words`.
 pub fn match_line(
     ty: Type,
@@ -229,8 +244,9 @@ pub(super) fn short_match(
     let (before, after) = (&words[..start], &words[end..]);
     let spare = room - whole_width;
     let mut shown = label.to_owned();
-    // Take whole words from the match outwards. Give the nearest word
-    // on the left more than half if that still leaves room for the dots.
+    // Take whole words from the match outwards. A separator needs a word
+    // on both sides, so do not cut immediately before or after one.
+    // Give the nearest word on the left more than half if the dots still fit.
     let after_width = width(after);
     let left = (spare / 2.).max(spare - after_width);
     if width(before) <= left {
@@ -241,6 +257,7 @@ pub(super) fn short_match(
             .trim_end()
             .rmatch_indices(char::is_whitespace)
             .map(|(at, space)| at + space.len())
+            .filter(|&at| !before[at..].starts_with("· "))
             .collect();
         let kept = starts.partition_point(|&at| width(&before[at..]) + dots <= left);
         if kept > 0 {
@@ -259,6 +276,7 @@ pub(super) fn short_match(
         let ends: Vec<_> = after
             .match_indices(char::is_whitespace)
             .map(|(at, _)| at)
+            .filter(|&at| !after[..at].ends_with(" ·"))
             .collect();
         let kept = ends.partition_point(|&at| width(&after[..at]) + dots <= right);
         if kept > 0 {

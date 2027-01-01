@@ -383,6 +383,11 @@ fn library_browse_layout() {
             assert!(facts.iter().all(|fact| words.contains(fact)), "{words}");
             words
         };
+        let drawn = |shell: &mut Shell, prefix: &str| {
+            let name = shell.target_starting(prefix);
+            let row = shell.expect_unclipped(&name);
+            shell.drawn_in(row)
+        };
         choose(shell, Section::Spells, "spells");
         let alarm = shows(shell, "Alarm · ", &["Abjuration", "1 minute"]);
         assert!(alarm.contains("Ritual") || alarm.contains("Yes"), "{alarm}");
@@ -397,6 +402,10 @@ fn library_browse_layout() {
             scroll.scroll_to_item_strict(row, gpui::ScrollStrategy::Top);
         });
         shell.capture_step("library-browse-layout__same-name");
+        if shell.size().width > px(1920.) {
+            let spell = drawn(shell, "Freedom of Movement · ");
+            assert!(spell.contains("Bard, Cleric, Druid, Ranger"), "{spell}");
+        }
         for source in ["SRD", "Campaign"] {
             let words = row_words(shell, |row| {
                 row.starts_with("Fireball · ") && row.ends_with(source)
@@ -405,11 +414,6 @@ fn library_browse_layout() {
         }
         choose(shell, Section::Items, "items");
         let items = shell.whole_rows("library-row-");
-        let drawn = |shell: &mut Shell, prefix: &str| {
-            let name = shell.target_starting(prefix);
-            let row = shell.expect_unclipped(&name);
-            shell.drawn_in(row)
-        };
         let price = drawn(shell, "Alchemist’s Supplies");
         let bonus = drawn(shell, "Ammunition, +1");
         shell.expect_unclipped("Sort by Attunement");
@@ -422,6 +426,10 @@ fn library_browse_layout() {
         }
         let facts = choose(shell, Section::Creatures, "creatures");
         shows(shell, "Aboleth · ", &["Aberration", "Large"]);
+        if shell.size().width > px(1920.) {
+            let cat = drawn(shell, "Cat · ");
+            assert!(cat.contains("Desert, Forest, Grassland, Urban"), "{cat}");
+        }
         shell.click("Sort by CR");
         shell.capture_step("library-browse-layout__sorted");
         let commoner = drawn(shell, "Commoner · ");
@@ -490,6 +498,11 @@ fn library_browse_layout() {
         );
         if table {
             assert_eq!(mail.matches('—').count(), 2, "no type or rarity: {mail}");
+            let armor = drawn(shell, "Studded Leather Armor · ");
+            assert!(
+                armor.contains("Studded Leather Armor") && armor.contains("Equipment"),
+                "{armor}"
+            );
         }
         List {
             grouped,
@@ -596,7 +609,35 @@ fn library_uses_the_party_members_current_numbers() {
             } else {
                 assert!(shell.drawn_in(row).contains(armor));
             }
-            (skills, names_starting("Sort by ").len(), table)
+            let headings = names_starting("Sort by ").len();
+            // The sheet has no CR. Both AC values belong to the first fact before a body match.
+            shell.screen_reader();
+            search(shell, "Inspiration");
+            shell.capture_step("library-party-member__armor-match");
+            let name = shell.target_starting("Brannoch Vale · ");
+            assert!(
+                name.contains(armor) && name.contains("Inspiration"),
+                "{name}"
+            );
+            shell.accessible("ListBoxOption", &name);
+            let area = shell.expect_unclipped(&name);
+            let shown = shell.drawn_in(area);
+            assert!(
+                shown.contains(armor) && shown.contains("Inspiration"),
+                "{shown}"
+            );
+            let title = area.origin + gpui::point(px(16.), px(10.));
+            shell.hint_at(title, "Brannoch Vale.md");
+            assert!(shell.drawn_words().iter().any(|(words, _)| {
+                words.contains("Brannoch Vale.md")
+                    && words.contains(armor)
+                    && words.contains("Inspiration")
+            }));
+            shell.click("id:library-search-clear");
+            let row = shell.target_starting("Brannoch Vale · ");
+            let after = shell.expect_unclipped(&row);
+            assert!(after.top() > shell.expect_unclipped(&iselle).top());
+            (skills, headings, table)
         },
     );
     let facts = views.map(|(_, facts, _)| *facts);
@@ -891,7 +932,7 @@ fn library_browse() {
     let matched = shell.read(|root| {
         (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| root.app.library.entry_row(row, None, &[]))
-            .any(|row| row.name == "Acid Arrow" && row.line.facts.contains("Class: Wizard"))
+            .any(|row| row.name == "Acid Arrow" && row.line.facts().contains("Class: Wizard"))
     });
     assert!(matched, "a class hit explains why the spell matched");
     open_row(&mut shell, "Wizard · Class");
@@ -2155,6 +2196,86 @@ fn library_file_fault() {
     shell.click("Undo added lines");
     loaded(&mut shell);
     assert_eq!(read(&path), torn);
+}
+
+#[test]
+fn library_prose_matches_keep_their_folders() {
+    let views = crate::gui::harness::layouts("library-folder-match", Seed::Campaign, |shell| {
+        let roots = [shell.campaign().path, package_folder(shell)];
+        let folders = ["East", "West"];
+        let hound = |name| {
+            crate::library::note_text(name, "creature", None)
+                + "**Watch.** The hound guards the harbour wall from moonrise until the first light of dawn.\n"
+        };
+        for root in roots {
+            let duplicate = hound("Lost Hound");
+            for folder in folders {
+                let dir = root.join(folder);
+                outside::create(dir.join("Twin Hound.md"), hound("Twin Hound")).unwrap();
+                outside::create(dir.join("Lost Hound.md"), &duplicate).unwrap();
+            }
+        }
+        shell.focus_window_again();
+        shell.expect_index();
+        library(shell);
+        shell.screen_reader();
+        let check = |shell: &mut Shell, source, capture| {
+            scope(shell, source);
+            shell.update_and_notify(|root| {
+                root.app
+                    .library
+                    .choose_section(crate::library::Section::Creatures);
+            });
+            search(shell, "moonrise");
+            shell.capture_layout(capture);
+            let mut shown = 0;
+            for folder in folders {
+                let suffix = format!("{folder}/");
+                let row = |hound| {
+                    names_starting(hound)
+                        .into_iter()
+                        .find(|name| name.ends_with(&suffix))
+                        .expect("the row ends with its own folder")
+                };
+                let name = row("Twin Hound · ");
+                assert!(name.contains("moonrise"), "{name}");
+                shell.accessible("ListBoxOption", &name);
+                let area = shell.expect_unclipped(&name);
+                let text = shell.drawn_in(area);
+                assert!(
+                    text.contains("moonrise") && text.contains(&suffix),
+                    "{text}"
+                );
+                shown += text.chars().count();
+                let warning = row("Lost Hound · ");
+                assert!(warning.contains(crate::library::SAME_ENTRY), "{warning}");
+                shell.accessible("ListBoxOption", &warning);
+                let area = shell.expect_unclipped(&warning);
+                let text = shell.drawn_in(area);
+                assert!(
+                    text.contains(crate::library::SAME_ENTRY) && text.contains(&suffix),
+                    "{text}"
+                );
+                assert!(!text.contains("·…") && !text.contains("· …"), "{text}");
+            }
+            shown
+        };
+        [
+            check(
+                shell,
+                "Made for this campaign",
+                "library-folder-match-campaign",
+            ),
+            check(shell, "Ashen Marches", "library-folder-match-package"),
+        ]
+    });
+    for source in 0..2 {
+        let shown = views.map(|view| view[source]);
+        assert!(
+            shown.desktop > shown.narrow && shown.full_4k >= shown.desktop,
+            "wider rows show more of the passage: {shown:?}"
+        );
+    }
 }
 
 #[test]

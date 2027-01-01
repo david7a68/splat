@@ -1858,6 +1858,29 @@ fn the_global_keys_open_and_close_panels() {
     }));
 }
 
+#[test]
+fn cut_matches_keep_punctuation_and_the_full_hint() {
+    use super::theme::{Type, colors};
+    let mut shell = Shell::new("cut-match", Seed::Empty);
+    let label = "Day 3 · ";
+    let words = "Abandoned watchtower · (Dragons!) · Underground passage";
+    let start = words.find("Dragon").unwrap();
+    shell.show_preview(Rc::new(move |_, _, _| {
+        let hit = start..start + "Dragon".len();
+        kit::text::match_line(Type::Small, colors().text, label, words, hit)
+            .w(px(128.))
+            .into_any_element()
+    }));
+    let drawn = shell.drawn_words();
+    let (_, at) = drawn
+        .iter()
+        .find(|(text, _)| text == "Day 3 · …(Dragons!)…")
+        .unwrap_or_else(|| panic!("{drawn:?}"));
+    let full = format!("{label}{words}");
+    shell.hint_at(at.center(), &full);
+    assert!(shell.drawn_words().iter().any(|(text, _)| text == &full));
+}
+
 /// A side panel makes a list narrower. The first row keeps its place, and so does the DM's eye.
 #[test]
 fn a_side_panel_moves_no_list() {
@@ -1901,11 +1924,23 @@ fn a_side_panel_moves_no_list() {
             let beside = first(shell, id);
             shell.capture_layout(&format!("gpui-list-{slug}-beside"));
             if state == "Library search" {
-                for item in ["Deck of Illusions", "Gaming Set (Varies)"] {
+                for item in [
+                    "Ammunition of Slaying",
+                    "Deck of Illusions",
+                    "Gaming Set (Varies)",
+                ] {
                     let label = shell.target_starting(&format!("{item} · "));
                     let row = shell.expect_unclipped(&label);
                     let line = shell.drawn_in(row);
                     assert!(line.to_lowercase().contains("dragon"), "{line}");
+                    if item == "Ammunition of Slaying" {
+                        assert!(label.contains("26–35 · Dragons · 81–85 · Oozes"), "{label}");
+                        assert!(
+                            line.contains("Weapon · ") && line.contains("Dragons"),
+                            "{line}"
+                        );
+                        assert!(!line.contains("…·") && !line.contains("·…"), "{line}");
+                    }
                     if item == "Gaming Set (Varies)" {
                         excerpt_length.set(line.chars().count());
                     }

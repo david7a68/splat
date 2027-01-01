@@ -104,12 +104,24 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
             "Bridge Ambush".to_owned(),
             Some(Detail::Path("Encounters/South/Bridge Ambush.md".into())),
         ),
-        // In Rematch, search for “river crossing”. Hover or arrow to a name and check both round counts.
+        // In Rematch, search for “river crossing”. Hover or arrow to a name.
+        // Both round counts and the bottom frame stay clear of the hint.
         4 | 5 => {
             let side = if key == 4 { "east" } else { "west" };
             (
                 format!(
                     "Fight {key} at the old river crossing beyond the harbour wall by the {side} tower"
+                ),
+                None,
+            )
+        }
+        // In Add fight, type “Fight” and use Down to reach these two in a full list.
+        14 | 15 => {
+            let side = if key == 14 { "north" } else { "south" };
+            (
+                format!(
+                    "Fight {key} on the last night of the harvest fair when the watch captain \
+                     and the smugglers meet under the old lighthouse by the {side} gate"
                 ),
                 None,
             )
@@ -968,8 +980,8 @@ fn controls<V: Host>(
                     .on_click(press(cx, "Sample page")),
             ),
         );
-    let lead = "The ferryman saw a wagon by the old stone ";
-    let check = format!("{lead}bridge just before the last light faded over the harbour.");
+    let lead = "Harbour · Ferry landing · Old stone ";
+    let check = format!("{lead}bridge (closed) · Toll house · North gate");
     let passage = kit::text::match_line(
         theme::Type::Body,
         theme::colors().text,
@@ -977,6 +989,8 @@ fn controls<V: Host>(
         &check,
         lead.len()..lead.len() + "bridge".len(),
     );
+    let session =
+        "Session 12 · The old ferry across the river below the ruined walls of North Gate";
     let page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)
@@ -993,7 +1007,14 @@ fn controls<V: Host>(
                         "The same section in Arrange while the session is in play",
                     ))
                     .child(still)
-                    .child(passage),
+                    .child(passage)
+                    .child(kit::text::suffix_line(
+                        theme::Type::Small,
+                        theme::colors().muted,
+                        session,
+                        "· Day 2",
+                        format!("{session} · Day 2 · Travel"),
+                    )),
             )
             .child(controls.flex_1().min_w_0()),
     );

@@ -407,7 +407,8 @@ pub struct Note {
 pub struct RowLine {
     /// What is wrong with the file.
     pub mark: Option<String>,
-    pub facts: String,
+    /// Each value stays together, even when it contains a separator of its own.
+    pub parts: Vec<String>,
     /// The facts that the line has no room for.
     pub rest: String,
     /// What tells it from another entry of its name: a heading near it, or its source.
@@ -419,11 +420,19 @@ pub struct RowLine {
 }
 
 impl RowLine {
+    pub fn facts(&self) -> String {
+        self.parts.join(" · ")
+    }
+
     pub fn whole(&self) -> String {
-        let folder = self.folder.iter().map(|folder| format!(" · {folder}"));
-        let folder: String = folder.collect();
-        let words = [&self.facts, &self.rest, &self.source, &folder];
-        self.marked(&words.map(String::as_str).concat())
+        let mut words = self.facts();
+        words.push_str(&self.rest);
+        words.push_str(&self.source);
+        if let Some(folder) = &self.folder {
+            words.push_str(" · ");
+            words.push_str(folder);
+        }
+        self.marked(&words)
     }
 
     /// The words after what is wrong with the file.
@@ -1067,7 +1076,7 @@ impl Loaded {
     }
 
     fn subtitle_line(&self, at: usize, scope: Option<Scope>) -> RowLine {
-        let facts = |_, entry: &Entry| (presentation::subtitle(entry), String::new());
+        let facts = |_, entry: &Entry| (presentation::subtitle_parts(entry), String::new());
         self.described(at, scope, facts)
     }
 
@@ -1075,7 +1084,7 @@ impl Loaded {
         &self,
         at: usize,
         scope: Option<Scope>,
-        facts: impl Fn(usize, &Entry) -> (String, String),
+        facts: impl Fn(usize, &Entry) -> (Vec<String>, String),
     ) -> RowLine {
         let note = &self.notes[at];
         let same = self.same_name(note.name());
@@ -1096,15 +1105,15 @@ impl Loaded {
                 rest = more;
                 words
             }
-            (None, Some(fault)) => format!("{} {}", icons::ERROR, fault.cause()),
+            (None, Some(fault)) => vec![format!("{} {}", icons::ERROR, fault.cause())],
             (None, None) => {
                 let (_, line) = note.repair_problem(&note.text);
                 let line = line.map(|line| format!("Line {line}"));
-                format!(
+                vec![format!(
                     "{} {}",
                     icons::ERROR,
                     line.as_deref().unwrap_or("Cannot be read")
-                )
+                )]
             }
         };
         let folder = match note.owner {
@@ -1123,7 +1132,7 @@ impl Loaded {
         let source = source.map(|source| format!(" · {source}"));
         RowLine {
             mark: None,
-            facts: words,
+            parts: words,
             rest,
             source: near.into_iter().chain(source).collect(),
             folder,
@@ -1154,7 +1163,7 @@ impl Loaded {
             let armor = armor.filter(|_| other == at);
             facts
                 .and_then(|facets| facts::line(entry, facets, named, sorted, armor))
-                .unwrap_or_else(|| (presentation::subtitle(entry), String::new()))
+                .unwrap_or_else(|| (presentation::subtitle_parts(entry), String::new()))
         });
         let mark = self.row_mark(at, index);
         RowLine { mark, ..line }

@@ -481,6 +481,8 @@ window to clear the samples. You can leave Splat running.
   Press Escape to clear the name. Press Escape again to close the picker and return to **Fight**.
   Open **Add fight**. Type `Bridge` to see why **Create** is missing above the two matches.
   Finish typing `Bridge Ambush` to see **Create “Bridge Ambush copy”** and its file.
+  In **Add fight**, type `Fight` and use Down to reach fights 14 and 15. The cut name
+  appears below the scrolling list. Tab into the list and press Up. The hint follows the choice.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
   **Clear value**. A screen reader names both choices.
   Open **Rematch**. Search for `river crossing`. Arrow to Fight 4 and Fight 5. Read the full names

@@ -182,10 +182,9 @@ fn top(
     };
     // A long list starts with the first participant and ends with what they need.
     let line = match block {
-        Some(crate::encounter_run::notes::SetupBlock::Need { names, action }) => kit::h_flex()
-            .min_w_0()
-            .child(kit::text::one_line(Type::Small, c.muted, names).min_w_0())
-            .child(kit::secondary_text(format!(" {action}")).flex_none()),
+        Some(crate::encounter_run::notes::SetupBlock::Need { names, action }) => {
+            kit::text::suffix_line(Type::Small, c.muted, &names, &action, hint.clone()).min_w_0()
+        }
         _ => kit::text::one_line(Type::Small, c.muted, words.clone()),
     };
     let line = kit::named_target(
@@ -243,16 +242,21 @@ fn session(root: &mut SplatRoot) -> AnyElement {
     let mut name = to
         .and_then(|id| sessions.gv_name_of(id))
         .unwrap_or_else(|| which.clone());
-    let day = to.and_then(|id| root.app.setup_day(id)).map(|day| {
+    let session = if let Some(day) = to.and_then(|id| root.app.setup_day(id)) {
         let when = day.split_once(" · ").map_or(day, |(when, _)| when);
         name = format!("{name} · {day}");
-        kit::secondary_text(format!(" · {when}")).flex_none()
-    });
-    // Only the session gives way. Keep the day inside the destination's share of the line.
-    let session = kit::text::one_line(Type::Small, colors().muted, which);
+        kit::text::suffix_line(
+            Type::Small,
+            colors().muted,
+            &which,
+            &format!("· {when}"),
+            name.clone(),
+        )
+    } else {
+        kit::text::one_line(Type::Small, colors().muted, which)
+    };
     let label = kit::h_flex()
         .child(session.min_w_0())
-        .children(day)
         .id("run-setup-session")
         .max_w(gpui::relative(0.45))
         .flex_none();

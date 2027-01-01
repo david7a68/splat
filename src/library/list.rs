@@ -165,8 +165,8 @@ pub struct EntryRow {
     pub at: usize,
     pub name: String,
     pub line: RowLine,
-    /// Where the excerpt starts in the facts and which bytes of it matched.
-    pub excerpt: Option<(usize, std::ops::Range<usize>)>,
+    /// Which bytes of the final fact matched the search.
+    pub excerpt: Option<std::ops::Range<usize>>,
     /// The value of each column.
     pub cells: Vec<Option<String>>,
     pub hover: String,
@@ -661,12 +661,11 @@ impl Library {
         let mut line =
             loaded.row_line_with_armor(at, (place, self.sort().by), index, armor.as_deref());
         if note.error.is_some() && self.open == Some(at) && self.dirty() {
-            line.facts = format!("On disk · {}", line.facts);
+            line.parts.insert(0, "On disk".to_owned());
         }
         let mut hover = format!("{}\n{}\n{}", note.name(), line.whole(), note.path);
-        // A problem or a folder that tells two entries apart stays in view.
-        let fault = line.mark.is_some() || line.facts.contains(design::icons::ERROR);
-        let stays = fault || line.folder.is_some();
+        // A fault keeps its explanation. A folder has its own place after the excerpt.
+        let fault = line.mark.is_some() || note.entry.is_none();
         // What the search found takes the place of the facts that matter less.
         let mut excerpt = None;
         let words = if let Some((words, hit)) = found.excerpt(at, note) {
@@ -675,15 +674,19 @@ impl Library {
         } else {
             let kept = 1 + usize::from(self.view.section == Section::All);
             let fact = found.matched_fact(loaded, at);
-            let fact = fact.filter(|(_, value)| !line.facts.contains(value));
+            let fact =
+                fact.filter(|(_, value)| !line.parts.iter().any(|fact| fact.contains(value)));
             fact.map(|(label, value)| (kept, format!("{label}: {value}"), None))
         };
-        if let Some((kept, words, hit)) = words.filter(|_| !stays) {
-            let facts = line.facts.split(" · ").take(kept).chain([&*words]);
-            line.facts = facts.collect::<Vec<_>>().join(" · ");
+        if let Some((kept, words, hit)) = words
+            && !fault
+            && (hit.is_some() || line.folder.is_none())
+        {
+            line.parts.truncate(kept);
+            line.parts.push(words);
             line.rest.clear();
-            excerpt = hit.map(|hit| (line.facts.len() - words.len(), hit));
-            if excerpt.is_some() && !line.shared && !note.has_own_page() {
+            excerpt = hit;
+            if excerpt.is_some() && !line.shared && line.folder.is_none() && !note.has_own_page() {
                 line.source.clear();
             }
         }

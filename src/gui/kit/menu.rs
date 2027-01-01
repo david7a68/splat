@@ -563,6 +563,11 @@ pub(super) fn open_from(
     open_fitting(container, id, match_width, |_, _| content, window, cx)
 }
 
+/// The padding and border between content and the outside edge of a popup.
+pub(super) fn frame_inset() -> Pixels {
+    XS + HAIRLINE_WIDTH
+}
+
 /// `content` gets the widest and the tallest that it can be inside the frame.
 pub(super) fn open_fitting<E: IntoElement>(
     container: Div,
@@ -597,7 +602,7 @@ pub(super) fn open_fitting<E: IntoElement>(
         let body = div().p(XS).when(menu, |body| {
             body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
         });
-        let edges = (XS + HAIRLINE_WIDTH) * 2.;
+        let edges = frame_inset() * 2.;
         let frame = raised()
             .id((layer.clone(), "layer"))
             .relative()

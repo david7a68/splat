@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
     ScrollStrategy, SharedString, Styled, Window, div, prelude::*, px, relative,
 };
-use splat_content::content::creature_filter::Filter;
+use splat_content::content::creature_filter::{Facet, Filter};
 use std::{rc::Rc, sync::Arc};
 
 const SECTION_MENU: &str = "library-section";
@@ -265,27 +265,37 @@ fn sections_list(
     keys.column("library-sections-keys", "Sections", root, rows, window, cx)
 }
 
+/// Keep the first warning in view and fit whole words after it, just as for a search hit.
+fn detail_line(entry: &EntryRow, rest: &str, color: gpui::Hsla) -> Div {
+    if entry.line.mark.is_some()
+        && let Some(end) = rest.find(" · ")
+    {
+        kit::text::match_line(Type::Small, color, "", rest, 0..end)
+    } else if let Some(hit) = &entry.excerpt
+        && let Some(words) = entry.line.parts.last()
+        && let Some(label) = rest.strip_suffix(words)
+    {
+        kit::text::match_line(Type::Small, color, label, words, hit.clone())
+    } else {
+        kit::text::one_line(Type::Small, color, rest.to_owned())
+    }
+}
+
 /// Keep the distinguishing folder and file. Use the space before them for the source,
 /// and what remains for the facts.
 fn subtitle(entry: &EntryRow) -> Div {
     let line = &entry.line;
-    kit::list::detail(&line.marked(&line.facts), |rest, color| {
-        let part = |words: String| kit::text::one_line(Type::Small, color, words);
+    kit::list::detail(&line.marked(&line.facts()), |rest, color| {
         let mut source = line.source.clone();
         if line.folder.is_some() && (!rest.is_empty() || !source.is_empty()) {
             source.push_str(" · ");
         }
-        let facts = match &entry.excerpt {
-            Some((start, hit)) => {
-                let (kind, words) = line.facts.split_at(*start);
-                kit::text::match_line(Type::Small, color, kind, words, hit.clone())
-            }
-            None => part(rest.to_owned()),
-        };
+        let facts = detail_line(entry, rest, color);
+        let source = kit::text::one_line(Type::Small, color, source);
         let words = kit::flex_row()
             .min_w_0()
             .child(facts.min_w_0())
-            .child(part(source).flex_none().max_w_full());
+            .child(source.flex_none().max_w_full());
         let Some(folder) = &line.folder else {
             return words.flex_1();
         };
@@ -312,11 +322,10 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
         if !words.is_empty() {
             words.push_str(" · ");
         }
-        words.push_str(&line.facts);
+        words.push_str(&line.facts());
     }
     let beside = (!words.is_empty()).then(|| {
-        let line = |rest: &str, color| kit::text::one_line(Type::Small, color, rest.to_owned());
-        let detail = kit::list::detail(&words, line);
+        let detail = kit::list::detail(&words, |rest, color| detail_line(entry, rest, color));
         if has_detail {
             detail.flex_1()
         } else {
@@ -326,7 +335,13 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
     let title = title.when(folder.is_none() && has_detail, |title| {
         title.flex_none().max_w(relative(0.7))
     });
-    let name = kit::h_flex().gap(S).child(title).children(mark);
+    // A lone kind belongs to the name. Keep the wider gap for a source or a warning.
+    let gap = if !has_detail && beside.is_some() && mark.is_none() {
+        XS
+    } else {
+        S
+    };
+    let name = kit::h_flex().gap(gap).child(title).children(mark);
     let name = name.children(beside);
     let Some(folder) = folder else { return name };
     kit::text::file_hint(colors().muted, folder, "", Some(name))
@@ -390,7 +405,17 @@ impl Columns {
                 })
                 .collect();
             let shown = all.iter().copied().filter(|fact| kept.contains(fact));
-            shown.map(|fact| (fact, column(fact))).collect::<Vec<_>>()
+            let mut columns: Vec<_> = shown.map(|fact| (fact, column(fact))).collect();
+            // Once every column fits, let a list of values use the room beyond a long
+            // name. Keep one width for the heading and every visible row.
+            if table
+                && kept.len() == all.len()
+                && let Some((Fact::Of(Facet::Habitat | Facet::SpellClass), width)) =
+                    columns.last_mut()
+            {
+                *width += (room + name - px(300.)).max(Pixels::ZERO);
+            }
+            columns
         };
         // A table shows each fact that a line does, so a wider list never shows fewer.
         let columns = fit(true);

@@ -39,6 +39,26 @@ impl Host {
         }
     }
 
+    fn single_row_tile(self) -> bool {
+        matches!(self, Self::Tile { rows: 1, .. })
+    }
+
+    /// A draft and its repair choices share the reader. Keep one match at
+    /// minimum height and split any extra height between results and reader.
+    fn panel_rows(lookup: &Lookup, height: gpui::Pixels) -> usize {
+        if lookup.results_shown()
+            && let Showing::Entry(at) = lookup.showing()
+            && let Some(index) = lookup.index()
+            && let Some(item) = index.items.get(at)
+            && let Some(copies) = index.duplicate_copies(item)
+            && lookup.reader.unsaved(copies[0].id())
+        {
+            let extra = height - gpui::px(crate::gui::WINDOW_MIN_SIZE.1);
+            return (1 + (extra / (RESULT_ROW * 2.)) as usize).min(RESULTS_LISTED);
+        }
+        RESULTS_LISTED
+    }
+
     pub(crate) fn tile_rows(lookup: &Lookup, height: gpui::Pixels) -> usize {
         let room = (f32::from(height) / f32::from(RESULT_ROW * 2.0)) as usize;
         if room < RESULTS_LISTED && lookup.here.highlight.is_some() && !lookup.here.seen.show_all {
@@ -91,10 +111,13 @@ pub(crate) fn view(
         };
     }
     let page = match host {
-        Host::Panel => RESULTS_LISTED,
+        Host::Panel => Host::panel_rows(&root.app.lookup, window.viewport_size().height),
         Host::Tile { rows, .. } => rows,
     };
-    let keys = result_keys(root, page, focus);
+    // A new copy or a shorter window can put the open file below the results.
+    let reveal =
+        focus == SearchFocus::Selected || (host == Host::Panel && page < root.pages.lookup.listed);
+    let keys = result_keys(root, page, reveal);
     let recent = Recent::of(root);
     let listed = if root.app.lookup.results_shown() {
         Some(&keys)
@@ -171,7 +194,7 @@ pub(crate) fn view(
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             root.app.lookup.open_results();
-            if page == 1 {
+            if host.single_row_tile() {
                 root.app.lookup.here.seen.show_all = true;
             }
         }))]));
@@ -525,7 +548,7 @@ fn results(
     let room = kit::KeyList::height_for_rows(RESULT_ROW, *room);
     let list = div().min_h(room).child(list);
     let lookup = &root.app.lookup;
-    let one = page == 1 && count > 1 && !lookup.here.seen.show_all;
+    let one = host.single_row_tile() && count > 1 && !lookup.here.seen.show_all;
     let more = one || count < lookup.match_count();
     let all = more.then(|| {
         let words = format!("Show all {}", lookup.match_count());
@@ -537,7 +560,11 @@ fn results(
             }))
     });
     // A small tile keeps its room for the results.
-    let kinds = if page > 1 { lookup.kinds() } else { &[] };
+    let kinds = if host.single_row_tile() {
+        &[]
+    } else {
+        lookup.kinds()
+    };
     let creating = root.pages.lookup.creating;
     let create = lookup.new_name().map(|_| {
         Button::quiet("lookup-create", "New note")
@@ -548,11 +575,14 @@ fn results(
                 root.pages.lookup.creating = !creating;
             }))
     });
-    let line = result_line(all, kinds, create, width, window, cx);
+    // During a repair the choices can use the space of an empty action line.
+    let reserve = host != Host::Panel || page == RESULTS_LISTED;
+    let line = (reserve || all.is_some() || !kinds.is_empty() || create.is_some())
+        .then(|| result_line(all, kinds, create, width, window, cx));
     let form = creating.then(|| creation(root, window, cx)).flatten();
     kit::v_flex()
         .child(list)
-        .child(line)
+        .children(line)
         .children(form)
         .into_any_element()
 }
@@ -839,9 +869,9 @@ impl kit::RowIds for Results {
     }
 }
 
-fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Keys<SplatRoot> {
+fn result_keys(root: &mut SplatRoot, page: usize, reveal: bool) -> kit::Keys<SplatRoot> {
     let lookup = &mut root.app.lookup;
-    let requested = std::mem::take(&mut lookup.here.requested) || focus == SearchFocus::Selected;
+    let requested = std::mem::take(&mut lookup.here.requested) || reveal;
     let shown = lookup.results();
     let state = &mut root.pages.lookup;
     if state.result_index.replace(shown) != Some(shown) || requested {

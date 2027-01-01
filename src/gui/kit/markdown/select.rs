@@ -493,8 +493,6 @@ pub(in crate::gui::kit) enum CutHint {
     Pair(crate::gui::theme::Type, Rc<crate::design::acts::NamePair>),
     /// Keep a search hit and the label before its excerpt.
     Match(crate::gui::theme::Type, usize, Range<usize>),
-    /// Show the full name while the keyboard is here, clear of the rest of the row.
-    Keyboard(ElementId, kit::layer::Side),
     Silent,
 }
 
@@ -779,10 +777,6 @@ impl Element for Label {
             return None;
         }
         if self.links.is_empty() {
-            let keyboard = match &self.cut_hint {
-                CutHint::Keyboard(id, side) => Some((id, *side)),
-                _ => None,
-            };
             let cut = self.cut(window)?;
             let words = match &self.cut_hint {
                 CutHint::Together(line) => line.clone(),
@@ -792,7 +786,7 @@ impl Element for Label {
                 CutHint::Choice(hint) => Some(hint.as_ref()),
                 _ => None,
             };
-            let mut hint = kit::tooltip::whole_words(words, bounds, keyboard, choice);
+            let mut hint = kit::tooltip::whole_words(words, bounds, choice);
             let room = bounds.size.map(AvailableSpace::Definite);
             hint.prepaint_as_root(bounds.origin, room, window, cx);
             return Some(hint);
