@@ -2604,6 +2604,38 @@ fn discarding_the_last_edit_releases_a_missing_local_copy() {
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
         kept
     );
+
+    // This time the form stays open. A replacement must survive every retry.
+    assert_eq!(switch(&mut shell, EMBERFALL), home);
+    shell.show_page(Page::Sessions);
+    shell.click("New session");
+    shell.type_text("East gate");
+    shell.update_and_notify(|root| root.checkpoint());
+    std::fs::remove_file(&local).unwrap();
+    assert_eq!(switch(&mut shell, HARBOR), home);
+    shell.expect_words("Save your drafts before changing campaigns.");
+    shell.press("escape");
+    std::fs::write(&local, "another copy").unwrap();
+    assert!(!shell.close_window());
+    assert!(shell.asks_before_closing());
+    shell.press("escape");
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), "another copy");
+    std::fs::remove_file(&local).unwrap();
+    shell.advance_clock(std::time::Duration::from_secs(2));
+    shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    assert!(
+        shell.read_app(|app| app.recovery.campaign_saved()),
+        "retry the open form"
+    );
+    assert_ne!(switch(&mut shell, HARBOR), home);
+    assert_eq!(switch(&mut shell, EMBERFALL), home);
+    shell.read_app(|app| {
+        assert_eq!(app.sessions.form.as_ref().unwrap().title, "East gate");
+        assert!(app.sessions.gv_notes().is_empty(), "recovery never submits");
+    });
+    let copy: serde_json::Value = serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+    assert_eq!(copy["unread"], kept["unread"]);
 }
 
 /// Unsent forms belong to their campaign. They wait for its return and do not hold it.

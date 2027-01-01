@@ -1740,6 +1740,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
   step. The advice for open work comes first. List the work that depends on the failed draft file.
   Explain what closing would stop only in the close prompt. Splat retries a failed write by itself.
+  If the local copy is gone, stop the first campaign switch or ask before closing. Retry with
+  the latest edits. Create the copy again only if the path is still empty.
 - When this version cannot read the draft of a form, Splat keeps the text and names the form and the path.
   After the last visible edit ends, Splat still needs a copy of those words. It can recreate a missing
   draft file, but it must leave a replacement alone and warn before closing.

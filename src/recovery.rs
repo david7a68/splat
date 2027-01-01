@@ -129,9 +129,11 @@ impl File {
         if self.writing.is_some() || !self.drafts.changed() {
             return;
         }
-        if self.drafts.is_empty() {
-            // A missing file can be recreated for an older form. A replacement
-            // must still block that write, even with no visible edits.
+        // One press can check the copy twice. Leave the first refusal in
+        // place until the timer retries or the last visible edit ends.
+        // The write checks again that nothing has taken the file's place.
+        let retry = background.is_some() && self.write_error.is_some();
+        if self.drafts.is_empty() || retry {
             let clear = !self.drafts.needs_copy();
             if let Some(before) = &self.before {
                 match file_batch::holds(&self.path, Some(before)) {
@@ -338,6 +340,27 @@ mod tests {
         let editor = Editor::default();
         let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_SCENES);
         let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
+        // A background write can notice the removal before a switch does.
+        let mut active = File::read(&store, b).unwrap();
+        let ctx = StateContext::new();
+        first(&mut active.drafts)
+            .0
+            .update(&mut active.drafts, "before");
+        active.save(None);
+        fs::remove_file(&active.path).unwrap();
+        first(&mut active.drafts)
+            .0
+            .update(&mut active.drafts, "after");
+        active.save(Some(&ctx));
+        active.finish_write(true);
+        assert!(active.at_risk() && !active.path.exists(), "first refusal");
+        active.save(Some(&ctx));
+        active.finish_write(true);
+        assert!(active.saved(), "retry a removed copy with live edits");
+        let mut read = File::read(&store, b).unwrap();
+        assert_eq!(first(&mut read.drafts).1.as_deref(), Some("after"));
+        fs::remove_file(&active.path).unwrap();
+
         let discard_last = |copy: &mut File, replaced: bool| {
             first(&mut copy.drafts).0.update(&mut copy.drafts, "draft");
             copy.save(None);
