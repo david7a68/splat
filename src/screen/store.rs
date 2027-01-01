@@ -1468,7 +1468,7 @@ fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
 impl DmScreen {
     /// Play shows one grid. Other names can be in a closed menu.
     /// An absent tab leaves a visible gap in its strip, unlike a hidden tab.
-    pub(crate) fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
+    pub fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
         if owner == BUILT_IN {
             return true;
         }
