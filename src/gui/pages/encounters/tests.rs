@@ -374,6 +374,18 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     assert!(shell.encounter_dirty());
 }
 
+fn expect_empty_first_group(shell: &mut Shell) -> usize {
+    shell.expect_unclipped("Show group");
+    let drawn = shell.drawn_words();
+    let (reason, _) = drawn
+        .iter()
+        .find(|(words, _)| words.contains("Add a creature") && words.contains("Group 1"))
+        .unwrap_or_else(|| {
+            panic!("the visible reason must give both the action and group number: {drawn:?}")
+        });
+    reason.chars().count()
+}
+
 #[test]
 fn blocked_draft_and_group_layout() {
     let sizes = crate::gui::harness::layouts("encounter-blocked", Seed::Campaign, |shell| {
@@ -407,12 +419,33 @@ fn blocked_draft_and_group_layout() {
         let new = "New group for this encounter";
         shell.click_through(&[new, new]);
         shell.replace_in("Group name: New group 2", "New group");
-        shell.expect_unclipped("Show group");
+        expect_empty_first_group(shell);
         shell.click("Show group");
         shell.expect_focus("Group name: Group 1 · New group");
         shell.expect_unclipped("Add creatures to Group 1 · New group");
         shell.capture_layout("encounter-blocked-group");
         let adds = shell.whole_rows("add:");
+        let long = "The outriders from the northern pass and the scouts at the east gate";
+        shell.replace_in("Group name: Group 1 · New group", long);
+        shell.replace_in("Group name: New group", long);
+        expect_empty_first_group(shell);
+        let destination = |shell: &mut Shell| {
+            let button = shell.expect_unclipped("Choose where to add creatures");
+            let words = shell.drawn_in(button);
+            assert!(words.starts_with("Adding to Group 2"), "{words}");
+            words.chars().count()
+        };
+        let shown_destination = destination(shell);
+        shell.capture_layout("encounter-blocked-long-group");
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.expect_unclipped("Close Lookup");
+        let shown = expect_empty_first_group(shell);
+        if shell.size().width >= px(1920.) {
+            destination(shell);
+        }
+        shell.capture_layout("encounter-blocked-long-group-lookup");
+        shell.click("Close Lookup");
         let count = "id:roster-count:actor_cultist_2-well";
         shell.replace_in(count, "");
         let folder = crate::gui::pages::library::tests::package_folder(shell);
@@ -428,8 +461,15 @@ fn blocked_draft_and_group_layout() {
             visible,
             adds,
             shell.whole_rows("add:"),
+            shown,
+            shown_destination,
         )
     });
+    // The desktop gives part of the finder to the creature reader.
+    for shown in [sizes.compact.6, sizes.desktop.6] {
+        assert!(sizes.minimum.6 < shown && shown < sizes.full_4k.6);
+    }
+    assert!(sizes.minimum.5 < sizes.desktop.5 && sizes.desktop.5 <= sizes.full_4k.5);
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
     assert!(sizes.desktop.1 < sizes.full_4k.1);
     assert!(
@@ -3964,7 +4004,8 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
         xp,
         "a later arrival leaves starting XP alone"
     );
-    shell.expect_contains("Group 1 · New group: Add a creature first.");
+    expect_empty_first_group(&mut shell);
+    shell.expect_contains("Add a creature to Group 1 · New group first.");
     shell.click("Show group");
     shell.expect_focus("Group name: Group 1 · New group");
     shell.expect_unclipped("Add creatures to Group 1 · New group");
@@ -7312,7 +7353,21 @@ fn creature_finder_layout() {
         let search = shell.expect_unclipped(SEARCH);
         shell.capture_layout("creature-finder");
         let notes = "Read-aloud and notes";
-        let height = Query::from(notes).control().0.size.height;
+        let (field, mask) = Query::from(notes).control();
+        // Compare the part the DM can read while searching. The whole field can
+        // now hold the passage even when the roster itself has to scroll.
+        let height = field.intersect(&mask).size.height;
+        let (roster, note) = shell.read(|root| {
+            let key = root.app.encounters.open.draft.as_ref().unwrap().key;
+            let page = &root.pages.encounters;
+            (page.roster_scroll.clone(), page.notes[&key].clone())
+        });
+        let scroll = shell.inspect(|cx| note.scroll(cx));
+        assert_eq!(
+            scroll.offset().y,
+            px(0.),
+            "the start of the note stays in view"
+        );
         if wide {
             use crate::gui::theme::{S, Type, TypeFace as _};
             let field = shell.expect_unclipped(notes);
@@ -7322,12 +7377,38 @@ fn creature_finder_layout() {
                 height >= Type::Prose.line_px() * 12. + S,
                 "all twelve lines fit above Fight options: {field:?}, {keep:?}"
             );
-            let offset = shell.read_root_window(|root, _, cx| {
-                let key = root.app.encounters.open.draft.as_ref().unwrap().key;
-                root.pages.encounters.notes[&key].scroll(cx).offset().y
-            });
-            assert_eq!(offset, px(0.), "the start of the note stays in view");
         }
+        let before = roster.offset();
+        if field.bottom() > mask.bottom() {
+            shell.scroll(
+                roster.bounds().center(),
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), -roster.max_offset().y)),
+                Default::default(),
+            );
+        }
+        let whole = shell.expect_unclipped(notes);
+        assert_eq!(scroll.offset().y, px(0.), "only the roster has moved");
+        shell.read_root_window(|root, _, cx| {
+            use crate::gui::theme::{Type, TypeFace as _};
+            let draft = root.app.encounters.open.draft.as_ref().unwrap();
+            let words = draft.notes.as_str();
+            for line in ["The tower leans over the river.", "The ferryman can help."] {
+                let at = words.find(line).unwrap() + 2;
+                // The text area draws the open paragraph. Markdown draws the rest.
+                let point = note
+                    .bounds_at(at, cx)
+                    .map(|bounds| bounds.origin)
+                    .or_else(|| note.drawn_point(at, cx))
+                    .unwrap_or_else(|| panic!("{line} is not drawn"));
+                assert!(
+                    whole.contains(&point) && point.y + Type::Prose.line_px() <= whole.bottom(),
+                    "{line} at {point:?} outside the field {whole:?}"
+                );
+            }
+        });
+        shell.capture_layout("creature-finder-notes");
+        roster.set_offset(before);
+        shell.settle();
         let bar = shell.expect_unclipped("Window results");
         for name in [
             "Encounter name",
@@ -7912,6 +7993,8 @@ fn a_missing_package_keeps_the_rejected_count_after_reopening() {
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     let count = "id:roster-count:actor_cultist_2-well";
+    let dozen = "id:roster-count:actor_cultist_1-well";
+    shell.replace_in(dozen, "12");
     shell.replace_in(count, "-");
     std::fs::rename(&package, package.with_file_name("away")).unwrap();
     let mut shell = shell.reopen(name);
@@ -7927,6 +8010,28 @@ fn a_missing_package_keeps_the_rejected_count_after_reopening() {
     shell.type_text("1");
     shell.expect_no_target(count, "the count has been corrected");
     assert!(shell.read_app(|app| app.encounters.typed("actor_cultist_2", "count").is_none()));
+
+    let missing = |shell: &mut Shell| {
+        shell
+            .roster_lines()
+            .into_iter()
+            .find(|line| line.key == "actor_cultist_1" && line.gone.is_some())
+            .expect("the other creature is also unavailable")
+    };
+    assert_eq!(missing(&mut shell).count, 12);
+    shell.replace_in(dozen, "1");
+    shell.expect_focus(dozen);
+    assert_eq!(
+        missing(&mut shell).count_limit,
+        12,
+        "the first digit keeps the original limit"
+    );
+    shell.type_text("2");
+    assert_eq!(missing(&mut shell).count, 12);
+    shell.press("tab");
+    assert_eq!(missing(&mut shell).count, 12);
+    assert!(shell.read_app(|app| app.encounters.typed("actor_cultist_1", "count").is_none()));
+    shell.capture_step("roster-unavailable__two-digits");
 }
 
 #[test]

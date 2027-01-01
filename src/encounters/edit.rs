@@ -112,6 +112,14 @@ pub enum RowMove {
 
 const CHANGED: &str = "This changed since. Nothing was undone.";
 
+/// The count edit that stopped keyboard Undo. A missing creature keeps its
+/// starting limit while valid digits update the draft one at a time.
+pub(super) struct CountEdit {
+    owner: Uuid,
+    key: String,
+    missing_limit: Option<(EntryRef, u64)>,
+}
+
 /// What the DM typed that is not a value yet, by `row:field`.
 pub(super) type Typed = BTreeMap<String, String>;
 
@@ -145,6 +153,12 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
 }
 
 impl Row {
+    pub(super) fn uses_creature(&self, id: Uuid) -> bool {
+        self.creature
+            .as_ref()
+            .is_some_and(|reference| reference.id == Some(id))
+    }
+
     /// Group members inherit their side. Once copied, a member keeps its override.
     pub fn edits_base_side(&self) -> bool {
         !self.side.is_empty() && !self.overrides.contains_key("side")
@@ -373,18 +387,42 @@ impl Encounters {
         true
     }
 
+    /// Ordinary group members can repeat even when missing. A person with a
+    /// hand-edited count can only move down towards one.
+    pub(super) fn count_limit(&self, snapshot: &Snapshot, table: Table, row: &Row) -> u64 {
+        if row.can_repeat(snapshot)
+            || matches!(table, Table::Group(_)) && row.roster_identity(snapshot).is_none()
+        {
+            return content::encounter_group::MAX_COUNT;
+        }
+        if table == Table::Roster
+            && let Some(edit) = &self.open.count_edit
+            && edit.key == row.key
+            && self.result_owner(Owner::Rows(table)) == Some(edit.owner)
+            && let Some((missing, limit)) = &edit.missing_limit
+            && row.npc_id().is_none()
+            && row.missing_creature(&snapshot.catalogue) == Some(missing)
+        {
+            return row.number().max(*limit);
+        }
+        row.number()
+    }
+
     pub fn set_count(&mut self, key: &str, count: &Result<i64, String>) {
         let Some(table) = self.table_of(key) else {
             return;
         };
+        let Some((row, snapshot)) = self.row(key).zip(self.snapshot.as_ref()) else {
+            return;
+        };
+        let limit = self.count_limit(snapshot, table, row);
+        let missing_limit = row
+            .missing_creature(&snapshot.catalogue)
+            .map(|missing| (missing.clone(), limit));
         let mut changed = false;
         if let Ok(count) = count {
             let count = RowCount::new(u64::try_from(*count).unwrap_or(1));
-            let group = matches!(table, Table::Group(_));
-            let Some((row, snapshot)) = self.row(key).zip(self.snapshot.as_ref()) else {
-                return;
-            };
-            if count.get() > row.count_limit(snapshot, group) {
+            if count.get() > limit {
                 return;
             }
             changed = self.write_row(key, |row| row.count = count);
@@ -393,15 +431,19 @@ impl Encounters {
             self.unrecorded_edit();
             self.open.count_edit = self
                 .result_owner(Owner::Rows(table))
-                .map(|owner| (owner, key.to_owned()));
+                .map(|owner| CountEdit {
+                    owner,
+                    key: key.to_owned(),
+                    missing_limit,
+                });
         }
     }
 
     pub fn count_stops_undo(&self) -> bool {
-        self.open.count_edit.as_ref().is_some_and(|(owner, key)| {
-            self.table_of(key)
+        self.open.count_edit.as_ref().is_some_and(|edit| {
+            self.table_of(&edit.key)
                 .and_then(|table| self.result_owner(Owner::Rows(table)))
-                == Some(*owner)
+                == Some(edit.owner)
         })
     }
 
@@ -489,7 +531,7 @@ impl Encounters {
         let made: Vec<_> = rows.iter().filter(|row| !kept(row)).cloned().collect();
         let was = before.iter().enumerate().filter(|(_, row)| !kept(row));
         let was: Vec<_> = was
-            .map(|(at, row)| (Place::of(&before, at), row.clone()))
+            .map(|(at, row)| (Place::of(&before, at), Arc::new(row.clone())))
             .collect();
         // Half-typed words go and come back with their row.
         let gone = |key: &str| index(&before, key).is_some() && index(rows, key).is_none();
@@ -503,6 +545,10 @@ impl Encounters {
         let lost = was
             .iter()
             .find(|(_, row)| row.key == changed && gone(changed));
+        if let Some((_, row)) = lost {
+            self.removed_rows.retain(|row| row.strong_count() > 0);
+            self.removed_rows.push(Arc::downgrade(row));
+        }
         let removed = lost
             .and_then(|(_, row)| row.roster_identity(self.snapshot.as_ref()?))
             .map(|id| {
@@ -537,13 +583,16 @@ impl Encounters {
             // A count or a replacement changes a row in place. Only a removed row
             // needs its neighbours to find its old place.
             rows.retain(|row| {
-                !made.contains(row) || was.iter().any(|(_, old)| old.key == row.key && old != row)
+                !made.contains(row)
+                    || was
+                        .iter()
+                        .any(|(_, old)| old.key == row.key && old.as_ref() != row)
             });
             for (place, row) in &was {
                 if let Some(at) = index(rows, &row.key) {
-                    rows[at] = row.clone();
+                    rows[at] = row.as_ref().clone();
                 } else {
-                    place.restore(rows, row.clone());
+                    place.restore(rows, row.as_ref().clone());
                 }
             }
             typed.extend(half.clone());

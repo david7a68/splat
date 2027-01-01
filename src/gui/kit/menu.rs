@@ -1171,6 +1171,7 @@ impl RenderOnce for MenuButton {
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let glyph = self.status_glyph();
+        let minimum = self.button_trigger().and_then(super::Button::minimum_width);
         let trigger = match self.trigger {
             MenuTrigger::Status(link) => {
                 link.opens(open, glyph).on_click(toggle).into_any_element()
@@ -1192,7 +1193,7 @@ impl RenderOnce for MenuButton {
                 let trigger = gpui::div().flex_none().mr(-side).child(trigger);
                 v_flex().w_full().child(field.trailing(trigger))
             }
-            None => v_flex().child(trigger),
+            None => v_flex().when_some(minimum, Div::min_w).child(trigger),
         };
         if !open {
             return menu;

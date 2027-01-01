@@ -219,6 +219,11 @@ impl Button {
         self
     }
 
+    /// A wrapper around a fitting button can shrink down to the same square target.
+    pub(super) fn minimum_width(&self) -> Option<Pixels> {
+        self.fit.then_some(self.height)
+    }
+
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
         self

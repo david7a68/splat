@@ -414,7 +414,7 @@ impl RowLine {
 impl Snapshot {
     fn row_line(
         &self,
-        row: &Row,
+        (row, count_limit): (&Row, u64),
         group: &str,
         open: bool,
         (live, sync, carry): (Option<&Party>, bool, &Carry),
@@ -528,7 +528,7 @@ impl Snapshot {
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
             count: row.number(),
             can_repeat: row.can_repeat(self),
-            count_limit: row.count_limit(self, !group.is_empty()),
+            count_limit,
             party: row_count::is_party(side),
             needs_cr: own.is_some()
                 && entry.is_some_and(|entry| crate::difficulty::creature_xp(entry).is_none()),
@@ -557,7 +557,7 @@ impl Encounters {
             .collect();
         let lines = draft.rows.iter().map(|row| {
             let mut line = snapshot.row_line(
-                row,
+                (row, self.count_limit(snapshot, Table::Roster, row)),
                 "",
                 self.open.expanded.as_ref() == Some(&row.key),
                 (live, draft.more.combat_sync, &self.carry),
@@ -595,7 +595,7 @@ impl Encounters {
         let mut people = Npcs::group();
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
             let mut line = snapshot.row_line(
-                row,
+                (row, self.count_limit(snapshot, Table::Group(group.id), row)),
                 &group.more.side,
                 self.open.expanded.as_ref() == Some(&row.key),
                 (None, false, &self.carry),

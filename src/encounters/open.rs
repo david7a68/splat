@@ -40,7 +40,7 @@ pub struct Open {
     pub row_acts: Acts<Encounters>,
     /// The count edit where keyboard Undo stopped, in this version of its table.
     #[serde(skip)]
-    pub(super) count_edit: Option<(Uuid, String)>,
+    pub(super) count_edit: Option<edit::CountEdit>,
     /// How the last save ended.
     #[serde(skip)]
     pub(super) saved: Option<Result<(), String>>,
@@ -135,7 +135,7 @@ impl Open {
 
     /// `other` holds just the document being exchanged. An absent owned group
     /// represents a deleted file. Its pending edits and results still travel together.
-    fn swap_note(&mut self, id: Uuid, other: &mut Open) -> Result<(), String> {
+    fn swap_note(&mut self, id: Uuid, other: &mut Open, order: &[Uuid]) -> Result<(), String> {
         let incoming = other.title();
         match (&mut self.draft, &mut other.draft) {
             (Some(a), Some(b)) if a.id == id => std::mem::swap(&mut a.doc, &mut b.doc),
@@ -143,13 +143,12 @@ impl Open {
                 std::mem::swap(&mut self.group, &mut other.group);
             }
             (Some(draft), None) if draft.id != id => {
-                let groups = &mut draft.groups;
-                let at = groups.iter().position(|group| group.id == id);
-                let start = at.unwrap_or(groups.len());
-                let end = start + usize::from(at.is_some());
-                other.group = groups.splice(start..end, other.group.take()).next();
-                if at.is_none() {
-                    draft.order_groups();
+                if let Some(at) = draft.groups.iter().position(|group| group.id == id) {
+                    other.group = draft.groups.splice(at..=at, other.group.take()).next();
+                } else if let Some(group) = other.group.take() {
+                    draft.restore_card(group, order);
+                } else {
+                    return Err("Open the original note first.".into());
                 }
             }
             _ => return Err("Open the original note first.".into()),
@@ -293,8 +292,7 @@ impl Open {
     pub(super) fn uses(&self, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
         fn uses<M>(doc: &Doc<M>, id: Uuid, new: Option<&edit::UntouchedRow>) -> bool {
             doc.rows.iter().enumerate().any(|(at, row)| {
-                !new.is_some_and(|added| added.is_at(doc.key, at))
-                    && row.creature.as_ref().is_some_and(|c| c.id == Some(id))
+                !new.is_some_and(|added| added.is_at(doc.key, at)) && row.uses_creature(id)
             })
         }
         let groups = self.draft.iter().flat_map(|draft| &draft.groups);
@@ -653,7 +651,15 @@ impl Encounters {
         let gone = read.is_none();
         let mut old = read.unwrap_or_default();
         old.from_session = self.open.from_session;
-        self.open.swap_note(id, &mut old)?;
+        // Undo can reopen the encounter after the editor has released its clean cards.
+        let order = self
+            .open
+            .draft
+            .as_ref()
+            .filter(|_| owner != id)
+            .map(|draft| draft.group_order.clone())
+            .unwrap_or_default();
+        self.open.swap_note(id, &mut old, &[])?;
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, gone);
         self.acts
@@ -682,7 +688,7 @@ impl Encounters {
                 if world.open.id() != Some(owner) {
                     return Err("Open the original note first.".into());
                 }
-                world.open.swap_note(id, &mut old)
+                world.open.swap_note(id, &mut old, &order)
             });
         Ok(())
     }

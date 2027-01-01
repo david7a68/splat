@@ -152,9 +152,12 @@ impl Writing {
         cx: &mut gpui::App,
     ) -> (usize, gpui::Canvas<()>) {
         let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
+        // When the roster already scrolls, let the DM read a passage by scrolling
+        // that column alone. Leave a third of its view for the surrounding controls.
+        let passage = (scroll.bounds().size.height * (2.0 / 3.0) - S) / Type::Prose.line_px();
         kit::scroll::prose_rows(
             name_id(format!("roster-notes-space:{key}")),
-            self.most,
+            self.most.max(passage as usize),
             |limit| {
                 let lines = words.split('\n').take(limit);
                 let rows: usize = lines
@@ -265,7 +268,7 @@ pub(super) fn render(
     let said = page.encounter_dirty();
     if let Some(fault) = fault.filter(|fault| !said && fault.tone != kit::Tone::Info) {
         let message = kit::Message::new(fault.tone, fault.words.clone());
-        let message = row::fault_button(&fault, cx)
+        let message = row::fault_button(&fault, false, cx)
             .into_iter()
             .fold(message, kit::Message::action);
         lines.push(message.into_any_element());
@@ -353,7 +356,8 @@ fn head(
         }
     });
     let review = fault.filter(|_| state.changed);
-    let review = review.and_then(|fault| row::fault_button(fault, cx));
+    let review =
+        review.and_then(|fault| row::fault_button(fault, matches!(layout, Layout::Tabs(_)), cx));
     let (bar, reason) = bar.reason_line(review);
     let (help, running) = start
         .as_ref()
