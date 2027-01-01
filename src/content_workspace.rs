@@ -5069,6 +5069,17 @@ mod tests {
             let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
             let errors = catalogue.errors.join("\n");
             assert!(errors.contains(&format!("{path} {words}")), "{errors}");
+            if path == "Package copy.md" {
+                assert!(
+                    catalogue.entries.contains_key(&id),
+                    "a sync copy hid Wolf"
+                );
+                assert_eq!(catalogue.entries[&module.id].entry.path, "Package.md");
+                fs::write(&extra, &other).unwrap();
+                let folder = content::read_folder(temp.path()).unwrap();
+                assert!(module.check_repair(&folder, path).is_err());
+                assert!(module.check_repair(&folder, "Package.md").is_ok());
+            }
             fs::remove_file(&extra).unwrap();
         }
         fs::write(&manifest, before).unwrap();
