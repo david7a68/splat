@@ -145,7 +145,7 @@ pub(crate) fn uncover(root: &mut SplatRoot) {
 
 pub(crate) fn show_selected(root: &mut SplatRoot) {
     uncover(root);
-    root.app.party_sheet_open = root.app.party.by_hand.form.is_none();
+    root.app.party_sheet_requested = root.app.party.by_hand.form.is_none();
 }
 
 /// The way back to the members, from everything that takes their place.
@@ -154,7 +154,7 @@ fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
     let comparing = std::mem::take(&mut root.pages.party.comparing);
     if comparing || party.by_hand.leave() {
         party.reader.inventory.close();
-        root.app.party_sheet_open = false;
+        root.app.party_sheet_requested = false;
         root.pages.party.members.reset();
         root.pages.party.members.focus(window, cx);
     }
@@ -164,7 +164,7 @@ fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
 /// The open sheet, with the state of its sync open.
 pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
-    root.pages.party.open_state = root.app.party_sheet_open;
+    root.pages.party.open_state = root.app.party_sheet_open();
 }
 
 fn new_character(
@@ -306,6 +306,16 @@ pub(crate) fn source(root: &SplatRoot) -> Source {
 
 fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
     read(root).0
+}
+
+/// The same source in the header and under a member's HP when there is no card.
+fn hp_source(root: &SplatRoot, member: Uuid) -> Option<String> {
+    let (at, _) = root.app.party.member_of(member)?;
+    glances(root).get(at)?.source_label(true)
+}
+
+fn source_line(from: String) -> gpui::Div {
+    kit::text::one_line(crate::gui::theme::Type::Small, colors().muted, from)
 }
 
 /// The sizes that the members are drawn in. Only the tight tile uses the shortest HP slot.
@@ -473,19 +483,22 @@ pub(crate) fn render(
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let party = &root.app.party;
-    let single = narrow(room)
+    let compact_members = narrow(room)
+        && !reviewing
         && !root.pages.party.comparing
-        && root.pages.party.inventory.shown.is_none()
-        && (root.app.party_sheet_open || party.by_hand.form.is_some());
+        && root.pages.party.inventory.shown.is_none();
+    let single = compact_members && root.app.party_member_open();
     let showing_sheet = !reviewing && (!narrow(room) || single);
     let (members, sources) = read(root);
-    // A lone sheet has no card. A manual form names the source beside its HP.
-    let from = if single && showing_sheet {
+    // Keep the open sheet's full status in the header hint. The narrow list
+    // has its own line for the common source, clear of connection news.
+    let from = if single {
         party
             .selected_sheet()
             .and_then(|id| party.sheet(id))
-            .and_then(|sheet| party.member_of(sheet.definition.splat_id))
-            .and_then(|(at, _)| members.get(at)?.source_label(true))
+            .and_then(|sheet| hp_source(root, sheet.definition.splat_id))
+    } else if compact_members {
+        None
     } else {
         sources.common.label()
     };
@@ -687,7 +700,8 @@ fn body(
         Some(compare::pane(root))
     } else if narrow {
         by_hand::pane(root, room, window, cx).or_else(|| {
-            (root.app.party_sheet_open && root.app.party.selected_sheet().is_some())
+            root.app
+                .party_sheet_open()
                 .then(|| sheet::view(root, connected, room, None, window, cx))
         })
     } else {

@@ -96,7 +96,7 @@ pub(super) fn list(
     let fit = Fit::of(root, width);
     let room = fit.room;
     let current = root.app.party.current().map(|member| member.to_string());
-    let glances = super::glances(root);
+    let (glances, sources) = super::read(root);
     let state = &mut root.pages.party.members;
     kit::pane_step::list_home(state.keys.focus_handle(cx), window, cx);
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
@@ -161,6 +161,12 @@ pub(super) fn list(
         let line = line(buttons, root, width, window, cx).pb(S);
         let page = kit::v_flex().size_full().child(line);
         return page
+            .children(
+                sources
+                    .common
+                    .label()
+                    .map(|from| super::source_line(from).pb(XS)),
+            )
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element();
     }

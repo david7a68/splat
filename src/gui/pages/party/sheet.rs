@@ -286,6 +286,7 @@ pub(super) fn view(
                     numbers(record, fight),
                     values.as_ref(),
                 ))
+                .children(super::hp_source(root, member).map(super::source_line))
                 .child(summary);
             if page == 0 && asked(root, record, &place(&Host::Party, record)) == ("", None) {
                 body = body.child(panel(room - SCROLL_BAR_WIDTH - S));

@@ -558,6 +558,21 @@ pub fn turn_in(line: &str) -> Option<(&str, &str, &str, &str)> {
     Some((before.trim_end(), round, who, after.trim_start()))
 }
 
+/// Keep the instruction separate from a list of names that may not fit on screen.
+pub enum SetupBlock {
+    Need { names: String, action: String },
+    Message(String),
+}
+
+impl std::fmt::Display for SetupBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Need { names, action } => write!(f, "{names} {action}"),
+            Self::Message(words) => f.write_str(words),
+        }
+    }
+}
+
 impl State {
     pub fn keep_sides(&mut self) {
         for p in &self.participants {
@@ -602,14 +617,17 @@ impl State {
         ))
     }
 
-    fn need(&self, what: &str, lacks: impl Fn(&Participant) -> bool) -> Option<String> {
+    fn need(&self, what: &str, lacks: impl Fn(&Participant) -> bool) -> Option<SetupBlock> {
         let rows = self.participants.iter().filter(|p| lacks(p));
         let names: Vec<&str> = rows.map(|p| p.name.as_str()).collect();
         let verb = if names.len() == 1 { "needs" } else { "need" };
-        (!names.is_empty()).then(|| format!("{} {verb} {what}.", splat_campaign::name_list(&names)))
+        (!names.is_empty()).then(|| SetupBlock::Need {
+            names: splat_campaign::name_list(&names),
+            action: format!("{verb} {what}."),
+        })
     }
 
-    pub fn unfit_for_combat(&self) -> Option<String> {
+    pub fn unfit_for_combat(&self) -> Option<SetupBlock> {
         self.need("valid HP", |p| !p.fit_for_combat())
     }
 
@@ -684,12 +702,16 @@ impl State {
         }
     }
 
-    pub fn not_ready(&self, rule: &Initiative) -> Option<String> {
+    pub fn not_ready(&self, rule: &Initiative) -> Option<SetupBlock> {
         if self.no_turns() == Some(NOBODY_PRESENT) {
-            return Some("Mark at least one participant present.".into());
+            return Some(SetupBlock::Message(
+                "Mark at least one participant present.".into(),
+            ));
         }
         let unplaced = |p: &Participant| p.present && p.initiative.is_none();
-        let all_dead = || "Everyone present is at 0 HP. Heal one before you start.".into();
+        let all_dead = || {
+            SetupBlock::Message("Everyone present is at 0 HP. Heal one before you start.".into())
+        };
         self.unfit_for_combat()
             .or_else(|| self.need("initiative", unplaced))
             .or_else(|| self.first_turn(rule).is_none().then(all_dead))
@@ -706,7 +728,7 @@ impl State {
             return Err("Combat has already started.".into());
         }
         if let Some(reason) = self.not_ready(rule) {
-            return Err(reason);
+            return Err(reason.to_string());
         }
         for p in &mut self.participants {
             p.follow_rule(rule);

@@ -24,7 +24,7 @@ pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Butto
 pub(super) fn request_close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let pending = root.app.run_has_pending_forms();
     let page = &mut root.app.encounters;
-    if !page.review_pause(pending, None) && page.run_mut().is_some_and(Run::request_close) {
+    if !page.review_close(pending, None) && page.run_mut().is_some_and(Run::request_close) {
         super::closed(root, false, cx);
     }
     cx.notify();
@@ -262,12 +262,17 @@ fn close_dialog(
     };
     let mut words: Vec<String> = Vec::new();
     let pending = root.app.run_has_pending_forms();
-    let outside = root.app.encounters.pause_outside_folder(pending);
+    let outside = root.app.encounters.closing_outside_folder(pending);
     if let Some(path) = outside {
         let name = &run.name;
         let path = root.app.encounters.saved_files().display_path(path);
+        let action = if run.ended() {
+            "see the results in History"
+        } else {
+            "resume this fight"
+        };
         words.push(format!(
-            "The run folder changed. {name} uses {path}. To resume this fight, save its original folder in Campaign."
+            "The run folder changed. {name} uses {path}. To {action}, save its original folder in Campaign."
         ));
     }
     if let Some(problem) = &not_saved {
@@ -361,12 +366,16 @@ fn close(
         if root
             .app
             .encounters
-            .review_pause(pending, reviewed.as_deref())
+            .review_close(pending, reviewed.as_deref())
         {
             cx.notify();
             return;
         }
-        let outside = root.app.encounters.pause_outside_folder(pending).is_some();
+        let outside = root
+            .app
+            .encounters
+            .closing_outside_folder(pending)
+            .is_some();
         let done = root
             .app
             .with_run_file(|run| run.close_run().is_ok() || unsaved);

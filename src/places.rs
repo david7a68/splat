@@ -529,18 +529,26 @@ impl Splat {
         Some(&by_hand.find(|member| member.id == id)?.facts.name)
     }
 
+    /// A new character can cover a linked sheet. When that form goes away,
+    /// only another linked selection can take the sheet's place.
+    pub(crate) fn party_sheet_open(&self) -> bool {
+        self.party_sheet_requested && self.party.selected_sheet().is_some()
+    }
+
+    pub(crate) fn party_member_open(&self) -> bool {
+        self.party.by_hand.form.is_some() || self.party_sheet_open()
+    }
+
     /// A wide window can show both panes. The last selection owns the history entry.
     pub(crate) fn inventory_selected(&self) -> bool {
-        self.party.reader.inventory.open
-            && !self.party_sheet_open
-            && self.party.by_hand.form.is_none()
+        self.party.reader.inventory.open && !self.party_member_open()
     }
 
     pub(crate) fn open_party_inventory(&mut self) -> bool {
         if !self.party.by_hand.leave() {
             return false;
         }
-        self.party_sheet_open = false;
+        self.party_sheet_requested = false;
         self.party.reader.inventory.show();
         true
     }
@@ -570,7 +578,7 @@ impl Splat {
             Page::Campaign => Some(Item::Tab(PageTab::Campaign(self.campaign_tab()))),
             Page::Party if self.inventory_selected() => Some(Item::Inventory),
             Page::Party => self.party.current().map(|member| {
-                let opened = self.party_sheet_open || self.party.by_hand.form.is_some();
+                let opened = self.party_member_open();
                 Item::Sheet(member.to_string(), opened)
             }),
             Page::Encounters => Some(
@@ -678,7 +686,7 @@ impl Splat {
                 if !opened {
                     self.party.reader.inventory.close();
                 }
-                self.party_sheet_open = *opened && self.party.by_hand.form.is_none();
+                self.party_sheet_requested = *opened && self.party.by_hand.form.is_none();
                 true
             }
             Item::Library(at) => self.library.open_place(at),

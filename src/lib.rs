@@ -103,7 +103,7 @@ struct Splat {
     encounter_section: EncounterSection,
     encounter_search_origin: Option<EncounterSection>,
     /// A chosen sheet takes priority over inventory when only one fits.
-    party_sheet_open: bool,
+    party_sheet_requested: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
     text_size: text_size::TextSize,
     less_motion: bool,
@@ -182,7 +182,7 @@ impl Default for Splat {
             settings_tab: Default::default(),
             encounter_section: Default::default(),
             encounter_search_origin: None,
-            party_sheet_open: false,
+            party_sheet_requested: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             text_size: Default::default(),
             less_motion: false,

@@ -295,6 +295,8 @@ pub struct RollOwner(Uuid, RunAct, usize);
 #[derive(Default)]
 pub struct Run {
     pub(crate) run_index: RunIndex,
+    /// The list's spelling of this fight's folder, only while the two folders match.
+    pub(crate) listed_folder: Option<PathBuf>,
     pub(crate) copied: Option<splat_campaign::changes::Seen>,
     draft_editor: splat_content::recovery::Editor,
     draft_owner: Uuid,
@@ -1429,8 +1431,17 @@ impl Run {
         })
     }
 
+    /// Rows and their actions use the same path as the list. Saves keep their original path.
+    pub(crate) fn row_path(&self) -> Option<PathBuf> {
+        let path = self.path()?;
+        match &self.listed_folder {
+            Some(folder) => Some(folder.join(path.file_name()?)),
+            None => Some(path.to_owned()),
+        }
+    }
+
     pub fn live_info(&self) -> Option<SavedRunInfo> {
-        let path = self.path()?.to_path_buf();
+        let path = self.row_path()?;
         let saved_at = crate::hermetic::file_time(&path);
         Some(self.info(path, saved_at, false))
     }

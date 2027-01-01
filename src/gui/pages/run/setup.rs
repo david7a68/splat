@@ -120,7 +120,8 @@ fn top(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let blocked = run.setup_blocked();
+    let block = run.setup_block();
+    let blocked = block.as_ref().map(ToString::to_string);
     let grouping = run.initiative().grouping;
     let roll = |cx: &Context<SplatRoot>, mode: Grouping| on_run(cx, move |run| run.roll_npcs(mode));
     let more = kit::Button::secondary("run-roll-npcs-more", "")
@@ -179,8 +180,19 @@ fn top(
         Some(order) => format!("{words}\nTurn order\n{order}"),
         None => words.clone(),
     };
-    let line = kit::text::one_line(Type::Small, c.muted, words.clone());
-    let line = kit::target(line.id("run-setup-ready").with_tooltip(hint), words);
+    // A long list starts with the first participant and ends with what they need.
+    let line = match block {
+        Some(crate::encounter_run::notes::SetupBlock::Need { names, action }) => kit::h_flex()
+            .min_w_0()
+            .child(kit::text::one_line(Type::Small, c.muted, names).min_w_0())
+            .child(kit::secondary_text(format!(" {action}")).flex_none()),
+        _ => kit::text::one_line(Type::Small, c.muted, words.clone()),
+    };
+    let line = kit::named_target(
+        line.id("run-setup-ready").with_tooltip(hint),
+        gpui::Role::Label,
+        words,
+    );
     let ready = kit::h_flex()
         .min_w_0()
         .gap(theme::XS)
@@ -217,7 +229,7 @@ fn session(root: &mut SplatRoot) -> AnyElement {
     } else {
         "No session"
     };
-    let mut which = to
+    let which = to
         .and_then(|id| sessions.place_of(id))
         .map(|at| {
             let note = &sessions.gv_notes()[at];
@@ -231,15 +243,16 @@ fn session(root: &mut SplatRoot) -> AnyElement {
     let mut name = to
         .and_then(|id| sessions.gv_name_of(id))
         .unwrap_or_else(|| which.clone());
-    if let Some(id) = to
-        && let Some(day) = root.app.setup_day(id)
-    {
+    let day = to.and_then(|id| root.app.setup_day(id)).map(|day| {
         let when = day.split_once(" · ").map_or(day, |(when, _)| when);
-        which = format!("{which} · {when}");
         name = format!("{name} · {day}");
-    }
-    // Leave room for the initiative message or fight title even for namesakes.
-    let label = kit::text::one_line(Type::Small, colors().muted, which)
+        kit::secondary_text(format!(" · {when}")).flex_none()
+    });
+    // Only the session gives way. Keep the day inside the destination's share of the line.
+    let session = kit::text::one_line(Type::Small, colors().muted, which);
+    let label = kit::h_flex()
+        .child(session.min_w_0())
+        .children(day)
         .id("run-setup-session")
         .max_w(gpui::relative(0.45))
         .flex_none();

@@ -1879,6 +1879,28 @@ fn ended_fight_notes_can_be_reviewed_without_continuing() {
     shell.click("id:close-draft-review");
     copy(&mut shell, &creature, arrival);
     shell.click("id:close-draft-review");
+    // A moved file leaves its drafts here. Use the Timeline link without resuming a fight.
+    splat_campaign::file_batch::remove_read(&path, &saved).unwrap();
+    shell.update_app(read_fights);
+    assert!(shell.read_app(|app| app.encounters.saved_files().with_id(id).next().is_none()));
+    let owner = format!("{RUN} · Fight file unavailable · {id}");
+    for (prefix, text) in [
+        ("Review note “Unpaid contract", words),
+        (closed_effect, effect),
+        ("Review new creature “Mill guard”", arrival),
+    ] {
+        shell.click(menu);
+        let label = shell.target_starting(prefix);
+        assert!(label.contains(&owner), "{label}");
+        shell.click(&label);
+        shell.click("Copy draft");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(text));
+        shell.click("id:close-draft-review");
+    }
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    assert!(!path.exists());
+    outside::write(&path, &saved).unwrap();
+    shell.update_app(read_fights);
     shell.update_app(|app| app.timeline.add_long_rest(session));
     let mut shell = shell.reopen(name);
     shell.expect_index();

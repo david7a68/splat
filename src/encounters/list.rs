@@ -959,7 +959,7 @@ impl Encounters {
     }
 
     fn is_open_file(&self, target: &RunTarget) -> bool {
-        self.run.as_ref().and_then(|run| run.path()) == Some(&target.path)
+        self.run().and_then(|run| run.row_path()).as_ref() == Some(&target.path)
     }
 
     pub(super) fn checked_run(

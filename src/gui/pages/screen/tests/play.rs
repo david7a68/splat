@@ -455,6 +455,24 @@ fn one_players_state_changes_one_row() {
     assert!(!hint.intersects(&button), "{hint:?} over {button:?}");
 }
 
+/// Read the painted name between Prep and Play. Notes can repeat it in the panel.
+fn planned_title(shell: &mut Shell) -> String {
+    let prep = shell.expect_unclipped("Prep");
+    let play = shell.expect_unclipped("Play session");
+    shell
+        .drawn_words()
+        .into_iter()
+        .find_map(|(words, at)| {
+            (at.left() >= prep.right()
+                && at.right() <= play.left()
+                && at.top() <= prep.center().y
+                && prep.center().y <= at.bottom()
+                && words.starts_with("Session "))
+            .then_some(words)
+        })
+        .expect("the session title in the play bar")
+}
+
 /// The grid stands in each state of play. The bar over it says which session it shows.
 #[test]
 fn the_page_in_each_state_of_play() {
@@ -494,6 +512,8 @@ fn the_page_in_each_state_of_play() {
     shell.capture("play-state__planned__960x1080");
     shell.press("ctrl-j");
     shell.expect_unclipped(play);
+    shell.expect_unclipped("label:Paused 1");
+    assert_eq!(planned_title(&mut shell), "Session 1: Harbor raid");
     shell.capture("play-state__beside-notes__960x1080");
     shell.press("ctrl-j");
     write_screen(&mut shell, super::current::TILES);
@@ -652,6 +672,39 @@ fn pause_after_folder_change(shell: &mut Shell) {
     let folder = campaign.path.join("Other fights");
     fs::create_dir(&folder).unwrap();
     let original = fs::read_to_string(&file).unwrap();
+    #[cfg(unix)]
+    {
+        let alias = campaign.path.join("Same fights");
+        std::os::unix::fs::symlink(path.parent().unwrap(), &alias).unwrap();
+        let linked = original.replacen(
+            "splat_schema: 2",
+            "splat_schema: 2\nsplat_run_folder: Same fights",
+            1,
+        );
+        let via_link = alias.join(path.file_name().unwrap());
+        for (manifest, listed) in [(&linked, &via_link), (&original, &path)] {
+            fs::write(&file, manifest).unwrap();
+            shell.update_app(read_fights);
+            let rows = shell.read_app(|app| app.encounters.saved_runs());
+            shell.click_through(&["Fight menu", "Pause fight"]);
+            assert!(
+                !shell.read_app(|app| app.encounters.has_run()),
+                "same folder"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), *manifest);
+            assert_eq!(rows.unique(id).unwrap().path, *listed);
+            assert_eq!(
+                shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone()),
+                *listed
+            );
+            crate::gui::pages::run::tests_open::open_saved(shell, RUN);
+            assert_eq!(shell.read_run(|run| run.id()), id);
+            assert_eq!(
+                shell.read_run(|run| run.path().unwrap().to_owned()),
+                *listed
+            );
+        }
+    }
     let synced = original.replacen(
         "splat_schema: 2",
         "splat_schema: 2\nsplat_run_folder: Other fights",
@@ -699,6 +752,63 @@ fn pause_after_folder_change(shell: &mut Shell) {
     shell.click("id:play-resume");
     assert_eq!(shell.read_run(|run| run.id()), id);
     assert_eq!(shell.read_run(|run| run.path().unwrap().to_owned()), path);
+}
+
+#[test]
+fn closing_results_after_sync_names_the_original_file() {
+    let mut shell = at("close-results-folder", SIZES[0]);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, RUN);
+    let id = shell.read_run(|run| run.id());
+    let path = shell.read_run(|run| run.path().unwrap().to_owned());
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+    shell.advance_clock(std::time::Duration::from_secs(3));
+    shell.settle();
+    assert!(shell.read_run(|run| run.ended() && !run.needs_save()));
+
+    let campaign = shell.campaign();
+    let file = campaign.path.join("Campaign.md");
+    let folder = campaign.path.join("Other fights");
+    fs::create_dir(&folder).unwrap();
+    let synced = fs::read_to_string(&file).unwrap().replacen(
+        "splat_schema: 2",
+        "splat_schema: 2\nsplat_run_folder: Other fights",
+        1,
+    );
+    fs::write(&file, &synced).unwrap();
+    shell.update_app(read_fights);
+    let edit = "Another folder";
+    let kind = crate::CombatFolder::Runs;
+    shell.update_app(|app| app.encounters.set_folder(kind, edit));
+    shell.click("Close fight");
+    assert!(
+        shell.read_app(|app| app.encounters.has_run()),
+        "Close hid the results"
+    );
+    shell.expect_contains("see the results in History");
+    shell.expect_contains(
+        &path
+            .strip_prefix(&campaign.path)
+            .unwrap()
+            .display()
+            .to_string(),
+    );
+    shell.expect_unclipped("Open folder");
+    shell.expect_unclipped("Close and edit run folder");
+    shell.capture_step("close-results-folder__history");
+    shell.click("Back to fight");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.plan_blocked()),
+        Some(crate::encounters::BLOCKED_BY_RUN),
+        "a new fight must not quietly replace these results"
+    );
+    assert_eq!(shell.read_run(|run| run.id()), id);
+    shell.click_through(&["Close fight", "Close and edit run folder"]);
+    assert_eq!(shell.page(), Page::Campaign);
+    assert!(shell.read_app(|app| app.encounters.folder(kind) == Some(edit)));
+    assert_eq!(fs::read_to_string(&file).unwrap(), synced);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    let saved = crate::encounter_run::Run::open(&path, campaign.id).unwrap();
+    assert!(saved.ended() && saved.id() == id);
 }
 
 /// One row of tiles, with free room below.
@@ -1172,6 +1282,8 @@ fn starter_grid_layout() {
         assert!(shell.notes_open());
         shell.expect_unclipped("Close Notes");
         let beside = places(shell);
+        shell.capture_layout("screen-planned-beside-notes");
+        let bar = (planned_title(shell).chars().count(), beside[0].size.height);
         shell.click("Play session");
         assert_eq!(shell.explicit_play(), shell.selected_session());
         assert_eq!(places(shell), beside, "play moves no tile beside a panel");
@@ -1418,9 +1530,18 @@ fn starter_grid_layout() {
 
         let (scene, lookup) = (scene.size.width, scene.size.height);
         (
-            scene, lookup, whole, below, rests, type_sizes, insight, section, prose,
+            scene, lookup, whole, below, rests, type_sizes, insight, section, prose, bar,
         )
     });
+    let bar = views.map(|view| view.9);
+    assert!(
+        bar.narrow.0 < bar.desktop.0,
+        "more of the session title: {bar:?}"
+    );
+    assert!(
+        bar.minimum.1 < bar.narrow.1 && bar.desktop.1 < bar.tall.1,
+        "room below the bar: {bar:?}"
+    );
     assert!(views.minimum.7.height < views.narrow.7.height);
     assert!(views.compact.7.width < views.desktop.7.width);
     assert!(views.desktop.7.height < views.full_4k.7.height);

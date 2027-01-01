@@ -1730,6 +1730,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - After a fight ends, each unfinished participant note, effect and new creature opens **Review draft**.
   Its row names the fight and the participant or new creature. After **Close fight**, the first words
   identify a note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
+  When the file is unavailable, say so and keep the fight ID. Show the title of the Timeline event
+  if exactly one event has that ID.
   Copy, Discard and Undo leave the fight and its Log unchanged, even after a later fight or rest.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
@@ -4223,8 +4225,10 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
 - Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
-  Show the relative file for namesakes. Give the destination less than half the line so the fight name
-  or initiative message stays in view.
+  Show the relative file for namesakes. Keep the travel day and time beside the session even when
+  the name or file is cut. Give the destination less than half the line so the fight name
+  or initiative message stays in view. Cut a long list of missing rolls in the middle so the
+  first participant and the reason stay visible.
   Hover and speech give the full name and, when names match, the path from the session folder.
   A session chosen on the DM screen or from a plan stays with setup through a restart.
   Preview HP for that session. A different session on another page
@@ -4728,8 +4732,11 @@ an unsaved run. Name the unfinished fields and each character whose changes were
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
 go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
-If sync changed the run folder, ask before pausing a fight or closing a setup that will stay on disk.
-Name the original file with its path and offer `Open folder`. Let the DM go back or pause and edit
+Two paths to the same folder give one row for the fight. Keep its original save path and skip
+the folder question when only the spelling changed.
+If sync changed the run folder, ask before pausing a fight or closing a setup or result that will stay on disk.
+For an ended fight, explain how to see the results in History. Keep them open until the DM chooses.
+Name the original file with its path and offer `Open folder`. Let the DM go back or close and edit
 the run folder in Campaign. Suggest the original folder unless the DM has already edited the field.
 Keep the file in place. Only Save changes the folder that Encounters and the DM screen use for Resume.
 
@@ -5761,7 +5768,8 @@ one session that every tile reads:
   For a session without a date, leave out the date and its separator.
   Under 1,000 px of page width, `⋯` also has the paused fight and the **End play** of a session that
   waits. Show **Paused N** beside the dots while the menu holds paused fights.
-  In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of
+  In play it shows only while it has one of these. Under 640 px, beside a panel, leave out the date
+  and the icons on Prep and Play or Resume to keep more of the session name visible. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
 - When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
   it names both. When a file goes away, the tiles and Notes keep using that session's open draft.
@@ -5787,7 +5795,9 @@ one session that every tile reads:
 - During play the bar offers only a paused fight that started or went on in that session. Older ones stay in Encounters. Before play it
   offers each one. `Resume fight · <name>` is for one. `Paused fights N` is a menu with the name, the round and
   the time of each, and `⋯` has a line for each. In both menus, distinguish equal names by their plan
-  number and session when known. Show the save path for names that still match. Resume runs the same checks as the plan and says why it refuses.
+  number and session when known. Group the numbered setups of one encounter in one session
+  at its most recent setup and show them in plan order. Show the save path for names that still match.
+  Resume runs the same checks as the plan and says why it refuses.
   While Undo removes the session ID, the button and menu item give the same reason as the bar.
   Check again on the press.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
@@ -6392,8 +6402,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
   the sheet confirms that Inspiration is gone. A character made by hand keeps the saved fields in
   the form and shows any different fight values above them. Outside a fight follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
   for each player, including newer corrections on Party. The header names the source of most members once,
-  when it is not the sheets. When one sheet replaces the list, the header uses that member’s source.
-  When a form replaces the list, show the source under the member’s HP so a short header cannot hide it.
+  when it is not the sheets. On a narrow page, put the common source above the list instead.
+  When one sheet replaces the list, the header uses that member’s source. On a sheet or form
+  that replaces the list, show the source under the member’s HP so a short header cannot hide it.
   A known starting maximum for a character made by hand counts as its own source. An unread sheet has none.
   A card names a different source (`Glance::mark_sources`). When temporary HP comes from another place,
   name it separately in the card hint, the accessible name and the member reader. The party bar and the
@@ -6432,7 +6443,8 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
 - The checks stay at the left in their own scroll: six rows of abilities with score, check and save, then the
   facts, with the skills in one list beside them. A check, save or skill is a `RollNumber`. Mark proficiency,
   expertise, half proficiency, advantage and disadvantage, with their full words for the keyboard and hover.
-  Keep each table within `PANEL_MIN_WIDTH` so numbers stay near their labels. Keep the whole skill row
+  Keep each table within `PANEL_MIN_WIDTH` so numbers stay near their labels. When the facts
+  below the abilities are wider than that table, keep the table next to Skills. Keep the whole skill row
   and the ability name and score inside their roll targets. When a third column fits beside the two
   tables, use it for the facts.
 - The facts start with the HP (below 720 px it stands above the sheet), the conditions, or `Conditions: None`,
