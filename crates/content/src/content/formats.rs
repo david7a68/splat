@@ -905,24 +905,11 @@ impl Readable {
             .copied()
     }
 
-    pub fn first_copy_target(&self, mut raw: &str) -> Option<usize> {
-        let mut first = None;
-        while let Some(target) = Self::link_target(raw) {
-            if let Some(&i) = self.by_file.get(&fold(target)).and_then(|v| v.first()) {
-                first = Some(first.map_or(i, |n: usize| n.min(i)));
-            }
-            raw = target;
-        }
-        first
-            .into_iter()
-            .chain(self.identities(raw))
-            .chain(
-                self.by_name
-                    .get(&fold(raw))
-                    .and_then(|v| v.first())
-                    .copied(),
-            )
-            .min()
+    /// A key or ID with one owner. A title cannot stand in for a missing key.
+    pub fn identity(&self, raw: &str) -> Option<Uuid> {
+        let mut found = self.identities(raw);
+        let at = found.next()?;
+        found.next().is_none().then(|| self.entries[at].id)
     }
 
     pub fn resolve(&self, mut raw: &str, keep: impl Fn(&Entry) -> bool) -> Result<Uuid, String> {
