@@ -1,7 +1,21 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+/// A finished fixture can leave a Linux watch in each cached campaign.
+/// Keep any reader still in use and close the others outside the cache lock.
+pub fn release_fixture(root: &Path) {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let retired: Vec<_> = super::FOLDER_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extract_if(.., |((path, _), slot)| {
+            path.starts_with(&root) && Arc::strong_count(slot) == 1
+        })
+        .collect();
+    drop(retired);
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum EntryWork {
