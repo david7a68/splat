@@ -969,8 +969,8 @@ fn controls<V: Host>(
                     .on_click(press(cx, "Sample page")),
             ),
         );
-    let lead = "The ferryman saw a wagon by the old stone ";
-    let check = format!("{lead}bridge just before the last light faded over the harbour.");
+    let lead = "Harbour · Ferry landing · Old stone ";
+    let check = format!("{lead}bridge (closed) · Toll house · North gate");
     let passage = kit::text::match_line(
         theme::Type::Body,
         theme::colors().text,
