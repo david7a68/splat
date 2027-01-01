@@ -429,11 +429,21 @@ fn blocked_draft_and_group_layout() {
         shell.replace_in("Group name: Group 1 · New group", long);
         shell.replace_in("Group name: New group", long);
         expect_empty_first_group(shell);
+        let destination = |shell: &mut Shell| {
+            let button = shell.expect_unclipped("Choose where to add creatures");
+            let words = shell.drawn_in(button);
+            assert!(words.starts_with("Adding to Group 2"), "{words}");
+            words.chars().count()
+        };
+        let shown_destination = destination(shell);
         shell.capture_layout("encounter-blocked-long-group");
         shell.press("ctrl-k");
         shell.expect_index();
         shell.expect_unclipped("Close Lookup");
         let shown = expect_empty_first_group(shell);
+        if shell.size().width >= px(1920.) {
+            destination(shell);
+        }
         shell.capture_layout("encounter-blocked-long-group-lookup");
         shell.click("Close Lookup");
         let count = "id:roster-count:actor_cultist_2-well";
@@ -452,8 +462,13 @@ fn blocked_draft_and_group_layout() {
             adds,
             shell.whole_rows("add:"),
             shown,
+            shown_destination,
         )
     });
+    // The desktop gives part of the finder to the creature reader.
+    for shown in [sizes.compact.6, sizes.desktop.6] {
+        assert!(sizes.minimum.6 < shown && shown < sizes.full_4k.6);
+    }
     assert!(sizes.minimum.5 < sizes.desktop.5 && sizes.desktop.5 <= sizes.full_4k.5);
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
     assert!(sizes.desktop.1 < sizes.full_4k.1);
