@@ -1760,6 +1760,24 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         assert_eq!(clock(shell), 20);
         shell.capture_layout("tracker-tile-result");
         expect_actions_clear(shell);
+        if shell.size() == gpui::size(px(960.), px(640.)) {
+            let bar = shell.expect_unclipped("Window results");
+            assert!(!bar.intersects(&tile_box(shell, "look")));
+            for action in ["Crowd loves it", "Throw a gift"] {
+                let button = shell.expect_unclipped(Query::under("trackers-scroll", action));
+                assert!(
+                    !bar.intersects(&button),
+                    "{bar:?} over {action} at {button:?}"
+                );
+                shell.tab_into(action, 16);
+                shell.expect_focus(action);
+                assert!(
+                    !shell
+                        .expect_unclipped("Window results")
+                        .intersects(&shell.expect_unclipped(action))
+                );
+            }
+        }
         shell.click("Undo: Cistern or Sands");
         assert_eq!(clock(shell), 0);
         for n in 1..=2 {
