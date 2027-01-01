@@ -164,10 +164,13 @@ pub(crate) fn note_keyboard(root: &mut SplatRoot, window: &Window, cx: &mut Cont
 }
 
 pub(super) fn keyboard_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> KeyboardAt {
-    // The first frame of the app has no contexts yet, and it is never the page of a fight.
+    // A restored fight can open before the first frame has a key context.
     let within = |name| kit::field::in_context(name, window);
     let mut grid = root.pages.run.conditions_focus.iter();
-    if root.app.page != crate::Page::Run || root.modal_open(window, cx) {
+    if root.app.page != crate::Page::Run
+        || !root.focus.is_rendered(window)
+        || root.modal_open(window, cx)
+    {
         KeyboardAt::Away
     } else if within("RunAmount") {
         KeyboardAt::Amount
