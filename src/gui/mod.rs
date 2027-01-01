@@ -924,6 +924,9 @@ impl SplatRoot {
                 if !kit::markdown::select::pressed_words(window, cx)
                     && pages::sessions::note::press_page(root, window, cx)
                 {
+                    if root.app.page == Page::Run {
+                        root.pages.run.pressed_page();
+                    }
                     window.focus(&root.focus, cx);
                     cx.notify();
                 }
