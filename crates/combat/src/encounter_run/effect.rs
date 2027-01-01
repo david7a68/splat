@@ -237,8 +237,11 @@ impl TurnCounters {
                     Time::Uses { left, uses } if left < uses => {
                         let Some(source) = &effect.from else { continue };
                         let line = format!("{who}: {name}: {left} of {uses} left.");
-                        if source != "legendary" && lines.contains(line.as_str()) {
-                            found.paid.insert((p.key.clone(), source.clone()));
+                        if source != "legendary"
+                            && lines.contains(line.as_str())
+                            && let Some(key) = Self::logged_source(p, source)
+                        {
+                            found.paid.insert((p.key.clone(), key));
                         }
                     }
                     Time::Recharge { spent, .. } if state.current() == Some(row) => {
@@ -256,6 +259,22 @@ impl TurnCounters {
             }
         }
         found
+    }
+
+    /// Without “Each” the counter names the line. Only a single spell identifies the paid item.
+    fn logged_source(actor: &super::Participant, source: &str) -> Option<String> {
+        let Some(list) = source.strip_prefix("spells ") else {
+            return Some(source.to_owned());
+        };
+        let (paragraph, row) = list.split_once('.')?;
+        if row.contains('.') {
+            return Some(source.to_owned());
+        }
+        let body = actor.definition.shown_body();
+        let words = body.split("\n\n").nth(paragraph.parse().ok()?)?;
+        let lines = spell_list::lines(words.trim())?;
+        let line = spell_list::read(lines.get(row.parse::<usize>().ok()?)?)?;
+        (line.items.len() == 1).then(|| format!("{source}.0"))
     }
 }
 

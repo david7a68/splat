@@ -4916,6 +4916,12 @@ mod tests {
                 true,
             ),
             ("mage", "Fireball", ["2 of 2", "1 of 2", "0 of 2"], false),
+            (
+                "cultist_fanatic",
+                "Command",
+                ["2 of 2", "1 of 2", "0 of 2"],
+                false,
+            ),
             ("pit_fiend", "Fireball", ["ready", "spent", "spent"], false),
             ("vampire", "Command", ["3 of 3", "2 of 3", "1 of 3"], false),
             (
@@ -4993,7 +4999,8 @@ mod tests {
             // The DM can arm the action again in its turn.
             roll(&mut run);
             is(&run, spent, starts, "another roll in the same turn");
-            if file == "mage" {
+            // Fireball has a counter per spell. Command is alone on a line without “Each”.
+            if file == "mage" || (file == "cultist_fanatic" && spell == "Command") {
                 run.disarm();
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = stored(&mut run, dir.path());
