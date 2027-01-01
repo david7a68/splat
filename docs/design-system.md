@@ -4225,8 +4225,10 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
 - Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
-  Show the relative file for namesakes. Give the destination less than half the line so the fight name
-  or initiative message stays in view.
+  Show the relative file for namesakes. Keep the travel day and time beside the session even when
+  the name or file is cut. Give the destination less than half the line so the fight name
+  or initiative message stays in view. Cut a long list of missing rolls in the middle so the
+  first participant and the reason stay visible.
   Hover and speech give the full name and, when names match, the path from the session folder.
   A session chosen on the DM screen or from a plan stays with setup through a restart.
   Preview HP for that session. A different session on another page

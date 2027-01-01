@@ -2040,9 +2040,9 @@ fn expect_setup_day(shell: &mut Shell, day: usize) {
 
 fn expect_setup_when(shell: &mut Shell, when: &str) {
     shell.settle();
-    shell.expect_words(&format!("Session 1 · {when}"));
     let name = format!("Session 1: The Crossing · {when} · Travel");
     let day = shell.expect_unclipped(Query::under("run-setup-session", &name));
+    assert_eq!(shell.drawn_in(day), format!("Session 1 · {when}"));
     let begin = shell.expect_unclipped("Start round 1");
     assert!(!day.intersects(&begin));
 }
@@ -4958,19 +4958,50 @@ fn a_long_session_leaves_room_for_initiative() {
         plan_open(shell, title);
         set_plan_text(shell, "- [[Shrine of Cinders]]\n");
         let first = shell.selected_session().unwrap();
+        let original = session_file(shell);
         let south = south_session(shell);
+        shell.open_session(Some(south.id));
+        let mark = shell.update_app(|app| {
+            use crate::timeline::{Check, Kind, checks::RoadMark};
+            let book = &mut app.timeline;
+            book.add(Kind::Day, Some(south.id));
+            let journey = book.add(Kind::Travel, Some(south.id));
+            let check = Check::new(24, "19 · [[Shrine of Cinders]]".into());
+            let mark = RoadMark::new(&journey, &check).unwrap();
+            book.edit_event(&journey, |event| {
+                event.duration = "2 days".into();
+                event.checks = vec![check];
+            });
+            book.save();
+            mark.comment()
+        });
+        let link = "- [[Shrine of Cinders]]";
+        shell.replace_in_note(link, &format!("{link} {mark}"));
+        flush(shell);
         shell.play_shown(first);
         shell.open_session(Some(south.id));
         shell.click_through(&["Start fight: Shrine of Cinders", "Use plan"]);
         assert_eq!(shell.explicit_play(), Some(south.id));
         let label = format!(
-            "Session 1: {title} (South/{})",
+            "Session 1: {title} (South/{}) · Day 2 · Travel",
             crate::sessions::path_name(&south.path)
         );
         let name = shell.expect_unclipped(Query::under("run-setup-session", &label));
         let why = shell.read_app(|app| app.encounters.run().unwrap().setup_blocked().unwrap());
         let ready = shell.expect_unclipped(Query::under("run-setup-ready", &why));
         shell.capture_layout("plan-setup-title");
+        let roster = probe::find_in_view("Name of Brannoch Vale")
+            .unwrap()
+            .1
+            .size
+            .height;
+        let fight = shell.drawn_words().into_iter().any(|(words, _)| {
+            matches!(
+                words.as_str(),
+                "Shrine of Cinders" | "Setup: Shrine of Cinders"
+            )
+        });
+        assert!(fight, "the whole fight name stays in the header");
         if shell.size().width >= px(1920.) {
             use crate::gui::theme::PANEL_MIN_WIDTH;
             let ability = shell.expect_unclipped("run-ability-strength");
@@ -5006,6 +5037,31 @@ fn a_long_session_leaves_room_for_initiative() {
         assert!(!name.intersects(&ready), "session and readiness overlap");
         let shown = shell.drawn_in(name);
         assert!(shown.starts_with("South/Session 1 - Wolves"), "{shown}");
+        assert!(shown.ends_with(" · Day 2"), "{shown}");
+        assert!(message.ends_with("need initiative."), "{message}");
+        shell.hint_at(name.center(), &label);
+        shell.hint_at(ready.center(), &why);
+        shell.pointer_batch(vec![crate::gui::harness::pointer::hover(gpui::point(
+            px(0.),
+            px(0.),
+        ))]);
+
+        // The two sessions still share a number after one title changes.
+        let text = fs::read_to_string(&original).unwrap();
+        fs::write(
+            &original,
+            text.replace(title, "Lanterns on the Old Coast Road"),
+        )
+        .unwrap();
+        shell.refresh_sessions();
+        let label = format!("Session 1: {title} · Day 2 · Travel");
+        let name = shell.expect_unclipped(Query::under("run-setup-session", &label));
+        let plain = shell.drawn_in(name);
+        assert!(
+            plain.starts_with("Session 1: Wolves") && plain.ends_with(" · Day 2"),
+            "{plain}"
+        );
+        shell.capture_layout("plan-setup-shared-number");
         shell.hint_at(name.center(), &label);
         // With the splitter at its usual upper limit, both tables fit and the
         // facts have extra room below them, short of a third column.
@@ -5036,18 +5092,25 @@ fn a_long_session_leaves_room_for_initiative() {
             shown.chars().count(),
             message.chars().count(),
             message == why,
+            roster,
+            plain.chars().count(),
             stats.intersect(&mask).size,
         )
     });
     // Wide rosters move the destination beside the title and give readiness its own line.
     assert!(views.minimum.0 < views.compact.0, "{views:?}");
+    assert!(views.minimum.4 < views.compact.4, "{views:?}");
+    assert!(
+        views.minimum.3 < views.narrow.3 && views.desktop.3 < views.tall.3,
+        "{views:?}"
+    );
     assert!(views.compact.1 < views.desktop.1, "{views:?}");
     assert!(
         views.desktop.2 && views.tall.2 && views.full_4k.2,
         "{views:?}"
     );
     assert!(views.desktop.0 <= views.full_4k.0, "{views:?}");
-    let checks = views.map(|view| view.3);
+    let checks = views.map(|view| view.5);
     assert!(checks.minimum.height < checks.narrow.height, "{checks:?}");
     assert!(checks.compact.width < checks.desktop.width, "{checks:?}");
 }

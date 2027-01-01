@@ -179,7 +179,9 @@ fn top(
         Some(order) => format!("{words}\nTurn order\n{order}"),
         None => words.clone(),
     };
-    let line = kit::text::one_line(Type::Small, c.muted, words.clone());
+    // A long list starts with the first participant and ends with what they need.
+    let line = kit::text::one_line(Type::Small, c.muted, words.clone())
+        .when(!ready, |line| line.text_ellipsis_middle());
     let line = kit::target(line.id("run-setup-ready").with_tooltip(hint), words);
     let ready = kit::h_flex()
         .min_w_0()
@@ -217,7 +219,7 @@ fn session(root: &mut SplatRoot) -> AnyElement {
     } else {
         "No session"
     };
-    let mut which = to
+    let which = to
         .and_then(|id| sessions.place_of(id))
         .map(|at| {
             let note = &sessions.gv_notes()[at];
@@ -231,15 +233,16 @@ fn session(root: &mut SplatRoot) -> AnyElement {
     let mut name = to
         .and_then(|id| sessions.gv_name_of(id))
         .unwrap_or_else(|| which.clone());
-    if let Some(id) = to
-        && let Some(day) = root.app.setup_day(id)
-    {
+    let day = to.and_then(|id| root.app.setup_day(id)).map(|day| {
         let when = day.split_once(" · ").map_or(day, |(when, _)| when);
-        which = format!("{which} · {when}");
         name = format!("{name} · {day}");
-    }
-    // Leave room for the initiative message or fight title even for namesakes.
-    let label = kit::text::one_line(Type::Small, colors().muted, which)
+        kit::secondary_text(format!(" · {when}")).flex_none()
+    });
+    // Only the session gives way. Keep the day inside the destination's share of the line.
+    let session = kit::text::one_line(Type::Small, colors().muted, which);
+    let label = kit::h_flex()
+        .child(session.min_w_0())
+        .children(day)
         .id("run-setup-session")
         .max_w(gpui::relative(0.45))
         .flex_none();
