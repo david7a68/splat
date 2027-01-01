@@ -5395,11 +5395,12 @@ fn package_rename() {
     shell.click(undo);
     shell.expect_contains("Northern Watch");
     shell.expect_contains("watch-package");
+    shell.expect_unclipped(undo);
     assert_eq!(package_folder(&mut shell), moved);
     assert_eq!(read(&old_file), before);
     // A missing old location is safe to restore after the DM moves the other package.
     std::fs::rename(&other.path, package.with_file_name("north")).unwrap();
-    shell.click_through(&["Recent actions", undo]);
+    shell.click(undo);
     shell.expect_campaign_content();
     assert_eq!(package_folder(&mut shell), package);
 }
@@ -5965,7 +5966,8 @@ fn duplicate_repair_layout() {
                     && help.bottom() <= second.top()
             );
             let manifest = package_folder(shell).join("Package.md");
-            std::fs::write(manifest, "---\nlicense: [CC\n---\nOur own words.\n").unwrap();
+            let damaged = "---\nsplat_kind: package\nlicense: [CC\n---\nOur own words.\n";
+            std::fs::write(manifest, damaged).unwrap();
             reload(shell);
             scope(shell, "Ashen Marches");
             if shell.has_target("Section") {
