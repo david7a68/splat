@@ -191,6 +191,14 @@ impl Open {
         draft.chain(self.group.iter_mut().map(|doc| (doc.key, doc.lists())))
     }
 
+    fn keep_rolls(&mut self, rolls: &mut Rolls, file: Option<Uuid>) {
+        for (_, list) in self.lists() {
+            if file.is_none_or(|id| id == list.0) {
+                keep_list(rolls, list);
+            }
+        }
+    }
+
     pub(super) fn dirty(&self, snapshot: Option<&Snapshot>) -> bool {
         self.draft.as_ref().is_some_and(|d| d.dirty(snapshot))
             || self.group.as_ref().is_some_and(Doc::dirty)
@@ -407,10 +415,12 @@ impl Encounters {
         }
     }
 
-    fn set_aside(&mut self, id: Uuid, open: Open) {
+    fn set_aside(&mut self, id: Uuid, mut open: Open) {
         if open.kept() {
             self.park(id, open);
         } else {
+            // A clean editor can disappear now or when its last row step expires.
+            open.keep_rolls(&mut self.rolls, None);
             self.drafts.forget_title(&open);
             if self.last_row_step(&open).is_some() {
                 self.clean_history.insert(id, open);
@@ -424,6 +434,7 @@ impl Encounters {
     /// group can still open on its own until its encounter returns.
     pub(super) fn take_deleted_history(&mut self, id: Uuid) -> Option<Open> {
         let editor = if self.open.id() == Some(id) {
+            self.open.row_acts.move_copies(&mut self.acts);
             let old = std::mem::take(&mut self.open);
             self.leave();
             Some(old)
@@ -873,12 +884,7 @@ impl Encounters {
 
     /// Set aside rolls for the file being replaced, or for the whole editor on close or reload.
     pub(super) fn keep_rolls(&mut self, file: Option<Uuid>) {
-        for (_, list) in self.open.lists() {
-            if file.is_some_and(|file| file != list.0) {
-                continue;
-            }
-            keep_list(&mut self.rolls, list);
-        }
+        self.open.keep_rolls(&mut self.rolls, file);
     }
 
     pub(super) fn take_rolls(&mut self) {

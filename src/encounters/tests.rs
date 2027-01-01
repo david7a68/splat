@@ -633,6 +633,11 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
         "{why}"
     );
     desk.remove(other);
+    // The picker has rolled, but the DM has not added either result to the note.
+    let scout = desk.draft().rows[0].key.clone();
+    let guard = desk.group().rows[0].key.clone();
+    desk.page.set_typed(&scout, ROLL, Some("coins".into()));
+    desk.page.set_typed(&guard, ROLL, Some("rings".into()));
     assert_eq!(desk.undo("Undo create Arena"), None);
     assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
     desk.owl_stays_for_undo();
@@ -642,6 +647,14 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
         None
     );
     assert!(desk.text(RIVALS).contains("Owl"));
+    desk.open(ARENA);
+    let scout = desk.draft().rows[0].key.clone();
+    let guard = desk.group().rows[0].key.clone();
+    assert_eq!(
+        [scout, guard].map(|key| desk.page.typed(&key, ROLL)),
+        [Some("coins"), Some("rings")],
+        "pending rolls for the encounter and its saved group"
+    );
     assert_eq!(desk.undo("Undo create Arena"), None);
     desk.page.new_group();
     desk.page.rename("Other work");
@@ -4221,11 +4234,17 @@ fn group_creation_checks_the_plan_and_exchanges_only_its_own_file() {
     assert!(desk.undo(undo).is_some_and(|why| why.contains("plan")));
     assert_eq!(desk.text(path), original);
     desk.page.plans_read(&Revised::new(PlannedIn::default()));
+    let scout = desk.alone().rows[0].key.clone();
+    desk.page.set_typed(&scout, ROLL, Some("gems".into()));
     assert_eq!(desk.undo(undo), None);
     assert!(!desk.holds(path));
     assert!(!desk.page.editor_open());
     assert_eq!(desk.redo_ledger(), None);
     assert_eq!(desk.text(path), original);
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    let scout = desk.alone().rows[0].key.clone();
+    assert_eq!(desk.page.typed(&scout, ROLL), Some("gems"));
     assert_eq!(desk.undo(undo), None);
     desk.write("Sync.md", &original);
     assert!(
