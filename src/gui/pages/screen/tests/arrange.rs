@@ -291,6 +291,10 @@ fn an_entry_can_be_added_a_second_time() {
     );
     assert_eq!(place_of(&mut shell, &pins[1].0), Some(pins[1].1));
     shell.press("ctrl-shift-z");
+    shell.expect_tile_focus(&pins[0].0, "Redo returns to the older pin");
+    let restored = tile_box(&mut shell, &pins[0].0);
+    let bar = shell.expect_unclipped("Window results");
+    assert!(!bar.intersects(&restored), "{bar:?} covers {restored:?}");
     shell
         .screen_file()
         .expect_bytes(file.as_bytes(), "Redo restores both distinct pins");
