@@ -828,7 +828,7 @@ impl Splat {
         run.add_entry_to_fight(
             std::sync::Arc::new(stat_block.entry.clone()),
             npc,
-            stat_block.creature_file.clone(),
+            stat_block.file_clue.as_deref().map(str::to_owned),
         )
     }
 
