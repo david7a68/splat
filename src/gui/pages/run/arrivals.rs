@@ -581,10 +581,7 @@ fn creature_form(
                 open(root, window, cx);
             }
         }));
-    let discard = kit::MenuButton::new("run-confirm-discard-creature", discard)
-        .heading("You cannot undo this.")
-        .item(kit::MenuItem::new("Cancel").on_click(|_, _, _| {}))
-        .item(confirm);
+    let discard = kit::MenuButton::confirm(discard, confirm);
     let row = || kit::wrapping_row().gap(theme::S);
     column
         .child(row().child(count).child(hp).child(ac))
