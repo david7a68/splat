@@ -7515,7 +7515,7 @@ fn process_read_and_add_markers() {
     shell.expect_contains("earlier transcript text");
     shell.expect_contains("api.openai.com gets all audio.\nCodex");
     shell.expect_contains("current draft notes and events");
-    shell.expect_contains("any saved first pass");
+    shell.expect_contains("any saved first pass (none saved)");
     shell.expect_contains("several minutes");
     shell.click_starting("Process:");
     shell.capture("recording__03-processed__1200x800");
@@ -7778,12 +7778,17 @@ fn closing_during_replacement_leads_to_process_again() {
 
 const CUT_OFF: &str = "The model stopped at its length limit, so the result is cut off. The raw transcript is whole. Choose a model with a longer limit in Settings to process all of it.";
 
-fn finish_cut_off(shell: &mut Shell, recording: &std::path::Path) {
+fn finish_cut_off(shell: &mut Shell, recording: &std::path::Path, session: &str) {
     std::fs::write(crate::processing::warning_path(recording), CUT_OFF).unwrap();
     shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(Some(CUT_OFF.into()))));
     shell.settle();
     shell.expect_unclipped("Add to notes");
     shell.expect_unclipped(CUT_OFF);
+    shell.expect_contains(&format!(
+        "Check the warning for “{session}” · {} before you use the result.",
+        crate::sessions::recording_title(recording)
+    ));
+    assert!(!shell.has_text(|words| words.contains("is processed.")));
 }
 
 /// Process again and Delete take only the files that the DM saw.
@@ -7831,7 +7836,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.expect_note(&draft, "an earlier result cannot be added while processing");
     let revised = "The revised recap.";
     std::fs::write(&summary, revised).unwrap();
-    finish_cut_off(&mut shell, &recording);
+    finish_cut_off(&mut shell, &recording, "Session 1: The Bridge");
     shell.expect_contains(revised);
     shell.capture("recording__10-revised__1200x800");
     shell.type_in("Find in recording", "length limit");
@@ -9705,7 +9710,7 @@ fn the_page_uses_the_window() {
         shell.click("Back to recordings");
         shell.update_and_notify(|root| review_job(root, 5));
         shell.click("Summary");
-        finish_cut_off(shell, &recording);
+        finish_cut_off(shell, &recording, "Session 2: Ash on the Road");
         shell.expect_contains("The party held the bridge");
         shell.capture_layout("recording-cut-off");
         let warning = shell.expect_unclipped(CUT_OFF).size.height;

@@ -6833,7 +6833,8 @@ the banner, the rail and the session list draw their icon and words from it.
   between the summary, the transcript, what the check changed, the first pass and the raw transcript, and
   keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
   summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
-  memory. Show the row’s processing warning, such as a length cutoff, above each result and outside
+  memory. When a job ends with a warning, name the recording and ask the DM to check the warning
+  before using the result. Show the row’s warning, such as a length cutoff, above each result and outside
   Find. Leave the generated summary preface out of both the reader and Find. Keep it in the copy
   added to notes. While that recording is processing, show `Processing` and block `Add to notes`. When the job
   ends, even after a failure, refresh its open result near the same time. When the DM returns to another

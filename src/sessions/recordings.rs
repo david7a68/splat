@@ -258,7 +258,7 @@ pub fn recording_destination(settings: &ProcessingSettings, plan: ProcessingPlan
     let first = if plan.uses_first_pass() {
         "the saved first pass (unchecked)"
     } else {
-        "any saved first pass (none yet)"
+        "any saved first pass (none saved)"
     };
     let review = format!(
         "{service} gets the raw transcript.\nIt also gets {first}, the session name, current draft notes and events."
@@ -1062,10 +1062,18 @@ impl Sessions {
         let subject = format!("“{label}” · {title}");
         let step = format!("It stopped at “{}”.", job.progress.words());
         let (clip, status, words) = match result {
-            Ok(warning) => {
-                let clip = warning.map_or(Clip::Processed, |_| Clip::Warned);
+            Ok(Some(_)) => (
+                Clip::Warned,
+                None,
+                format!("Check the warning for {subject} before you use the result."),
+            ),
+            Ok(None) => {
                 let next = "Read the result, and add the events you want to the Timeline.";
-                (clip, None, format!("{subject} is processed. {next}"))
+                (
+                    Clip::Processed,
+                    None,
+                    format!("{subject} is processed. {next}"),
+                )
             }
             Err(error) if error == processing::CANCELLED => {
                 let advice = job.cancellation_advice();
