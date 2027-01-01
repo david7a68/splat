@@ -3,7 +3,7 @@ use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeFace, XS,
     colors,
 };
-use crate::rolls::SpellOccurrence;
+use crate::rolls::Occurrence;
 use crate::rolls::plain::{self, TileView};
 use crate::state_context::StateContext;
 use gpui::{
@@ -18,7 +18,7 @@ type Control = gpui::Stateful<gpui::Div>;
 pub struct Roll<'a> {
     pub view: TileView,
     pub link: RollLink,
-    pub occurrence: Option<SpellOccurrence>,
+    pub occurrence: Option<Occurrence>,
     pub ctx: Option<&'a StateContext>,
     pub source: &'a std::sync::Arc<str>,
 }

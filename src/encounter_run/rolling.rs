@@ -6,7 +6,7 @@ use super::effect::{ActionPlace, Move};
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::design::{HasUndo, ResultOrder};
 use crate::rolls::{
-    self, ArmedAction, ArmedView, Ask, Chip, Mode, Natural, Outcome, Rolled, SpellOccurrence,
+    self, ArmedAction, ArmedView, Ask, Chip, Mode, Natural, Occurrence, Outcome, Rolled,
 };
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
@@ -25,7 +25,7 @@ pub struct Armed {
     pub inspired: bool,
     /// The damage that it rolled, by kind.
     kinds: Vec<Kind>,
-    pub(super) occurrence: Option<SpellOccurrence>,
+    pub(super) occurrence: Option<Occurrence>,
     /// The use that it spends. All the rolls of a spell in one turn have the same one.
     use_id: u64,
     concentrates: bool,
@@ -37,10 +37,8 @@ pub struct Armed {
 pub(super) struct Used {
     id: u64,
     actor: String,
-    occurrence: Option<SpellOccurrence>,
-    /// The action, when one use is for the whole turn. A creature can make an attack that has uses
-    /// per day two times in a turn, and each one spends a use.
-    link: Option<RollLink>,
+    /// Ordinary daily attacks spend a fresh use for each attack.
+    shared: Option<Occurrence>,
 }
 
 impl Armed {
@@ -453,27 +451,15 @@ struct Limits {
 }
 
 fn limits_of(armed: &Armed, body: &str) -> Option<Limits> {
-    let (place, words) = match armed.occurrence {
-        Some(at) => (
+    let (place, words) = match armed.occurrence? {
+        Occurrence::Spell(at) => (
             ActionPlace {
                 paragraph: at.paragraph,
                 item: 0,
             },
             body.split("\n\n").nth(at.paragraph)?,
         ),
-        None => {
-            let actions = rolls::actions_of(body);
-            let primary = actions.iter().find(|(_, chip)| chip.link == armed.link);
-            // A save after a hit can also be armed from the text of its attack.
-            let secondary = || {
-                actions.iter().find(|(_, chip)| {
-                    rolls::Reading::of(&chip.text)
-                        .is_some_and(|read| read.rolls.iter().any(|span| span.link == armed.link))
-                })
-            };
-            let (at, _) = primary.or_else(secondary)?;
-            ActionPlace::in_body(body).nth(*at)?
-        }
+        Occurrence::Action(at) => ActionPlace::in_body(body).find(|(place, _)| *place == at)?,
     };
     let before = body.split("\n\n").take(place.paragraph).map(str::trim);
     let heading = before.filter(|words| words.starts_with('#')).last();
@@ -482,7 +468,10 @@ fn limits_of(armed: &Armed, body: &str) -> Option<Limits> {
     let legendary = legendary.then(|| {
         // A paragraph offers only the first spell that it casts. A roll is of its first title.
         let words = words.trim_start();
-        let cast = armed.occurrence.and_then(|_| words.find(" casts "));
+        let cast = armed
+            .occurrence
+            .and_then(Occurrence::spell)
+            .and_then(|_| words.find(" casts "));
         let line = cast.map_or(0, |at| words[..at].matches('\n').count());
         printed_cost(&item_at(words, line)).unwrap_or(1)
     });
@@ -771,12 +760,12 @@ impl Run {
             }
             _ => Vec::new(),
         };
-        let one_for_the_turn = legendary || armed.saves();
+        let one_for_the_turn =
+            legendary || armed.saves() || matches!(armed.occurrence, Some(Occurrence::Spell(_)));
         let used = (!spends.is_empty()).then(|| Used {
             id: use_id,
             actor: p.key.clone(),
-            occurrence: armed.occurrence,
-            link: one_for_the_turn.then(|| armed.link.clone()),
+            shared: armed.occurrence.filter(|_| one_for_the_turn),
         });
         let starts = self.uncast().is_some();
         let spell = starts.then(|| self.concentration_command(armed.actor, spell));
@@ -796,21 +785,13 @@ impl Run {
 
     /// The use that this action spent in this turn: for the rays of a spell, for its attack and its
     /// save, or for an action that the DM armed again.
-    fn use_in_turn(
-        &self,
-        actor: usize,
-        link: &RollLink,
-        occurrence: Option<SpellOccurrence>,
-    ) -> Option<u64> {
+    fn use_in_turn(&self, actor: usize, occurrence: Option<Occurrence>) -> Option<u64> {
+        let occurrence = occurrence?;
         let key = &self.rows().get(actor)?.key;
-        let same = |used: &&Used| match occurrence {
-            Some(_) => used.occurrence == occurrence,
-            None => used.occurrence.is_none() && used.link.as_ref() == Some(link),
-        };
         let stands = self.steps.iter().rev().filter(|step| step.applied());
         let turn = stands.take_while(|step| !step.starts_turn);
         let mut turn = turn.filter_map(|step| step.used.as_ref());
-        let used = turn.find(|used| used.actor == *key && same(used))?;
+        let used = turn.find(|used| used.actor == *key && used.shared == Some(occurrence))?;
         Some(used.id)
     }
 
@@ -824,10 +805,13 @@ impl Run {
             if from == limits.source {
                 return true;
             }
-            armed.occurrence.is_some_and(|at| {
-                let line = format!("spells {}.{}", at.paragraph, at.line);
-                from == line || from == format!("{line}.{}", at.item)
-            })
+            armed
+                .occurrence
+                .and_then(Occurrence::spell)
+                .is_some_and(|at| {
+                    let line = format!("spells {}.{}", at.paragraph, at.line);
+                    from == line || from == format!("{line}.{}", at.item)
+                })
         };
         // The DM can type the counter too.
         let shared = |effect: &Effect| match effect.from.as_deref() {
@@ -875,7 +859,7 @@ impl Run {
         &mut self,
         actor: usize,
         link: RollLink,
-        occurrence: Option<SpellOccurrence>,
+        occurrence: Option<Occurrence>,
         mode: Mode,
         inspired: bool,
     ) {
@@ -891,15 +875,15 @@ impl Run {
         if self.armed().is_some() || matches!(link, RollLink::SaveDc { .. }) {
             self.clear_targets();
         }
-        let concentrates = occurrence.is_some_and(|occurrence| {
+        let concentrates = occurrence.and_then(Occurrence::spell).is_some_and(|at| {
             if let Some(record) = self.actor_sheet(actor) {
-                return crate::party::sheet_concentration(record, occurrence);
+                return crate::party::sheet_concentration(record, at);
             }
             let mut chips = self.chips(actor).into_iter();
-            chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
+            chips.any(|chip| chip.occurrence == occurrence && chip.concentration)
         });
         let id = self.next_id();
-        let use_id = self.use_in_turn(actor, &link, occurrence);
+        let use_id = self.use_in_turn(actor, occurrence);
         let words = format!("choose {}", rolls::link_label(&link));
         self.dock = Dock {
             armed: Some(Armed {
@@ -2275,7 +2259,7 @@ impl Run {
     pub fn arm_by_number(&mut self, number: usize) {
         let row = self.panel_row();
         if let Some(chip) = self.chips(row).into_iter().nth(number.saturating_sub(1)) {
-            self.arm(row, chip.link, chip.spell_occurrence, Mode::Normal, false);
+            self.arm(row, chip.link, chip.occurrence, Mode::Normal, false);
         }
     }
 
@@ -4001,7 +3985,7 @@ mod tests {
                 .into_iter()
                 .find(|chip| chip.label == label)
                 .unwrap();
-            run.use_link(chip.link);
+            run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
             run.row_choice(1, RowChoice::Save(true));
             run.disarm();
         };
@@ -4014,6 +3998,29 @@ mod tests {
         roll(&mut run, "Gaze DC 14");
         assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze spent"]);
 
+        // The same DC also gives identical roll links. Re-arming the legendary Gaze is
+        // still the same use in this turn. The ordinary Gaze has its own use.
+        let mut run = started();
+        let body = format!(
+            "## Actions\n\n{regular}\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\n{}",
+            legendary.replace("17", "14")
+        );
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(&body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        for row in [1, 2] {
+            run.arm_by_number(2);
+            run.row_choice(row, RowChoice::Save(false));
+            run.disarm();
+            assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze ready"]);
+        }
+        run.undo();
+        assert_eq!(left(&run), ["Legendary actions 4 of 4", "Gaze ready"]);
+        run.redo();
+        run.arm_by_number(1);
+        run.row_choice(1, RowChoice::Save(true));
+        assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze spent"]);
+
         // Two items of one paragraph each have a personal limit.
         let body = "- **Gaze (Recharge 6).** Wisdom Saving Throw: DC 14.\n- **Gaze (3/Day).** Wisdom Saving Throw: DC 17.";
         let mut run = started();
@@ -4022,6 +4029,49 @@ mod tests {
         Arc::make_mut(&mut row.definition).body = body.into();
         roll(&mut run, "Gaze DC 17");
         assert_eq!(left(&run), ["Gaze ready", "Gaze 2 of 3"]);
+    }
+
+    #[test]
+    fn repeating_a_bonus_attack_spends_its_own_daily_use() {
+        let mut run = started();
+        let claw = "Claw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage.";
+        let body = format!(
+            "## Actions\n\nClaw. Melee Attack Roll: +4. Hit: 3 (1d6) Slashing damage.\n\n## Bonus Actions\n\n{claw}\n\n## Source text\n\n{claw}"
+        );
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(&body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let left = |run: &Run| run.row(ACTOR).conditions[0].words();
+        let claws = run.chips(ACTOR);
+        assert_eq!(
+            claws.len(),
+            2,
+            "only a copy of the whole rule shares its shortcut"
+        );
+        assert_eq!(left(&run), "Claw 3 of 3");
+        run.arm_by_number(2);
+        let view = run.armed_view().unwrap();
+        assert!(!view.marks(&claws[0]) && view.marks(&claws[1]));
+        run.faces([1, 2, 3]);
+        run.target(1, None);
+        assert_eq!(left(&run), "Claw 2 of 3");
+        run.enter(); // A natural 1 misses, so Enter finishes this attack.
+        assert!(run.again().is_some());
+        run.faces([1, 3, 4]);
+        run.attack_again();
+        assert_eq!(left(&run), "Claw 1 of 3");
+        run.disarm();
+        run.undo();
+        assert_eq!(left(&run), "Claw 2 of 3");
+        run.redo();
+        assert_eq!(left(&run), "Claw 1 of 3");
+        run.select(ACTOR);
+        run.arm_by_number(1);
+        assert!(run.armed_view().unwrap().marks(&claws[0]));
+        run.faces([1, 3]);
+        run.target(2, None);
+        assert_eq!(run.strike().unwrap().row, 2);
+        assert_eq!(left(&run), "Claw 1 of 3");
     }
 
     /// The first roll spends what the stat block gives the action, one time.
@@ -4036,7 +4086,7 @@ mod tests {
             let conditions = run.row(ACTOR).conditions.iter();
             conditions.map(Condition::words).collect::<Vec<_>>()
         };
-        run.use_link(breath());
+        run.arm_by_number(1);
         run.add_save_target(1);
         assert_eq!(left(&run), ["Fire Breath ready", "Spear 2 of 2"]);
         run.damage(&[3, 3, 3, 3]);
@@ -4056,7 +4106,8 @@ mod tests {
             ("0 of 2", [9, 3, 3]),
             ("0 of 2", [2, 3, 3]),
         ] {
-            run.use_link(spear());
+            run.select(ACTOR);
+            run.arm_by_number(2);
             run.faces(faces);
             run.target(1, None);
             assert_eq!(
@@ -4088,7 +4139,7 @@ mod tests {
         ];
         for (now, next) in turns {
             let chip = run.chips(ACTOR).remove(0);
-            run.arm(ACTOR, chip.link, None, Mode::Normal, false);
+            run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
             let steps = run.step_count();
             run.row_choice(1, RowChoice::Save(true));
             assert!(run.step_count() <= steps + 1, "two uses are one step");
@@ -4122,7 +4173,7 @@ mod tests {
             let steps = run.step_count();
             for _ in 0..2 {
                 let chip = run.chips(ACTOR).remove(0);
-                run.arm(ACTOR, chip.link, None, Mode::Normal, false);
+                run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
                 run.row_choice(1, RowChoice::Save(true));
                 run.disarm();
                 assert_eq!(left(&run), both(2, spent));
@@ -4379,7 +4430,7 @@ mod tests {
                 let mut chips = run.chips(ACTOR).into_iter();
                 let chip = chips.find(|chip| chip.label.starts_with(spell)).unwrap();
                 let attack = is_attack(&chip.link);
-                run.arm(ACTOR, chip.link, chip.spell_occurrence, Mode::Normal, false);
+                run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
                 if attack {
                     run.target(1, None);
                 } else {

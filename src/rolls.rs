@@ -29,7 +29,7 @@ pub enum Intent {
 pub struct Ask {
     pub intent: Intent,
     pub link: RollLink,
-    pub occurrence: Option<SpellOccurrence>,
+    pub occurrence: Option<Occurrence>,
     pub mode: Mode,
     pub roller: Option<usize>,
     /// Whose roll it is, as the answer names it.
@@ -118,7 +118,7 @@ impl Ask {
         ctx: Option<&StateContext>,
         entry: &Arc<str>,
         link: RollLink,
-        occurrence: Option<SpellOccurrence>,
+        occurrence: Option<Occurrence>,
     ) -> Self {
         Self {
             roller: ctx.and_then(roller),
@@ -538,6 +538,22 @@ pub fn roll(
     Ok(rolled)
 }
 
+/// The printed rule that owns a roll. The dice alone cannot identify its counter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Occurrence {
+    Action(dice_text::ActionPlace),
+    Spell(SpellOccurrence),
+}
+
+impl Occurrence {
+    pub fn spell(self) -> Option<SpellOccurrence> {
+        match self {
+            Self::Spell(at) => Some(at),
+            Self::Action(_) => None,
+        }
+    }
+}
+
 /// A spell's printed position, which a reload does not shift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpellOccurrence {
@@ -552,7 +568,7 @@ pub struct Chip {
     pub link: RollLink,
     pub text: String,
     pub facts: Option<String>,
-    pub spell_occurrence: Option<SpellOccurrence>,
+    pub occurrence: Option<Occurrence>,
     pub concentration: bool,
 }
 
@@ -577,7 +593,7 @@ impl Chip {
             link,
             text,
             facts: None,
-            spell_occurrence: None,
+            occurrence: None,
             concentration: false,
         })
     }
@@ -644,7 +660,9 @@ impl Reading {
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     let text = &*splat::content::written::shown(text);
     let mut chips: Vec<(usize, Chip)> = Vec::new();
-    for (at, (.., paragraph)) in dice_text::paragraphs(text).enumerate() {
+    let mut printed = std::collections::HashSet::new();
+    let rules = dice_text::ActionPlace::in_body(text);
+    for (at, (place, paragraph)) in rules.enumerate() {
         if paragraph.starts_with(['>', '|', '#', '<']) {
             continue;
         }
@@ -666,18 +684,20 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
         };
         let links = read.rolls.into_iter().map(|roll| roll.link);
         let link = links.filter(|link| rank(link).is_some()).min_by_key(rank);
-        let chip = link.and_then(|link| Chip::new(link, read.plain));
-        chips.extend(
-            chip.filter(|chip| chips.iter().all(|(_, known)| known.label != chip.label))
-                .map(|chip| (at, chip)),
-        );
+        if let Some(mut chip) = link.and_then(|link| Chip::new(link, read.plain))
+            && printed.insert(chip.text.clone())
+        {
+            chip.occurrence = Some(Occurrence::Action(place));
+            chips.push((at, chip));
+        }
     }
     chips
 }
 
 pub fn place_of(all: &[(usize, Chip)], chip: &Chip) -> Option<usize> {
-    let mut all = all.iter();
-    all.position(|(_, known)| known.label == chip.label && known.link == chip.link)
+    // A section omits headings and facts, so its local paragraph numbers cannot identify a
+    // rule in the whole card. Match the complete rule, including any printed cost.
+    all.iter().position(|(_, known)| known.text == chip.text)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -917,16 +937,15 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
 #[derive(Clone, Debug)]
 pub struct ArmedView {
     pub link: RollLink,
-    pub occurrence: Option<SpellOccurrence>,
+    pub occurrence: Option<Occurrence>,
     pub status: String,
     pub actions: Vec<(&'static str, ArmedAction)>,
 }
 
 impl ArmedView {
-    /// Only the chosen copy is active when a creature has the same spell twice.
+    /// Two printed actions can have the same dice. A spell can also have several rolls.
     pub fn marks(&self, chip: &Chip) -> bool {
-        let same = self.occurrence.is_none() || self.occurrence == chip.spell_occurrence;
-        same && self.link == chip.link
+        self.occurrence == chip.occurrence && self.link == chip.link
     }
 }
 

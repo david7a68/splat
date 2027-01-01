@@ -27,7 +27,7 @@ pub(super) fn modes(doc: &Markdown, target: &LinkTarget) -> Option<rolls::Ask> {
     doc.on_target.is_none().then(|| rolls::Ask {
         intent: rolls::Intent::Number,
         roller: doc.roll_source.as_ref().and_then(|(_, row)| *row),
-        ..rolls::Ask::action(None, &roll_source(doc), link.clone(), None)
+        ..rolls::Ask::action(None, &roll_source(doc), link.clone(), doc.roll_occurrence)
     })
 }
 
@@ -80,7 +80,12 @@ pub(super) fn follow(
         (LinkTarget::Roll(link), _) => {
             let mut ask = rolls::Ask {
                 intent: rolls::Intent::Number,
-                ..rolls::Ask::action(Some(ctx), &roll_source(doc), link.clone(), None)
+                ..rolls::Ask::action(
+                    Some(ctx),
+                    &roll_source(doc),
+                    link.clone(),
+                    doc.roll_occurrence,
+                )
             };
             ask.hold(keys.shift, keys.control || keys.platform);
             ask.send(ctx);

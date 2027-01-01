@@ -1773,6 +1773,63 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     let recharge = shell.expect_text(Query::under("run-reader", "Recharge 5–6"));
     assert!((mark.center().y - recharge.center().y).abs() < px(6.0));
     shell.capture("run-spells__12-gaze-limits__1200x800");
+
+    // Same name, DC and damage. Only the title names the cost.
+    use crate::encounter_run::rolling::RowChoice;
+    let gaze = on_run(&mut shell, |run| {
+        let mut entry = (*run.rows()[wolf].definition).clone();
+        let save = "Wisdom Saving Throw: DC 14. Failure: 7 (2d6) Psychic damage.";
+        entry.body = format!(
+            "## Actions\n\nGaze (Recharge 5–6). {save}\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\nGaze (Costs 2 Actions). {save}"
+        ).into();
+        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        let last = run.rows().len() - 1;
+        run.select(last);
+        last
+    });
+    shell.scroll_into_view(Query::under(
+        "run-reader",
+        "Spend Legendary actions · 4 of 4 left",
+    ));
+    let cost = shell.expect_text(Query::under("run-reader", "Costs 2 Actions"));
+    shell.click_at(cost.center());
+    let marked = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let view = run.armed_view().unwrap();
+            run.chips(gaze)
+                .iter()
+                .map(|chip| view.marks(chip))
+                .collect::<Vec<_>>()
+        })
+    };
+    on_run(&mut shell, |run| {
+        run.row_choice(index_in(run, OTHER), RowChoice::Save(false))
+    });
+    shell.click("Stop action");
+    assert_eq!(left(&mut shell, gaze, "Legendary actions"), 2);
+    shell.scroll_into_view(Query::under("run-reader", "Mark Gaze spent"));
+    shell.expect_unclipped(Query::under("run-reader", "Mark Gaze spent"));
+    shell.press("ctrl-2");
+    assert_eq!(marked(&mut shell), [false, true]);
+    shell.press("escape ctrl-1");
+    assert_eq!(marked(&mut shell), [true, false]);
+    shell.press("escape");
+
+    let claw = on_run(&mut shell, |run| {
+        let mut entry = (*run.rows()[wolf].definition).clone();
+        entry.body = "## Actions\n\nClaw. Melee Attack Roll: +4. Hit: 3 (1d6) Slashing damage.\n\n## Bonus Actions\n\nClaw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage.".into();
+        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        let last = run.rows().len() - 1;
+        run.select(last);
+        last
+    });
+    shell.scroll_into_view(Query::under("run-reader", "Spend Claw · 3 of 3 left"));
+    let daily = shell.expect_text(Query::under("run-reader", "3/Day"));
+    shell.click_at(daily.center());
+    dice(&mut shell, &[1, 2, 3]);
+    on_run(&mut shell, |run| run.target(index_in(run, OTHER), None));
+    assert_eq!(left(&mut shell, claw, "Claw"), 2);
+    shell.expect_unclipped(Query::under("run-reader", "Spend Claw · 2 of 3 left"));
 }
 
 #[test]

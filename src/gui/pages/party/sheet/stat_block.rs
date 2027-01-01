@@ -204,7 +204,7 @@ impl<'a> Sheet<'a> {
             let roll = action_tile::Roll {
                 view,
                 link: chip.link,
-                occurrence: chip.spell_occurrence,
+                occurrence: chip.occurrence,
                 ctx: Some(&self.root.ctx),
                 source: &self.record.definition.splat_name.as_str().into(),
             };
@@ -355,7 +355,7 @@ impl<'a> Sheet<'a> {
                 return Some(action_tile::Roll {
                     view: tile,
                     link: chip.link,
-                    occurrence: chip.spell_occurrence,
+                    occurrence: chip.occurrence,
                     ctx: Some(&self.root.ctx),
                     source: &source,
                 });
