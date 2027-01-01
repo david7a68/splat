@@ -2034,7 +2034,9 @@ fn row_menu(
     let name = p.shown_name();
     let mut menu = kit::LayerMenu::new(id.clone());
     if let Some(sheet) = player_sheet(p) {
-        menu = menu.top(kit::secondary_text(sheet).px(theme::S).py(theme::XS));
+        // Wrap the file before it pushes this menu away from the right-click.
+        let sheet = kit::secondary_text(sheet).max_w(theme::READER_MEASURE / 2.);
+        menu = menu.top(sheet.px(theme::S).py(theme::XS));
     }
     let asked = run.asking().is_some_and(|asking| asking.row == index);
     for (heading, items) in run.row_menu(index) {
