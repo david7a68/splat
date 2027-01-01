@@ -4,6 +4,7 @@ use splat::content::{
     links::{Inside, LinkText},
     uses::link_spans,
 };
+use std::ops::Range;
 
 pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
 
@@ -115,41 +116,35 @@ impl InlineField {
         value.as_str().unwrap_or_default().to_owned()
     }
 
-    /// A list is filtered by its last item, including an empty one after a separator.
-    pub fn suggestion_filter(self, words: &str) -> String {
+    /// The filter and the part it replaces come from the same edit. A relationship
+    /// still takes its link at the end of the field.
+    pub(super) fn suggestion(
+        self,
+        words: &str,
+        caret: usize,
+        intact: impl FnOnce(&str) -> bool,
+    ) -> FieldSuggestion {
         if !self.is_list() {
-            return words.trim().to_owned();
+            let filter = if intact(words) { "" } else { words.trim() };
+            return FieldSuggestion::Words(filter.to_owned());
         }
-        let last = split_list(words).0.pop().unwrap_or_default();
-        if self == Self::Relationships && last.contains("[[") {
-            return String::new();
-        }
-        last
-    }
-
-    /// Complete the typed item or append a new one to an unchanged list.
-    pub fn with_suggestion(self, words: &str, filter: &str, value: String) -> String {
-        if !self.is_list() {
-            return value;
-        }
-        let (mut items, start) = split_list(words);
-        if !filter.is_empty() {
-            items.pop();
-        }
-        if self != Self::Relationships && items.contains(&value) {
-            return match filter.is_empty() {
-                true => words.to_owned(),
-                false => words[..start.saturating_sub(1)].to_owned(),
+        let at = if self == Self::Relationships {
+            words.len()
+        } else {
+            caret.min(words.len())
+        };
+        let items = split_list(words);
+        let (range, item) = items.iter().find(|(range, _)| range.end >= at).unwrap();
+        if intact(item) || self == Self::Relationships && item.contains("[[") {
+            // Append after the list, reusing a trailing empty item if there is one.
+            let (last, text) = items.last().unwrap();
+            return if text.is_empty() {
+                FieldSuggestion::Item(last.clone(), String::new())
+            } else {
+                FieldSuggestion::Append
             };
         }
-        let value = escape_item(&value);
-        if !filter.is_empty() || words[start..].trim().is_empty() {
-            let prefix = &words[..words.len() - words[start..].trim_start().len()];
-            return format!("{prefix}{value}");
-        }
-        // A final backslash must not turn the new separator into a literal semicolon.
-        let space = if words.ends_with('\\') { " " } else { "" };
-        format!("{words}{space}; {value}")
+        FieldSuggestion::Item(range.clone(), item.clone())
     }
 
     pub fn value(self, words: &str) -> Result<Value, String> {
@@ -179,6 +174,63 @@ impl InlineField {
     }
 }
 
+/// The edit offered by a field's menu, with the spelling used to find choices.
+pub enum FieldSuggestion {
+    Words(String),
+    Item(Range<usize>, String),
+    Append,
+}
+
+impl FieldSuggestion {
+    pub fn filter(&self) -> &str {
+        match self {
+            Self::Words(filter) | Self::Item(_, filter) => filter,
+            Self::Append => "",
+        }
+    }
+
+    pub(super) fn apply(&self, field: InlineField, words: &str, value: String) -> String {
+        let duplicate = |except: Option<&Range<usize>>| {
+            field != InlineField::Relationships
+                && split_list(words)
+                    .iter()
+                    .any(|(other, item)| Some(other) != except && item == &value)
+        };
+        let range = match self {
+            Self::Words(_) => return value,
+            Self::Append => {
+                if duplicate(None) {
+                    return words.to_owned();
+                }
+                // A final backslash must not turn the new separator into a literal semicolon.
+                let space = if words.ends_with('\\') { " " } else { "" };
+                return format!("{words}{space}; {}", escape_item(&value));
+            }
+            Self::Item(range, _) => range,
+        };
+        let raw = &words[range.clone()];
+        if duplicate(Some(range)) {
+            if raw.trim().is_empty() {
+                return words.to_owned();
+            }
+            // A duplicate completes the fragment by removing it and one separator.
+            return if range.start > 0 {
+                format!("{}{}", &words[..range.start - 1], &words[range.end..])
+            } else {
+                words[range.end + 1..].trim_start().to_owned()
+            };
+        }
+        let start = range.end - raw.trim_start().len();
+        let end = start + raw.trim().len();
+        format!(
+            "{}{}{}",
+            &words[..start],
+            escape_item(&value),
+            &words[end..]
+        )
+    }
+}
+
 pub(super) fn escape_item(words: &str) -> String {
     words.replace('\\', "\\\\").replace(';', "\\;")
 }
@@ -191,13 +243,15 @@ pub fn add_relationship(words: &str, link: &str) -> Option<String> {
 }
 
 pub(super) fn list_items(words: &str) -> Vec<String> {
-    let (mut items, _) = split_list(words);
-    items.retain(|word| !word.is_empty());
-    items
+    split_list(words)
+        .into_iter()
+        .map(|(_, item)| item)
+        .filter(|item| !item.is_empty())
+        .collect()
 }
 
-/// Decoded items and the start of the final item in the original spelling.
-fn split_list(words: &str) -> (Vec<String>, usize) {
+/// Decoded items with their byte ranges in the original spelling, including empty items.
+fn split_list(words: &str) -> Vec<(Range<usize>, String)> {
     let mut items = Vec::new();
     let mut start = 0;
     let mut current = String::new();
@@ -205,8 +259,8 @@ fn split_list(words: &str) -> (Vec<String>, usize) {
     while let Some((at, ch)) = chars.next() {
         match ch {
             ';' => {
+                items.push((start..at, current.trim().to_owned()));
                 start = at + 1;
-                items.push(current.trim().to_owned());
                 current.clear();
             }
             '\\' => current.push(
@@ -217,8 +271,8 @@ fn split_list(words: &str) -> (Vec<String>, usize) {
             _ => current.push(ch),
         }
     }
-    items.push(current.trim().to_owned());
-    (items, start)
+    items.push((start..words.len(), current.trim().to_owned()));
+    items
 }
 
 pub fn named_relationship(words: &str) -> Option<(&str, &str)> {

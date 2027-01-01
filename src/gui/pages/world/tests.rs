@@ -3325,6 +3325,20 @@ fn world_fields_are_written_in_place() {
         shell.press("ctrl-shift-z enter");
         assert!(read_note(&file).contains("splat_occupation: Ferryman"));
         shell.reload_index(None);
+        shell.click("Change Occupation");
+        shell.type_text("ferry");
+        timer(shell);
+        assert!(read_note(&file).contains("splat_occupation: ferry\n"));
+        shell.reload_index(Some(fern));
+        shell.click("Suggestions for Occupation");
+        shell.expect_unclipped("ferry");
+        shell.expect_unclipped("Ferryman");
+        shell.press("enter ctrl-a ctrl-c");
+        shell.expect_clipboard("Ferryman", "a timed save leaves the completion active");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("ferry", "Undo returns to the saved fragment");
+        shell.press("ctrl-shift-z enter");
+        shell.reload_index(None);
         shell.choose_menu("Add field", "Edit text fields");
         shell.expect_no_target("Suggestions for Status", "NPC status has preset choices");
         shell.replace_in("Species", "war");
@@ -3398,6 +3412,38 @@ fn world_fields_are_written_in_place() {
         );
         shell.press("ctrl-z ctrl-a ctrl-c");
         shell.expect_clipboard("Shore;  Bridge", "Undo keeps the correction");
+        shell.click("Suggestions for Aliases");
+        shell.click("Harbor");
+        shell.click("Suggestions for Aliases");
+        shell.click("River");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("Shore;  Bridge; Harbor; River", "append another alias");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("Shore;  Bridge; Harbor", "Undo removes one alias");
+        shell.press("enter");
+        shell.reload_index(None);
+
+        for (field, prefix, choice, other) in [
+            ("Tags", "bridge", "bridgekeeper", "harbor"),
+            ("Aliases", "Bridge", "Bridgekeeper", "Harbor"),
+        ] {
+            shell.click(format!("Change {field}").as_str());
+            let tail = r";  East\; West; River";
+            shell.insert_text(&format!("{prefix}{tail}"));
+            shell.press("home right right right right right right");
+            shell.type_text("k");
+            let typed = format!("{prefix}k{tail}");
+            let arrow = format!("Suggestions for {field}");
+            shell.click(arrow.as_str());
+            shell.expect_no_target(other, "the item at the caret filters the list");
+            shell.expect_unclipped(choice);
+            shell.press("enter ctrl-a ctrl-c");
+            shell.expect_clipboard(&format!("{choice}{tail}"), "complete only the first item");
+            shell.press("ctrl-z ctrl-a ctrl-c");
+            shell.expect_clipboard(&typed, "Undo restores the exact list");
+            shell.press("enter");
+            shell.reload_index(None);
+        }
     }
 }
 
@@ -3762,7 +3808,21 @@ fn world_link_status_layout() {
         shell.open_note(scout);
         shell.capture_layout("world-link-warnings");
         let status_y = shell.expect_unclipped("Change Status").center().y;
-        let warning_y = shell.expect_unclipped("Change Relationships").center().y;
+        let with_action = |shell: &mut Shell| {
+            let warning = shell.expect_unclipped("Change Relationships");
+            let add = shell.expect_unclipped("Add field");
+            assert!(
+                (warning.center().y - add.center().y).abs() <= px(1.)
+                    && warning.right() <= add.left(),
+                "Add field stays beside the last warning: {warning:?} {add:?}"
+            );
+            let ink = shell.drawn_words();
+            for why in [" · Several notes have this name", " · Not found"] {
+                assert!(ink.iter().any(|(text, _)| text == why), "{why}: {ink:?}");
+            }
+            warning.center().y
+        };
+        let warning_y = with_action(shell);
         if shell.size() == default_size() {
             check_fact_carets(
                 shell,
@@ -3773,6 +3833,14 @@ fn world_link_status_layout() {
                     (" · Several notes have this name", "Change Relationships"),
                 ],
             );
+        }
+        let longer = fields.replace("Watches", "Keeps an eye on");
+        let sentry = shell.flat_note("Sentry.md", &longer, "Keeps watch.");
+        shell.open_note(sentry);
+        shell.capture_layout("world-link-warnings-wrapped");
+        let last = with_action(shell);
+        assert!(last > shell.expect_unclipped("Change Status").center().y + XS);
+        if shell.size() == default_size() {
             for folder in ["North", "South"] {
                 shell.flat_note(
                     &format!("{folder}/Guild.md"),
@@ -3912,6 +3980,27 @@ fn check_fact_carets(shell: &mut Shell, links: &[(&str, &str)], suffixes: &[(&st
     }
 }
 
+fn longer_fact(shell: &mut Shell, field: &str, replacement: &str, capture: &str) {
+    shell.click(format!("Change {field}").as_str());
+    let text = format!("{field} words");
+    let opening = shell.expect_unclipped(text.as_str());
+    shell.insert_text(replacement);
+    shell.capture_layout(capture);
+    let editing = shell.expect_unclipped(text.as_str());
+    let arrow = shell.expect_unclipped(format!("Suggestions for {field}").as_str());
+    let suffix =
+        shell.in_window(|window, _| kit::measure::width(window, Type::Body, "the northern coast"));
+    assert!(
+        opening.size.width < suffix
+            && editing.size.width >= suffix
+            && editing.right() <= arrow.left(),
+        "the end of the longer value fits before its arrow: {opening:?} {editing:?} {arrow:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(shell.expect_unclipped(text.as_str()), opening);
+    shell.press("enter");
+}
+
 /// Who this is and what they want stand at the top, and a value changes in its place.
 #[test]
 fn world_facts_layout() {
@@ -4021,6 +4110,12 @@ fn world_facts_layout() {
         shell.press("escape");
         shell.expect_unclipped("Occupation");
         shell.press("escape");
+        longer_fact(
+            shell,
+            "Species",
+            "half-elf from the northern coast",
+            "world-facts-replacement",
+        );
         let place = shell.expect_unclipped("Change Place");
         shell.click("Change Place");
         shell.capture_layout("world-facts-place");
@@ -4247,6 +4342,12 @@ fn a_person_in_lookup_starts_with_words() {
         shell.capture_layout("lookup-person-fields");
         shell.expect_unclipped("Done");
         shell.expect_unclipped("Add field");
+        longer_fact(
+            shell,
+            "Occupation",
+            "keeper of the northern coast",
+            "lookup-person-replacement",
+        );
         shell.click("Change Place");
         creation_path(shell, "lookup-person-create-location");
         (below, lines)

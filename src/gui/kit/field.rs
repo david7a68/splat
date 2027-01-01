@@ -342,6 +342,16 @@ pub(crate) struct SearchEdit {
 }
 
 impl SearchEdit {
+    pub fn caret(&self, cx: &App) -> usize {
+        let input = self.input.read(cx);
+        if input.value() == self.words {
+            input.cursor()
+        } else {
+            // The field has yet to receive the new words.
+            self.words.len()
+        }
+    }
+
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
         self.input.read(cx).focus_handle(cx).is_focused(window)
     }

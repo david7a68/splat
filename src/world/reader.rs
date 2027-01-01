@@ -117,18 +117,16 @@ impl FieldDraft {
     }
 
     /// A timed save during this edit must not reset the filter.
-    pub fn suggestion_filter(&self) -> String {
+    pub fn suggestion(&self, caret: usize) -> FieldSuggestion {
         let original = self.opened_with();
-        if self.words == original {
-            return String::new();
-        }
-        let last = self.field.suggestion_filter(&self.words);
-        if matches!(self.field, InlineField::Tags | InlineField::Aliases)
-            && (self.picked.contains(&last) || details::list_items(original).contains(&last))
-        {
-            return String::new();
-        }
-        last
+        self.field.suggestion(&self.words, caret, |item| {
+            self.words == original
+                || matches!(self.field, InlineField::Tags | InlineField::Aliases)
+                    && (self.picked.contains(item)
+                        || details::list_items(original)
+                            .iter()
+                            .any(|word| word == item))
+        })
     }
 
     pub fn dirty(&self) -> bool {
@@ -1724,14 +1722,18 @@ impl Reader {
     }
 
     /// The field performs the replacement so that Undo restores the exact typed words.
-    pub fn suggest_field(&mut self, field: InlineField, value: String) -> Option<String> {
+    pub fn suggest_field(
+        &mut self,
+        field: InlineField,
+        suggestion: &FieldSuggestion,
+        value: String,
+    ) -> Option<String> {
         let at = self.open_at(field)?;
         let draft = &mut self.fields[at];
-        let filter = draft.suggestion_filter();
         if matches!(field, InlineField::Tags | InlineField::Aliases) {
             draft.picked.insert(value.clone());
         }
-        Some(field.with_suggestion(&draft.words, &filter, value))
+        Some(suggestion.apply(field, &draft.words, value))
     }
 
     /// `replayed`: an Undo or a Redo in the field made this change.

@@ -156,7 +156,11 @@ pub(super) fn values(
         if let ValueShown::PlaceChoices(_) = row.value {
             under.push(place_chooser(host, id, index, cx).into_any_element());
         }
-        let label = (!plain).then(|| value_label(label));
+        // A named relationship already introduces its link ("Watches Twin").
+        // Keep the field label for bare links and when editing the raw text.
+        let named = matches!(&row.value, ValueShown::Relationships(all)
+            if all.iter().all(|one| !one.word.is_empty() && !one.name.is_empty()));
+        let label = (!plain && !named).then(|| value_label(label));
         let name = format!("Change {}", row.label);
         if !writable {
             let ids = |part| host.id(part);
@@ -247,10 +251,18 @@ pub(super) fn values(
         fact(None, done.compact().flush().on_click(close)).into_any_element()
     });
     let facts = line.into_iter();
-    let facts = facts.map(|fact| kit::find::searched(Some(&find), kit::find::line(fact)));
+    let mut facts = facts.map(|fact| kit::find::searched(Some(&find), kit::find::line(fact)));
+    // Move the last fact with its controls. They can still wrap within a narrow pane.
+    let tail = add.map(|add| {
+        let last = facts.next_back().into_iter();
+        kit::fact::dotted_line(last.chain([add]).chain(done))
+            .flex_shrink(1.)
+            .min_w_0()
+            .into_any_element()
+    });
     let mut column = kit::v_flex()
         .max_w(theme::LIST_MEASURE)
-        .child(kit::fact::dotted_line(facts.chain(add).chain(done)));
+        .child(kit::fact::dotted_line(facts.chain(tail)));
     if !fields.is_empty() {
         let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
             .density(theme::Density::Read)
@@ -744,8 +756,8 @@ fn inline_field(
     let reader = host.reader(root);
     let draft = reader.field(key)?;
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
-    // Keep a short value in its line with room for the arrow and both field insets.
-    // Give new values, the form and drafts under comparison the full field width.
+    // Keep the original room until the draft outgrows it. Expand once to the form
+    // width so the arrow does not move with each new letter.
     let original = draft.opened_with();
     let width = if reader.form
         || matches!(state, FieldState::Conflict(_))
@@ -756,17 +768,23 @@ fn inline_field(
         ) {
         FIELD_WIDTH
     } else {
-        let text = kit::measure::width(window, theme::Type::Body, original);
-        (text + kit::IconButton::SIZE + theme::S).clamp(theme::XXL * 3., FIELD_WIDTH)
+        let needed = |text| {
+            kit::measure::width(window, theme::Type::Body, text) + kit::IconButton::SIZE + theme::S
+        };
+        let opening = needed(original).clamp(theme::XXL * 3., FIELD_WIDTH);
+        if words != original && opening < FIELD_WIDTH && needed(&words) > opening {
+            FIELD_WIDTH
+        } else {
+            opening
+        }
     };
-    let filter = draft.suggestion_filter();
+    let suggestions = super::suggestions::Target::Field(draft).id(host, id);
     let select = reader.focus_field.take_if(|field| *field == key).is_some();
     let links = key == InlineField::Relationships;
-    let suggestions = super::suggestions::Target::Field(key);
     if select
         || focused
         || links && kit::menu::is_open(&relation_id(host, id), window, cx)
-        || kit::menu::is_open(&suggestions.id(host, id), window, cx)
+        || kit::menu::is_open(&suggestions, window, cx)
     {
         reader.types_in(key);
     }
@@ -796,7 +814,8 @@ fn inline_field(
     .on_replay(change(true))
     .on_enter(finish);
     let field = if key.choices(&item.entry).is_empty() {
-        suggestions.render((host, id), index, (label, filter), field, window, cx)
+        let suggestions = super::suggestions::Target::Field(reader.field(key)?);
+        suggestions.render((host, id), index, label, field, window, cx)
     } else {
         field.into_any_element()
     };
