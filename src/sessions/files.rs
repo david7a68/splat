@@ -1366,7 +1366,10 @@ impl Sessions {
         if let (Some(before), Some(after)) = (&self.folder_review, &now)
             && !Rc::ptr_eq(before, after)
             && before != after
-            && matches!(self.folder_decision, FolderDecision::Idle)
+            && matches!(
+                self.folder_decision,
+                FolderDecision::Idle | FolderDecision::Refused(_)
+            )
         {
             self.folder_decision = FolderDecision::Refused(
                 "The files in the current folder changed. Check them, then choose again."

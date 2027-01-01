@@ -4523,6 +4523,35 @@ mod tests {
                 .is_some_and(|why| why.contains("choose again"))
         );
 
+        // A failed move belongs to the set that was reviewed. A scan of a new set
+        // must say so even when the count is unchanged.
+        sessions.folder_question().unwrap();
+        fs::create_dir(&target).unwrap();
+        let obstacle = target.join(newer.path.file_name().unwrap());
+        fs::write(&obstacle, "Keep this.").unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
+        let refused = sessions.folder_problem().unwrap();
+        assert!(refused.contains("already exists"), "{refused}");
+        sessions.refresh();
+        sessions.folder_question().unwrap();
+        assert_eq!(sessions.folder_problem().as_deref(), Some(refused.as_str()));
+        assert_eq!(fs::read_to_string(&obstacle).unwrap(), "Keep this.");
+        fs::remove_file(&obstacle).unwrap();
+        fs::remove_file(&newer.path).unwrap();
+        let newer = note_in(&old, 5, "Harbour", "");
+        sessions.refresh();
+        assert!(
+            sessions
+                .folder_question()
+                .unwrap()
+                .contains("keeps 1 file.")
+        );
+        let why = sessions.folder_problem().unwrap();
+        assert!(
+            why.contains("choose again") && !why.contains("already exists"),
+            "{why}"
+        );
+
         // Typing another destination also ends that choice.
         sessions.folder_question().unwrap();
         sessions.set_folder_text("Later");
