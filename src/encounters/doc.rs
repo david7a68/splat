@@ -42,6 +42,16 @@ fn member_key() -> String {
     format!("member_{}", Uuid::new_v4())
 }
 
+/// A repair can leave the ID on a rule. The roster still needs a creature.
+pub(super) fn creature_entry<'a>(
+    catalogue: &'a Catalogue,
+    reference: &EntryRef,
+) -> Option<&'a Entry> {
+    let id = catalogue.resolve_ref(reference).ok()?;
+    let entry = &catalogue.entries.get(&id)?.entry;
+    (entry.kind == "creature").then_some(entry)
+}
+
 impl Row {
     pub(super) fn slot(id: Uuid, side: &str) -> Self {
         Self {
@@ -145,15 +155,13 @@ impl Row {
     }
 
     pub(super) fn entry<'a>(&self, catalogue: &'a Catalogue) -> Option<&'a Entry> {
-        let id = catalogue.resolve_ref(self.creature.as_ref()?).ok()?;
-        Some(&catalogue.entries.get(&id)?.entry)
+        creature_entry(catalogue, self.creature.as_ref()?)
     }
 
     /// A party binding is never a missing creature, even with a stray creature cell.
     pub(super) fn missing_creature(&self, catalogue: &Catalogue) -> Option<&EntryRef> {
         let reference = self.creature.as_ref()?;
-        (self.party_slot.is_none() && catalogue.resolve_ref(reference).is_err())
-            .then_some(reference)
+        (self.party_slot.is_none() && self.entry(catalogue).is_none()).then_some(reference)
     }
 
     pub(super) fn base_name(&self, snapshot: &Snapshot) -> String {

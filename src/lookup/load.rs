@@ -24,8 +24,6 @@ pub(super) struct Tables {
     pub key_files: imbl::HashMap<String, Vec<usize>>,
     pub id_files: imbl::HashMap<Uuid, Vec<usize>>,
     pub spells: imbl::Vector<usize>,
-    /// Encounters affected by each pending ID repair. Built only for IDs with copies.
-    pub repair_users: imbl::HashMap<Uuid, Vec<usize>>,
     pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: imbl::OrdMap<String, Vec<usize>>,
@@ -47,16 +45,6 @@ impl Tables {
         let entry = &item.entry;
         match entry.kind.as_str() {
             "spell" => self.spells.push_back(at),
-            "encounter" if !index.duplicate_world.is_empty() => {
-                for id in crate::library::encounter_targets(entry) {
-                    if index.world_copies(id).is_some() {
-                        let users = self.repair_users.entry(id).or_default();
-                        if users.last() != Some(&at) {
-                            users.push(at);
-                        }
-                    }
-                }
-            }
             "creature" => {
                 self.creatures.push_back(at);
                 Arc::make_mut(&mut self.creature_set).insert(at as u32);
@@ -371,16 +359,9 @@ impl ContentIndex {
                 .flat_map(|scan| scan.notes.iter().map(|note| note.path.as_str()))
                 .chain(own().map(|entry| entry.entry.path.as_str())),
         );
-        let mut claimed = HashMap::new();
-        if let Some(campaign) = campaign {
-            let mut groups: HashMap<Uuid, Vec<&Entry>> = HashMap::new();
-            for entry in catalogue.world_claims() {
-                groups.entry(entry.id).or_default().push(entry);
-            }
-            for (id, entries) in groups {
-                claimed.insert(id, DuplicateCopy::campaign(campaign, &entries));
-            }
-        }
+        let claimed = campaign
+            .map(|campaign| catalogue.world_claims(campaign))
+            .unwrap_or_default();
         let mut duplicate_world = BTreeMap::new();
         for item in catalogue.duplicate_world() {
             if let Some(group) = claimed.get(&item.entry.id) {
@@ -390,6 +371,7 @@ impl ContentIndex {
         let copies: HashMap<_, _> = claimed
             .values()
             .flat_map(|group| group.iter())
+            .filter(|copy| copy.campaign_file())
             .map(|copy| (copy.path(), copy))
             .collect();
         let mut items: Vec<Item> = catalogue
@@ -398,14 +380,14 @@ impl ContentIndex {
             .chain(catalogue.duplicate_world())
             .filter(|e| is_content(&e.entry))
             .map(|e| {
-                let mut entry = e.entry.clone();
                 let duplicate = copies
-                    .get(entry.path.as_str())
+                    .get(e.entry.path.as_str())
                     .copied()
                     .filter(|_| e.private);
-                if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
-                    entry.id = world::note_id(&entry.path);
-                }
+                let entry = match duplicate {
+                    Some(_) => copy_for_lookup(&catalogue, &e.entry),
+                    None => e.entry.clone(),
+                };
                 let (owner, folder) = if e.private {
                     (CAMPAIGN_OWNER.to_owned(), Folder::Campaign)
                 } else if Some(e.owner) == builtin {
@@ -484,6 +466,7 @@ impl ContentIndex {
             usable,
             duplicate_world: Arc::new(duplicate_world),
             duplicate_world_ids: Arc::new(claimed),
+            repair_users: Arc::clone(&catalogue.repair_users),
             errors: errors.into(),
             generation,
             last_full_read: generation,
@@ -1262,11 +1245,10 @@ impl ContentIndex {
                 if needs != requirements(&old.entry)? {
                     return None;
                 }
-                // Roster NPCs can change without changing the requirements.
+                // Roster roles can change without changing the requirements.
                 if kind == "encounter"
                     && !self.duplicate_world.is_empty()
-                    && !crate::library::encounter_targets(&old.entry)
-                        .eq(crate::library::encounter_targets(&entry))
+                    && !crate::library::roster(&old.entry).eq(crate::library::roster(&entry))
                 {
                     return None;
                 }

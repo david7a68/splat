@@ -1629,7 +1629,10 @@ fn faults(
         let mut words = format!(
             "{count} files share this ID. Path links still open the same files. A name can match several notes."
         );
-        if group.iter().any(|copy| copy.kind() != "world") {
+        if group[0].needs_library() {
+            words.push(' ');
+            words.push_str(crate::content_workspace::DuplicateCopy::CHECK_LIBRARY);
+        } else if group.iter().any(|copy| copy.kind() != "world") {
             words.push_str(" Repair other kinds of entries in Library.");
         }
         column = column.child(warning(words));

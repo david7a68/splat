@@ -119,7 +119,7 @@ pub(crate) fn note_acts(
                 .on_click(super::act(cx, move |root, _, index, _, _| {
                     if let Some(copy) = index
                         .world_copies(note)
-                        .and_then(|copies| copies.iter().find(|copy| copy.kind() == "world"))
+                        .and_then(|copies| copies.iter().find(|copy| copy.campaign_note()))
                         && let Some(at) = index.at_path(copy.path())
                     {
                         host.go(root, index, at);

@@ -231,9 +231,10 @@ impl Encounter {
                 }
                 _ => return Err(at(" needs one creature or one party member.".into())),
             };
-            let Ok(id) = snapshot.catalogue.resolve_ref(reference) else {
+            let Some(entry) = row.entry(&snapshot.catalogue) else {
                 return Err(self.gone_creature(snapshot, row, reference));
             };
+            let id = entry.id;
             let Some(creature) = snapshot.creature(id) else {
                 return Err(at(
                     ": this creature is unavailable in campaign content.".into()
@@ -245,7 +246,6 @@ impl Encounter {
             if creature.linked && (!characters.insert(id) || row.number() > 1) {
                 return Err(at(" uses the same character more than once. Remove the extra row or reduce its count.".into()));
             }
-            let entry = &snapshot.catalogue.entries[&id].entry;
             let named = |error: String| at(format!(": {error}"));
             let overrides = Overrides::parse(&row.overrides).map_err(named)?;
             let resolved = overrides.resolve_for(entry, &row.side).map_err(named)?;
@@ -334,7 +334,7 @@ pub(super) fn member_problem(
     overrides: Result<&Overrides, &str>,
 ) -> Result<(), (FaultKind, String)> {
     let catalogue = &snapshot.catalogue;
-    let Some(id) = catalogue.resolve_ref(reference).ok() else {
+    let Some(entry) = doc::creature_entry(catalogue, reference) else {
         let note = catalogue.unreadable_ref(reference);
         return Err(if unreadable(note) {
             (FaultKind::Unreadable, "its file cannot be read".into())
@@ -347,7 +347,7 @@ pub(super) fn member_problem(
             )
         });
     };
-    let Some(creature) = snapshot.creature(id) else {
+    let Some(creature) = snapshot.creature(entry.id) else {
         return Err((
             FaultKind::CannotJoin,
             "this creature is unavailable in campaign content".into(),
@@ -356,7 +356,6 @@ pub(super) fn member_problem(
     if creature.linked {
         return Err((FaultKind::CannotJoin, LINKED_CAUSE.into()));
     }
-    let entry = &catalogue.entries[&id].entry;
     let max = overrides
         .map_err(str::to_owned)
         .and_then(|overrides| overrides.resolve_for(entry, side))

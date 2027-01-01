@@ -3449,6 +3449,38 @@ fn rook(id: Uuid) -> String {
 }
 
 #[test]
+fn npc_repair_help_follows_the_roster_without_replacing_its_stats() {
+    let mut desk = Desk::arena();
+    let id = Uuid::new_v4();
+    desk.write("Rook.md", &rook(id));
+    let rule = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: Watch\nsplat_rule: {{}}\n---\n"
+    );
+    desk.write("Rule.md", &rule);
+    let ctx = StateContext::new();
+    let mut index = crate::lookup::ContentIndex::load(&[], Some(&desk.active)).unwrap();
+    desk.page.search = "Rook".into();
+    for present in [false, true, false] {
+        let row = &mut desk.draft().rows[0];
+        if present {
+            row.set_npc_id(id);
+        } else {
+            row.extra.remove("npc_id");
+        }
+        desk.saves();
+        index = index.followed(&[ARENA.to_owned()].into()).unwrap();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(index.clone()));
+        let rows = desk.page.duplicate_repairs(&ctx);
+        let help = rows[0].files[0].2.as_deref().unwrap();
+        assert_eq!(help.contains("Arena"), present, "{help}");
+        assert!(
+            help.contains("Rule.md") && !help.contains("Replace"),
+            "{help}"
+        );
+    }
+}
+
+#[test]
 fn a_named_scout_is_not_either_of_two_world_notes_with_the_same_name() {
     let mut desk = Desk::new();
     let [first, second] = [Uuid::new_v4(), Uuid::new_v4()];
@@ -5791,15 +5823,49 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         assert_eq!(help.as_deref(), Some("2 files will still share the ID."));
     }
     desk.remove("North.md");
-    let offered = repairs(&mut desk);
-    assert_eq!(offered.len(), 1);
-    assert_eq!(offered[0].files.len(), 1);
-    let (copy, ..) = &offered[0].files[0];
-    assert_eq!(copy.path(), "Scout.md");
-    desk.page.separate_copy(copy);
+    // Check both a bare ID and the link Splat saves. Its short path also
+    // matches the built-in Scout, but the roster still holds the campaign ID.
+    let saved = desk.text(ARENA);
+    let path = format!(r"[[Scout\|Scout]] %% splat id={id} %%");
+    assert!(saved.contains(&path), "{saved}");
+    let check = |desk: &mut Desk| {
+        let offered = repairs(desk);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].files.len(), 1);
+        let (copy, _, help) = &offered[0].files[0];
+        assert_eq!(copy.path(), "Scout.md");
+        let help = help.as_deref().unwrap();
+        assert!(
+            help.contains("Twin.md") && help.contains("Arena") && help.contains("Replace"),
+            "{help}"
+        );
+        copy.clone()
+    };
+    desk.write(ARENA, &saved.replace(&path, &format!("[[{id}]]")));
+    check(&mut desk);
+    // A hand-written row has no saved ID. It cannot hide the Scout's ID.
+    let row = saved.lines().find(|line| line.contains(&path)).unwrap();
+    let link = "| enemies | 1 | [[Goblin Warrior]] | | | |";
+    for rows in [format!("{link}\n{row}"), format!("{row}\n{link}")] {
+        desk.write(ARENA, &saved.replace(row, &rows));
+        check(&mut desk);
+    }
+    desk.write(ARENA, &saved);
+    let copy = check(&mut desk);
+    desk.page.separate_copy(&copy);
     assert_ne!(
         Entry::parse("Scout.md", &desk.text("Scout.md")).unwrap().id,
         id
+    );
+    desk.read();
+    desk.open(ARENA);
+    let key = desk.draft().rows[0].key.clone();
+    let offer = desk.page.replacement_for(Table::Roster, &key).unwrap();
+    let guard = desk.guard;
+    assert!(desk.page.replace_creature(&offer, guard, false));
+    assert_eq!(
+        desk.draft().rows[0].creature.as_ref().unwrap().id,
+        Some(guard)
     );
     assert_eq!(desk.text("Twin.md"), rule);
 }

@@ -159,7 +159,11 @@ around a number so it stays text. Keep the other IDs and try the change again.
   Splat also compares its **Hit Points** and **Armor Class** lines with the stat block.
   Select **Use** with the printed number to change the stat block. Both offer Undo.
 - If two files share an identity, select **Make `filename` a separate entry**.
-  Review which encounters would change source. The repair offers Undo.
+  Review which encounters would change source. If a rule keeps a creature’s ID, use **Replace**
+  in the named encounters to select a creature. The repair offers Undo.
+  World and the encounter finder can separate files in the campaign, including its **Campaign Package**
+  folder. Use Library when a registered package has a copy. Library checks the open campaign
+  and all registered packages before it changes a file.
 
 Each entry keeps its own draft while you open other entries and pages, and
 through a restart. Its row has the **Unsaved** mark, and the draft comes back

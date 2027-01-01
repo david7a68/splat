@@ -422,6 +422,9 @@ pub struct ContentIndex {
     pub duplicate_world: Arc<BTreeMap<String, Arc<[DuplicateCopy]>>>,
     /// The IDs on disk, before each duplicate gets its own temporary ID.
     duplicate_world_ids: Arc<HashMap<Uuid, Arc<[DuplicateCopy]>>>,
+    /// Saved rosters belong to the same load as the duplicate files, even
+    /// when an unrelated change rebuilds the search tables.
+    repair_users: Arc<HashMap<Uuid, crate::library::RepairUsers>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
     /// The names and the facts of each item.
     shelf: Shelf,
@@ -815,8 +818,20 @@ pub(crate) fn other_notes<'a>(
         }
         Some(entry)
     });
-    let copies = catalogue.duplicate_world().map(|copy| copy.entry.clone());
+    let copies = catalogue
+        .duplicate_world()
+        .map(|copy| copy_for_lookup(catalogue, &copy.entry));
     plain.chain(copies)
+}
+
+/// The path identifies each disputed World note. When a registered
+/// package keeps the working ID, no private copy can act in its place.
+fn copy_for_lookup(catalogue: &Catalogue, entry: &Entry) -> Entry {
+    let mut copy = entry.clone();
+    if entry.kind == "world" || catalogue.entries.contains_key(&entry.id) {
+        copy.id = world::note_id(&entry.path);
+    }
+    copy
 }
 
 /// Whether a link that says `name` can mean another file of the campaign than `own`: by its name, its
@@ -847,7 +862,11 @@ pub fn world_stat_blocks<'a>(
         found.map(|(entry, own)| (entry.id, entry, own)).collect()
     };
     let entries = catalogue.entries.values();
-    let entries = entries.chain(catalogue.duplicate_world());
+    // Only the working entry can supply an NPC under its ID.
+    let copies = catalogue
+        .duplicate_world()
+        .filter(|copy| !catalogue.entries.contains_key(&copy.entry.id));
+    let entries = entries.chain(copies);
     let blocks = entries.filter_map(|item| {
         let value = item.entry.fields.get("splat_world")?.get("creature")?;
         if item.entry.kind != "world" || value.as_str().is_some_and(|raw| raw.trim().is_empty()) {
@@ -2234,14 +2253,10 @@ impl ContentIndex {
             .map(AsRef::as_ref)
     }
 
-    pub fn repair_users(&self, id: Uuid) -> Vec<String> {
-        self.tables
-            .repair_users
-            .get(&id)
-            .into_iter()
-            .flatten()
-            .map(|&at| self.items[at].entry.name.clone())
-            .collect()
+    pub fn repair_users(&self, id: Uuid) -> &crate::library::RepairUsers {
+        static EMPTY: std::sync::LazyLock<crate::library::RepairUsers> =
+            std::sync::LazyLock::new(Default::default);
+        self.repair_users.get(&id).unwrap_or(&EMPTY)
     }
 
     pub fn world_copies(&self, id: Uuid) -> Option<&[DuplicateCopy]> {

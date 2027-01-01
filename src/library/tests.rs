@@ -2566,6 +2566,42 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
 }
 
 #[test]
+fn a_linked_copy_names_the_host_and_both_campaign_files() {
+    let source = "Woods/Watch.md";
+    let twin = "Hills/Watch.md";
+    let path = "Den/Pack.md";
+    for kind in ["world", "rule"] {
+        let mut bench = Bench::new(&[]);
+        let text = note_text("Night Watch", kind, None);
+        let id = note_id(&text).unwrap();
+        outside::create(bench.campaign.path.join(source), &text).unwrap();
+        let target = match kind {
+            "world" => "[[Woods/Watch]] and [[Hills/Watch]]".to_owned(),
+            _ => format!("[[{id}]]"),
+        };
+        bench.write(path, rule("Pack") + &format!("See {target}.\n"));
+        // Library sees a sync copy before Lookup, or both have seen it
+        // and Lookup gives each World note a temporary ID.
+        let read = || ContentIndex::load(bench.campaigns.modules(), Some(&bench.campaign)).unwrap();
+        let index = read();
+        outside::create(bench.campaign.path.join(twin), &text).unwrap();
+        let index = if kind == "world" { read() } else { index };
+        bench.watch();
+        bench.open(path);
+        let links = bench.library.campaign_links(&index);
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].0, id);
+        let before = bench.files();
+        bench.library.copy_linked(id, &bench.campaigns);
+        assert_eq!(bench.files(), before);
+        let why = bench.refusal().unwrap();
+        for word in [path, "Night Watch", source, twin] {
+            assert!(why.contains(word), "{word} missing from {why}");
+        }
+    }
+}
+
+#[test]
 fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let mut bench = Bench::new(&[]);
     let wolf = rule("Wolf");
@@ -2582,6 +2618,20 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert!(link.1.contains(source) && link.1.contains("Test/Wolf.md"));
     assert_eq!(link.2, "Copy Woods/Wolf.md to Test");
     let before = bench.files();
+    let twin = bench.campaign.path.join("Other/Wolf.md");
+    outside::create(&twin, fs::read(bench.campaign.path.join(source)).unwrap()).unwrap();
+    let with_twin = bench.files();
+    bench.library.copy_linked(id, &bench.campaigns);
+    assert!(
+        bench.files() == with_twin,
+        "sync added a new claim after the offer"
+    );
+    let why = bench.refusal().unwrap();
+    assert!(
+        why.contains(source) && why.contains("Other/Wolf.md") && why.contains(path),
+        "{why}"
+    );
+    fs::remove_file(twin).unwrap();
     let game = bench.sync_campaign_into_package("Den/Game.md");
     let synced = bench.files();
     bench.library.copy_linked(id, &bench.campaigns);
@@ -3044,6 +3094,102 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         assert_eq!(acts.any(|act| act.words == offer), !other, "{path}");
         drop(acts);
         fs::remove_file(bench.file(&path)).unwrap();
+    }
+}
+
+#[test]
+fn library_checks_every_registered_copy_before_separating_a_campaign_note() {
+    let mut bench = Bench::new(&[]);
+    let note = note_text("Watch", "world", None);
+    let source = bench.campaign.path.join("Watch.md");
+    outside::create(&source, &note).unwrap();
+    for path in ["Watch.md", "More/Watch.md"] {
+        bench.write(path, &note);
+    }
+    bench.watch();
+    bench.open("More/Watch.md");
+    let repairs = bench.library.repairs();
+    assert_eq!(repairs.len(), 3);
+    for choice in repairs.iter() {
+        assert_eq!(choice.files, 3);
+        assert_eq!(
+            choice.help.as_deref(),
+            Some("2 files will still share the ID.")
+        );
+    }
+    let local = repairs
+        .iter()
+        .find(|choice| choice.copies[0].0.root() == bench.campaign.path)
+        .unwrap();
+    bench.write("More/Watch.md", note.replace("Watch", "Gate"));
+    let changed = bench.files();
+    bench.library.separate(local, &bench.campaigns);
+    assert!(bench.refusal().unwrap().contains("More/Watch.md"));
+    assert_eq!(bench.files(), changed);
+    bench.write("More/Watch.md", &note);
+    let before = bench.files();
+    bench.library.separate(local, &bench.campaigns);
+    assert_ne!(
+        note_id(&fs::read_to_string(&source).unwrap()),
+        note_id(&note)
+    );
+    assert_eq!(bench.read("Watch.md"), note);
+    assert_eq!(bench.read("More/Watch.md"), note);
+    assert_eq!(bench.undo("Undo separate entry"), None);
+    assert_eq!(bench.files(), before);
+}
+
+#[test]
+fn library_names_the_roster_that_will_need_a_replacement() {
+    let mut bench = Bench::new(&[]);
+    let text = note_text("Night Watch", "creature", None);
+    let id = note_id(&text).unwrap();
+    let rule = patch_fields(&rule("Gate"), &[("splat_id", Some(id.to_string().into()))]).unwrap();
+    let meet = Uuid::new_v4();
+    let fields = format!(
+        "splat_id: {meet}\nsplat_kind: encounter\nsplat_name: Patrol\nsplat_encounter: {{roster: [{{key: actor_one, creature: {{id: {id}}}, side: enemies, controller: {{kind: manual, role: gm}}}}]}}\n"
+    );
+    let fight = content::formats::fixture("Patrol.md", &fields, "").unwrap();
+    let sentries = format!(
+        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Sentries\n---\n\n## Roster\n\n\
+         | Side | Count | Creature | Name | Changes | Note |\n\
+         | --- | --- | --- | --- | --- | --- |\n\
+         | enemies | 1 | [[Goblin Warrior]] | | | |\n\
+         | enemies | 1 | [[Watch]] %% splat id={id} %% | | | |\n",
+        Uuid::new_v4()
+    );
+    for (path, words) in [
+        ("Watch.md", &text),
+        ("Gate.md", &rule),
+        ("Patrol.md", &fight),
+        ("Sentries.md", &sentries),
+    ] {
+        outside::create(bench.campaign.path.join(path), words).unwrap();
+    }
+    bench.watch();
+    bench.open("Watch.md");
+    let choices = bench.library.repairs();
+    let help = |path: &str| {
+        choices
+            .iter()
+            .find(|choice| choice.target == path)
+            .unwrap()
+            .help
+            .as_deref()
+            .unwrap()
+    };
+    let warning = help("Watch.md");
+    assert!(
+        warning.contains("Gate.md") && warning.contains("Patrol") && warning.contains("Replace"),
+        "{warning}"
+    );
+    let safe = help("Gate.md");
+    assert!(
+        safe.contains("Watch.md") && safe.contains("Patrol") && !safe.contains("Replace"),
+        "{safe}"
+    );
+    for help in [warning, safe] {
+        assert!(help.contains("Sentries"), "{help}");
     }
 }
 

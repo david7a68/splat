@@ -2587,6 +2587,8 @@ A package entry with a link that only this campaign can follow names the campaig
 proposed package file. `Copy <campaign path> to <package>` copies that entry and points the link at
 the copy. If the file name is taken, offer a numbered file without changing the entry’s name.
 If the file appears after the warning, stop and show the next free file before the next press.
+If several files have the required ID, name the package file, the requirement and each matching
+file. Check again when the DM presses Copy. Leave the files unchanged until the ID is unique.
 The result and Undo name both paths. Undo removes that copy and puts its link back.
 
 ## Files and recovery
@@ -2622,15 +2624,20 @@ Use the shortest distinct end of the path in the accessible name, such as
 file that Splat opened.
 
 Say which file keeps the ID or key. When a specific encounter uses the ID, name it
-(`Ash Watch keeps Rook.md.`). With more than two copies, give the number that will still share
+(`Ash Watch keeps Rook.md.`). If the ID will no longer name a creature, tell the DM to use
+`Replace` in each affected encounter. If only the NPC link loses its World note, say so.
+Its stat block stays. With more than two copies, give the number that will still share
 the ID after each change. Keep the next choices in view. Library shows the repair under the
 reader in a section the DM can fold while comparing files. For a copied folder it also offers
 `Make all <N> files in <folder>/ separate entries`. Links between the files in that set follow them.
 
 A repair writes only a file that still holds what Splat read, and only while its campaign or package is the
 one that the DM saw. Before separating notes or entries, check that the same files still claim the ID or
-key. Include every campaign file with that ID in the check. World offers to change World notes,
-and the encounter finder offers World notes and creatures. Repair other kinds in Library.
+key. Count all files across folders. World offers to change World notes and the encounter finder
+offers World notes and creatures. Both check every campaign file with that ID, including the
+campaign’s own Campaign Package folder. If a registered package also has the ID, direct the DM
+to Library. Library checks the open campaign and all registered packages for the ID and key.
+It can also separate other kinds of entries.
 If a copy arrived, moved or went away, show the current choice again. Check the name, kind, key,
 ID and first heading against the ones shown. Keep unrelated comments. A confirmed repair gives the file
 a new id and the name of the file. Each result names its file and has its own Undo. An Undo that is
