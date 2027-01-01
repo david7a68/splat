@@ -152,13 +152,20 @@ impl Writing {
         cx: &mut gpui::App,
     ) -> (usize, gpui::Canvas<()>) {
         let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
-        // When the roster already scrolls, let the DM read a passage by scrolling
-        // that column alone. Leave a third of its view for the surrounding controls.
-        let passage = (scroll.bounds().size.height * (2.0 / 3.0) - S) / Type::Prose.line_px();
         kit::scroll::prose_rows(
             name_id(format!("roster-notes-space:{key}")),
-            self.most.max(passage as usize),
-            |limit| {
+            // Ask for the actual spare rows. The current scroll range includes
+            // the note itself, so a tall field could keep the roster scrolling.
+            0,
+            |spare| {
+                let limit = if spare < self.least {
+                    // Even the shortest field needs a scrolling roster. Leave a
+                    // third of the view for the controls around the passage.
+                    let room = scroll.bounds().size.height * (2.0 / 3.0) - S;
+                    self.most.max((room / Type::Prose.line_px()) as usize)
+                } else {
+                    spare
+                };
                 let lines = words.split('\n').take(limit);
                 let rows: usize = lines
                     .map(|line| 1 + line.chars().count() / columns.max(1))
