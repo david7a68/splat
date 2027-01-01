@@ -2885,8 +2885,11 @@ or moving. If it changed, name the file and the saved path. Keep the typed path.
 opens that folder and asks again about its files. `Discard` opens it and drops the typed path. Neither
 choice writes the setting. Change the field, Session list and Timeline together. When a switch has to
 wait for other work, keep the edit, name the active folder and say why. If Splat cannot read the
-setting or open its folder, Discard restores the active folder in the field. Explain why under
-the field. If the old folder is missing, the DM can save its existing
+setting or open its folder, Discard restores the active folder in the field. Explain why and offer
+`Retry saved folder` in the message. Returning to the window or reloading keeps the active folder.
+Retry reads the current setting and opens its folder without moving files or saving the setting.
+If it fails or has to wait, keep the reason and the retry action. A new edit ends the offer.
+If the old folder is missing, the DM can save its existing
 new location without moving anything. A read error does not mean the folder is missing.
 
 **Files that a change leaves behind.** Name both paths and count files and symbolic links separately in

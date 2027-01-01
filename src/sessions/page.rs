@@ -450,7 +450,7 @@ impl Sessions {
         }
         self.folder = Some(folder?);
         self.manifest = Some(manifest);
-        if matches!(self.folder_decision, files::FolderDecision::Discarded(_)) {
+        if self.can_retry_saved_folder() {
             self.folder_decision = Default::default();
         }
         Ok(())
