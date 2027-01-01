@@ -2702,6 +2702,8 @@ fn a_new_encounter_is_built_saved_and_removed() {
     std::fs::remove_file(synced).unwrap();
     shell.click("id:encounter-back");
     ready(&mut shell);
+    // The ended fight put its source in History. Duplicate the original in Ready.
+    shell.click_starting("Ready to run ");
     duplicate(&mut shell);
     assert_eq!(
         shell.draft_name(),
