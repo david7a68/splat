@@ -6375,8 +6375,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
   After Enter in an amount field, the tile has the keyboard. Keep the result clear of the same row.
   A link to what is due comes after them, so a press that makes a notice due leaves its button in place.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row
-  puts the controls beside the words or below them. Use the shorter layout that keeps `Done`
-  available when possible. Allow a separate line only for controls or a link below the words. The row
+  puts the controls beside the words or below them. Keep `Done` available when possible. Prefer the
+  shorter row that shows the remaining rolls and checked changes in full. Allow a separate line
+  only for controls or a link below the words. The row
   opens the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits
   and the row shows all of the changes; otherwise the button is `Review`, which opens Trackers.
   Show the link to Trackers beside `Done` only. The row says

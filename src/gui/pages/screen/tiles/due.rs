@@ -83,23 +83,35 @@ fn under_words(below: bool, link: bool) -> Pixels {
 
 impl<'a> Layout<'a> {
     fn new(room: &Room, due: &DueRow, summary: &'a Summary) -> Self {
-        let below = Self::measure(room, due, summary, true);
-        let beside = Self::measure(room, due, summary, false);
-        // Compare complete rows. A shorter row must not cost a trip to Trackers to press Done.
+        let short = kit::measure::width(room.window, Type::Small, &summary.short);
+        let below = Self::measure(room, due, summary, short, true);
+        let beside = Self::measure(room, due, summary, short, false);
+        // Prefer the shorter row only if it keeps both the action and its consequences.
+        let shows = |layout: &Self| layout.summary.is_some() && short <= layout.text_width;
         let keeps_done = below.link.is_none() || beside.link.is_some();
-        let mut layout =
-            if keeps_done && beside.text_width >= MIN_TARGET && beside.height() <= below.height() {
-                beside
-            } else {
-                below
-            };
+        let keeps_summary = !shows(&below) || shows(&beside);
+        let mut layout = if keeps_done
+            && keeps_summary
+            && beside.text_width >= MIN_TARGET
+            && beside.height() <= below.height()
+        {
+            beside
+        } else {
+            below
+        };
         let spare = room.body_height - S - layout.extra();
         let most = (spare / Type::Body.line_px()).max(1.) as usize;
         layout.lines = layout.lines.min(most);
         layout
     }
 
-    fn measure(room: &Room, due: &DueRow, summary: &'a Summary, below: bool) -> Self {
+    fn measure(
+        room: &Room,
+        due: &DueRow,
+        summary: &'a Summary,
+        short: Pixels,
+        below: bool,
+    ) -> Self {
         let window = &*room.window;
         let width = room.content_width() - S * 2. - XS;
         let gap = if below { XS } else { S };
@@ -118,9 +130,7 @@ impl<'a> Layout<'a> {
         let spare = room.body_height - S - Type::Body.line_px();
         let controls = under_words(below, true);
         // Never offer Done when it would apply changes that the row cannot show.
-        let hidden = summary.changes
-            && (spare < controls + small
-                || kit::measure::width(window, Type::Small, &summary.short) > free);
+        let hidden = summary.changes && (spare < controls + small || short > free);
         let link = if summary.rolls || hidden || !fits("Open") {
             None
         } else if fits("Open in Trackers") {
