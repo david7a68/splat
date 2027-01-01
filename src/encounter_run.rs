@@ -5944,6 +5944,51 @@ mod tests {
     }
 
     #[test]
+    fn continue_protects_a_saved_ending_until_the_next_write() {
+        for replace_before_continue in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = started();
+            let campaign = stored(&mut run, dir.path());
+            let path = run.path().unwrap().to_owned();
+            let key = format!("run/{}/outcome", run.id);
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+            let playing = fs::read(&path).unwrap();
+            let words = "The envoy  escaped";
+            run.outcome = words.into();
+            run.play(Command::End(words.into()));
+            run.save().unwrap();
+            run.recover(&mut drafts);
+            assert!(drafts.keys(&key).is_empty());
+            drop(run);
+
+            let mut run = Run::open(&path, campaign).unwrap();
+            assert!(run.ended());
+            if replace_before_continue {
+                fs::write(&path, &playing).unwrap();
+            }
+            run.play(Command::Continue);
+            assert_eq!(run.state.phase, Phase::Running);
+            assert_eq!(run.outcome.as_str(), words);
+            if !replace_before_continue {
+                run.recover(&mut drafts);
+                assert!(drafts.is_open(&key));
+                fs::write(&path, &playing).unwrap();
+            }
+            assert!(run.save().is_err());
+            run.recover(&mut drafts);
+            assert!(drafts.is_open(&key), "Sync replaced the saved ending");
+            drop(run);
+            drafts.restart();
+            let mut resumed = Run::open(&path, campaign).unwrap();
+            let before = json(&resumed);
+            resumed.recover(&mut drafts);
+            assert_eq!(resumed.outcome.as_str(), words);
+            assert_eq!(json(&resumed), before);
+            assert_eq!(fs::read(&path).unwrap(), playing);
+        }
+    }
+
+    #[test]
     fn undo_continue_keeps_the_outcome_edit_beside_the_saved_ending() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();
@@ -6037,6 +6082,9 @@ mod tests {
         continued.play(Command::Continue);
         continued.recover(&mut earlier);
         assert_eq!(continued.outcome.as_str(), words);
+        assert!(earlier.is_open(&key));
+        continued.save().unwrap();
+        continued.recover(&mut earlier);
         assert!(earlier.keys(&key).is_empty());
         loaded.recover(&mut drafts);
         assert!(drafts.keys(&key).is_empty());

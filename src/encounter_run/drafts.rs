@@ -2,8 +2,8 @@
 use super::{Field, NoteDraft, Participant, Phase, Run, ad_hoc::AdHoc, draft_row};
 use splat_content::recovery::{Drafts, Editor, key};
 
-/// A suggestion belongs to the saved Log. Undo End removes that line.
-/// Continue can also leave an ending that has never been saved. Both need a draft.
+/// A suggestion comes from the Log. An edit belongs to the DM.
+/// Both need a checkpoint while the fight has changes waiting to save.
 #[derive(Default)]
 pub enum OutcomeInput {
     #[default]
@@ -289,11 +289,12 @@ impl Run {
         {
             self.outcome = words.as_str().into();
         }
-        // Until End reaches the file, the draft can still be the only copy.
-        if let OutcomeInput::Edited(words) = &self.outcome {
-            if self.unsaved || self.outcome.draft(&self.state.phase).is_some() {
-                return claim.update(drafts, words);
-            }
+        // Sync can replace a saved ending before Continue writes the new Log.
+        let words = self.outcome.as_str();
+        if (self.unsaved && !words.is_empty()) || self.outcome.draft(&self.state.phase).is_some() {
+            return claim.update(drafts, words);
+        }
+        if matches!(self.outcome, OutcomeInput::Edited(_)) {
             self.outcome = OutcomeInput::Empty;
         }
         claim.resolved(drafts);

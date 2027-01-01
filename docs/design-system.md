@@ -4805,7 +4805,8 @@ Put the hints for Undo and Redo above the buttons on hover and keyboard focus so
 in view. The next End starts with the unfinished outcome if there is one. Otherwise Continue
 offers the last saved outcome. Undo of End removes that outcome from the Log. It returns to the
 field as a draft unless a different draft is there. Continue also keeps an unsaved ending as a
-draft. Undo of Continue and a restored fight file keep a different draft separate from the
+draft. Until the continued fight saves, keep a local copy even of a suggested outcome.
+Undo of Continue and a restored fight file keep a different draft separate from the
 recorded outcome.
 
 The body shows `Final state` with the fight's own rows, then the rewards. Beside the heading,
