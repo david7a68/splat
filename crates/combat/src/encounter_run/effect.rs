@@ -439,7 +439,7 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     }
     let mut printed = std::collections::HashSet::new();
     for (place, paragraph) in ActionPlace::in_body(body) {
-        let plain = paragraph
+        let plain = splat_content::content::dice_text::numbered(paragraph).1
             .trim_start_matches(['>', ' ', '-', '*', '_'])
             .replace(['*', '_'], "");
         let title = plain.split_once(". ").or_else(|| plain.split_once(".\n"));
@@ -684,6 +684,10 @@ mod tests {
                 &["Wing Attack ready", "Gaze 3 of 3"],
             ),
             (list, &["Toll ready", "Echo 2 of 2"]),
+            (
+                "1. Gaze (3/Day). Wisdom Saving Throw: DC 14.\n\n12. **Toll (Recharge 6).** Wisdom Saving Throw: DC 12.",
+                &["Gaze 3 of 3", "Toll ready"],
+            ),
             (
                 spells,
                 &[
