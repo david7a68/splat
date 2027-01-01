@@ -33,6 +33,7 @@ default-members = [
     "src/library_page",
     "src/note_editor",
     "src/screen",
+    "src/services",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -58,6 +59,7 @@ splat-party-page = { path = "src/party_page" }
 splat-library-page = { path = "src/library_page" }
 splat-campaign-packages = { path = "src/campaign_packages" }
 splat-world-page = { path = "src/world_page" }
+splat-services = { path = "src/services" }
 splat-sessions-ui = { path = "src/sessions_ui" }
 splat-encounters-ui = { path = "src/encounters_ui" }
 splat-content-ui = { path = "src/content_ui" }
@@ -68,9 +70,7 @@ splat-combat = { path = "crates/combat" }
 splat-content = { path = "crates/content" }
 splat-design = { path = "src/design" }
 splat-trackers = { path = "src/trackers" }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 serde = { version = "1", features = ["derive", "rc"] }
-zeroize = "1"
 directories = "6"
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -114,6 +114,7 @@ gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "test-support
 gpui_renderer_wgpu = { version = "0.3.0", features = ["test-support"] }
 splat-library-page = { path = "src/library_page", features = ["test-support"] }
 splat-campaign-packages = { path = "src/campaign_packages", features = ["test-support"] }
+splat-services = { path = "src/services", features = ["test-support"] }
 splat-sessions-ui = { path = "src/sessions_ui", features = ["test-support"] }
 splat-encounters-ui = { path = "src/encounters_ui", features = ["test-support"] }
 splat-world-page = { path = "src/world_page", features = ["test-support"] }

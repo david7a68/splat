@@ -23,7 +23,6 @@ mod gui;
 mod places;
 mod recovery;
 mod rests;
-mod settings;
 mod text_size;
 mod touchpad;
 #[path = "trackers/app.rs"]
@@ -48,16 +47,15 @@ use splat_encounters_ui::{
 use splat_library_page::library;
 use splat_party::party;
 use splat_screen::screen;
-use splat_sessions_ui::{
-    credentials, processing, sessions, sessions::NewName, sessions::page::PlanAct, timeline,
-};
+use splat_services::{credentials, processing, settings};
+use splat_sessions_ui::{sessions, sessions::NewName, sessions::page::PlanAct, timeline};
 use unsaved::SettingsForm;
 #[cfg(test)]
 use {
     splat_content_ui::{sheet_writer, test_support},
     splat_encounters_ui::encounter_settings,
     splat_party::combat_sync,
-    splat_sessions_ui::recording,
+    splat_services::recording,
 };
 mod world {
     pub use splat_content_ui::world::*;

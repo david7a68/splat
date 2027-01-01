@@ -6681,7 +6681,6 @@ dependencies = [
  "libc",
  "proc-macro2",
  "pulldown-cmark",
- "reqwest",
  "rfd",
  "serde",
  "serde_json",
@@ -6704,6 +6703,7 @@ dependencies = [
  "splat-party",
  "splat-party-page",
  "splat-screen",
+ "splat-services",
  "splat-sessions-ui",
  "splat-trackers",
  "splat-world-page",
@@ -6711,7 +6711,6 @@ dependencies = [
  "tikv-jemallocator",
  "url",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -7013,6 +7012,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-services"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "keyring",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "splat-campaign",
+ "splat-content",
+ "splat-content-ui",
+ "splat-design",
+ "splat-session-records",
+ "tempfile",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "splat-session-records"
 version = "0.1.0"
 dependencies = [
@@ -7033,12 +7054,8 @@ dependencies = [
 name = "splat-sessions-ui"
 version = "0.1.0"
 dependencies = [
- "directories",
- "keyring",
- "libc",
  "proptest",
  "pulldown-cmark",
- "reqwest",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -7050,10 +7067,10 @@ dependencies = [
  "splat-design",
  "splat-encounters-ui",
  "splat-note-editor",
+ "splat-services",
  "splat-session-records",
  "tempfile",
  "uuid",
- "zeroize",
 ]
 
 [[package]]

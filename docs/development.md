@@ -136,13 +136,17 @@ To measure a campaign instead, set `SPLAT_BENCH_SETTINGS` to its settings file.
 devenv shell -- cargo bench --locked -p splat --bench load --profile test
 ```
 
+Run `devenv shell -- cargo test --locked -p splat-services --lib` for the settings and
+recording tests. The live examples build in this crate so that the Sessions tests can
+use simulated services without changing the examples.
+
 Run each live check on the machine with the service. For PipeWire, name a
 silent virtual source that already exists. The Codex check spends quota on
 two passes over an invented transcript.
 
 ```sh
-SPLAT_TEST_SOURCE=silent devenv shell -- cargo run --locked -p splat-sessions-ui --example live-recording
-devenv shell -- cargo run --locked -p splat-sessions-ui --example live-codex
+SPLAT_TEST_SOURCE=silent devenv shell -- cargo run --locked -p splat-services --example live-recording
+devenv shell -- cargo run --locked -p splat-services --example live-codex
 ```
 
 To export creature JSON without asking a model to review it, give the command
@@ -222,7 +226,8 @@ default target directory. Test both checks with
 | `src/encounters_ui` | Encounter planning and fight runs (`splat-encounters-ui`) |
 | `src/party_support` | Live party sheets and sync, shared with runs (`splat-party`) |
 | `src/party_page` | Party page state (`splat-party-page`) |
-| `src/sessions_ui` | Sessions and Timeline state, recording, and processing (`splat-sessions-ui`) |
+| `src/services` | Settings, sign-in, recording and processing (`splat-services`) |
+| `src/sessions_ui` | Sessions and Timeline state (`splat-sessions-ui`) |
 | `src/gui_kit` | Shared GPUI controls, Markdown rendering, theme and icons (`splat-gui-kit`) |
 | `src/entry_view` | Catalogue entries and combat cards (`splat-entry-view`) |
 | `src/gui` | GPUI source files, including the desktop window, page controllers and test harness in `splat` |
@@ -247,8 +252,9 @@ An edit to the catalogue, Lookup, or a shared reader rebuilds Content UI and the
 The desktop and kit both use the note editor. A Markdown command edit also rebuilds
 the kit, the entry view and the desktop. Sessions uses the editor in tests. Content UI keeps the
 shared Markdown parser, the mapping between displayed text and source, and draft history.
-Check the DM screen model without building GPUI with
-`devenv shell -- cargo test --locked -p splat-screen --lib`. The desktop draws the grids.
+The desktop draws the DM screen. Test its model without GPUI with
+`devenv shell -- cargo test --locked -p splat-screen --lib`.
+The desktop and Sessions use Services. Editing Sessions leaves Services built.
 Only the desktop depends on the Canvas editor. Edits to board actions rebuild Canvas and
 the desktop. Content UI owns the shared document format and the checks World needs to
 rename or remove a note. It supplies the note for a conversion so Canvas can write both
@@ -268,8 +274,8 @@ The other workspace crates use 16. Set `CARGO_INCREMENTAL=0` for a one-off build
 to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
-level 2 for the desktop, kit, entry view, content, character, content UI, note editor and Canvas crates, and
-level 1 for the other libraries. The asset bundle and command-line tools
+level 2 for the desktop, kit, entry view, content, character, content UI, note editor,
+DM screen and Canvas crates, and level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
 Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of
 the desktop crate again.

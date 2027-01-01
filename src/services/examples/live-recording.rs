@@ -1,5 +1,5 @@
 //! Check that pw-record finishes a WAV from a silent virtual input.
-use splat_sessions_ui::recording::{Health, Layout, Recorder, Tool};
+use splat_services::recording::{Health, Layout, Recorder, Tool};
 use std::time::Duration;
 
 fn main() {

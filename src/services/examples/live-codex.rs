@@ -1,14 +1,14 @@
 //! Check both Codex passes on an invented transcript. This uses Codex quota.
 use splat_campaign::file_batch;
-use splat_sessions_ui::{
+use splat_design::state_context::StateContext;
+use splat_services::{
     processing::{
         self, AudioPlan, Config, ProcessingPlan, Request, cleaned_path, marked_path, review_path,
         summary_path, transcript_path,
     },
     recording::wav_bytes,
-    state_context::StateContext,
-    timeline,
 };
+use splat_session_records::timeline;
 use std::{fs, time::Duration};
 
 fn main() {

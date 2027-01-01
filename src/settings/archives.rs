@@ -36,21 +36,21 @@ struct Archive {
 }
 
 #[derive(Default)]
-pub(crate) struct Preview {
+pub struct Preview {
     files: Vec<Archive>,
     pub permanent: usize,
     root: PathBuf,
     pub faults: Vec<String>,
 }
 
-pub(crate) enum Line {
+pub enum Line {
     Fault(String),
     Folder(String),
     File(String),
 }
 
 #[derive(Default)]
-pub(crate) struct Report {
+pub struct Report {
     pub deleted: usize,
     pub trashed: usize,
     pub faults: Vec<String>,
@@ -97,7 +97,7 @@ fn campaign_root(campaign: &Campaign) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-pub(crate) const AGES: [u32; 4] = [7, 30, 90, 365];
+pub const AGES: [u32; 4] = [7, 30, 90, 365];
 
 fn older_than(age: Duration, days: u32) -> bool {
     age > Duration::from_secs(u64::from(days) * 86_400)
@@ -152,7 +152,7 @@ fn visit(
 }
 
 #[derive(Default)]
-pub(crate) struct Counts {
+pub struct Counts {
     pub matches: [usize; AGES.len()],
     pub incomplete: bool,
 }

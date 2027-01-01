@@ -1,4 +1,5 @@
-pub(crate) mod archives;
+#[path = "settings/archives.rs"]
+pub mod archives;
 use crate::state_context::StateContext;
 use crate::{
     auth::{Login, Session},
@@ -43,7 +44,7 @@ impl Cookie {
 #[derive(Default)]
 pub struct Settings {
     cookie: Cookie,
-    pub(crate) remember: bool,
+    pub remember: bool,
     form: bool,
     focus_cookie: bool,
     session: Option<Login>,
@@ -144,11 +145,11 @@ impl Settings {
         Status { icon, word, color }
     }
 
-    pub(crate) fn account_epoch(&self) -> u64 {
+    pub fn account_epoch(&self) -> u64 {
         self.account_epoch
     }
 
-    pub(crate) fn login(&self) -> Option<&Login> {
+    pub fn login(&self) -> Option<&Login> {
         self.session.as_ref()
     }
 
@@ -180,7 +181,7 @@ impl Settings {
         }
     }
 
-    pub(crate) fn focus_sign_in(&mut self) {
+    pub fn focus_sign_in(&mut self) {
         self.form = true;
         self.focus_cookie = true;
     }
@@ -189,7 +190,7 @@ impl Settings {
         std::mem::take(&mut self.focus_cookie)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn cookie(&self) -> &str {
         self.cookie.for_connect()
     }
@@ -235,7 +236,7 @@ impl Settings {
         self.focus_cookie = false;
     }
 
-    pub(crate) fn disconnect(&mut self, ctx: &StateContext) {
+    pub fn disconnect(&mut self, ctx: &StateContext) {
         self.cancel_sign_in();
         self.remember = false;
         self.send(Action::Forget, ctx);
@@ -389,20 +390,20 @@ impl Settings {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_expiry(&mut self) {
         self.simulate(Account::Connected);
         self.expired();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn expire_during_renewal(&mut self) {
         let old = splat_content_ui::auth::Credentials::for_test(Duration::ZERO, Duration::ZERO);
         self.session.as_mut().unwrap().renew(old);
         self.pending = Some((self.generation, Request::Refresh));
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate(&mut self, account: Account) {
         self.cancel_sign_in();
         self.account_epoch += 1;
