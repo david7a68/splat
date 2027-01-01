@@ -123,7 +123,7 @@ impl Grid {
             layout.cards.entry(cell).or_default().push(at);
         }
         for (at, edge) in board.edges().iter().enumerate() {
-            let (from, _) = super::direction(edge);
+            let (from, _) = edge.direction();
             layout.edges.entry(from.to_owned()).or_default().push(at);
         }
         layout

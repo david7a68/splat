@@ -212,7 +212,7 @@ pub struct Edge {
 }
 
 /// How many ends of an arrow have a head.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Heads {
     One,
     Both,
@@ -241,6 +241,26 @@ impl Edge {
             self.from_end.as_deref() == Some("arrow"),
             self.to_end.as_deref() != Some("none"),
         ]
+    }
+
+    /// Follow the only head. With two heads or none, keep the file's order.
+    pub fn direction(&self) -> (&str, &str) {
+        self.directed(&self.from, &self.to)
+    }
+
+    fn directed<'a>(&self, from: &'a str, to: &'a str) -> (&'a str, &'a str) {
+        match self.heads() {
+            [true, false] => (to, from),
+            _ => (from, to),
+        }
+    }
+
+    fn connection<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+    ) -> ((&'a str, &'a str), Heads, &'a str) {
+        (self.directed(from, to), Heads::of(self), &self.label)
     }
 
     /// The arrow between the names of its two cards.
@@ -1201,23 +1221,30 @@ impl Board {
             });
             Some(node)
         });
-        let known = self.edges().iter();
-        let known: HashSet<_> = known.map(|e| (&*e.from, &*e.to, &*e.label)).collect();
-        let edges = clip.0.document.edges.iter().filter_map(|edge| {
-            let end = |end: &str| {
-                let id = edge[end].as_str()?;
-                copies.get(id).or_else(|| here.get(id))
-            };
-            let (from, to) = (end("fromNode")?, end("toNode")?);
-            let label = edge["label"].as_str().unwrap_or_default();
-            (!known.contains(&(&**from, &**to, label))).then(|| {
-                let mut edge = edge.clone();
-                edge.edit(|edge| {
-                    edge["id"] = json!(new_id());
-                    (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
-                });
-                edge
-            })
+        // One arrow here can account for only one of the clip's parallel arrows.
+        let mut known = HashMap::new();
+        for edge in self.edges() {
+            *known
+                .entry(edge.connection(&edge.from, &edge.to))
+                .or_insert(0usize) += 1;
+        }
+        let end = |id: &str| copies.get(id).or_else(|| here.get(id));
+        let edges = clip.0.document.edges.iter().filter_map(|raw| {
+            let at = clip.0.edge_positions.get(raw["id"].as_str()?)?;
+            let edge = &clip.0.edges[*at];
+            let (from, to) = (end(&edge.from)?, end(&edge.to)?);
+            if let Some(count) = known.get_mut(&edge.connection(from, to))
+                && *count > 0
+            {
+                *count -= 1;
+                return None;
+            }
+            let mut item = raw.clone();
+            item.edit(|edge| {
+                edge["id"] = json!(new_id());
+                (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
+            });
+            Some(item)
         });
         let (nodes, edges): (Vec<_>, Vec<_>) = (nodes.collect(), edges.collect());
         let object = match (nodes.len(), edges.len()) {
@@ -1676,6 +1703,54 @@ mod tests {
             board.refresh().unwrap();
             board
         };
+        // Same two notes, different IDs. One existing arrow accounts for
+        // just the first of the two forward arrows, even in reverse file order.
+        let parallel = open(
+            "Both banks",
+            &[note("a", "Hob.md", None), note("b", "Rook.md", None)],
+            &[
+                edge("first", "b", "a")
+                    .replace("plugin", r#"fromEnd":"arrow","toEnd":"none","plugin"#),
+                edge("second", "a", "b"),
+                edge("back", "a", "b")
+                    .replace("plugin", r#"fromEnd":"arrow","toEnd":"none","plugin"#),
+                edge("both", "a", "b").replace("plugin", r#"fromEnd":"arrow","plugin"#),
+                edge("neither", "a", "b").replace("plugin", r#"toEnd":"none","plugin"#),
+            ],
+        );
+        let mut across = open(
+            "One bank",
+            &[note("1", "Hob.md", None), note("2", "Rook.md", None)],
+            &[edge("here", "1", "2")],
+        );
+        let arrows = parallel.clip(&["a", "b"].map(str::to_owned).into());
+        let before = across.bytes.clone();
+        across.paste(&arrows, (0, 0), ("Pasted", "paste")).unwrap();
+        let directions: Vec<_> = across
+            .edges()
+            .iter()
+            .map(|edge| (edge.from.as_str(), edge.sign(), edge.to.as_str()))
+            .collect();
+        assert_eq!(
+            directions,
+            [
+                ("1", "→", "2"),
+                ("1", "→", "2"),
+                ("1", "←", "2"),
+                ("1", "↔", "2"),
+                ("1", "–", "2"),
+            ],
+            "each parallel arrow has its own heads and direction"
+        );
+        let act = across.wrote.take().unwrap().act;
+        let saved = fs::read(&across.path).unwrap();
+        across.paste(&arrows, (0, 0), ("Pasted", "paste")).unwrap();
+        assert!(across.wrote.is_none(), "a repeat paste adds no arrows");
+        assert_eq!(fs::read(&across.path).unwrap(), saved);
+        act.undo().unwrap();
+        assert_eq!(fs::read(&across.path).unwrap(), before);
+        assert_eq!(fs::read(&parallel.path).unwrap(), parallel.bytes);
+
         let text = r#"{"id":"t","type":"text","text":"\u0054ide","x":2147483000,"y":5,"width":90,"height":60,"plugin":{ "n" : 1.00 }}"#;
         let from = open(
             "River",

@@ -3083,6 +3083,8 @@ Splat reads. JSON Canvas text from another app makes cards too. **Paste** (Ctrl+
 puts the cards on the open canvas, with the lead card selected and one Undo. They go to the pointer if they cover no card there, or else in the next free
 space. A canvas keeps one card for each note: when it has a card of a pasted note, name the note and join the pasted
 arrows to that card. When it has them all, add only the arrows that are missing between them, and select the cards.
+Match each arrow once by its direction, number of heads and label. Keep parallel arrows.
+Follow the single head for direction. With two heads or none, use file order.
 Two cards of one note in the clipboard become one. A cut takes the words of an open card too, and its Undo
 brings the cards and the arrows back. Other text makes a text card. The
 three keys also act while a tab or a tool of the canvas has the keyboard, so the DM can go to another canvas and paste.
