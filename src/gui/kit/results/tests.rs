@@ -20,12 +20,7 @@ fn each_failed_redo_names_and_copies_its_own_text() {
     shell.show_preview(Rc::new(move |_, _, cx| {
         for (order, text) in cards {
             let row = || {
-                kit::acts::redo_copy(
-                    order,
-                    "Added text card.",
-                    text.into(),
-                    RedoPreview::Excerpt,
-                )
+                kit::acts::redo_copy(order, "Added text card.", text.into(), RedoPreview::Excerpt)
             };
             report(cx, order, row, true);
         }
