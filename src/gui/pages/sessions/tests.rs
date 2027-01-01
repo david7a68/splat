@@ -7670,8 +7670,58 @@ fn closing_during_replacement_leads_to_process_again() {
     shell.expect_contains("for two passes. The audio is not sent again.");
     shell.expect_focus("Not now");
     shell.click("Not now");
-    assert_eq!(std::fs::read(summary).unwrap(), before);
+    assert_eq!(std::fs::read(&summary).unwrap(), before);
     assert_eq!(std::fs::read(checked).unwrap(), transcript);
+
+    // Archiving just the summary changes the outgoing text. Archiving all
+    // the results instead makes speech necessary again.
+    let (clip, _) = first_recording(&mut shell);
+    let first = crate::processing::cleaned_path(&clip);
+    let refresh =
+        |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    shell.click_through(&[&menu, "Process again…"]);
+    shell.expect_focus("Not now");
+    std::fs::remove_file(&summary).unwrap();
+    refresh(&mut shell);
+    shell.expect_no_target(
+        "Replace the results",
+        "Continue would now use the saved first pass",
+    );
+    shell.expect_contains("gets the saved first pass (unchecked)");
+    shell.expect_contains("The audio is not sent again.");
+
+    // Dispatch the action already drawn, before the next scan.
+    let shown = shell.read_app(|app| app.sessions.recordings[0].clone());
+    std::fs::write(&first, "My new first pass.").unwrap();
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        app.sessions
+            .process_recording(&root.ctx, &shown, false, &app.processing, &app.timeline);
+    });
+    shell.settle();
+    shell.expect_contains("The recording files changed. Nothing was sent.");
+    assert!(
+        !summary.exists(),
+        "the old action cannot use the new first pass"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&first).unwrap(),
+        "My new first pass."
+    );
+
+    std::fs::write(&summary, before).unwrap();
+    refresh(&mut shell);
+    shell.click_through(&[&menu, "Process again…"]);
+    shell.expect_focus("Not now");
+    for made in crate::sessions::Made::ALL {
+        std::fs::remove_file(made.path(&clip)).unwrap();
+    }
+    refresh(&mut shell);
+    shell.expect_no_target("Replace the results", "the matching files are gone");
+    shell.expect_contains("api.openai.com gets all audio.");
+    assert!(!shell.has_text(|line| line.contains("The audio is not sent again.")));
+    shell.click_starting("Process:");
+    shell.expect_contains("is processed.");
 }
 
 /// Process again and Delete take only the files that the DM saw.

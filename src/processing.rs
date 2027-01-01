@@ -16,7 +16,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use splat_campaign::file_batch::{self, Print, Refusal, Seen, trash::Bin};
+use splat_campaign::file_batch::{self, Identity, Print, Refusal, Seen, trash::Bin};
 use splat_content::file_fault::{self, FileFault};
 use std::{
     fs,
@@ -592,11 +592,6 @@ impl AudioPlan {
         self != Self::TranscriptOnly
     }
 
-    pub(crate) fn read(recording: &Path) -> Result<Self, String> {
-        let (_, saved) = Transcript::read(recording)?.unzip();
-        Ok(Self::of(saved.as_ref()))
-    }
-
     fn of(transcript: Option<&Transcript>) -> Self {
         match transcript {
             Some(t) if t.complete() => Self::TranscriptOnly,
@@ -606,6 +601,79 @@ impl AudioPlan {
             },
             _ => Self::All,
         }
+    }
+}
+
+/// One decision for the disclosure, the replacement question and the worker.
+/// Only files that can supply outgoing words or audio belong in this snapshot.
+/// Results to be replaced still have their own independent checks at write time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessingPlan {
+    wav: Identity,
+    raw: Option<Print>,
+    pub audio: AudioPlan,
+    passes: TextPasses,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextPasses {
+    Both,
+    Review(Print),
+    Replace,
+}
+
+impl ProcessingPlan {
+    pub fn read(recording: &Path) -> Result<Self, String> {
+        Ok(Inputs::read(recording)?.plan)
+    }
+
+    pub fn replacing(self) -> bool {
+        self.passes == TextPasses::Replace
+    }
+
+    pub fn uses_first_pass(self) -> bool {
+        matches!(self.passes, TextPasses::Review(_))
+    }
+}
+
+struct Inputs {
+    plan: ProcessingPlan,
+    saved: Option<(Vec<u8>, Transcript)>,
+    cleaned: Option<String>,
+}
+
+impl Inputs {
+    fn read(recording: &Path) -> Result<Self, String> {
+        let wav = Identity::of(recording).map_err(file_fault::on_read(recording))?;
+        let saved = Transcript::read(recording)?;
+        let audio = AudioPlan::of(saved.as_ref().map(|(_, transcript)| transcript));
+        let raw = saved.as_ref().map(|(bytes, _)| Print::of(bytes));
+        let summary = summary_path(recording);
+        let (passes, cleaned) = if summary
+            .try_exists()
+            .map_err(file_fault::on_read(&summary))?
+        {
+            if audio.sends_audio() {
+                return Err("Restore the complete raw transcript before processing again. Nothing was sent.".into());
+            }
+            (TextPasses::Replace, None)
+        } else if let Some((bytes, text)) = read_file(&cleaned_path(recording))? {
+            let body = crate::sessions::body_of(&text).trim().to_owned();
+            (TextPasses::Review(Print::of(&bytes)), Some(body))
+        } else {
+            (TextPasses::Both, None)
+        };
+        let plan = ProcessingPlan {
+            wav,
+            raw,
+            audio,
+            passes,
+        };
+        Ok(Self {
+            plan,
+            saved,
+            cleaned,
+        })
     }
 }
 
@@ -710,32 +778,31 @@ struct Start {
     cleaned: Option<String>,
 }
 
-fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
+fn read_start(request: &Request, approved: ProcessingPlan) -> Result<Start, String> {
     let recording = &request.recording;
     request.check_file(recording)?;
-    let mut source = AudioSource::open(recording)?;
+    let inputs = Inputs::read(recording)?;
+    if inputs.plan != approved
+        || request
+            .replace
+            .as_ref()
+            .is_some_and(|replace| replace.recording() != recording || !approved.replacing())
+    {
+        return Err(format!(
+            "{} or its processing files changed. Nothing was sent. Check what processing will send before trying again.",
+            recording.display()
+        ));
+    }
+    let mut source = AudioSource::open(recording, approved.wav)?;
     let plan = source.parts(PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
-    let (seen, saved) = Transcript::read(recording)?.unzip();
+    let (seen, saved) = inputs.saved.unzip();
     if saved.as_ref().is_some_and(|old| old.parts != parts) {
         return Err("The recording and raw transcript have different part counts. Nothing was sent. Restore the matching files before processing.".into());
     }
-    if AudioPlan::of(saved.as_ref()) != approved
-        || (request.replace.is_some() && approved.sends_audio())
-    {
-        return Err("The raw transcript changed. Nothing was sent. Check what processing will send before trying again.".into());
-    }
-    let mut cleaned = None;
-    if request.replace.is_none() {
-        let summary = summary_path(recording);
-        if read_file(&summary)?.is_some() {
-            let there = Refusal::Exists.words(&summary);
-            return Err(format!("{there} Process again to replace it."));
-        }
-        cleaned = read_file(&cleaned_path(recording))
-            .ok()
-            .flatten()
-            .map(|(_, text)| crate::sessions::body_of(&text).trim().to_owned());
+    if approved.replacing() && request.replace.is_none() {
+        let there = Refusal::Exists.words(&summary_path(recording));
+        return Err(format!("{there} Process again to replace it."));
     }
     Ok(Start {
         source,
@@ -745,7 +812,7 @@ fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
             ..Transcript::default()
         }),
         seen,
-        cleaned,
+        cleaned: inputs.cleaned,
     })
 }
 
@@ -1174,7 +1241,7 @@ impl Run<'_> {
         results.finish(warning)
     }
 
-    fn run(&self, approved: AudioPlan) -> Result<Option<String>, String> {
+    fn run(&self, approved: ProcessingPlan) -> Result<Option<String>, String> {
         (self.report)(Progress::Reading);
         let mut start = read_start(self.request, approved)?;
         let cleaned = start.cleaned.take();
@@ -1279,7 +1346,7 @@ impl Job {
 pub fn start(
     ctx: &StateContext,
     mut request: Request,
-    approved: AudioPlan,
+    approved: ProcessingPlan,
     load_keys: impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static,
 ) -> Job {
     let (mut job, tx) = Job::channel(request.recording.clone(), request.replace.is_some());
@@ -1321,7 +1388,10 @@ mod simulated {
         }
     }
 
-    pub(super) fn run(request: &Request, approved: AudioPlan) -> Result<Option<String>, String> {
+    pub(super) fn run(
+        request: &Request,
+        approved: ProcessingPlan,
+    ) -> Result<Option<String>, String> {
         let Start {
             source,
             plan,
@@ -1349,6 +1419,7 @@ mod simulated {
         for (file, text) in RESULTS
             .into_iter()
             .zip(texts.map(Some).into_iter().chain([None]))
+            .skip(usize::from(approved.uses_first_pass()))
         {
             results.put(file, text);
         }
@@ -1372,7 +1443,7 @@ mod tests {
 
     fn run(request: &Request, report: &dyn Fn(Progress)) -> Result<Option<String>, String> {
         let cancel = &AtomicBool::new(false);
-        let approved = AudioPlan::read(&request.recording)?;
+        let approved = ProcessingPlan::read(&request.recording)?;
         let run = Run {
             request,
             cancel,
@@ -1600,7 +1671,15 @@ mod tests {
         set_test_trash(TestTrash { data, top: None });
         request.replace = Some(Replace::of(&request.recording));
         set_test_trash(TestTrash::default());
+        let previous = read(of(summary_path));
         fs::remove_file(of(summary_path)).unwrap();
+        assert!(go(&request).unwrap_err().contains("Nothing was sent"));
+        assert_eq!(
+            read(at("count")).trim(),
+            "1",
+            "the old question cannot spend another pass"
+        );
+        fs::write(of(summary_path), previous).unwrap();
         let second = REVIEWED.replace("# Review\n\n- Restored one line.\n\n", "");
         fake_codex(dir.path(), &["Cleaned again.", &second], 0);
         assert_eq!(go(&request), Ok(None));
@@ -1722,6 +1801,35 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_input_after_consent_sends_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request(dir.path(), "http://localhost", Provider::Anthropic);
+        let recording = &request.recording;
+        let raw = transcript_path(recording);
+        let first = cleaned_path(recording);
+        let write = |words: &str| {
+            fs::write(
+                &raw,
+                format!("---\ntranscript_parts_done: 1\ntranscript_parts: 1\n---\n\n{words}"),
+            )
+            .unwrap();
+        };
+        let refuse = |change: &dyn Fn()| {
+            let result = run(&request, &|step| {
+                assert_eq!(step, Progress::Reading, "no speech or text request");
+                change();
+            });
+            assert!(result.unwrap_err().contains("Nothing was sent"));
+        };
+        refuse(&|| silent(recording, 64_000));
+        write("A bridge.");
+        refuse(&|| write("A ford."));
+        refuse(&|| fs::write(&first, "Private correction.").unwrap());
+        refuse(&|| fs::write(&first, "Updated correction.").unwrap());
+        refuse(&|| fs::remove_file(&first).unwrap());
+    }
+
+    #[test]
     fn a_synced_wav_stops_before_the_next_upload() {
         let dir = tempfile::tempdir().unwrap();
         let (url, sent) = serve(vec![
@@ -1820,7 +1928,7 @@ mod tests {
                     Ordering::Relaxed,
                 );
             };
-            let approved = AudioPlan::read(&request.recording).unwrap();
+            let approved = ProcessingPlan::read(&request.recording).unwrap();
             let run = Run {
                 request: &request,
                 cancel,

@@ -1,6 +1,6 @@
 //! The recorder, the processing job, and the recordings of the open session.
 use super::*;
-use crate::processing::{AudioPlan, Replace};
+use crate::processing::{AudioPlan, ProcessingPlan, Replace};
 use crate::sessions::clip::{CANCELLED, FAILED, NO_MICROPHONE};
 use crate::sessions::{Made, RecordingShown, Suggestion};
 
@@ -249,18 +249,20 @@ fn replacement_destination(settings: &ProcessingSettings) -> String {
     )
 }
 
-pub fn recording_destination(settings: &ProcessingSettings, recording: &Recording) -> String {
-    if recording.has(Made::Summary) {
+pub fn recording_destination(settings: &ProcessingSettings, plan: ProcessingPlan) -> String {
+    if plan.replacing() {
         return replacement_destination(settings);
     }
     let service = processing_llm(settings);
-    let review = format!(
-        "{service} gets the raw transcript.\nIt also gets any saved first pass (unchecked), the session name, current draft notes and events."
-    );
-    let Ok(plan) = &recording.audio else {
-        return String::new();
+    let first = if plan.uses_first_pass() {
+        "the saved first pass (unchecked)"
+    } else {
+        "any saved first pass (none yet)"
     };
-    let audio = match plan {
+    let review = format!(
+        "{service} gets the raw transcript.\nIt also gets {first}, the session name, current draft notes and events."
+    );
+    let audio = match plan.audio {
         AudioPlan::TranscriptOnly => return format!("{review}\nThe audio is not sent again."),
         AudioPlan::Remaining { first, total } => {
             format!("audio parts {first} to {total}")
@@ -319,6 +321,14 @@ impl Sessions {
             }
             _ => Default::default(),
         };
+        if self.confirm_again.is_some()
+            && !self
+                .recordings
+                .iter()
+                .any(|row| self.replacement(row).is_some())
+        {
+            self.confirm_again = None;
+        }
         let mut notices: HashMap<_, _> = self
             .notices
             .iter_mut()
@@ -887,11 +897,11 @@ impl Sessions {
         self.processing_plan(recording, settings).err()
     }
 
-    fn processing_plan(
+    pub fn processing_plan(
         &self,
         recording: &Recording,
         settings: &ProcessingSettings,
-    ) -> Result<AudioPlan, ProcessBlock> {
+    ) -> Result<ProcessingPlan, ProcessBlock> {
         if let Some(job) = self.job_of(&recording.path) {
             return Err((job.progress.words(), None));
         }
@@ -902,17 +912,11 @@ impl Sessions {
         } else if self.job.is_some() {
             "One recording is processed at a time."
         } else {
-            let plan = recording
-                .audio
-                .as_ref()
-                .map_err(|why| (why.clone(), None))?;
-            if recording.has(Made::Summary) && plan.sends_audio() {
-                "Restore the complete raw transcript before processing again."
-            } else if let Some(link) = settings.problem(*plan) {
+            let plan = recording.plan.as_ref().map_err(|why| (why.clone(), None))?;
+            if let Some(link) = settings.problem(plan.audio) {
                 return Err((link.words.clone(), Some(link)));
-            } else {
-                return Ok(*plan);
             }
+            return Ok(*plan);
         };
         Err((words.to_owned(), None))
     }
@@ -935,6 +939,16 @@ impl Sessions {
         Some((label, context))
     }
 
+    pub fn replacement(&self, row: &Recording) -> Option<&Replace> {
+        let (plan, question) = self.confirm_again.as_ref()?;
+        (question.recording() == row.path && row.plan.as_ref().ok() == Some(plan))
+            .then_some(question)
+    }
+
+    pub fn keep_results(&mut self) {
+        self.confirm_again = None;
+    }
+
     pub fn replace_question(&self, replace: &Replace, settings: &ProcessingSettings) -> String {
         let gone = if replace.to_trash() {
             "A review or warning that the new result does not have goes to the Trash."
@@ -947,12 +961,12 @@ impl Sessions {
         )
     }
 
-    /// `replace`: the results that the DM agreed to replace, as the question showed them.
+    /// Only the confirmation can spend the approval held by this row.
     pub fn process_recording(
         &mut self,
         ctx: &StateContext,
         shown: &Recording,
-        replace: Option<Replace>,
+        confirm: bool,
         settings: &ProcessingSettings,
         book: &Book,
     ) {
@@ -963,19 +977,28 @@ impl Sessions {
             return self.acts.refuse(why);
         }
         let recording = Recording::read(&shown.path, session);
+        if recording.plan != shown.plan {
+            self.refresh_recordings();
+            return self.acts.refuse(
+                "The recording files changed. Nothing was sent. Check what processing will send.",
+            );
+        }
         let plan = match self.processing_plan(&recording, settings) {
             Ok(plan) => plan,
             Err((why, _)) => return self.acts.refuse(why),
         };
-        self.confirm_again = None;
-        if recording.has(Made::Summary) && replace.is_none() {
-            self.confirm_again = Some(Replace::of(&recording.path));
+        let replace = if confirm {
+            if self.replacement(&recording).is_none() {
+                return;
+            }
+            self.confirm_again.take().map(|(_, question)| question)
+        } else if plan.replacing() {
+            self.confirm_again = Some((plan, Replace::of(&recording.path)));
             return;
-        }
-        if recording.audio != shown.audio {
-            self.refresh_recordings();
-            return;
-        }
+        } else {
+            self.confirm_again = None;
+            None
+        };
         let Some((note, context)) = self.processing_context(book) else {
             return;
         };
@@ -999,7 +1022,7 @@ impl Sessions {
                 replace,
             },
             plan,
-            settings.key_loader(plan),
+            settings.key_loader(plan.audio),
         );
         self.job = Some((job, session));
     }

@@ -6795,7 +6795,10 @@ the banner, the rail and the session list draw their icon and words from it.
   Distinguish all audio, the remaining parts and text alone. Name the raw transcript, saved first pass,
   session name, current draft notes, events and any speech prompt. Say it can take several minutes.
   `Preview notes and events` shows those words and leaves out Secrets and clues. Splat sends only
-  what is still missing, and never sends audio again after a complete transcript. A missing key, model or
+  what is still missing, and never sends audio again after a complete transcript. The row, replacement
+  question and worker use the same plan. If the recording, raw transcript or first pass to send changes,
+  or a different action is needed, close the old question. Check the plan again before sending. Read all
+  parts from one open WAV and stop before the next upload if the file changes. A missing key, model or
   address blocks the button. Its link opens the service details as needed and focuses the field in view.
   When the draft uses another service, focus the service choice and keep the draft.
 - Processing shows one line with its step and `Cancel`. One recording is processed at a time.

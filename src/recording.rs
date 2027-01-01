@@ -723,16 +723,17 @@ pub(crate) struct AudioSource {
 }
 
 impl AudioSource {
-    pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        let identity = Identity::of(path).map_err(file_fault::on_read(path))?;
+    pub(crate) fn open(path: &Path, identity: Identity) -> Result<Self, String> {
         let mut file = fs::File::open(path).map_err(file_fault::on_read(path))?;
         let layout = Layout::of(&mut file, path)?;
-        Ok(Self {
+        let source = Self {
             file,
             path: path.to_owned(),
             identity,
             layout,
-        })
+        };
+        source.check()?;
+        Ok(source)
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
@@ -974,7 +975,7 @@ mod tests {
                 let bytes = 0..frames * frame + tail;
                 let payload: Vec<u8> = bytes.map(|at| (at * 29 + at / 251) as u8).collect();
                 let path = write(dir.path(), "sound.wav", &wide(channels, &payload));
-                let mut source = AudioSource::open(&path).unwrap();
+                let mut source = AudioSource::open(&path, Identity::of(&path).unwrap()).unwrap();
                 let parts = source.parts(1, max_bytes).unwrap();
                 assert_eq!(parts, source.parts(1, max_bytes).unwrap());
                 // A saved transcript counts the piece of a frame past the limit as a part.
@@ -995,7 +996,7 @@ mod tests {
         let silence = vec![0; 16_000 * 90];
         for (samples, seconds) in [(samples, 50..51), (silence, 59..61)] {
             let path = write(dir.path(), "talk.wav", &wav_bytes(&samples));
-            let mut source = AudioSource::open(&path).unwrap();
+            let mut source = AudioSource::open(&path, Identity::of(&path).unwrap()).unwrap();
             let parts = source.parts(60, 24_000_000).unwrap();
             assert!(seconds.contains(&(parts[0].length / 16_000)));
         }
