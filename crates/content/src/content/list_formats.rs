@@ -1,7 +1,7 @@
 //! Schema 2 campaign lists and encounter tables. Unknown text stays in the source.
 use super::{
     DataFence, Entry, Mapping, Value, formats,
-    layout::{Cell, Document, Fault, Flag, FlagKind, apply},
+    layout::{Cell, Document, Fault, Flag, FlagKind, apply, apply_table_edits},
     links::{Inside, with_edits},
     package_names::{PackageNames, Unusable},
     patch_fields,
@@ -1162,7 +1162,8 @@ pub(super) fn patch_parsed(
                     (None, Some(value)) => {
                         let new = row(&[slot.into(), value]);
                         if let Some(t) = table {
-                            after.insert_str(t.end(&after), &new);
+                            let at = t.end(&after);
+                            apply_table_edits(&mut after, vec![(at..at, new)]);
                         } else {
                             after.push_str(&format!("\n## Rule choices\n{}{new}", header(RULES)));
                         }
@@ -1206,15 +1207,12 @@ pub(super) fn patch_parsed(
             {
                 let at = old.table.end(&after);
                 let mut lines = String::new();
-                if !after[..at].ends_with('\n') {
-                    lines.push('\n');
-                }
                 for member in added {
                     lines.push_str(&row(&member_cells(member, group)));
                 }
                 patches.push((at..at, lines));
             }
-            apply(&mut after, patches);
+            apply_table_edits(&mut after, patches);
             after = patch_fields(
                 &after,
                 &front

@@ -656,6 +656,15 @@ fn a_rule_changes_only_its_own_line() {
             other.into()),
         text.replace(&format!("id={id}"), &format!("id={other}"))
     );
+    let choice = parse(&text).fields["splat_rule_choices"].clone();
+    let campaign = fixture("campaign");
+    let saved = formats::patch_model(
+        campaign.trim_end(),
+        &[("splat_rule_choices", Some(choice.clone()))],
+    )
+    .expect("the first choice starts below the separator");
+    assert!(saved.starts_with(&format!("{campaign}| ")), "{saved}");
+    assert_eq!(parse(&saved).fields["splat_rule_choices"], choice);
 }
 
 #[test]
