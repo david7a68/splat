@@ -878,7 +878,9 @@ impl RenderOnce for NoteEditor {
             let id = self.part("column");
             let probe = (!empty).then(|| state.read(cx).probe.clone());
             super::scroll_column(id, content)
-                .writing_room(move || room + probe.map_or(px(0.), |probe| probe.blank_end()))
+                .writing_room(move || {
+                    room + probe.as_ref().map_or(px(0.), |probe| probe.blank_end())
+                })
                 .tracked(&scroll)
                 .into_any_element()
         } else {

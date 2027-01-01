@@ -44,7 +44,7 @@ pub struct ScrollColumn {
     content: AnyElement,
     tail: Option<gpui::Div>,
     foot: Pixels,
-    writing_room: Option<Box<dyn FnOnce() -> Pixels>>,
+    writing_room: Option<Box<dyn Fn() -> Pixels>>,
     reveal_foot: Pixels,
     fit: bool,
     on_page: bool,
@@ -87,7 +87,7 @@ impl ScrollColumn {
 
     /// The editor already includes this space in its click and drop target.
     /// Keep it scrollable without telling the DM that it hides words.
-    pub fn writing_room(mut self, room: impl FnOnce() -> Pixels + 'static) -> Self {
+    pub fn writing_room(mut self, room: impl Fn() -> Pixels + 'static) -> Self {
         self.writing_room = Some(Box::new(room));
         self
     }
@@ -167,7 +167,9 @@ impl RenderOnce for ScrollColumn {
                 .child(super::layer::room_end())
         };
         let bar = Bar::new(&handle);
-        bar.state.follow(&self.id, empty, window, cx);
+        // Tab uses the last layout. The bar reads the new one after its content.
+        let writing = self.writing_room.as_ref().map_or(px(0.), |room| room());
+        bar.state.follow(&self.id, empty + writing, window, cx);
         frame
             .child(after)
             .when_some(self.writing_room, |frame, room| {
