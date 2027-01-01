@@ -128,7 +128,7 @@ fn entry_tabs_show_replace_and_close_their_pins() {
         &["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],
         "the same replacement after sync",
     );
-    shell.click("Undo replace “Wolf”");
+    shell.click("Undo replace “Wolf” in Table, column 1, row 1");
     file.expect_bytes(updated.as_bytes(), "Undo keeps the new tile height");
 
     shell.type_in("Replace entry", "wolf");
