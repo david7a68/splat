@@ -7075,7 +7075,11 @@ fn back_and_forward_follow_the_cards() {
         shell.focus_window_again();
         shell.right_click("Go back");
         shell.click(&*format!("Clues 2 · Low water · {page}"));
-        expect(&mut shell, "left", "the refreshed number follows the original card");
+        expect(
+            &mut shell,
+            "left",
+            "the refreshed number follows the original card",
+        );
         shell.right_click("Go forward");
         shell.expect_unclipped(&*format!("Unnamed group · Low water · {page}"));
         shell.click(&*format!("Clues 1 · Low water · {page}"));
@@ -8915,7 +8919,11 @@ fn the_menus_of_an_arrow_and_a_text_card() {
             shell.press("ctrl-z");
         } else {
             shell.expect_no_target("Undo change arrow heads", "nothing changed");
-            assert!(!probe::names().iter().any(|name| name.starts_with("Undo change arrow heads")));
+            assert!(
+                !probe::names()
+                    .iter()
+                    .any(|name| name.starts_with("Undo change arrow heads"))
+            );
         }
         assert_eq!(read(&mut shell, BOARD), original, "{choice}");
     }
@@ -9174,7 +9182,10 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 "Mara Venn → Fallow Reach, Owes money to",
             ),
             ("Arrow to Fallow Reach…", "Mara Venn → Fallow Reach"),
-            ("Arrow 2 to Fallow Reach…", "Arrow 2 · Mara Venn → Fallow Reach"),
+            (
+                "Arrow 2 to Fallow Reach…",
+                "Arrow 2 · Mara Venn → Fallow Reach",
+            ),
             (
                 "Arrow to Old quay · Lost a key at…",
                 "Mara Venn → Old quay, Lost a key at",

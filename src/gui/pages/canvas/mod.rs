@@ -1230,7 +1230,8 @@ impl State {
                         tab.board.name()
                     ));
                 }
-                tab.board.make_note(&mut app.world_page.files, &id, &words)?;
+                tab.board
+                    .make_note(&mut app.world_page.files, &id, &words)?;
                 self.select(Some(id));
             }
             (Field::Group(id), Some(tab)) => {
@@ -1274,7 +1275,8 @@ impl State {
                         tab.board.label(id, &words)?;
                     }
                     Arrow::New(side) => {
-                        tab.board.connect_from(&ends.from, &ends.to, &words, *side)?;
+                        tab.board
+                            .connect_from(&ends.from, &ends.to, &words, *side)?;
                     }
                 }
                 tab.saved_arrow(app, edge.id());

@@ -105,7 +105,11 @@ fn list_names(app: &crate::Splat, cards: &[&Card]) -> Vec<(String, String)> {
     shown
 }
 
-fn index(app: &crate::Splat, board: &super::Board, source: Option<(Revision, Option<u64>)>) -> Cards {
+fn index(
+    app: &crate::Splat,
+    board: &super::Board,
+    source: Option<(Revision, Option<u64>)>,
+) -> Cards {
     let mut cards: Vec<_> = board.cards().iter().collect();
     cards.sort_by_key(|card| (card.y, card.x));
     let mut rows = Vec::with_capacity(cards.len());
@@ -141,7 +145,12 @@ fn index(app: &crate::Splat, board: &super::Board, source: Option<(Revision, Opt
             parallel.insert(edge.id.clone(), *count);
         }
     }
-    Cards { source, choices, rows, parallel }
+    Cards {
+        source,
+        choices,
+        rows,
+        parallel,
+    }
 }
 
 impl super::Tab {
@@ -180,7 +189,9 @@ impl super::Tab {
 
     pub(super) fn card_name(&self, app: &crate::Splat, id: &str) -> String {
         let cards = self.indexed(app);
-        cards.choices.place(&id.to_owned())
+        cards
+            .choices
+            .place(&id.to_owned())
             .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
     }
 }
@@ -639,11 +650,18 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
         let Some(arrows) = arrows else { return };
         // Prefer a visible title, breaking ties in clipboard order. Focus and
         // reveal the selection itself, including when no arrow needed a write.
-        let order: HashMap<_, _> = clip.cards().iter().enumerate()
+        let order: HashMap<_, _> = clip
+            .cards()
+            .iter()
+            .enumerate()
             .map(|(at, card)| (here[&card.id].clone(), std::cmp::Reverse(at)))
             .collect();
         state.mark_by(here.into_values().collect(), |id| order[id]);
-        if let Some(lead) = state.tab().and_then(super::Tab::selected).map(str::to_owned) {
+        if let Some(lead) = state
+            .tab()
+            .and_then(super::Tab::selected)
+            .map(str::to_owned)
+        {
             state.viewport().return_to(&lead);
         }
         if !arrows {
