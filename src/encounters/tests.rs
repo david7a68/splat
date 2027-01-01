@@ -2216,6 +2216,25 @@ fn a_group_undo_after_overwrite_returns_only_that_group_to_a_parked_draft() {
         "Bring the torch."
     );
     assert_eq!(desk.text(ARENA), saved);
+
+    // The original draft could be removed again. A later edit cannot.
+    let rivals = desk.text(RIVALS);
+    let card = desk.page.group_mut(first).unwrap();
+    card.notes.loaded("Bring two torches.");
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains(RIVALS) && why.contains("other edits"))
+    );
+    assert_eq!(desk.text(RIVALS), rivals);
+    assert_eq!(
+        desk.page.group(first).unwrap().notes.as_str(),
+        "Bring two torches."
+    );
+    assert_eq!(
+        desk.page.group(second).unwrap().notes.as_str(),
+        "After dark."
+    );
+    assert_eq!(desk.draft().notes.as_str(), "An unrelated draft.");
 }
 
 #[test]
