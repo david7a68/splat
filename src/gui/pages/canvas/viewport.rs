@@ -515,6 +515,10 @@ impl State {
         self.layout.as_ref()?.arrow_shift(index, &self.scroll)
     }
 
+    pub(super) fn arrow_visible(&self, index: usize) -> bool {
+        self.arrow_shift(index) == Some(Point::default())
+    }
+
     /// Move the board as little as needed to see a part of this arrow.
     fn show_arrow(&mut self, index: usize) {
         if let Some(by) = self.arrow_shift(index).filter(|by| *by != Point::default()) {
