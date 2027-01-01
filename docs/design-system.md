@@ -2908,7 +2908,9 @@ and the Timeline can still use links. Before the press, name the first link and 
 links by hand. Disable `Move files and save` and leave `Save without moving` available.
 An unreadable session file stops either change. Give paths from the session folder in both refusals.
 
-The run folder counts saved runs, unreadable files and other campaigns' runs separately. If Splat
+The run folder counts saved runs, unreadable files, other campaigns' runs and symbolic links separately.
+Name the first linked JSON file. The list and folder change skip link targets and leave links in place.
+Check both files and links again on either choice. If Splat
 cannot list the old folder, tell the DM to restore access and press F5. Keep the new path for retry.
 If the old folder is missing, the DM can choose its new location. Both folders
 disable Save until the DM chooses. Below Save, offer `Move files and save` or `Move fights and save`

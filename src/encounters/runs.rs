@@ -4,7 +4,7 @@ use super::*;
 use crate::encounter_run::notes::ContinueRefusal;
 use crate::encounter_run::{
     CarryHp, Participant as Fighter, Phase, PlanPlace, PlannedGroups, Run, RunFolderFault,
-    RunTarget, SETUP_HEADING, SavedRunInfo,
+    RunTarget, SETUP_HEADING, SavedRunInfo, UnreadKind,
 };
 use crate::encounter_settings::{Initiative, same_folder};
 use crate::file_batch::NoteDeletion;
@@ -392,7 +392,11 @@ impl Encounters {
         if files.rows.duplicate_on_disk(id) {
             return Some(ContinueRefusal::Copies(copy_advice(&files.rows, id, &path)));
         }
-        if let Some(bad) = files.unread_files.get(&path).filter(|file| !file.foreign) {
+        if let Some(bad) = files
+            .unread_files
+            .get(&path)
+            .filter(|file| file.kind != UnreadKind::Foreign)
+        {
             let why = bad.detail.trim_end_matches('.');
             return Some(ContinueRefusal::Message(
                 Tone::Error,

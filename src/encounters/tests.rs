@@ -6715,6 +6715,8 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     let foreign = serde_json::to_vec(&run).unwrap();
     fs::write(source.join("other.json"), &foreign).unwrap();
     fs::write(source.join("settings.json"), b"{}").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("other.json", source.join("alias.json")).unwrap();
     desk.read();
     desk.page.read_runs_again(&active);
     desk.page.set_folder(CombatFolder::Runs, "Moved");
@@ -6723,6 +6725,8 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
         notes.into_iter().map(|note| note.words).collect::<String>()
     };
     assert!(words(&mut desk).contains("Other campaigns own 1 file"));
+    #[cfg(unix)]
+    assert!(words(&mut desk).contains("1 symbolic link here, including alias.json"));
     // A file that came or changed after the review stops the move.
     let twin = source.join("late.json");
     fs::write(&twin, &bytes).unwrap();
@@ -6754,6 +6758,75 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     assert!(!path.exists());
     assert_eq!(fs::read(source.join("other.json")).unwrap(), foreign);
     assert_eq!(fs::read(source.join("settings.json")).unwrap(), b"{}");
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            fs::read_link(source.join("alias.json")).unwrap(),
+            Path::new("other.json")
+        );
+        assert_eq!(
+            fs::symlink_metadata(desk.dir.path().join("Moved/alias.json"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn leaving_a_run_folder_checks_links_without_following_them() {
+    use std::os::unix::fs::symlink;
+    let mut desk = Desk::arena();
+    let (path, _) = desk.paused();
+    let active = desk.active.clone();
+    let original = active.path.join("Original.json");
+    fs::rename(&path, &original).unwrap();
+    let bytes = fs::read(&original).unwrap();
+    let link = path.with_file_name("Alias.json");
+    symlink(&original, &link).unwrap();
+    desk.page.read_runs_again(&active);
+    desk.page.set_folder(CombatFolder::Runs, "Elsewhere");
+    let review = |desk: &mut Desk| {
+        desk.page
+            .folder_notes(CombatFolder::Runs, &active)
+            .remove(0)
+    };
+    let note = review(&mut desk);
+    assert!(note.words.contains("no readable fights for this campaign"));
+    assert!(
+        note.words
+            .contains("1 symbolic link here, including Alias.json")
+    );
+    assert!(matches!(
+        note.choices.as_slice(),
+        [("Save without moving", NoteAct::LeaveRuns)]
+    ));
+
+    // The same path now holds a real fight. The old choice no longer covers it.
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, &bytes).unwrap();
+    desk.page.note_act(NoteAct::LeaveRuns);
+    assert!(desk.page.folder_unsaved(CombatFolder::Runs));
+    assert_eq!(fs::read(&link).unwrap(), bytes);
+    assert!(matches!(
+        review(&mut desk).choices.first(),
+        Some((_, NoteAct::MoveRuns))
+    ));
+
+    // A real fight and a link can both stay behind.
+    symlink(&original, &path).unwrap();
+    desk.page.read_runs_again(&active);
+    assert!(review(&mut desk).words.contains("1 symbolic link"));
+    desk.page.note_act(NoteAct::LeaveRuns);
+    assert!(!desk.page.folder_unsaved(CombatFolder::Runs));
+    assert!(
+        desk.text("Campaign.md")
+            .contains("splat_run_folder: Elsewhere")
+    );
+    assert_eq!(fs::read_link(path).unwrap(), original);
+    assert_eq!(fs::read(original).unwrap(), bytes);
+    assert_eq!(fs::read(link).unwrap(), bytes);
 }
 
 impl Desk {

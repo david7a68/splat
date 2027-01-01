@@ -75,28 +75,50 @@ const UNDO_LIMIT: usize = 100;
 /// The page of an arrival's result that has the fight's own Undo beside it.
 pub const ON_RUN: &str = "run";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnreadKind {
+    File,
+    Foreign,
+    Link,
+    Other,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadRunFile {
     pub path: Arc<Path>,
     pub name: Arc<str>,
     pub words: Arc<str>,
     pub detail: Arc<str>,
-    pub foreign: bool,
+    pub(crate) kind: UnreadKind,
 }
 
 impl UnreadRunFile {
-    pub fn new(path: &Path, detail: &str) -> Self {
+    fn new(path: &Path, entry: RunFile, detail: &str) -> Self {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name: Arc<str> = name.to_string_lossy().into();
-        let words =
-            format!("Splat cannot read {name} in the run folder. It can hold an unfinished fight.");
+        let kind = match entry {
+            RunFile::Link => UnreadKind::Link,
+            RunFile::Other => UnreadKind::Other,
+            RunFile::Regular
+                if fs::read_to_string(path)
+                    .is_ok_and(|text| SavedRun::reopen(text.as_bytes(), None).is_ok()) =>
+            {
+                UnreadKind::Foreign
+            }
+            RunFile::Regular => UnreadKind::File,
+        };
+        let words = match kind {
+            UnreadKind::Link => format!("{name} is a symbolic link. Splat skips it."),
+            _ => format!(
+                "Splat cannot read {name} in the run folder. It can hold an unfinished fight."
+            ),
+        };
         Self {
             path: path.into(),
             name,
             words: words.into(),
             detail: detail.into(),
-            foreign: fs::read_to_string(path)
-                .is_ok_and(|text| SavedRun::reopen(text.as_bytes(), None).is_ok()),
+            kind,
         }
     }
 }
@@ -127,7 +149,7 @@ use splat_party::party::calendar_time;
 pub use splat_session_records::encounter_run::{
     DeletedRun, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing, check_run,
 };
-use splat_session_records::encounter_run::{prep_parts, state_words};
+use splat_session_records::encounter_run::{RunFile, prep_parts, state_words};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

@@ -28,6 +28,30 @@ impl FindRunFault {
     }
 }
 
+/// Only regular JSON files can hold fights. A link itself stays visible for folder changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunFile {
+    Regular,
+    Link,
+    Other,
+}
+
+impl RunFile {
+    pub fn classify(entry: &fs::DirEntry) -> std::io::Result<Option<Self>> {
+        if entry.path().extension().is_none_or(|ext| ext != "json") {
+            return Ok(None);
+        }
+        let kind = entry.file_type()?;
+        Ok(Some(if kind.is_file() {
+            Self::Regular
+        } else if kind.is_symlink() {
+            Self::Link
+        } else {
+            Self::Other
+        }))
+    }
+}
+
 pub fn check_run(
     directory: &Path,
     campaign: Uuid,
@@ -36,13 +60,13 @@ pub fn check_run(
 ) -> Result<PathBuf, FindRunFault> {
     let mut found = Vec::new();
     for file in RunFolderFault::read(directory).map_err(FindRunFault::Folder)? {
-        let file = file.map_err(|error| RunFolderFault::unreadable(directory, &error));
-        let path = file.map_err(FindRunFault::Folder)?.path();
-        let meta = fs::symlink_metadata(&path).ok();
-        let other = meta.as_ref().is_some_and(|file| !file.is_file());
-        if path.extension().is_none_or(|ext| ext != "json") || other {
+        let failed = |error| FindRunFault::Folder(RunFolderFault::unreadable(directory, &error));
+        let file = file.map_err(failed)?;
+        if RunFile::classify(&file).map_err(failed)? != Some(RunFile::Regular) {
             continue;
         }
+        let path = file.path();
+        let meta = file.metadata().ok();
         let stamp = meta.as_ref().map(crate::stamp::Stamp::of);
         let same = |seen: &&Observation| {
             seen.campaign == campaign && seen.stamp.is_some() && seen.stamp == stamp

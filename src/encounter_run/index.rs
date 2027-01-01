@@ -2,6 +2,7 @@
 use super::{Run, RunFolder, RunFolderFault, UnreadRunFile};
 use crate::file_batch::Print;
 use splat_combat::encounter_run::party_hp;
+use splat_session_records::encounter_run::RunFile;
 use splat_session_records::saved_runs::{Observation, SavedParty};
 use splat_session_records::stamp::Stamp;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,10 +55,11 @@ impl Files {
         }
         let mut present = BTreeSet::new();
         for file in entries {
-            let file = file.map_err(|error| RunFolderFault::unreadable(directory, &error))?;
-            let path = file.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                self.update(&path, campaign, now);
+            let failed = |error| RunFolderFault::unreadable(directory, &error);
+            let file = file.map_err(failed)?;
+            if let Some(kind) = RunFile::classify(&file).map_err(failed)? {
+                let path = file.path();
+                self.update(&path, kind, campaign, now);
                 present.insert(path);
             }
         }
@@ -79,9 +81,11 @@ impl Files {
         self.changed |= self.rows.remove(path).is_some();
     }
 
-    fn update(&mut self, path: &Path, campaign: Uuid, now: SystemTime) {
-        let meta = std::fs::symlink_metadata(path).ok();
-        let meta = meta.filter(std::fs::Metadata::is_file);
+    fn update(&mut self, path: &Path, kind: RunFile, campaign: Uuid, now: SystemTime) {
+        let meta = match kind {
+            RunFile::Regular => std::fs::symlink_metadata(path).ok(),
+            _ => None,
+        };
         let stamp = meta.as_ref().map(Stamp::of);
         let kept = self.listing.runs.observed_file(path);
         if stamp.is_some() && kept.and_then(|file| file.stamp) == stamp {
@@ -91,7 +95,10 @@ impl Files {
             Some(_) => Run::open(path, campaign),
             None => Err("This is not a file that Splat can read.".to_owned()),
         };
-        let unread = read.as_ref().err().map(|why| UnreadRunFile::new(path, why));
+        let unread = read
+            .as_ref()
+            .err()
+            .map(|why| UnreadRunFile::new(path, kind, why));
         if unread.is_some() && self.listing.unread.get(path) == unread.as_ref() {
             return;
         }
