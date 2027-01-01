@@ -605,7 +605,7 @@ impl RenderOnce for Button {
                 .justify_center()
                 .icon_font(Type::Heading);
             let label = self.label.clone();
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             let label = {
                 let text = gpui::StyledText::new(label);
                 content = super::drawn_text(content, &text);
