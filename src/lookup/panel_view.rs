@@ -1137,21 +1137,27 @@ impl Lookup {
 
     /// The entries and notes opened last, with a title and a detail.
     pub fn recent(&self) -> Vec<(Shown, String, String)> {
-        let here = self.place_of(self.showing());
+        let here = self.showing();
         let mut found: Vec<(Shown, String, String)> = Vec::new();
         let mut entries = Vec::new();
         let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
         for place in self.here.recent.iter().cloned().chain(kept) {
-            if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
+            let Some(to) = self.find(&place).filter(|&to| to != here) else {
+                continue;
+            };
+            let Some(place) = self.place_of(to) else {
+                continue;
+            };
+            if found.iter().any(|(other, ..)| *other == place) {
                 continue;
             }
-            let (title, detail) = match (self.find(&place), &self.index) {
-                (Some(Showing::Entry(at)), Some(index)) => {
+            let (title, detail) = match (to, &self.index) {
+                (Showing::Entry(at), Some(index)) => {
                     let title = index.name_of(&index.items[at]).to_owned();
                     entries.push((found.len(), at));
                     (title, index.result_detail(at))
                 }
-                (Some(Showing::Written(at)), _) => {
+                (Showing::Written(at), _) => {
                     let note = &self.here.written.notes[at];
                     (note.title.clone(), note.detail.clone())
                 }
@@ -1206,9 +1212,20 @@ impl Lookup {
         let Some(campaign) = &self.campaign else {
             return all;
         };
-        let places = self.here.recent.iter().filter_map(Kept::of);
+        // Keep a missing visit in case its file comes back. For a moved file,
+        // compare and save the same current path that Recent opens.
+        let places = self.here.recent.iter().filter_map(|place| {
+            let current = self.find(place).and_then(|to| self.place_of(to));
+            Kept::of(current.as_ref().unwrap_or(place))
+        });
+        let kept = self.kept_here().iter().map(|old| {
+            self.shown(old)
+                .as_ref()
+                .and_then(Kept::of)
+                .unwrap_or_else(|| old.clone())
+        });
         let mut recent: Vec<Kept> = Vec::new();
-        for place in places.chain(self.kept_here().iter().cloned()) {
+        for place in places.chain(kept) {
             if recent.len() == RECENT_KEPT {
                 break;
             }
@@ -1223,12 +1240,17 @@ impl Lookup {
     }
 
     pub fn open_recent(&mut self, recent: &Shown) {
-        let last = self.here.trail.peek(Step::Back).map(|visit| &visit.shown);
-        if last == Some(recent) && self.showing() == Showing::Nothing {
+        let Some(to) = self.find(recent) else {
+            return;
+        };
+        let last = self.here.trail.peek(Step::Back);
+        if self.showing() == Showing::Nothing
+            && last.and_then(|visit| self.find(&visit.shown)) == Some(to)
+        {
             self.go(Step::Back);
             self.replace_query("");
             self.here.seen.forget_words();
-        } else if let Some(to) = self.find(recent) {
+        } else {
             self.show_now(to, false);
         }
         self.here.seen.results_open = false;

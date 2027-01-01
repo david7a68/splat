@@ -3832,6 +3832,53 @@ fn back_and_forward_return_to_what_was_on_screen() {
     assert_eq!(lookup.result_count(), count);
 }
 
+#[test]
+fn a_moved_note_has_one_place_in_recent() {
+    let npc = new_world("Harper", "type: npc", "Keeps the bridge.");
+    let wolf = creature("Ash Wolf", "");
+    let (dir, campaign) = campaign_with(&[
+        ("Harper.md", &npc),
+        ("Bay.md", "Wet."),
+        ("Pier.md", "Busy."),
+        ("Wolf.md", &wolf),
+        ("Wolf copy.md", &wolf),
+    ]);
+    let mut lookup = lookup_in(load(&campaign), &campaign);
+    let open = |lookup: &mut Lookup, path: &str| {
+        let at = lookup.index().unwrap().at_path(path).unwrap();
+        lookup.open_position(at);
+    };
+    for path in ["Bay.md", "Pier.md", "Wolf.md", "Wolf copy.md", "Harper.md"] {
+        open(&mut lookup, path);
+    }
+    let old = lookup.recent_to_keep();
+    let id = lookup.current_id().unwrap();
+    std::fs::create_dir(dir.path().join("NPCs")).unwrap();
+    let moved = "NPCs/Harper.md";
+    std::fs::rename(dir.path().join("Harper.md"), dir.path().join(moved)).unwrap();
+    lookup.take_index(load(&campaign));
+    let recent = |lookup: &Lookup| {
+        lookup.recent().into_iter().map(|(place, ..)| {
+            let Shown::Entry(file) = place else { panic!("a file visit") };
+            file.path
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(lookup.current_id(), Some(id));
+    assert_eq!(recent(&lookup), ["Wolf copy.md", "Wolf.md", "Pier.md", "Bay.md"]);
+    // The UI state can also contain a visit from before the move.
+    lookup.restore_recent(&old);
+    lookup.search_for("Harper");
+    assert!(lookup.accept_search());
+    open(&mut lookup, "Pier.md");
+    assert_eq!(recent(&lookup), [moved, "Wolf copy.md", "Wolf.md", "Bay.md"]);
+    let saved = lookup.recent_to_keep();
+    assert_eq!(saved[&campaign.id].len(), 5);
+    assert_eq!(saved[&campaign.id][1], Kept::Entry(id, moved.into()));
+    let mut reopened = lookup_in(load(&campaign), &campaign);
+    reopened.restore_recent(&saved);
+    assert_eq!(recent(&reopened), ["Pier.md", moved, "Wolf copy.md", "Wolf.md", "Bay.md"]);
+}
+
 /// More notes than one frame may read, so each answer comes later.
 #[test]
 fn a_late_answer_opens_only_what_the_dm_still_asks_for() {
