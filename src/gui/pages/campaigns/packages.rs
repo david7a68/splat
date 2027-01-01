@@ -58,8 +58,13 @@ pub(crate) fn render(
         let choose = error.can_choose_folder();
         let path = RestorePath::of(&root.app.campaigns, active.id);
         let (words, write) = match &path {
-            RestorePath::Occupied(path) if restore => {
-                (crate::content_workspace::occupied_campaign_path(path), None)
+            RestorePath::Occupied(path) if choose => {
+                let mut words = crate::content_workspace::occupied_campaign_path(path);
+                if !restore {
+                    words.push('\n');
+                    words.push_str(error.message());
+                }
+                (words, None)
             }
             RestorePath::Held(path) if restore => {
                 let words = format!(

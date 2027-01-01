@@ -102,7 +102,7 @@ enum FileIssue {
     #[default]
     Other,
     Missing {
-        occupied: bool,
+        occupied: Option<String>,
     },
     Check(String),
 }
@@ -125,9 +125,9 @@ enum Pending {
 impl Fault {
     fn new(campaign: &Campaign, error: &CampaignReadError) -> Self {
         let file = if error.can_choose_folder() {
-            FileIssue::Missing {
-                occupied: matches!(error, CampaignReadError::Occupied),
-            }
+            let occupied =
+                matches!(error, CampaignReadError::Occupied).then(|| "Campaign.md".into());
+            FileIssue::Missing { occupied }
         } else if let Some(repair) = error.repair() {
             FileIssue::Check(repair.path.clone())
         } else {
@@ -1107,10 +1107,11 @@ impl Campaigns {
             .is_some_and(|fault| matches!(fault.file, FileIssue::Missing { .. }))
     }
 
-    pub fn restore_path_occupied(&self, id: Uuid) -> bool {
-        self.manifest_errors
-            .get(&id)
-            .is_some_and(|fault| matches!(fault.file, FileIssue::Missing { occupied: true }))
+    pub fn occupied_restore_path(&self, id: Uuid) -> Option<&str> {
+        match &self.manifest_errors.get(&id)?.file {
+            FileIssue::Missing { occupied } => occupied.as_deref(),
+            _ => None,
+        }
     }
 
     fn answered(&mut self, id: Uuid) {
@@ -1121,13 +1122,16 @@ impl Campaigns {
 
     fn remember_fault(&mut self, campaign: &Campaign, mut fault: Fault) {
         self.answered(campaign.id);
-        // The folder reader knows whether Campaign.md was taken. A held copy can have
-        // a different destination. Check that one once, when the answer arrives.
-        if let FileIssue::Missing { occupied } = &mut fault.file
-            && let Some(path) = self.held_path(campaign.id)
-            && path != "Campaign.md"
-        {
-            *occupied = matches!(campaign.path.join(path).try_exists(), Ok(true));
+        // An error in another note can hide a plain note at the restore path.
+        // Check the actual destination once, when either reader answers.
+        if let FileIssue::Missing { occupied } = &mut fault.file {
+            let path = self
+                .held_path(campaign.id)
+                .unwrap_or_else(|| "Campaign.md".into());
+            if occupied.as_ref() != Some(&path) {
+                *occupied =
+                    matches!(campaign.path.join(&path).try_exists(), Ok(true)).then_some(path);
+            }
         }
         self.manifest_errors.insert(campaign.id, fault);
     }
