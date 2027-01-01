@@ -1118,6 +1118,21 @@ fn controls<V: Host>(
         .child(fit);
     let sample = kit::scroll_column("g-directions-form", form).tracked(&gallery.directions_scroll);
     let page = page.child(div().max_w(theme::READER_MEASURE).h(px(240.)).child(sample));
+    let mut route = String::from(
+        "| Day | Departure | Destination | Travelling time | Distance | Night watch |\n|---|---|---|---|---|---|\n",
+    );
+    for day in 1..=12 {
+        route.push_str(&format!(
+            "| {day} | West gate | Old mill | 4 hours | 12 miles | Mira |\n"
+        ));
+    }
+    let route = kit::scroll_column("g-route", kit::markdown("g-route-table", route)).reading();
+    let page = page.child(
+        div()
+            .w(theme::PANEL_MIN_WIDTH)
+            .h(theme::L * 12.)
+            .child(route),
+    );
     let dialog = if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

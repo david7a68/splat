@@ -5125,6 +5125,20 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             assert!(tables[0].size.width > measure && tables[1].size.width <= measure);
         }
         shell.capture(&name);
+        if w == 960. && h == 640. {
+            shell.click("Markdown");
+            let row = TABLE.lines().nth(2).unwrap();
+            let long = shell
+                .library_draft()
+                .replace(row, &format!("{row}\n").repeat(40));
+            shell.click("Markdown editor");
+            shell.press("ctrl-a");
+            shell.insert_text(&long);
+            shell.click("Read");
+            let column = shell.read(|root| root.pages.library.scroll.clone());
+            crate::gui::pages::reader::tests::drag_table(&mut shell, &column, "9th");
+            shell.capture_step("library-table-last-column");
+        }
     }
 }
 

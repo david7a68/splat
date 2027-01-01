@@ -684,22 +684,26 @@ pub fn row_rule() -> gpui::Div {
         .bg(colors().hairline)
 }
 
-#[derive(IntoElement)]
-pub struct Sideways {
+/// A table keeps the first column fixed. Its moving columns and the bar
+/// under the visible rows share this handle.
+pub(super) struct Sideways {
     id: ElementId,
-    content: AnyElement,
+    handle: ScrollHandle,
 }
 
-pub fn sideways(id: impl Into<ElementId>, content: impl IntoElement) -> Sideways {
-    Sideways {
-        id: id.into(),
-        content: content.into_any_element(),
-    }
+pub(super) fn sideways(id: ElementId, window: &mut Window, cx: &mut App) -> Sideways {
+    let handle = offset(&id, window, cx);
+    Sideways { id, handle }
 }
 
-impl RenderOnce for Sideways {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let handle = offset(&self.id, window, cx);
+impl Sideways {
+    pub(super) fn columns(
+        &self,
+        content: impl IntoElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let handle = self.handle.clone();
         let (before, after) = takes_asks(&handle, gpui::Axis::Horizontal);
         div()
             .id((self.id.clone(), "frame"))
@@ -721,11 +725,28 @@ impl RenderOnce for Sideways {
                     // A step with no sideways part is the page's: GPUI would else turn it sideways.
                     .restrict_scroll_to_axis()
                     .track_scroll(&handle)
-                    .child(div().flex_none().min_w_full().child(self.content)),
+                    .child(div().flex_none().min_w_full().child(content)),
             )
             .child(after)
             // Takes a sideways step first, so the page never also turns it into a step down.
             .child(ScrollableMask::new(gpui::Axis::Horizontal, &handle))
-            .map(|frame| barred(frame, &self.id, &Bar::new(&handle), gpui::Axis::Horizontal))
+    }
+
+    /// Only the moving columns take a drag, even when the lane spans the table.
+    pub(super) fn bar(&self, left: Pixels) -> impl IntoElement + use<> {
+        let view = self.handle.bounds();
+        let area = div()
+            .id((self.id.clone(), "bar"))
+            .absolute()
+            .left(view.left() - left)
+            .top_0()
+            .h_full()
+            .w(view.size.width);
+        barred(
+            area,
+            &self.id,
+            &Bar::new(&self.handle),
+            gpui::Axis::Horizontal,
+        )
     }
 }

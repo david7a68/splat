@@ -2007,7 +2007,7 @@ pub(crate) fn read(shell: &mut Shell, name: &str) {
 }
 
 /// Each kind of entry prints its facts as the book does, and each result has two lines.
-fn entry_looks(shell: &mut Shell) {
+fn entry_looks(shell: &mut Shell) -> usize {
     use crate::gui::pages::reader::tests::rest_pointer;
     for (point, name, facts) in [
         (
@@ -2037,6 +2037,19 @@ fn entry_looks(shell: &mut Shell) {
         first.top() - title.bottom() < MIN_TARGET,
         "{title:?} {first:?}"
     );
+    // Each level in the Wizard table has one proficiency bonus.
+    let levels = shell
+        .visible_words()
+        .filter(|word| matches!(word.as_str(), "+2" | "+3" | "+4" | "+5" | "+6"))
+        .count();
+    if shell.size() == gpui::size(gpui::px(1200.), gpui::px(800.)) {
+        let column = shell.update(|root, _, _| {
+            let id = root.app.lookup.current_id().unwrap();
+            root.pages.lookup.jump.scroll(id)
+        });
+        crate::gui::pages::reader::tests::drag_table(shell, &column, "Level 9 Slots");
+        shell.capture_step("lookup-wizard-last-column");
+    }
     // The actions start at the edge of the title, and the picture stays clear of the scroll bar.
     let art = tempfile::tempdir().unwrap();
     let picture = image::DynamicImage::new_rgb8(4, 4);
@@ -2100,6 +2113,7 @@ fn entry_looks(shell: &mut Shell) {
         assert_eq!(count > 0, shown, "{words}: {count}");
     }
     shell.press("escape");
+    levels
 }
 
 /// An action prints the paragraph of its note: the links in it open what they name, and a numbered
@@ -2212,14 +2226,19 @@ fn whole_rules_and_party_member_layout() {
             "the copy's words stay out"
         );
         shell.capture_step("lookup-rules__04-hero");
-        entry_looks(shell);
+        let levels = entry_looks(shell);
         read(shell, "Kestrel Dunmoor");
         let skills = (0..18).filter(|at| {
             let row = shell.bounds(&format!("lookup-skill-row-{at}"));
             whole(shell, row)
         });
-        (rules, skills.count())
+        ((rules, skills.count()), levels)
     });
+    let levels = views.map(|view| view.1);
+    assert!(levels.minimum < levels.narrow && levels.compact < levels.desktop);
+    assert!(levels.desktop < levels.tall);
+    assert_eq!((levels.tall, levels.full_4k), (20, 20));
+    let views = views.map(|view| view.0);
     for (which, small, large) in [
         ("height at 960", &views.minimum, &views.narrow),
         ("height at 1920", &views.desktop, &views.tall),
