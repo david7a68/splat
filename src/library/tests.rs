@@ -3620,6 +3620,61 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
 }
 
 #[test]
+fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
+    let mut bench = Bench::new(&[]);
+    let wolf = patch_fields(&note_text("Ash Wolf", "creature", None),
+        &[("splat_key", Some("test:creatures/wolf".into()))]).unwrap();
+    let original = note_id(&wolf).unwrap();
+    bench.write("Cinder Wolf.md", &wolf);
+    let copy = bench.dir.path().join("copy");
+    fs::create_dir(&copy).unwrap();
+    for name in ["Package.md", "Cinder Wolf.md"] {
+        fs::copy(bench.file(name), copy.join(name)).unwrap();
+    }
+    let local = note_text("My wolf", "creature", None);
+    outside::create(bench.campaign.path.join("Ash Wolf.md"), &local).unwrap();
+    let fight = bench.campaign.path.join("East/Bridge.md");
+    let other = bench.campaign.path.join("West/Bridge.md");
+    let file = |rows: &str| format!(
+        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Bridge\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{rows}\nA story about [[Cinder Wolf]].\n",
+        Uuid::new_v4()
+    );
+    let own = "| enemies | 2 | [[Ash Wolf]] | Grey | HP +5 | Sleeps |\n";
+    let before = file(&format!("{own}| enemies | 1 | [[Cinder Wolf#Den\\|the stranger]] | | | |\n"));
+    let unrelated = file(own);
+    outside::create(&fight, &before).unwrap();
+    outside::create(&other, &unrelated).unwrap();
+    let group = bench.campaign.path.join("Pack.md");
+    let label = "the only wolf that knows the ford";
+    let key = format!("[{label}](splat:test:creatures/wolf)");
+    let pack = format!(
+        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Pack\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | {key} | Grey | HP +5 | Hides |\n",
+        Uuid::new_v4()
+    );
+    outside::create(&group, &pack).unwrap();
+    bench.watch();
+    let all = Catalogue::load(bench.campaigns.modules(), Some(&bench.campaign)).unwrap();
+    assert_eq!(all.links().resolve("[[Ash Wolf]]", |_| true).unwrap(), note_id(&local).unwrap());
+    assert_eq!(all.links().resolve("[[Cinder Wolf]]", |_| true).unwrap(), original);
+    bench.library.set_package_path(&copy.display().to_string());
+    bench.library.add_package_folder(&mut bench.campaigns);
+    bench.library.register_copied_package(&mut bench.campaigns);
+    let copied = note_id(&fs::read_to_string(copy.join("Cinder Wolf.md")).unwrap()).unwrap();
+    assert_ne!(original, copied);
+    bench.press_offer();
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    assert_eq!(read(&other), unrelated, "The campaign filename wins over a package title");
+    assert_eq!(read(&fight), before.replace("[[Cinder Wolf#Den\\|the stranger]]",
+        &format!("[[{copied}#Den\\|the stranger]] %% splat id={copied} %%")));
+    assert_eq!(read(&group), pack.replace(&key, &format!("[[{copied}\\|{label}]] %% splat id={copied} %%")));
+    fs::write(&other, format!("{unrelated}More notes.\n")).unwrap();
+    assert_eq!(bench.undo("Undo source change"), None);
+    assert_eq!(read(&fight), before);
+    assert_eq!(read(&group), pack);
+    assert_eq!(read(&other), format!("{unrelated}More notes.\n"));
+}
+
+#[test]
 fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let mut bench = Bench::new(&["Ash"]);
     bench.write("Wolf.md", note_text("Wolf", "creature", None));
@@ -3731,6 +3786,11 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     );
     assert_eq!(read(&file), whole);
 
+    // Both this package and the built-in rules have Wolf.md. Use the
+    // roster's saved ID to say which Wolf the source switch must follow.
+    let original = note_id(&bench.read("Wolf.md")).unwrap();
+    let named = format!("[[Wolf]] %% splat id={original} %%");
+    fs::write(&fight, read(&fight).replace("[[Wolf]]", &named)).unwrap();
     // The copy takes the encounters, and each Undo gives them back.
     let copy = bench.dir.path().join("copy");
     fs::create_dir(&copy).unwrap();
@@ -3780,6 +3840,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Pack\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [[Wolf]] | | | |\n",
         Uuid::new_v4()
     );
+    let group = group.replace("[[Wolf]]", &named);
     outside::create(&pack, &group).unwrap();
     let files = bench.files();
     for one_undo in [false, true] {

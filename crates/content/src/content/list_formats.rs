@@ -1327,6 +1327,52 @@ fn resolved_link(target: &Entry, reference: &Value, table: bool) -> String {
     shown
 }
 
+/// Redirect just the creature cells. Resolving a clone keeps the reader's
+/// choice (including a backup ID) separate from the DM's exact link text.
+/// A source switch must not fill in slot keys, HP or other untouched cells.
+pub fn redirect_creatures(
+    text: &str,
+    entries: &formats::Readable,
+    mut redirect: impl FnMut(Option<Uuid>, Option<&str>) -> Result<Option<Value>, String>,
+) -> Result<String, String> {
+    let mut expected = Entry::parse("note.md", text)?;
+    let group = expected.kind == "encounter_group";
+    let Some(owned) = owned_table(text, group) else { return Ok(text.into()) };
+    let mut resolved = expected.clone();
+    resolve(&mut resolved, entries, text);
+    let key = model_key(group);
+    let list = if group { "members" } else { "roster" };
+    let members = super::sequence(&resolved.fields[key], list);
+    if members.len() != owned.table.rows.len() {
+        return Err("Repair flagged table rows before saving this list.".into());
+    }
+    let mut edits = Vec::new();
+    for (at, (row, member)) in owned.table.rows.iter().zip(members).enumerate() {
+        if member.get("party_slot").is_some() || member.get("creature").is_none() {
+            continue;
+        }
+        let target = &member["creature"];
+        let old = target["id"].as_str().or_else(|| target["key"].as_str());
+        let id = old.and_then(|raw| entries.identity(raw));
+        let value = &mut expected.fields[key][list][at]["creature"];
+        if let Some(next) = redirect(id, value["link"].as_str())? {
+            let place = owned.cell(row, Column::Creature).ok_or("Creature cell not found")?;
+            edits.push((place.range.clone(), cell(&show_reference(&next))));
+            *value = next;
+        }
+    }
+    if edits.is_empty() {
+        return Ok(text.into());
+    }
+    let mut after = text.to_owned();
+    apply(&mut after, edits);
+    let checked = Entry::parse("note.md", &after)?;
+    if *checked.fields != *expected.fields || checked.flags != expected.flags {
+        return Err("Edit changed another value. The file was kept.".into());
+    }
+    Ok(after)
+}
+
 pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
     let text = &*crate::normalise_line_endings(text);
     let entry = Entry::parse("note.md", text)?;

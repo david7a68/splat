@@ -618,41 +618,70 @@ impl NewIdentities {
     /// has their names, and the files that cannot be read.
     pub fn use_in_rosters(
         &self,
-        copy: &Path,
+        copy: &Module,
         campaign: &Campaign,
+        modules: &[Module],
         may_change: impl FnOnce(&[PathBuf]) -> Result<(), String>,
     ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
-        let copy = package_without_campaign(copy)?;
-        let there: BTreeSet<_> = copy.entries.iter().map(|entry| entry.id).collect();
-        let made = self.redirects.replacements.iter();
-        let gone = made.filter(|(_, id)| !there.contains(id));
-        let gone: Vec<_> = gone.map(|(old, id)| (&self.redirects.readable.entry(*old).unwrap().path, id.to_string())).collect();
-        let folder = campaign.read_folder()?;
+        let copied = package_without_campaign(&copy.path)?;
+        let mut manifests = copied.entries.iter().filter(|entry| entry.kind == "package");
+        if manifests.next().map(|entry| entry.id) != Some(copy.id) || manifests.next().is_some() {
+            return Err("Check Package.md in the copy. Nothing was changed.".into());
+        }
+        let original = self.redirects.replacements.iter().find_map(|(&old, &new)| (new == copy.id).then_some(old));
+        let original = original.ok_or("Check the original package before changing encounters.")?;
+        // Read the names as they stood without the new package. Each file in
+        // the copy can have exactly the same title and path as its original.
+        let catalogue = Catalogue::load(modules, Some(campaign))?;
+        let original_entries = catalogue.entries.values().filter(|item| item.owner != copy.id
+            && matches!(item.entry.kind.as_str(), "creature" | "world"));
+        let entries = content::formats::Readable::new(original_entries.map(|item| &item.entry));
+        let folder = catalogue.campaign_files.as_ref().ok_or("Check the campaign folder.")?;
         let (mut files, mut names) = (Vec::new(), Vec::new());
+        let mut unread: Vec<_> = folder.errors.iter().map(|error| error.path.clone()).collect();
         for entry in &folder.entries {
-            if ["encounter", "encounter_group"].contains(&&*entry.kind) {
-                let before = copy_source(&folder, entry)?;
-                let after = self.redirects.apply(&before)?;
-                if before != after {
-                    if let Some((path, _)) = gone.iter().find(|(_, id)| after.contains(id)) {
-                        return Err(format!(
-                            "Splat cannot find {path} in the copy, and {} needs it. Nothing was changed.",
-                            entry.name
-                        ));
-                    }
-                    names.push(entry.name.clone());
-                    files.push((campaign.path.clone(), entry.path.clone(), before, after));
+            if !matches!(entry.kind.as_str(), "encounter" | "encounter_group") {
+                continue;
+            }
+            let before = copy_source(folder, entry)?;
+            if entry.flags.iter().any(|flag| flag.kind != content::layout::FlagKind::CreatureNotFound) {
+                unread.push(entry.path.clone());
+                continue;
+            }
+            let mut unresolved = false;
+            let after = content::list_formats::redirect_creatures(&before, &entries, |old, raw| {
+                let Some(old) = old else {
+                    unresolved = true;
+                    return Ok(None);
+                };
+                let Some(&id) = self.redirects.replacements.get(&old) else { return Ok(None) };
+                let found = &catalogue.entries[&old];
+                if found.owner != original || found.entry.kind != "creature" || catalogue.claimed.contains_key(&old) {
+                    return Ok(None);
                 }
+                let there = catalogue.entries.get(&id);
+                if !there.is_some_and(|item| item.owner == copy.id && item.entry.kind == "creature")
+                    || catalogue.claimed.contains_key(&id)
+                {
+                    let path = &found.entry.path;
+                    return Err(format!("Splat cannot find {path} in the copy, and {} needs it. Nothing was changed.", entry.path));
+                }
+                Ok(Some(EntryRef::redirected(id, raw).value()))
+            }).map_err(|why| format!("{}: {why}", entry.path))?;
+            if unresolved {
+                unread.push(entry.path.clone());
+            } else if before != after {
+                names.push(entry.name.clone());
+                files.push((campaign.path.clone(), entry.path.clone(), before, after));
             }
         }
-        let unread = folder.errors.iter().map(|error| error.path.clone());
         let paths: Vec<_> = files
             .iter()
             .map(|(root, path, ..)| root.join(path))
             .collect();
         may_change(&paths)?;
         campaign.check_files(paths.iter().map(PathBuf::as_path))?;
-        Ok((ContentEdits::write(files)?, names, unread.collect()))
+        Ok((ContentEdits::write(files)?, names, unread))
     }
 }
 
@@ -3870,17 +3899,37 @@ impl Rewrite<'_> {
                     }
                 }
                 ("splat_world", world) => self.redirect_world(world),
+                ("splat_encounter" | "splat_encounter_group", _) => continue,
                 _ => self.replace(&mut updated)?,
             }
             if updated != *value {
                 changes.push((key, Some(updated)));
             }
         }
-        let updated = content::formats::patch_model(text, &changes)?;
+        let mut updated = content::formats::patch_model(text, &changes)?;
+        let roster = matches!(entry.kind.as_str(), "encounter" | "encounter_group");
+        if roster {
+            updated = content::list_formats::redirect_creatures(&updated, self.entries, |old, raw| {
+                Ok(old.and_then(|id| self.replacement(id)).map(|id| EntryRef::redirected(id, raw).value()))
+            })?;
+        }
         let Some((front, body)) = crate::session_notes::split_note(&updated) else {
             return Ok(updated);
         };
-        Ok(format!("{front}{}", crate::world::redirect_links(body, body_target)))
+        // The same wiki link can mean something else in prose. Never run the
+        // prose resolver over a creature cell that the table reader kept.
+        let table = roster.then(|| content::list_formats::owned_table(body, entry.kind == "encounter_group")).flatten();
+        let mut cells = table.iter().flat_map(|owned| {
+            owned.table.rows.iter().filter_map(move |row| owned.cell(row, content::list_formats::Column::Creature))
+        }).peekable();
+        let body = crate::world::redirect_links_at(body, |at, target| {
+            while cells.next_if(|cell| cell.range.end <= at).is_some() {}
+            if cells.peek().is_some_and(|cell| cell.range.contains(&at)) {
+                return None;
+            }
+            body_target(target)
+        });
+        Ok(format!("{front}{body}"))
     }
 }
 

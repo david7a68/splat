@@ -692,7 +692,7 @@ impl Library {
             copied
                 .copy
                 .notes
-                .use_in_rosters(&copied.copy.module.path, &campaign, |files| {
+                .use_in_rosters(&copied.copy.module, &campaign, campaigns.modules(), |files| {
                     self.may_change(files)
                 })?;
         let words = match names.len() {
