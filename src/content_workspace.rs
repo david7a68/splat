@@ -644,13 +644,12 @@ impl NewIdentities {
             .iter()
             .find_map(|(&old, &new)| (new == copy.id).then_some(old));
         let original = original.ok_or("Check the original package before changing encounters.")?;
-        // Read the names as they stood without the new package. Each file in
-        // the copy can have exactly the same title and path as its original.
         let catalogue = Catalogue::load(modules, Some(campaign))?;
+        let links = catalogue.links();
         let original_entries = catalogue.entries.values().filter(|item| {
             item.owner != copy.id && matches!(item.entry.kind.as_str(), "creature" | "world")
         });
-        let entries = content::formats::Readable::new(original_entries.map(|item| &item.entry));
+        let before_copy = content::formats::Readable::new(original_entries.map(|item| &item.entry));
         let folder = catalogue
             .campaign_files
             .as_ref()
@@ -675,12 +674,16 @@ impl NewIdentities {
                 continue;
             }
             let mut unresolved = false;
-            let source = RosterSource::Catalogue(&entries);
-            let after = content::list_formats::redirect_creatures(&before, source, |old, raw| {
-                let Some(old) = old.and_then(|raw| entries.identity(raw)) else {
-                    // Names resolve without the copy. An explicit ID or key
-                    // can already refer to it in another row of this roster.
-                    let copied = old.and_then(|raw| catalogue.links().identity(raw));
+            let source = RosterSource::Catalogue(links);
+            let after = content::list_formats::redirect_creatures(&before, source, |now, raw| {
+                // The copy can make a name ambiguous. Try it without the copy only
+                // when the full reader found neither a match nor a saved ID or key.
+                let previous = match now {
+                    Some(identity) => before_copy.identity(identity),
+                    None => raw.and_then(|name| before_copy.resolve(name, |_| true).ok()),
+                };
+                let Some(old) = previous else {
+                    let copied = now.and_then(|identity| links.identity(identity));
                     unresolved |= !copied.is_some_and(|id| {
                         let item = &catalogue.entries[&id];
                         item.owner == copy.id

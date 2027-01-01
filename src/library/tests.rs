@@ -3765,6 +3765,11 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     let waiting =
         file("| enemies | 1 | [[Pine Wolf]] | | | |\n| enemies | 1 | [[Cinder Wolf]] | | | |\n");
     outside::create(&ambiguous, &waiting).unwrap();
+    let malformed = bench.campaign.path.join("South/Bridge.md");
+    let bad_count = file(
+        "| enemies | 2d4 | [[Cinder Wolf]] | | | Ask [[Cinder Wolf]] |\n| enemies | 1 | [[Cinder Wolf]] | | | |\n",
+    );
+    outside::create(&malformed, &bad_count).unwrap();
     let group = bench.campaign.path.join("Pack.md");
     let label = "the only wolf that knows the ford";
     let key = format!("[{label}](splat:test:creatures/wolf)");
@@ -3788,6 +3793,12 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     bench.library.register_copied_package(&mut bench.campaigns);
     let copied = note_id(&fs::read_to_string(copy.join("Cinder Wolf.md")).unwrap()).unwrap();
     assert_ne!(original, copied);
+    // Without the copy, this filename matches only the original. Keep the saved copy's row.
+    let saved =
+        format!("| enemies | 1 | [[Cinder Wolf]] %% splat id={copied} %% | Red | | Waits |\n");
+    let before = before.replace(own, &format!("{own}{saved}"));
+    assert!(before.contains(&saved));
+    fs::write(&fight, &before).unwrap();
     bench.press_offer();
     let read = |path: &Path| fs::read_to_string(path).unwrap();
     assert_eq!(
@@ -3796,6 +3807,18 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
         "The campaign filename wins over a package title"
     );
     assert_eq!(read(&ambiguous), waiting, "An ambiguous roster stays whole");
+    assert_eq!(
+        read(&malformed),
+        bad_count,
+        "A malformed roster stays whole"
+    );
+    assert!(
+        bench
+            .library
+            .acts
+            .newest_first()
+            .any(|act| act.words.contains("South/Bridge.md"))
+    );
     assert!(
         bench
             .library
@@ -4167,6 +4190,11 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             fs::write(&fight, &mixed).unwrap();
             bench.press_offer();
             assert_ne!(read(&fight), mixed);
+            assert_eq!(
+                read(&fight),
+                mixed.replace(&named, &format!("[[{wolf}\\|Wolf]] %% splat id={wolf} %%"))
+            );
+            let registered = bench.campaigns.modules().to_owned();
             let after = bench.files();
             assert!(
                 bench
@@ -4174,6 +4202,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
                     .is_some_and(|why| why.contains("Bridge.md"))
             );
             assert_eq!(bench.files(), after);
+            assert_eq!(bench.campaigns.modules(), registered);
             assert_eq!(bench.undo("Undo source change"), None);
             assert_eq!(read(&fight), mixed);
             fs::write(&fight, &before).unwrap();
