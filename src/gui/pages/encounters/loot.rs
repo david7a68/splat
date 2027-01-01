@@ -1303,9 +1303,9 @@ fn find_table(
     let panel = kit::v_flex().gap(XS).children(cancel).child(field);
     let panel = panel.children(none);
     let mut choices = kit::v_flex().gap(XS);
-    let labels = crate::timeline::checks::table_labels(rows.iter().copied());
-    for (at, (table, label)) in rows.into_iter().zip(labels).enumerate() {
+    for (at, table) in rows.into_iter().enumerate() {
         let key = table.key.clone();
+        let label = crate::timeline::checks::table_label(&catalogue.sources.tables, table);
         let label = format!("{label} · {}", table.dice);
         let button = kit::Button::quiet(list.id(&format!("choice:{key}")), label)
             .name(format!("Choose {key}"))

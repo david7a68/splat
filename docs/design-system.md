@@ -4190,8 +4190,10 @@ Leave room for the added item’s name. Keep that detail in the names read
 aloud, the added line and the results of adding and removing it. Keep Add beside the name and detail.
 `Participants` brings both back.
 
-The list of tables starts with the keyboard in its search. A row says the last heading above the table, or
-the name of the file, and the dice. Two equal names add the file and the key (`table_labels`), which are in each hint. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
+The list of tables starts with the keyboard in its search. Search and suggestions match the key or
+the visible name (the last heading above the table, or the file name). A row gives that name and the dice.
+Tables with the same name in the campaign also show the file and key, even on separate pages or
+after a search. Each hint gives the file and key. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
 time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
 another table and a roll now, which replaces only that line. If the line goes away or changes, keep the results
 for review and offer `Add to loot`, even when another line has the same words. A

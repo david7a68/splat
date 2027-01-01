@@ -5123,6 +5123,15 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.click("Roll on a table for the encounter");
     shell.expect_focus("Find a roll table");
     shell.type_text("gem");
+    shell.expect_unclipped("Choose gems");
+    shell.expect_no_target("Choose hoard", "only the gems key matches");
+    assert!(
+        shell
+            .drawn_words()
+            .iter()
+            .any(|(words, _)| words == "Treasure · Treasure.md · gems · 1d4"),
+        "the other Treasure table still has the same name outside the search"
+    );
     shell.press("tab");
     shell.expect_focus("Clear table search");
     shell.press("enter");
@@ -5141,6 +5150,12 @@ fn the_loot_field_says_what_its_keys_do() {
         assert!(shown, "{table}: {drawn:?}");
     }
     shell.capture("loot-field-keys__03-tables__1200x1400");
+    shell.type_text("treASURE");
+    shell.expect_unclipped("Choose gems");
+    shell.expect_unclipped("Choose hoard");
+    shell.press("enter");
+    shell.expect_unclipped("Choose a different roll table");
+    shell.expect_words("Treasure.md");
 }
 
 /// In a wide window a list of loot has the room of the stat block, which comes back with the
