@@ -128,9 +128,25 @@ pub fn reveal(list: &ListState, row: usize) {
 pub fn measured_column(
     id: impl Into<ElementId>,
     state: &ListState,
+    row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> impl IntoElement {
+    measured_rows(id, state, None, row)
+}
+
+pub(super) fn measured_rows(
+    id: impl Into<ElementId>,
+    state: &ListState,
+    hold: Option<usize>,
     mut row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> impl IntoElement {
-    let requested = std::rc::Rc::new(std::cell::Cell::new(None));
+    // After narrowing, even a previously visible row can be beyond the measured
+    // range. Start there and let GPUI measure back up to its old position.
+    let anchor = hold.and_then(|at| {
+        let was = state.bounds_for_item(at)?;
+        let view = state.viewport_bounds();
+        (was.top() >= view.top() && was.bottom() <= view.bottom()).then_some((at, was.top()))
+    });
+    let requested = Rc::new(Cell::new(None));
     let collect = requested.clone();
     let rows = gpui::list(state.clone(), move |at, window, cx| {
         let collect = collect.clone();
@@ -138,11 +154,21 @@ pub fn measured_column(
             .relative()
             .w_full()
             .child(row(at, window, cx))
-            .child(super::on_prepaint(move |_, window, cx| {
+            .child(super::on_prepaint(move |bounds, window, cx| {
                 if let Some(target) = window.take_autoscroll() {
                     let align = super::focus::take_page_ask(target, window, cx)
                         .unwrap_or(super::reveal::Align::Least);
                     collect.set(Some((target, align)));
+                }
+                if let Some((_, top)) = anchor.filter(|(row, _)| *row == at) {
+                    // Ask GPUI for the space above the row, up to its previous top.
+                    let view = window.content_mask().bounds;
+                    let top = top.min(view.bottom() - bounds.size.height).max(view.top());
+                    if top > bounds.top() {
+                        let mut target = bounds;
+                        target.origin.y -= top - view.top();
+                        window.request_autoscroll(target);
+                    }
                 }
             }))
             .into_any_element()
@@ -161,10 +187,21 @@ pub fn measured_column(
         bar: bar.state.clone(),
         list: move |room| rows.pb(room).into_any_element(),
     };
+    let before = state.clone();
     div()
         .id(column_id(&id))
         .size_full()
         .min_h_0()
+        .children(anchor.map(|(at, _)| {
+            super::on_prepaint(move |now, _, _| {
+                if now.size.width + EDGE_ROOM < before.viewport_bounds().size.width {
+                    before.scroll_to(gpui::ListOffset {
+                        item_ix: at,
+                        offset_in_item: Pixels::ZERO,
+                    });
+                }
+            })
+        }))
         .child(ring_room(list))
         .child(super::on_prepaint(move |_, window, cx| {
             let Some((target, align)) = requested.take() else {

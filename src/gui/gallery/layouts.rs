@@ -147,6 +147,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
                     title.clone(),
                 )
                 .bind(&row_keys, at, cx.weak_entity())
+                .menu_after_content()
                 .selected(samples.selected == index)
                 .child(kit::body_text(title).flex_none())
                 .children((index == 0).then(|| {

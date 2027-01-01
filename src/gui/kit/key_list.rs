@@ -1470,6 +1470,7 @@ impl<V: 'static> Keys<V> {
                 end = end.child(copied.rounded(RADIUS_CONTROL).bg(c.raised));
             }
             let shows = |id: &&SharedString| keys.menus.as_ref().is_some_and(|shows| shows(id));
+            let mut menu_button = None;
             if let (Some(id), Some(subject)) = (object.as_ref().filter(shows), &row.name) {
                 let menu = gesture(id, Menu);
                 let mid = menu_id(&list_id, id);
@@ -1499,11 +1500,14 @@ impl<V: 'static> Keys<V> {
                 } else {
                     c.hover
                 };
-                let slot = slot.flex().items_center().h_full().rounded(RADIUS_CONTROL);
-                end = end.child(slot.bg(ground));
+                let slot = slot.flex().items_center().rounded(RADIUS_CONTROL);
+                menu_button = Some(slot.bg(ground));
             }
             let due = ring && super::focus::due(&focus, window, cx);
-            let row = (row.draw)(stop.then(|| (focus.clone(), due)));
+            let row = (row.draw)(stop.then(|| (focus.clone(), due)), &mut menu_button);
+            if let Some(button) = menu_button {
+                end = end.child(button.h_full());
+            }
             let refusal = refused
                 .as_ref()
                 .filter(|(id, ..)| ring && object.as_ref() == Some(id));
@@ -1797,12 +1801,22 @@ impl<V: 'static> Keys<V> {
         {
             list.reveal(row);
         }
+        // Only the frame that opens the reader owns the chosen row's position.
+        let hold = list
+            .active
+            .filter(|_| {
+                list.open.is_none()
+                    && self.start.is_some()
+                    && self.start == list.active_id
+                    && matches!(self.follow, Follow::Pause(_))
+            })
+            .map(|at| list.line_for(at));
         let stop = list
             .shown()
             .or_else(|| self.tab_row(view, None)(top..self.count));
         let decorate = self.decorate(&id, view, cx);
         let rows =
-            super::virtual_list::measured_column(id.clone(), state, move |at, window, cx| {
+            super::virtual_list::measured_rows(id.clone(), state, hold, move |at, window, cx| {
                 let mut cell = |at| decorate(at, row(at, window, cx), stop, window, cx);
                 let Some(line) = columns.as_ref().and_then(|lines| lines.get(at)) else {
                     return cell(at);
