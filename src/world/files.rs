@@ -1148,7 +1148,7 @@ impl Files {
         let list = moved.links.report.list();
         let (words, now, mut undone) = (moved.words(), object.clone(), false);
         let redo = if moved.retitle.is_some() {
-            design::acts::Redo::copy(path_and_stem(&moved.to).1)
+            design::acts::Redo::retry(path_and_stem(&moved.to).1)
         } else {
             design::acts::Redo::NoWords
         };
@@ -1167,7 +1167,11 @@ impl Files {
                         &note,
                         &moved.to,
                         moved.retitle,
-                        "Redo",
+                        if moved.retitle.is_some() {
+                            "Redo"
+                        } else {
+                            "Rename"
+                        },
                     )?;
                     files.follow_move(&campaign, [from, id], &moved);
                     files.say_kept(now.clone(), &moved.links.report);

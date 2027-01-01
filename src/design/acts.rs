@@ -127,10 +127,11 @@ impl RedoWords {
             .map_or(why.as_str(), |(s, _)| s);
         if repair.ends_with(" try again.") || repair.ends_with("Try again.") {
             why.insert_str(repair.len() - " again.".len(), " Redo");
-            why.push_str(" You can also copy the text from Recent actions.");
-        } else {
+        } else if !repair.ends_with("try Redo again.") {
             why.push_str(" Try Redo again or copy the text from Recent actions.");
+            return;
         }
+        why.push_str(" You can also copy the text from Recent actions.");
     }
 }
 
