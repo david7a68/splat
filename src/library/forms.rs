@@ -688,13 +688,12 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return Ok(());
         };
-        let (edits, names, unread) =
-            copied
-                .copy
-                .notes
-                .use_in_rosters(&copied.copy.module, &campaign, campaigns.modules(), |files| {
-                    self.may_change(files)
-                })?;
+        let (edits, names, unread) = copied.copy.notes.use_in_rosters(
+            &copied.copy.module,
+            &campaign,
+            campaigns.modules(),
+            |files| self.may_change(files),
+        )?;
         let words = match names.len() {
             0 if !unread.is_empty() => "No encounter or group changed.".to_owned(),
             0 => "No encounter or group uses the entries of the original package.".to_owned(),
@@ -719,7 +718,10 @@ impl Library {
         // The original offer belongs to this registration. While its switch
         // stands, only Undo can put back the sources needed for another try.
         let owner = package_object(id);
-        let offer = self.acts.newest_first().find(|act| act.object == owner)
+        let offer = self
+            .acts
+            .newest_first()
+            .find(|act| act.object == owner)
             .and_then(|act| Some((act.id, act.offers.first()?.clone())));
         if let Some((_, (label, _))) = &offer {
             self.acts.withdraw(&owner, label);
@@ -751,9 +753,12 @@ impl Library {
             },
         );
         if let Some(unread) = unread {
-            self.acts.warn(unread_object(id), format!(
-                "{unread} After repair, choose Undo source change. Then use the copy again."
-            ));
+            self.acts.warn(
+                unread_object(id),
+                format!(
+                    "{unread} After repair, choose Undo source change. Then use the copy again."
+                ),
+            );
         }
         Ok(())
     }

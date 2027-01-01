@@ -2164,7 +2164,8 @@ impl Library {
         self.may_change(&files)?;
         self.check_file_owners(&files)?;
         let index = ContentIndex::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
-        let made = Rc::new(plan.save_linked(&source.entry, &path, &note.text, &catalogue, &index)?);
+        let made =
+            Rc::new(plan.save_linked(&source.entry, &path, &note.text, &catalogue, &index)?);
         let receipt = Rc::downgrade(&made);
         let target = format!("{}/{}", package.name, plan.relative);
         let from = &source.entry.path;

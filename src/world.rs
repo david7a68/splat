@@ -532,7 +532,10 @@ pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid
     redirect_links_at(text, |_, target| target_id(target))
 }
 
-pub(crate) fn redirect_links_at(text: &str, mut target_id: impl FnMut(usize, &str) -> Option<Uuid>) -> String {
+pub(crate) fn redirect_links_at(
+    text: &str,
+    mut target_id: impl FnMut(usize, &str) -> Option<Uuid>,
+) -> String {
     let read = Read::of_body(text);
     let edits = read.shown().filter_map(|link| {
         let target = link.inside.target.trim();

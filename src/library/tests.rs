@@ -2632,26 +2632,46 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let id = note_id(&guard).unwrap();
     outside::create(bench.campaign.path.join(source), guard).unwrap();
     let path = "Den/Guide.md";
-    let host = rule("Guide") + "See [[Ford Sentry#Watch|the sentry]] and [[East/Ford Sentry.md]]. Keep `[[Ford Sentry]]`.\n";
+    let host = rule("Guide")
+        + "See [[Ford Sentry#Watch|the sentry]] and [[East/Ford Sentry.md]]. Keep `[[Ford Sentry]]`.\n";
     bench.write(path, &host);
     bench.watch();
     bench.open(path);
     let index = ContentIndex::load(bench.campaigns.modules(), Some(&bench.campaign)).unwrap();
-    assert!(bench.library.campaign_links(&index).iter().any(|link| link.0 == id));
+    assert!(
+        bench
+            .library
+            .campaign_links(&index)
+            .iter()
+            .any(|link| link.0 == id)
+    );
     // An unrelated note can take the short name between the offer and the press.
     let twin = bench.campaign.path.join("West/Ford Sentry.md");
     outside::create(&twin, rule("West Watch")).unwrap();
     let before = bench.files();
     bench.library.copy_linked(id, &bench.campaigns);
-    assert_eq!(bench.files(), before, "An ambiguous link must not leave a partial repair");
+    assert_eq!(
+        bench.files(),
+        before,
+        "An ambiguous link must not leave a partial repair"
+    );
     assert!(bench.refusal().unwrap().contains(path));
     fs::remove_file(twin).unwrap();
     bench.library.copy_linked(id, &bench.campaigns);
     let copied = note_id(&bench.read("Night Watch.md")).unwrap();
     assert_ne!(id, copied);
-    assert_eq!(bench.read(path), host.replace("[[Ford Sentry#", &format!("[[{copied}#"))
-        .replace("[[East/Ford Sentry.md]]", &format!("[[{copied}|East/Ford Sentry.md]]")));
-    assert_eq!(bench.undo("Undo copy East/Ford Sentry.md to Test/Night Watch.md"), None);
+    assert_eq!(
+        bench.read(path),
+        host.replace("[[Ford Sentry#", &format!("[[{copied}#"))
+            .replace(
+                "[[East/Ford Sentry.md]]",
+                &format!("[[{copied}|East/Ford Sentry.md]]")
+            )
+    );
+    assert_eq!(
+        bench.undo("Undo copy East/Ford Sentry.md to Test/Night Watch.md"),
+        None
+    );
     assert_eq!(bench.read(path), host);
     assert!(!bench.file("Night Watch.md").exists());
 
@@ -3622,8 +3642,11 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
 #[test]
 fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     let mut bench = Bench::new(&[]);
-    let wolf = patch_fields(&note_text("Ash Wolf", "creature", None),
-        &[("splat_key", Some("test:creatures/wolf".into()))]).unwrap();
+    let wolf = patch_fields(
+        &note_text("Ash Wolf", "creature", None),
+        &[("splat_key", Some("test:creatures/wolf".into()))],
+    )
+    .unwrap();
     let original = note_id(&wolf).unwrap();
     bench.write("Cinder Wolf.md", &wolf);
     let copy = bench.dir.path().join("copy");
@@ -3635,12 +3658,16 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     outside::create(bench.campaign.path.join("Ash Wolf.md"), &local).unwrap();
     let fight = bench.campaign.path.join("East/Bridge.md");
     let other = bench.campaign.path.join("West/Bridge.md");
-    let file = |rows: &str| format!(
-        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Bridge\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{rows}\nA story about [[Cinder Wolf]].\n",
-        Uuid::new_v4()
-    );
+    let file = |rows: &str| {
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Bridge\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{rows}\nA story about [[Cinder Wolf]].\n",
+            Uuid::new_v4()
+        )
+    };
     let own = "| enemies | 2 | [[Ash Wolf]] | Grey | HP +5 | Sleeps |\n";
-    let before = file(&format!("{own}| enemies | 1 | [[Cinder Wolf#Den\\|the stranger]] | | | |\n"));
+    let before = file(&format!(
+        "{own}| enemies | 1 | [[Cinder Wolf#Den\\|the stranger]] | | | |\n"
+    ));
     let unrelated = file(own);
     outside::create(&fight, &before).unwrap();
     outside::create(&other, &unrelated).unwrap();
@@ -3654,8 +3681,14 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     outside::create(&group, &pack).unwrap();
     bench.watch();
     let all = Catalogue::load(bench.campaigns.modules(), Some(&bench.campaign)).unwrap();
-    assert_eq!(all.links().resolve("[[Ash Wolf]]", |_| true).unwrap(), note_id(&local).unwrap());
-    assert_eq!(all.links().resolve("[[Cinder Wolf]]", |_| true).unwrap(), original);
+    assert_eq!(
+        all.links().resolve("[[Ash Wolf]]", |_| true).unwrap(),
+        note_id(&local).unwrap()
+    );
+    assert_eq!(
+        all.links().resolve("[[Cinder Wolf]]", |_| true).unwrap(),
+        original
+    );
     bench.library.set_package_path(&copy.display().to_string());
     bench.library.add_package_folder(&mut bench.campaigns);
     bench.library.register_copied_package(&mut bench.campaigns);
@@ -3663,13 +3696,36 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
     assert_ne!(original, copied);
     bench.press_offer();
     let read = |path: &Path| fs::read_to_string(path).unwrap();
-    assert_eq!(read(&other), unrelated, "The campaign filename wins over a package title");
-    let result = bench.library.acts.newest_first()
-        .find(|act| act.undo.as_deref() == Some("Undo source change")).unwrap();
-    assert!(result.words.contains("Bridge · East") && !result.words.contains("Bridge · West"), "{}", result.words);
-    assert_eq!(read(&fight), before.replace("[[Cinder Wolf#Den\\|the stranger]]",
-        &format!("[[{copied}#Den\\|the stranger]] %% splat id={copied} %%")));
-    assert_eq!(read(&group), pack.replace(&key, &format!("[[{copied}\\|{label}]] %% splat id={copied} %%")));
+    assert_eq!(
+        read(&other),
+        unrelated,
+        "The campaign filename wins over a package title"
+    );
+    let result = bench
+        .library
+        .acts
+        .newest_first()
+        .find(|act| act.undo.as_deref() == Some("Undo source change"))
+        .unwrap();
+    assert!(
+        result.words.contains("Bridge · East") && !result.words.contains("Bridge · West"),
+        "{}",
+        result.words
+    );
+    assert_eq!(
+        read(&fight),
+        before.replace(
+            "[[Cinder Wolf#Den\\|the stranger]]",
+            &format!("[[{copied}#Den\\|the stranger]] %% splat id={copied} %%")
+        )
+    );
+    assert_eq!(
+        read(&group),
+        pack.replace(
+            &key,
+            &format!("[[{copied}\\|{label}]] %% splat id={copied} %%")
+        )
+    );
     fs::write(&other, format!("{unrelated}More notes.\n")).unwrap();
     assert_eq!(bench.undo("Undo source change"), None);
     assert_eq!(read(&fight), before);
@@ -3939,14 +3995,24 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         }
         let torn = campaign.path.join("Torn.md");
         fs::write(&torn, BROKEN).unwrap();
-        let switch_offered = |bench: &Bench| bench.library.acts.newest_first().any(|act| {
-            act.undo.as_deref() == Some(undo.as_str()) && !act.offers.is_empty()
-        });
+        let switch_offered = |bench: &Bench| {
+            bench
+                .library
+                .acts
+                .newest_first()
+                .any(|act| act.undo.as_deref() == Some(undo.as_str()) && !act.offers.is_empty())
+        };
         assert!(switch_offered(&bench));
         bench.press_offer();
-        assert!(!switch_offered(&bench), "Use the copy waits for source Undo");
-        assert!(bench.library.acts.newest_first().any(|act| act.words.contains("Torn.md")
-            && act.words.contains("Undo source change")));
+        assert!(
+            !switch_offered(&bench),
+            "Use the copy waits for source Undo"
+        );
+        assert!(
+            bench.library.acts.newest_first().any(
+                |act| act.words.contains("Torn.md") && act.words.contains("Undo source change")
+            )
+        );
         assert_eq!(read(&torn), BROKEN);
         let wolf = note_id(&wolf).unwrap().to_string();
         assert!(ash.contains(&wolf), "{ash}");
@@ -3966,11 +4032,16 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         };
         assert!(bench.undo(action).unwrap().contains("Older/Pack.md"));
         assert_eq!(bench.files(), all);
-        assert!(!switch_offered(&bench), "A refused Undo keeps the switch active");
+        assert!(
+            !switch_offered(&bench),
+            "A refused Undo keeps the switch active"
+        );
         fs::remove_file(claim).unwrap();
         if !one_undo {
             let repaired = group.replace("Pack", "Torn").replace(
-                &note_id(&group).unwrap().to_string(), &Uuid::new_v4().to_string());
+                &note_id(&group).unwrap().to_string(),
+                &Uuid::new_v4().to_string(),
+            );
             fs::write(&torn, &repaired).unwrap();
             assert_eq!(bench.undo("Undo source change"), None);
             assert_eq!(read(&fight), before);

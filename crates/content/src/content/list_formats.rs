@@ -1337,7 +1337,9 @@ pub fn redirect_creatures(
 ) -> Result<String, String> {
     let mut expected = Entry::parse("note.md", text)?;
     let group = expected.kind == "encounter_group";
-    let Some(owned) = owned_table(text, group) else { return Ok(text.into()) };
+    let Some(owned) = owned_table(text, group) else {
+        return Ok(text.into());
+    };
     let mut resolved = expected.clone();
     resolve(&mut resolved, entries, text);
     let key = model_key(group);
@@ -1356,7 +1358,9 @@ pub fn redirect_creatures(
         let id = old.and_then(|raw| entries.identity(raw));
         let value = &mut expected.fields[key][list][at]["creature"];
         if let Some(next) = redirect(id, value["link"].as_str())? {
-            let place = owned.cell(row, Column::Creature).ok_or("Creature cell not found")?;
+            let place = owned
+                .cell(row, Column::Creature)
+                .ok_or("Creature cell not found")?;
             edits.push((place.range.clone(), cell(&show_reference(&next))));
             *value = next;
         }
