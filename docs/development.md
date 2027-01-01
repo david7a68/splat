@@ -92,6 +92,38 @@ change. These already sort: `content::contracts::fingerprint`, D&D Beyond snapsh
 (`character::Source`), D&D Beyond pins (`character::pin`), importer notes (`rules::written`), campaign
 package keys, coverage metadata and combat sync writes.
 
+### Check test predictions in shadow mode
+
+From the root, run a whole package twice on one worker, or replace `--package splat-canvas`
+with `--workspace`. Omit `--twice` for one pass. The helper always runs the full locked Cargo
+test command. Keep all required checks and capture reviews.
+
+```sh
+devenv shell -- python3 scripts/verification.py --package splat-canvas --twice
+devenv shell -- python3 scripts/test_verification.py
+```
+
+For each native test executable, Cargo's runner prints SHA-256 fingerprints and a prediction.
+The key covers the executable bytes (including compiled dependencies and generated code),
+command, paths, Cargo and rustc versions, host and test environment. It includes the working
+files on the worker, including manifests, shell settings, fixtures, licences, docs and assets.
+The key includes all Rust sources by default. This covers the design lint and tests that
+start another workspace program. The runner also hashes each program identified by
+`CARGO_BIN_EXE_` in the compiler dependency file. Missing or ambiguous evidence gives
+no prediction. Only Canvas uses the executable for ordinary Rust module changes. Its tests
+read temporary notes and do not launch another workspace program. Build scripts and
+fixtures count in both cases. Git history, unrelated build outputs and local secrets stay out.
+Offload's transfer list checks for missing files. Only digests of environment values are reported.
+
+A prediction never skips a test. Compare `PREDICT PASS` with the fresh `--list` count and
+fingerprint and the names that passed. A changed inventory or failed prediction invalidates
+the receipt and fails the command. Missing or corrupt evidence gives a miss. The runner saves
+only complete, unfiltered, nonempty successes under `target/verification` after Cargo succeeds
+and the inputs stay stable. Ignored or unrecognized cases give no receipt for that executable.
+Doctests still run under Cargo, outside the predictions. No eligible executable means no proof
+and a nonzero exit. The receipts are local observations. They cannot certify external services,
+mutable system libraries or nondeterministic tests.
+
 ### Manual checks
 
 Run the load benchmark on its own. It times three loads each of the built-in
