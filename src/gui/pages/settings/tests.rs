@@ -384,13 +384,26 @@ fn a_campaign_gets_its_name_in_its_row() {
     // Another program gives the open campaign a name. The rail and a new session use it.
     let file = first.path.join("Campaign.md");
     let words = std::fs::read_to_string(&file).unwrap();
-    let words = words.replace(&*first.name, "Ash Coast");
+    // Change only the campaign name. A changed link label would block even a confirmed save.
+    let words = words.replace(
+        &format!("splat_name: {}", first.name),
+        "splat_name: Ash Coast",
+    );
     shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
         root.app.campaigns.switcher_label() == "Ash Coast"
     });
     shell.press("enter");
     shell.expect_words("Another program gave this campaign the name “Ash Coast”.");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), words);
+    shell.press("tab");
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        words,
+        "Tab cannot confirm a replacement"
+    );
+    shell.expect_words("Press Enter to replace that name or Escape to keep it.");
+    shell.click("Campaign name");
     shell.press("escape");
     shell.expect_unclipped("Active campaign: Ash Coast");
     shell.capture("settings__14-renamed-outside__1200x800");
@@ -600,10 +613,13 @@ fn settings_recognizes_a_plain_note_before_opening_packages() {
         shell.capture_step(&format!("folder-plain-{case}__03-ready"));
         shell.click("id:content-write-campaign");
         shell.expect_campaign_content();
-        shell.expect_words(&format!("{name} was written again."));
+        shell.expect_words(&format!("Restored {name} from the last copy."));
         shell.capture_step(&format!("folder-plain-{case}__04-restored"));
+        let result = shell.expect_unclipped("Window results");
+        let divider = shell.expect_unclipped("Resize campaign packages column");
+        assert!(result.right() <= divider.left());
         assert_eq!(fs::read(&held).unwrap(), kept);
-        shell.click(&format!("Undo write {name}"));
+        shell.click(&format!("Undo restore {name}"));
         shell.expect_campaign_content();
         assert!(!held.exists());
         assert_eq!(fs::read_to_string(&note).unwrap(), plain);
@@ -1043,13 +1059,22 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     shell.click("Add Salt Road from D&D Beyond");
     shell.replace_in("Campaign name", "Later import");
     shell.replace_in("Folder", "Sea cliffs");
+    shell.click("Discard");
+    assert!(shell.read_app(|app| !app.campaigns.import_open()));
+    shell.click("Undo clear import");
+    shell.settle();
+    assert!(shell.read_app(|app| {
+        app.campaigns.import_id() == Some("9002")
+            && app.campaigns.form_words() == ("Later import", "Sea cliffs")
+            && app.campaigns.all().is_empty()
+    }));
     shell.update_app(|app| app.dndbeyond.reply_for_test(&[("91", "Salt Road")]));
     shell.expect_target("Create campaign", "local Add survives a missing remote");
     shell.type_in("Campaign name", "Local work");
     shell.update_app(|app| app.campaigns.cancel_form());
     shell.update_app(|app| app.dndbeyond.reply_for_test(&[("9002", "Salt Road")]));
     open_import_list(&mut shell);
-    shell.click("Add Salt Road from D&D Beyond");
+    shell.click("Resume Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("Later import", "Sea cliffs")));
     shell.show_page(Page::World);
     assert!(shell.read_app(|app| !app.campaigns.import_open()));
@@ -1062,7 +1087,7 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
     open_import_list(&mut shell);
-    shell.click("Add Salt Road from D&D Beyond");
+    shell.click("Resume Salt Road from D&D Beyond");
     assert!(shell.read_app(
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
@@ -1110,6 +1135,26 @@ fn campaign_rename_result_layout() {
                 shell.capture_step("settings-campaign-rename__about");
             }
             expect_settings_controls_clear(shell);
+            shell.choose_menu(&more, "Rename…");
+            shell.type_text("Mine");
+            let file = shell.campaign().path.join("Campaign.md");
+            let changed = std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("Emberfall revised", "Ash Coast");
+            shell.outside_change_of("Campaign.md", changed.as_bytes(), |root| {
+                root.app.campaigns.switcher_label() == "Ash Coast"
+            });
+            shell.press("enter");
+            shell.expect_unclipped("Campaign name");
+            shell.expect_words("Press Enter to replace that name or Escape to keep it.");
+            shell.capture_layout("settings-campaign-rename-conflict");
+            shell.press("tab");
+            shell.settle();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+            shell.expect_words("Press Enter to replace that name or Escape to keep it.");
+            shell.click("Campaign name");
+            shell.press("enter");
+            assert_eq!(shell.campaign().name, "Mine");
             (visible, beside, width)
         },
     );
@@ -1684,6 +1729,35 @@ fn open_import_list(shell: &mut Shell) {
 }
 
 #[test]
+fn a_held_import_names_its_row_and_returns_from_the_header() {
+    let sizes = crate::gui::harness::layouts("held-import", Seed::Campaign, |shell| {
+        shell.click("Settings");
+        remote_list(shell);
+        shell.click("Add Salt Road from D&D Beyond");
+        shell.replace_in("Campaign name", "Sea Road");
+        shell.press("escape");
+        shell.settle();
+        shell.expect_words("Unsaved Sea Road");
+        let resume = shell.expect_unclipped("Resume Salt Road from D&D Beyond");
+        shell.capture_layout("settings-held-import");
+        let account = shell.expect_bounds("Reload from disk", "the account column");
+        shell.click("Add from D&D Beyond");
+        shell.expect_unclipped("Unsaved import Sea Road");
+        shell.capture_layout("settings-held-import-folded");
+        shell.click("Unsaved import Sea Road");
+        shell.scroll_into_view("Discard");
+        shell.expect_unclipped("Discard");
+        assert!(
+            shell.read_app(|app| app.campaigns.import_id() == Some("9002")
+                && app.campaigns.form_words().0 == "Sea Road")
+        );
+        account.left() >= resume.right()
+    });
+    assert!(!sizes.minimum && !sizes.narrow);
+    assert!(sizes.compact && sizes.desktop && sizes.tall && sizes.full_4k);
+}
+
+#[test]
 fn a_saved_link_missing_from_the_account_keeps_its_identity() {
     use crate::fixtures::{CAMPAIGN, QUIET_CAMPAIGN, REMOTE_CAMPAIGN};
     use crate::gui::harness::Query;
@@ -1850,16 +1924,16 @@ fn signed_in_remote_list_and_link() {
     assert!(!shell.read_app(|app| app.campaigns.form_open));
     add_from_switcher(&mut shell);
     expect_local_draft(&mut shell);
-    shell.click("Add Salt Road from D&D Beyond");
+    shell.click("Resume Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     add_from_switcher(&mut shell);
     expect_local_draft(&mut shell);
-    shell.click_through(&["Add Salt Road from D&D Beyond", "Add from D&D Beyond"]);
+    shell.click_through(&["Resume Salt Road from D&D Beyond", "Add from D&D Beyond"]);
     shell.expect_unclipped("Add campaign");
     shell.click("Add campaign");
     assert!(shell.read_app(|app| !app.campaigns.import_open()));
     expect_local_draft(&mut shell);
-    shell.click_through(&["Add from D&D Beyond", "Add Salt Road from D&D Beyond"]);
+    shell.click_through(&["Add from D&D Beyond", "Resume Salt Road from D&D Beyond"]);
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     shell.click_through(&["Campaign", "Link and folder"]);
     let current = shell.campaign().dndbeyond_campaign_id;
@@ -1899,6 +1973,13 @@ fn signed_in_remote_list_and_link() {
     shell.expect_unclipped("Undo link campaign");
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
+    let file = open.path.join("Campaign.md");
+    let compact = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("splat_dndbeyond_campaign_id: null\n", "")
+        .replace("splat_dndbeyond_campaign_name: null\n", "");
+    assert!(!compact.contains("splat_dndbeyond_campaign_"));
+    std::fs::write(&file, &compact).unwrap();
     let folder = open.path.to_string_lossy().into_owned();
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
@@ -1921,6 +2002,10 @@ fn signed_in_remote_list_and_link() {
         "Open shows a separate read-only name",
     );
     shell.capture("signed-in__04-open-link__1200x800");
+    shell.update_app(|app| app.dndbeyond.reply_for_test(&[("9002", "Salt Coast")]));
+    shell.settle();
+    shell.expect_contains("Splat links it to “Salt Coast” on D&D Beyond.");
+    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Salt Road", folder.as_str())));
     shell.update_app(|app| app.campaigns.set_form_path(""));
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
@@ -1931,9 +2016,14 @@ fn signed_in_remote_list_and_link() {
         shell.campaign().dndbeyond_campaign_id.as_deref(),
         Some(salt.as_str())
     );
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_name.as_deref(),
+        Some("Salt Coast")
+    );
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
 
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), compact);
     // This refresh was already in flight when the sign-in expired.
     shell.click_through(&["Campaign", "Link and folder"]);
     let reply = shell.update_app(|app| app.dndbeyond.request_for_test());

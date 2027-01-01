@@ -1,6 +1,6 @@
 //! The package choices of the open campaign, and the review of its imported notes.
 use crate::{
-    campaigns::Campaigns,
+    campaigns::{CampaignWrite, Campaigns},
     content_workspace::{
         CampaignDocument, CampaignRead, CampaignReadError, Catalogue, CatalogueChange,
         CatalogueRead, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex, PackageSelection,
@@ -1087,17 +1087,24 @@ impl CampaignContent {
             Err(why) => return self.acts.refuse(why),
         };
         let restored = campaigns.active_campaign();
-        campaigns.packages.done(
-            active.id,
-            format!("{} was written again.", write.path),
-            format!("Undo write {}", write.path),
-            move |campaigns| {
+        let (words, undo) = match &write {
+            CampaignWrite::Restored(file) => (
+                format!("Restored {} from the last copy.", file.path),
+                format!("Undo restore {}", file.path),
+            ),
+            CampaignWrite::Created(file) => (
+                format!("Created {} with the default packages.", file.path),
+                format!("Undo create {}", file.path),
+            ),
+        };
+        campaigns
+            .packages
+            .done(active.id, words, undo, move |campaigns| {
                 let campaign = restored.as_ref().ok_or("Open a campaign first.")?;
                 campaigns.undo_campaign_write(campaign, &write)?;
                 campaigns.package_refresh = Some(campaign.path.clone());
                 Ok(())
-            },
-        );
+            });
         self.refresh_pending = true;
     }
 

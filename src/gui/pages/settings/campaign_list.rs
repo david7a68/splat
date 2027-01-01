@@ -10,7 +10,7 @@ use crate::gui::{SplatRoot, icons};
 use crate::persistence::Campaign;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, SharedString, Styled, Window, div,
+    ParentElement, SharedString, Styled, Window,
 };
 use uuid::Uuid;
 
@@ -163,6 +163,10 @@ pub(super) fn list(
         column = column.child(kit::rule());
     }
     let importing = root.app.campaigns.import_open();
+    if importing && root.app.campaigns.focus_name {
+        root.pages.settings.import_open = Some(true);
+        root.pages.settings.reveal = Some(super::Reveal::Import);
+    }
     let import_open = root.pages.settings.import_open.unwrap_or(all.is_empty());
     let import_visible = session.is_some() && import_open && importing;
     let show_add = !import_visible;
@@ -258,6 +262,9 @@ fn row(
     });
     let ddb = &root.app.dndbeyond;
     let (icon, color, link) = match ddb.link_label(campaigns, campaign) {
+        None if !campaigns.link_known(campaign.id) => {
+            (icons::WARN, c.result.warning, "Link unknown".into())
+        }
         None => (icons::SYNC_OFF, c.muted, "Not linked".into()),
         Some(name) if ddb.missing_link(campaign) => (icons::WARN, c.result.warning, name),
         Some(name) => (icons::LINK, c.muted, format!("Linked to {name}")),
@@ -344,7 +351,14 @@ pub(crate) struct Rename {
     from: String,
     name: String,
     focus: bool,
-    refused: Option<String>,
+    save: RenameSave,
+}
+
+enum RenameSave {
+    Editing,
+    Refused(String),
+    /// Only Enter can replace the outside name that the warning identified.
+    Confirm(String),
 }
 
 /// Make the name a field, with its words selected.
@@ -354,7 +368,7 @@ pub(crate) fn start_rename(root: &mut SplatRoot, campaign: &Campaign) {
         from: campaign.name.clone(),
         name: campaign.name.clone(),
         focus: true,
-        refused: None,
+        save: RenameSave::Editing,
     });
 }
 
@@ -377,11 +391,15 @@ pub(crate) fn name(
     let focus = std::mem::take(&mut form.focus);
     let campaigns = &root.app.campaigns;
     let same = || campaigns.same_name(&form.name, Some(owner));
-    let warning = form.refused.clone().or_else(same);
+    let warning = match &form.save {
+        RenameSave::Editing => same(),
+        RenameSave::Refused(why) | RenameSave::Confirm(why) => Some(why.clone()),
+    };
+    let confirm = matches!(form.save, RenameSave::Confirm(_));
     let end = |save: bool| {
         kit::on_window_act(cx, move |root, window, cx| {
             if save {
-                save_name(root, true);
+                save_name(root, owner, true);
             } else {
                 root.pages.settings.rename = None;
             }
@@ -399,14 +417,16 @@ pub(crate) fn name(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             if let Some(form) = &mut root.pages.settings.rename {
                 form.name = words.to_owned();
-                form.refused = None;
+                if matches!(form.save, RenameSave::Refused(_)) {
+                    form.save = RenameSave::Editing;
+                }
             }
         }))
         .on_enter(end(true))
         .on_escape(end(false))
-        .on_blur(kit::on_window_act(cx, |root, window, cx| {
+        .on_blur(kit::on_window_act(cx, move |root, window, cx| {
             if window.is_window_active() {
-                save_name(root, false);
+                save_name(root, owner, false);
                 cx.notify();
             }
         }));
@@ -417,28 +437,44 @@ pub(crate) fn name(
         .max_w_full()
         .child(field)
         .children(warning)
+        .children(
+            confirm.then(|| kit::help("Press Enter to replace that name or Escape to keep it.")),
+        )
         .into_any_element()
 }
 
 /// Save the name in the field. A refused name stays there with the reason. A press outside an empty
 /// field keeps the old name.
-fn save_name(root: &mut SplatRoot, enter: bool) {
-    let Some(mut form) = root.pages.settings.rename.take() else {
+fn save_name(root: &mut SplatRoot, owner: Uuid, enter: bool) {
+    let take = |form: &mut Rename| {
+        form.campaign == owner && (enter || matches!(form.save, RenameSave::Editing))
+    };
+    let Some(mut form) = root.pages.settings.rename.take_if(take) else {
         return;
     };
     let name = form.name.trim();
     if name == form.from || name.is_empty() && !enter {
         return;
     }
-    let locked = name_lock(root).map(str::to_owned);
+    let locked = name_lock(root);
     let campaigns = &mut root.app.campaigns;
-    let saved = locked.map_or_else(|| campaigns.rename(form.campaign, &form.from, name), Err);
+    let saved = locked.map_or_else(
+        || campaigns.rename(owner, &form.from, name),
+        |why| Err(why.to_owned()),
+    );
     if let Err(why) = saved {
-        // The DM read the name that the file has now, so the next Enter takes its place.
-        if let Some(now) = campaigns.campaign(form.campaign) {
+        form.save = if locked.is_none()
+            && !name.is_empty()
+            && let Some(now) = campaigns.campaign(owner)
+            && now.name != form.from
+        {
             form.from.clone_from(&now.name);
-        }
-        form.refused = Some(why);
+            RenameSave::Confirm(why)
+        } else if matches!(form.save, RenameSave::Confirm(_)) {
+            RenameSave::Confirm(format!("{why} The saved name is “{}”.", form.from))
+        } else {
+            RenameSave::Refused(why)
+        };
         root.pages.settings.rename = Some(form);
     }
 }
@@ -554,8 +590,7 @@ pub(crate) fn campaign_form(
         .on_click(kit::on_edit(cx, click));
     // The form of the first campaign has no other state to go back to.
     let first = c.all().is_empty() && !c.import_open();
-    let typed = !c.import_open() && c.form_words() != ("", "");
-    let exit = if typed { "Discard" } else { "Cancel" };
+    let exit = if c.form_edited() { "Discard" } else { "Cancel" };
     let exit = (!first).then(|| {
         Button::quiet("campaign-add-cancel", exit).on_click(kit::clicked(cx, |root| {
             root.app.campaigns.cancel_form();
@@ -647,10 +682,9 @@ pub(crate) fn commit(root: &mut SplatRoot) {
     if makes == AddAction::Add && root.app.campaigns.active_id() != open {
         root.app.page = crate::Page::Screen;
     }
-    if let Some(before) = linked {
-        let app = &mut root.app;
-        app.dndbeyond.record_link(&mut app.campaigns, before);
-        app.open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
+    if linked {
+        root.app
+            .open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
     }
 }
 
@@ -680,6 +714,63 @@ pub(crate) fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
     root.app.campaigns.active_id() == Some(id)
 }
 
+/// A folded list has room for one reminder. The rows identify each draft.
+pub(crate) fn held_import(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::StatusLink> {
+    let campaigns = &root.app.campaigns;
+    if root
+        .pages
+        .settings
+        .import_open
+        .unwrap_or(campaigns.all().is_empty())
+        || root.app.settings.campaign_session().1.is_none()
+    {
+        return None;
+    }
+    let drafts = root
+        .app
+        .dndbeyond
+        .remotes
+        .iter()
+        .filter_map(|remote| {
+            let name = campaigns.held_import(&remote.id)?;
+            campaigns
+                .linked_campaign(&remote.id)
+                .is_none()
+                .then_some((remote, name))
+        })
+        .collect::<Vec<_>>();
+    let (remote, name) = *drafts.first()?;
+    let (kind, title) = match drafts.len() {
+        1 => (
+            "import",
+            if name.trim().is_empty() {
+                remote.name.clone()
+            } else {
+                name.to_owned()
+            },
+        ),
+        count => ("imports", format!("({count})")),
+    };
+    let id = remote.id.clone();
+    let show = kit::clicked(cx, move |root| {
+        root.pages.settings.import_open = Some(true);
+        resume_import(root, &id);
+    });
+    Some(kit::pane_step::held_form(
+        "campaign-import-held",
+        kind,
+        &title,
+        show,
+    ))
+}
+
+fn resume_import(root: &mut SplatRoot, id: &str) {
+    let app = &mut root.app;
+    if let Some(remote) = app.dndbeyond.remote(id) {
+        app.campaigns.begin_import(id, &remote.name);
+    }
+}
+
 /// The account's campaigns, each with what the DM can do with it.
 fn import(
     root: &mut SplatRoot,
@@ -693,6 +784,9 @@ fn import(
     let mut section = Section::new("campaign-import-section", "Add from D&D Beyond", open)
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.import_open = Some(*open);
+            if !*open && root.app.campaigns.import_open() {
+                root.app.campaigns.leave_form();
+            }
         }));
     if !open {
         return section.into_any_element();
@@ -739,19 +833,29 @@ fn import(
         .map(|(_, name)| f32::from(kit::measure::exact_width(window, Type::Strong, name)));
     let column = widths.fold(0.0, f32::max);
     let unlinked = campaigns.active_campaign();
-    let unlinked = unlinked.filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
+    let unlinked = unlinked.filter(|campaign| {
+        campaigns.link_known(campaign.id) && campaign.dndbeyond_campaign_id.is_none()
+    });
     let unlinked = unlinked.and_then(|campaign| campaigns.campaign_label(campaign.id));
     for (at, (remote, name)) in remotes.into_iter().enumerate() {
         let campaigns = &root.app.campaigns;
         let importing = campaigns.import_id() == Some(&remote.id);
         let linked = campaigns.linked_campaign(&remote.id).map(|c| c.id);
         let title = kit::text::one_line(Type::Strong, c.text, name.clone());
+        let held = campaigns
+            .held_import(&remote.id)
+            .filter(|_| linked.is_none());
+        let draft = held.map(|title| {
+            let words = format!("Unsaved {title}").trim().to_owned();
+            kit::text(Type::Small, c.document.unsaved, words)
+        });
         let mut row = kit::h_flex().gap(L).min_h(Density::Read.control()).child(
-            div()
+            kit::v_flex()
                 .w(gpui::px(column))
                 .flex_shrink_1()
                 .min_w_0()
-                .child(title),
+                .child(title)
+                .children(draft),
         );
         if let Some(owner) = linked {
             let label = campaigns.campaign_label(owner).unwrap_or_default();
@@ -795,12 +899,12 @@ fn import(
                     cx.notify();
                 })));
             }
-            let button = Button::quiet(("ddb-add", at), "Add…")
-                .name(format!("Add {name} from D&D Beyond"))
+            let verb = if held.is_some() { "Resume" } else { "Add" };
+            let button = Button::quiet(("ddb-add", at), format!("{verb}…"))
+                .name(format!("{verb} {name} from D&D Beyond"))
                 .blocked(lock);
             row = row.child(button.on_click(kit::clicked(cx, move |r| {
-                r.app.campaigns.begin_import(&remote.id, &remote.name);
-                r.pages.settings.reveal = Some(super::Reveal::Import);
+                resume_import(r, &remote.id);
             })));
         }
         section = section.child(row);

@@ -235,6 +235,19 @@ fn a_folder_choice_while_the_campaign_file_is_missing() {
     assert_eq!(fs::read(file).unwrap(), original);
     shell.expect_no_target(CHOOSE, "the campaign is available");
     assert!(!shell.has_text(|text| text.contains("This folder has another campaign")));
+
+    // A failed save of this link must not direct the DM to repair the next campaign.
+    fs::remove_file(active.path.join("Campaign.md")).unwrap();
+    shell.click_through(&["Link and folder", "D&D Beyond campaign link", "Not linked"]);
+    let problem = "Campaign.md is missing. Use Campaign → Packages";
+    shell.expect_contains(problem);
+    assert_eq!(shell.campaign(), active);
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(other.id)));
+    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.settle();
+    assert_eq!(shell.campaign().id, other.id);
+    shell.expect_unclipped("D&D Beyond campaign link");
+    assert!(!shell.has_text(|words| words.contains(problem)));
 }
 
 #[test]
@@ -323,6 +336,8 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     let mut shell = shell.reopen("campaign-admin");
     shell.click("Settings");
     shell.capture_step("campaign-admin__04-renamed-file");
+    shell.expect_words("Link unknown");
+    assert!(shell.read_app(|app| app.dndbeyond.link_choices(&app.campaigns).is_empty()));
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
@@ -333,6 +348,11 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.capture_step("campaign-admin__04b-renamed-repair");
     shell.click("Link and folder");
     shell.capture_step("campaign-admin__05-renamed-link");
+    shell.expect_words("Link unknown. Check the campaign file in Packages.");
+    shell.expect_no_target(
+        "D&D Beyond campaign link",
+        "a first failed read has no choices",
+    );
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
@@ -351,6 +371,11 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     fs::write(&renamed, &valid).unwrap();
     shell.focus_window_again();
     shell.expect_words("Folder available");
+    shell.expect_unclipped("D&D Beyond campaign link");
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_id,
+        active.dndbeyond_campaign_id
+    );
     shell.click("id:nav-settings");
     assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
 
@@ -551,6 +576,19 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
     shell.click("Link and folder");
     shell.expect_words("Campaign file missing");
     assert!(!shell.has_text(|words| words.contains("Campaign.md is missing")));
+    for (width, height) in [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ] {
+        shell.resize(width, height);
+        shell.expect_words("Link unknown. Check the campaign file in Packages.");
+        shell.expect_no_target("D&D Beyond campaign link", "no link read yet");
+        shell.capture_layout("campaign-link-unread");
+    }
     shell.click("Packages");
     shell.expect_campaign_content();
     shell.click("Write a new Campaign.md");
@@ -563,9 +601,30 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
             .unwrap()
             .contains("splat_session_folder")
     );
-    shell.expect_unclipped("Undo write Campaign.md");
-    shell.capture_step("new-campaign-file__01-undo");
-    shell.click("Undo write Campaign.md");
+    shell.expect_words("Created Campaign.md with the default packages.");
+    shell.expect_unclipped("Undo create Campaign.md");
+    let mut measure = |width, height| {
+        shell.resize(width, height);
+        shell.capture_step("new-campaign-file__01-undo");
+        let result = shell.expect_unclipped("Window results");
+        let divider = shell.expect_unclipped("Resize campaign packages column");
+        let undo = shell.expect_unclipped("Undo create Campaign.md");
+        assert!(result.contains(&undo.center()));
+        assert!(
+            result.right() <= divider.left(),
+            "repair covers the entries: {result:?}"
+        );
+        shell.expect_unclipped("Entries in this package").size
+    };
+    let minimum = measure(960., 640.);
+    let narrow = measure(960., 1080.);
+    let desktop = measure(1920., 1080.);
+    let tall = measure(1920., 2160.);
+    let full = measure(3840., 2160.);
+    let compact = measure(1200., 800.);
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && desktop.width < full.width);
+    shell.click("Undo create Campaign.md");
     shell.expect_campaign_content();
     assert!(!file.exists(), "Undo still recognizes the file Splat wrote");
     assert!(campaign.path.join("Old sessions").is_dir());
@@ -963,6 +1022,21 @@ fn returning_to_packages_shows_the_open_package() {
     assert!(ring.contains(&shell.expect_unclipped(&name).center()));
 }
 
+fn expect_package_counts(shell: &mut Shell, row: &crate::campaign_content::PackageRow) {
+    use crate::gui::theme::{Type, TypeFace as _};
+    assert!(row.mixed() && row.required > 0);
+    let detail = row.detail();
+    let at = shell.expect_unclipped(&format!("id:content-package-{}", row.id));
+    let shown = shell.expect_text(detail.as_str().into());
+    let width = shell
+        .read_window(|window, _| crate::gui::kit::measure::width(window, Type::Small, &detail));
+    assert!(at.contains(&shown.center()) && shown.bottom() <= at.bottom());
+    assert!(
+        shown.size.width >= width || shown.size.height >= Type::Small.line_px() * 2.,
+        "the required count must fit or wrap: {detail} in {shown:?}"
+    );
+}
+
 #[test]
 fn packages_save_each_choice_at_once() {
     let mut shell = campaign("campaign-content");
@@ -1073,6 +1147,7 @@ fn packages_save_each_choice_at_once() {
     shell.capture("campaign-content__04b-items-cleared__1200x800");
     let row = rows(&mut shell).remove(0);
     assert!(row.mixed() && row.required > 0);
+    expect_package_counts(&mut shell, &row);
     // What the campaign's own entries need has a lock. A press on it says why.
     let locked = shell.update_app(|app| {
         let page = &mut app.campaign_content;
@@ -1406,6 +1481,14 @@ fn campaign_tab_layouts() {
             shell.type_in("Find an entry in this package", "Ability Modifier");
             shell.press("ctrl-k");
             shell.capture_layout("campaign-package-rules-beside");
+            let marches = shell.read_app(|app| {
+                app.campaign_content
+                    .package_rows()
+                    .into_iter()
+                    .find(|row| row.name == "Ashen Marches")
+                    .unwrap()
+            });
+            expect_package_counts(shell, &marches);
             let width = |shell: &mut Shell, words: &str| {
                 shell.read_window(|window, _| {
                     crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, words)

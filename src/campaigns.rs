@@ -23,11 +23,26 @@ struct Fields {
     named_by_folder: bool,
 }
 
+impl Fields {
+    fn edited(&self) -> bool {
+        self.name != self.given || !self.suggested && !self.path.is_empty()
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 enum FormOwner {
     #[default]
     Local,
     Import(String),
+}
+
+impl FormOwner {
+    fn key(&self) -> String {
+        match self {
+            Self::Local => "local".into(),
+            Self::Import(id) => format!("import-{id}"),
+        }
+    }
 }
 
 type FolderRead = (SeenCampaigns, Result<Option<Campaign>, String>);
@@ -141,6 +156,12 @@ impl Fault {
     }
 }
 
+/// What the missing-file action actually put back.
+pub enum CampaignWrite {
+    Restored(ManifestWrite),
+    Created(ManifestWrite),
+}
+
 #[derive(Default)]
 pub struct Campaigns {
     store: Option<Store>,
@@ -177,6 +198,8 @@ pub struct Campaigns {
     pub acts: design::Acts<Self>,
     pub forms: design::Acts<Self>,
     pub links: design::Acts<Self>,
+    /// A refused save belongs to the open campaign, even on the same account.
+    pub link_error: Option<String>,
     pub packages: design::Acts<Self>,
     pub package_refresh: Option<PathBuf>,
     /// The DM asked for the open campaign, and not for a page of it. The next frame takes this.
@@ -313,7 +336,7 @@ impl Campaigns {
     fn show_form(&mut self, owner: FormOwner) {
         let fields = std::mem::take(&mut self.fields);
         let old = std::mem::replace(&mut self.owner, owner);
-        if !(fields.name.is_empty() && fields.path.is_empty()) {
+        if fields.edited() {
             self.held.insert(old, fields);
         }
         self.fields = self.held.remove(&self.owner).unwrap_or_default();
@@ -325,12 +348,23 @@ impl Campaigns {
     pub fn begin_import(&mut self, id: &str, name: &str) {
         self.show_form(FormOwner::Import(id.to_owned()));
         self.focus_name = true;
-        let given = std::mem::replace(&mut self.fields.given, name.to_owned());
-        if self.fields.name == given && given != name {
-            self.fields.name = name.to_owned();
-            if self.fields.path.is_empty() || self.fields.suggested {
-                self.suggest_folder();
+        self.refresh_import(name);
+    }
+
+    /// A fresh list can rename the destination while the DM checks a folder.
+    /// Keep the local fields and the result of the folder check.
+    pub(crate) fn refresh_import(&mut self, name: &str) {
+        if self.fields.given != name {
+            // Only a new campaign uses the suggested name. An existing one
+            // shows its saved name and keeps the new campaign fields aside.
+            if self.folder.campaign().is_none() && self.fields.name == self.fields.given {
+                self.fields.name = name.to_owned();
+                if self.fields.path.is_empty() || self.fields.suggested {
+                    self.suggest_folder();
+                }
             }
+            self.fields.given = name.to_owned();
+            self.asked = None;
         }
     }
 
@@ -365,28 +399,59 @@ impl Campaigns {
         (held && !self.form_open).then_some(name)
     }
 
+    /// The local name waiting on this account row. An empty name can still have a folder.
+    pub fn held_import(&self, id: &str) -> Option<&str> {
+        let fields = self.held.get(&FormOwner::Import(id.to_owned()))?;
+        Some(&fields.name)
+    }
+
     fn close_form(&mut self) {
         self.fields = Fields::default();
         self.show_form(FormOwner::Local);
     }
 
+    pub fn form_edited(&self) -> bool {
+        self.fields.edited()
+    }
+
     pub fn cancel_form(&mut self) {
-        if self.owner == FormOwner::Local && !self.form_untouched() {
+        if self.form_edited() {
+            let owner = self.owner.clone();
             let mut fields = std::mem::take(&mut self.fields);
-            self.forms.done(
-                "local",
-                "Cleared the campaign name and folder.",
-                "Undo clear",
-                move |page| {
-                    if page.owner != FormOwner::Local || !page.form_untouched() {
-                        return Err("Open an empty new campaign form first.".into());
+            let (words, label) = match &owner {
+                FormOwner::Local => (
+                    "Cleared the campaign name and folder.".to_owned(),
+                    "Undo clear",
+                ),
+                FormOwner::Import(_) => (
+                    format!("Cleared the import of “{}”.", fields.given),
+                    "Undo clear import",
+                ),
+            };
+            self.forms.done(owner.key(), words, label, move |page| {
+                match &owner {
+                    FormOwner::Local => {
+                        if page.owner != owner || !page.form_untouched() {
+                            return Err("Open an empty new campaign form first.".into());
+                        }
+                        page.form_open = true;
                     }
-                    page.form_open = true;
-                    page.fields = std::mem::take(&mut fields);
-                    page.focus_name = true;
-                    Ok(())
-                },
-            );
+                    FormOwner::Import(id) => {
+                        if page.linked_campaign(id).is_some() {
+                            return Err("This campaign is already linked.".into());
+                        }
+                        if page.held.contains_key(&owner)
+                            || page.owner == owner && page.form_edited()
+                        {
+                            return Err("This import has other edits.".into());
+                        }
+                    }
+                }
+                page.show_form(owner.clone());
+                page.fields = std::mem::take(&mut fields);
+                page.focus_name = true;
+                Ok(())
+            });
         }
         self.close_form();
     }
@@ -408,15 +473,13 @@ impl Campaigns {
         (&self.fields.name, &self.fields.path)
     }
 
-    fn form_edited(&mut self) {
+    fn edit_form(&mut self) {
         self.asked = None;
-        if self.owner == FormOwner::Local {
-            self.forms.changed("local");
-        }
+        self.forms.changed(self.owner.key());
     }
 
     pub fn set_form_name(&mut self, words: &str) {
-        self.form_edited();
+        self.edit_form();
         if !self.copy_offer() {
             self.form_error = None;
         }
@@ -432,7 +495,7 @@ impl Campaigns {
         if self.fields.path == words {
             return;
         }
-        self.form_edited();
+        self.edit_form();
         self.form_error = None;
         self.fields.path = words.to_owned();
         self.fields.suggested = false;
@@ -683,16 +746,16 @@ impl Campaigns {
         Ok((path, found?))
     }
 
-    /// Save the form. Answers the campaign as it was when the save also linked it.
-    pub fn commit_form(&mut self) -> Option<Campaign> {
+    /// True when the form opened and linked an existing campaign.
+    pub fn commit_form(&mut self) -> bool {
         self.form_error = None;
         self.save_form().unwrap_or_else(|error| {
             self.form_error = Some(error);
-            None
+            false
         })
     }
 
-    fn save_form(&mut self) -> Result<Option<Campaign>, String> {
+    fn save_form(&mut self) -> Result<bool, String> {
         if self.folder.campaign().is_none() {
             make_folder(self.fields.path.trim(), &self.data)?;
         }
@@ -726,10 +789,15 @@ impl Campaigns {
             data.campaigns.push(campaign);
         }
         data.active_campaign_id = Some(id);
-        self.persist(data)?;
+        let linked = linking.is_some();
+        if let Some(before) = linking {
+            self.save_link(data, before)?;
+        } else {
+            self.persist(data)?;
+        }
         self.close_form();
         self.form_open = false;
-        Ok(linking)
+        Ok(linked)
     }
 
     /// Give a campaign another name in place of `from`, the name that the DM saw.
@@ -781,6 +849,15 @@ impl Campaigns {
             return Err("The old names changed. Undo is not available.".into());
         }
         campaign.name = to.into();
+        self.save_metadata(data, undo)
+    }
+
+    /// Rename and Link each own only the lines they changed in one campaign.
+    fn save_metadata(
+        &mut self,
+        data: UserData,
+        undo: Option<&Change>,
+    ) -> Result<Option<Change>, String> {
         let mut changes = self.manifest_changes(&data)?;
         if let Some((undo, now)) = undo.zip(changes.first_mut()) {
             let [before, after, held] = [&undo.before, &undo.after, &now.before]
@@ -1173,13 +1250,14 @@ impl Campaigns {
             return;
         };
         let words = (document.path.clone(), document.text.clone());
-        if let Some(check) = self
+        let check = self
             .names
             .get(&id)
-            .filter(|check| check.take != NameUse::Answered)
-        {
-            // Packages found the name too. Do not lose it when ending the older check.
-            let whole = check.take == NameUse::Whole;
+            .filter(|check| check.take != NameUse::Answered);
+        let whole = self.pending.contains_key(&id)
+            || check.is_some_and(|check| check.take == NameUse::Whole);
+        if whole || check.is_some() {
+            // Packages can answer a pending registration even before a name check starts.
             let found = name_read(then.clone(), document.campaign.clone(), words, whole);
             self.take_names(vec![found]);
         } else {
@@ -1244,6 +1322,7 @@ impl Campaigns {
         if self.data.active_campaign_id != data.active_campaign_id {
             self.acts.clear();
             self.links.clear();
+            self.link_error = None;
             self.forms.clear();
             self.packages.clear();
         }
@@ -1265,6 +1344,10 @@ impl Campaigns {
             let after = self.data.campaigns.iter().find(|c| c.id == id);
             if before != after {
                 self.acts.changed(id);
+            }
+            if !before.zip(after).is_some_and(|(a, b)| {
+                a.path == b.path && a.name == b.name && a.old_names == b.old_names
+            }) {
                 self.forms.changed(id);
             }
             let link = |c: Option<&Campaign>| c.map(|c| c.dndbeyond_campaign_id.clone());
@@ -1322,9 +1405,10 @@ impl Campaigns {
     }
 
     /// Write a missing Campaign.md: the words Splat last read, or a new one.
-    pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<ManifestWrite, String> {
+    pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<CampaignWrite, String> {
         self.check_manifest_target(campaign)?;
         let held = self.held_manifests.get_mut().get(&campaign.id).cloned();
+        let from_copy = held.is_some();
         let (path, text) = match held {
             Some(held) => held,
             None => {
@@ -1343,15 +1427,20 @@ impl Campaigns {
         }
         let write = ManifestWrite::restore_campaign(campaign, &path, &text)?;
         self.reload_from_disk();
-        Ok(write)
+        Ok(if from_copy {
+            CampaignWrite::Restored(write)
+        } else {
+            CampaignWrite::Created(write)
+        })
     }
 
     pub fn undo_campaign_write(
         &mut self,
         campaign: &Campaign,
-        write: &ManifestWrite,
+        write: &CampaignWrite,
     ) -> Result<(), String> {
         self.check_manifest_target(campaign)?;
+        let (CampaignWrite::Restored(write) | CampaignWrite::Created(write)) = write;
         write.undo()?;
         self.reload_from_disk();
         Ok(())
@@ -1385,9 +1474,58 @@ impl Campaigns {
             .iter_mut()
             .find(|c| c.id == id)
             .ok_or("That campaign is no longer in Splat.")?;
+        let before = c.clone();
         c.dndbeyond_campaign_id = remote;
         c.dndbeyond_campaign_name = name;
-        self.persist(data)
+        if c.dndbeyond_campaign_id == before.dndbeyond_campaign_id {
+            return self.persist(data);
+        }
+        self.save_link(data, before)
+    }
+
+    /// Both a direct choice and Open and link record the file they actually wrote.
+    fn save_link(&mut self, data: UserData, before: Campaign) -> Result<(), String> {
+        let wrote = self.save_metadata(data, None)?;
+        self.link_error = None;
+        let id = before.id;
+        let (Some(saved), Some(wrote)) = (self.campaign(id).cloned(), wrote) else {
+            return Ok(());
+        };
+        self.links.done(
+            id,
+            "Campaign link saved.",
+            "Undo link campaign",
+            move |page| {
+                let mut data = page.data.clone();
+                let current = data
+                    .campaigns
+                    .iter_mut()
+                    .find(|c| c.id == id)
+                    .filter(|c| c.dndbeyond_campaign_id == saved.dndbeyond_campaign_id)
+                    .ok_or("The campaign link changed. Reload before undoing.")?;
+                // A refresh may have updated the label of this same link.
+                let mut undo = wrote.clone();
+                if current.dndbeyond_campaign_name != saved.dndbeyond_campaign_name {
+                    let after = String::from_utf8_lossy(wrote.after.as_deref().unwrap_or_default());
+                    let mut refreshed = saved.clone();
+                    refreshed
+                        .dndbeyond_campaign_name
+                        .clone_from(&current.dndbeyond_campaign_name);
+                    undo.after = Some(
+                        CampaignDocument::with_metadata(&after, &refreshed, Some(&saved))?
+                            .into_bytes(),
+                    );
+                }
+                current
+                    .dndbeyond_campaign_id
+                    .clone_from(&before.dndbeyond_campaign_id);
+                current
+                    .dndbeyond_campaign_name
+                    .clone_from(&before.dndbeyond_campaign_name);
+                page.save_metadata(data, Some(&undo)).map(drop)
+            },
+        );
+        Ok(())
     }
 
     pub(crate) fn cache_remote_name(
@@ -1403,6 +1541,12 @@ impl Campaigns {
             self.write_link(id, Some(remote.into()), Some(name.into()))?;
         }
         Ok(())
+    }
+
+    /// A registration alone cannot say whether its file has a link. A failed
+    /// name check after a good read leaves the known link in place.
+    pub fn link_known(&self, id: Uuid) -> bool {
+        !self.pending.contains_key(&id)
     }
 
     pub fn linked_campaign(&self, remote_id: &str) -> Option<&Campaign> {
@@ -2181,6 +2325,12 @@ mod tests {
         assert!(campaigns.holds_manifest(campaign.id));
         let missing = campaigns.active_campaign().unwrap();
         assert_eq!(missing.dndbeyond_campaign_id, None);
+        // Packages can be the first reader after a repair, before another focus check.
+        std::fs::write(&path, &text).unwrap();
+        campaigns.remember_campaign_document(&CampaignDocument::load(&campaign).unwrap());
+        assert_eq!(campaigns.active_campaign().unwrap(), campaign);
+        std::fs::remove_file(&path).unwrap();
+        campaigns.reload_from_disk();
         assert!(campaigns.write_campaign_again(&campaign).is_err());
         // An editor can create a note after the last check and before the press.
         std::fs::write(&path, "Keep this note.").unwrap();
@@ -2216,6 +2366,82 @@ mod tests {
         assert!(campaigns.undo_campaign_write(&campaign, &write).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
     }
+    #[test]
+    fn undo_link_restores_omitted_properties_and_keeps_other_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(dir.path().join("settings.json"));
+        campaigns.add_folder("North", dir.path());
+        let id = campaigns.active_id().unwrap();
+        let file = dir.path().join("Campaign.md");
+        let original = std::fs::read_to_string(&file).unwrap();
+        let compact = original
+            .replace("splat_dndbeyond_campaign_id: null\n", "")
+            .replace("splat_dndbeyond_campaign_name: null\n", "");
+        assert!(!compact.contains("splat_dndbeyond_campaign_"));
+        std::fs::write(&file, &compact).unwrap();
+        campaigns.reload_from_disk();
+        let mut account = crate::dndbeyond::DndBeyond::listed_for_test(&[("42", "Salt")]);
+        account.choose_link(&mut campaigns, Some("42".into()));
+        assert_eq!(
+            campaigns
+                .active_campaign()
+                .unwrap()
+                .dndbeyond_campaign_id
+                .as_deref(),
+            Some("42")
+        );
+        campaigns.cache_remote_name(id, "42", "Coast").unwrap();
+        let undo = campaigns.links.of(id).unwrap().id;
+        let undo = |page: &mut Campaigns| design::acts::undo(page, |c| &mut c.links, undo);
+        let linked = std::fs::read_to_string(&file).unwrap();
+        let changed = linked.replace("Coast", "Outside");
+        assert_ne!(changed, linked);
+        std::fs::write(&file, &changed).unwrap();
+        assert!(undo(&mut campaigns).is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+        std::fs::write(&file, format!("{linked}\nWind from the east.\n")).unwrap();
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{compact}\nWind from the east.\n")
+        );
+    }
+
+    #[test]
+    fn undo_clear_import_keeps_the_other_import() {
+        let mut campaigns = Campaigns::default();
+        campaigns.begin_import("12", "Given");
+        campaigns.cancel_form();
+        assert!(
+            campaigns.forms.of("import-12").is_none(),
+            "no edits to discard"
+        );
+        campaigns.begin_import("12", "Given");
+        campaigns.set_form_name("Local title");
+        campaigns.set_form_path("Planned folder");
+        campaigns.cancel_form();
+        let discarded = campaigns
+            .forms
+            .of("import-12")
+            .expect("Undo for the edited import")
+            .id;
+        campaigns.begin_import("34", "Other");
+        campaigns.set_form_name("Other draft");
+        assert_eq!(
+            design::acts::undo(&mut campaigns, |c| &mut c.forms, discarded),
+            None
+        );
+        assert_eq!(campaigns.import_id(), Some("12"));
+        assert_eq!(campaigns.form_words(), ("Local title", "Planned folder"));
+        assert!(
+            !campaigns.poll_folder(),
+            "restoring the draft cannot submit it"
+        );
+        campaigns.begin_import("34", "Other");
+        assert_eq!(campaigns.form_words().0, "Other draft");
+        campaigns.leave_form();
+    }
+
     #[test]
     fn a_new_name_replaces_only_the_name_that_the_dm_saw() {
         let dir = tempfile::tempdir().unwrap();
@@ -2260,6 +2486,30 @@ mod tests {
         assert_eq!(saved(&campaigns), "Ash");
         assert_eq!(undo(&mut campaigns), None);
         assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+        // The link and its cached name can each change without taking the local name's Undo.
+        campaigns
+            .write_link(north.id, Some("12".into()), Some("Sea".into()))
+            .unwrap();
+        campaigns.rename(north.id, "North", "Ash").unwrap();
+        campaigns
+            .cache_remote_name(north.id, "12", "Coast")
+            .unwrap();
+        assert!(
+            campaigns.forms.of(north.id).is_some(),
+            "refresh ended Undo rename"
+        );
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(saved(&campaigns), "North");
+        assert!(old(&campaigns).is_empty());
+        assert_eq!(
+            campaigns.all()[0].dndbeyond_campaign_name.as_deref(),
+            Some("Coast")
+        );
+        campaigns.rename(north.id, "North", "Ash").unwrap();
+        campaigns.write_link(north.id, None, None).unwrap();
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+
         // The DM can write the list too, or one name as a text. A rename leaves the rows there.
         let row = "\n  - 1492 # the first";
         for (by_hand, name, after) in [

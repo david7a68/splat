@@ -1084,7 +1084,9 @@ impl SplatRoot {
                     let show = kit::clicked(cx, |root| root.app.campaigns.focus_add());
                     kit::pane_step::held_form("campaign-held", "campaign", name, show)
                 });
-                header = header.held(held);
+                header = header
+                    .held(held)
+                    .held(pages::settings::campaign_list::held_import(self, cx));
                 pages::settings::render_account(self, window, cx)
             }
         };
