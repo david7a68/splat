@@ -4815,7 +4815,8 @@ An icon still gives its name.
   the same total and validation as `Mark present` in the panel.
 - **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
   Give the number shown and the total this encounter can find. Point to search for the rest.
-  If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
+  If all groups belong to other encounters, say so. When groups share a name, keep the file clue from the
+  search in the Log, result, tie and Undo. Each group has a handle to drag to the roster, its side and count,
   the XP it adds and the new rating (`Adds 150 XP · Fight after: XP 450 · Low`), its members, the total and Add.
   When some enemies have no known XP, keep a positive subtotal visible as `Adds at least 150 XP`.
 

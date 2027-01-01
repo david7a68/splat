@@ -6645,6 +6645,29 @@ mod tests {
         run.undo();
         assert_eq!(run.typed(&key, Field::Total), None);
         assert_eq!(run.typed(&second, Field::Total), Some("4x"));
+
+        // A prepared group carries its file clue even after the next step and a restart.
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let [north, south] = ["North", "South"].map(|folder| {
+            let mut group = guard_group("Watch", 2);
+            Arc::make_mut(&mut group).path = format!("{folder}/Watch.md");
+            group
+        });
+        run.groups = Some(Arc::new(vec![north.clone(), south]));
+        let total = run.row(2).initiative;
+        run.add_group(north, total).unwrap();
+        run.say_added("plan");
+        let clue = "Watch · North";
+        assert!(run.last_log().contains(clue));
+        assert!(run.added.of("plan").unwrap().words.contains(clue));
+        let tie = run.added.of("plan tie").unwrap();
+        assert!(tie.offers[0].0.contains(clue));
+        run.play(Command::Next);
+        let reopened = close_and_reopen(&mut run, campaign);
+        assert!(reopened.state().log.iter().any(|line| line.contains(clue)));
+        assert_eq!(reopened.row(3).added_from.as_ref().unwrap().group, clue);
     }
 
     #[test]

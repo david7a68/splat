@@ -4156,6 +4156,7 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
             run.add_group_from_panel(north);
         });
         let label = format!("Undo: add {name} · Encounter Groups/North");
+        assert!(last_log(shell).contains(&format!("{name} · Encounter Groups/North joined")));
         assert_eq!(shell.read_run(Run::undo_label), label);
         shell.accessible("Button", &label);
         let undo = shell.expect_unclipped("id:run-undo");

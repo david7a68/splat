@@ -313,7 +313,7 @@ impl Run {
                 let mut lines = Vec::new();
                 for (group, total) in members {
                     let at = next.participants.len();
-                    join_group(next, &group, total, &self.initiative, &how)?;
+                    join_group(next, &group, total, &self.initiative, &how, "")?;
                     let row = &next.participants[at];
                     let name = row.shown_name();
                     let line = match row.initiative {
@@ -330,7 +330,17 @@ impl Run {
                 self.check_people(&group)?;
                 let first = next.participants.len();
                 let by_hand = !matches!(how, Joins::Group);
-                let initiative = join_group(next, &group, total, &self.initiative, &how)?;
+                // Keep the same file clue in the Log, the tie and the saved rows.
+                let source = (!by_hand).then(|| self.arrival_offer.label(&group));
+                let initiative = join_group(
+                    next,
+                    &group,
+                    total,
+                    &self.initiative,
+                    &how,
+                    source.as_deref().unwrap_or_default(),
+                )?;
+                let group_name = source.as_deref().unwrap_or(&group.name);
                 let added = &next.participants[first..];
                 let count = added.len();
                 let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
@@ -343,7 +353,7 @@ impl Run {
                 } else if by_hand {
                     format!("{}{}", crate::encounters::times(count as u64), group.name)
                 } else {
-                    self.arrival_offer.label(&group)
+                    group_name.to_owned()
                 };
                 let mut label = StepWords::on("add", format!(" {who}"));
                 if !by_hand
@@ -363,7 +373,7 @@ impl Run {
                     }
                 } else {
                     let who = if by_hand { "" } else { "Encounter group " };
-                    format!("{who}{} joined: {added}. {initiative}.", group.name)
+                    format!("{who}{group_name} joined: {added}. {initiative}.")
                 };
                 (label, line)
             }
@@ -952,12 +962,6 @@ fn group_member(
         p.started.hp = Some(max);
     }
     p.initiative_group = Some(instance.to_owned());
-    p.added_from = Some(AddedFrom {
-        group: group.name.clone(),
-        instance: instance.to_owned(),
-        round: 0,
-        group_id: group.id,
-    });
     Ok(p)
 }
 
@@ -1014,6 +1018,7 @@ fn join_group(
     total: Option<i64>,
     rule: &Initiative,
     how: &Joins,
+    source: &str,
 ) -> Result<String, String> {
     let waiting = state.moves_after_turn();
     if let Some(problem) = &group.problem {
@@ -1039,12 +1044,12 @@ fn join_group(
     number_added(&state.participants, &mut added);
     for p in &mut added {
         state.sides.admit(&p.side, &group.sides);
-        if let Some(from) = &mut p.added_from {
-            from.round = state.round;
-            if !matches!(how, Joins::Group) {
-                from.group.clear();
-            }
-        }
+        p.added_from = Some(AddedFrom {
+            group: source.to_owned(),
+            instance: instance.clone(),
+            round: state.round,
+            group_id: group.id,
+        });
         if let Joins::Member(carry) = how {
             let given = p.follow(carry, &mut p.mark(CarryHp::Both));
             given.iter().for_each(|given| p.take_hp(given));
