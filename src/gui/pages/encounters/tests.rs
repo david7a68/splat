@@ -186,6 +186,73 @@ fn two_drafts_survive_a_third_fight_and_quit() {
 }
 
 #[test]
+fn undo_names_a_parked_reader_destination_before_changing_it() {
+    undo_parked_roster("encounter-parked-reader", true);
+}
+
+#[test]
+fn undo_finds_the_parked_finder_step() {
+    undo_parked_roster("encounter-parked-finder", false);
+}
+
+fn undo_parked_roster(name: &'static str, reader: bool) {
+    let mut shell = Shell::new(name, Seed::Campaign);
+    let watch = empty_encounter(&mut shell, "Encounters/Watch.md");
+    let path = shell.note("Encounters/Watch.md");
+    let original = std::fs::read(&path).unwrap();
+    let checkpoint = |shell: &mut Shell| {
+        crate::unsaved::tests::checkpoint(shell, splat_content::recovery::key::ENCOUNTERS)
+    };
+    shell.focus_window_again();
+    shell.expect_index();
+    ready(&mut shell);
+    let guard = guard(&shell.campaign());
+    if reader {
+        shell.update_and_notify(|root| {
+            root.app
+                .encounters
+                .add_to_encounter(Some(watch), guard, 2)
+                .unwrap();
+        });
+    } else {
+        open_encounter(&mut shell, "Watch");
+        shell.type_in("Find a creature or party member", "Guard");
+        shell.click("Add Guard");
+        shell.click("Back to encounters");
+    }
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.tab_to_active_row("Find a creature or party member");
+    let other = shell.read_app(|app| app.encounters.rows(Table::Roster).to_vec());
+    let parked = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let draft = app.encounters.editor(watch)?.draft.as_ref()?;
+            Some(draft.rows.clone())
+        })
+    };
+    let rows = parked(&mut shell).expect("the guard in Watch");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].number(), if reader { 2 } else { 1 });
+    assert!(checkpoint(&mut shell).is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    shell.press("ctrl-z");
+    assert_eq!(
+        parked(&mut shell).as_ref(),
+        Some(&rows),
+        "hidden Undo must ask first"
+    );
+    shell.expect_contains("Watch");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert!(parked(&mut shell).is_none_or(|rows| rows.is_empty()));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(shell.draft_name().as_deref(), Some("Shrine of Cinders"));
+    assert_eq!(
+        shell.read_app(|app| app.encounters.rows(Table::Roster).to_vec()),
+        other
+    );
+}
+
+#[test]
 fn a_draft_resumes_its_fight_and_waits_for_another() {
     let mut shell = Shell::new("empty-draft-start", Seed::Campaign);
     ready(&mut shell);
