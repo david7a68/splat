@@ -1653,9 +1653,10 @@ fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
         Reopen,
         ParkClean,
         ParkEdited,
+        Discard,
     }
     use Return::*;
-    for route in [Restart, Open, Reopen, ParkClean, ParkEdited] {
+    for route in [Restart, Open, Reopen, ParkClean, ParkEdited, Discard] {
         let mut desk = Desk::arena();
         for name in ["Second", "Third"] {
             desk.page.start_owned_group(None);
@@ -1670,6 +1671,27 @@ fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
             middle.notes.loaded("Wait for the signal.");
         }
         let id = middle.id;
+        if matches!(route, Discard) {
+            let path = middle.path.clone();
+            desk.remove(&path);
+            desk.refuses();
+            desk.page.disk_choice(id, false);
+            desk.page.leave();
+            desk.read();
+            desk.open(ARENA);
+            assert_eq!(desk.group_names(), ["Rivals", "Third"]);
+            desk.page.start_owned_group(None);
+            desk.draft().groups.last_mut().unwrap().name = "Later".into();
+            desk.page.end_discards();
+            assert_eq!(desk.undo("Undo remove Second"), None);
+            assert_eq!(desk.group_names(), ["Rivals", "Second", "Third", "Later"]);
+            assert_eq!(
+                desk.page.group(id).unwrap().notes.as_str(),
+                "Wait for the signal."
+            );
+            assert!(!desk.holds(&path));
+            continue;
+        }
         desk.page.delete_owned(id);
         if matches!(route, Reopen) {
             let first = desk.group().id;
