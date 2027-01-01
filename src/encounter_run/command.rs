@@ -355,6 +355,13 @@ impl Run {
                 } else {
                     group_name.to_owned()
                 };
+                // Use the source of the choice. Lookup can offer creatures outside this run’s catalogue.
+                let file = match how {
+                    Joins::Creature => group.members[0].file.as_deref(),
+                    _ => None,
+                };
+                let named = |name: &str| crate::library::presentation::list_subtitle(name, file);
+                let who = named(&who);
                 let mut label = StepWords::on("add", format!(" {who}"));
                 if !by_hand
                     && !person
@@ -363,6 +370,7 @@ impl Run {
                     label.short[1] = format!(" {} · {}", group.name, file.trim_end_matches('/'));
                 }
                 let line = if by_hand && count == 1 {
+                    let added = named(&added);
                     let at = display(row.initiative);
                     // The words for a group name the row again.
                     let own = initiative.strip_prefix(&format!("{}: ", row.shown_name()));
@@ -373,7 +381,7 @@ impl Run {
                     }
                 } else {
                     let who = if by_hand { "" } else { "Encounter group " };
-                    format!("{who}{group_name} joined: {added}. {initiative}.")
+                    format!("{who}{} joined: {added}. {initiative}.", named(group_name))
                 };
                 (label, line)
             }

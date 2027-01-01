@@ -125,9 +125,10 @@ fn one_group(
     side: &str,
     name: String,
     (entry, count, overrides): (Arc<Entry>, u64, Overrides),
+    file: Option<String>,
 ) -> Arc<RunGroup> {
     let member = GroupMember {
-        file: None,
+        file,
         entry,
         count,
         overrides,
@@ -305,7 +306,8 @@ impl AdHoc {
         };
         let id = self.arrival.unwrap_or_else(crate::hermetic::new_uuid);
         let member = (entry, checked.count, checked.overrides);
-        one_group(id, self.side(), name, member)
+        let file = self.picked.as_ref().and_then(|row| row.file.clone());
+        one_group(id, self.side(), name, member, file)
     }
 }
 
@@ -415,6 +417,7 @@ impl Run {
         &mut self,
         stat_block: Arc<Entry>,
         npc: Option<&Entry>,
+        file: Option<String>,
     ) -> Result<(), String> {
         if let Some(reason) = self.add_to_fight_reason(&stat_block) {
             return Err(reason);
@@ -428,7 +431,7 @@ impl Run {
                 let name = Base::of(&stat_block, DEFAULT_SIDE).name;
                 let member = (stat_block, 1, Overrides::default());
                 let id = crate::hermetic::new_uuid();
-                (one_group(id, DEFAULT_SIDE, name, member), Joins::Creature)
+                (one_group(id, DEFAULT_SIDE, name, member, file), Joins::Creature)
             }
         };
         self.apply(Command::Join(group, None, joins))
@@ -466,7 +469,8 @@ impl Run {
         };
         let row = &self.rows()[index];
         let member = (Arc::clone(&row.definition), 1, changes);
-        let group = one_group(crate::hermetic::new_uuid(), &row.side, name, member);
+        let file = self.creatures.get(row.definition.id).and_then(|row| row.file.clone());
+        let group = one_group(crate::hermetic::new_uuid(), &row.side, name, member, file);
         self.run_command(Command::Join(group, None, Joins::Creature));
     }
 
@@ -628,7 +632,7 @@ impl Run {
             };
             let name = entry.name.clone();
             let member = (entry, 1, Overrides::default());
-            let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member);
+            let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member, None);
             members.push((group, total));
         }
         let carry = Box::new(carry.clone());

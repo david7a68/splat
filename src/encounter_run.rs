@@ -6558,7 +6558,7 @@ mod tests {
         let mut npc = creature();
         npc.name = "Ashori Deepcut".into();
         let mut run = run();
-        run.add_entry_to_fight(Arc::new(creature()), Some(&npc))
+        run.add_entry_to_fight(Arc::new(creature()), Some(&npc), None)
             .unwrap();
         let p = run.row(3);
         assert_eq!(
@@ -6567,7 +6567,7 @@ mod tests {
         );
         assert!(p.named_stat_block() && !p.stat_changes());
         let why = run
-            .add_entry_to_fight(Arc::new(creature()), Some(&npc))
+            .add_entry_to_fight(Arc::new(creature()), Some(&npc), None)
             .unwrap_err();
         assert_eq!(why, "Ashori Deepcut is already in this fight.");
         assert_eq!(run.rows().len(), 4);
@@ -6578,7 +6578,7 @@ mod tests {
                 hero.fields.insert((*field).into(), "dndbeyond:1".into());
             }
             npc.id = Uuid::new_v4();
-            run.add_entry_to_fight(Arc::new(hero), Some(&npc)).unwrap();
+            run.add_entry_to_fight(Arc::new(hero), Some(&npc), None).unwrap();
             let p = run.rows().last().unwrap();
             assert_eq!(
                 (is_player(p), p.max_hp),
@@ -6920,7 +6920,7 @@ mod tests {
         run.add_creature_from_form();
         assert_eq!(run.row(3).name, "Rook");
         assert_eq!(run.arrivals_in_run().get(&rook.id), Some(&(3, Some(12))));
-        run.add_entry_to_fight(Arc::new(guard.clone()), Some(&tam))
+        run.add_entry_to_fight(Arc::new(guard.clone()), Some(&tam), None)
             .unwrap();
         assert_eq!(run.undo_label(), "Undo: add Rook 2");
         let mut run = close_and_reopen(&mut run, campaign);
@@ -6928,7 +6928,7 @@ mod tests {
         assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
         assert!(!run.arrivals_in_run().contains_key(&guard.id));
         assert!(
-            run.add_entry_to_fight(Arc::new(guard), Some(&rook))
+            run.add_entry_to_fight(Arc::new(guard), Some(&rook), None)
                 .is_err()
         );
         // The catalogue has not loaded again. Ctrl+G still offers both people.
@@ -6965,7 +6965,7 @@ mod tests {
             let mut namesake = creature();
             namesake.name = "Rook".into();
             fight
-                .add_entry_to_fight(Arc::new(namesake), Some(&tam))
+                .add_entry_to_fight(Arc::new(namesake), Some(&tam), None)
                 .unwrap();
             assert!(fight.row(4).named_stat_block());
         }
@@ -7008,7 +7008,7 @@ mod tests {
         }
         // Lookup's Add to fight is the same step with no typed values.
         assert_eq!(run.add_to_fight_reason(&wolf), None);
-        run.add_entry_to_fight(Arc::new(wolf.clone()), None)
+        run.add_entry_to_fight(Arc::new(wolf.clone()), None, None)
             .unwrap();
         assert_eq!(
             (run.row(6).max_hp, run.undo_label().as_str()),
@@ -7016,7 +7016,7 @@ mod tests {
         );
         wolf.fields.clear();
         let reason = run
-            .add_entry_to_fight(Arc::new(wolf.clone()), None)
+            .add_entry_to_fight(Arc::new(wolf.clone()), None, None)
             .unwrap_err();
         assert!(reason.contains("Find it in Add to fight"), "{reason}");
         run.ad_hoc.picked = Some(known(wolf));

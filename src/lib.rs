@@ -816,13 +816,20 @@ impl Splat {
         index: &lookup::ContentIndex,
         add: &world::AddToFight,
     ) -> Result<(), String> {
-        let entry = |id| Ok::<_, String>(&index.items[index.one_file(id)?].entry);
-        let stat_block = entry(add.stat_block)?.clone();
-        let npc = add.npc.then(|| entry(add.entry)).transpose()?;
+        let stat_block = &index.items[index.one_file(add.stat_block)?];
+        let npc = if add.npc {
+            Some(&index.items[index.one_file(add.entry)?].entry)
+        } else {
+            None
+        };
         let Some(run) = self.encounters.run_mut() else {
             return Ok(());
         };
-        run.add_entry_to_fight(std::sync::Arc::new(stat_block), npc)
+        run.add_entry_to_fight(
+            std::sync::Arc::new(stat_block.entry.clone()),
+            npc,
+            stat_block.creature_file.clone(),
+        )
     }
 
     fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {

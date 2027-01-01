@@ -4857,6 +4857,8 @@ An icon still gives its name.
   creature of the campaign, then the other groups. An NPC already in the fight has `Show <name>`,
   which selects that row in Setup or in play. When creature names match, keep the
   same file label as the encounter finder in the list, the chosen form and the spoken Add action.
+  In the Log, Undo and Redo, keep the file label from the choice and the creature’s number.
+  This also applies when the DM adds a creature from Lookup or Library.
   `Make up “words”` adds a creature that has no file, and
   `Make a group with this name` opens the editor.
 - **A creature.** Its Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The

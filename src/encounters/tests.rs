@@ -5101,7 +5101,7 @@ fn a_saved_direct_join_recovers_the_note_id_but_a_group_keeps_its_own_id() {
     desk.page.run_path(ARENA, &desk.active).unwrap();
     let run = desk.page.run_mut().unwrap();
     run.add_group(group.clone(), Some(8)).unwrap();
-    run.add_entry_to_fight(Arc::new(scout), Some(&rook))
+    run.add_entry_to_fight(Arc::new(scout), Some(&rook), None)
         .unwrap();
     // Older files marked named stat blocks, but only a direct join had the note's ID.
     for row in &mut run.fixture_state().participants[2..] {

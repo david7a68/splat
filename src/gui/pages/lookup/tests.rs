@@ -1484,6 +1484,8 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
         let at = ids.iter().position(|id| *id == added.id).unwrap();
         assert!(added.body.contains(HOUND_ATTACKS[at]));
         assert!(hounds.next().is_none());
+        assert_eq!(run.undo_label(), format!("Undo: add {title}"));
+        assert!(run.state().log.last().unwrap().starts_with(&format!("{title} joins ")));
     });
     for (at, id) in choices.into_iter().enumerate() {
         shell.press("ctrl-k");
