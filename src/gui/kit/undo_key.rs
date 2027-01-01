@@ -218,10 +218,12 @@ impl Site {
     }
 }
 
+type ShowCopy<'a> = &'a dyn Fn(ResultOrder, &str, &Arc<str>, RedoPreview);
+
 enum Command<'a> {
     Find(bool, Option<Choice>),
     Refused(bool, Option<Choice>),
-    Copies(&'a dyn Fn(ResultOrder, &str, &Arc<str>, RedoPreview)),
+    Copies(ShowCopy<'a>),
     Take(ResultOrder, Option<(ResultOrder, String)>),
     /// Whether the store has this act, and whether it applies now.
     #[cfg(test)]
