@@ -634,21 +634,35 @@ impl Library {
             rosters: RefCell::default(),
         });
         let offered = Rc::clone(&copied);
-        self.did(
+        let retiring = Rc::clone(&copied);
+        self.did_checking(
             object,
             files,
             words,
             format!("Undo add {} in {place}", module.name),
+            move |desk| {
+                let ids = retiring.copy.notes.new_ids();
+                let restored = retiring
+                    .rosters
+                    .borrow()
+                    .as_ref()
+                    .map(|edits| edits.restored_rosters(ids))
+                    .transpose()?
+                    .unwrap_or_default();
+                Self::check_retiring_ids(desk, ids, &restored)
+            },
             move |library, campaigns| library.undo_copy(&copied, campaigns),
         );
         if offered.campaign.is_some() {
-            self.acts
-                .offer(format!("Use the copy in encounters · {place}"), move |desk: &mut World| {
+            self.acts.offer(
+                format!("Use the copy in encounters · {place}"),
+                move |desk: &mut World| {
                     let (library, campaigns) = desk.library();
                     if let Err(why) = library.use_copy(&offered, campaigns) {
                         library.acts.refuse(why);
                     }
-                });
+                },
+            );
         }
         Ok(())
     }

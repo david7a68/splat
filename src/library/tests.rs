@@ -152,6 +152,30 @@ impl Bench {
         game
     }
 
+    /// A saved roster arrived after the page loaded. No watcher or refresh first.
+    fn roster_holds(&mut self, label: &str, creature: Uuid) {
+        let path = self.campaign.path.join("Deep Ford.md");
+        let roster = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Deep Ford\n---\n\n## Roster\n\n\
+             | Side | Count | Creature | Name | Changes | Note |\n\
+             | --- | --- | --- | --- | --- | --- |\n\
+             | enemies | 1 | [[Wolf]] %% splat id={creature} %% | | | |\n",
+            Uuid::new_v4()
+        );
+        outside::create(&path, roster).unwrap();
+        let before = self.files();
+        let modules = self.campaigns.modules().to_owned();
+        let why = self.undo(label);
+        assert!(
+            why.as_deref()
+                .is_some_and(|why| why.contains("Deep Ford.md")),
+            "{label}: {why:?}"
+        );
+        assert_eq!(self.files(), before);
+        assert_eq!(self.campaigns.modules(), modules);
+        fs::remove_file(path).unwrap();
+    }
+
     fn undo_package_after_sync(&mut self, label: &str, path: &str) {
         let game = self.sync_campaign_into_package(Path::new(path).with_file_name("Game.md"));
         let before = self.files();
@@ -2675,7 +2699,7 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert_eq!(bench.read(path), host);
     assert!(!bench.file("Night Watch.md").exists());
 
-    let wolf = rule("Wolf");
+    let wolf = note_text("Wolf", "creature", None);
     let id = note_id(&wolf).unwrap();
     let source = "Woods/Wolf.md";
     outside::create(bench.campaign.path.join(source), wolf).unwrap();
@@ -2718,6 +2742,7 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert_ne!(copied, id);
     assert!(bench.read(path).contains(&copied.to_string()));
     bench.refuses_protected_undo("Undo copy Woods/Wolf.md to Test/Wolf.md", "Wolf.md");
+    bench.roster_holds("Undo copy Woods/Wolf.md to Test/Wolf.md", copied);
     bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
 
@@ -3347,6 +3372,18 @@ fn library_names_the_roster_that_will_need_a_replacement() {
     for help in [warning, safe] {
         assert!(help.contains("Sentries"), "{help}");
     }
+    let repair = choices
+        .iter()
+        .find(|choice| choice.target == "Watch.md")
+        .unwrap();
+    let before = bench.files();
+    bench.library.separate(repair, &bench.campaigns);
+    let now = fs::read_to_string(bench.campaign.path.join("Watch.md")).unwrap();
+    let separated = note_id(&now).unwrap();
+    assert_ne!(separated, id);
+    bench.roster_holds("Undo separate entry", separated);
+    assert_eq!(bench.undo("Undo separate entry"), None);
+    assert_eq!(bench.files(), before);
 }
 
 #[test]
@@ -4005,6 +4042,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         bench.frame();
         let before = read(&fight);
         let wolf = read(&copy.join("Wolf.md"));
+        bench.roster_holds(&undo, note_id(&wolf).unwrap());
         fs::remove_file(copy.join("Wolf.md")).unwrap();
         bench.press_offer();
         assert!(bench.refusal().unwrap().contains("Wolf.md"));
@@ -4115,6 +4153,22 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             assert!(read(&torn).contains(&wolf));
             assert_eq!(bench.undo("Undo source change"), None);
             assert_eq!(read(&torn), repaired);
+            // A source switch also edits a roster that already used the copy in another row.
+            let mixed =
+                format!("{before}| enemies | 1 | [[Wolf]] %% splat id={wolf} %% | Red | | |\n");
+            fs::write(&fight, &mixed).unwrap();
+            bench.press_offer();
+            assert_ne!(read(&fight), mixed);
+            let after = bench.files();
+            assert!(
+                bench
+                    .undo(&undo)
+                    .is_some_and(|why| why.contains("Bridge.md"))
+            );
+            assert_eq!(bench.files(), after);
+            assert_eq!(bench.undo("Undo source change"), None);
+            assert_eq!(read(&fight), mixed);
+            fs::write(&fight, &before).unwrap();
         }
         fs::remove_file(torn).unwrap();
         fs::write(&file, read(&file) + prose).unwrap();

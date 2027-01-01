@@ -1896,11 +1896,13 @@ impl Library {
         {
             self.read_file(file, self.campaign);
         }
-        self.did(
+        let ids = notes.new_ids().to_vec();
+        self.did_checking(
             file_object(&object),
-            changing,
+            changing.clone(),
             words,
             "Undo separate entry".to_owned(),
+            move |desk| Self::check_retiring_ids(desk, &ids, &changing),
             move |library, campaigns| {
                 if !key.current(campaigns) {
                     return Err("Your list of packages changed. Nothing was undone.".into());
@@ -2170,11 +2172,13 @@ impl Library {
         let target = format!("{}/{}", package.name, plan.relative);
         let from = &source.entry.path;
         self.wrote();
-        let step = self.did(
+        let ids = made.new_ids();
+        let step = self.did_checking(
             file_object(&copy),
             files,
             format!("Copied {from} to {target} and updated {path}."),
             format!("Undo copy {from} to {target}"),
+            move |desk| Self::check_retiring_ids(desk, &ids, &[]),
             move |library, _| {
                 made.undo(&package.path, &path)?;
                 library.wrote();

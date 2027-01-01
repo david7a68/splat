@@ -379,8 +379,44 @@ impl Encounters {
 
     /// The Library also checks this before undoing a copy into the campaign.
     pub fn draft_uses_creature(&self, id: Uuid) -> Option<String> {
-        if self.editors().any(|open| open.uses(id, None)) {
-            return Some("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
+        self.draft_uses_except(id, &Default::default())
+    }
+
+    pub fn draft_uses_except(&self, id: Uuid, restored: &HashSet<&Path>) -> Option<String> {
+        let restored = |path: &str| {
+            self.active
+                .as_ref()
+                .is_some_and(|campaign| restored.contains(campaign.path.join(path).as_path()))
+        };
+        let uses = |rows: &[Row]| rows.iter().any(|row| row.uses_creature(id));
+        for open in self.editors() {
+            let encounter = open
+                .draft
+                .iter()
+                .map(|d| &d.doc)
+                .filter(|doc| uses(&doc.rows) && (!restored(&doc.path) || doc.dirty()))
+                .map(|doc| &doc.name);
+            let groups = open
+                .groups()
+                .filter(|g| uses(&g.rows) && (!restored(&g.path) || g.dirty()))
+                .map(|g| &g.name);
+            let deleted = open
+                .draft
+                .iter()
+                .flat_map(|d| &d.deleted)
+                .filter(|g| uses(&g.rows))
+                .map(|g| &g.name);
+            if let Some(name) = encounter.chain(groups).chain(deleted).next() {
+                let name = shown_name(name);
+                let place = if open.id() == self.open.id() {
+                    "open"
+                } else {
+                    "parked"
+                };
+                return Some(format!(
+                    "The {place} roster uses this creature in “{name}”. Undo the addition or remove the creature from the roster first."
+                ));
+            }
         }
         self.needed_for_undo(id)
     }

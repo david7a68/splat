@@ -575,6 +575,11 @@ pub struct NewIdentities {
 }
 
 impl NewIdentities {
+    /// Undo restores the old IDs and retires all the replacements together.
+    pub fn new_ids(&self) -> &[Uuid] {
+        &self.redirects.replacements
+    }
+
     /// `notes` have the folder, the note, its text as the page showed it, and its new id.
     fn prepare(
         notes: Vec<(PathBuf, Entry, String, Uuid)>,
@@ -1039,6 +1044,21 @@ impl ContentEdits {
     pub fn paths(&self) -> Vec<PathBuf> {
         let files = self.act.files().iter();
         files.map(|file| file.path.clone()).collect()
+    }
+
+    /// A switched roster can already have had a separate row from the
+    /// copy. Undo of the switch alone must come first in that case.
+    pub fn restored_rosters(&self, retiring: &[Uuid]) -> Result<Vec<PathBuf>, String> {
+        let retiring: HashSet<_> = retiring.iter().copied().collect();
+        for ((_, path), change) in self.files.iter().zip(self.act.files()) {
+            let before = Entry::parse(path, &change.before)?;
+            if crate::library::encounter_targets(&before).any(|id| retiring.contains(&id)) {
+                return Err(format!(
+                    "{path} already used the copy. Undo the encounter changes first, then remove the copied creature and save."
+                ));
+            }
+        }
+        Ok(self.paths())
     }
 
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
@@ -4623,6 +4643,15 @@ pub struct LinkedCopy {
 }
 
 impl LinkedCopy {
+    pub fn new_ids(&self) -> Vec<Uuid> {
+        self.act
+            .files()
+            .iter()
+            .filter(|file| file.before.is_none())
+            .filter_map(|file| note_id(&file.after))
+            .collect()
+    }
+
     /// Check the same files and bytes for the offer and the act.
     pub fn changed_file(&self) -> Option<&Path> {
         self.act.changed_file()

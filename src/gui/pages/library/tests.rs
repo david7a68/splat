@@ -8132,6 +8132,101 @@ fn wait_for_copy(shell: &mut Shell) {
 }
 
 #[test]
+fn undo_add_package_waits_for_the_copied_creature_in_a_draft() {
+    let mut shell = Shell::new("package-copy-draft", Seed::Campaign);
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Deep Ford");
+    library(&mut shell);
+    let original = package_folder(&mut shell);
+    let copy = original.with_file_name("ford-copy");
+    let manifest = copy.join("Package.md");
+    let wolf = copy.join("Wolf.md");
+    let campaign = shell.campaign().path.join("Campaign.md");
+    let before = read(&campaign);
+    std::fs::create_dir(&copy).unwrap();
+    std::fs::copy(original.join("Package.md"), &manifest).unwrap();
+    let source = crate::library::note_text("Ford Wolf", "creature", None);
+    std::fs::write(&wolf, &source).unwrap();
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        let library = &mut app.library;
+        library.open_package_form(crate::library::PackageFocus::Folder);
+        library.set_package_path(&copy.to_string_lossy());
+        library.add_package_folder(&mut app.campaigns);
+        library.package.copy_name = "Ford book".into();
+        library.package.copy_not_used = false;
+        library.register_copied_package(&mut app.campaigns);
+    });
+    loaded(&mut shell);
+    let files = || [read(&manifest), read(&wolf), read(&campaign)];
+    let copied = files();
+    assert_ne!(before, copied[2]);
+    let id = crate::content_workspace::note_id(&copied[1]).unwrap();
+    assert_ne!(Some(id), crate::content_workspace::note_id(&source));
+    let ford = shell.update_app(|app| {
+        app.encounters
+            .add_copy_to_draft(id, "Ford Wolf", 1)
+            .unwrap();
+        app.encounters.open.id().unwrap()
+    });
+    let undo = |shell: &mut Shell| {
+        let why = shell.update_app(|app| {
+            let step = app
+                .library
+                .acts
+                .newest_first()
+                .find(|act| {
+                    act.undo
+                        .as_deref()
+                        .is_some_and(|label| label.starts_with("Undo add Ford book"))
+                })
+                .expect("Undo is still available")
+                .id;
+            crate::design::acts::undo(
+                app as &mut crate::library::World,
+                |desk| &mut desk.library().0.acts,
+                step,
+            )
+        });
+        assert_eq!(files(), copied);
+        assert!(shell.read_app(|app| {
+            app.campaigns
+                .modules()
+                .iter()
+                .any(|module| module.path == copy)
+        }));
+        let why = why.expect("a draft or its Undo still needs the copy");
+        assert!(why.contains("Deep Ford"), "{why}");
+        why
+    };
+    assert!(shell.read_app(|app| app.encounters.draft_uses_creature(id).is_some()));
+    assert!(undo(&mut shell).contains("roster"));
+    let other = shell.update_app(|app| {
+        app.encounters.new_encounter();
+        app.encounters.rename("South");
+        app.encounters.open.id().unwrap()
+    });
+    assert_ne!(other, ford);
+    assert!(undo(&mut shell).contains("roster"));
+    shell.update_app(|app| {
+        assert_eq!(app.encounters.open.id(), Some(other));
+        assert!(app.encounters.resume_draft(ford));
+        app.encounters.discard();
+    });
+    assert!(undo(&mut shell).contains("can restore a removed row"));
+    assert!(shell.read_app(|app| {
+        app.encounters
+            .editor(other)
+            .unwrap()
+            .draft
+            .as_ref()
+            .unwrap()
+            .name
+            == "South"
+    }));
+}
+
+#[test]
 fn package_folder_copied() {
     fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
         std::fs::create_dir_all(to).unwrap();

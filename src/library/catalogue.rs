@@ -226,10 +226,14 @@ struct SameName {
 }
 
 pub(crate) fn roster(encounter: &Entry) -> impl Iterator<Item = &serde_yaml_ng::Value> {
+    let (field, members) = match encounter.kind.as_str() {
+        "encounter_group" => ("splat_encounter_group", "members"),
+        _ => ("splat_encounter", "roster"),
+    };
     encounter
         .fields
-        .get("splat_encounter")
-        .and_then(|setup| setup["roster"].as_sequence())
+        .get(field)
+        .and_then(|setup| setup[members].as_sequence())
         .into_iter()
         .flatten()
 }
@@ -321,6 +325,38 @@ pub(crate) fn encounter_targets(encounter: &Entry) -> impl Iterator<Item = Uuid>
             _ => None,
         });
     ids.chain(links)
+}
+
+/// Check the current campaign index once, including rosters with a mix of
+/// named links and explicit IDs. A prose link alone does not use a creature.
+pub fn roster_using(
+    campaign: &Campaign,
+    ids: &[Uuid],
+    restored: &HashSet<&Path>,
+) -> Result<Option<String>, String> {
+    use content::uses::UseTarget;
+    let folder = campaign.read_folder()?;
+    let ids: HashSet<_> = ids.iter().copied().collect();
+    let targets = ids
+        .iter()
+        .copied()
+        .map(UseTarget::Id)
+        .chain([UseTarget::Anything]);
+    let mut seen = HashSet::new();
+    for target in targets {
+        for path in folder.users(&target) {
+            if !seen.insert(path) || restored.contains(campaign.path.join(path).as_path()) {
+                continue;
+            }
+            if let Some(note) = folder.note(path)
+                && matches!(note.kind.as_str(), "encounter" | "encounter_group")
+                && encounter_targets(note).any(|id| ids.contains(&id))
+            {
+                return Ok(Some(path.to_owned()));
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
@@ -1167,22 +1203,6 @@ impl Loaded {
         });
         let mark = self.row_mark(at, index);
         RowLine { mark, ..line }
-    }
-
-    /// A saved roster of the campaign, outside the `changing` files, that needs the creature.
-    pub fn roster_using(&self, id: Uuid, changing: &[PathBuf]) -> Option<&str> {
-        let users = self
-            .at(What::Needs, &id.to_string())
-            .iter()
-            .map(|&at| &self.notes[at]);
-        let mut rosters = users.filter(|note| {
-            let entry = note.entry.as_ref().map_or("", |entry| entry.kind.as_str());
-            let path = note.owner.root().map(|root| root.join(&note.path));
-            matches!(note.owner, Owner::Campaign(_))
-                && ["encounter", "encounter_group"].contains(&entry)
-                && path.is_some_and(|path| !changing.contains(&path))
-        });
-        Some(rosters.next()?.path.as_str())
     }
 
     pub fn users_of(&self, at: usize) -> EntryUsers {

@@ -76,7 +76,11 @@ pub trait Desk {
     fn library(&mut self) -> (&mut Library, &mut Campaigns);
     fn library_is_open(&self) -> bool;
     /// Why an encounter, a group or its Undo still needs this creature.
-    fn draft_uses(&self, _creature: Uuid) -> Option<String> {
+    fn draft_uses(
+        &self,
+        _creature: Uuid,
+        _restored: &std::collections::HashSet<&Path>,
+    ) -> Option<String> {
         None
     }
 }
@@ -318,10 +322,25 @@ impl Library {
         label: String,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) -> design::ResultOrder {
+        self.did_checking(object, files, words, label, |_| Ok(()), undo)
+    }
+
+    fn did_checking(
+        &mut self,
+        object: String,
+        files: Vec<PathBuf>,
+        words: String,
+        label: String,
+        check: impl Fn(&mut World) -> Result<(), String> + 'static,
+        undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
+    ) -> design::ResultOrder {
         self.leave(&object);
         let undo = self.undoes(files, undo);
         let id = design::ResultOrder::step(design::HasUndo::Now);
-        self.acts.done_at(id, object, words, label, undo);
+        self.acts.done_at(id, object, words, label, move |desk| {
+            check(desk)?;
+            undo(desk)
+        });
         id
     }
 
@@ -467,6 +486,27 @@ impl Library {
             self.stale || self.load_error.is_some() || check != Recheck::Neither;
     }
 
+    /// Called at the press, also when a saved roster arrived after the last Library load.
+    /// The only exemptions are files whose references this very Undo restores.
+    fn check_retiring_ids(
+        desk: &mut World,
+        ids: &[Uuid],
+        changing: &[PathBuf],
+    ) -> Result<(), String> {
+        let restored = changing.iter().map(PathBuf::as_path).collect();
+        if let Some(why) = ids.iter().find_map(|&id| desk.draft_uses(id, &restored)) {
+            return Err(why);
+        }
+        if let Some(campaign) = desk.library().1.active_campaign()
+            && let Some(path) = roster_using(&campaign, ids, &restored)?
+        {
+            return Err(format!(
+                "The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."
+            ));
+        }
+        Ok(())
+    }
+
     /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
     /// opens the `original` of a copy that is open.
     fn made(
@@ -507,19 +547,10 @@ impl Library {
             let new: Vec<_> = new
                 .filter_map(|file| crate::content_workspace::note_id(&file.after))
                 .collect();
-            if let Some(why) = new.iter().find_map(|&id| desk.draft_uses(id)) {
-                return Err(why);
-            }
+            Self::check_retiring_ids(desk, &new, &changing)?;
             let waiting = load_advice(desk);
             let (library, campaigns) = desk.library();
             library.may_undo(&changing)?;
-            let used = library
-                .loaded
-                .as_ref()
-                .and_then(|loaded| new.iter().find_map(|&id| loaded.roster_using(id, &changing)));
-            if let Some(path) = used {
-                return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
-            }
             if made.failed_choice().is_some() {
                 let loaded = library.current_catalogue(waiting)?;
                 if loaded.only_entry(id).is_some_and(|at| loaded.chose(at)) {
