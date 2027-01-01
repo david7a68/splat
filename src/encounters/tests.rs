@@ -3194,11 +3194,39 @@ fn reader_results_end_on_row_edit_and_recheck_the_saved_row() {
 }
 
 #[test]
+fn a_whole_discard_cannot_displace_new_group_history() {
+    let mut desk = Desk::arena();
+    desk.draft().notes.loaded("After dusk.");
+    desk.page.discard();
+    desk.page.read_owned_groups();
+    let guard = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+    let step = desk.page.row_step(false, false).unwrap().id;
+    desk.page.back();
+    assert!(
+        desk.undo("Undo discard of Arena").is_some(),
+        "the later history must stay"
+    );
+    let (owner, _) = desk.page.parked_row_owner(step).unwrap();
+    assert_eq!(desk.page.take_parked_row(owner, step), None);
+    assert!(desk.page.resume_draft(owner));
+    assert_eq!(desk.group().rows[1], guard);
+}
+
+#[test]
 fn a_reader_step_waits_with_the_discarded_opening() {
     // Taking the disk version trades one document. A closed editor returns whole.
-    for leave in [false, true] {
+    for (leave, history) in [(false, false), (true, false), (true, true)] {
         let mut desk = Desk::arena();
         let id = desk.draft().id;
+        let prior = history.then(|| {
+            let guard = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+            desk.page.start_owned_group(None);
+            let group = desk.draft().groups[1].id;
+            desk.page
+                .edit_group(group, |g| g.notes.loaded("At the ford."));
+            desk.page.delete_owned(group);
+            (guard, group, desk.page.row_step(false, false).unwrap().id)
+        });
         let before = desk.draft().rows.clone();
         let step = desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
         let made = desk.draft().rows.clone();
@@ -3223,6 +3251,17 @@ fn a_reader_step_waits_with_the_discarded_opening() {
         assert_eq!(desk.page.acts.next(true).unwrap().id, step);
         assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
         assert_eq!(desk.draft().rows, made);
+        if let Some((guard, group, deletion)) = prior {
+            assert_eq!(desk.page.row_step(false, false).unwrap().id, deletion);
+            assert_eq!(desk.page.parked_row_owner(deletion), None, "one open Arena");
+            assert_eq!(desk.back(), None);
+            assert_eq!(
+                desk.page.group(group).unwrap().notes.as_str(),
+                "At the ford."
+            );
+            assert_eq!(desk.back(), None);
+            assert_eq!(desk.group().rows[1], guard);
+        }
         assert_eq!(desk.text(ARENA), outside);
     }
 

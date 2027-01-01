@@ -153,7 +153,7 @@ impl Encounters {
             .map(|id| self.listed_name(&Listed::Note(id)).ok_or(GONE))
             .transpose()?;
         let mut fresh = None;
-        let editor = to.and_then(|id| self.editor(id).or_else(|| self.clean_history.get(&id)));
+        let editor = to.and_then(|id| self.editor_with_history(id));
         let draft = match (to, editor) {
             (None, _) => &*fresh.insert(Encounter::for_party(snapshot)),
             (_, Some(open)) => open.draft.as_ref().ok_or(GONE)?,

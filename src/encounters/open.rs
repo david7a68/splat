@@ -691,6 +691,11 @@ impl Encounters {
             .or_else(|| (self.open.id() == Some(id)).then_some(&self.open))
     }
 
+    /// A clean editor can still own the only copy of a removed row.
+    pub(super) fn editor_with_history(&self, id: Uuid) -> Option<&Open> {
+        self.editor(id).or_else(|| self.clean_history.get(&id))
+    }
+
     /// The list has a row for what this editor holds: it has a file, or a draft that is kept.
     pub fn has_row(&self, id: Uuid) -> bool {
         let filed = |open: &Open| matches!(open.file(id), Some((false, Some(_))));
@@ -1125,9 +1130,8 @@ impl Encounters {
                 world.observe_held(&mut old)?;
                 // Back can have released the clean editor, and the file may
                 // have vanished since. The held draft is still complete.
-                if owner == id && world.editor(owner).is_none() {
-                    world.restore_editor(&mut old);
-                    return Ok(());
+                if owner == id && world.editor_with_history(owner).is_none() {
+                    return world.restore_editor(&mut old);
                 }
             } else {
                 let current = world.editor(owner).filter(|open| same(open)).ok_or(NEWER)?;
@@ -1227,7 +1231,7 @@ impl Encounters {
                     return Err(NEWER.into());
                 }
                 world.observe_held(&mut held)?;
-                world.restore_editor(&mut held);
+                world.restore_editor(&mut held)?;
             } else {
                 let current = world.editor(id).filter(|open| same(open)).ok_or(NEWER)?;
                 disk.check(world)?;
@@ -1244,8 +1248,17 @@ impl Encounters {
         });
     }
 
-    fn restore_editor(&mut self, held: &mut Open) {
+    fn restore_editor(&mut self, held: &mut Open) -> Result<(), String> {
         let id = held.id().expect("discarded editor");
+        // A whole editor cannot replace a later Undo, even after Back.
+        if self
+            .editor_with_history(id)
+            .and_then(|open| self.last_row_step(open))
+            .is_some()
+        {
+            return Err(NEWER.into());
+        }
+        self.clean_history.remove(&id);
         let opens = self.open.id() != Some(id);
         let retry = self.open.retry.take_if(|line| line.encounter == id);
         self.show(std::mem::take(held));
@@ -1254,6 +1267,7 @@ impl Encounters {
         if opens {
             self.resume_open();
         }
+        Ok(())
     }
 
     fn take_editor(&mut self, fresh: Option<Open>) -> Open {
