@@ -3307,8 +3307,9 @@ Save both sides of a new arrow. Use the side the DM chose or dragged from. Other
 Omit the arrowhead for `toEnd: "none"`, and draw one at the start for `fromEnd: "arrow"`. Its name has
 `→`, `←`, `↔` or, without a head, `–`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards.
-Outline both cards of the arrow under the pointer. When the pointer leaves, outline the ends of
-the selected arrow. An arrow with a colour
+Use a dashed accent outline on both cards of the arrow under the pointer. When the pointer
+leaves, outline the ends of the selected arrow in the same way. A selected card always keeps
+its solid outline, even at the end of an arrow. An arrow with a colour
 of its own keeps it then, inside an accent outline, also while an end moves. The label takes the accent. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
 a card, look along the curve for a gap that fits the label. If none fits, keep it near the middle,

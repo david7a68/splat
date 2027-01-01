@@ -1556,6 +1556,17 @@ struct Drawn<'a> {
     compact: bool,
 }
 
+impl Drawn<'_> {
+    fn narrow(&self) -> bool {
+        self.rect.size.width < px(160.)
+    }
+
+    fn inset(&self) -> Pixels {
+        let inset = if self.narrow() { XS } else { S };
+        inset.min(((self.rect.size.width - geometry::minimum()) / 2.).max(px(0.)))
+    }
+}
+
 /// Where a drawn card has its words.
 enum Words {
     Note(kit::markdown::CardHits),
@@ -1685,7 +1696,7 @@ fn header(
             cx.notify();
         }
     });
-    let small = drawn.rect.size.width < px(160.);
+    let small = drawn.narrow();
     let ty = if small { Type::Small } else { Type::Strong };
     let line = match still {
         true => kit::text::still_line(ty, c.text, words),
@@ -1703,7 +1714,11 @@ fn header(
         .rounded(theme::RADIUS_CONTROL)
         .hover(|style| style.bg(c.hover))
         .cursor_pointer()
-        .when(small, |handle| handle.px(XS))
+        .when(small, |handle| {
+            // Fit the ring in the card inset before taking space from the title.
+            let ring = theme::FOCUS_WIDTH;
+            handle.mx(-ring.min(drawn.inset())).px(ring)
+        })
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
         .child(line.min_w_0().flex_1())
         .on_mouse_down(MouseButton::Left, press)
@@ -2467,6 +2482,7 @@ fn render_card(
         .bg(c.raised)
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
+        .when(endpoint && !drawn.chosen, |frame| frame.border_dashed())
         .border_color(if drawn.chosen || endpoint {
             c.accent
         } else {
@@ -2506,7 +2522,7 @@ fn render_card(
     let (fields, above) = super::properties::render(root, id, kind.clone(), drawn.chosen, cx);
     let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
     let height = rect.size.height - card_frame() - above;
-    drawn.compact = rect.size.width < px(160.) || height < least_words();
+    drawn.compact = drawn.narrow() || height < least_words();
     if drawn.compact && drawn.editing {
         super::cancel(root);
         drawn.editing = false;
@@ -2523,9 +2539,7 @@ fn render_card(
         frame = frame.on_click(card_click(root, &drawn, None, cx));
     }
     if drawn.compact {
-        let inset = if rect.size.width < px(160.) { XS } else { S };
-        let inset = inset
-            .min(((rect.size.width - theme::MIN_TARGET) / 2. - theme::FOCUS_WIDTH).max(px(0.)));
+        let inset = drawn.inset();
         frame = frame.px(inset).child(header);
         let mut room = rect.size.height - theme::FOCUS_WIDTH * 2. - Density::Read.control() - XS;
         let status = match drawn.note {

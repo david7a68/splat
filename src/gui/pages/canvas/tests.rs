@@ -4723,7 +4723,33 @@ fn selected_cards_move_and_leave_together() {
         (16, 328)
     );
     let before_removal = read(&mut shell, BOARD);
-    shell.capture("world-canvas__selection__1200x800");
+    // Hover an unrelated arrow while the two cards are still selected.
+    let stays = shell.expect_unclipped("Old quay → The council vote, Stays");
+    hover(&mut shell, stays.center());
+    shell.expect_unclipped("Remove 2 cards");
+    let picture = shell.capture_pixels("world-canvas__selection__1200x800");
+    let accent = crate::gui::theme::colors().accent;
+    for (name, selected) in [
+        ("Mara Venn", true),
+        ("Fallow Reach", true),
+        ("The council vote", false),
+        ("Old quay", false),
+    ] {
+        // Sample a straight run of the top edge away from grips and arrow ports.
+        let card = shell.expect_unclipped(&format!("Canvas card {name}"));
+        let top = card.origin + point(card.size.width / 4., -FOCUS_WIDTH);
+        let lit = (0..24)
+            .filter(|&dx| {
+                shell.paints(
+                    &picture,
+                    gpui::Bounds::new(top + point(px(dx as f32), px(0.)), gpui::size(px(1.), S)),
+                    accent,
+                )
+            })
+            .count();
+        assert!(lit > 0, "{name} lost its outline");
+        assert_eq!(lit == 24, selected, "{name} has {lit} accent pixels");
+    }
     shell.press("delete delete");
     let rest = board(&mut shell);
     assert!(
@@ -6497,6 +6523,10 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.expect_unclipped("Flood");
     shell.expect_unclipped("Low water");
     shell.capture("session-canvas__narrow-fit__1200x800");
+    let mara = shell.expect_unclipped("Card Mara Venn");
+    let nell = shell.expect_unclipped("Card Nell");
+    assert!(shell.drawn_in(mara).contains("Ma"), "Fit lost Mara’s name");
+    assert_eq!(shell.drawn_in(nell), "Nell");
     assert_eq!(
         shell.expect_unclipped("Card Old quay"),
         marker,
