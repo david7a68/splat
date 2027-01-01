@@ -171,10 +171,33 @@ fn delete(t: &mut Trackers, entry: &Entry) -> String {
 
 #[test]
 fn repeated_actions_name_the_tracker_and_team() {
+    let line = Some("Old Guard");
+    let mut changed = race();
+    press(&mut changed.trackers, "members", line, "Lose member");
+    let old = "Undo: Lose member: Old Guard";
+    let id = changed.trackers.acts.newest_first().next().unwrap().id;
+    let label = |t: &Trackers| {
+        let press = t.acts.newest_first().find(|act| act.id == id).unwrap();
+        press.undo.clone().unwrap()
+    };
+    assert_eq!(label(&changed.trackers), old);
+    changed.edit_note(|words| words.replace("label: Lose seal", "label: Lose member"));
+    let undo = "Undo: Team members left · Lose member: Old Guard";
+    let t = &mut changed.trackers;
+    assert_eq!(label(t), undo);
+    press(t, "seals", line, "Take seal");
+    assert_eq!(undo_act(t, undo), None);
+    assert_eq!(value(t, "members", line), 3);
+    assert_eq!(value(t, "seals", line), 1);
+    changed.edit_note(|words| words.replacen("label: Lose member", "label: Lose seal", 1));
+    assert_eq!(redo_act(&mut changed.trackers), None);
+    assert_eq!(label(&changed.trackers), old);
+    assert_eq!(value(&changed.trackers, "members", line), 2);
+    assert_eq!(value(&changed.trackers, "seals", line), 1);
+
     let mut race = race();
     race.edit_note(|words| words.replace("label: Lose member", "label: Lose seal"));
     let t = &mut race.trackers;
-    let line = Some("Old Guard");
     press(t, "seals", line, "Lose seal");
     assert!(said(t).starts_with("Nothing was recorded for Seals · Lose seal: Old Guard."));
     press(t, "members", line, "Lose seal");

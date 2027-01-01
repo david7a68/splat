@@ -2483,6 +2483,24 @@ fn journey_table_choices_draw_only_the_visible_rows() {
             shell.press("enter");
             let undo = check_result(shell, "Ford 253", name);
             shell.capture_layout(&format!("journey-{host}-long-name"));
+            if host == "plan" {
+                let bar = shell.expect_unclipped("Window results");
+                for part in ["row", "menu-button"] {
+                    let heading = shell.expect_unclipped(&format!("id:plan-{part}-{journey}"));
+                    assert!(
+                        !bar.intersects(&heading),
+                        "{bar:?} over {part} at {heading:?}"
+                    );
+                }
+                if shell.size().width == px(1200.) {
+                    let title = shell.expect_unclipped("Title");
+                    assert!(bar.left() >= title.right());
+                    shell.turn_wheel(title.center(), -100.);
+                    shell.settle();
+                    assert!(shell.expect_unclipped("Title").top() < title.top());
+                    assert_eq!(shell.expect_unclipped("Window results"), bar);
+                }
+            }
             shell.click(&undo);
             assert_eq!(event(shell, &journey).checks_table.as_deref(), Some(key));
             edit(shell, &journey, |event| {

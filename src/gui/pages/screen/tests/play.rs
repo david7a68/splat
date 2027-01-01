@@ -211,12 +211,14 @@ fn fight_tile_keeps_the_copy_number_and_the_condition() {
         write_screen(shell, &short);
         shell.capture_layout("screen-fight-short");
         let rows = turns(shell).len();
+        let one = short.replace(r#""rows": 2"#, r#""rows": 1"#);
+        write_screen(shell, &one);
+        shell.update_app(|app| app.screen_kept.row_height = Some(112));
+        shell.capture_layout("screen-fight-next");
+        let tile = tile_box(shell, "fight");
+        let footer = shell.drawn_in(tile);
+        assert!(footer.contains("6 more"), "missing count in {footer}");
         if shell.size().width == px(960.) {
-            let one = short.replace(r#""rows": 2"#, r#""rows": 1"#);
-            write_screen(shell, &one);
-            shell.update_app(|app| app.screen_kept.row_height = Some(112));
-            shell.settle();
-            let tile = tile_box(shell, "fight");
             let labels = shell.drawn_words();
             for (prefix, whole) in [
                 ("Round 2 · ", "Round 2 · Cinder Wolf 2’s turn"),
@@ -237,9 +239,38 @@ fn fight_tile_keeps_the_copy_number_and_the_condition() {
                 shell.hint_at(at.center(), whole);
                 assert_eq!(count(shell), before + 1, "hint for {short}");
             }
+            shell.update_app(|app| {
+                let run = app.encounters.run_mut().unwrap();
+                let wolf = crate::gui::pages::run::tests::index_in(run, "Cinder Wolf 1");
+                for _ in 0..run.rows().len() {
+                    if run.next_up() == Some(wolf) {
+                        break;
+                    }
+                    run.next_turn();
+                }
+                assert_eq!(run.next_up(), Some(wolf));
+            });
+            shell.settle();
+            let footer = shell.drawn_in(tile);
+            assert!(
+                footer.contains("Next: C") && footer.contains("… 1 "),
+                "{footer}"
+            );
+            assert!(
+                footer.contains("6 more") || footer.ends_with("+6"),
+                "{footer}"
+            );
         }
-        (drawn.contains("Kestrel Dunmoor"), rows)
+        (
+            drawn.contains("Kestrel Dunmoor"),
+            rows,
+            footer.contains("Iselle Marrowind"),
+        )
     });
+    assert!(
+        !views.narrow.2 && views.desktop.2,
+        "the count leaves room for the full name"
+    );
     assert!(
         !views.narrow.0 && views.desktop.0,
         "a wider row gives Kestrel her surname"
@@ -251,6 +282,32 @@ fn fight_tile_keeps_the_copy_number_and_the_condition() {
 
 #[test]
 fn the_next_turn_stays_in_the_tile_as_it_grows() {
+    let short = NO_LOOKUP.replace(r#""cols": 3"#, r#""cols": 2"#);
+    let sizes = crate::gui::harness::layouts("screen-fight-current", Seed::Campaign, |shell| {
+        playing(shell);
+        write_screen(shell, &short);
+        shell.update_app(|app| {
+            app.screen_kept.row_height = Some(60);
+            let run = app.encounters.run_mut().unwrap();
+            run.next_turn();
+            run.next_turn();
+            assert_eq!(run.current_name().as_deref(), Some("Kestrel Dunmoor"));
+        });
+        shell.capture_layout("screen-fight-current");
+        let tile = tile_box(shell, "fight");
+        let drawn = shell.drawn_in(tile);
+        for part in ["11/41", "Poisoned", "Next: O", "6 more"] {
+            assert!(drawn.contains(part), "missing {part} in {drawn}");
+        }
+        shell.expect_unclipped("Bloodied mark of Kestrel Dunmoor");
+        let full = drawn.contains("Kestrel Dunmoor");
+        shell.update_app(|app| app.screen_kept.row_height = None);
+        shell.capture_layout("screen-fight-current-roomy");
+        (full, turns(shell).len())
+    });
+    assert!(!sizes.narrow.0 && sizes.desktop.0, "the whole name fits");
+    assert!(sizes.desktop.1 < sizes.tall.1, "more turns fit");
+
     let one = NO_LOOKUP.replace(r#""rows": 2"#, r#""rows": 1"#);
     let mut shell = playing_screen("screen-next-turn", SIZES[1], &one);
     for (step, extra) in [("open", 0), ("reminder", 32), ("advanced", 0)] {
@@ -892,13 +949,19 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     assert!(history.is_some());
     shell.click("tab Current section");
     shell.expect_lookup(Place::Closed, "the history stays behind Pier");
-    for finish in ["Cancel", "escape", "Old/Twin.md"] {
+    for finish in ["Cancel", "escape", "covered", "Old/Twin.md"] {
+        if finish == "covered" {
+            shell.click("tab Lookup");
+            shell.press("ctrl-t");
+            assert!(shell.read_app(|app| app.lookup.on_trackers()));
+            shell.click("tab Current section");
+        }
         let link = link_named(&mut shell, "book", "Twin");
         shell.click_at(link);
         shell.expect_unclipped(Query::link("Campaign · Old/Twin.md"));
         match finish {
             "escape" => shell.press("escape"),
-            "Cancel" => shell.click("Cancel"),
+            "Cancel" | "covered" => shell.click("Cancel"),
             _ => shell.click(Query::link("Campaign · Old/Twin.md")),
         }
         if finish == "Old/Twin.md" {

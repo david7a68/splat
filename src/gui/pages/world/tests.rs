@@ -3598,6 +3598,73 @@ fn the_pane_with_the_keyboard_answers_its_keys() {
 }
 
 #[test]
+fn undo_keeps_the_result_beside_the_world_list_when_the_note_grows() {
+    let map = "Sea routes from the old ferry to the harbour in the northern islands";
+    for crew in [6, 46] {
+        let mut shell = world(&format!("world-undo-{crew}"), default_size());
+        let links = (1..=crew)
+            .map(|n| {
+                let name = format!("Sailor {n:02}");
+                shell.flat_note(&format!("{name}.md"), "splat_type: npc", "At sea.");
+                format!("'Commands [[{name}]]'")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let fields =
+            format!("splat_type: npc\nsplat_status: alive\nsplat_relationships: [{links}]");
+        let id = shell.flat_note("Captain.md", &fields, "At sea.");
+        let chart = shell.flat_note(&format!("{map}.md"), "splat_type: location", "Lost at sea.");
+        let path = shell.campaign().path.join("Captain.md");
+        let gone = shell.campaign().path.join(format!("{map}.md"));
+        let changed = read_note(&path);
+        shell.open_note(chart);
+        shell.click_through(&[&format!("More actions for {map}"), "Delete note"]);
+        assert!(!gone.exists());
+        shell.show_note(id);
+        shell.choose_menu("Change Relationships", "Relationships as text");
+        shell.press("ctrl-a backspace enter");
+        shell.reload_index(None);
+        assert!(!read_note(&path).contains("Commands"));
+        shell.settle();
+        let bar = shell.expect_unclipped("Window results");
+        let list = shell.read(|root| root.pages.world.list.scroll());
+        shell.capture_step(&format!("world-undo-{crew}__short"));
+        assert!(
+            bar.left() >= list.viewport_bounds().right(),
+            "{bar:?} beside {:?}",
+            list.viewport_bounds()
+        );
+        shell.expect_unclipped("id:older-results");
+        let at = shell
+            .expect_unclipped("Undo change to Relationships")
+            .center();
+        shell.click_at(at);
+        shell.reload_index(None);
+        shell.settle();
+        assert_eq!(read_note(&path), changed);
+        let next = shell.expect_unclipped("Window results");
+        shell.capture_step(&format!("world-undo-{crew}__restored"));
+        let undo = shell.expect_unclipped(&format!("Undo delete {map}"));
+        assert!(
+            undo.contains(&at),
+            "{undo:?} in {next:?} left {at:?} after {bar:?}"
+        );
+        assert_eq!(next.left(), bar.left());
+        assert_eq!(next.bottom(), bar.bottom());
+        for control in ["Change Relationships", "Add field", "File and source"] {
+            let field = shell.expect_unclipped(control);
+            assert!(
+                !next.intersects(&field),
+                "{next:?} over {control} at {field:?}"
+            );
+        }
+        shell.click_at(at);
+        assert!(gone.exists());
+        assert_eq!(read_note(&path), changed);
+    }
+}
+
+#[test]
 fn world_link_status_layout() {
     let views = harness::layouts("world-link-status", Seed::Campaign, |shell| {
         let fields = "splat_type: location\nsplat_connected_locations: ['[[Bay]]', '[[Cove]]']\n\

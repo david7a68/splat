@@ -1188,6 +1188,36 @@ fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
     shell.press("2");
     assert_eq!(selected(&mut shell), WOLF);
     assert_eq!(amount(&mut shell), "723");
+
+    // The DM can leave Dice for the page even when Notes has no editor.
+    for width in [1920., 1200.] {
+        shell.resize(width, 800.);
+        shell.replace_in("Dice", "2d8");
+        shell.press("ctrl-j");
+        shell.expect_words("No session yet.");
+        if width == 1920. {
+            shell.click("Dice");
+            shell.expect_focus("Dice");
+        } else {
+            shell.expect_no_target("Dice", "the compact head hides it");
+        }
+        // The rail splitter extends into the page gutter. Click just past it.
+        let splitter = shell.expect_bounds("Resize navigation column", "the rail's splitter");
+        let x = splitter.right() + crate::gui::theme::XS;
+        shell.click_at(gpui::point(x, splitter.center().y));
+        let page = |shell: &mut Shell| {
+            shell.read_root_window(|root, window, _| root.focus.is_focused(window))
+        };
+        assert!(page(&mut shell), "the page takes the keyboard at {width}");
+        shell.click("id:nav-notes");
+        assert!(!shell.notes_open());
+        shell.capture_step("run-side-field__left-dice");
+        assert!(page(&mut shell), "the page keeps the keyboard at {width}");
+        shell.press("e");
+        shell.expect_focus("Effect");
+        assert_eq!(shell.read_run(|run| run.dice.clone()), "2d8");
+        shell.press("escape");
+    }
 }
 
 #[test]

@@ -739,6 +739,44 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
 }
 
 #[test]
+fn a_due_notice_keeps_the_rolls_and_the_change_in_sight() {
+    let sizes = crate::gui::harness::layout(
+        "screen-due-change",
+        Seed::Campaign,
+        |shell| {
+            show_race(shell);
+            bell_proposes_favor(shell);
+            let words = fs::read_to_string(note(shell)).unwrap();
+            let words = words.replacen("name: Elapsed race time", "name: Race", 1);
+            let after = " A Brown Bear enters the Pit. Announce the standings. Roll each rival. Check d6 for wandering.";
+            changed(shell, &words.replacen(after, "", 1));
+            shell.click(CISTERN);
+            assert_eq!(shell.due_count(), 1);
+        },
+        |shell| {
+            let row = shell.expect_unclipped(in_table("due", "Open in Trackers: Bell"));
+            let review = shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
+            let drawn = shell.drawn_in(row);
+            for part in ["4 rolls to make", "Crowd Favor +1"] {
+                assert!(drawn.contains(part), "missing {part} in {drawn}");
+            }
+            (
+                review.top() - row.top(),
+                tile_box(shell, "due").bottom() - row.bottom(),
+            )
+        },
+    );
+    assert!(
+        sizes.narrow.0 > sizes.desktop.0,
+        "Review moves beside the text"
+    );
+    assert!(
+        sizes.desktop.1 < sizes.tall.1,
+        "more room for later notices"
+    );
+}
+
+#[test]
 fn review_is_the_only_button_to_open_a_pending_roll() {
     let sizes = crate::gui::harness::layouts("screen-due-review", Seed::Campaign, |shell| {
         show_race(shell);
@@ -1722,6 +1760,24 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         assert_eq!(clock(shell), 20);
         shell.capture_layout("tracker-tile-result");
         expect_actions_clear(shell);
+        if shell.size() == gpui::size(px(960.), px(640.)) {
+            let bar = shell.expect_unclipped("Window results");
+            assert!(!bar.intersects(&tile_box(shell, "look")));
+            for action in ["Crowd loves it", "Throw a gift"] {
+                let button = shell.expect_unclipped(Query::under("trackers-scroll", action));
+                assert!(
+                    !bar.intersects(&button),
+                    "{bar:?} over {action} at {button:?}"
+                );
+                shell.tab_into(action, 16);
+                shell.expect_focus(action);
+                assert!(
+                    !shell
+                        .expect_unclipped("Window results")
+                        .intersects(&shell.expect_unclipped(action))
+                );
+            }
+        }
         shell.click("Undo: Cistern or Sands");
         assert_eq!(clock(shell), 0);
         for n in 1..=2 {

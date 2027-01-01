@@ -81,6 +81,12 @@ pub struct State {
 }
 
 impl State {
+    /// A press on the page gives it the fight keys, even if the page already
+    /// held them while Notes hid the opener.
+    pub(crate) fn pressed_page(&mut self) {
+        self.side_field = None;
+    }
+
     /// The DM did not see this panel yet, and nothing asked for a place in it.
     fn new_panel(&self, id: &str) -> bool {
         !self.panel_scrolls.borrow().contains_key(id)
@@ -159,8 +165,8 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     };
     let field = &mut root.pages.run.side_field;
     let in_fight = kit::field::in_context(kit::pane_step::RUN_PAGE, window);
-    // With no session, Notes has no editor. The page holds focus when the
-    // compact head hides Dice. Only a real fight control replaces the opener.
+    // With no editor in Notes the page can hold focus while the compact head
+    // hides Dice. A deliberate press clears the opener in pressed_page.
     let empty_notes = run.page.notes == NotesBeside::NoNote && root.focus.is_focused(window);
     let control = in_fight && !empty_notes;
     if side_open && (!run.page.lookup_open || control) {

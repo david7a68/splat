@@ -329,7 +329,7 @@ Read the part's doc comment and its callers. See
 | Open a page or a panel from the rail | [`NavItem`](../src/gui/kit/nav.rs) shows the selected page, a panel’s shortcut or a waiting panel | Use `compact()` for the page buttons while recording in a short window |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). A long action label fits its pane. Use `Acts::offer_pair` when both names must stay visible. Only a short result can move into the header. Offer the foot of another column with `results::prefer_column`, room below short text with `spare_below`, or mark occupied tiles with `tile`. Use `follow_row` when a new row has to clear its own result. A menu or picker lies over that result | Give `refusal_copies` a label and value for each item the DM needs to copy for a repair. Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. Let the pane report its own refusal once and scroll to it on a keyboard retry. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). A long action label fits its pane. Use `Acts::offer_pair` when both names must stay visible. Only a short result can move into the header. Offer a free column with `results::prefer_column` even if it ends above the page foot. Use `spare_below` below a short reader and `tile` to leave room for older results above low tiles. Use `follow_row` when a new row has to clear its own result. A menu or picker lies over that result | Give `refusal_copies` a label and value for each item the DM needs to copy for a repair. Register checked changes with `Acts::swap` and the store in `kit::undo_key`. Use `Acts::keep_redo` when Undo removes the only copy of the DM’s words. A button and the key move the same step. Check which record the DM can see. Let the pane report its own refusal once and scroll to it on a keyboard retry. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. For an empty line in another fixed header, use `kit::results::spare_line`. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Name the file an action changes | [`button::file_choice`](../src/gui/kit/button.rs) wraps the full path beside a short button and puts its effect below | Give the button a distinct accessible name and supply the path and effect |
@@ -502,7 +502,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `Acts::offer_pair(NamePair, press)`, `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Mark a free line with `results::spare_line()`. Long results and expanded lists stay at the foot on a press in the editor. A column or the space below a short reader can take the result clear of a list. On the DM screen leave space to expand above the tiles. Lists on the page leave room to scroll clear of the result. Check the whole new row again once the result has its height. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A scrolling pane brings the keyboard refusal into view. The window omits the duplicate notice. A failed Undo gives the reason first, then the earlier result. An offered button can shorten its label to fit. The full words stay in its name and appear on hover. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `Acts::offer_pair(NamePair, press)`, `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Mark a free line with `results::spare_line()`. Long results and expanded lists stay at the foot on a press in the editor. The result fits inside the offered column. Undo keeps that column under the pointer when the reader grows. On the DM screen leave space to expand above even one low tile. Lists on the page leave room to scroll clear of the result. Check the whole new row again once the result has its height. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A scrolling pane brings the keyboard refusal into view. The window omits the duplicate notice. A failed Undo gives the reason first, then the earlier result. An offered button can shorten its label to fit. The full words stay in its name and appear on hover. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f).reason_line(action)` | The state, Discard or Cancel, and Save. A blank `reason_line` can hold a short result. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::match_line(Type, Hsla, label, words, hit)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::file_hint(Hsla, file, detail, name)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `match_line` keeps the match in view. Give each side half the remaining room for whole words. A short side leaves more room for the other. `path_line` cuts a path at its start. `file_hint` keeps the filename or a single folder at the end. For a longer path, it shows the path before other details. If the line would lose the first folder or file name, omit the folders between them. Cut a long folder in the middle so its last word stays in view. A short name beside it leaves more room for those folders. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -1286,14 +1286,18 @@ or a group adds no such action.
 Returning to **Events** after adding rewards puts away the confirmation for that session.
 **Recent actions** keeps the full name and Undo. For a journey, leave the table, rolls and the next
 field clear. Use the list column alongside Timeline details. In Events, leave room beside the journey
-when the form has a full reading measure and a menu width is free. Keep the duration visible.
+when the form has a full reading measure and a menu width is free. Use the end of that space even
+when it stops above the page foot. Keep the heading, menu and duration visible.
 When F5 leaves a folder draft open, show its field, hint, save state and actions together.
-In World, use the space below a short note before covering the list of names.
+In World, use the space below a short note before covering the list of names. If Undo restores a
+longer note, keep the result in that column under the pointer. Fit it beside Connections. If the
+end of the note is near, scroll it clear of the result. Leave a long note at the reading position.
 When Recordings or Events stand alone beside the draft, use the foot of the draft to leave the rows clear.
 When Tab reaches Process, bring the recipients and Preview into view together. On the DM screen,
 use empty space beside Trackers in Lookup. When there is room above all the tiles, allow for the
-expanded list there before the DM reaches for the older actions. If the list would cover only
-the tile the DM pressed, it can unfold back over that press. Keep the same bottom edge as it opens.
+expanded list there before the DM reaches for the older actions, even for a single low tile.
+When the pressed tile extends to the bottom of the result, the list can unfold back over
+that press inside the tile. Keep the same bottom edge as it opens.
 Elsewhere, and for a result too large for that line, `place` in `kit::results` puts it above the footer and
 scroll bar. It starts where the last one stood at the foot of the page, and goes above each thing that it
 would cover, if the page has the room. Such a thing is the control
@@ -2495,7 +2499,8 @@ Put the value with the name and give the actions the full width below when that 
 or keeps a button label whole. Count all the rows and include any extra lines of the name.
 When two trackers have the same action label, include the tracker in the spoken button name,
 the refusal and the Undo name and hint. Compare labels before adding the line or the amount prompt.
-Keep the line in each name.
+Keep the line in each name. When a rule edit creates or removes a repeated label, update the
+names of earlier Undo buttons for those actions. Each button still undoes its original press.
 An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
 Keep keyboard hints for actions, History and the menu beside the pane when they fit.
@@ -6340,7 +6345,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   to `+5` before moving HP under the name. Give conditions a line when they would crowd the name.
   As on Run, a star marks the current turn and a chevron marks the next. When one creature has both turns,
   keep the star. Show as many whole rows as fit. A short list starts at the current turn and ends with
-  `N more`. When the next row has no room, name it on that last line. Count only participants that the
+  `N more`. When the next row has no room, name it on that last line. Reserve room for the count.
+  Shorten it to `+N` when the next name and its copy number need the space. When the current row
+  would push out the last line, keep its name in the heading and use the row for HP and conditions.
+  Count only participants that the
   heading, rows and last line have yet to name. Omit a zero count. Hover over a shortened name in the
   heading, a row or the last line to see it in full. Enter or a
   press opens the Run page. Without a fight, offer `Open Encounters`.
@@ -6371,8 +6379,9 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
   After Enter in an amount field, the tile has the keyboard. Keep the result clear of the same row.
   A link to what is due comes after them, so a press that makes a notice due leaves its button in place.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row
-  puts the controls beside the words or below them. Use the shorter layout that keeps `Done`
-  available when possible. Allow a separate line only for controls or a link below the words. The row
+  puts the controls beside the words or below them. Keep `Done` available when possible. Prefer the
+  shorter row that shows the remaining rolls and checked changes in full. Allow a separate line
+  only for controls or a link below the words. The row
   opens the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits
   and the row shows all of the changes; otherwise the button is `Review`, which opens Trackers.
   Show the link to Trackers beside `Done` only. The row says

@@ -95,8 +95,14 @@ fn order(room: &Room, run: &Run, height: Pixels) -> Option<AnyElement> {
     let next = run.next_up();
     let mut rows = Vec::new();
     let mut left = height;
+    // A second participant needs at least one line, as a row or in the footer.
+    let current_room = if listed.len() > 1 {
+        height - MIN_TARGET
+    } else {
+        height
+    };
     for &at in &listed {
-        let row = turn(room, run, at, next);
+        let row = turn(room, run, at, next, current_room);
         if row.height > left {
             break;
         }
@@ -131,22 +137,26 @@ fn order(room: &Room, run: &Run, height: Pixels) -> Option<AnyElement> {
     let footer = kit::h_flex().h(MIN_TARGET).w_full();
     let footer = if show_next {
         let words = run.next_words()?;
-        let more = format!(" · {hidden} more");
-        let need = measure::width(room.window, Type::Small, &more);
-        if name_next
-            && hidden > 0
-            && width >= need + measure::width(room.window, Type::Small, &words)
-        {
-            footer.child(muted(format!("{words}{more}")))
+        let mut more = if name_next && hidden > 0 {
+            format!(" · {hidden} more")
         } else {
-            let short = run::fit_name(room.window, Type::Small, &words, width);
-            let cut = short != words;
-            let mut label = muted(short).id(room.id("next"));
-            if cut {
-                label = label.with_tooltip(words);
-            }
-            footer.child(label)
+            String::new()
+        };
+        let fit = |suffix: &str| {
+            let left = width - measure::width(room.window, Type::Small, suffix);
+            run::fit_name(room.window, Type::Small, &words, left)
+        };
+        let mut short = fit(&more);
+        // Leave at least the start of the name and its copy number after “Next”.
+        if !more.is_empty() && !short.starts_with("Next: ") {
+            more = format!(" +{hidden}");
+            short = fit(&more);
         }
+        let mut label = muted(format!("{short}{more}")).id(room.id("next"));
+        if short != words {
+            label = label.with_tooltip(words);
+        }
+        footer.child(label)
     } else if hidden == 0 {
         return Some(column.into_any_element());
     } else {
@@ -160,7 +170,7 @@ struct Turn {
     content: gpui::Div,
 }
 
-fn turn(room: &Room, run: &Run, row: usize, next: Option<usize>) -> Turn {
+fn turn(room: &Room, run: &Run, row: usize, next: Option<usize>, current_room: Pixels) -> Turn {
     let c = colors();
     let one = &run.rows()[row];
     let now = run::is_running(run) && run.current() == Some(row);
@@ -186,15 +196,15 @@ fn turn(room: &Room, run: &Run, row: usize, next: Option<usize>) -> Turn {
             .temp(one.temporary_hp, whole)
     };
     let room_for_name = width - ICON_SLOT - XS;
-    let fits = |whole| room_for_name - XS - state_width - hp(whole).width(window);
-    let full = fits(true);
+    let full_hp = state_width + hp(true).width(window);
+    let full = room_for_name - XS - full_hp;
     let short = if full < keep && one.temporary_hp > 0 {
-        fits(false)
+        room_for_name - XS - state_width - hp(false).width(window)
     } else {
         full
     };
     let below = short < keep;
-    let whole = full >= keep || (below && state_width + hp(true).width(window) <= width);
+    let whole = full >= keep || (below && full_hp <= width);
     let free = if below {
         room_for_name
     } else if whole {
@@ -208,24 +218,42 @@ fn turn(room: &Room, run: &Run, row: usize, next: Option<usize>) -> Turn {
     let separate = !conditions.is_empty() && free < keep + need;
     let conditions = (!conditions.is_empty())
         .then(|| kit::text::one_line(Type::Small, c.participant.condition, conditions).min_w_0());
+    let lines = |below, separate| {
+        let hp = if below { Type::Body.line_px() } else { px(0.) };
+        let extra = if separate {
+            Type::Small.line_px()
+        } else {
+            px(0.)
+        };
+        MIN_TARGET + hp + extra
+    };
+    // When the full current row would disappear, the heading supplies the name.
+    // Its place beside the star can then show the conditions, with HP below.
+    let compact = now && lines(below, separate) > current_room;
+    let below = below && (!compact || lines(true, false) <= current_room);
+    let separate = separate && !compact;
+    let whole = whole && (below || full_hp <= room_for_name);
+    let height = lines(below, separate);
     let (inline, under) = if separate {
         (None, conditions)
     } else {
         (conditions, None)
     };
-    let slot = if inline.is_some() { free - need } else { free };
-    let shown = run::fit_name(window, ty, &name, slot);
-    let mut label =
-        kit::text::one_line(ty, color, shown.clone()).id(room.id(&format!("name-{row}")));
-    if shown != name {
-        label = label.with_tooltip(name.clone());
-    }
-    let label = kit::named_target(label, gpui::Role::Label, format!("Participant: {name}"));
+    let label = (!compact).then(|| {
+        let slot = if inline.is_some() { free - need } else { free };
+        let shown = run::fit_name(window, ty, &name, slot);
+        let mut label =
+            kit::text::one_line(ty, color, shown.clone()).id(room.id(&format!("name-{row}")));
+        if shown != name {
+            label = label.with_tooltip(name.clone());
+        }
+        kit::named_target(label, gpui::Role::Label, format!("Participant: {name}"))
+    });
     let named = kit::h_flex()
         .min_w_0()
         .flex_1()
         .gap(S)
-        .child(label)
+        .children(label)
         .children(inline);
     let health = kit::h_flex()
         .flex_none()
@@ -244,13 +272,6 @@ fn turn(room: &Room, run: &Run, row: usize, next: Option<usize>) -> Turn {
         .child(div().w(ICON_SLOT).flex_none().children(mark))
         .child(named)
         .children(beside);
-    let mut height = MIN_TARGET;
-    if below {
-        height += Type::Body.line_px();
-    }
-    if separate {
-        height += Type::Small.line_px();
-    }
     let content = kit::v_flex()
         .w_full()
         .h(height)
