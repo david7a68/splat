@@ -273,8 +273,12 @@ fn note_steps_keep_each_outside_line_at_its_own_place() {
                     .map_err(ActFault::Why)
                 })
                 .unwrap();
-            page.it
-                .note_done("Changed note".into(), "Undo change".into(), undo);
+            page.it.note_done(
+                "Changed note".into(),
+                "Undo change".into(),
+                acts::Redo::NoWords,
+                undo,
+            );
         }
         let end = newline || act == 0;
         assert_eq!(page.file(0), render(&after, &lines, end), "act {act}");

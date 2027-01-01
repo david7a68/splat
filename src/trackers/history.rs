@@ -4,7 +4,7 @@ use super::{
     ChangeLookup, Definition, Rules, Start, State, Trackers, checked_op, depends_on, ids, label,
     ledger, place_name, removal, touched_later, with_dependents,
 };
-use crate::design::{Acts, count, signed, whole};
+use crate::design::{Acts, acts::Redo, count, signed, whole};
 use ledger::{Action, Delta, Entry, Ledger, NoticeRef, Op};
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
@@ -338,7 +338,7 @@ impl Trackers {
             words = format!("{words} With it: {related}");
         }
         let (undo, entries) = (format!("Undo delete {name}"), shown.entries.clone());
-        store(self).swap(object, words, undo, move |trackers| {
+        store(self).swap(object, words, undo, Redo::NoWords, move |trackers| {
             trackers.swap_entries(&entries, &mut removed, None)
         });
     }

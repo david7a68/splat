@@ -2,6 +2,7 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
+use crate::design::acts::Redo;
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell};
 use crate::settings::Account;
@@ -780,7 +781,13 @@ fn remove_campaign_and_undo() {
     // A newer step of the list still says why it stays, also with no key between.
     let before = shell.update_app(|app| {
         let acts = &mut app.campaigns.acts;
-        acts.swap("before", "Removed one before.", "Undo that", |_| Ok(()));
+        acts.swap(
+            "before",
+            "Removed one before.",
+            "Undo that",
+            Redo::NoWords,
+            |_| Ok(()),
+        );
         let before = acts.newest_first().next().unwrap().id;
         let (words, label) = ("Removed the last.", "Undo remove the last");
         acts.done("last", words, label, |_| Ok(()));

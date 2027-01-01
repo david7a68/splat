@@ -6,7 +6,10 @@ use super::{
 };
 use crate::requests::Ask;
 use crate::{
-    design::{Acts, ResultOrder, acts::RedoWords},
+    design::{
+        Acts, ResultOrder,
+        acts::{Redo, RedoWords},
+    },
     file_act::WriteUndo,
     lookup::{Changed, IndexRead},
     note_draft::SaveDeadline,
@@ -891,8 +894,9 @@ impl Reader {
         change: Change,
         key: &str,
         saved: Value,
+        redo: Redo,
     ) -> String {
-        let object = self.record(campaign, note, change);
+        let object = self.record(campaign, note, change, redo);
         // Keep only the values of results in this reader's history.
         let active = self
             .acts
@@ -923,7 +927,7 @@ impl Reader {
         }
     }
 
-    fn record(&mut self, campaign: &Campaign, note: Uuid, change: Change) -> String {
+    fn record(&mut self, campaign: &Campaign, note: Uuid, change: Change, redo: Redo) -> String {
         let object = object(campaign.id, note, "");
         self.changed_files(&change);
         self.elsewhere.retain(|(other, _)| *other != object);
@@ -931,7 +935,7 @@ impl Reader {
             self.watch.forget(&object);
             let (path, mut undo) = (change.path, change.undo);
             self.acts
-                .swap(&object, change.word, change.label, move |reader| {
+                .swap(&object, change.word, change.label, redo, move |reader| {
                     let campaign = reader.campaign.as_ref().ok_or(NOT_SHOWN)?;
                     let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     if index.at_file(note, &path).is_none()
@@ -1017,6 +1021,7 @@ impl Reader {
         &mut self,
         (campaign, item): (&Campaign, &Item),
         (word, label): (String, String),
+        redo: Redo,
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Option<String> {
         let entry = &item.entry;
@@ -1025,7 +1030,7 @@ impl Reader {
             .write(campaign, &entry.path, entry.id, patch)
             .and_then(|written| written.change(campaign.id, &entry.path, word, label));
         match written {
-            Ok(change) => Some(self.record(campaign, entry.id, change)),
+            Ok(change) => Some(self.record(campaign, entry.id, change, redo)),
             Err(why) => {
                 self.acts.refuse(why);
                 None
@@ -1040,8 +1045,7 @@ impl Reader {
         match self.texts.overwrite(&campaign, id) {
             Ok(change) => {
                 let text = change.undo.written().into();
-                self.record(&campaign, id, change);
-                self.acts.keep_redo_note(RedoWords::Retry(text));
+                self.record(&campaign, id, change, Redo::Note(RedoWords::Retry(text)));
             }
             Err(why) => self.acts.refuse(why),
         }
@@ -1082,7 +1086,7 @@ impl Reader {
         let word = format!("Name changed to {stem}.{rest}");
         let labels = (word, "Undo change to Name".to_owned());
         let seen = crate::content_workspace::ReviewedName::shown(item);
-        let written = self.write((&campaign, item), labels, |before| {
+        let written = self.write((&campaign, item), labels, Redo::NoWords, |before| {
             seen.check_unique(&campaign, &item.entry.path, before)?;
             let name = [("splat_name", Some(stem.to_owned().into()))];
             let after = crate::content_workspace::patch_fields(before, &name)?;
@@ -1104,7 +1108,7 @@ impl Reader {
         };
         match new_identity(&self.texts, &campaign, copy) {
             Ok((change, id)) => {
-                let object = self.record(&campaign, id, change);
+                let object = self.record(&campaign, id, change, Redo::NoWords);
                 let next = self
                     .index
                     .as_ref()
@@ -1134,7 +1138,7 @@ impl Reader {
         };
         match make_entry(&self.texts, &campaign, &index.items[at], kind) {
             Ok((id, change)) => {
-                self.record(&campaign, id, change);
+                self.record(&campaign, id, change, Redo::NoWords);
                 self.nav = Some(Nav::Show(id));
             }
             Err(why) => self.acts.refuse(why),
@@ -1155,7 +1159,7 @@ impl Reader {
             format!("Linked to {target}."),
             format!("Undo change to {name}"),
         );
-        let object = self.write((&campaign, source), labels, |file| {
+        let object = self.write((&campaign, source), labels, Redo::NoWords, |file| {
             let file = splat_content::normalise_line_endings(file);
             let (head, body) = edit::split_text(&file, name).ok_or("The note changed.")?;
             Ok(format!("{head}{}", patch(body)?))
@@ -1226,7 +1230,7 @@ impl Reader {
             item.entry.path
         );
         let labels = (word, "Undo add roll table".to_owned());
-        self.write((&campaign, item), labels, |before| {
+        self.write((&campaign, item), labels, Redo::NoWords, |before| {
             let before = splat_content::normalise_line_endings(before);
             let (head, words) =
                 edit::split_text(&before, &item.entry.name).ok_or(crate::roll_table::MARK_STALE)?;
@@ -1325,9 +1329,14 @@ impl Reader {
             Ok(Some(mut change)) => {
                 change.created.extend(made);
                 self.wrote = Some(change.undo.written().to_owned());
-                Ok(Some(
-                    self.record_field(&campaign, entry.id, change, key, saved),
-                ))
+                Ok(Some(self.record_field(
+                    &campaign,
+                    entry.id,
+                    change,
+                    key,
+                    saved,
+                    Redo::NoWords,
+                )))
             }
             Ok(None) => Ok(None),
             Err(why) => Err(match made.map(|made| (unmake(&campaign, &made), made)) {
@@ -1622,7 +1631,7 @@ impl Reader {
             label: format!("Undo create {}", made.name),
             created: vec![made],
         };
-        self.record(&campaign, entry.id, change);
+        self.record(&campaign, entry.id, change, Redo::NoWords);
         self.picker = None;
         Ok(())
     }
@@ -2123,9 +2132,8 @@ impl Reader {
                             change_words(label, &replaced, &saved)
                         };
                         let undo = change.undo.clone();
-                        self.record_field(&campaign, entry.id, change, key, value);
-                        self.acts
-                            .keep_redo(RedoWords::Copy(draft.words.as_str().into()));
+                        let redo = Redo::copy(draft.words.as_str());
+                        self.record_field(&campaign, entry.id, change, key, value, redo);
                         draft.saved.push(SavedField {
                             acts: vec![ResultOrder::latest()],
                             undo,
@@ -2419,14 +2427,18 @@ impl Reader {
                 "Undo add Log line".to_owned(),
             ),
         };
-        let object = self.write((&campaign, item), labels, |before| match reminder {
-            Some(reminder) => reminder.record(before, &line),
-            None => lines::add_log(before, &line),
-        });
+        let object = self.write(
+            (&campaign, item),
+            labels,
+            Redo::retry(open.words.as_str()),
+            |before| match reminder {
+                Some(reminder) => reminder.record(before, &line),
+                None => lines::add_log(before, &line),
+            },
+        );
         let Some(object) = object else {
             return;
         };
-        self.acts.keep_redo(RedoWords::Retry(open.words.into()));
         self.logs.retain(|log| log.id != open.id);
         if let Some(from) = open.from {
             self.elsewhere.push((object, from));

@@ -8,7 +8,7 @@ mod party_hp_tests;
 use crate::{
     design::{
         HasUndo, ResultOrder,
-        acts::{self, Act, Acts},
+        acts::{self, Act, Acts, Redo},
         count, icons,
         memo::{Changed, Memo, Revised, Revision},
     },
@@ -1092,8 +1092,12 @@ impl Book {
         );
         // The DM's version, while it stands again in place of the file.
         let mut back = None;
-        self.acts
-            .swap(WHOLE_FILE, words, "Undo reload Timeline.md", move |book| {
+        self.acts.swap(
+            WHOLE_FILE,
+            words,
+            "Undo reload Timeline.md",
+            Redo::NoWords,
+            move |book| {
                 if let Some(draft) = &back {
                     if !book.conflict() || book.text() != *draft || !book.file_unchanged()? {
                         return Err(
@@ -1114,7 +1118,8 @@ impl Book {
                 book.hold(mine.0.clone(), mine.1.clone());
                 back = Some(book.text());
                 Ok(())
-            });
+            },
+        );
     }
 
     pub fn unsaved(&self) -> bool {
@@ -1747,8 +1752,8 @@ impl Book {
         let words = format!("Renamed “{old}” to “{new}”.");
         let owner = id.to_owned();
         let label = format!("rename {new}");
-        let title = after.as_str().into();
-        self.swap_event(owner.clone(), words, label, move |book, _| {
+        let redo = Redo::copy(after.as_str());
+        self.swap_event(owner.clone(), words, label, redo, move |book, _| {
             let at = book.position(&owner).ok_or(EVENT_GONE)?;
             if book.events[at].title != after {
                 return Err(EVENT_CHANGED.into());
@@ -1757,7 +1762,6 @@ impl Book {
             book.type_in(at, |event| event.title.clone_from(&after));
             Ok(())
         });
-        self.acts.keep_redo(acts::RedoWords::Copy(title));
     }
 
     /// Another act with an Undo ends this. So does an outside change: `was` is not as the add left it.
@@ -1855,6 +1859,7 @@ impl Book {
         id: String,
         words: impl Into<String>,
         label: impl Into<String>,
+        redo: Redo,
         mut swap: impl FnMut(&mut Self, ResultOrder) -> Result<(), String> + 'static,
     ) -> ResultOrder {
         let order = ResultOrder::step(HasUndo::Now);
@@ -1863,6 +1868,7 @@ impl Book {
             id.clone(),
             words,
             format!("Undo {}", label.into()),
+            redo,
             move |book| {
                 if let (Some(campaign), Some(path)) = (&book.campaign, book.path()) {
                     campaign.check_files([path])?;
@@ -1991,24 +1997,30 @@ impl Book {
         self.touch();
         let mut after = self.story.pieces[at].clone();
         let mut links = self.detached_sessions(&before.event, Some(&after.event));
-        self.swap_event(after.event.id.clone(), words, label, move |book, order| {
-            let at = book.as_left(&after)?;
-            let missing = book.missing_event_links(links.keys().copied())?;
-            if !missing.is_empty() {
-                return Err(book.missing_session_warning(order, &links, &missing, false));
-            }
-            before.keep_link_owner(&after, book.events[at].session);
-            links = book.detached_sessions(&book.events[at], Some(&before.event));
-            std::mem::swap(&mut before, &mut book.story.pieces[at]);
-            if here.is_none() {
-                here = book.hold_rest(&before.event);
-            }
-            std::mem::swap(&mut held, &mut here);
-            book.events[at] = book.story.pieces[at].event.clone();
-            book.finish_restore(at, &mut here);
-            after = book.story.pieces[at].clone();
-            Ok(())
-        });
+        self.swap_event(
+            after.event.id.clone(),
+            words,
+            label,
+            Redo::NoWords,
+            move |book, order| {
+                let at = book.as_left(&after)?;
+                let missing = book.missing_event_links(links.keys().copied())?;
+                if !missing.is_empty() {
+                    return Err(book.missing_session_warning(order, &links, &missing, false));
+                }
+                before.keep_link_owner(&after, book.events[at].session);
+                links = book.detached_sessions(&book.events[at], Some(&before.event));
+                std::mem::swap(&mut before, &mut book.story.pieces[at]);
+                if here.is_none() {
+                    here = book.hold_rest(&before.event);
+                }
+                std::mem::swap(&mut held, &mut here);
+                book.events[at] = book.story.pieces[at].event.clone();
+                book.finish_restore(at, &mut here);
+                after = book.story.pieces[at].clone();
+                Ok(())
+            },
+        );
     }
 
     pub fn undo(&mut self, id: ResultOrder) -> bool {
@@ -2261,7 +2273,12 @@ impl Book {
                 None => PresenceAct::Deleted,
             },
         };
-        let order = self.swap_event(id, words, label, move |book, order| {
+        let redo = if added.is_some() {
+            Redo::OnUndo
+        } else {
+            Redo::NoWords
+        };
+        let order = self.swap_event(id, words, label, redo, move |book, order| {
             let approved = choice.take();
             let mut state = state.borrow_mut();
             *state = match &*state {
@@ -2434,7 +2451,7 @@ impl Book {
         let way = if to < from { "up" } else { "down" };
         let words = format!("Moved “{label}” {way}.");
         let action = format!("move {label}");
-        self.swap_event(id.clone(), words, action, move |book, _| {
+        self.swap_event(id.clone(), words, action, Redo::NoWords, move |book, _| {
             let stood = book.story.marked(stand).unwrap_or(now.as_deref());
             // The event that it goes back to can be deleted now.
             let kept = |at| side(book, &before, at).is_none_or(|side| Some(side) == left);

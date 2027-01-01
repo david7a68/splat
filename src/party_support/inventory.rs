@@ -5,7 +5,7 @@ mod wire;
 
 use crate::{
     auth::Session,
-    design::{Acts, HasUndo, ResultOrder},
+    design::{Acts, HasUndo, ResultOrder, acts::Redo},
     party_sync::Reader,
     state_context::StateContext,
 };
@@ -600,8 +600,13 @@ impl Inventory {
             _ => return self.acts.say(change.object(), change.done()),
         };
         let undo = format!("Undo set {}", item.name);
-        self.acts
-            .swap_at(id, item.id, change.done(), undo, move |inv| {
+        self.acts.swap_at(
+            id,
+            item.id,
+            change.done(),
+            undo,
+            Redo::NoWords,
+            move |inv| {
                 if inv.error.is_some() {
                     return Err(REFRESH.into());
                 }
@@ -616,7 +621,8 @@ impl Inventory {
                 let now = now.ok_or("Not put back. The stack changed since then.")?;
                 inv.queue(&now, to, id);
                 Ok(())
-            });
+            },
+        );
     }
 }
 
