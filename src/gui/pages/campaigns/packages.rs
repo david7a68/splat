@@ -650,7 +650,18 @@ fn lists(
         px(236.0),
         px(180.0)..=px(420.0),
     );
-    let width = room - column.width(room, cx) - M;
+    let left_width = column.width(room, cx);
+    // Keep a short file repair result in the package column. Longer results about
+    // the entries and their dependencies still have the width of the page.
+    let campaigns = &root.app.campaigns;
+    let latest = campaigns.packages.newest_first().next();
+    if let Some(repair) = latest
+        && campaigns.active_id().is_some_and(|id| repair.object == id.to_string())
+        && root.app.campaign_content.acts.newest_first().next().is_none_or(|act| act.id < repair.id)
+    {
+        kit::results::beside_editor(left_width, window, cx);
+    }
+    let width = room - left_width - M;
     let selected = rows.iter().find(|row| open == Some(row.id));
     let shown_entries = entries(root, selected, width, window, cx);
     let left = div()

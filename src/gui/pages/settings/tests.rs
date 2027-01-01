@@ -611,6 +611,9 @@ fn settings_recognizes_a_plain_note_before_opening_packages() {
         shell.expect_campaign_content();
         shell.expect_words(&format!("Restored {name} from the last copy."));
         shell.capture_step(&format!("folder-plain-{case}__04-restored"));
+        let result = shell.expect_unclipped("Window results");
+        let divider = shell.expect_unclipped("Resize campaign packages column");
+        assert!(result.right() <= divider.left());
         assert_eq!(fs::read(&held).unwrap(), kept);
         shell.click(&format!("Undo restore {name}"));
         shell.expect_campaign_content();

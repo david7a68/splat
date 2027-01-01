@@ -603,7 +603,24 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
     );
     shell.expect_words("Created Campaign.md with the default packages.");
     shell.expect_unclipped("Undo create Campaign.md");
-    shell.capture_step("new-campaign-file__01-undo");
+    let mut measure = |width, height| {
+        shell.resize(width, height);
+        shell.capture_step("new-campaign-file__01-undo");
+        let result = shell.expect_unclipped("Window results");
+        let divider = shell.expect_unclipped("Resize campaign packages column");
+        let undo = shell.expect_unclipped("Undo create Campaign.md");
+        assert!(result.contains(&undo.center()));
+        assert!(result.right() <= divider.left(), "repair covers the entries: {result:?}");
+        shell.expect_unclipped("Entries in this package").size
+    };
+    let minimum = measure(960., 640.);
+    let narrow = measure(960., 1080.);
+    let desktop = measure(1920., 1080.);
+    let tall = measure(1920., 2160.);
+    let full = measure(3840., 2160.);
+    let compact = measure(1200., 800.);
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && desktop.width < full.width);
     shell.click("Undo create Campaign.md");
     shell.expect_campaign_content();
     assert!(!file.exists(), "Undo still recognizes the file Splat wrote");

@@ -1294,6 +1294,7 @@ In World, use the space below a short note before covering the list of names. If
 longer note, keep the result in that column under the pointer. Fit it beside Connections. If the
 end of the note is near, scroll it clear of the result. Leave a long note at the reading position.
 When Recordings or Events stand alone beside the draft, use the foot of the draft to leave the rows clear.
+In Packages, wrap the result of a campaign file repair in the package column to leave the entries clear.
 When Tab reaches Process, bring the recipients and Preview into view together. On the DM screen,
 use empty space beside Trackers in Lookup. When there is room above all the tiles, allow for the
 expanded list there before the DM reaches for the older actions, even for a single low tile.
