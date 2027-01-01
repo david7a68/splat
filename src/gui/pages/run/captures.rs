@@ -1774,6 +1774,54 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     assert!((mark.center().y - recharge.center().y).abs() < px(6.0));
     shell.capture("run-spells__12-gaze-limits__1200x800");
 
+    // The ghoul’s Claw and the save in its text cost two legendary uses together.
+    any_dice(&mut shell);
+    let ghoul = on_run(&mut shell, |run| {
+        let path = "definitions/creatures/ghoul.md";
+        let source = splat::content::definitions::source_file(path).unwrap();
+        let mut entry = splat::content::Entry::parse(path, source).unwrap();
+        let claw = source
+            .lines()
+            .find_map(|line| line.strip_prefix("Claw. "))
+            .unwrap();
+        entry.body = format!(
+            "## Legendary Actions\n\nLegendary Action Uses: 4.\n\nClaw (Costs 2 Actions). {claw}"
+        )
+        .into();
+        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        let last = run.rows().len() - 1;
+        run.select(last);
+        last
+    });
+    assert_eq!(left(&mut shell, ghoul, "Legendary actions"), 4);
+    let before = hp(&mut shell, WOLF);
+    shell.click(Query::under("run-reader", "Claw"));
+    let attack = shell.read_run(|run| run.armed_view().unwrap().occurrence);
+    dice(&mut shell, &[15, 2]);
+    shell.click(WOLF);
+    assert_eq!(amount(&mut shell), "4");
+    shell.press("enter");
+    assert_eq!(hp(&mut shell, WOLF), before - 4);
+    assert_eq!(left(&mut shell, ghoul, "Legendary actions"), 2);
+
+    shell.click(Query::under("run-reader", "Choose a target"));
+    assert_eq!(shell.read_run(Run::save_caster), Some(ghoul));
+    let save = shell.read_run(|run| run.armed_view().unwrap());
+    assert!(matches!(save.link, RollLink::SaveDc { dc: 10, .. }));
+    dice(&mut shell, &[1]);
+    shell.click(WOLF);
+    let result = shell.read_run(|run| run.save_outcome(index_in(run, WOLF)));
+    assert_eq!(result.as_deref(), Some("Failed (3)"));
+    assert_eq!(
+        left(&mut shell, ghoul, "Legendary actions"),
+        2,
+        "the save spent the cost of Claw a second time"
+    );
+    assert!(attack.is_some());
+    assert_eq!(save.occurrence, attack);
+    shell.click("Stop action");
+    any_dice(&mut shell);
+
     // Same name, DC and damage. Only the title names the cost.
     use crate::encounter_run::rolling::RowChoice;
     let gaze = on_run(&mut shell, |run| {
