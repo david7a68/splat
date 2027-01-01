@@ -846,9 +846,12 @@ impl<W: ?Sized> Acts<W> {
         self.here.retain(|act| act.id != id);
     }
 
-    /// The steps from before `when` cannot go back or forward any more.
-    pub fn forget_before(&mut self, when: ResultOrder) {
-        self.here.retain(|act| act.id > when);
+    /// End the old steps. Let the Redo in progress finish its refusal so its
+    /// words join the copies from earlier refusals.
+    pub fn forget_before(&mut self, when: ResultOrder, refusing: ResultOrder) {
+        self.here.retain(|act| {
+            act.id > when || act.copy_only() || (act.id == refusing && !act.applied())
+        });
     }
 
     /// Every object of the open campaign changed by other means.

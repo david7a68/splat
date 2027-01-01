@@ -491,6 +491,30 @@ fn a_change_from_another_path_stops_the_way_back() {
     );
     assert_eq!(desk.screen.tile(&desk.key("fight")).unwrap().place.col, 8);
 
+    // The file changed after Undo. The old layout cannot return, but the
+    // new grid's name can still be copied after the refusal is dismissed.
+    let mut desk = Desk::new(Some(LAYOUT));
+    let name = "The last night of the hunt";
+    desk.screen.add_grid(name).unwrap();
+    desk.step(false).unwrap();
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    let add = desk.screen.acts.next(true).unwrap().id;
+    desk.outside(&outside);
+    let refusal = desk.step(true).unwrap();
+    assert!(refusal.contains(why), "{refusal}");
+    assert_eq!(desk.disk().as_deref(), Some(&*outside));
+    desk.screen.acts.take_refusal().unwrap();
+    assert_eq!(desk.step(false), None);
+    assert_eq!(desk.step(true), None);
+    assert!(desk.screen.acts.refused_redo().is_none());
+    let (id, _, copy, _) = desk
+        .screen
+        .acts
+        .copies()
+        .next()
+        .expect("the new grid's name");
+    assert_eq!((id, &**copy), (add, name));
+
     // An Undo in Arrange of a pin from another page is a step of the visit.
     for before in [true, false] {
         let mut desk = Desk::new(Some(LAYOUT));

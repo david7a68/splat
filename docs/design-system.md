@@ -6009,7 +6009,8 @@ write names its target and changes the newest valid layout; a target that is gon
   it. When another tile holds the space or Lookup, Undo is refused and says why. Its button tries again. The
   keys pass over it until a step ends the reason: then Ctrl+Z takes that Undo first. A change of the file from
   outside ends all layout results. No step from before it goes back or forward, and the keys say why: `Nothing
-  was put back. DM screen.json changed since.`
+  was put back. DM screen.json changed since.` If Redo cannot put back a grid name or section,
+  **Recent actions** keeps the name, or the section’s note path and heading, for **Copy text**.
 - **Put the layout back** stands before `Done`. It makes every grid as it was when Arrange began, and is one
   step too, so Ctrl+Z brings the changes back. It waits while nothing changed (`The layout is as it was.`), and
   when a pin from another page or a change of the file came between, also when a later step changed the same

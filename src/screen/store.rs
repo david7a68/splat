@@ -910,7 +910,7 @@ impl DmScreen {
     /// Undo or Redo of one step.
     fn turn(&mut self, step: &mut Step) -> Result<(), String> {
         let ended = |screen: &mut Self| {
-            screen.acts.forget_before(screen.outside);
+            screen.acts.forget_before(screen.outside, step.id);
             Err("Nothing was put back. DM screen.json changed since.".to_owned())
         };
         match self.fresh() {
