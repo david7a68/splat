@@ -455,6 +455,24 @@ fn one_players_state_changes_one_row() {
     assert!(!hint.intersects(&button), "{hint:?} over {button:?}");
 }
 
+/// Read the painted name between Prep and Play. Notes can repeat it in the panel.
+fn planned_title(shell: &mut Shell) -> String {
+    let prep = shell.expect_unclipped("Prep");
+    let play = shell.expect_unclipped("Play session");
+    shell
+        .drawn_words()
+        .into_iter()
+        .find_map(|(words, at)| {
+            (at.left() >= prep.right()
+                && at.right() <= play.left()
+                && at.top() <= prep.center().y
+                && prep.center().y <= at.bottom()
+                && words.starts_with("Session "))
+            .then_some(words)
+        })
+        .expect("the session title in the play bar")
+}
+
 /// The grid stands in each state of play. The bar over it says which session it shows.
 #[test]
 fn the_page_in_each_state_of_play() {
@@ -494,6 +512,8 @@ fn the_page_in_each_state_of_play() {
     shell.capture("play-state__planned__960x1080");
     shell.press("ctrl-j");
     shell.expect_unclipped(play);
+    shell.expect_unclipped("label:Paused 1");
+    assert_eq!(planned_title(&mut shell), "Session 1: Harbor raid");
     shell.capture("play-state__beside-notes__960x1080");
     shell.press("ctrl-j");
     write_screen(&mut shell, super::current::TILES);
@@ -1262,6 +1282,8 @@ fn starter_grid_layout() {
         assert!(shell.notes_open());
         shell.expect_unclipped("Close Notes");
         let beside = places(shell);
+        shell.capture_layout("screen-planned-beside-notes");
+        let bar = (planned_title(shell).chars().count(), beside[0].size.height);
         shell.click("Play session");
         assert_eq!(shell.explicit_play(), shell.selected_session());
         assert_eq!(places(shell), beside, "play moves no tile beside a panel");
@@ -1508,9 +1530,18 @@ fn starter_grid_layout() {
 
         let (scene, lookup) = (scene.size.width, scene.size.height);
         (
-            scene, lookup, whole, below, rests, type_sizes, insight, section, prose,
+            scene, lookup, whole, below, rests, type_sizes, insight, section, prose, bar,
         )
     });
+    let bar = views.map(|view| view.9);
+    assert!(
+        bar.narrow.0 < bar.desktop.0,
+        "more of the session title: {bar:?}"
+    );
+    assert!(
+        bar.minimum.1 < bar.narrow.1 && bar.desktop.1 < bar.tall.1,
+        "room below the bar: {bar:?}"
+    );
     assert!(views.minimum.7.height < views.narrow.7.height);
     assert!(views.compact.7.width < views.desktop.7.width);
     assert!(views.desktop.7.height < views.full_4k.7.height);

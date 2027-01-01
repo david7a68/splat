@@ -1221,7 +1221,7 @@ pub(crate) fn live_section(
 
 /// The page width at which the bar has room for each of its acts.
 const WIDE_BAR: Pixels = px(1000.);
-/// Under this width, beside a panel, the bar leaves out the date of the session.
+/// Under this width, give the session name the space of the date and button icons.
 const DATED_BAR: Pixels = px(640.);
 
 /// The bar over the grid: the session that the DM screen shows, and how to start, resume or end
@@ -1253,20 +1253,25 @@ pub(crate) fn play_bar(
     if date.is_none() {
         label.push_str(" · Note missing");
     }
-    let prep = action("play-prep", "Prep")
-        .icon(icons::HISTORY_BACK)
-        .on_click(cx.listener(move |root, _, window, cx| {
-            let sessions = &mut root.app.sessions;
-            let prep = root.pages.sessions.planner.prep.filter(|_| playing);
-            let prep = prep.or((!playing).then_some(id));
-            if let Some(prep) = prep.filter(|prep| sessions.gv_note_of(*prep).is_some()) {
-                sessions.select(Some(prep));
-                sessions.gv_show_notes();
-            }
-            let meant = prep.or(root.app.sessions.gv_selected());
-            to_note(root, meant, window, cx);
-        }));
-    let mut bar = kit::button::flush_toolbar(prep);
+    let tight = page < DATED_BAR;
+    let prep = action("play-prep", "Prep");
+    let prep = if tight {
+        prep.compact()
+    } else {
+        prep.icon(icons::HISTORY_BACK)
+    };
+    let prep = prep.on_click(cx.listener(move |root, _, window, cx| {
+        let sessions = &mut root.app.sessions;
+        let prep = root.pages.sessions.planner.prep.filter(|_| playing);
+        let prep = prep.or((!playing).then_some(id));
+        if let Some(prep) = prep.filter(|prep| sessions.gv_note_of(*prep).is_some()) {
+            sessions.select(Some(prep));
+            sessions.gv_show_notes();
+        }
+        let meant = prep.or(root.app.sessions.gv_selected());
+        to_note(root, meant, window, cx);
+    }));
+    let mut bar = kit::button::flush_toolbar(prep).gap(if tight { XS } else { S });
     let words = kit::text::one_line(Type::Strong, colors().text, label);
     bar = bar.child(words.min_w_0());
     let mut actions = Vec::new();
@@ -1294,7 +1299,7 @@ pub(crate) fn play_bar(
         let date = date.filter(|date| !date.is_empty());
         let stands = match (waits, stage, date) {
             (true, _, _) => Some("Last played".to_owned()),
-            (false, Some(stage), Some(date)) if page >= DATED_BAR => {
+            (false, Some(stage), Some(date)) if !tight => {
                 Some(format!("{} · {date}", stage.word()))
             }
             (false, Some(stage), _) => Some(stage.word().to_owned()),
@@ -1303,7 +1308,7 @@ pub(crate) fn play_bar(
         bar = bar.children(stands.map(|words| kit::secondary_text(words).flex_none()));
         blocked = root.app.sessions.resume_blocked(id);
         // The act that starts play is the last one.
-        let mut controls = play_controls(root, id, false, cx);
+        let mut controls = play_controls(root, id, tight, cx);
         let first = controls.len() - 1;
         actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }

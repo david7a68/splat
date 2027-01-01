@@ -5766,7 +5766,8 @@ one session that every tile reads:
   For a session without a date, leave out the date and its separator.
   Under 1,000 px of page width, `⋯` also has the paused fight and the **End play** of a session that
   waits. Show **Paused N** beside the dots while the menu holds paused fights.
-  In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of
+  In play it shows only while it has one of these. Under 640 px, beside a panel, leave out the date
+  and the icons on Prep and Play or Resume to keep more of the session name visible. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
 - When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
   it names both. When a file goes away, the tiles and Notes keep using that session's open draft.
