@@ -42,10 +42,11 @@ pub(super) fn render(
         None,
         cx,
     );
+    // Beside Copy rewards, even a full session path must wrap inside the fight pane.
     let rewards = kit::wrapping_row()
         .gap(theme::S)
         .child(rewards)
-        .children(add);
+        .children(add.map(|row| row.min_w_0().max_w_full()));
 
     let line = f32::from(width - theme::S - theme::SCROLL_BAR_WIDTH);
     let line = line.min(theme::RUN_LARGE.max_width);
@@ -289,7 +290,7 @@ pub(crate) fn reward_row(
         &crate::encounter_run::RunTarget,
     )>,
     cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+) -> Option<gpui::Div> {
     use crate::sessions::page::{RewardRow, RewardStatus};
     if run.is_some_and(|run| !run.ended()) {
         return None;
@@ -309,11 +310,10 @@ pub(crate) fn reward_row(
                         kit::Button::quiet("rewards-timeline", "Open in Timeline")
                             .density(Density::Read)
                             .on_click(kit::clicked(cx, move |root| root.app.show_event(&event))),
-                    )
-                    .into_any_element(),
+                    ),
             );
         }
-        Err(why) => return Some(kit::secondary_text(why).into_any_element()),
+        Err(why) => return Some(kit::secondary_text(why)),
     };
     let mut row = kit::h_flex().flex_wrap().gap(theme::S);
     let several = choices.is_some();
@@ -340,10 +340,7 @@ pub(crate) fn reward_row(
         row = row.child(kit::secondary_text(label).min_w_0());
     }
     let Some(mut shown) = shown else {
-        return Some(
-            row.child(kit::secondary_text("This fight spans several sessions."))
-                .into_any_element(),
-        );
+        return Some(row.child(kit::secondary_text("This fight spans several sessions.")));
     };
     shown.offer.file = history
         .map(|(_, _, file)| file.clone())
@@ -445,7 +442,7 @@ pub(crate) fn reward_row(
         .child(row)
         .children(other_notes)
         .children(facts);
-    Some(column.into_any_element())
+    Some(column)
 }
 
 fn loot_section(
