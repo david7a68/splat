@@ -46,6 +46,42 @@ impl Owned {
             .map_or("", |cell| cell.value.as_str())
     }
 
+    // A row with a parse fault has no member in the model. A missing
+    // creature is flagged later, after the model has kept its row.
+    fn rows<'a>(
+        &'a self,
+        flags: &'a [Flag],
+    ) -> impl Iterator<Item = (&'a [Cell], Option<&'a Flag>)> {
+        let faults: BTreeMap<_, _> = flags
+            .iter()
+            .rev()
+            .filter(|flag| flag.kind != FlagKind::CreatureNotFound)
+            .map(|flag| (flag.line, flag))
+            .collect();
+        self.table.rows.iter().filter_map(move |row| {
+            let line = row.first()?.line;
+            Some((row.as_slice(), faults.get(&line).copied()))
+        })
+    }
+
+    fn members<'a>(&'a self, flags: &'a [Flag]) -> impl Iterator<Item = &'a [Cell]> {
+        self.rows(flags)
+            .filter_map(|(row, fault)| fault.is_none().then_some(row))
+    }
+
+    fn protected(&self, text: &str, flags: &[Flag]) -> Vec<std::ops::Range<usize>> {
+        self.rows(flags)
+            .filter_map(|(row, fault)| {
+                if fault.is_some() {
+                    Some(row[0].line_range(text))
+                } else {
+                    self.cell(row, Column::Creature)
+                        .map(|cell| cell.range.clone())
+                }
+            })
+            .collect()
+    }
+
     fn needs_slot(&self, row: &[Cell], slot: &Value) -> bool {
         machine(self.value(row, Column::Note), "slot").as_deref() != slot["key"].as_str()
     }
@@ -408,11 +444,8 @@ pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember
     let mut before = 0;
     let mut unread = Vec::new();
     if let Some(owned) = owned_table(text, true) {
-        for row in &owned.table.rows {
-            if let Some(flag) = flags.iter().find(|flag| {
-                row.first().is_some_and(|c| c.line == flag.line)
-                    && flag.kind != FlagKind::CreatureNotFound
-            }) {
+        for (row, fault) in owned.rows(flags) {
+            if let Some(flag) = fault {
                 let label = owned.value(row, Column::Creature);
                 unread.push(UnreadGroupMember {
                     before,
@@ -434,18 +467,7 @@ pub fn unread_group_members(text: &str, flags: &[Flag]) -> Vec<UnreadGroupMember
 
 pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
     if let Some(owned) = owned_table(text, true) {
-        return owned
-            .table
-            .rows
-            .iter()
-            .filter_map(|row| row.first())
-            .filter(|cell| {
-                !flags
-                    .iter()
-                    .any(|flag| cell.line == flag.line && flag.kind != FlagKind::CreatureNotFound)
-            })
-            .map(|cell| cell.line)
-            .collect();
+        return owned.members(flags).map(|row| row[0].line).collect();
     }
     Vec::new()
 }
@@ -1325,6 +1347,94 @@ fn resolved_link(target: &Entry, reference: &Value, table: bool) -> String {
         shown.push_str(&format!(" %% splat id={} %%", target.id));
     }
     shown
+}
+
+pub struct RedirectedRoster {
+    pub text: String,
+    /// Ranges in the returned note where a prose redirect must leave links alone.
+    pub protected: Vec<std::ops::Range<usize>>,
+}
+
+/// A folder copy can see fewer names than the reader that saved the roster.
+pub enum RosterSource<'a> {
+    Folder(&'a formats::Readable),
+    Catalogue(&'a formats::Readable),
+}
+
+/// Redirect just the creature cells. Resolving a clone keeps the reader's
+/// choice (including a backup ID) separate from the DM's exact link text.
+/// A source switch must not fill in slot keys, HP or other untouched cells.
+pub fn redirect_creatures(
+    text: &str,
+    source: RosterSource<'_>,
+    mut redirect: impl FnMut(Option<Uuid>, Option<&str>) -> Result<Option<Value>, String>,
+) -> Result<RedirectedRoster, String> {
+    let mut expected = Entry::parse("note.md", text)?;
+    let group = expected.kind == "encounter_group";
+    let Some(owned) = owned_table(text, group) else {
+        return Ok(RedirectedRoster {
+            text: text.into(),
+            protected: Vec::new(),
+        });
+    };
+    let (entries, folder_only) = match source {
+        RosterSource::Folder(entries) => (entries, true),
+        RosterSource::Catalogue(entries) => (entries, false),
+    };
+    let mut resolved = expected.clone();
+    resolve(&mut resolved, entries, text);
+    let key = model_key(group);
+    let list = if group { "members" } else { "roster" };
+    let members = super::sequence(&resolved.fields[key], list);
+    let rows: Vec<_> = owned.members(&resolved.flags).collect();
+    if members.len() != rows.len() {
+        return Err("Repair flagged table rows before saving this list.".into());
+    }
+    let mut edits = Vec::new();
+    for (at, (row, member)) in rows.into_iter().zip(members).enumerate() {
+        if member.get("party_slot").is_some() || member.get("creature").is_none() {
+            continue;
+        }
+        let target = &member["creature"];
+        let old = target["id"].as_str().or_else(|| target["key"].as_str());
+        let id = old.and_then(|raw| entries.identity(raw));
+        let value = &mut expected.fields[key][list][at]["creature"];
+        // A name unique in this folder can also belong to a package creature.
+        // Check the saved identity before the resolved name can replace it.
+        if folder_only
+            && ["id", "key"].into_iter().any(|field| {
+                value[field]
+                    .as_str()
+                    .is_some_and(|saved| entries.identity(saved).is_none())
+            })
+        {
+            continue;
+        }
+        if let Some(next) = redirect(id, value["link"].as_str())? {
+            let place = owned
+                .cell(row, Column::Creature)
+                .ok_or("Creature cell not found")?;
+            edits.push((place.range.clone(), cell(&show_reference(&next))));
+            *value = next;
+        }
+    }
+    if edits.is_empty() {
+        return Ok(RedirectedRoster {
+            text: text.into(),
+            protected: owned.protected(text, &expected.flags),
+        });
+    }
+    let mut after = text.to_owned();
+    apply(&mut after, edits);
+    let checked = Entry::parse("note.md", &after)?;
+    if *checked.fields != *expected.fields || checked.flags != expected.flags {
+        return Err("Edit changed another value. The file was kept.".into());
+    }
+    let table = owned_table(&after, group).ok_or("Member table not found")?;
+    Ok(RedirectedRoster {
+        protected: table.protected(&after, &checked.flags),
+        text: after,
+    })
 }
 
 pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {

@@ -2800,7 +2800,11 @@ that `Add folder` found, also after a restart. If any changed, name the file and
 the typed name. A retry checks the same copy. Keep unrelated edits in the files.
 `Add package` writes new package and entry IDs, with one Undo for
 all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
-copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
+copy in encounters`, which keeps roster names, counts, link labels and changes and has its own Undo.
+Resolve each creature as it was before the copy joined the Library. Identify the files that changed and
+the files that Splat could not read. While the switch stands, show `Undo source change` and remove
+the offer to switch. After a repair, Undo restores the offer so the DM can include the repaired file.
+Undo of the new
 package refuses while a campaign uses the package, and names that campaign. Save the registration, the
 copied files and the campaign’s choice together. If Undo cannot save settings, keep the copy, the choice
 and any encounter changes intact for another attempt. If a campaign appears inside

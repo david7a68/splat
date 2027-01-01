@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
 use splat::content::formats::{DNDBEYOND_CAMPAIGN_ID, DNDBEYOND_CAMPAIGN_NAME};
-use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
+use splat::content::list_formats::{
+    RosterSource, Take, Taken, package_words, swap_package_row, take_package,
+};
 use splat::content::package_names::{PackageNames, Registered, known_names};
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference};
@@ -525,12 +527,17 @@ impl DuplicateCopy {
 
 pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, String> {
     let entry = Entry::parse(path, text)?;
-    let name = Path::new(path)
+    let redirected = redirect_reference(text, &entry, id)?;
+    separate_identity(&entry, &redirected, id)
+}
+
+fn separate_identity(entry: &Entry, text: &str, id: Uuid) -> Result<String, String> {
+    let name = Path::new(&entry.path)
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("Invalid file name.")?;
     let after = patch_fields(
-        &redirect_reference(text, &entry, id)?,
+        text,
         &[
             ("splat_id", Some(id.to_string().into())),
             ("splat_key", None),
@@ -575,7 +582,7 @@ impl NewIdentities {
     ) -> Result<(PendingEdits, Redirects), String> {
         let redirects = Redirects::new(notes.iter().map(|(_, entry, _, id)| (entry, *id)));
         let files = notes.into_iter().map(|(root, entry, seen, id)| {
-            let after = redirects.apply(&change(&entry, &seen, id)?)?;
+            let after = redirects.apply(&entry.path, &change(&entry, &seen, id)?)?;
             Ok((root, entry.path.clone(), seen, after))
         });
         let edits = PendingEdits::new(files.collect::<Result<_, String>>()?)?;
@@ -602,9 +609,7 @@ impl NewIdentities {
             Ok((root, entry, before, id))
         });
         let notes = notes.collect::<Result<_, String>>()?;
-        let (edits, redirects) = Self::prepare(notes, |entry, seen, id| {
-            new_note_identity(seen, &entry.path, id)
-        })?;
+        let (edits, redirects) = Self::prepare(notes, separate_identity)?;
         Ok(Self {
             edits: edits.write()?,
             redirects,
@@ -615,41 +620,100 @@ impl NewIdentities {
     /// has their names, and the files that cannot be read.
     pub fn use_in_rosters(
         &self,
-        copy: &Path,
+        copy: &Module,
         campaign: &Campaign,
+        modules: &[Module],
         may_change: impl FnOnce(&[PathBuf]) -> Result<(), String>,
     ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
-        let copy = package_without_campaign(copy)?;
-        let there: BTreeSet<_> = copy.entries.iter().map(|entry| entry.id).collect();
-        let made = self.edits.files.iter().zip(&self.redirects.replacements);
-        let gone = made.filter(|(_, id)| !there.contains(id));
-        let gone: Vec<_> = gone.map(|((_, path), id)| (path, id.to_string())).collect();
-        let folder = campaign.read_folder()?;
+        let copied = package_without_campaign(&copy.path)?;
+        let mut manifests = copied
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == "package");
+        if manifests.next().map(|entry| entry.id) != Some(copy.id) || manifests.next().is_some() {
+            return Err("Check Package.md in the copy. Nothing was changed.".into());
+        }
+        let original = self
+            .redirects
+            .replacements
+            .iter()
+            .find_map(|(&old, &new)| (new == copy.id).then_some(old));
+        let original = original.ok_or("Check the original package before changing encounters.")?;
+        // Read the names as they stood without the new package. Each file in
+        // the copy can have exactly the same title and path as its original.
+        let catalogue = Catalogue::load(modules, Some(campaign))?;
+        let original_entries = catalogue.entries.values().filter(|item| {
+            item.owner != copy.id && matches!(item.entry.kind.as_str(), "creature" | "world")
+        });
+        let entries = content::formats::Readable::new(original_entries.map(|item| &item.entry));
+        let folder = catalogue
+            .campaign_files
+            .as_ref()
+            .ok_or("Check the campaign folder.")?;
         let (mut files, mut names) = (Vec::new(), Vec::new());
+        let mut unread: Vec<_> = folder
+            .errors
+            .iter()
+            .map(|error| error.path.clone())
+            .collect();
         for entry in &folder.entries {
-            if ["encounter", "encounter_group"].contains(&&*entry.kind) {
-                let before = copy_source(&folder, entry)?;
-                let after = self.redirects.apply(&before)?;
-                if before != after {
-                    if let Some((path, _)) = gone.iter().find(|(_, id)| after.contains(id)) {
-                        return Err(format!(
-                            "Splat cannot find {path} in the copy, and {} needs it. Nothing was changed.",
-                            entry.name
-                        ));
-                    }
-                    names.push(entry.name.clone());
-                    files.push((campaign.path.clone(), entry.path.clone(), before, after));
+            if !matches!(entry.kind.as_str(), "encounter" | "encounter_group") {
+                continue;
+            }
+            let before = copy_source(folder, entry)?;
+            if entry
+                .flags
+                .iter()
+                .any(|flag| flag.kind != content::layout::FlagKind::CreatureNotFound)
+            {
+                unread.push(entry.path.clone());
+                continue;
+            }
+            let mut unresolved = false;
+            let source = RosterSource::Catalogue(&entries);
+            let after = content::list_formats::redirect_creatures(&before, source, |old, raw| {
+                let Some(old) = old else {
+                    unresolved = true;
+                    return Ok(None);
+                };
+                let Some(&id) = self.redirects.replacements.get(&old) else {
+                    return Ok(None);
+                };
+                let found = &catalogue.entries[&old];
+                if found.owner != original
+                    || found.entry.kind != "creature"
+                    || catalogue.claimed.contains_key(&old)
+                {
+                    unresolved = true;
+                    return Ok(None);
                 }
+                let there = catalogue.entries.get(&id);
+                if !there.is_some_and(|item| item.owner == copy.id && item.entry.kind == "creature")
+                    || catalogue.claimed.contains_key(&id)
+                {
+                    let path = &found.entry.path;
+                    return Err(format!(
+                        "Splat cannot find {path} in the copy. Nothing was changed."
+                    ));
+                }
+                Ok(Some(EntryRef::redirected(id, raw).value()))
+            })
+            .map_err(|why| format!("{}: {why}", entry.path))?
+            .text;
+            if unresolved {
+                unread.push(entry.path.clone());
+            } else if before != after {
+                names.push(catalogue.note_label(entry));
+                files.push((campaign.path.clone(), entry.path.clone(), before, after));
             }
         }
-        let unread = folder.errors.iter().map(|error| error.path.clone());
         let paths: Vec<_> = files
             .iter()
             .map(|(root, path, ..)| root.join(path))
             .collect();
         may_change(&paths)?;
         campaign.check_files(paths.iter().map(PathBuf::as_path))?;
-        Ok((ContentEdits::write(files)?, names, unread.collect()))
+        Ok((ContentEdits::write(files)?, names, unread))
     }
 }
 
@@ -1400,6 +1464,23 @@ impl EntryRef {
         }
     }
 
+    /// Replace the address and its backup together. A package key can become
+    /// an ID, so keep the words of a Markdown link as the wiki link's label.
+    fn redirected(id: Uuid, raw: Option<&str>) -> Self {
+        let mut result = Self::id(id);
+        result.link = raw.map(|raw| {
+            if let Some(link) = content::links::Inside::whole(raw) {
+                let heading = link.target.find('#').map_or("", |at| &link.target[at..]);
+                let label = link.label.unwrap_or(link.target);
+                format!("[[{id}{heading}|{label}]]")
+            } else {
+                let label = content::list_formats::package_label(raw).unwrap_or(raw);
+                format!("[[{id}|{label}]]")
+            }
+        });
+        result
+    }
+
     fn value(&self) -> Value {
         serde_yaml_ng::to_value(self).expect("entry reference")
     }
@@ -1582,6 +1663,8 @@ pub struct Catalogue {
     sources: Arc<CatalogueKey>,
     pub modules: Vec<ModuleIndex>,
     package_labels: HashMap<Uuid, String>,
+    /// A namesake matters even when only one of the two rosters needs a package.
+    roster_labels: HashMap<Uuid, String>,
     registered: Vec<Registered>,
     packages: content::formats::Readable,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
@@ -2505,7 +2588,35 @@ impl Catalogue {
             self.insert_file(entry, owner, true, &campaign.path, text)?;
         }
         self.modules.extend(package);
+        let rosters = folder
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry.kind.as_str(), "encounter" | "encounter_group"));
+        let peers = rosters.clone().map(|entry| {
+            let folder = Path::new(&entry.path).parent().unwrap_or(Path::new(""));
+            (entry.name.as_str(), folder)
+        });
+        let mut counts = HashMap::new();
+        for peer in peers.clone() {
+            *counts.entry(peer).or_insert(0usize) += 1;
+        }
+        let labels = crate::campaigns::folder_labels(peers.clone());
+        for ((entry, peer), label) in rosters.zip(peers).zip(labels) {
+            if counts[&peer] > 1 {
+                self.roster_labels
+                    .insert(entry.id, format!("{} · {}", entry.name, entry.path));
+            } else if label != entry.name {
+                self.roster_labels.insert(entry.id, label);
+            }
+        }
         Ok(())
+    }
+
+    fn note_label(&self, entry: &Entry) -> String {
+        self.roster_labels
+            .get(&entry.id)
+            .unwrap_or(&entry.name)
+            .clone()
     }
 
     fn foreign_file(&mut self, campaign: &Campaign, path: &str, what: &str) {
@@ -2698,7 +2809,7 @@ impl Catalogue {
             let owners = issue
                 .owners
                 .iter()
-                .map(|id| self.entries[id].entry.name.clone())
+                .map(|id| self.note_label(&self.entries[id].entry))
                 .collect();
             let owners = needed_by(&owners);
             let needs = if issue.owners.len() == 1 {
@@ -2781,7 +2892,7 @@ impl Closure {
             .faults
             .iter()
             .filter(|(_, faults)| faults.iter().any(gone));
-        let names = notes.map(|(id, _)| catalogue.entries[id].entry.name.clone());
+        let names = notes.map(|(id, _)| catalogue.note_label(&catalogue.entries[id].entry));
         let names: BTreeSet<_> = names.collect();
         let need = if names.len() == 1 { "needs" } else { "need" };
         (!names.is_empty()).then(|| format!("{} {need} {what}.", needed_by(&names)))
@@ -3597,6 +3708,15 @@ pub fn check_destination(
 }
 
 pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid, String), String> {
+    let (new_id, mut text) = copy_identity(source_text, entry, name)?;
+    if entry.kind == "world" {
+        text = redirect_reference(&text, entry, new_id)?;
+    }
+    Ok((new_id, text))
+}
+
+// Leave named links alone until all the files of a shared copy are known.
+fn copy_identity(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid, String), String> {
     let new_id = crate::hermetic::new_uuid();
     let normalized = splat_content::normalise_line_endings(source_text);
     let normalized = if let Some((generated, tail)) =
@@ -3608,7 +3728,7 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
         normalized
     };
     let source_text = if entry.kind == "world" {
-        redirect_reference(&normalized, entry, new_id)?
+        normalized.into_owned()
     } else {
         own_references_to(&normalized, entry, new_id)
     };
@@ -3659,102 +3779,199 @@ fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
 }
 
 pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<String, String> {
-    Redirects::new([(old, new_id)]).apply(text)
+    Redirects::new([(old, new_id)]).apply(&old.path, text)
 }
 
-/// References to old entries, pointed at the new ones. The first entry of a name counts.
+/// Resolve links in the original catalogue when available. With only the copied
+/// folder, keep roster cells whose saved ID or key has no unique owner there.
 struct Redirects {
     readable: content::formats::Readable,
-    /// The entries by id and by key, by lower-case name and by path.
-    named: BTreeMap<String, usize>,
-    names: BTreeMap<String, usize>,
-    replacements: Vec<Uuid>,
+    replacements: HashMap<Uuid, Uuid>,
 }
 
 impl Redirects {
     fn new<'a>(pairs: impl IntoIterator<Item = (&'a Entry, Uuid)>) -> Self {
-        let (entries, replacements): (Vec<&Entry>, Vec<Uuid>) = pairs.into_iter().unzip();
-        let (mut named, mut names) = (BTreeMap::new(), BTreeMap::new());
-        for (at, old) in entries.iter().enumerate() {
-            let own = [Some(old.id.to_string()), old.key.clone()];
-            for name in own.into_iter().flatten() {
-                named.entry(name).or_insert(at);
-            }
-            let path = old.path.trim_end_matches(".md").to_owned();
-            for name in [old.name.to_ascii_lowercase(), path] {
-                names.entry(name).or_insert(at);
-            }
-        }
+        let (entries, replacements): (Vec<_>, HashMap<_, _>) = pairs
+            .into_iter()
+            .map(|(entry, id)| (entry, (entry.id, id)))
+            .unzip();
         Self {
             readable: content::formats::Readable::new(entries),
-            named,
-            names,
             replacements,
         }
     }
 
-    fn link(&self, name: &str) -> Option<Uuid> {
-        let found = [
-            self.named.get(name),
-            self.names.get(&name.to_ascii_lowercase()),
-            self.names.get(name.trim_end_matches(".md")),
-        ];
-        let at = found.into_iter().flatten().min()?;
-        Some(self.replacements[*at])
+    fn among<'a>(&'a self, catalogue: Option<&'a Catalogue>) -> Rewrite<'a> {
+        Rewrite {
+            copies: &self.replacements,
+            entries: catalogue.map_or(&self.readable, Catalogue::links),
+            catalogue,
+        }
     }
 
-    fn replace(&self, value: &mut Value) {
-        let old = |value: &Value| self.named.get(value.as_str()?).copied();
-        let at = [old(&value["id"]), old(&value["key"])];
-        if let Some(at) = at.into_iter().flatten().min()
-            && let Some(map) = value.as_mapping_mut()
-        {
-            map.remove("key");
-            map.remove("link");
-            map.insert("id".into(), self.replacements[at].to_string().into());
+    fn apply(&self, path: &str, text: &str) -> Result<String, String> {
+        let rewrite = self.among(None);
+        rewrite.apply(path, text, |target| rewrite.link(target))
+    }
+}
+
+struct Rewrite<'a> {
+    copies: &'a HashMap<Uuid, Uuid>,
+    entries: &'a content::formats::Readable,
+    catalogue: Option<&'a Catalogue>,
+}
+
+// Prose uses the same identity, alias, ambiguity and campaign-copy rules
+// as Lookup. Only the set of files available in a copied folder differs.
+impl content::links::LinkIndex for Rewrite<'_> {
+    type At = Uuid;
+
+    fn exact(&self, reference: &Reference) -> Option<Uuid> {
+        self.identity(&reference.to_string())
+    }
+
+    fn named(&self, lower: &str) -> Vec<Uuid> {
+        self.entries
+            .files_named(lower)
+            .into_iter()
+            .filter(|entry| crate::lookup::is_content(entry))
+            .map(|entry| entry.id)
+            .collect()
+    }
+
+    fn origin(&self, id: Uuid) -> Option<Uuid> {
+        self.exact(&content::links::copy_origin(self.entries.entry(id)?)?)
+    }
+
+    fn campaign_own(&self, id: Uuid) -> bool {
+        self.catalogue.is_some_and(|cat| cat.entries[&id].private)
+    }
+}
+
+impl Rewrite<'_> {
+    fn identity(&self, raw: &str) -> Option<Uuid> {
+        if let Some(catalogue) = self.catalogue {
+            let reference =
+                Uuid::parse_str(raw).map_or_else(|_| Reference::Key(raw.into()), Reference::Id);
+            return catalogue.resolve(&reference).ok();
         }
-        if let Some(related) = value.get_mut("related").and_then(Value::as_mapping_mut) {
-            let moved = related
-                .keys()
-                .filter_map(|key| Some((old(key)?, key.clone())));
-            let mut moved: Vec<_> = moved.collect();
-            moved.sort_by_key(|(at, _)| *at);
-            for (at, key) in moved {
-                if let Some(label) = related.remove(key) {
-                    related.insert(self.replacements[at].to_string().into(), label);
+        self.entries.identity(raw)
+    }
+
+    fn replacement(&self, id: Uuid) -> Option<Uuid> {
+        self.copies.get(&id).copied()
+    }
+
+    fn link(&self, target: &str) -> Option<Uuid> {
+        use content::links::{Leads, LinkText, leads_to};
+        if LinkText::of(target).event().is_some() {
+            return None;
+        }
+        let Leads::One(id) = leads_to(self, target).0 else {
+            return None;
+        };
+        self.replacement(id)
+    }
+
+    fn replace(&self, value: &mut Value) -> Result<(), String> {
+        match value {
+            Value::Mapping(map)
+                if map
+                    .keys()
+                    .all(|key| matches!(key.as_str(), Some("key" | "id" | "link"))) =>
+            {
+                let raw = match (map.get("id"), map.get("key")) {
+                    (Some(raw), None) | (None, Some(raw)) => raw.as_str(),
+                    _ => None,
+                };
+                if let Some(old) = raw.and_then(|raw| self.identity(raw))
+                    && let Some(id) = self.replacement(old)
+                {
+                    *value =
+                        EntryRef::redirected(id, map.get("link").and_then(Value::as_str)).value();
                 }
             }
-        }
-        match value {
-            Value::Mapping(map) => map.values_mut().for_each(|value| self.replace(value)),
-            Value::Sequence(values) => values.iter_mut().for_each(|value| self.replace(value)),
+            Value::Mapping(map) => {
+                if let Some(related) = map.get_mut("related").and_then(Value::as_mapping_mut) {
+                    let mut moved = Vec::new();
+                    for key in related.keys() {
+                        if let Some(old) = key.as_str().and_then(|raw| self.identity(raw))
+                            && let Some(id) = self.replacement(old)
+                        {
+                            moved.push((key.clone(), id.to_string()));
+                        }
+                    }
+                    for (key, id) in moved {
+                        if let Some(label) = related.remove(key)
+                            && related.insert(id.into(), label).is_some()
+                        {
+                            return Err("Two related links would have the same target. Check their labels first.".into());
+                        }
+                    }
+                }
+                for value in map.values_mut() {
+                    self.replace(value)?;
+                }
+            }
+            Value::Sequence(values) => {
+                for value in values {
+                    self.replace(value)?;
+                }
+            }
             _ => {}
         }
+        Ok(())
     }
 
-    fn replacement(&self, raw: &str) -> Option<Uuid> {
-        self.readable
-            .first_copy_target(raw)
-            .map(|at| self.replacements[at])
+    fn property(id: Uuid, raw: &str) -> EntryRef {
+        let Some(link) = content::links::Inside::whole(raw) else {
+            return EntryRef::id(id);
+        };
+        EntryRef::redirected(
+            id,
+            (link.label.is_some() || link.target.contains('#')).then_some(raw),
+        )
     }
 
-    fn redirect_single(&self, value: &mut Value) {
-        if let Some(id) = value.as_str().and_then(|raw| self.replacement(raw)) {
-            *value = EntryRef::id(id).value();
-        }
+    fn world_target(&self, value: &Value) -> Option<Uuid> {
+        let exact = |to: &Reference| self.identity(&to.to_string());
+        let named = |lower: &str| {
+            self.entries
+                .files_named(lower)
+                .into_iter()
+                .map(|entry| {
+                    let own = self
+                        .catalogue
+                        .is_none_or(|cat| cat.entries[&entry.id].private);
+                    (entry.id, entry, own)
+                })
+                .collect()
+        };
+        self.replacement(crate::lookup::world_link(value, exact, named)?)
     }
 
     fn redirect_world(&self, world: &mut Value) {
         for field in content::formats::WORLD_REFERENCES {
-            if let Some(value) = world.get_mut(field) {
-                self.redirect_single(value);
+            if let Some(value) = world.get_mut(field)
+                && let Some(id) = self.world_target(value)
+            {
+                let raw = value
+                    .as_str()
+                    .or_else(|| value["link"].as_str())
+                    .unwrap_or("");
+                *value = Self::property(id, raw).value();
             }
         }
         for &field in content::formats::WORLD_LISTS {
             if let Some(values) = world.get_mut(field).and_then(Value::as_sequence_mut) {
                 for value in values {
-                    if let Some(id) = value.as_str().and_then(|raw| self.replacement(raw)) {
-                        *value = id.to_string().into();
+                    if let Some(raw) = value.as_str()
+                        && let Some(id) = self.world_target(value)
+                    {
+                        *value = Self::property(id, raw)
+                            .link
+                            .unwrap_or_else(|| id.to_string())
+                            .into();
                     }
                 }
             }
@@ -3764,43 +3981,109 @@ impl Redirects {
         for value in relationships.into_iter().flatten() {
             if let Some(words) = value.as_str()
                 && let Some((_, link)) = crate::world::named_relationship(words)
-                && let Some(id) = self.replacement(link)
             {
-                let replacement = crate::world::redirect_links(link, |_| Some(id));
+                let replacement = crate::world::redirect_links(link, |target| self.link(target));
                 *value = words.replacen(link, &replacement, 1).into();
             }
         }
     }
 
-    fn apply(&self, text: &str) -> Result<String, String> {
+    // The table reader owns creature cells. Other references in a copied
+    // encounter still follow the batch, including those in a member's overrides.
+    fn redirect_setup(&self, setup: &mut serde_yaml_ng::Mapping) -> Result<(), String> {
+        for (key, field) in setup.iter_mut() {
+            if !matches!(key.as_str(), Some("members" | "roster")) {
+                self.replace(field)?;
+                continue;
+            }
+            let rows = field.as_sequence_mut().into_iter().flatten();
+            for row in rows.filter_map(Value::as_mapping_mut) {
+                for (key, value) in row.iter_mut() {
+                    if key != "creature" {
+                        self.replace(value)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &self,
+        path: &str,
+        text: &str,
+        body_target: impl Fn(&str) -> Option<Uuid>,
+    ) -> Result<String, String> {
+        self.rewrite(text, body_target)
+            .map_err(|why| format!("{path}: {why}"))
+    }
+
+    fn rewrite(
+        &self,
+        text: &str,
+        body_target: impl Fn(&str) -> Option<Uuid>,
+    ) -> Result<String, String> {
         let entry = Entry::parse("reference.md", text)?;
         let mut changes = Vec::new();
         for (key, value) in entry.fields.iter() {
             let key = key.as_str().ok_or("Invalid field name")?;
+            if !key.starts_with("splat_") || matches!(key, "splat_id" | "splat_origin") {
+                continue;
+            }
             let mut updated = value.clone();
             match (key, &mut updated) {
-                ("splat_id" | "splat_origin", _) => continue,
                 ("splat_requires", Value::Sequence(values)) => {
-                    values
-                        .iter_mut()
-                        .for_each(|value| self.redirect_single(value));
+                    for value in values {
+                        if let Some(raw) = value.as_str()
+                            && let Ok(old) = self.entries.resolve(raw, |_| true)
+                            && let Some(id) = self.replacement(old)
+                        {
+                            *value = Self::property(id, raw).value();
+                        } else {
+                            self.replace(value)?;
+                        }
+                    }
                 }
                 ("splat_world", world) => self.redirect_world(world),
-                _ => {}
+                ("splat_encounter" | "splat_encounter_group", Value::Mapping(setup)) => {
+                    self.redirect_setup(setup)?;
+                }
+                _ => self.replace(&mut updated)?,
             }
-            self.replace(&mut updated);
             if updated != *value {
                 changes.push((key, Some(updated)));
             }
         }
-        let updated = content::formats::patch_model(text, &changes)?;
+        let mut updated = content::formats::patch_model(text, &changes)?;
+        let mut protected = Vec::new();
+        if matches!(entry.kind.as_str(), "encounter" | "encounter_group") {
+            let source = match self.catalogue {
+                Some(_) => RosterSource::Catalogue(self.entries),
+                None => RosterSource::Folder(self.entries),
+            };
+            let roster =
+                content::list_formats::redirect_creatures(&updated, source, |old, raw| {
+                    Ok(old
+                        .and_then(|id| self.replacement(id))
+                        .map(|id| EntryRef::redirected(id, raw).value()))
+                })?;
+            updated = roster.text;
+            protected = roster.protected;
+        }
         let Some((front, body)) = crate::session_notes::split_note(&updated) else {
             return Ok(updated);
         };
-        Ok(format!(
-            "{front}{}",
-            crate::world::redirect_links(body, |name| self.link(name))
-        ))
+        // Keep the prose resolver out of creature cells and unread rows.
+        let mut protected = protected.into_iter().peekable();
+        let body = crate::world::redirect_links_at(body, |at, target| {
+            let at = front.len() + at;
+            while protected.next_if(|range| range.end <= at).is_some() {}
+            if protected.peek().is_some_and(|range| range.contains(&at)) {
+                return None;
+            }
+            body_target(target)
+        });
+        Ok(format!("{front}{body}"))
     }
 }
 
@@ -4063,7 +4346,7 @@ impl CopyPlan {
             source_text: source.text.clone(),
             only_in_campaign,
         };
-        if !copying.is_empty() {
+        if !copying.is_empty() || source.entry.kind == "world" {
             let shared = copying.into_iter().map(|id| {
                 let mut parents: Vec<_> = required_by[&id].iter().map(label).collect();
                 parents.sort();
@@ -4106,10 +4389,13 @@ impl CopyPlan {
             file.required_by = parents;
             self.shared.push(file);
         }
-        let redirects = Redirects::new(mapping);
-        self.text = redirects.apply(&self.text)?;
-        for dependency in &mut self.shared {
-            dependency.text = redirects.apply(&dependency.text)?;
+        let redirects = Redirects::new(mapping.iter().copied());
+        let rewrite = redirects.among(Some(catalogue));
+        let redirect =
+            |path: &str, text: &str| rewrite.apply(path, text, |target| rewrite.link(target));
+        self.text = redirect(&source.path, &self.text)?;
+        for (dependency, (entry, _)) in self.shared.iter_mut().zip(&mapping[1..]) {
+            dependency.text = redirect(&entry.path, &dependency.text)?;
         }
         // Only a possible collision needs a look at the destination.
         self.check_paths(str::to_lowercase).or_else(|why| {
@@ -4201,7 +4487,7 @@ impl CopyPlan {
         stem: &str,
         folder: &str,
     ) -> Result<(Uuid, SharedCopy), CopyRefusal> {
-        let (id, mut text) = fresh_copy(source_text, entry, name.trim())?;
+        let (id, mut text) = copy_identity(source_text, entry, name.trim())?;
         if entry
             .key
             .as_ref()
@@ -4265,10 +4551,37 @@ impl CopyPlan {
         source: &Entry,
         path: &str,
         before: &str,
+        catalogue: &Catalogue,
+        index: &crate::lookup::ContentIndex,
     ) -> Result<LinkedCopy, String> {
         let copy = Entry::parse(&self.relative, &self.text)?;
-        let after = redirect_reference(before, source, copy.id)?;
-        Entry::parse(path, &after)?;
+        let host = Entry::parse(path, before)?;
+        let from = crate::lookup::NoteFile::of(&host);
+        let redirects = Redirects::new([(source, copy.id)]);
+        let rewrite = redirects.among(Some(catalogue));
+        let after = rewrite.apply(path, before, |target| {
+            let crate::world::Go::Item(at, _) = index.resolve_link(target, Some(&from)) else {
+                return None;
+            };
+            rewrite.replacement(index.items[at].entry.id)
+        })?;
+        let mut checked = Entry::parse(path, &after)?;
+        resolve_requires(&mut checked, catalogue.links());
+        let uses = content::uses::of_file(&after, "", Some(&checked));
+        let related = checked
+            .reading()?
+            .is_some_and(|reading| reading.related.contains_key(&copy.id.to_string()));
+        let still_needs_source = index
+            .campaign_dependencies(&checked)
+            .into_iter()
+            .any(|at| index.items[at].entry.id == source.id);
+        if still_needs_source || !(related || uses.contains(&content::uses::UseTarget::Id(copy.id)))
+        {
+            return Err(format!(
+                "Check the link to {} in {path}. Use its full path. Nothing was changed.",
+                source.path
+            ));
+        }
         let file = note_path(&self.root, path)?;
         writable(Some(&self.root), &file).map_err(|e| e.note_words(path))?;
         let link = Change {
@@ -5099,12 +5412,100 @@ mod tests {
             old.id
         );
         let new_id = Uuid::new_v4();
+        let bad = "| 2d4 | [[Wolf]] | | | Ask [[Wolves]] |";
+        let mixed = source.replace("| 2 |", &format!("{bad}\n| 2 |"));
+        let separate = new_note_identity(&mixed, "Wolves copy.md", new_id).unwrap();
+        assert!(
+            separate.ends_with(mixed.split_once("## Members").unwrap().1),
+            "{separate}"
+        );
         let changed = redirect_reference(&source, &old, new_id).unwrap();
+        let changed_mixed = redirect_reference(&mixed, &old, new_id).unwrap();
+        // Only the folder is known. A backup outside it can disambiguate a shared file name.
+        for saved in [
+            format!("id={}", Uuid::new_v4()),
+            "key=other:creatures/wolf".into(),
+        ] {
+            let external = format!("| 1 | [[Wolf\\|Scout]] %% splat {saved} %% | | | keep |");
+            let both = format!("{external}\n{bad}");
+            let with_outside = mixed.replace(bad, &both);
+            assert_eq!(
+                redirect_reference(&with_outside, &old, new_id).unwrap(),
+                changed_mixed.replace(bad, &both),
+                "Separate must keep the other Wolf and still move the local one"
+            );
+        }
+        assert_eq!(
+            changed_mixed,
+            changed.replace("| 2 |", &format!("{bad}\n| 2 |"))
+        );
         let parsed = Entry::parse("Wolves.md", &changed).unwrap();
         let creature = &parsed.fields["splat_encounter_group"]["members"][0]["creature"];
         assert_eq!(creature["id"], Value::from(new_id.to_string()));
         assert!(!changed.contains("test:creatures/wolf"));
         assert!(changed.contains("HP +5 | keep"));
+        for raw in [
+            "[the elder wolf](splat:test:creatures/wolf)".to_owned(),
+            format!(
+                "[the elder wolf](splat:test:creatures/wolf) %% splat id={} %%",
+                old.id
+            ),
+        ] {
+            let labelled = source.replace(
+                &format!(
+                    "[Wolf](splat:test:creatures/wolf) %% splat id={} %%",
+                    old.id
+                ),
+                &raw,
+            );
+            assert!(labelled.contains(&raw));
+            let changed = redirect_reference(&labelled, &old, new_id).unwrap();
+            let parsed = Entry::parse("Wolves.md", &changed).unwrap();
+            let creature = &parsed.fields["splat_encounter_group"]["members"][0]["creature"];
+            assert_eq!(creature["id"], Value::from(new_id.to_string()));
+            assert_eq!(
+                creature["link"],
+                Value::from(format!("[[{new_id}|the elder wolf]]"))
+            );
+            assert!(changed.contains("HP +5 | keep"));
+            assert!(!changed.contains("test:creatures/wolf"));
+        }
+    }
+
+    #[test]
+    fn a_world_copy_keeps_the_heading_and_label_of_each_property() {
+        let source = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Watch\nsplat_type: organization\nsplat_leader: '[[Watch#Ranks|our captain]]'\nsplat_allies: ['[[Watch#Crew|our friends]]', '[[West#Crew|their friends]]']\n---\n",
+            Uuid::new_v4()
+        );
+        let own = Entry::parse("Watch.md", &source).unwrap();
+        let (copy_id, copied) = fresh_copy(&source, &own, "Dawn").unwrap();
+        let repair = Uuid::new_v4();
+        let repaired = new_note_identity(&source, "Watch.md", repair).unwrap();
+        let (_dir, campaign) = temp_campaign(campaign);
+        for (id, after) in [(copy_id, copied), (repair, repaired)] {
+            let entry = Entry::parse("Watch.md", &after).unwrap();
+            let world = &entry.fields["splat_world"];
+            assert_eq!(
+                world["leader"]["link"],
+                Value::from(format!("[[{id}#Ranks|our captain]]"))
+            );
+            assert_eq!(world["leader"]["id"], Value::from(id.to_string()));
+            assert_eq!(
+                world["allies"][0],
+                Value::from(format!("[[{id}#Crew|our friends]]"))
+            );
+            assert_eq!(
+                world["allies"][1],
+                Value::from("[[West#Crew|their friends]]")
+            );
+            fs::write(campaign.path.join("Watch.md"), &after).unwrap();
+            let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let own = index.position(id).unwrap();
+            for value in [&world["leader"], &world["allies"][0]] {
+                assert_eq!(index.world_value_target(value), Some(own));
+            }
+        }
     }
 
     #[test]
@@ -5125,8 +5526,22 @@ mod tests {
         other.path = "Harbour/Watch.md".into();
         let other_id = Uuid::new_v4();
         let text = format!("{original}\n[[Captain Varra]] and [[Harbour/Watch#Docks|the watch]]\n");
+        for pair in [
+            [(&old, new_id), (&other, other_id)],
+            [(&other, other_id), (&old, new_id)],
+        ] {
+            let batch = Redirects::new(pair).apply("Fixture.md", &text).unwrap();
+            assert!(batch.contains(&format!(
+                "[[Captain Varra]] and [[{other_id}#Docks|the watch]]"
+            )));
+            assert!(
+                batch.contains(&new_id.to_string()),
+                "The exact related ID still moves"
+            );
+        }
+        other.name = "East Watch".into();
         let redirects = Redirects::new([(&old, new_id), (&other, other_id)]);
-        let batch = redirects.apply(&text).unwrap();
+        let batch = redirects.apply("Fixture.md", &text).unwrap();
         assert!(
             batch.contains(&format!(
                 "[[{new_id}|Captain Varra]] and [[{other_id}#Docks|the watch]]"
@@ -5137,13 +5552,13 @@ mod tests {
                     other_id
                 )
                 .unwrap(),
-            "copy-link-order: preserve the first name match and each explicit path"
+            "copy-link-order: preserve the unique name match and each explicit path"
         );
         let text = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Watch\nsplat_type: organization\nsplat_leader: Captain Varra\nsplat_allies: ['[[Harbour/Watch]]', Stranger]\nsplat_relationships: ['Advised by [[Docks/Captain|the captain]]']\nsplat_category: Captain Varra\n---\n",
             Uuid::new_v4()
         );
-        let batch = redirects.apply(&text).unwrap();
+        let batch = redirects.apply("Fixture.md", &text).unwrap();
         let note = Entry::parse("Watch.md", &batch).unwrap();
         let world = &note.fields["splat_world"];
         assert_eq!(world["leader"]["id"], Value::from(new_id.to_string()));
@@ -5318,6 +5733,23 @@ mod tests {
         let copy = tempfile::tempdir().unwrap();
         let other = copy.path().join("Campaign.md");
         fs::copy(&file, &other).unwrap();
+        let guard = note_text("Ford Guard", "creature", None);
+        let creature = copy.path().join("Ford Guard.md");
+        let wolf = copy.path().join("Wolf.md");
+        let local = note_text("Grey Fang", "creature", None);
+        fs::write(&wolf, &local).unwrap();
+        let outside = Uuid::new_v4();
+        let package =
+            format!("| enemies | 1 | [[Wolf\\|Wolf]] %% splat id={outside} %% | | | keep |");
+        fs::write(&creature, &guard).unwrap();
+        let fight = copy.path().join("Bridge.md");
+        let bad = "| enemies | 2d4 | [[Ford Guard]] | | | Ask [[Ford Guard]] |";
+        let good = "| enemies | 2 | [[Ford Guard\\|the sentry]] | | HP +5 | wait |";
+        let roster = format!(
+            "{}## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{bad}\n{package}\n{good}\n",
+            note_text("Bridge", "encounter", None)
+        );
+        fs::write(&fight, &roster).unwrap();
         let source = CampaignDocument::discover(copy.path()).unwrap().unwrap();
         assert_eq!(source.dndbeyond_campaign_id.as_deref(), Some("42"));
         let settings = tempfile::tempdir().unwrap();
@@ -5332,6 +5764,17 @@ mod tests {
         campaigns.register_copy();
         let id = campaigns.active_id().unwrap();
         assert_ne!(id, original.id, "{:?}", campaigns.error());
+        let copied = note_id(&fs::read_to_string(&creature).unwrap()).unwrap();
+        assert_ne!(Some(copied), note_id(&guard));
+        let redirected = good.replace(
+            "[[Ford Guard\\|the sentry]]",
+            &format!("[[{copied}\\|the sentry]] %% splat id={copied} %%"),
+        );
+        let saved_fight = fs::read_to_string(&fight).unwrap();
+        assert!(
+            saved_fight.ends_with(&format!("{bad}\n{package}\n{redirected}\n")),
+            "{saved_fight}"
+        );
         let saved = fs::read_to_string(&other).unwrap();
         assert!(
             saved.contains(&format!("splat_payload:\n{clear}  note: Friday\n")),
@@ -5350,6 +5793,9 @@ mod tests {
             None
         );
         assert_eq!(fs::read_to_string(&other).unwrap(), text);
+        assert_eq!(fs::read_to_string(&fight).unwrap(), roster);
+        assert_eq!(fs::read_to_string(&creature).unwrap(), guard);
+        assert_eq!(fs::read_to_string(&wolf).unwrap(), local);
         let before = CampaignDocument::load(&campaign).unwrap().campaign;
         CampaignDocument::save_metadata(&campaign, Some(&before)).unwrap();
         assert_eq!(
@@ -5662,6 +6108,42 @@ mod tests {
                 )]
             );
         }
+    }
+
+    #[test]
+    fn a_missing_package_names_each_affected_roster_among_all_its_peers() {
+        let (dir, campaign) = temp_campaign(campaign);
+        let missing = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        for (folder, id) in [("West", missing), ("East", missing), ("North", other)] {
+            let root = dir.path().join(folder);
+            fs::create_dir(&root).unwrap();
+            let group = format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Pack\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [[{id}]] | | | |\n",
+                Uuid::new_v4()
+            );
+            fs::write(root.join("Pack.md"), group).unwrap();
+        }
+        let cat = Catalogue::load(&[], Some(&campaign)).unwrap();
+        let closure = cat.closure(&[], campaign.id);
+        let needs = |id| {
+            closure
+                .needs_missing(
+                    &cat,
+                    &Selection::Selected {
+                        entries: vec![EntryRef::id(id)],
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(needs(missing), "Pack · East, Pack · West need its entries.");
+        assert_eq!(needs(other), "Pack · North needs its entries.");
+        assert!(
+            closure
+                .errors
+                .iter()
+                .any(|why| why.starts_with("Pack · East, Pack · West need "))
+        );
     }
 
     #[test]
