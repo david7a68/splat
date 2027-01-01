@@ -580,7 +580,7 @@ impl NewIdentities {
     ) -> Result<(PendingEdits, Redirects), String> {
         let redirects = Redirects::new(notes.iter().map(|(_, entry, _, id)| (entry, *id)));
         let files = notes.into_iter().map(|(root, entry, seen, id)| {
-            let after = redirects.apply(&change(&entry, &seen, id)?)?;
+            let after = redirects.apply(&entry.path, &change(&entry, &seen, id)?)?;
             Ok((root, entry.path.clone(), seen, after))
         });
         let edits = PendingEdits::new(files.collect::<Result<_, String>>()?)?;
@@ -695,7 +695,8 @@ impl NewIdentities {
                 }
                 Ok(Some(EntryRef::redirected(id, raw).value()))
             })
-            .map_err(|why| format!("{}: {why}", entry.path))?;
+            .map_err(|why| format!("{}: {why}", entry.path))?
+            .text;
             if unresolved {
                 unread.push(entry.path.clone());
             } else if before != after {
@@ -3775,7 +3776,7 @@ fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
 }
 
 pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<String, String> {
-    Redirects::new([(old, new_id)]).apply(text)
+    Redirects::new([(old, new_id)]).apply(&old.path, text)
 }
 
 /// Resolve a link among its original neighbours before consulting this map.
@@ -3805,9 +3806,9 @@ impl Redirects {
         }
     }
 
-    fn apply(&self, text: &str) -> Result<String, String> {
+    fn apply(&self, path: &str, text: &str) -> Result<String, String> {
         let rewrite = self.among(None);
-        rewrite.apply(text, |target| rewrite.link(target))
+        rewrite.apply(path, text, |target| rewrite.link(target))
     }
 }
 
@@ -4006,6 +4007,16 @@ impl Rewrite<'_> {
 
     fn apply(
         &self,
+        path: &str,
+        text: &str,
+        body_target: impl Fn(&str) -> Option<Uuid>,
+    ) -> Result<String, String> {
+        self.rewrite(text, body_target)
+            .map_err(|why| format!("{path}: {why}"))
+    }
+
+    fn rewrite(
+        &self,
         text: &str,
         body_target: impl Fn(&str) -> Option<Uuid>,
     ) -> Result<String, String> {
@@ -4041,35 +4052,26 @@ impl Rewrite<'_> {
             }
         }
         let mut updated = content::formats::patch_model(text, &changes)?;
-        let roster = matches!(entry.kind.as_str(), "encounter" | "encounter_group");
-        if roster {
-            updated =
+        let mut protected = Vec::new();
+        if matches!(entry.kind.as_str(), "encounter" | "encounter_group") {
+            let roster =
                 content::list_formats::redirect_creatures(&updated, self.entries, |old, raw| {
                     Ok(old
                         .and_then(|id| self.replacement(id))
                         .map(|id| EntryRef::redirected(id, raw).value()))
                 })?;
+            updated = roster.text;
+            protected = roster.protected;
         }
         let Some((front, body)) = crate::session_notes::split_note(&updated) else {
             return Ok(updated);
         };
-        // The same wiki link can mean something else in prose. Never run the
-        // prose resolver over a creature cell that the table reader kept.
-        let table = roster
-            .then(|| content::list_formats::owned_table(body, entry.kind == "encounter_group"))
-            .flatten();
-        let mut cells =
-            table
-                .iter()
-                .flat_map(|owned| {
-                    owned.table.rows.iter().filter_map(move |row| {
-                        owned.cell(row, content::list_formats::Column::Creature)
-                    })
-                })
-                .peekable();
+        // Keep the prose resolver out of creature cells and unread rows.
+        let mut protected = protected.into_iter().peekable();
         let body = crate::world::redirect_links_at(body, |at, target| {
-            while cells.next_if(|cell| cell.range.end <= at).is_some() {}
-            if cells.peek().is_some_and(|cell| cell.range.contains(&at)) {
+            let at = front.len() + at;
+            while protected.next_if(|range| range.end <= at).is_some() {}
+            if protected.peek().is_some_and(|range| range.contains(&at)) {
                 return None;
             }
             body_target(target)
@@ -4380,12 +4382,13 @@ impl CopyPlan {
             file.required_by = parents;
             self.shared.push(file);
         }
-        let redirects = Redirects::new(mapping);
+        let redirects = Redirects::new(mapping.iter().copied());
         let rewrite = redirects.among(Some(catalogue));
-        let redirect = |text: &str| rewrite.apply(text, |target| rewrite.link(target));
-        self.text = redirect(&self.text)?;
-        for dependency in &mut self.shared {
-            dependency.text = redirect(&dependency.text)?;
+        let redirect =
+            |path: &str, text: &str| rewrite.apply(path, text, |target| rewrite.link(target));
+        self.text = redirect(&source.path, &self.text)?;
+        for (dependency, (entry, _)) in self.shared.iter_mut().zip(&mapping[1..]) {
+            dependency.text = redirect(&entry.path, &dependency.text)?;
         }
         // Only a possible collision needs a look at the destination.
         self.check_paths(str::to_lowercase).or_else(|why| {
@@ -4549,7 +4552,7 @@ impl CopyPlan {
         let from = crate::lookup::NoteFile::of(&host);
         let redirects = Redirects::new([(source, copy.id)]);
         let rewrite = redirects.among(Some(catalogue));
-        let after = rewrite.apply(before, |target| {
+        let after = rewrite.apply(path, before, |target| {
             let crate::world::Go::Item(at, _) = index.resolve_link(target, Some(&from)) else {
                 return None;
             };
@@ -5402,7 +5405,19 @@ mod tests {
             old.id
         );
         let new_id = Uuid::new_v4();
+        let bad = "| 2d4 | [[Wolf]] | | | Ask [[Wolves]] |";
+        let mixed = source.replace("| 2 |", &format!("{bad}\n| 2 |"));
+        let separate = new_note_identity(&mixed, "Wolves copy.md", new_id).unwrap();
+        assert!(
+            separate.ends_with(mixed.split_once("## Members").unwrap().1),
+            "{separate}"
+        );
         let changed = redirect_reference(&source, &old, new_id).unwrap();
+        let changed_mixed = redirect_reference(&mixed, &old, new_id).unwrap();
+        assert_eq!(
+            changed_mixed,
+            changed.replace("| 2 |", &format!("{bad}\n| 2 |"))
+        );
         let parsed = Entry::parse("Wolves.md", &changed).unwrap();
         let creature = &parsed.fields["splat_encounter_group"]["members"][0]["creature"];
         assert_eq!(creature["id"], Value::from(new_id.to_string()));
@@ -5494,7 +5509,7 @@ mod tests {
             [(&old, new_id), (&other, other_id)],
             [(&other, other_id), (&old, new_id)],
         ] {
-            let batch = Redirects::new(pair).apply(&text).unwrap();
+            let batch = Redirects::new(pair).apply("Fixture.md", &text).unwrap();
             assert!(batch.contains(&format!(
                 "[[Captain Varra]] and [[{other_id}#Docks|the watch]]"
             )));
@@ -5505,7 +5520,7 @@ mod tests {
         }
         other.name = "East Watch".into();
         let redirects = Redirects::new([(&old, new_id), (&other, other_id)]);
-        let batch = redirects.apply(&text).unwrap();
+        let batch = redirects.apply("Fixture.md", &text).unwrap();
         assert!(
             batch.contains(&format!(
                 "[[{new_id}|Captain Varra]] and [[{other_id}#Docks|the watch]]"
@@ -5522,7 +5537,7 @@ mod tests {
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Watch\nsplat_type: organization\nsplat_leader: Captain Varra\nsplat_allies: ['[[Harbour/Watch]]', Stranger]\nsplat_relationships: ['Advised by [[Docks/Captain|the captain]]']\nsplat_category: Captain Varra\n---\n",
             Uuid::new_v4()
         );
-        let batch = redirects.apply(&text).unwrap();
+        let batch = redirects.apply("Fixture.md", &text).unwrap();
         let note = Entry::parse("Watch.md", &batch).unwrap();
         let world = &note.fields["splat_world"];
         assert_eq!(world["leader"]["id"], Value::from(new_id.to_string()));
@@ -5697,6 +5712,17 @@ mod tests {
         let copy = tempfile::tempdir().unwrap();
         let other = copy.path().join("Campaign.md");
         fs::copy(&file, &other).unwrap();
+        let guard = note_text("Ford Guard", "creature", None);
+        let creature = copy.path().join("Ford Guard.md");
+        fs::write(&creature, &guard).unwrap();
+        let fight = copy.path().join("Bridge.md");
+        let bad = "| enemies | 2d4 | [[Ford Guard]] | | | Ask [[Ford Guard]] |";
+        let good = "| enemies | 2 | [[Ford Guard\\|the sentry]] | | HP +5 | wait |";
+        let roster = format!(
+            "{}## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{bad}\n{good}\n",
+            note_text("Bridge", "encounter", None)
+        );
+        fs::write(&fight, &roster).unwrap();
         let source = CampaignDocument::discover(copy.path()).unwrap().unwrap();
         assert_eq!(source.dndbeyond_campaign_id.as_deref(), Some("42"));
         let settings = tempfile::tempdir().unwrap();
@@ -5711,6 +5737,17 @@ mod tests {
         campaigns.register_copy();
         let id = campaigns.active_id().unwrap();
         assert_ne!(id, original.id, "{:?}", campaigns.error());
+        let copied = note_id(&fs::read_to_string(&creature).unwrap()).unwrap();
+        assert_ne!(Some(copied), note_id(&guard));
+        let redirected = good.replace(
+            "[[Ford Guard\\|the sentry]]",
+            &format!("[[{copied}\\|the sentry]] %% splat id={copied} %%"),
+        );
+        let saved_fight = fs::read_to_string(&fight).unwrap();
+        assert!(
+            saved_fight.ends_with(&format!("{bad}\n{redirected}\n")),
+            "{saved_fight}"
+        );
         let saved = fs::read_to_string(&other).unwrap();
         assert!(
             saved.contains(&format!("splat_payload:\n{clear}  note: Friday\n")),
@@ -5729,6 +5766,8 @@ mod tests {
             None
         );
         assert_eq!(fs::read_to_string(&other).unwrap(), text);
+        assert_eq!(fs::read_to_string(&fight).unwrap(), roster);
+        assert_eq!(fs::read_to_string(&creature).unwrap(), guard);
         let before = CampaignDocument::load(&campaign).unwrap().campaign;
         CampaignDocument::save_metadata(&campaign, Some(&before)).unwrap();
         assert_eq!(
