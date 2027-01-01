@@ -1155,14 +1155,12 @@ impl Encounter {
     }
 
     pub(super) fn restore_card(&mut self, group: Doc<Team>, prior: &[Uuid]) {
-        // A reopened parent may have no record of the deleted card.
-        if self.group_order.is_empty() {
-            self.group_order.extend_from_slice(prior);
-        } else if !self.group_order.contains(&group.id)
-            && let Some(at) = prior.iter().position(|id| *id == group.id)
-        {
-            self.group_order
-                .insert(at.min(self.group_order.len()), group.id);
+        // A reopened editor can be missing several deleted cards. Restore
+        // all their places, even when the DM takes the Undos out of order.
+        if !prior.is_empty() && !self.group_order.contains(&group.id) {
+            let known: HashSet<_> = prior.iter().copied().collect();
+            self.group_order.retain(|id| !known.contains(id));
+            self.group_order.splice(..0, prior.iter().copied());
         }
         self.groups.push(group);
         self.order_groups();

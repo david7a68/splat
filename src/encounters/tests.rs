@@ -1640,7 +1640,7 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
 #[test]
 fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
     use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
-    for save in [false, true] {
+    for (save, reopen) in [(false, false), (true, false), (true, true)] {
         let mut desk = Desk::arena();
         for name in ["Second", "Third"] {
             desk.page.start_owned_group(None);
@@ -1652,6 +1652,10 @@ fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
         middle.notes.loaded("Wait for the signal.");
         let id = middle.id;
         desk.page.delete_owned(id);
+        if reopen {
+            let first = desk.group().id;
+            desk.page.delete_owned(first);
+        }
         desk.draft().notes.loaded("Watch the west gate.");
         if save {
             let home = tempfile::tempdir().unwrap();
@@ -1661,8 +1665,19 @@ fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
             });
             desk.saves();
             set_test_trash(Default::default());
-            assert_eq!(desk.group_names(), ["Rivals", "Third"]);
+            if reopen {
+                desk.page.new_group();
+                desk.read();
+                desk.open(ARENA);
+                assert_eq!(desk.group_names(), ["Third"]);
+            } else {
+                assert_eq!(desk.group_names(), ["Rivals", "Third"]);
+            }
             assert_eq!(desk.undo("Undo delete group Second"), None);
+            if reopen {
+                assert_eq!(desk.group_names(), ["Second", "Third"]);
+                assert_eq!(desk.undo("Undo delete group Rivals"), None);
+            }
         } else {
             let mut drafts = Drafts::new(Some(desk.active.id));
             desk.restart(&mut drafts);
