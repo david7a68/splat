@@ -7,9 +7,9 @@ use gpui::{
 use gpui_component::scroll::{ScrollableElement, ScrollableMask, ScrollbarHandle};
 use std::{cell::Cell, rc::Rc};
 
-/// Grow a prose field into the spare height of its scrolling form. The caller
-/// chooses the rows up to the current limit and puts the probe on the entire
-/// form, excluding its scroll foot. Keep the usual limit when the form scrolls.
+/// Grow a prose field into the spare height of its scrolling form. Put the probe
+/// on the entire form, excluding its scroll foot. Pass zero for `usual` to let
+/// the caller choose its own limit when too few rows fit.
 pub(crate) fn prose_rows(
     id: impl Into<ElementId>,
     usual: usize,

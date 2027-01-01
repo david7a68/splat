@@ -168,7 +168,7 @@ impl library::Desk for Splat {
         self.page == Page::Library
     }
 
-    fn draft_uses(&self, creature: Uuid) -> bool {
+    fn draft_uses(&self, creature: Uuid) -> Option<String> {
         self.encounters.draft_uses_creature(creature)
     }
 }

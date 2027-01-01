@@ -6324,6 +6324,18 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let rat = campaign.join("Creatures/Bone Rat.md");
     assert!(rat.exists(), "the made-up creature is written");
     assert!(shown(&mut shell, "Created “Bone Rat”."));
+    let original = std::fs::read(&rat).unwrap();
+    let row = shell.read_app(|app| {
+        app.encounters
+            .open
+            .draft
+            .as_ref()
+            .unwrap()
+            .rows
+            .last()
+            .unwrap()
+            .clone()
+    });
     // The made creature's result outlives the encounter draft: its note is still there.
     shell.click_through(&["Discard", "id:encounter-back"]);
     ready(&mut shell);
@@ -6332,6 +6344,19 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     }
     assert!(shown(&mut shell, "Created “Bone Rat”."));
     shell.click("Undo make creature Bone Rat");
+    assert_eq!(
+        std::fs::read(&rat).ok(),
+        Some(original),
+        "Undo discard still needs the creature"
+    );
+    shell.expect_contains("Bone Rat stays.");
+    undo_recent(&mut shell, "Undo discard of Bridge Ambush");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.row(&row.key).cloned()),
+        Some(row)
+    );
+    assert_eq!(shell.roster_names().unwrap().last().unwrap(), "Bone Rat");
+    undo_recent(&mut shell, "Undo make creature Bone Rat");
     assert!(!rat.exists(), "Undo removes the note it made");
     assert!(!shown(&mut shell, "Created “Bone Rat”."));
 }
@@ -7283,10 +7308,20 @@ fn editor_layout(name: &str, roster: Roster) {
         });
         assert_eq!(scrolled, px(0.), "the words before the caret stay in view");
         assert!(field.contains(&caret.origin) && field.contains(&caret.bottom_right()));
-        (plain, lookup)
+
+        let long = if roster == Roster::Group {
+            shell.click("Done with changes");
+            Some(long_roster_note(shell, roster))
+        } else {
+            None
+        };
+        (plain, lookup, long)
     });
     let plain = views.map(|view| view.0);
     let lookup = views.map(|view| view.1);
+    if roster == Roster::Group {
+        check_long_notes(views.map(|view| view.2.unwrap()));
+    }
     for (stage, views) in [(name, &plain), (lookup_name.as_str(), &lookup)] {
         let height = |view: &View| view.notes.size.height;
         let width = |view: &View| view.notes.size.width;
@@ -7316,6 +7351,65 @@ fn editor_layout(name: &str, roster: Roster) {
     );
 }
 
+/// A long note on a two-row roster must leave the other controls in view
+/// whenever they fit with a short note.
+#[derive(Clone, Copy, Debug)]
+struct LongNote {
+    short_scroll: gpui::Pixels,
+    long_scroll: gpui::Pixels,
+    height: gpui::Pixels,
+}
+
+fn long_roster_note(shell: &mut Shell, roster: Roster) -> LongNote {
+    let (notes, capture) = match roster {
+        Roster::Encounter => ("Read-aloud and notes", "encounter-short-roster"),
+        Roster::Group => ("Group notes", "group-short-roster"),
+    };
+    shell.settle();
+    let column = shell.read(|root| root.pages.encounters.roster_scroll.clone());
+    let short_scroll = column.max_offset().y;
+    let lines = (1..=30)
+        .map(|n| format!("Watch {n}. Hold the bridge."))
+        .collect::<Vec<_>>();
+    shell.replace_in(notes, &lines.join("\n"));
+    shell.press("ctrl-end");
+    shell.capture_layout(capture);
+    let long_scroll = column.max_offset().y;
+    let height = shell.expect_unclipped(notes).size.height;
+    if roster == Roster::Encounter && long_scroll == px(0.) {
+        shell.expect_unclipped("Keep in Ready when played");
+    }
+    LongNote {
+        short_scroll,
+        long_scroll,
+        height,
+    }
+}
+
+fn check_long_notes(views: crate::gui::harness::Layout<LongNote>) {
+    assert_eq!(views.compact.short_scroll, px(0.), "the short roster fits");
+    for view in [
+        views.compact,
+        views.minimum,
+        views.narrow,
+        views.desktop,
+        views.tall,
+        views.full_4k,
+    ] {
+        if view.short_scroll == px(0.) {
+            assert_eq!(
+                view.long_scroll,
+                px(0.),
+                "long notes added a roster scroll: {views:?}"
+            );
+        }
+    }
+    assert!(
+        views.compact.height < views.desktop.height && views.desktop.height < views.tall.height,
+        "{views:?}"
+    );
+}
+
 /// Compare a creature without losing the roster or typing the search again.
 #[test]
 fn creature_finder_layout() {
@@ -7323,6 +7417,13 @@ fn creature_finder_layout() {
     let sizes = crate::gui::harness::layouts("creature-finder", Seed::Campaign, |shell| {
         ready(shell);
         shell.type_in("New encounter", "Watchtower siege");
+        for name in ["Guard", "Wolf"] {
+            shell.replace_in(SEARCH, name);
+            shell.click(&format!("Add {name}"));
+        }
+        shell.click("Clear creature search");
+        let long = long_roster_note(shell, Roster::Encounter);
+        shell.press("ctrl-home");
         shell.replace_in(
             "Read-aloud and notes",
             concat!(
@@ -7334,14 +7435,7 @@ fn creature_finder_layout() {
                 "The captain knows the password.\nThe ferryman can help."
             ),
         );
-        for name in [
-            "Guard",
-            "Wolf",
-            "Scout",
-            "Bandit",
-            "Goblin Boss",
-            "Goblin Minion",
-        ] {
+        for name in ["Scout", "Bandit", "Goblin Boss", "Goblin Minion"] {
             shell.replace_in(SEARCH, name);
             shell.click(&format!("Add {name}"));
         }
@@ -7720,8 +7814,9 @@ fn creature_finder_layout() {
                 }
             }
         }
-        (adds, search.size.width, party, height)
+        (adds, search.size.width, party, height, long)
     });
+    check_long_notes(sizes.map(|view| view.4));
     assert!(sizes.compact.3 < sizes.desktop.3);
     assert!(sizes.desktop.3 <= sizes.tall.3 && sizes.tall.3 <= sizes.full_4k.3);
     assert!(

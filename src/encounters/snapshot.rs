@@ -645,8 +645,8 @@ impl Snapshot {
         Some((&indexed.entry.path, self.text_of(id)?))
     }
 
-    /// Whether a saved encounter or group has this creature in a row.
-    pub fn file_uses(&self, id: Uuid) -> bool {
+    /// The same references matter on disk and while the file waits for Undo.
+    fn roster_creatures(&self, entry: &Entry) -> impl Iterator<Item = Uuid> {
         let rows = |entry: &Entry| -> Result<Vec<Row>, String> {
             Ok(if entry.kind == "encounter" {
                 doc::setup_of::<Setup>(entry, Plan::FIELD)?.roster
@@ -655,12 +655,27 @@ impl Snapshot {
                 group.members.into_iter().map(doc::Member::row).collect()
             })
         };
+        rows(entry)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|row| row.id_in(&self.catalogue))
+    }
+
+    pub(super) fn roster_ids(&self, notes: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
+        notes
+            .into_iter()
+            .filter_map(|id| self.catalogue.entries.get(&id))
+            .flat_map(|note| self.roster_creatures(&note.entry))
+            .collect()
+    }
+
+    /// Whether a saved encounter or group has this creature in a row.
+    pub fn file_uses(&self, id: Uuid) -> bool {
         let notes = self.catalogue.entries.values().filter(|e| e.private);
         let mut notes = notes.filter(|e| e.entry.kind.starts_with("encounter"));
         notes.any(|e| {
-            let rows = rows(&e.entry).unwrap_or_default();
-            rows.iter()
-                .any(|row| row.id_in(&self.catalogue) == Some(id))
+            self.roster_creatures(&e.entry)
+                .any(|creature| creature == id)
         })
     }
 

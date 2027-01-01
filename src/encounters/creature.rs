@@ -6,6 +6,7 @@ use crate::encounter_run::ad_hoc;
 use crate::file_batch::FileAct;
 use splat::content::challenge::Rating;
 use splat_content_ui::file_act::save_entry;
+use std::rc::{Rc, Weak};
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CreatureFields {
@@ -305,7 +306,69 @@ impl Open {
     }
 }
 
+/// The step owns these references for exactly as long as it can restore the roster.
+pub(super) struct HeldRoster {
+    ids: Vec<Uuid>,
+    action: String,
+    redo: Option<design::ResultOrder>,
+}
+
 impl Encounters {
+    pub(super) fn creature_ids<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> Vec<Uuid> {
+        rows.filter_map(|row| match &self.snapshot {
+            Some(snapshot) => row.id_in(&snapshot.catalogue),
+            None => row.creature.as_ref()?.id,
+        })
+        .collect()
+    }
+
+    pub(super) fn hold_roster(
+        &mut self,
+        ids: Vec<Uuid>,
+        action: String,
+        redo: Option<design::ResultOrder>,
+    ) -> Rc<HeldRoster> {
+        let held = Rc::new(HeldRoster { ids, action, redo });
+        self.held_rosters.retain(|item| item.strong_count() > 0);
+        self.held_rosters.push(Rc::downgrade(&held));
+        held
+    }
+
+    pub(super) fn roster_undo(
+        &mut self,
+        object: String,
+        words: String,
+        label: String,
+        ids: Vec<Uuid>,
+        mut undo: impl FnMut(&mut Self) -> Result<(), String> + 'static,
+    ) {
+        let held = self.hold_roster(ids, label.clone(), None);
+        self.acts.done(object, words, label, move |world| {
+            let _keep = &held;
+            undo(world)
+        });
+    }
+
+    fn needed_for_undo(&self, id: Uuid) -> Option<String> {
+        let mut rosters = self.held_rosters.iter().filter_map(Weak::upgrade);
+        // A new edit ends Redo even before the keyboard next prunes expired steps.
+        let held = rosters.find(|held| {
+            held.ids.contains(&id) && held.redo.is_none_or(|step| self.acts.pending_redo(step))
+        })?;
+        Some(format!(
+            "“{}” can restore a removed row that uses this creature.",
+            held.action
+        ))
+    }
+
+    /// The Library also checks this before undoing a copy into the campaign.
+    pub fn draft_uses_creature(&self, id: Uuid) -> Option<String> {
+        if self.editors().any(|open| open.uses(id, None)) {
+            return Some("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
+        }
+        self.needed_for_undo(id)
+    }
+
     pub fn creature_form(&self) -> Option<&CreatureDraft> {
         self.open.creature.as_ref()
     }
@@ -566,11 +629,8 @@ impl Encounters {
                         "{name} stays. An encounter or a group uses it. Remove its row and save first."
                     ));
                 }
-                let mut removed = world.removed_rows.iter().filter_map(std::sync::Weak::upgrade);
-                if removed.any(|row| row.uses_creature(id)) {
-                    return Err(format!(
-                        "{name} stays. A removed row still needs it for Undo. Restore the row or save its removal first."
-                    ));
+                if let Some(why) = world.needed_for_undo(id) {
+                    return Err(format!("{name} stays. {why}"));
                 }
                 act.undo()?;
                 if open {

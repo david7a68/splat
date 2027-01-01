@@ -579,6 +579,9 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
     desk.page.start_owned_group(None);
     desk.group().name = "Rivals".into();
     desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    desk.page.new_creature();
+    desk.save_owl();
+    let owl = desk.group().rows[1].creature.as_ref().unwrap().id.unwrap();
     for file in [ARENA, RIVALS] {
         let folder = desk.active.path.join(file).parent().unwrap().to_owned();
         fs::create_dir_all(&folder).unwrap();
@@ -612,6 +615,20 @@ fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
     desk.remove(other);
     assert_eq!(desk.undo("Undo create Arena"), None);
     assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
+    desk.owl_stays_for_undo();
+    let redo = desk.page.acts.next(true).unwrap();
+    assert_eq!(
+        acts::undo(&mut desk.page, |page| &mut page.acts, redo.id),
+        None
+    );
+    assert!(desk.text(RIVALS).contains("Owl"));
+    assert_eq!(desk.undo("Undo create Arena"), None);
+    desk.page.new_group();
+    desk.page.rename("Other work");
+    assert_eq!(desk.page.draft_uses_creature(owl), None);
+    assert!(desk.page.acts.next(true).is_none());
+    assert_eq!(desk.undo("Undo make creature Owl"), None);
+    assert_eq!(desk.alone().name, "Other work");
 }
 
 #[test]
@@ -1757,6 +1774,61 @@ fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
 
 #[test]
 fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    set_test_trash(TestTrash {
+        data: Some(home.path().into()),
+        top: None,
+    });
+    // Undo restores both the saved group and its draft. Either can be Owl's last roster.
+    for (on_disk, in_draft) in [(true, true), (true, false), (false, true)] {
+        let mut desk = Desk::arena();
+        let group = desk.group().id;
+        desk.page.new_creature();
+        desk.save_owl();
+        let owl = desk.group().rows[1].clone();
+        if on_disk {
+            desk.saves();
+        }
+        if !in_draft {
+            desk.page.remove_row(&owl.key);
+        }
+        let original = desk.text(RIVALS);
+        desk.page.delete_owned(group);
+        desk.saves();
+        assert!(!desk.holds(RIVALS));
+        desk.draft().notes.loaded("Keep the gate shut.");
+        let kept = desk
+            .page
+            .draft_uses_creature(owl.creature.as_ref().unwrap().id.unwrap());
+        let why = desk.undo("Undo make creature Owl");
+        assert_eq!(desk.undo("Undo delete group Rivals"), None);
+        assert_eq!(desk.text(RIVALS), original);
+        assert_eq!(desk.draft().notes.as_str(), "Keep the gate shut.");
+        assert!(
+            why.is_some() && desk.holds("Creatures/Owl.md"),
+            "the restored group needs Owl"
+        );
+        assert!(
+            kept.is_some_and(|why| why.contains("Undo delete group Rivals")),
+            "Library Undo must name the same action"
+        );
+        if in_draft {
+            assert_eq!(desk.page.row(&owl.key), Some(&owl));
+            assert_eq!(
+                desk.page
+                    .row(&owl.key)
+                    .unwrap()
+                    .name(desk.page.snapshot.as_ref().unwrap()),
+                "Owl"
+            );
+            desk.page.remove_row(&owl.key);
+        }
+        desk.saves();
+        assert_eq!(desk.undo("Undo make creature Owl"), None);
+    }
+    set_test_trash(Default::default());
+
     for undo_reload in [false, true] {
         let mut desk = Desk::arena();
         let (arena, group) = (desk.draft().id, desk.group().id);
@@ -1817,7 +1889,6 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
         assert!(!desk.text(ARENA).contains("Pit"), "no part of the save ran");
     }
     desk.write(RIVALS, &original);
-    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
     let home = tempfile::tempdir().unwrap();
     set_test_trash(TestTrash {
         data: Some(home.path().into()),
@@ -3004,6 +3075,28 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
 
 #[test]
 fn a_discarded_draft_comes_back_beside_another_edit() {
+    let (mut desk, owl) = Desk::arena_with_owl();
+    desk.page.discard();
+    assert!(desk.page.row(&owl.key).is_none());
+    desk.owl_stays_for_undo();
+    assert_eq!(desk.undo("Undo discard of Arena"), None);
+    assert_eq!(desk.page.row(&owl.key), Some(&owl));
+    desk.page.discard();
+    desk.page.rename("Newer");
+    desk.page.end_discards();
+    assert_eq!(desk.undo("Undo make creature Owl"), None);
+    assert_eq!(desk.draft().name, "Newer");
+
+    let (mut desk, owl) = Desk::arena_with_owl();
+    desk.page.remove_row(&owl.key);
+    desk.saves();
+    desk.page.rename("Earlier");
+    desk.page.discard();
+    assert_eq!(desk.undo("Undo make creature Owl"), None);
+    assert!(!desk.holds("Creatures/Owl.md"));
+    assert_eq!(desk.undo("Undo discard of Earlier"), None);
+    assert_eq!(desk.draft().name, "Earlier");
+
     for editor in EDITORS {
         let (mut desk, path) = editor.open();
         editor.edit(&mut desk, "My words");
@@ -4074,6 +4167,23 @@ fn a_removed_note_comes_back_and_never_over_another() {
         data: Some(home.path().into()),
         top: None,
     });
+    let (mut desk, _) = Desk::arena_with_owl();
+    desk.saves();
+    let original = desk.text(ARENA);
+    desk.page.back();
+    desk.read();
+    let ledger = desk.ledger();
+    let at = ledger.row_of(&format!("encounter:{ARENA}")).unwrap();
+    let RowKind::Ready { note, .. } = &ledger.rows[at].kind else {
+        panic!("the saved encounter");
+    };
+    desk.page
+        .list_act(ListAction::Remove(note.clone()), &desk.active);
+    assert!(!desk.holds(ARENA));
+    desk.owl_stays_for_undo();
+    assert_eq!(desk.undo("Undo delete encounter Arena"), None);
+    assert_eq!(desk.text(ARENA), original);
+
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";
     let text = desk.text(path);
@@ -4191,6 +4301,17 @@ fn a_removed_note_comes_back_and_never_over_another() {
 }
 
 impl Desk {
+    #[track_caller]
+    fn owl_stays_for_undo(&mut self) {
+        let why = self
+            .undo("Undo make creature Owl")
+            .expect("Undo still needs Owl");
+        assert!(
+            (why.contains("Undo") || why.contains("Redo")) && self.holds("Creatures/Owl.md"),
+            "{why}"
+        );
+    }
+
     fn save_owl(&mut self) {
         let form = self.page.creature_mut().unwrap();
         form.fields.name = "Owl".into();
@@ -4242,6 +4363,18 @@ fn undo_make_creature_keeps_a_reused_slot_after_reload() {
 
 #[test]
 fn undo_make_creature_keeps_the_file_while_undo_can_restore_its_row() {
+    let mut desk = Desk::arena();
+    let group = desk.group().id;
+    desk.page.new_creature();
+    desk.save_owl();
+    let owl = desk.group().rows[1].clone();
+    desk.page.disk_choice(group, false);
+    assert!(desk.page.row(&owl.key).is_none());
+    desk.owl_stays_for_undo();
+    assert_eq!(desk.undo("Undo discard of Rivals"), None);
+    assert_eq!(desk.page.row(&owl.key), Some(&owl));
+    assert_eq!(desk.undo("Undo make creature Owl"), None);
+
     for edited in [false, true] {
         let (mut desk, owl) = Desk::arena_with_owl();
         if edited {
