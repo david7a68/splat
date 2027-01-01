@@ -940,6 +940,7 @@ fn controls<V: Host>(
             crate::design::ResultOrder::default(),
             "Added text card.",
             "Follow the river at dusk.".into(),
+            crate::design::acts::RedoPreview::Excerpt,
         ))
         .child(
             kit::Message::new(kit::Tone::Warning, "Restore the session ID in Ford.md.").copy_named(

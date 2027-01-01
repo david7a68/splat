@@ -2309,6 +2309,42 @@ fn roster_len(shell: &mut Shell) -> usize {
     shell.roster_names().map_or(0, |names| names.len())
 }
 
+#[test]
+fn a_refused_encounter_redo_names_the_encounter_and_copies_both_notes() {
+    let mut shell = Shell::sized("encounter-redo", Seed::Campaign, 1200., 1800.);
+    ready(&mut shell);
+    shell.type_in("New encounter", "North Gate");
+    shell.click("New group for this encounter");
+    shell.type_text("Outriders");
+    shell.press("enter");
+    shell.type_text("wolf");
+    shell.press("enter");
+    shell.click("Add notes");
+    let words = "Wait for the signal before opening the gate.";
+    shell.type_in("Group notes", words);
+    shell.click("Save encounter");
+    let file = "Encounters/North Gate.md";
+    let encounter = shell.note(file);
+    let group = shell.note("Encounter Groups/Outriders.md");
+    let saved = std::fs::read_to_string(&encounter).unwrap();
+    let wave = std::fs::read_to_string(&group).unwrap();
+    assert!(wave.contains(words));
+    shell.press("ctrl-z");
+    assert!(!encounter.exists() && !group.exists());
+    empty_encounter(&mut shell, file);
+    let other = std::fs::read_to_string(&encounter).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("copy the text from Recent actions");
+    shell.click("Recent actions");
+    shell.expect_unclipped("Copy text");
+    shell.expect_words("Redo failed · Created “North Gate”.");
+    shell.capture_step("encounter-redo__named-copy");
+    shell.click("Copy text");
+    shell.expect_clipboard(&format!("{saved}\n{wave}"), "both complete files");
+    assert_eq!(std::fs::read_to_string(encounter).unwrap(), other);
+    assert!(!group.exists());
+}
+
 /// A new encounter: its creatures come from the search, it saves, and its deletion and its copy
 /// each have their own Undo.
 #[test]

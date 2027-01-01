@@ -1,6 +1,6 @@
 //! What an act left behind: its words and its Undo, ordered across the stores of one campaign visit.
 use super::{HasUndo, ResultOrder};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -58,13 +58,47 @@ enum Kind {
 /// attempt, or offer only a copy when the action itself must end.
 pub enum RedoWords {
     Retry(Arc<str>),
+    /// The step owns the words, but only the original object can take them back.
+    RetryWhile(Arc<str>, Weak<()>),
     Copy(Arc<str>),
+}
+
+/// A complete note has a name in the result. Its first lines are file properties.
+#[derive(Clone, Copy)]
+pub enum RedoPreview {
+    Excerpt,
+    Named,
 }
 
 impl RedoWords {
     fn text(&self) -> &Arc<str> {
         match self {
-            Self::Retry(text) | Self::Copy(text) => text,
+            Self::Retry(text) | Self::RetryWhile(text, _) | Self::Copy(text) => text,
+        }
+    }
+
+    fn can_retry(&self) -> bool {
+        match self {
+            Self::Retry(_) => true,
+            Self::RetryWhile(_, owner) => owner.strong_count() > 0,
+            Self::Copy(_) => false,
+        }
+    }
+
+    fn advise(&self, why: &mut String) {
+        if !self.can_retry() {
+            why.push_str(" Copy the text from Recent actions.");
+            return;
+        }
+        // The file repair can end with a system quotation. Keep that detail verbatim.
+        let repair = why
+            .split_once(" (The system said: ")
+            .map_or(why.as_str(), |(s, _)| s);
+        if repair.ends_with(" try again.") || repair.ends_with("Try again.") {
+            why.insert_str(repair.len() - " again.".len(), " Redo");
+            why.push_str(" You can also copy the text from Recent actions.");
+        } else {
+            why.push_str(" Try Redo again or copy the text from Recent actions.");
         }
     }
 }
@@ -199,7 +233,10 @@ pub type Act<W> = Step<ResultLine<W>>;
 impl<W: ?Sized> Step<ResultLine<W>> {
     fn retry_redo(&self) -> bool {
         matches!(self.state, State::RefusedRedo { .. })
-            && matches!(self.redo_words, Some(RedoWords::Retry(_)))
+            && self
+                .redo_words
+                .as_ref()
+                .is_some_and(|(words, _)| words.can_retry())
             && self.live()
             && self.waiting.is_none()
             && self.run.is_some()
@@ -240,7 +277,7 @@ pub struct ResultLine<W: ?Sized> {
     /// The result that has the next steps now, and the steps that come back with its Undo.
     handed: Option<(ResultOrder, Offers<W>)>,
     kind: Kind,
-    redo_words: Option<RedoWords>,
+    redo_words: Option<(RedoWords, RedoPreview)>,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
     run: Option<UndoFn<W>>,
@@ -250,6 +287,12 @@ impl<W: ?Sized> ResultLine<W> {
     /// Nothing changed the object after this act, so its Undo can work.
     pub fn stands(&self) -> bool {
         !self.replaced
+    }
+
+    fn keep_redo(&mut self, words: RedoWords, preview: RedoPreview) {
+        if self.kind == Kind::Swap && !words.text().is_empty() {
+            self.redo_words = Some((words, preview));
+        }
     }
 
     fn settle(&mut self) {
@@ -462,18 +505,22 @@ impl<W: ?Sized> Acts<W> {
 
     /// Give the last swap its own copy. A one-way action has no Redo to protect.
     pub fn keep_redo(&mut self, words: RedoWords) {
-        if let Some(act) = self.here.last() {
-            self.keep_redo_at(act.id, words);
+        if let Some(act) = self.here.last_mut() {
+            act.keep_redo(words, RedoPreview::Excerpt);
+        }
+    }
+
+    /// Keep every byte for Copy text. The result already names the note.
+    pub fn keep_redo_note(&mut self, words: RedoWords) {
+        if let Some(act) = self.here.last_mut() {
+            act.keep_redo(words, RedoPreview::Named);
         }
     }
 
     /// An Undo can take later words with it. Keep what actually came out.
     pub fn keep_redo_at(&mut self, id: ResultOrder, words: RedoWords) {
-        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id)
-            && act.kind == Kind::Swap
-            && !words.text().is_empty()
-        {
-            act.redo_words = Some(words);
+        if let Some(act) = self.here.iter_mut().rev().find(|a| a.id == id) {
+            act.keep_redo(words, RedoPreview::Excerpt);
         }
     }
 
@@ -648,6 +695,14 @@ impl<W: ?Sized> Acts<W> {
             act.replaced = true;
             act.kind != Kind::UntilChanged
         });
+    }
+
+    /// Remove the result and any old retry advice when its owner leaves.
+    /// The step keeps the words for Copy even after the owner is gone.
+    pub fn object_gone(&mut self, object: &str) {
+        self.changed(object);
+        self.here
+            .retain(|act| !Self::is_refusal(act) || act.owner.as_deref() != Some(object));
     }
 
     /// The object has other words now, so no act on it can be undone or made again.
@@ -853,22 +908,11 @@ impl<W: ?Sized> Acts<W> {
         } else {
             let owner = act.owner.clone();
             let copies = std::mem::take(&mut act.refusal_copies);
-            if let Some(words) = &act.redo_words
+            if let Some((words, _)) = &act.redo_words
                 && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
                 && act.live()
             {
-                match words {
-                    RedoWords::Retry(_)
-                        if why.ends_with(" try again.") || why.ends_with("Try again.") =>
-                    {
-                        why.insert_str(why.len() - " again.".len(), " Redo");
-                        why.push_str(" You can also copy the text from Recent actions.");
-                    }
-                    RedoWords::Retry(_) => {
-                        why.push_str(" Try Redo again or copy the text from Recent actions.");
-                    }
-                    RedoWords::Copy(_) => why.push_str(" Copy the text from Recent actions."),
-                }
+                words.advise(why);
                 act.state = State::RefusedRedo {
                     undone,
                     tried: ResultOrder::issue(),
@@ -926,12 +970,13 @@ impl<W: ?Sized> Acts<W> {
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
 
-    pub fn copies(&self) -> impl Iterator<Item = (ResultOrder, &str, &Arc<str>)> {
+    pub fn copies(&self) -> impl Iterator<Item = (ResultOrder, &str, &Arc<str>, RedoPreview)> {
         self.here.iter().filter_map(|act| {
             if !matches!(act.state, State::RefusedRedo { .. }) || !act.live() {
                 return None;
             }
-            Some((act.id, act.words.as_str(), act.redo_words.as_ref()?.text()))
+            let (words, preview) = act.redo_words.as_ref()?;
+            Some((act.id, act.words.as_str(), words.text(), *preview))
         })
     }
 

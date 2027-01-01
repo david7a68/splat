@@ -1,6 +1,6 @@
 use super::WithTooltip as _;
 use super::{Button, IconButton, Message, OnClick, Status};
-use crate::design::acts::{Act, Acts, refused_undo, undo};
+use crate::design::acts::{Act, Acts, RedoPreview, refused_undo, undo};
 use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
 use crate::gui::SplatRoot;
 use crate::gui::icons;
@@ -18,12 +18,15 @@ pub(crate) fn redo_copy(
     order: crate::design::ResultOrder,
     result: &str,
     text: std::sync::Arc<str>,
+    preview: RedoPreview,
 ) -> Message {
-    let start = crate::design::start_of(&text, 60);
     let mut words = format!("Redo failed · {result}");
-    if !result.contains(&start) {
-        words.push(' ');
-        words.push_str(&start.replace('\n', " "));
+    if let RedoPreview::Excerpt = preview {
+        let start = crate::design::start_of(&text, 60);
+        if !result.contains(&start) {
+            words.push(' ');
+            words.push_str(&start.replace('\n', " "));
+        }
     }
     Message::new(Tone::Warning, words).copy_named(control("redo", "copy", order), "Copy text", text)
 }

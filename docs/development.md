@@ -467,6 +467,7 @@ window to clear the samples. You can leave Splat running.
   Its hint stays above the button so the warning about Mira stays in view.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
+  Check that the failed Redo shows the text card’s first words. **Copy text** copies the whole card.
   In the selected roster row, check that the bar stays clear of **Lina** and the line below.
   Narrow the window. Both **Northern coast** and **Lina.md** stay visible.
   Hover over the cut line to read the whole path and **Level 5 · AC 16**.

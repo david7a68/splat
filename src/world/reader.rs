@@ -1041,7 +1041,7 @@ impl Reader {
             Ok(change) => {
                 let text = change.undo.written().into();
                 self.record(&campaign, id, change);
-                self.acts.keep_redo(RedoWords::Retry(text));
+                self.acts.keep_redo_note(RedoWords::Retry(text));
             }
             Err(why) => self.acts.refuse(why),
         }
