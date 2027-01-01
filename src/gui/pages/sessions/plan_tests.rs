@@ -5002,10 +5002,36 @@ fn a_long_session_leaves_room_for_initiative() {
         let shown = shell.drawn_in(name);
         assert!(shown.starts_with("South/Session 1 - Wolves"), "{shown}");
         shell.hint_at(name.center(), &label);
+        // With the splitter at its usual upper limit, both tables fit and the
+        // facts have extra room below them, short of a third column.
+        shell.click("Brannoch Vale");
+        shell.update(|_, _, cx| {
+            use crate::gui::kit::edge;
+            let width = crate::gui::theme::PANEL_DRAG_MAX_WIDTH;
+            edge::set_column_width(edge::SETUP.key(), Some(f32::from(width)), cx);
+            cx.notify();
+        });
+        shell.capture_layout("plan-setup-checks");
+        let (stats, mask) = Query::from("run-stats").control();
+        let ability = shell.expect_unclipped("run-ability-strength");
+        if shell.size().width >= px(1920.) {
+            use crate::gui::theme::{L, PANEL_MIN_WIDTH};
+            let skill = shell.expect_unclipped("Acrobatics +1");
+            assert!(stats.size.width > px(608.), "a wider pane: {stats:?}");
+            assert!(ability.size.width <= PANEL_MIN_WIDTH && skill.size.width <= PANEL_MIN_WIDTH);
+            let gap = skill.left() - ability.right();
+            assert!(
+                (gap - L).abs() < px(1.),
+                "the tables stay together: {gap:?}"
+            );
+            let facts = shell.expect_text("Passive:".into());
+            assert!(facts.left() == stats.left() && facts.top() > ability.bottom());
+        }
         (
             shown.chars().count(),
             message.chars().count(),
             message == why,
+            stats.intersect(&mask).size,
         )
     });
     // Wide rosters move the destination beside the title and give readiness its own line.
@@ -5016,6 +5042,9 @@ fn a_long_session_leaves_room_for_initiative() {
         "{views:?}"
     );
     assert!(views.desktop.0 <= views.full_4k.0, "{views:?}");
+    let checks = views.map(|view| view.3);
+    assert!(checks.minimum.height < checks.narrow.height, "{checks:?}");
+    assert!(checks.compact.width < checks.desktop.width, "{checks:?}");
 }
 
 #[test]

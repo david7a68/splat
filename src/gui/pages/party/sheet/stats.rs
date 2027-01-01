@@ -74,10 +74,15 @@ impl Stats<'_> {
         let left = if beside {
             abilities.w(tables - gap - skill_width).flex_none()
         } else {
+            // The facts can use the whole column. Keep the narrower table
+            // against Skills until the facts have a column of their own.
+            let abilities = abilities
+                .max_w(PANEL_MIN_WIDTH)
+                .when(self.room > tables, |table| table.w_full().ml_auto());
             kit::v_flex()
                 .when(!stacked, |col| col.flex_1())
                 .min_w_0()
-                .child(abilities.max_w(PANEL_MIN_WIDTH))
+                .child(abilities)
                 .child(self.facts(false))
         };
         let right = self
