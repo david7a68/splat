@@ -1897,6 +1897,30 @@ impl Catalogue {
         }
     }
 
+    /// Paths for a fresh check of a campaign requirement. Keep the root
+    /// visible for a claim in a different folder, even at the same path.
+    pub fn disputed_files(&self, id: Uuid) -> Vec<String> {
+        let Some(campaign) = &self.sources.campaign else {
+            return Vec::new();
+        };
+        self.claimed
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|claim| {
+                if claim.private {
+                    claim.entry.path.clone()
+                } else {
+                    self.claim_owner(claim, campaign)
+                        .1
+                        .join(&claim.entry.path)
+                        .display()
+                        .to_string()
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn world_claims(&self, campaign: &Campaign) -> HashMap<Uuid, Arc<[DuplicateCopy]>> {
         self.claimed
             .iter()

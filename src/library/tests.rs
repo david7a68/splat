@@ -2566,6 +2566,42 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
 }
 
 #[test]
+fn a_linked_copy_names_the_host_and_both_campaign_files() {
+    let source = "Woods/Watch.md";
+    let twin = "Hills/Watch.md";
+    let path = "Den/Pack.md";
+    for kind in ["world", "rule"] {
+        let mut bench = Bench::new(&[]);
+        let text = note_text("Night Watch", kind, None);
+        let id = note_id(&text).unwrap();
+        outside::create(bench.campaign.path.join(source), &text).unwrap();
+        let target = match kind {
+            "world" => "[[Woods/Watch]] and [[Hills/Watch]]".to_owned(),
+            _ => format!("[[{id}]]"),
+        };
+        bench.write(path, rule("Pack") + &format!("See {target}.\n"));
+        // Library sees a sync copy before Lookup, or both have seen it
+        // and Lookup gives each World note a temporary ID.
+        let read = || ContentIndex::load(bench.campaigns.modules(), Some(&bench.campaign)).unwrap();
+        let index = read();
+        outside::create(bench.campaign.path.join(twin), &text).unwrap();
+        let index = if kind == "world" { read() } else { index };
+        bench.watch();
+        bench.open(path);
+        let links = bench.library.campaign_links(&index);
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].0, id);
+        let before = bench.files();
+        bench.library.copy_linked(id, &bench.campaigns);
+        assert_eq!(bench.files(), before);
+        let why = bench.refusal().unwrap();
+        for word in [path, "Night Watch", source, twin] {
+            assert!(why.contains(word), "{word} missing from {why}");
+        }
+    }
+}
+
+#[test]
 fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let mut bench = Bench::new(&[]);
     let wolf = rule("Wolf");
@@ -2582,6 +2618,20 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert!(link.1.contains(source) && link.1.contains("Test/Wolf.md"));
     assert_eq!(link.2, "Copy Woods/Wolf.md to Test");
     let before = bench.files();
+    let twin = bench.campaign.path.join("Other/Wolf.md");
+    outside::create(&twin, fs::read(bench.campaign.path.join(source)).unwrap()).unwrap();
+    let with_twin = bench.files();
+    bench.library.copy_linked(id, &bench.campaigns);
+    assert!(
+        bench.files() == with_twin,
+        "sync added a new claim after the offer"
+    );
+    let why = bench.refusal().unwrap();
+    assert!(
+        why.contains(source) && why.contains("Other/Wolf.md") && why.contains(path),
+        "{why}"
+    );
+    fs::remove_file(twin).unwrap();
     let game = bench.sync_campaign_into_package("Den/Game.md");
     let synced = bench.files();
     bench.library.copy_linked(id, &bench.campaigns);

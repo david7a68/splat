@@ -2587,6 +2587,8 @@ A package entry with a link that only this campaign can follow names the campaig
 proposed package file. `Copy <campaign path> to <package>` copies that entry and points the link at
 the copy. If the file name is taken, offer a numbered file without changing the entry’s name.
 If the file appears after the warning, stop and show the next free file before the next press.
+If several files have the required ID, name the package file, the requirement and each matching
+file. Check again when the DM presses Copy. Leave the files unchanged until the ID is unique.
 The result and Undo name both paths. Undo removes that copy and puts its link back.
 
 ## Files and recovery

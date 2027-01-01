@@ -2008,14 +2008,27 @@ impl Library {
         if let Some((_, links)) = self.campaign_links.as_ref().filter(|(at, _)| *at == key) {
             return links.iter().map(CampaignLink::shown).collect();
         }
-        let found = index.campaign_dependencies(entry).into_iter();
+        // A link can find several paths. The button and the write both
+        // identify a single requirement by ID.
+        let mut seen = HashSet::new();
+        let found = index
+            .campaign_dependencies(entry)
+            .into_iter()
+            .filter_map(|at| {
+                let item = &index.items[at];
+                // Lookup can give each World copy a temporary ID. Library
+                // checks the ID on disk, including for a link by path.
+                let id = index
+                    .duplicate_copies(item)
+                    .map_or(item.entry.id, |group| group[0].id());
+                seen.insert(id).then_some((id, &item.entry))
+            });
         let links: Vec<_> = found
-            .map(|at| {
-                let linked = &index.items[at].entry;
+            .map(|(id, linked)| {
                 let source = EntryFile {
                     folder: crate::lookup::Folder::Campaign,
                     path: linked.path.clone(),
-                    id: linked.id,
+                    id,
                     heading: None,
                 };
                 let stem = CopyPlan::free_stem(&package.path, &linked.name);
@@ -2069,10 +2082,24 @@ impl Library {
             .and_then(|(_, links)| links.iter().find(|link| link.source.id == id))
             .ok_or(changed)?;
         let at = self.entry_at(&link.source).ok_or(changed)?;
-        if loaded.files_with_id(id) != [at] {
-            return Err(OPEN_NEEDS_ONE_FILE.into());
-        }
         let linked = &loaded.notes[at];
+        let disputed = |paths: Vec<String>| {
+            format!(
+                "{} needs “{}”. These files share its ID: {}. Separate the copies in Library first.",
+                loaded.file_label(note),
+                linked.name(),
+                paths.join(", ")
+            )
+        };
+        let files = loaded.files_with_id(id);
+        if files != [at] {
+            return Err(disputed(
+                files
+                    .iter()
+                    .map(|&file| loaded.file_label(&loaded.notes[file]))
+                    .collect(),
+            ));
+        }
         let entry = linked.entry.clone().ok_or(changed)?;
         if let Some(name) = self.draft_of(&linked.file()) {
             return Err(save_first(name));
@@ -2093,6 +2120,10 @@ impl Library {
             ));
         }
         let catalogue = Catalogue::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
+        let files = catalogue.disputed_files(id);
+        if !files.is_empty() {
+            return Err(disputed(files));
+        }
         let plan = CopyPlan::linked(&source, &package.path, &stem, &catalogue)?;
         let path = note.path.clone();
         let file = package.path.join(&path);
