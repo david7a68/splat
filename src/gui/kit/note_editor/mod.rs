@@ -877,6 +877,7 @@ impl RenderOnce for NoteEditor {
         let mut column = if scrolls {
             let id = self.part("column");
             super::scroll_column(id, content)
+                .writing_room(room)
                 .tracked(&scroll)
                 .into_any_element()
         } else {

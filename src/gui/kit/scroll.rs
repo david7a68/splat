@@ -44,6 +44,7 @@ pub struct ScrollColumn {
     content: AnyElement,
     tail: Option<gpui::Div>,
     foot: Pixels,
+    writing_room: Pixels,
     reveal_foot: Pixels,
     fit: bool,
     on_page: bool,
@@ -58,6 +59,7 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
         content: content.into_any_element(),
         tail: None,
         foot: px(0.),
+        writing_room: px(0.),
         reveal_foot: px(0.),
         fit: false,
         on_page: false,
@@ -81,6 +83,13 @@ impl ScrollColumn {
         /// Empty space under the content, as the room of a result is. No bar shows for that alone
         /// until the DM scrolls into it.
         foot(Pixels),
+    }
+
+    /// The editor already includes this space in its click and drop target.
+    /// Keep it scrollable without telling the DM that it hides words.
+    pub fn writing_room(mut self, room: Pixels) -> Self {
+        self.writing_room = room;
+        self
     }
 
     /// Leave this much room below a control on the frame when the keyboard reveals it.
@@ -158,7 +167,8 @@ impl RenderOnce for ScrollColumn {
                 .child(super::layer::room_end())
         };
         let bar = Bar::new(&handle);
-        bar.state.follow(&self.id, empty, window, cx);
+        bar.state
+            .follow(&self.id, empty + self.writing_room, window, cx);
         frame
             .child(after)
             .when(self.ruled, |frame| frame.child(foot_rule(bar.clone())))
