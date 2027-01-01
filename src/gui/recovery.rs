@@ -78,6 +78,8 @@ impl SplatRoot {
     pub(super) fn poll_drafts(&mut self) {
         let app = &mut self.app;
         self.draft_review.acts.campaign(app.campaigns.active_id());
+        let earlier = &mut self.pages.settings.earlier;
+        earlier.acts.campaign(app.campaigns.active_id());
         let campaign = app.campaigns.active_campaign();
         let changed = app.recovery.follow(&app.ui_store, campaign.as_ref());
         if changed {

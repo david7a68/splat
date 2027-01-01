@@ -1206,9 +1206,9 @@ fn the_rail_and_the_tabs_change_the_page() {
     }
     // The speed is a choice in the page, not a row of tabs.
     shell.press("ctrl-shift-tab");
-    assert!(tab(&mut shell) == SettingsTab::Recording);
+    assert!(tab(&mut shell) == SettingsTab::Earlier);
     shell.click("Campaigns and account");
-    shell.press("tab ctrl-tab ctrl-tab");
+    shell.press("tab ctrl-tab ctrl-tab ctrl-tab");
     assert!(tab(&mut shell) == SettingsTab::Account);
     shell.press("ctrl-k ctrl-tab");
     assert!(tab(&mut shell) == SettingsTab::Account && shell.lookup_open());
@@ -2163,13 +2163,13 @@ fn the_pages_share_one_header() {
     assert_eq!(shown.minimum[1], (false, false), "Lookup leaves 454 px");
     assert!(shown.compact[0] == all[0] && shown.desktop == all && shown.full_4k == all);
     // Here one tab has room for the row and the other has not.
-    let mut shell = Shell::sized("gpui-header-forms", Seed::Campaign, 1060., 640.);
+    let mut shell = Shell::sized("gpui-header-forms", Seed::Campaign, 1180., 640.);
     shell.press("ctrl-k");
     let rows = walk_settings_tabs(&mut shell);
     assert_eq!(rows, [true, false, true, false, true, false, true, false]);
 }
 
-/// Each way to the other tab, from a field and from a tab, takes the keyboard to the chosen tab.
+/// Each way to another tab, from a field and from a tab, takes the keyboard to the chosen tab.
 /// Gives where the tabs are a row, and not a drop-down.
 fn walk_settings_tabs(shell: &mut Shell) -> [bool; 8] {
     const LIST: &str = "id:settings-tabs-list-button";
@@ -2177,7 +2177,7 @@ fn walk_settings_tabs(shell: &mut Shell) -> [bool; 8] {
     let [account, recording] = [SettingsTab::Account, SettingsTab::Recording];
     let walk = [
         ("ctrl-tab", recording),
-        ("ctrl-tab", account),
+        ("ctrl-shift-tab", account),
         ("right", recording),
         ("left", account),
         ("enter down enter", recording),

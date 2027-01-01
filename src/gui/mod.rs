@@ -1076,6 +1076,7 @@ impl SplatRoot {
         let mut header = kit::Header::new("Settings");
         let body = match tab {
             SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
+            SettingsTab::Earlier => pages::settings::earlier::render(self, window, cx),
             SettingsTab::Account => {
                 if let Some(add) = pages::settings::campaign_list::add_campaign(self, cx) {
                     header = header.main(add);

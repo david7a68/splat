@@ -123,6 +123,7 @@ src/gui/kit/motion.rs window-state 1
 src/gui/kit/portrait.rs window-state 1
 
 # The start of a timer, and the update that ends it.
+src/gui/pages/settings/earlier.rs frame-clock 1
 src/gui/recovery.rs frame-clock 2
 src/note_draft.rs frame-clock 1
 src/recording.rs frame-clock 3

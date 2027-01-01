@@ -60,6 +60,7 @@ pub const CONNECTIONS: ColumnId = ColumnId::new("world_connections", "connection
 pub const SESSIONS: ColumnId = ColumnId::new("session_list_panel", "sessions");
 pub const CANVAS: ColumnId = ColumnId::new("session_canvas", "canvas");
 pub const TEMPLATES: ColumnId = ColumnId::new("template_list_panel", "templates");
+pub const EARLIER: ColumnId = ColumnId::new("earlier_list_panel", "earlier versions");
 pub const PACKAGES: ColumnId = ColumnId::new("campaign_modules", "campaign packages");
 pub const NOTES: ColumnId = ColumnId::new(LOOKUP.key(), "session notes");
 pub const LOOKUP: ColumnId = ColumnId::new("lookup", "Lookup");

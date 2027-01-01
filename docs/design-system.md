@@ -576,7 +576,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Tile prose | `TileProse::new(id, words, size)`, `.section(body, scroll, follow)`, `.on_task_press(hint, act)`, `::show(markdown, size)`, `::preview(words, width, height)`, `::heading(title, first, size)`, `note_editor::tile(id, snapshot, links, size)` | A note, an entry or an editor in a DM screen tile. A section reader and editor omit the space above a heading on the first visible row, also in Arrange. Empty lines keep their place in the editor. A task's optional hint is also its accessible description. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name, opens)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control. A framed picture is a control only while `opens`, and it leaves a click with Shift or Ctrl to its host. The note and viewer use the same loaded picture for its size and its controls. A read error stays inside a fixed frame and gives the details on hover |
-| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
+| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).headings([..]).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty search (`empty`) | `NoMatches::new(field_id, things, words)`, then `.line(words)`, `.act(Option<Button>)` and `.link(Option<Link>)` | A search of a page that found nothing: the line with the DM’s words, then `Clear search`, which empties the field with that id and gives it the keyboard. `act` and `link` come after it: **Create “words”**, or a link to a wider search. `line` is for a line that names the place too |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
@@ -2642,6 +2642,9 @@ Splat reads schema 2 and Timeline version 3 only. A file with another version is
 Reading writes nothing. `splat check <folder>` lists every file that Splat cannot read, or reads in part,
 and opens no window. A wrong field stays on disk, with a warning that names its line, and the rest of the
 note works.
+
+Before a write takes words away, Splat keeps the old version for 30 days. [The
+history](data-integrity.md#the-history) gives the rules, and [Earlier versions](#earlier-versions) the page.
 
 When the window gets the focus, look at the files of the campaign and of the registered packages again. A
 draft whose file changed keeps both versions, and the DM chooses.
@@ -6936,7 +6939,8 @@ the banner, the rail and the session list draw their icon and words from it.
 
 ## Settings
 
-Settings has two tabs, **Campaigns and account** and **Recording and processing**. See [How settings
+Settings has three tabs, **Campaigns and account**, **Recording and processing** and [**Earlier
+versions**](#earlier-versions). See [How settings
 apply](#how-settings-apply) for saving.
 
 ### Campaigns
@@ -7054,6 +7058,28 @@ apply](#how-settings-apply) for saving.
   `Compare changes`, `Keep mine` and `Use the file’s words`. For a file that cannot be read offer
   `Read it again` and `Replace it with these settings`, and for a file that is gone `Make it again`. Keep the
   fields that Splat does not know.
+
+### Earlier versions
+
+The DM misses some words and is in a hurry. The page starts with a search over the words that went and the
+names of the files. It answers in place, and the best match is open at once.
+
+- The list has one row for each file or draft, the latest change first: its name, when its words went, and
+  the line that went. A search shows the line that it found. **Deleted** stands before the time of a file that
+  Splat removed. The width of the list follows the page, to show more of each line.
+- The reader compares the version with the file as it is now, side by side, and looks at the file again every
+  two seconds. **Older version** and **Newer version** step through the versions that the search found. A draft
+  and a file that is gone show their words alone.
+- **Copy this version** copies the whole text. The button on each side of the comparison copies one change.
+  **Open in Lookup** shows the note beside its earlier version, where the DM pastes. Splat never puts an old
+  version over the current one.
+- When the file is gone, **Put the file back** writes the exact file again, with Undo and Redo. The result
+  stands with its own file, so another file in the reader hides it. A file of another campaign waits until that
+  campaign is open. A note that has another file name now is not gone: the reader compares the version with
+  that file.
+- A copy of a campaign has the same notes. Each of the two has its own rows.
+- One line says how long the versions stay and where. A fault of the history stands above the list.
+- Below 720 px of page width, the reader takes the place of the list, with a way back above it.
 
 ### This computer
 
