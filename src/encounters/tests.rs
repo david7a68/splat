@@ -2749,7 +2749,7 @@ fn a_refused_parked_loot_redo_gives_the_campaign_the_only_copy() {
     assert_ne!(saved, changed);
     desk.write(ARENA, &changed);
     desk.read();
-    assert_eq!(desk.page.parked_row_step(true, false).unwrap().id, step);
+    assert_eq!(desk.page.row_step(true, false).unwrap().id, step);
     let (_, why) = desk.page.take_parked_row(owner, step).unwrap();
     assert!(why.contains("The loot changed"), "{why}");
     assert_eq!(desk.text(ARENA), changed);

@@ -391,31 +391,28 @@ impl Encounters {
     }
 
     /// Parked row stores compete in the same order as the one on screen.
-    pub fn parked_row_step(&mut self, redo: bool, retry: bool) -> Option<design::acts::Choice> {
-        let parked = self
+    pub fn row_step(&mut self, redo: bool, retry: bool) -> Option<design::acts::Choice> {
+        let choose = |open: &mut Open| match (retry, redo) {
+            (false, _) => open.row_acts.next(redo),
+            (true, false) => open.row_acts.refused(),
+            (true, true) => open.row_acts.refused_redo(),
+        };
+        let shown = choose(&mut self.open).map(|step| (None, step));
+        let waiting = self
             .waiting_rows
             .iter()
-            .chain(self.clean_history.keys())
-            .copied()
-            .collect::<Vec<_>>();
-        let choices = parked.into_iter().filter_map(|id| {
-            let open = self
-                .waiting
-                .get_mut(&id)
-                .or_else(|| self.clean_history.get_mut(&id))?;
-            let rows = &mut open.row_acts;
-            let step = match (retry, redo) {
-                (false, _) => rows.next(redo),
-                (true, false) => rows.refused(),
-                (true, true) => rows.refused_redo(),
-            }?;
-            Some((id, step))
-        });
-        let (id, mut step) = if retry && redo {
+            .filter_map(|&id| choose(self.waiting.get_mut(&id)?).map(|step| (Some(id), step)));
+        let clean = self
+            .clean_history
+            .iter_mut()
+            .filter_map(|(&id, open)| choose(open).map(|step| (Some(id), step)));
+        let choices = waiting.chain(clean).chain(shown);
+        let (owner, mut step) = if retry && redo {
             choices.min_by_key(|(_, step)| step.order)
         } else {
             choices.max_by_key(|(_, step)| (step.order, step.id))
         }?;
+        let Some(id) = owner else { return Some(step) };
         let open = self
             .waiting
             .get(&id)
