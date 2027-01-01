@@ -7371,7 +7371,29 @@ fn process_read_and_add_markers() {
     let refresh =
         |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     shell.expect_unclipped("Save an OpenAI key in Settings");
+    let raw = crate::processing::transcript_path(&recording);
+    let broken = "---\ntranscript_parts_done: 1\n---\n\nA rider.";
+    std::fs::write(&raw, broken).unwrap();
+    refresh(&mut shell);
+    let repair = format!(
+        "Check the properties and part counts in {}",
+        raw.file_name().unwrap().to_string_lossy()
+    );
+    shell.expect_contains(&repair);
+    shell.expect_no_target(
+        "Save an OpenAI key in Settings",
+        "the transcript needs repair first",
+    );
     shell.update_and_notify(|root| root.app.processing.simulate_keys());
+    shell.expect_contains(&repair);
+    assert!(!shell.has_text(|line| line.contains("gets all audio")));
+    shell.click("Raw transcript");
+    shell.expect_contains(&repair);
+    shell.expect_contains("A rider.");
+    shell.click("Back to recordings");
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), broken);
+    std::fs::remove_file(&raw).unwrap();
+    refresh(&mut shell);
     let own = "## What happened\n\nAn unsaved line.\n\n## Secrets and clues\n\nA secret.";
     set_note(&mut shell, own);
     shell.click("Preview notes and events");
@@ -7379,7 +7401,6 @@ fn process_read_and_add_markers() {
     assert!(shell.has_text(sent));
     shell.press("escape");
     // Which part goes out: the parts that are left, only text, or all of it.
-    let raw = crate::processing::transcript_path(&recording);
     for (parts, words) in [(3, "parts 2 to 3"), (1, "The audio is not sent again.")] {
         let done = "transcript_parts_done: 1\ntranscript_parts";
         std::fs::write(&raw, format!("---\n{done}: {parts}\n---\n\nA rider.")).unwrap();

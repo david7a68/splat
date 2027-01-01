@@ -6800,7 +6800,10 @@ the banner, the rail and the session list draw their icon and words from it.
   When the draft uses another service, focus the service choice and keep the draft.
 - Processing shows one line with its step and `Cancel`. One recording is processed at a time.
   On the first run, `Continue processing` adds the missing parts. In a partial raw transcript, give the
-  part count and the same reason as the row when processing must wait.
+  part count and the same reason as the row when processing must wait. If the raw transcript
+  cannot be read or its part counts are invalid, name the file and ask for a repair before asking
+  for service keys. Continue keeps hand-written properties, comments and corrections. Each new
+  time starts on its own line.
   During a replacement, closing stops the job. The prompt says the saved summary and checked transcript
   stay, the first pass may have changed and `Process again…` is in the menu.
   If the replacement fails or the DM cancels it, explain even away from Session that `Continue processing` asks

@@ -129,7 +129,7 @@ pub struct Recording {
     pub seconds: Option<u64>,
     /// `None`: the audio is gone, and the texts made from it stay.
     pub bytes: Option<u64>,
-    pub audio: AudioPlan,
+    pub audio: Result<AudioPlan, String>,
     pub made: Vec<Made>,
     pub warning: Option<String>,
     pub status: Option<String>,

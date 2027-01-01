@@ -257,7 +257,10 @@ pub fn recording_destination(settings: &ProcessingSettings, recording: &Recordin
     let review = format!(
         "{service} gets the raw transcript.\nIt also gets any saved first pass (unchecked), the session name, current draft notes and events."
     );
-    let audio = match recording.audio {
+    let Ok(plan) = &recording.audio else {
+        return String::new();
+    };
+    let audio = match plan {
         AudioPlan::TranscriptOnly => return format!("{review}\nThe audio is not sent again."),
         AudioPlan::Remaining { first, total } => {
             format!("audio parts {first} to {total}")
@@ -881,8 +884,16 @@ impl Sessions {
         recording: &Recording,
         settings: &ProcessingSettings,
     ) -> Option<ProcessBlock> {
+        self.processing_plan(recording, settings).err()
+    }
+
+    fn processing_plan(
+        &self,
+        recording: &Recording,
+        settings: &ProcessingSettings,
+    ) -> Result<AudioPlan, ProcessBlock> {
         if let Some(job) = self.job_of(&recording.path) {
-            return Some((job.progress.words(), None));
+            return Err((job.progress.words(), None));
         }
         let words = if recording.bytes.is_none() {
             "Audio removed. Restore the WAV file to process it."
@@ -890,13 +901,20 @@ impl Sessions {
             "Stop recording first."
         } else if self.job.is_some() {
             "One recording is processed at a time."
-        } else if recording.has(Made::Summary) && recording.audio != AudioPlan::TranscriptOnly {
-            "Restore the complete raw transcript before processing again."
         } else {
-            let link = settings.problem(recording.audio)?;
-            return Some((link.words.clone(), Some(link)));
+            let plan = recording
+                .audio
+                .as_ref()
+                .map_err(|why| (why.clone(), None))?;
+            if recording.has(Made::Summary) && plan.sends_audio() {
+                "Restore the complete raw transcript before processing again."
+            } else if let Some(link) = settings.problem(*plan) {
+                return Err((link.words.clone(), Some(link)));
+            } else {
+                return Ok(*plan);
+            }
         };
-        Some((words.to_owned(), None))
+        Err((words.to_owned(), None))
     }
 
     pub fn processing_context(&mut self, book: &Book) -> Option<(String, String)> {
@@ -945,9 +963,10 @@ impl Sessions {
             return self.acts.refuse(why);
         }
         let recording = Recording::read(&shown.path, session);
-        if let Some((why, _)) = self.processing_blocked(&recording, settings) {
-            return self.acts.refuse(why);
-        }
+        let plan = match self.processing_plan(&recording, settings) {
+            Ok(plan) => plan,
+            Err((why, _)) => return self.acts.refuse(why),
+        };
         self.confirm_again = None;
         if recording.has(Made::Summary) && replace.is_none() {
             self.confirm_again = Some(Replace::of(&recording.path));
@@ -979,8 +998,8 @@ impl Sessions {
                 codex_program: "codex".into(),
                 replace,
             },
-            recording.audio,
-            settings.key_loader(recording.audio),
+            plan,
+            settings.key_loader(plan),
         );
         self.job = Some((job, session));
     }
@@ -1150,6 +1169,14 @@ impl Sessions {
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", made.path(path).display()));
         }
+        let short_of = if made == Made::Transcript && error.is_none() {
+            processing::transcript_short_of(path, &text).unwrap_or_else(|why| {
+                error = Some(why);
+                None
+            })
+        } else {
+            None
+        };
         let mut reading = Reading {
             recording: path.to_owned(),
             title: recording_title(path),
@@ -1157,9 +1184,7 @@ impl Sessions {
             summary: (made == Made::Summary && error.is_none())
                 .then(|| crate::sessions::nested_in_note(format!("{preface}{body}").trim())),
             error,
-            short_of: (made == Made::Transcript)
-                .then(|| processing::transcript_short_of(path))
-                .flatten(),
+            short_of,
             parts: parts_of(&body),
             full_text: body.into(),
             part: 0,

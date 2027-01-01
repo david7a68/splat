@@ -493,8 +493,19 @@ struct Transcript {
 }
 
 impl Transcript {
-    fn read(recording: &Path) -> Option<Self> {
-        Self::parse(&read_file(&transcript_path(recording)).ok()??.1)
+    fn read(recording: &Path) -> Result<Option<(Vec<u8>, Self)>, String> {
+        let path = transcript_path(recording);
+        let Some((bytes, text)) = read_file(&path)? else {
+            return Ok(None);
+        };
+        Ok(Some((bytes, Self::checked(&path, &text)?)))
+    }
+
+    fn checked(path: &Path, text: &str) -> Result<Self, String> {
+        Self::parse(text).ok_or_else(|| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            format!("Check the properties and part counts in {name}. Nothing was sent.")
+        })
     }
 
     fn split(text: &str) -> (&str, &str) {
@@ -581,8 +592,9 @@ impl AudioPlan {
         self != Self::TranscriptOnly
     }
 
-    pub(crate) fn read(recording: &Path) -> Self {
-        Self::of(Transcript::read(recording).as_ref())
+    pub(crate) fn read(recording: &Path) -> Result<Self, String> {
+        let (_, saved) = Transcript::read(recording)?.unzip();
+        Ok(Self::of(saved.as_ref()))
     }
 
     fn of(transcript: Option<&Transcript>) -> Self {
@@ -597,10 +609,13 @@ impl AudioPlan {
     }
 }
 
-pub fn transcript_short_of(recording: &Path) -> Option<(u64, u64)> {
-    Transcript::read(recording)
-        .filter(|t| !t.complete())
-        .map(|t| (t.parts_done, t.parts))
+/// Count and text come from one read, even when another part is being saved.
+pub(crate) fn transcript_short_of(
+    recording: &Path,
+    text: &str,
+) -> Result<Option<(u64, u64)>, String> {
+    let saved = Transcript::checked(&transcript_path(recording), text)?;
+    Ok((!saved.complete()).then_some((saved.parts_done, saved.parts)))
 }
 
 pub const WAIT_ADVICE: &str = "Wait, then choose Continue processing.";
@@ -701,14 +716,7 @@ fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
     let layout = Layout::read(recording)?;
     let plan = layout.parts(recording, PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
-    let (seen, text) = read_file(&transcript_path(recording))?.unzip();
-    let saved = text.as_deref().and_then(Transcript::parse);
-    if text.is_some() && saved.is_none() {
-        return Err(format!(
-            "Check the properties and part counts in {}. Nothing was sent.",
-            transcript_path(recording).display()
-        ));
-    }
+    let (seen, saved) = Transcript::read(recording)?.unzip();
     if saved.as_ref().is_some_and(|old| old.parts != parts) {
         return Err("The recording and raw transcript have different part counts. Nothing was sent. Restore the matching files before processing.".into());
     }
@@ -1363,7 +1371,7 @@ mod tests {
 
     fn run(request: &Request, report: &dyn Fn(Progress)) -> Result<Option<String>, String> {
         let cancel = &AtomicBool::new(false);
-        let approved = AudioPlan::read(&request.recording);
+        let approved = AudioPlan::read(&request.recording)?;
         let run = Run {
             request,
             cancel,
@@ -1641,11 +1649,17 @@ mod tests {
             body: "## 00:00:00\n\nCorrected by the DM.\n\n".into(),
         };
         let bytes = started.write(&raw, "a \"model\"", None).unwrap();
-        assert_eq!(transcript_short_of(&recording), Some((1, 3)));
+        assert_eq!(
+            transcript_short_of(&recording, &read(&raw)).unwrap(),
+            Some((1, 3))
+        );
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(!text.contains("splat_"), "no catalogue entry");
         fs::write(&raw, text.replace('\n', "\r\n")).unwrap();
-        assert_eq!(Transcript::read(&recording), Some(started));
+        assert_eq!(
+            Transcript::read(&recording).unwrap().unzip().1,
+            Some(started)
+        );
         let mine = "tags: [bridge] # keep this\nnotes: |\n  A ford.\n  At dusk.\n";
         let edited = text.replacen("---\n", &format!("---\n{mine}"), 1);
         fs::write(&raw, edited.trim_end().replace('\n', "\r\n")).unwrap();
@@ -1668,10 +1682,14 @@ mod tests {
             "Continue must keep the DM’s properties"
         );
         assert!(!sent[2].1.contains("A ford."), "properties stay local");
-        assert_eq!(crate::sessions::parts_of(&whole).len(), 3, "each time is a heading");
+        assert_eq!(
+            crate::sessions::parts_of(&whole).len(),
+            3,
+            "each time is a heading"
+        );
         assert!(whole.contains("## 00:00:00\n\nCorrected by the DM.\n\n## 00:10:00\n\nSecond"));
         assert!(whole.contains("## 00:20:00\n\nThird part.") && !whole.contains('\r'));
-        assert_eq!(transcript_short_of(&recording), None);
+        assert_eq!(transcript_short_of(&recording, &read(&raw)).unwrap(), None);
 
         // A sync brings another recording, another count or other words. The server is gone.
         let refuse = |request: &Request, on_read: &dyn Fn()| {
@@ -1746,7 +1764,9 @@ mod tests {
             assert_eq!(seen.lock().unwrap().len(), count);
             assert!(!summary_path(&request.recording).exists());
             assert!(!cleaned_path(&request.recording).exists());
-            let heard = Transcript::read(&request.recording).is_some_and(|t| t.complete());
+            let heard = Transcript::read(&request.recording)
+                .unwrap()
+                .is_some_and(|(_, t)| t.complete());
             assert_eq!(heard, count > 1);
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1771,7 +1791,7 @@ mod tests {
                     Ordering::Relaxed,
                 );
             };
-            let approved = AudioPlan::read(&request.recording);
+            let approved = AudioPlan::read(&request.recording).unwrap();
             let run = Run {
                 request: &request,
                 cancel,
