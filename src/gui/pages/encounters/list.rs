@@ -1232,11 +1232,11 @@ fn line(
                     .flex_none()
                     .items_end()
                     .child(number(*difficulty))
-                    .children(
-                        xp.as_ref()
-                            .map(|xp| kit::secondary_text(format!("XP {xp}")).text_right()),
-                    )
+                    .children(xp.map(|xp| {
+                        kit::secondary_text(crate::encounters::xp_words(xp)).text_right()
+                    }))
             } else {
+                let xp = xp.map(crate::encounter_run::grouped_number);
                 content.push(number(xp.as_deref()).w(XP).into_any_element());
                 number(*difficulty).w(RATING)
             }

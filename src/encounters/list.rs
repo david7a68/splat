@@ -241,7 +241,7 @@ pub enum RowKind {
         note: Shown,
         context: String,
         budgets: Option<String>,
-        xp: Option<String>,
+        xp: Option<u64>,
         difficulty: Option<&'static str>,
         reason: Option<&'static str>,
         open: bool,
@@ -2107,7 +2107,7 @@ impl Snapshot {
                 waves,
                 budgets: rating.map(crate::difficulty::Rating::budget_line),
                 xp: (!going && hard.unknown == 0 && (hard.xp > 0 || rating.is_some()))
-                    .then(|| grouped_number(hard.xp)),
+                    .then_some(hard.xp),
                 difficulty: rating.map(|rating| rating.word.text()).or_else(|| {
                     let missing = hard.missing.as_ref().filter(|_| !going);
                     missing.map(crate::difficulty::Missing::short)

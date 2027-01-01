@@ -72,7 +72,7 @@ use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
-pub use crate::difficulty::{Rating, Word};
+pub use crate::difficulty::{Rating, Word, xp_words};
 pub use add_to::AddPlace;
 pub use changes::*;
 pub use check::{
