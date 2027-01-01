@@ -280,6 +280,7 @@ impl Encounters {
 
     // Never do this in read_now. Starting a fight must check the roster the DM saw.
     fn refresh_editor(&mut self) {
+        let reader = self.reader_rows();
         self.keep_rolls(None);
         if let Some(snapshot) = &self.snapshot
             && let Err(error) = self.open.refresh(snapshot)
@@ -287,6 +288,7 @@ impl Encounters {
             self.fail(error);
         }
         self.take_rolls();
+        self.check_reader_rows(reader);
     }
 
     /// Read the campaign again, as `Try again` beside a fault asks.

@@ -350,6 +350,27 @@ pub(super) enum Destination {
 }
 
 impl Encounters {
+    /// A discarded or replaced document takes its reader results with it.
+    /// Call after the documents have traded places, including on Undo.
+    pub(super) fn exchange_reader_steps(&mut self, held: &mut Open) {
+        if let Some(draft) = &held.draft {
+            let owner = format!("roster:{}", draft.key);
+            if self.acts.last_step_for(Some(&owner)).is_some() {
+                self.acts.move_owner(owner, &mut held.row_acts);
+            }
+        }
+        self.restore_reader_steps();
+    }
+
+    fn restore_reader_steps(&mut self) {
+        if let Some(draft) = &self.open.draft {
+            let owner = format!("roster:{}", draft.key);
+            if self.open.row_acts.last_step_for(Some(&owner)).is_some() {
+                self.open.row_acts.move_owner(owner, &mut self.acts);
+            }
+        }
+    }
+
     fn last_row_step(&self, open: &Open) -> Option<design::ResultOrder> {
         let key = open
             .draft
@@ -382,7 +403,7 @@ impl Encounters {
         }
     }
 
-    pub(super) fn set_aside(&mut self, id: Uuid, open: Open) {
+    fn set_aside(&mut self, id: Uuid, open: Open) {
         if open.kept() {
             self.park(id, open);
         } else {
@@ -761,6 +782,7 @@ impl Encounters {
             self.drafts.put_title(id, &mut next);
         }
         self.open = next;
+        self.restore_reader_steps();
         self.ledger.forget();
         let empty = self
             .open
@@ -900,6 +922,7 @@ impl Encounters {
             .map(|draft| draft.group_order.clone())
             .unwrap_or_default();
         self.open.swap_note(id, &mut old, &[])?;
+        self.exchange_reader_steps(&mut old);
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, gone);
         let ids = self.creature_ids(old.roster_rows(None));
@@ -928,7 +951,9 @@ impl Encounters {
             if world.open.id() != Some(owner) {
                 return Err("Open the original note first.".into());
             }
-            world.open.swap_note(id, &mut old, &order)
+            world.open.swap_note(id, &mut old, &order)?;
+            world.exchange_reader_steps(&mut old);
+            Ok(())
         });
         Ok(())
     }
@@ -941,6 +966,7 @@ impl Encounters {
         };
         let name = self.editor_label(&self.open).expect("discarded editor");
         let mut open = std::mem::take(&mut self.open);
+        self.exchange_reader_steps(&mut open);
         // The visit owns the return to the plan. The discarded draft never owns it.
         let retry = open.retry.take();
         open.release_clean_groups(&mut self.rolls);

@@ -396,6 +396,7 @@ impl Encounters {
 
     pub(super) fn save_with(&mut self, approved: Option<Vec<NoteDeletion>>) -> bool {
         self.pending_save = None;
+        let reader = self.reader_rows();
         let saved = if self.open.group.is_some() {
             self.try_save_group()
         } else {
@@ -410,6 +411,7 @@ impl Encounters {
         if done {
             self.asks.push(Ask::CampaignWritten);
             self.open.row_acts.saved();
+            self.check_reader_rows(reader);
         }
         done
     }

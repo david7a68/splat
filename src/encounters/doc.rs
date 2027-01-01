@@ -254,18 +254,42 @@ impl Doc<Plan> {
         self.now.more.include_sides(&self.now.rows, group);
     }
 
-    /// Take back the sides that came with rows, but not one that a row fights on or that the
-    /// DM changed.
+    /// Even a built-in side can be new to this file. Undo takes back only declarations
+    /// that the step added and that no remaining row or hostility rule needs.
     pub(super) fn drop_sides(&mut self, brought: &Mapping) {
-        let rows = &self.now.rows;
-        let used = |side: &str| {
-            let on = |row: &Row| row.side.trim() == side || row.side_now("") == side;
-            rows.iter().any(on)
-        };
-        self.now.more.sides.retain(|side, data| {
-            let name = side.as_str().unwrap_or_default();
-            brought.get(side) != Some(data) || !sides::custom(name) || used(name)
-        });
+        if brought.is_empty() {
+            return;
+        }
+        let sides = &self.now.more.sides;
+        let mut unused: HashSet<_> = brought.keys().filter_map(Value::as_str).collect();
+        for row in &self.now.rows {
+            unused.remove(row.side.trim());
+            unused.remove(row.side_now(""));
+        }
+        let mut kept = Vec::new();
+        for (side, data) in sides {
+            if brought.get(side) != Some(data) {
+                unused.remove(side.as_str().unwrap_or_default());
+            }
+            if !unused.contains(side.as_str().unwrap_or_default()) {
+                kept.push(data);
+            }
+        }
+        while let Some(data) = kept.pop() {
+            if let Some(foes) = data.get("hostile_to").and_then(Value::as_sequence) {
+                for foe in foes.iter().filter_map(Value::as_str) {
+                    if unused.remove(foe)
+                        && let Some(rule) = sides.get(foe)
+                    {
+                        kept.push(rule);
+                    }
+                }
+            }
+        }
+        self.now
+            .more
+            .sides
+            .retain(|side, _| !unused.contains(side.as_str().unwrap_or_default()));
     }
 }
 

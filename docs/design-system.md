@@ -4069,11 +4069,14 @@ reason for a failure. After saving, show what the file holds.
 
 Each row, group and file owns its last result with its Undo. An edit of the row ends it. A later act on
 the same object takes its place on screen, and Ctrl+Z still takes back both, one press each.
-Back keeps these steps even when the draft matches the file. A clean editor with history alone
-stays out of the draft list. A hidden step names the draft on the first press and changes only
-that draft on the second.
+Undo and Redo check the affected rows together. A move keeps the current values. A removed row
+returns with its key, position and unfinished fields. Back keeps these steps even when the draft
+matches the file. A clean editor with history alone stays out of the draft list. A hidden step
+names the draft on the first press and changes only that draft on the second.
 
-Save ends the results of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
+Save ends the editor’s row results. A reader’s Add can still be undone while the saved encounter
+stays open and the row still matches. An edit or a reload that changes the row ends the result.
+A reader shows the action only while its own Undo button is visible. Keep a notice about cleared rolls through file comparisons and saves until the DM
 dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
 ### Loot lists

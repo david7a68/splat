@@ -2635,8 +2635,12 @@ fn summaries_and_group_replacement_keep_the_creature_file() {
         .replacement_for(Table::Group(group), &original.key)
         .unwrap();
     assert!(desk.page.replace_creature(&offer, desk.guard, false));
+    let repaired = desk.group().rows[0].clone();
+    assert_ne!(repaired, original);
     assert_eq!(desk.undo("Undo replace Scout with Guard · Campaign"), None);
     assert_eq!(desk.group().rows[0], original);
+    desk.redo_row();
+    assert_eq!(desk.group().rows[0], repaired);
 }
 
 #[test]
@@ -2842,6 +2846,11 @@ fn back_keeps_removed_words_without_creating_an_unsaved_draft() {
     assert_eq!(desk.page.row(&key), Some(&removed));
     assert_eq!(desk.page.typed(&key, "count"), Some("2d"));
     assert_eq!(desk.text(path), saved);
+    desk.redo_row();
+    assert_eq!(desk.page.row(&key), None);
+    assert_eq!(desk.page.typed(&key, "count"), None);
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.page.typed(&key, "count"), Some("2d"));
 }
 
 #[test]
@@ -2925,6 +2934,126 @@ fn a_refused_parked_loot_redo_gives_the_campaign_the_only_copy() {
         .expect("copy after hidden Redo");
     assert_eq!(ticket, step);
     assert_eq!(&**text, reward);
+}
+
+#[test]
+fn reader_results_end_on_row_edit_and_recheck_the_saved_row() {
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    let reader = desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
+    let key = desk.keys().pop().unwrap();
+    let shown = |desk: &Desk, ticket| desk.page.acts.newest_first().any(|act| act.id == ticket);
+    assert!(shown(&desk, reader));
+    let guard = desk.keys()[1].clone();
+    desk.page.set_count(&guard, &Ok(7));
+    assert!(shown(&desk, reader));
+    desk.page.set_count(&key, &Ok(3));
+    assert!(
+        !shown(&desk, reader),
+        "the old reader count must leave Recent actions"
+    );
+    let second = desk.page.add_to_encounter(Some(id), desk.scout, 1).unwrap();
+    assert!(shown(&desk, second));
+    assert_eq!(desk.page.row(&key).unwrap().number(), 4);
+    desk.saves();
+    assert!(shown(&desk, second), "Save kept this count");
+    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, second), None);
+    assert_eq!(desk.page.row(&key).unwrap().number(), 3);
+    assert_eq!(desk.page.row(&guard).unwrap().number(), 7);
+    let redo = desk.page.acts.next(true).unwrap();
+    assert_eq!(redo.id, second);
+    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, redo.id), None);
+    assert_eq!(desk.page.row(&key).unwrap().number(), 4);
+    let saved = desk.text(ARENA);
+    let changed = saved.replace("| 4 |", "| 5 |");
+    assert_ne!(saved, changed);
+    desk.write(ARENA, &changed);
+    desk.read();
+    desk.page.refresh_editor();
+    assert_eq!(desk.page.row(&key).unwrap().number(), 5);
+    assert!(!shown(&desk, second), "the newer file has another count");
+    assert_eq!(desk.page.row(&guard).unwrap().number(), 7);
+}
+
+#[test]
+fn a_reader_step_waits_with_the_discarded_opening() {
+    let mut desk = Desk::arena();
+    let id = desk.draft().id;
+    let step = desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
+    let made = desk.draft().rows.clone();
+    desk.page.discard();
+    assert_eq!(
+        desk.page.acts.applied(step),
+        None,
+        "the replacement has no reader step"
+    );
+    assert_eq!(desk.keys().len(), 2);
+    assert_eq!(desk.undo("Undo discard of Arena"), None);
+    assert_eq!(desk.draft().rows, made);
+    assert_eq!(desk.page.acts.applied(step), Some(true));
+    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
+    assert_eq!(desk.keys().len(), 2);
+    assert_eq!(desk.page.acts.next(true).unwrap().id, step);
+    assert_eq!(acts::undo(&mut desk.page, |p| &mut p.acts, step), None);
+    assert_eq!(desk.draft().rows, made);
+}
+
+#[test]
+fn a_group_split_can_redo_without_overwriting_another_member() {
+    let mut desk = Desk::patrol();
+    let first = desk.alone().rows[0].key.clone();
+    desk.page.set_count(&first, &Ok(2));
+    desk.page.add_creature(Roster::Group, desk.guard, true);
+    let other = desk.alone().rows[1].key.clone();
+    let split = desk.page.change_one(&first).unwrap();
+    let made = desk.page.row(&split).unwrap().clone();
+    assert!(desk.page.change_loot(
+        &other,
+        None,
+        vec!["A copper ring".into()],
+        "Added a ring.".into(),
+        "Undo add loot"
+    ));
+    assert_eq!(desk.page.loot(&other), ["A copper ring"]);
+    let kept = desk.page.row(&other).unwrap().clone();
+    let id = desk
+        .page
+        .row_results()
+        .find(|act| {
+            act.undo
+                .as_deref()
+                .is_some_and(|label| label.starts_with("Undo split "))
+        })
+        .unwrap()
+        .id;
+    assert_eq!(
+        acts::undo(&mut desk.page, |p| &mut p.open.row_acts, id),
+        None
+    );
+    assert_eq!(desk.page.row(&first).unwrap().number(), 2);
+    assert_eq!(desk.page.row(&split), None);
+    assert_eq!(desk.page.row(&other), Some(&kept));
+    assert_eq!(
+        desk.page.open.row_acts.applied(id),
+        Some(false),
+        "Undo must retain the split for Redo"
+    );
+    desk.redo_row();
+    assert_eq!(desk.alone().rows[1], made);
+    assert_eq!(desk.alone().rows[2], kept);
+    assert_eq!(desk.page.row(&first).unwrap().number(), 1);
+
+    desk.page.set_count(&first, &Ok(3));
+    let new = desk.page.change_one(&first).unwrap();
+    assert_eq!(desk.back(), None);
+    let redo = desk.page.open.row_acts.next(true).expect("Redo split");
+    desk.remove("Scout.md");
+    desk.read();
+    let before = desk.alone().rows.clone();
+    assert!(acts::undo(&mut desk.page, |p| &mut p.open.row_acts, redo.id).is_some());
+    assert_eq!(desk.alone().rows, before);
+    assert_eq!(desk.page.row(&new), None);
+    assert!(desk.page.open.row_acts.refusal().is_some());
 }
 
 #[test]
@@ -3040,11 +3169,26 @@ fn undo_puts_back_only_what_its_act_left() {
         let to = if at == 1 { RowMove::Down } else { RowMove::Up };
         desk.page.move_row(&made, &to);
         assert_eq!(desk.keys()[2], made);
+        let after = desk.draft().rows.clone();
         for _ in 0..steps {
             assert_eq!(desk.back(), None, "{made_by}");
         }
         assert_eq!(desk.draft().rows, before, "{made_by}");
         assert_eq!(desk.page.open.row_acts.newest_first().count(), 1);
+        for _ in 0..steps {
+            desk.redo_row();
+        }
+        assert_eq!(desk.draft().rows, after, "Redo {made_by} and move");
+        // The earlier counts are still in keyboard order. Only the last has a button.
+        assert_eq!(
+            desk.page.open.row_acts.newest_first().count(),
+            3,
+            "{made_by}"
+        );
+        for _ in 0..steps {
+            assert_eq!(desk.back(), None, "Undo after Redo {made_by}");
+        }
+        assert_eq!(desk.draft().rows, before);
     }
     let groups = desk.draft().groups.len();
     desk.page.start_owned_group(None);
@@ -3313,6 +3457,10 @@ fn undo_remove_checks_the_person_across_party_and_finder_adds() {
         }
         let new = desk.keys()[0].clone();
         assert_ne!(new, original);
+        assert_eq!(desk.back(), None);
+        assert!(desk.keys().is_empty());
+        desk.redo_row();
+        assert_eq!(desk.keys(), [new.clone()]);
         desk.page.set_initiative_group(&new, "Lantern");
         let before = desk.draft().rows.clone();
         assert!(desk.undo("Undo remove Mira").is_some());
@@ -3383,6 +3531,12 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
         }
         assert_eq!(desk.undo("Undo add Patrol to the roster"), None);
         assert_eq!(desk.draft().more.sides == sides, !changed);
+        if !changed {
+            desk.redo_row();
+            assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
+            assert_eq!(desk.back(), None);
+            assert_eq!(desk.draft().more.sides, sides);
+        }
         desk.draft().more.sides.clone_from(&sides);
     }
     // A side that another row uses since stays.
@@ -3398,6 +3552,23 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     assert_eq!(desk.undo("Undo add Patrol to the roster"), None);
     assert_eq!(desk.keys(), [own]);
     assert!(desk.page.open.row_acts.is_empty(), "nothing moved is left");
+
+    // A hostile group brings the party declaration with it to a roster with no sides.
+    // A later rule can need that declaration even with no party member in the roster.
+    desk.page.new_encounter();
+    desk.draft().more.sides.clear();
+    let mut hostile = (*group).clone();
+    hostile.sides.set("rivals", true);
+    desk.page.add_saved_group(&hostile);
+    assert!(desk.draft().more.sides.contains_key("party"));
+    assert_eq!(desk.back(), None);
+    assert!(desk.draft().more.sides.is_empty());
+    desk.redo_row();
+    desk.page.set_hostility(Table::Roster, "pirates", true);
+    assert_eq!(desk.undo("Undo add Patrol to the roster"), None);
+    let sides = &desk.draft().more.sides;
+    assert!(sides.contains_key("party") && sides.contains_key("pirates"));
+    assert!(!sides.contains_key("rivals"));
 
     // A group that was read again is found by its identity, not by its place.
     let mut desk = Desk::arena();
@@ -4000,6 +4171,14 @@ fn a_named_scout_is_not_either_of_two_world_notes_with_the_same_name() {
             .iter()
             .any(|(words, ..)| words.replace('\u{a0}', " ") == "No World link")
     );
+    let original = desk.draft().rows[0].clone();
+    desk.page.link_person(Table::Roster, &original.key, second);
+    assert_eq!(desk.draft().rows[0].npc_id(), Some(second));
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.draft().rows[0], original);
+    desk.redo_row();
+    assert_eq!(desk.draft().rows[0].npc_id(), Some(second));
+    assert_eq!(desk.back(), None);
     assert_eq!(desk.page.replacement_rows("Rook", 0, 10).2, 0);
     let (stats, _, _) = desk.page.replacement_rows("Scout", 0, 10);
     assert!(stats.iter().any(|row| row.id == desk.scout));
