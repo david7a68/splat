@@ -4573,12 +4573,13 @@ mod tests {
         );
         assert!(!newer.path.exists() && first.path.exists() && second.path.exists());
 
-        // The destination goes offline after Harbour arrives. The next
-        // file cannot move, and Harbour cannot be put back.
+        // The destination goes offline after Beacon and Harbour arrive.
+        // Island cannot move, and neither earlier note can be put back.
         use splat_campaign::changes::{Concern, Seen};
         let later = campaign.path.join("Later");
         let harbour = later.join(newer.path.file_name().unwrap());
         let words = fs::read(&harbour).unwrap();
+        let beacon = note_in(&later, 4, "Beacon", "").path;
         let last = note_in(&later, 6, "Island", "");
         sessions.refresh();
         sessions.set_folder_text("Nights");
@@ -4586,7 +4587,9 @@ mod tests {
             let question = sessions.folder_question().unwrap();
             assert!(question.contains(expected), "{question}");
         };
-        check_files(&mut sessions, "keeps 2 files.");
+        check_files(&mut sessions, "keeps 3 files.");
+        let index = later.join(splat_campaign::file_batch::owned::NOTE_PATHS);
+        assert!(index.is_file());
         let disconnect: Concern = |change| {
             let folder = change.path.parent().unwrap();
             fs::rename(folder, folder.with_file_name("Offline")).unwrap();
@@ -4606,10 +4609,14 @@ mod tests {
         assert!(!harbour.exists() && last.path.exists());
         let why = sessions.folder_problem().unwrap();
         assert!(
-            why.contains("Harbour") && why.contains("Move it back"),
+            why.contains("Harbour") && why.contains("Beacon") && why.contains("Move it back"),
             "{why}"
         );
+        // The click draws the question before the next scan rebuilds the index.
+        check_files(&mut sessions, "keeps 1 file.");
+        assert!(!index.exists());
         sessions.refresh();
+        assert!(index.is_file());
         check_files(&mut sessions, "keeps 1 file.");
         assert_eq!(sessions.folder_problem().as_deref(), Some(why.as_str()));
 
@@ -4617,6 +4624,18 @@ mod tests {
         sessions.refresh();
         check_files(&mut sessions, "keeps 2 files.");
         assert!(sessions.folder_problem().unwrap().contains("choose again"));
+        let changed = sessions.folder_problem().unwrap();
+        assert!(
+            changed.starts_with(&why),
+            "Beacon is still missing: {changed}"
+        );
+        let offline = campaign.path.join("Offline");
+        fs::rename(offline.join(beacon.file_name().unwrap()), &beacon).unwrap();
+        sessions.refresh();
+        check_files(&mut sessions, "keeps 3 files.");
+        assert_eq!(sessions.folder_problem().as_deref(), Some(changed.as_str()));
+        sessions.set_folder_text("Harbour nights");
+        assert!(sessions.folder_problem().is_none());
     }
 
     #[test]

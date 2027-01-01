@@ -103,10 +103,24 @@ pub(super) enum FolderDecision {
     #[default]
     Idle,
     Refused(String),
+    /// A move left a different set behind. Keep its recovery instructions.
+    Interrupted(String),
+    Recheck(String),
     Changed(FolderSetting, String),
     Discard(Option<&'static str>),
     /// Discard released the edit, but the saved folder could not be opened.
     Discarded(String),
+}
+
+impl FolderDecision {
+    fn files_changed(&mut self) {
+        let notice = "The files in the current folder changed. Check them, then choose again.";
+        match self {
+            Self::Idle | Self::Refused(_) => *self = Self::Recheck(notice.to_owned()),
+            Self::Interrupted(why) => *self = Self::Recheck(format!("{why} {notice}")),
+            Self::Recheck(_) | Self::Changed(..) | Self::Discard(_) | Self::Discarded(_) => {}
+        }
+    }
 }
 
 fn check_location(folder: &Path) -> Result<(), String> {
@@ -1339,7 +1353,10 @@ impl Sessions {
             waits: waits.filter(|_| changed),
             failed: matches!(
                 self.folder_decision,
-                FolderDecision::Refused(_) | FolderDecision::Changed(..)
+                FolderDecision::Refused(_)
+                    | FolderDecision::Interrupted(_)
+                    | FolderDecision::Recheck(_)
+                    | FolderDecision::Changed(..)
             ) || matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
             saved: self.folder_saved,
             ..Default::default()
@@ -1350,6 +1367,8 @@ impl Sessions {
     pub fn folder_problem(&self) -> Option<String> {
         match &self.folder_decision {
             FolderDecision::Refused(why)
+            | FolderDecision::Interrupted(why)
+            | FolderDecision::Recheck(why)
             | FolderDecision::Changed(_, why)
             | FolderDecision::Discarded(why) => Some(why.clone()),
             _ => self.folder_fault(),
@@ -1372,16 +1391,9 @@ impl Sessions {
         let now = self.folder_keeps();
         if let (Some(before), Some(after)) = (&self.folder_review, &now)
             && !Rc::ptr_eq(before, after)
-            && before != after
-            && matches!(
-                self.folder_decision,
-                FolderDecision::Idle | FolderDecision::Refused(_)
-            )
+            && !before.same_question(after)
         {
-            self.folder_decision = FolderDecision::Refused(
-                "The files in the current folder changed. Check them, then choose again."
-                    .to_owned(),
-            );
+            self.folder_decision.files_changed();
         }
         self.folder_review = now;
         let review = self.folder_review.as_ref()?;
@@ -1574,16 +1586,18 @@ impl Sessions {
         let (folder, moved) = if act == FolderAct::Move {
             let old = setting.choice(&campaign)?.current(&campaign)?;
             let files = now.as_deref().expect("reviewed files");
-            let (folder, count) = crate::sessions::move_reviewed(&document, &old, &name, files)
-                .inspect_err(|_| {
-                    // A failed move can leave files at the destination. Show the
-                    // remaining set with the recovery instructions on the next draw.
+            match crate::sessions::move_reviewed(&document, &old, &name, files) {
+                Ok((folder, count)) => (folder, Some(count)),
+                Err(why) => {
                     self.folder_files = None;
-                    if self.folder_keeps() != now {
-                        self.folder_review = None;
+                    if self.folder_keeps() == now {
+                        return Err(why);
                     }
-                })?;
-            (folder, Some(count))
+                    self.folder_review = None;
+                    self.folder_decision = FolderDecision::Interrupted(why);
+                    return Ok(());
+                }
+            }
         } else {
             if self
                 .folder_files()
