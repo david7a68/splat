@@ -48,10 +48,10 @@ kit::key_table::actions! {
         Undo [key_table::UNDO] => "Undo typing, a fight step or the last action",
         Redo [key_table::REDO] => "Redo the last step taken back",
         Settings [Chord::Ctrl(",")] => "Open Settings",
-        LargerText [Chord::Ctrl("="), Chord::Ctrl("+")] => "Make the text larger",
-        SmallerText [Chord::Ctrl("-")] => "Make the text smaller",
+        LargerText [Chord::Ctrl("="), Chord::Ctrl("+")] => "Make the text larger or zoom in on a canvas",
+        SmallerText [Chord::Ctrl("-")] => "Make the text smaller or zoom out on a canvas",
         UsualText [Chord::Ctrl("0")] =>
-            "Go back to the usual text size. A note that you write in comes first",
+            "Restore text size or canvas zoom to 100%. In a note, make the line plain text",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
             "Quit. Splat keeps your drafts, and asks first if you could lose work",

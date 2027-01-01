@@ -1472,6 +1472,9 @@ fn the_keys_panel_reads_by_keyboard() {
     shell.press("shift-tab enter");
     assert!(address(&mut shell), "it scrolls into view");
     shell.click("Find a key");
+    shell.type_text("canvas zoom");
+    shell.expect_contains("Restore text size or canvas zoom to 100%");
+    shell.press("escape");
     shell.type_text("next pane");
     assert!(shell.shows_text(PANE) && !shell.shows_text("Go to Encounters"));
     shell.capture("gpui-keys__02-filter__1200x800");
@@ -1519,6 +1522,7 @@ fn the_keys_and_settings_layout() {
         shell.press("escape");
         shell.click("Settings");
         shell.expect_unclipped("Text size");
+        shell.expect_contains("On a canvas, all three keys zoom the board.");
         shell.capture_layout("settings-text-size");
         shell.click("Recording and processing");
         shell.expect_unclipped("Speech API key");
