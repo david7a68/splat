@@ -2020,6 +2020,10 @@ pub(super) fn player_sheet(p: &Participant) -> Option<String> {
         .then(|| format!("{} · {}", p.shown_name(), p.definition.path))
 }
 
+pub(super) fn ruling_id(key: &str, number: u64, share: Share) -> String {
+    format!("{key}:rule:{number}:{share:?}")
+}
+
 fn row_menu(
     id: &ElementId,
     run: &Run,
@@ -2047,7 +2051,7 @@ fn row_menu(
             use RowChoice as C;
             let id = match &choice {
                 C::Correct(number) => format!("{key}:correct:{}", number.id()),
-                C::Rule(number, share) => format!("{key}:rule:{}:{share:?}", number.id()),
+                C::Rule(number, share) => ruling_id(key, number.id(), *share),
                 _ => format!("{key}:{heading}:{at}:{words}"),
             };
             let mut item = match choice {

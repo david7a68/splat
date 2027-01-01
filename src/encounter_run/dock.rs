@@ -481,17 +481,17 @@ impl Run {
             .filter_map(|it| Some((it.id, self.row_of(it.row.as_deref()?)?)))
     }
 
-    pub(super) fn blocking_save(&self) -> Option<&super::Participant> {
-        let (_, row) = self
+    pub(super) fn blocking_save(&self) -> Option<(u64, &super::Participant)> {
+        let (id, row) = self
             .waiting_saves()
             .min_by_key(|(_, row)| *row != self.page.selected)?;
-        Some(&self.rows()[row])
+        Some((id, &self.rows()[row]))
     }
 
-    pub(super) fn reviewed_save(&self) -> Option<&super::Participant> {
+    pub(super) fn reviewed_save(&self) -> Option<(u64, &super::Participant)> {
         let share = self.reviewed_save?;
-        let (_, row) = self.waiting_saves().find(|waiting| *waiting == share)?;
-        Some(&self.rows()[row])
+        let (id, row) = self.waiting_saves().find(|waiting| *waiting == share)?;
+        Some((id, &self.rows()[row]))
     }
 
     fn waiting_for(&self, words: String, key: Option<&str>, open: bool) -> String {

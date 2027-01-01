@@ -18,7 +18,7 @@ pub struct Note {
 
 /// Open a place without changing the fight or the targets in Amount.
 pub enum Link {
-    ReviewSave { key: String, name: String },
+    ReviewSave { key: String, name: String, number: u64 },
     Folder(std::path::PathBuf),
 }
 
@@ -86,8 +86,9 @@ impl Note {
         self.choice("Dismiss", Fix::Dismiss)
     }
 
-    fn review_save(mut self, row: &Participant) -> Self {
+    fn review_save(mut self, (number, row): (u64, &Participant)) -> Self {
         self.link = Some(Link::ReviewSave {
+            number,
             key: row.key.clone(),
             name: row.shown_name(),
         });
