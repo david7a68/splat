@@ -842,7 +842,7 @@ fn reading(
             let bar = kit::FindBar::new("recording-find", &find).placeholder("Find in recording");
             div()
                 .relative()
-                .child(kit::results::keep_clear())
+                .child(kit::results::keep_tools_clear())
                 .child(bar)
         }));
     Some(column.into_any_element())

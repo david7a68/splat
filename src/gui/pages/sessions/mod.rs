@@ -660,7 +660,7 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
                 .flex_none()
                 .pt(theme::S)
                 .min_h(theme::Density::Read.control())
-                .child(kit::results::keep_clear()),
+                .child(kit::results::keep_tools_clear()),
         )
         .into_any_element()
 }

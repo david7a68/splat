@@ -4776,10 +4776,9 @@ fn a_split_keeps_the_session_link_and_names_the_file_to_rename() {
 /// Both Undo paths must keep a new session while its recording is live or saved.
 #[test]
 fn undo_of_a_split_keeps_the_recording() {
-    let recording = |name| {
-        let mut shell = Shell::new(name, Seed::Campaign);
-        new_session_on_page(&mut shell, "Ford");
-        let file = session_file(&mut shell);
+    let recording = |shell: &mut Shell| {
+        new_session_on_page(shell, "Ford");
+        let file = session_file(shell);
         let copy = file.with_file_name("Second.md");
         std::fs::copy(&file, &copy).unwrap();
         shell.refresh_sessions();
@@ -4795,10 +4794,11 @@ fn undo_of_a_split_keeps_the_recording() {
         shell.open_session(Some(new));
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
         shell.click_through(&["Record", "Start recording"]);
-        assert!(is_recording(&mut shell));
-        (shell, new)
+        assert!(is_recording(shell));
+        new
     };
-    let (mut screen, id) = recording("session-copy-hidden");
+    let mut screen = Shell::new("session-copy-hidden", Seed::Campaign);
+    let id = recording(&mut screen);
     screen.click("DM screen");
     screen.press("ctrl-z");
     screen.expect_contains("Second.md is now a separate session.");
@@ -4812,23 +4812,46 @@ fn undo_of_a_split_keeps_the_recording() {
     screen.capture("session-copy-hidden__refused__1200x800");
     drop(screen);
 
-    let (mut shell, new) = recording("session-copy-recording");
-    shell.press("ctrl-z");
-    shell.settle();
-    assert_eq!(shell.selected_session(), Some(new));
-    shell.expect_contains("This session is recording. Stop the recording first.");
-    shell.click("Stop recording");
-    shell.settle();
-    assert!(!is_recording(&mut shell));
-    shell.update_app(|app| assert!(app.sessions.gv_end_play()));
-    shell.settle();
-    shell.click_through(&["Recent actions", "Undo separating Second.md"]);
-    shell.settle();
-    assert_eq!(shell.selected_session(), Some(new));
-    shell.expect_contains("Undo would leave a recording without its session.");
-    shell.expect_contains(&format!("Second.md has recordings in Recordings/{new}."));
-    shell.expect_contains("Session 1 - Ford.md keeps the recordings");
-    shell.capture("session-copy-recording__saved__1200x800");
+    let views = crate::gui::harness::layouts("session-copy-recording", Seed::Campaign, |shell| {
+        let new = recording(shell);
+        shell.press("ctrl-z");
+        shell.settle();
+        assert_eq!(shell.selected_session(), Some(new));
+        shell.expect_contains("This session is recording. Stop the recording first.");
+        shell.click("Stop recording");
+        shell.settle();
+        assert!(!is_recording(shell));
+        shell.update_app(|app| assert!(app.sessions.gv_end_play()));
+        shell.settle();
+        shell.click_through(&["Recent actions", "Undo separating Second.md"]);
+        shell.settle();
+        assert_eq!(shell.selected_session(), Some(new));
+        shell.expect_contains("Undo would leave a recording without its session.");
+        shell.expect_contains(&format!("Second.md has recordings in Recordings/{new}."));
+        shell.expect_contains("Session 1 - Ford.md keeps the recordings");
+
+        let clear = |shell: &mut Shell| {
+            shell.settle();
+            let result = shell.expect_unclipped("Window results");
+            for name in ["Note state", "id:session-source"] {
+                let tools = shell.expect_unclipped(name);
+                assert!(
+                    result.bottom() + crate::gui::theme::S <= tools.top(),
+                    "{result:?} over {name} at {tools:?}"
+                );
+            }
+            result
+        };
+        let bar = clear(shell);
+        shell.pointer_batch(vec![crate::gui::harness::pointer::hover(bar.center())]);
+        shell.capture_layout("session-copy-recording");
+        assert_eq!(clear(shell), bar, "the result stays under the pointer");
+        bar.top() - shell.expect_unclipped("Note text").top()
+    });
+    // A wider footer wraps less. A taller window leaves more of the draft above the result.
+    assert!(views.minimum < views.compact && views.compact < views.desktop);
+    assert!(views.narrow <= views.desktop && views.desktop < views.tall);
+    assert!(views.tall <= views.full_4k);
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.

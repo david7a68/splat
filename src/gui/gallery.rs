@@ -749,7 +749,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::help("Results use a free header or the foot of a column. Undo keeps that column. Leave space above low tiles for older results. Keep new rows clear. Pickers open over results. After eight seconds, use Recent actions. Undo names a hidden draft before acting. The pane scrolls to a refusal."))
+        .child(kit::help("Results use a free header or the foot of a column. Undo keeps that column. Leave space above low tiles for older results. Keep new rows and fixed tools clear. Only scrolling rows pass under the result. Pickers open over results. After eight seconds, use Recent actions. Undo names a hidden draft before acting. The pane scrolls to a refusal."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(

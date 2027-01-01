@@ -560,7 +560,7 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     };
     kit::h_flex()
         .relative()
-        .child(kit::results::keep_clear())
+        .child(kit::results::keep_tools_clear())
         .gap(theme::S)
         .flex_none()
         .py(theme::S)

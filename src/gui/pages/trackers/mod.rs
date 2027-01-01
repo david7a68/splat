@@ -390,7 +390,7 @@ fn render_body(
             .px(sides)
             .py(S)
             .relative()
-            .child(kit::results::keep_clear())
+            .child(kit::results::keep_tools_clear())
     });
     let drafts = form::drafts(root, window, cx);
     let mut pending = root.app.encounters.pending_house_rules();

@@ -357,7 +357,7 @@ fn left_editor(
                 left.toggle_source(window, cx);
             })])
         .relative()
-        .child(kit::results::keep_clear())
+        .child(kit::results::keep_tools_clear())
     });
     let column = kit::v_flex().size_full().gap(XS);
     let note = div().flex_1().min_h_0().child(note);
@@ -453,7 +453,7 @@ pub(super) fn note_tools(
     });
     kit::h_flex()
         .relative()
-        .child(kit::results::keep_clear())
+        .child(kit::results::keep_tools_clear())
         .flex_none()
         .pl(match view {
             NoteView::Page => kit::note_editor::frame_inset(),
