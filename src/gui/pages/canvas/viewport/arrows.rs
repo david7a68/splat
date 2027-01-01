@@ -1385,6 +1385,14 @@ impl Seen {
 }
 
 impl Visible {
+    /// Trace one relationship even when another line shares its port.
+    pub(super) fn endpoint(&self, tab: &page::Tab, id: &str) -> bool {
+        self.hot
+            .map(|index| self.lines[index].edge(&tab.board))
+            .or_else(|| tab.board.edge(tab.arrow()?))
+            .is_some_and(|edge| edge.from == id || edge.to == id)
+    }
+
     /// Painted words win in draw order. Between two transparent margins,
     /// keep the label the pointer revealed on its way to the words.
     fn label_at(&self, at: P) -> Option<usize> {

@@ -4564,6 +4564,36 @@ fn selected_cards_move_and_leave_together() {
     outside.connect("quay", "vote", "Stays").unwrap();
     shell.focus_window_again();
     let original = read(&mut shell, BOARD);
+    // Two lines use the same side of the same card. Stays runs behind another card.
+    for zoom in ["Actual size", "Fit"] {
+        shell.click_starting(zoom);
+        for (line, other, label) in [
+            ("Old quay → The council vote, Stays", "Old quay", "stays"),
+            ("The council vote → Fallow Reach, Visits", "Fallow Reach", "visits"),
+        ] {
+            let at = shell.expect_unclipped(line).center();
+            hover(&mut shell, at);
+            for state in ["hover", "selected"] {
+                if state == "selected" {
+                    shell.click(line);
+                    let away = shell.expect_unclipped("Card Mara Venn").center();
+                    hover(&mut shell, away);
+                    shell.expect_unclipped("Edit label");
+                }
+                let picture = shell.capture_pixels(&format!("world-canvas__{label}-{}-{state}__1200x800", if zoom == "Fit" { "fit" } else { "actual" }));
+                for name in ["Old quay", "The council vote", "Fallow Reach", "The missing cargo"] {
+                    let card = shell.expect_bounds(&format!("Canvas card {name}"), "a visible border");
+                    let top = card.origin + point(card.size.width / 4., px(0.));
+                    let sample = gpui::Bounds::centered_at(top, gpui::size(S, S));
+                    let lit = shell.paints(&picture, sample, crate::gui::theme::colors().accent);
+                    assert_eq!(lit, name == other || name == "The council vote", "{zoom} {line} {state} at {name}");
+                }
+            }
+            shell.press("escape");
+        }
+    }
+    shell.click_starting("Actual size");
+    assert_eq!(read(&mut shell, BOARD), original);
     let body = shell.expect_unclipped("Edit Mara Venn").center();
     shell.click_at(body);
     shell.expect_no_target("Canvas note text", "one click selects");

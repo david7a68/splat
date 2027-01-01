@@ -2425,6 +2425,7 @@ fn render_card(
     card: &Card,
     layout: &geometry::Layout,
     reveal: bool,
+    endpoint: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -2455,7 +2456,7 @@ fn render_card(
         .bg(c.raised)
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
-        .border_color(if drawn.chosen {
+        .border_color(if drawn.chosen || endpoint {
             c.accent
         } else {
             tint.unwrap_or(c.hairline)
@@ -3173,8 +3174,9 @@ pub(super) fn render(
                 continue;
             }
             let reveal = reveal == Some(&card.id);
+            let endpoint = visible.endpoint(root.pages.canvas.tab().unwrap(), &card.id);
             plane = plane
-                .child(render_card(root, card, &layout, reveal, window, cx))
+                .child(render_card(root, card, &layout, reveal, endpoint, window, cx))
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }
