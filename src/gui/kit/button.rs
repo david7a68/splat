@@ -604,7 +604,14 @@ impl RenderOnce for Button {
                 .w(IconButton::SIZE)
                 .justify_center()
                 .icon_font(Type::Heading);
-            content = content.child(self.label.clone());
+            let label = self.label.clone();
+            #[cfg(test)]
+            let label = {
+                let text = gpui::StyledText::new(label);
+                content = super::drawn_text(content, &text);
+                text
+            };
+            content = content.child(label);
         } else {
             let mut label = super::markdown::select::label(self.label.clone());
             if let Some(pair) = self.pair.take() {
