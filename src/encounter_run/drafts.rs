@@ -1,6 +1,57 @@
 //! A read-only review uses the same recovery key and value as the live field.
-use super::{Field, NoteDraft, Participant, Run, ad_hoc::AdHoc, draft_row};
+use super::{Field, NoteDraft, Participant, Phase, Run, ad_hoc::AdHoc, draft_row};
 use splat_content::recovery::{Drafts, Editor, key};
+
+/// Continue offers words that are still in the Log. Undo End removes that
+/// line and its step, so the field must keep those words as an edit.
+#[derive(Default)]
+pub enum OutcomeInput {
+    #[default]
+    Empty,
+    Offered(String),
+    Edited(String),
+}
+
+impl From<&str> for OutcomeInput {
+    fn from(words: &str) -> Self {
+        if words.is_empty() {
+            Self::Empty
+        } else {
+            Self::Edited(words.to_owned())
+        }
+    }
+}
+
+impl OutcomeInput {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Offered(words) | Self::Edited(words) => words,
+            Self::Empty => "",
+        }
+    }
+
+    pub(super) fn draft(&self, phase: &Phase) -> Option<&str> {
+        let Self::Edited(words) = self else {
+            return None;
+        };
+        match phase {
+            Phase::Ended { outcome } if outcome == words => None,
+            _ => Some(words),
+        }
+    }
+
+    pub(super) fn resume(&mut self, previous: &Phase, undo_end: bool) {
+        if let Phase::Ended { outcome } = previous
+            && self.draft(previous).is_none()
+        {
+            *self = if undo_end {
+                outcome.as_str().into()
+            } else {
+                Self::Offered(outcome.clone())
+            };
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct FightDraft {
@@ -104,6 +155,9 @@ impl FightDraft {
             if !run.ended() {
                 return None;
             }
+            if key == run.outcome_key() {
+                return Some(Saved::Outcome(run.outcome.draft(&run.state.phase)?.to_owned()));
+            }
             if key == run.arrival_key() {
                 return run
                     .ad_hoc
@@ -159,7 +213,9 @@ impl FightDraft {
             return None;
         }
         if let Some(run) = run.filter(|run| run.owns_draft(key)) {
-            if let Some((p, field)) = run.draft_owner(key) {
+            if let Saved::Outcome(_) = &self.saved {
+                run.outcome = OutcomeInput::Empty;
+            } else if let Some((p, field)) = run.draft_owner(key) {
                 let row = p.key.clone();
                 run.take_typed(&row, field)?;
             } else {
@@ -183,7 +239,12 @@ impl FightDraft {
             return false;
         }
         if let Some(run) = run.filter(|run| run.owns_draft(key)) {
-            if let Some((p, field)) = run.draft_owner(key) {
+            if let Saved::Outcome(words) = &self.saved {
+                if run.outcome.draft(&run.state.phase).is_some() {
+                    return false;
+                }
+                run.outcome = words.as_str().into();
+            } else if let Some((p, field)) = run.draft_owner(key) {
                 let words = match &self.saved {
                     Saved::Note((before, words)) if p.notes == *before => words,
                     Saved::Effect(words) => words,
@@ -211,12 +272,33 @@ impl FightDraft {
 }
 
 impl Run {
+    pub(super) fn outcome_key(&self) -> String {
+        key::run(&format!("run/{}", self.id), "outcome")
+    }
+
+    pub(super) fn recover_outcome(&mut self, drafts: &mut Drafts) {
+        let (claim, saved) = drafts.claim::<String>(&self.draft_editor, self.outcome_key());
+        if let Some(words) = saved
+            && !matches!(self.outcome, OutcomeInput::Edited(_))
+        {
+            self.outcome = words.as_str().into();
+        }
+        // Until End reaches the file, the draft can still be the only copy.
+        if let OutcomeInput::Edited(words) = &self.outcome {
+            if self.unsaved || self.outcome.draft(&self.state.phase).is_some() {
+                return claim.update(drafts, words);
+            }
+            self.outcome = OutcomeInput::Empty;
+        }
+        claim.resolved(drafts);
+    }
+
     pub(super) fn arrival_key(&self) -> String {
         key::run(&format!("run/{}", self.id), "arrival")
     }
 
     fn owns_draft(&self, key: &str) -> bool {
-        key == self.arrival_key() || self.draft_owner(key).is_some()
+        key == self.outcome_key() || key == self.arrival_key() || self.draft_owner(key).is_some()
     }
 
     fn draft_owner(&self, key: &str) -> Option<(&Participant, Field)> {

@@ -1735,9 +1735,9 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   shows its row in Ready, where Resume is.
 - If a changed file keeps the Library from opening another entry draft or the package form, show the
   changed entry and ask the DM to choose what to do with its file first. Both drafts stay in the menu.
-- After a fight ends, each unfinished participant note, effect and new creature opens **Review draft**.
-  Its row names the fight and the participant or new creature. After **Close fight**, the first words
-  identify a note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
+- After a fight ends, each unfinished outcome, participant note, effect and new creature opens **Review draft**.
+  Its row names the fight and any participant or new creature. After **Close fight**, the first words
+  identify an outcome, note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
   When the file is unavailable, also offer **Review draft** for an unfinished outcome.
   Say the file is unavailable and keep the fight ID. Show the title of the Timeline event
   if exactly one event has that ID.
@@ -4800,7 +4800,10 @@ access to it. An open fight keeps its original path. Give the reason under the r
 a retry. A later fight or rest blocks both [Continue](encounters-and-runs.md#running-an-encounter-as-dm)
 and its Redo. Show `This fight cannot go on: a later fight or rest was played.` under the header.
 Put the hints for Undo and Redo above the buttons on hover and keyboard focus so the reason stays
-in view. The next End starts with the last outcome.
+in view. The next End starts with the unfinished outcome if there is one. Otherwise Continue
+offers the last recorded outcome. Undo of End takes that outcome out of the Log and returns it
+to the field as a draft. Undo of Continue and a restored fight file keep a different draft
+separate from the recorded outcome.
 
 The body shows `Final state` with the fight's own rows, then the rewards. Beside the heading,
 `Show rewards` takes the keyboard and the view to `Copy rewards`. When the fight has loot, the

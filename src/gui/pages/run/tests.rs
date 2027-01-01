@@ -2842,7 +2842,7 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     let back = shell.expect_unclipped("Back to fight");
     assert!(back.right() <= shell.expect_unclipped("id:run-end-confirm").left());
     shell.press("escape");
-    assert!(shell.read_run(|run| !run.ending() && run.outcome == "Fled" && !run.ended()));
+    assert!(shell.read_run(|run| !run.ending() && run.outcome.as_str() == "Fled" && !run.ended()));
     shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.expect_contains("Outcome: Fled");
     whole(&mut shell, &["Add rewards", "Close fight", "Copy log"]);
@@ -2886,11 +2886,36 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     continue_waits_for_one_file(&mut shell);
     shell.click("Continue fight");
     assert_eq!(phase(&mut shell), Phase::Running);
+    let words = "The envoys  agreed to a truce";
+    shell.click_through(&["Fight menu", "End fight…"]);
+    shell.type_text(words);
+    shell.press("escape");
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    assert!(shell.read_run(|run| !run.ending() && run.outcome.as_str() == words));
     // Here Undo of the ending remains available even when Redo of Continue must wait.
     shell.click("Undo: continue fight");
     wait_for_fight_save(&mut shell);
     shell.expect_unclipped("Undo: end fight");
     let ended = fs::read(&path).unwrap();
+    let recorded = state(&mut shell);
+    let review = |shell: &mut Shell| {
+        shell.expect_contains("Outcome: Fled");
+        assert!(shell.read_run(|run| run.drafts().iter().any(|(label, _)| label == "outcome")));
+        shell.click("id:rail-saved-drafts-trigger");
+        let prefix = format!("Review outcome · {RUN}");
+        assert!(
+            names().iter().any(|name| name.starts_with(&prefix)),
+            "the new outcome must be available beside the saved ending"
+        );
+        shell.click_starting(&prefix);
+        shell.expect_unclipped("Copy draft");
+        shell.click("Copy draft");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+    };
+    review(&mut shell);
+    shell.capture_step("run-continue__05-review-outcome");
+    shell.click("id:close-draft-review");
+    assert_eq!(fs::read(&path).unwrap(), ended);
     outside::write(&copy, &ended).unwrap();
     shell.click("Redo: continue fight");
     wait_for_fight_save(&mut shell);
@@ -2905,9 +2930,37 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     splat_campaign::file_batch::remove_read(&copy, &ended).unwrap();
     shell.press("ctrl-shift-z");
     assert_eq!(phase(&mut shell), Phase::Running);
+    assert!(shell.read_run(|run| run.outcome.as_str() == words));
     shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_ne!(shell.page(), Page::Run);
+
+    // Quit with the continued fight open. Sync then puts its earlier ending back.
+    open_saved(&mut shell, RUN);
+    wait_for_fight_save(&mut shell);
+    assert!(shell.read_run(|run| run.outcome.as_str() == words && !run.ended()));
+    let size = shell.size();
+    assert!(shell.close_window());
+    assert_ne!(fs::read(&path).unwrap(), ended);
+    outside::write(&path, &ended).unwrap();
+    let mut shell = shell.restart_after_close("run-continue", size);
+    shell.show_page(Page::Run);
+    assert_eq!(run_path(&mut shell), path);
+    assert_eq!(state(&mut shell), recorded);
+    review(&mut shell);
+    shell.click("Discard draft");
+    shell.click_starting("Undo discard of outcome");
+    assert_eq!(state(&mut shell), recorded);
+    shell.click("Close fight");
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    let closed = fs::read(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&closed).unwrap();
+    assert_eq!(saved["state"], recorded);
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Review outcome “The envoys");
+    shell.click("Copy draft");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+    assert_eq!(fs::read(path).unwrap(), closed, "review left the Log intact");
 }
 
 #[test]

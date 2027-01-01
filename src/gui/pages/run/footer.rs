@@ -1,7 +1,7 @@
 //! The messages under each body, and the dialogs that close, end or stop the sync of a fight.
 use super::{in_run, named, on_run, on_run_plain, on_value};
 use crate::encounter_run::notes::{Fix, Link, Note};
-use crate::encounter_run::{Command, FocusTarget, PartySync, Run};
+use crate::encounter_run::{FocusTarget, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window};
 use splat_party::combat_sync::SyncState;
@@ -202,23 +202,16 @@ pub(super) fn dialog(
 }
 
 fn end_dialog(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let end = |run: &mut Run| {
-        if run.ending() && super::is_running(run) {
-            let outcome = run.outcome.trim().to_owned();
-            run.dismiss_dialog();
-            run.run_command(Command::End(outcome));
-        }
-    };
     let field = kit::TextField::new(
         ("run-outcome", run.id().as_u128() as u64),
-        run.outcome.clone(),
+        run.outcome.as_str().to_owned(),
     )
     .name("Outcome")
     .focus_selected(run.page.focus == Some(FocusTarget::Outcome))
     .on_change(on_value(cx, |run, words: &str| {
-        words.clone_into(&mut run.outcome);
+        run.outcome = words.into();
     }))
-    .on_enter(on_run_plain(cx, end));
+    .on_enter(on_run_plain(cx, Run::confirm_end));
     kit::Dialog::new("run-end-dialog", "End fight?")
         .child(kit::secondary_text("Outcome (optional)"))
         .child(super::run_field(field))
@@ -231,7 +224,7 @@ fn end_dialog(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> An
         .action(
             kit::Button::primary("run-end-confirm", "End fight")
                 .no_return()
-                .on_click(on_run(cx, end)),
+                .on_click(on_run(cx, Run::confirm_end)),
         )
         .present(window, cx)
 }

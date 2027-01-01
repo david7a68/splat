@@ -223,7 +223,7 @@ impl Run {
         let replaced = cast.is_some();
         let keyboard = self.keyboard_in(&next);
         let step = Step::between(before, next.clone());
-        self.install(next);
+        self.install(next, false);
         self.push_step(
             label,
             Step {
