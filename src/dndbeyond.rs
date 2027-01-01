@@ -198,10 +198,11 @@ impl DndBeyond {
                 Err(why) => ListRead::Failed(why),
             };
         }
-        if let Some(id) = local.import_id()
-            && (self.remote(id).is_none() || local.linked_campaign(id).is_some())
-        {
-            local.pause_import();
+        if let Some(id) = local.import_id() {
+            match self.remote(id) {
+                Some(remote) if local.linked_campaign(id).is_none() => local.refresh_import(&remote.name),
+                _ => local.pause_import(),
+            }
         }
     }
 

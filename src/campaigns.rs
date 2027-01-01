@@ -327,12 +327,23 @@ impl Campaigns {
     pub fn begin_import(&mut self, id: &str, name: &str) {
         self.show_form(FormOwner::Import(id.to_owned()));
         self.focus_name = true;
-        let given = std::mem::replace(&mut self.fields.given, name.to_owned());
-        if self.fields.name == given && given != name {
-            self.fields.name = name.to_owned();
-            if self.fields.path.is_empty() || self.fields.suggested {
-                self.suggest_folder();
+        self.refresh_import(name);
+    }
+
+    /// A fresh list can rename the destination while the DM checks a folder.
+    /// Keep the local fields and the result of the folder check.
+    pub(crate) fn refresh_import(&mut self, name: &str) {
+        if self.fields.given != name {
+            // Only a new campaign uses the suggested name. An existing one
+            // shows its saved name and keeps the new campaign fields aside.
+            if self.folder.campaign().is_none() && self.fields.name == self.fields.given {
+                self.fields.name = name.to_owned();
+                if self.fields.path.is_empty() || self.fields.suggested {
+                    self.suggest_folder();
+                }
             }
+            self.fields.given = name.to_owned();
+            self.asked = None;
         }
     }
 

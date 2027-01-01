@@ -1951,6 +1951,10 @@ fn signed_in_remote_list_and_link() {
         "Open shows a separate read-only name",
     );
     shell.capture("signed-in__04-open-link__1200x800");
+    shell.update_app(|app| app.dndbeyond.reply_for_test(&[("9002", "Salt Coast")]));
+    shell.settle();
+    shell.expect_contains("Splat links it to “Salt Coast” on D&D Beyond.");
+    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Salt Road", folder.as_str())));
     shell.update_app(|app| app.campaigns.set_form_path(""));
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
@@ -1961,6 +1965,7 @@ fn signed_in_remote_list_and_link() {
         shell.campaign().dndbeyond_campaign_id.as_deref(),
         Some(salt.as_str())
     );
+    assert_eq!(shell.campaign().dndbeyond_campaign_name.as_deref(), Some("Salt Coast"));
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
 
