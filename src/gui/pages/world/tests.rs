@@ -3958,6 +3958,27 @@ fn check_fact_carets(shell: &mut Shell, links: &[(&str, &str)], suffixes: &[(&st
     }
 }
 
+fn longer_fact(shell: &mut Shell, field: &str, replacement: &str, capture: &str) {
+    shell.click(format!("Change {field}").as_str());
+    let text = format!("{field} words");
+    let opening = shell.expect_unclipped(text.as_str());
+    shell.insert_text(replacement);
+    shell.capture_layout(capture);
+    let editing = shell.expect_unclipped(text.as_str());
+    let arrow = shell.expect_unclipped(format!("Suggestions for {field}").as_str());
+    let suffix =
+        shell.in_window(|window, _| kit::measure::width(window, Type::Body, "the northern coast"));
+    assert!(
+        opening.size.width < suffix
+            && editing.size.width >= suffix
+            && editing.right() <= arrow.left(),
+        "the end of the longer value fits before its arrow: {opening:?} {editing:?} {arrow:?}"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(shell.expect_unclipped(text.as_str()), opening);
+    shell.press("enter");
+}
+
 /// Who this is and what they want stand at the top, and a value changes in its place.
 #[test]
 fn world_facts_layout() {
@@ -4067,6 +4088,12 @@ fn world_facts_layout() {
         shell.press("escape");
         shell.expect_unclipped("Occupation");
         shell.press("escape");
+        longer_fact(
+            shell,
+            "Species",
+            "half-elf from the northern coast",
+            "world-facts-replacement",
+        );
         let place = shell.expect_unclipped("Change Place");
         shell.click("Change Place");
         shell.capture_layout("world-facts-place");
@@ -4293,6 +4320,12 @@ fn a_person_in_lookup_starts_with_words() {
         shell.capture_layout("lookup-person-fields");
         shell.expect_unclipped("Done");
         shell.expect_unclipped("Add field");
+        longer_fact(
+            shell,
+            "Occupation",
+            "keeper of the northern coast",
+            "lookup-person-replacement",
+        );
         shell.click("Change Place");
         creation_path(shell, "lookup-person-create-location");
         (below, lines)

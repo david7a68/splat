@@ -744,8 +744,8 @@ fn inline_field(
     let reader = host.reader(root);
     let draft = reader.field(key)?;
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
-    // Keep a short value in its line with room for the arrow and both field insets.
-    // Give new values, the form and drafts under comparison the full field width.
+    // Keep the original room until the draft outgrows it. Expand once to the form
+    // width so the arrow does not move with each new letter.
     let original = draft.opened_with();
     let width = if reader.form
         || matches!(state, FieldState::Conflict(_))
@@ -756,8 +756,15 @@ fn inline_field(
         ) {
         FIELD_WIDTH
     } else {
-        let text = kit::measure::width(window, theme::Type::Body, original);
-        (text + kit::IconButton::SIZE + theme::S).clamp(theme::XXL * 3., FIELD_WIDTH)
+        let needed = |text| {
+            kit::measure::width(window, theme::Type::Body, text) + kit::IconButton::SIZE + theme::S
+        };
+        let opening = needed(original).clamp(theme::XXL * 3., FIELD_WIDTH);
+        if words != original && opening < FIELD_WIDTH && needed(&words) > opening {
+            FIELD_WIDTH
+        } else {
+            opening
+        }
     };
     let suggestions = super::suggestions::Target::Field(draft).id(host, id);
     let select = reader.focus_field.take_if(|field| *field == key).is_some();
