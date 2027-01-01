@@ -223,8 +223,7 @@ pub(super) fn form(
     let reader = host.reader(root);
     let relating = reader.relating.as_mut().filter(|form| form.note == id)?;
     let focus = std::mem::take(&mut relating.focus);
-    let filter = relating.word.clone();
-    let word = kit::TextField::new(host.id("world-relate-word"), filter.clone())
+    let word = kit::TextField::new(host.id("world-relate-word"), relating.word.clone())
         .name("Relationship")
         .placeholder("E.g. Mentor of")
         .focus(focus)
@@ -240,7 +239,7 @@ pub(super) fn form(
     let word = super::suggestions::Target::RelationshipName.render(
         (host, id),
         index,
-        ("Relationship", filter),
+        "Relationship",
         word,
         window,
         cx,

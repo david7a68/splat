@@ -3412,6 +3412,38 @@ fn world_fields_are_written_in_place() {
         );
         shell.press("ctrl-z ctrl-a ctrl-c");
         shell.expect_clipboard("Shore;  Bridge", "Undo keeps the correction");
+        shell.click("Suggestions for Aliases");
+        shell.click("Harbor");
+        shell.click("Suggestions for Aliases");
+        shell.click("River");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("Shore;  Bridge; Harbor; River", "append another alias");
+        shell.press("ctrl-z ctrl-a ctrl-c");
+        shell.expect_clipboard("Shore;  Bridge; Harbor", "Undo removes one alias");
+        shell.press("enter");
+        shell.reload_index(None);
+
+        for (field, prefix, choice) in [
+            ("Tags", "bridge", "bridgekeeper"),
+            ("Aliases", "Bridge", "Bridgekeeper"),
+        ] {
+            shell.click(format!("Change {field}").as_str());
+            let tail = r";  East\; West; River";
+            shell.insert_text(&format!("{prefix}{tail}"));
+            shell.press("home right right right right right right");
+            shell.type_text("k");
+            let typed = format!("{prefix}k{tail}");
+            let arrow = format!("Suggestions for {field}");
+            shell.click(arrow.as_str());
+            shell.expect_no_target("Harbor", "the item at the caret filters the list");
+            shell.expect_unclipped(choice);
+            shell.press("enter ctrl-a ctrl-c");
+            shell.expect_clipboard(&format!("{choice}{tail}"), "complete only the first item");
+            shell.press("ctrl-z ctrl-a ctrl-c");
+            shell.expect_clipboard(&typed, "Undo restores the exact list");
+            shell.press("enter");
+            shell.reload_index(None);
+        }
     }
 }
 

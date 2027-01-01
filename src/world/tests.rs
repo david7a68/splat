@@ -4041,39 +4041,47 @@ fn unread_values_are_named_with_their_line() {
 #[test]
 fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
     for field in [InlineField::Tags, InlineField::Aliases] {
-        let words = field.with_suggestion("The Fox; ", "", "Red; gold".into());
+        let append = |words: &str, value: &str| {
+            field
+                .suggestion(words, words.len(), |_| true)
+                .apply(field, words, value.into())
+        };
+        let complete = |words: &str, at, filter: &str, value: &str| {
+            let plan = field.suggestion(words, at, |_| false);
+            assert_eq!(plan.filter(), filter);
+            plan.apply(field, words, value.into())
+        };
+        let words = append("The Fox; ", "Red; gold");
         assert_eq!(words, r"The Fox; Red\; gold");
-        assert_eq!(field.with_suggestion(&words, "", "The Fox".into()), words);
+        assert_eq!(append(&words, "The Fox"), words);
         let partial = r"The Fox; Red\; go";
-        let filter = field.suggestion_filter(partial);
-        assert_eq!(filter, "Red; go");
         assert_eq!(
-            field.with_suggestion(partial, &filter, "Red; gold".into()),
+            complete(partial, partial.len(), "Red; go", "Red; gold"),
             words
         );
-        assert_eq!(field.suggestion_filter("The Fox; "), "");
+        assert_eq!(complete("The Fox; ", 9, "", "Red; gold"), words);
         let kept = r"Fox\; Red;  Old Mill";
+        assert_eq!(append(kept, "Bay"), format!("{kept}; Bay"));
+        let partial = r"Fox\; Red;  Old M";
+        assert_eq!(complete(partial, partial.len(), "Old M", "Old Mill"), kept);
+        assert_eq!(complete("The Fox; Fo", 11, "Fo", "The Fox"), "The Fox");
+        let middle = r"Île\; Nord;  Old M  ;  A\\B";
         assert_eq!(
-            field.with_suggestion(kept, "", "Bay".into()),
-            format!("{kept}; Bay")
+            complete(middle, middle.find("Old").unwrap(), "Old M", "Old; Mill"),
+            r"Île\; Nord;  Old\; Mill  ;  A\\B"
         );
-        assert_eq!(
-            field.with_suggestion(r"Fox\; Red;  Old M", "Old M", "Old Mill".into()),
-            kept
-        );
-        assert_eq!(
-            field.with_suggestion("The Fox; Fo", "Fo", "The Fox".into()),
-            "The Fox"
-        );
+        assert_eq!(complete("Fo;  The Fox", 2, "Fo", "The Fox"), "The Fox");
+        assert_eq!(complete("Fox; ; Elm", 5, "", "Bay"), "Fox; Bay; Elm");
         assert_eq!(
             field.value(&words).unwrap(),
             Value::Sequence(vec!["The Fox".into(), "Red; gold".into()])
         );
     }
     let roles = InlineField::Relationships;
-    assert_eq!(roles.suggestion_filter("Mentor of [[Pell]]"), "");
-    assert_eq!(roles.suggestion_filter("[[Pell]]"), "");
-    let words = roles.with_suggestion("[[Pell]]; ", "", "Knows".into());
+    let role = |words: &str| roles.suggestion(words, words.len(), |_| false);
+    assert_eq!(role("Mentor of [[Pell]]").filter(), "");
+    assert_eq!(role("[[Pell]]").filter(), "");
+    let words = role("[[Pell]]; ").apply(roles, "[[Pell]]; ", "Knows".into());
     assert_eq!(words, "[[Pell]]; Knows");
     assert!(
         roles.value(&words).is_err(),

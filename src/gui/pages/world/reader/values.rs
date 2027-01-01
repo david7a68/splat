@@ -759,14 +759,13 @@ fn inline_field(
         let text = kit::measure::width(window, theme::Type::Body, original);
         (text + kit::IconButton::SIZE + theme::S).clamp(theme::XXL * 3., FIELD_WIDTH)
     };
-    let filter = draft.suggestion_filter();
+    let suggestions = super::suggestions::Target::Field(draft).id(host, id);
     let select = reader.focus_field.take_if(|field| *field == key).is_some();
     let links = key == InlineField::Relationships;
-    let suggestions = super::suggestions::Target::Field(key);
     if select
         || focused
         || links && kit::menu::is_open(&relation_id(host, id), window, cx)
-        || kit::menu::is_open(&suggestions.id(host, id), window, cx)
+        || kit::menu::is_open(&suggestions, window, cx)
     {
         reader.types_in(key);
     }
@@ -796,7 +795,8 @@ fn inline_field(
     .on_replay(change(true))
     .on_enter(finish);
     let field = if key.choices(&item.entry).is_empty() {
-        suggestions.render((host, id), index, (label, filter), field, window, cx)
+        let suggestions = super::suggestions::Target::Field(reader.field(key)?);
+        suggestions.render((host, id), index, label, field, window, cx)
     } else {
         field.into_any_element()
     };
