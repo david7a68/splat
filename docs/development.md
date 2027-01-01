@@ -811,8 +811,9 @@ fn library_browse() {
 - `texts()` reads the page: the words each text part painted in the last frame (`kit::text`, messages,
   Markdown paragraphs, table and stat block cells, links, roll numbers, tile titles), in paint order, with
   the part of their bounds inside their clip, and none under a dialog or the full-size image. A part that
-  draws its own words marks them with `kit::shown_text(element, &words)` under `#[cfg(test)]`, and gives
-  its `StyledText` to `kit::drawn_text(element, &text)` so that `drawn_words()` and the report of clipped
+  draws its own words uses `#[cfg(feature = "test-support")]` in `splat-gui-kit` and `#[cfg(test)]` in
+  the desktop. It marks them with `kit::shown_text(element, &words)` and gives its `StyledText`
+  to `kit::drawn_text(element, &text)` so that `drawn_words()` and the report of clipped
   words see them as drawn; a layer that covers the page marks itself with `kit::covered`. It proves layout in view, not ink: a check that
   the DM can see words also reads the capture. A label in capitals reads as `HIT POINTS`: the probe leaves out
   the hair spaces that `kit::text` draws between its letters.

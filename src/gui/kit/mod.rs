@@ -427,6 +427,13 @@ pub mod probe {
         })
     }
 
+    // Cargo examples can enable test-support. Only the harness starts a frame with clear().
+    fn push<T: 'static>(store: &'static std::thread::LocalKey<RefCell<Vec<T>>>, item: T) {
+        if drawn().is_some() {
+            store.with_borrow_mut(|items| items.push(item));
+        }
+    }
+
     fn record(
         name: SharedString,
         role: Option<gpui::Role>,
@@ -445,16 +452,17 @@ pub mod probe {
             (bounds, mask, &TARGETS)
         };
         window.with_global_id("splat-probe".into(), |path, _| {
-            store.with_borrow_mut(|parts| {
-                parts.push(Target {
+            push(
+                store,
+                Target {
                     name,
                     role,
                     bounds,
                     view,
                     path: path.clone(),
                     above: layout::surfaces(),
-                })
-            });
+                },
+            );
         });
     }
 

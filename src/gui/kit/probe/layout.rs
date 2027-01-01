@@ -121,11 +121,11 @@ pub fn bar(id: &gpui::ElementId, hides: gpui::Size<Pixels>, view: Bounds<Pixels>
 }
 
 pub fn roomy(column: Bounds<Pixels>) {
-    ROOMY.with_borrow_mut(|columns| columns.push(column));
+    super::push(&ROOMY, column);
 }
 
 pub(super) fn surface(whole: Bounds<Pixels>, view: Bounds<Pixels>) {
-    SURFACES.with_borrow_mut(|surfaces| surfaces.push(Surface { whole, view }));
+    super::push(&SURFACES, Surface { whole, view });
 }
 
 pub(super) fn surfaces() -> usize {
