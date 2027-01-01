@@ -1168,7 +1168,7 @@ impl Library {
                     RepairTarget::Campaign(file) => match loaded.campaign_to_repair(&file) {
                         Some(at) if self.load_error.is_none() => at,
                         _ => return self.acts.refuse(format!(
-                            "Splat cannot confirm that {} is the campaign file. Check Packages again.",
+                            "Splat cannot confirm that {} is the campaign file. Check Campaign → Packages again.",
                             file.1
                         )),
                     },

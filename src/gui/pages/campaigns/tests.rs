@@ -421,6 +421,7 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
     shell.click("id:content-repair");
     crate::gui::pages::library::tests::loaded(&mut shell);
     shell.expect_contains("Splat cannot confirm that Quiet Harbor.md is the campaign file.");
+    shell.expect_contains("Check Campaign → Packages again.");
     shell.capture_step("campaign-admin__06b-replaced-file");
     assert_eq!(shell.read_app(|app| app.library.open_file()), None);
     assert_eq!(fs::read_to_string(&renamed).unwrap(), replacement);
@@ -520,6 +521,7 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
     shell.click("id:content-repair");
     crate::gui::pages::library::tests::loaded(&mut shell);
     shell.expect_contains("Splat cannot confirm that Campaign.md is the campaign file.");
+    shell.expect_contains("Check Campaign → Packages again.");
     assert_eq!(shell.read_app(|app| app.library.open_file()), None);
     assert_eq!(fs::read_to_string(&file).unwrap(), "A different note.");
     shell.capture_step("campaign-admin__08b-root-replaced");
