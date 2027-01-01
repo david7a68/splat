@@ -183,9 +183,9 @@ pub(crate) enum Write {
 #[derive(Clone, Copy)]
 enum LinkPlace {
     InNote(usize),
-    TakenBack,
+    TakenBack(usize),
     /// The DM explicitly restored the link. A file action must leave it in place.
-    Restored,
+    Restored(usize),
 }
 
 /// A file addition can be undone from its editor or from the World page.
@@ -212,13 +212,15 @@ impl InsertedLink {
     }
 
     pub fn restored(&self) -> bool {
-        matches!(self.place.get().1, LinkPlace::Restored)
+        matches!(self.place.get().1, LinkPlace::Restored(_))
     }
 
     pub fn range(&self) -> Option<Range<usize>> {
         match self.place.get().1 {
-            LinkPlace::InNote(start) => Some(start..start + self.link.len()),
-            LinkPlace::TakenBack | LinkPlace::Restored => None,
+            LinkPlace::InNote(start) | LinkPlace::Restored(start) => {
+                Some(start..start + self.link.len())
+            }
+            LinkPlace::TakenBack(_) => None,
         }
     }
 
@@ -242,23 +244,29 @@ impl InsertedLink {
         };
         for logged in writes {
             place = match (place, logged.write) {
-                (_, Write::Undo(id, _)) if id == self.inserted => TakenBack,
-                (TakenBack, Write::Redo(id, _)) if id == self.inserted => Restored,
+                (InNote(start) | Restored(start), Write::Undo(id, _)) if id == self.inserted => {
+                    TakenBack(start)
+                }
+                (TakenBack(start), Write::Redo(id, _)) if id == self.inserted => Restored(start),
                 (_, Write::Rewrite) => return false,
-                (TakenBack | Restored, _) => place,
+                (TakenBack(_), _) => place,
                 (
-                    InNote(start),
+                    InNote(start) | Restored(start),
                     Write::Edit(edit) | Write::Undo(_, edit) | Write::Redo(_, edit),
                 ) => {
                     let kept = edit.covering(start..start + self.link.len());
                     if kept.is_empty() {
                         return false;
                     }
-                    InNote(kept.start)
+                    if matches!(place, Restored(_)) {
+                        Restored(kept.start)
+                    } else {
+                        InNote(kept.start)
+                    }
                 }
             };
         }
-        if let InNote(start) = place
+        if let InNote(start) | Restored(start) = place
             && now.words.get(start..start + self.link.len()) != Some(self.link.as_str())
         {
             return false;
