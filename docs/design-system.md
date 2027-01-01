@@ -2801,9 +2801,11 @@ and `Add package`. Start the use box off when the original is in use. Before Add
 copied folder gets new IDs, keys and updated internal links. The box controls whether the campaign uses the
 copy. Cancel keeps the typed name. `Add package` and Enter check the folder, ID and name of the copy
 that `Add folder` found, also after a restart. If any changed, name the file and keep the form and
-the typed name. A retry checks the same copy. Keep unrelated edits in the files.
+the typed name. A retry for the same package, folder and campaign keeps the name and the use box.
+Keep unrelated edits in the files. Name the original folder in the warning and the destination folder
+in the result, the offer to switch encounters and the Undo.
 `Add package` writes new package and entry IDs, with one Undo for
-all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
+all files: `Added “Ashen Reaches” in reaches/, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts, link labels and changes and has its own Undo.
 Resolve each creature as it was before the copy joined the Library. Identify the files that changed and
 the files that Splat could not read. While the switch stands, show `Undo source change` and remove

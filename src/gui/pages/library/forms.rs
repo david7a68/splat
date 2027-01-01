@@ -275,7 +275,8 @@ fn add_folder(
         return form;
     };
     let original = campaigns.registered_module(copy.id).unwrap_or(copy);
-    let warning = format!("This folder is a copy of {}.", original.name);
+    let place = campaigns.package_place(original);
+    let warning = format!("This folder is a copy of {} in {place}.", original.name);
     let warning = kit::Message::new(kit::Tone::Warning, warning);
     form = form.child(kit::gap(L));
     if package.naming {

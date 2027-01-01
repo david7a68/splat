@@ -89,6 +89,9 @@ pub struct Packages {
     /// Only a fresh read can put a package back in `copy` for registration.
     #[serde(skip)]
     previous_copy: Option<Module>,
+    /// The saved form already belongs to this campaign through its draft.
+    #[serde(skip)]
+    pub(super) copy_campaign: Option<Uuid>,
     /// Keep the folder's claims while the form waits for a retry.
     #[serde(skip)]
     _reader: Option<content::CampaignReader>,
@@ -551,17 +554,18 @@ impl Library {
         let module = local_module(path)?;
         let known = campaigns.registered_module(module.id);
         if let Some(original) = known.filter(|known| known.path != module.path) {
-            let retry =
-                self.package.previous_copy.take().is_some_and(|previous| {
-                    previous.id == module.id && previous.path == module.path
-                });
+            let open = campaigns.active_id();
+            let retry = self.package.previous_copy.take().is_some_and(|previous| {
+                previous.id == module.id && previous.path == module.path
+                    && self.package.copy_campaign == open
+            });
             if !retry {
                 self.package.copy_name = format!("{} copy", original.name);
+                let mut users = campaigns_that_choose(original, campaigns).into_iter();
+                self.package.copy_not_used = users.any(|(id, _)| Some(id) == open);
             }
+            self.package.copy_campaign = open;
             self.package.naming = false;
-            let open = campaigns.active_id();
-            let mut users = campaigns_that_choose(original, campaigns).into_iter();
-            self.package.copy_not_used = users.any(|(id, _)| Some(id) == open);
             self.package.copy = Some(module);
             return Ok(());
         }
@@ -619,7 +623,8 @@ impl Library {
         self.view.scope = Scope::All;
         self.wrote();
         let object = package_object(module.id);
-        let words = format!("Added “{}”{used}.", module.name);
+        let place = campaigns.package_place(&module);
+        let words = format!("Added “{}” in {place}{used}.", module.name);
         let mut files = copy.notes.edits.paths();
         files.extend(choice.as_ref().map(ChoiceWrite::file));
         let copied = Rc::new(Copied {
@@ -633,12 +638,12 @@ impl Library {
             object,
             files,
             words,
-            format!("Undo add {}", module.name),
+            format!("Undo add {} in {place}", module.name),
             move |library, campaigns| library.undo_copy(&copied, campaigns),
         );
         if offered.campaign.is_some() {
             self.acts
-                .offer("Use the copy in encounters", move |desk: &mut World| {
+                .offer(format!("Use the copy in encounters · {place}"), move |desk: &mut World| {
                     let (library, campaigns) = desk.library();
                     if let Err(why) = library.use_copy(&offered, campaigns) {
                         library.acts.refuse(why);

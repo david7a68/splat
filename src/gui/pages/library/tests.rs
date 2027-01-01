@@ -8239,7 +8239,7 @@ fn package_folder_copied() {
     assert!(!shell.has_target("New package name"));
     assert_eq!(modules(&mut shell), 1);
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
-    assert!(shown(&mut shell, "This folder is a copy of Ashen Marches."));
+    assert!(shown(&mut shell, "This folder is a copy of Ashen Marches in ashen-marches/."));
     shell.capture("package-folder-copied__05-copied-package-registration-cancelled__1200x800");
     shell.click("Add as a new package");
     shell.replace_in("New package name", "Ashen Reaches");
@@ -8257,9 +8257,9 @@ fn package_folder_copied() {
     std::fs::write(&manifest, &before).unwrap();
     shell.click("Add package");
     loaded(&mut shell);
-    let registered = "Added “Ashen Reaches”, with no entries chosen for this campaign.";
+    let registered = "Added “Ashen Reaches” in ashen-marches-copy/, with no entries chosen for this campaign.";
     assert!(
-        shown(&mut shell, registered) && shell.has_target("Undo add Ashen Reaches"),
+        shown(&mut shell, registered) && shell.has_target("Undo add Ashen Reaches in ashen-marches-copy/"),
         "the registered copy names its campaign choice: {:?}",
         names_starting("Undo")
     );
@@ -8277,14 +8277,14 @@ fn package_folder_copied() {
     let torn = shell.campaign().path.join("Encounters/Torn Page.md");
     std::fs::write(&torn, "---\nsplat_id: [\n---\n").unwrap();
     // The editor of Encounters has a draft of a file that this act writes.
-    shell.click("Use the copy in encounters");
+    shell.click("Use the copy in encounters · ashen-marches-copy/");
     let waits = format!("Save or discard the changes to “{shrine}” first.");
     shell.expect_contains(&waits);
     assert_eq!(read(&fight), saved);
     shell.capture("package-folder-copied__06a-the-act-waits-for-a-draft-of-encounters__1200x800");
     shell.update_and_notify(|root| root.app.encounters.discard());
     assert!(!shell.encounter_dirty());
-    shell.click_through(&["Recent actions", "Use the copy in encounters"]);
+    shell.click_through(&["Recent actions", "Use the copy in encounters · ashen-marches-copy/"]);
     loaded(&mut shell);
     shell.expect_contains("These encounters and groups now use the copy: ");
     shell.expect_unclipped("Undo source change");
@@ -8306,7 +8306,7 @@ fn package_folder_copied() {
     let roster = read(&fight);
     for words in [read(campaign.join("Campaign.md")), String::new()] {
         std::fs::write(&game, &words).unwrap();
-        shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
+        shell.click_through(&["Recent actions", "Undo add Ashen Reaches in ashen-marches-copy/"]);
         shell.expect_contains("Rules/Game.md");
         assert_eq!(modules(&mut shell), 2);
         assert_eq!(read(&game), words);
@@ -8315,7 +8315,7 @@ fn package_folder_copied() {
     }
     shell.capture("package-folder-copied__09-undo-names-the-campaign-in-the-copy__1200x800");
     std::fs::remove_file(game).unwrap();
-    shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
+    shell.click_through(&["Recent actions", "Undo add Ashen Reaches in ashen-marches-copy/"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
     assert!(!shown(&mut shell, "Splat could not read"));

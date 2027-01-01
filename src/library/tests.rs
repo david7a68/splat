@@ -3546,6 +3546,40 @@ fn two_files_with_one_id_become_two_entries() {
 }
 
 #[test]
+fn copied_packages_keep_their_folders_in_recent_actions() {
+    let mut bench = Bench::new(&[]);
+    let original = bench.read("Package.md");
+    let mut copies = Vec::new();
+    for folder in ["North", "South"] {
+        let copy = bench.dir.path().join(folder);
+        let manifest = copy.join("Package.md");
+        outside::create(&manifest, &original).unwrap();
+        bench.library.open_package_form(PackageFocus::Folder);
+        bench.library.set_package_path(&copy.display().to_string());
+        bench.library.add_package_folder(&mut bench.campaigns);
+        bench.library.package.copy_not_used = true;
+        bench.library.register_copied_package(&mut bench.campaigns);
+        bench.frame();
+        assert_eq!(local_module(&copy).unwrap().name, "Test copy");
+        copies.push(manifest);
+    }
+    assert_eq!(bench.campaigns.modules().len(), 3);
+    for folder in ["North", "South"] {
+        let label = format!("Undo add Test copy in {folder}/");
+        let mut acts = bench.library.acts.newest_first();
+        let act = acts.find(|act| act.undo.as_ref() == Some(&label)).expect("each Undo names its folder");
+        assert!(act.words.contains(&format!("“Test copy” in {folder}/")));
+        assert_eq!(act.offers[0].0, format!("Use the copy in encounters · {folder}/"));
+    }
+    let south = fs::read(&copies[1]).unwrap();
+    assert_eq!(bench.undo("Undo add Test copy in North/"), None);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
+    assert_eq!(fs::read(&copies[1]).unwrap(), south);
+    assert_eq!(bench.undo("Undo add Test copy in South/"), None);
+    assert_eq!(fs::read_to_string(&copies[1]).unwrap(), original);
+}
+
+#[test]
 fn adding_a_copy_checks_the_package_seen_before_naming_it() {
     for recover in [false, true] {
         for change in ["prose", "name", "identity", "folder"] {
@@ -3567,6 +3601,8 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
             assert_eq!(bench.library.package.copy.as_ref(), Some(&source));
             bench.library.package.naming = true;
             bench.library.package.copy_name = "My copy".into();
+            assert!(!bench.library.package.copy_not_used);
+            bench.library.package.copy_not_used = true;
             let sync = |_: &Bench| match change {
                 "prose" => fs::write(&file, format!("{seen}\nKeep these words.\n")).unwrap(),
                 "name" => fs::write(&file, &original).unwrap(),
@@ -3597,7 +3633,7 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
                         .unwrap()
                         .ends_with("Keep these words.\n")
                 );
-                assert_eq!(bench.undo("Undo add My copy"), None);
+                assert_eq!(bench.undo("Undo add My copy in copy/"), None);
                 assert_eq!(bench.files(), before);
                 continue;
             }
@@ -3633,6 +3669,8 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
                     "Test copy"
                 };
                 assert_eq!(bench.library.package.copy_name, expected);
+                assert_eq!(bench.library.package.copy_not_used, change == "name",
+                    "a retry keeps the explicit choice only for the same copy, recovered {recover}");
                 assert_eq!(bench.files(), before);
             }
         }
@@ -3947,7 +3985,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         assert_eq!(fs::read(&settings).unwrap(), saved);
         bench.library.register_copied_package(&mut bench.campaigns);
         let module = bench.campaigns.modules().last().unwrap();
-        let (copied, undo) = (module.id, format!("Undo add {}", module.name));
+        let (copied, undo) = (module.id, format!("Undo add {} in copy/", module.name));
         assert!(chosen(&bench, copied));
         let open = bench.campaigns.active_campaign();
         let all = Catalogue::load(bench.campaigns.modules(), open.as_ref()).unwrap();

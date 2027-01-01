@@ -418,6 +418,7 @@ impl Library {
         let (forms, saved) = drafts.claim(&self.forms_editor, Kind::LIBRARY_FORMS);
         if let Some((form, entry, package)) = saved {
             (self.form, self.new_entry, self.package) = (form, entry, package);
+            self.package.copy_campaign = drafts.campaign();
         }
         if self.new_entry.changed() && self.new_entry.destination.is_none() {
             self.new_entry.destination = self.new_owner(campaigns).map(|owner| owner.key());
