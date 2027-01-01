@@ -3089,11 +3089,18 @@ fn a_group_split_can_redo_without_overwriting_another_member() {
     let words = "At dusk, signal the ferryman twice and hide the silver key.";
     desk.page
         .change(&first, |row| row.note = Some(words.into()));
+    let loot = "A silver locket inscribed with the name of the last ferryman";
+    desk.page
+        .set_initiative_group(&first, "The ferryman’s escort");
+    assert!(desk.page.set_loot(&first, vec![loot.into()]));
     desk.page.duplicate_row(&first);
     let ticket = desk.page.open.row_acts.next(false).unwrap().id;
     desk.page
         .change(&first, |row| row.note = Some("Stay here.".into()));
+    desk.page.set_initiative_group(&first, "Local");
+    assert!(desk.page.set_loot(&first, vec!["A coin".into()]));
     assert_eq!(desk.alone().rows[1].overrides["note"], words);
+    assert_eq!(desk.alone().rows[1].overrides["loot"], loot);
     assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
     assert_eq!(desk.alone().rows.len(), 1);
     assert_eq!(desk.alone().rows[0].overrides["note"], "Stay here.");
@@ -3112,6 +3119,11 @@ fn a_group_split_can_redo_without_overwriting_another_member() {
         .find(|(id, ..)| *id == ticket)
         .expect("a refused Redo must keep the duplicate’s only copy");
     assert!(copy.contains(words), "{copy}");
+    assert!(
+        copy.contains(loot),
+        "the duplicate’s loot is missing from {copy}"
+    );
+    assert!(copy.contains("The ferryman’s escort"), "{copy}");
     assert!(why.contains("Copy the text"), "{why}");
 }
 

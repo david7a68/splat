@@ -206,16 +206,22 @@ impl RowState {
         let mut copy = Vec::new();
         for (_, row) in &self.rows {
             let old = before.row(&row.key);
-            for key in ["name", "note"] {
-                if let Some(words) = row.overrides.get(key).and_then(Value::as_str)
+            for (key, value) in &row.overrides {
+                if let Some(words) = value.as_str()
                     && !words.is_empty()
-                    && old
-                        .and_then(|r| r.overrides.get(key))
-                        .and_then(Value::as_str)
-                        != Some(words)
+                    && old.and_then(|r| r.overrides.get(key)) != Some(value)
                 {
                     copy.push(words);
                 }
+            }
+            if let Some(group) = row.extra.get("initiative_group").and_then(Value::as_str)
+                && !group.is_empty()
+                && old
+                    .and_then(|r| r.extra.get("initiative_group"))
+                    .and_then(Value::as_str)
+                    != Some(group)
+            {
+                copy.push(group);
             }
         }
         if copy.is_empty() {
