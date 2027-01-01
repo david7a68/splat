@@ -5394,14 +5394,18 @@ fn the_pointer_moves_a_card_and_the_view() {
     let title = shell.expect_unclipped(&*card).center();
     let across = shell.expect_unclipped("Canvas area").size.width * 0.75;
     let body = shell.expect_unclipped(&*edit);
+    let grip = format!("Resize {name}");
+    let corner = shell.expect_unclipped(&grip);
     let delta = point(across, px(83.));
     let to = title + delta;
     shell.hold_and_move(title, to);
     assert_eq!(shell.expect_unclipped(&*edit), body + delta);
+    assert_eq!(shell.expect_unclipped(&grip), corner + delta);
     shell.capture("world-canvas__drag__1920x1080");
     shell.press("escape");
     shell.release(to);
     assert_eq!(shell.expect_unclipped(&*edit), body);
+    assert_eq!(shell.expect_unclipped(&grip), corner);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.hold_and_move(title, to);
     shell.mouse(MouseInput::Move, to, Default::default());
@@ -6311,6 +6315,10 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     assert_eq!(quay(&mut shell), fit);
     shell.expect_unclipped("Canvas card Nell");
     shell.expect_unclipped("Canvas card Bridge toll");
+    let title = shell.expect_unclipped("Card Old quay");
+    let words = shell.expect_text(Query::under("canvas-header-quay", "Old quay"));
+    assert!(words.left() >= title.left() + FOCUS_WIDTH && words.right() <= title.right() - FOCUS_WIDTH,
+        "the focus ring must leave the compact title clear: {words:?} in {title:?}");
     shell.capture("world-canvas__zoom__1200x800");
     shell.click("Add note");
     shell.press("escape");

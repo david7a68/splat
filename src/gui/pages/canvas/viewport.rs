@@ -1695,6 +1695,7 @@ fn header(
         .rounded(theme::RADIUS_CONTROL)
         .hover(|style| style.bg(c.hover))
         .cursor_pointer()
+        .when(small, |handle| handle.px(XS))
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
         .child(line.min_w_0().flex_1())
         .on_mouse_down(MouseButton::Left, press)
@@ -3176,7 +3177,7 @@ pub(super) fn render(
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }
-    let card = super::selected(root).and_then(|id| super::board(root)?.card(id));
+    let card = super::selected(root).and_then(|id| cards.iter().find(|card| card.id == id));
     let grips = card.and_then(|card| grips(root, &layout, card, (&cards, &visible), window, cx));
     let (edges, corners) = grips.unzip();
     plane = plane
