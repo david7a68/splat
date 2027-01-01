@@ -716,11 +716,10 @@ impl TimelinePage {
         id: &str,
         act: checks::Act,
     ) {
+        let tables = splat_campaign::loot::Tables::of(self.tables.as_deref());
         let done = if let checks::Act::Plan(chosen) = &act {
-            notes.plan_check(book, id, chosen, self.plan_names.files())
+            notes.plan_check(book, id, chosen, self.plan_names.files(), tables)
         } else {
-            let sources = self.tables.clone();
-            let tables = splat_campaign::loot::Tables::of(sources.as_deref());
             checks::apply(book, id, &act, tables).map(drop)
         };
         if !notes.travel().block.accepted(&act, done) {

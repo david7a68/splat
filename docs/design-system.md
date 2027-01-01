@@ -5693,7 +5693,9 @@ After a table change, keep the time on earlier checks between the new intervals.
 day, time or hours since departure in the spoken names of **Plan** and **Clear**.
 Name the journey and its event number in each result and Undo. For a single roll, **Plan** or
 **Clear**, give the check’s day and time or the hours since departure. For several rolls,
-keep the count and give the start of the journey. Name the table when it changes.
+keep the count and give the start of the journey. Use the row’s interval for the Plan result,
+including a watch at midnight. When the table is unknown, keep daily labels for whole days.
+Name the table when it changes.
 
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. Show the reason for a blocked

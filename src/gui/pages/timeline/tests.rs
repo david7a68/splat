@@ -2136,6 +2136,32 @@ fn dismiss(shell: &mut Shell) {
     }
 }
 
+#[test]
+fn planning_a_midnight_watch_uses_the_time_on_its_row() {
+    for host in ["plan", "timeline"] {
+        let mut shell = Shell::new(&format!("midnight-{host}"), Seed::Campaign);
+        let watch = ROAD.replace("per=day", "per=watch");
+        fs::write(shell.campaign().path.join("Road.md"), watch).unwrap();
+        shell.update_app(|app| app.lookup.refresh());
+        new_session_on_page(&mut shell, "The Crossing");
+        crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
+        let journey = events(&mut shell)[1].id.clone();
+        edit(&mut shell, &journey, |event| {
+            event.duration = "2 days".into();
+            event.checks_table = Some("road".into());
+        });
+        shell.click("Travel");
+        if host == "timeline" {
+            shell.click(&format!("id:plan-event-timeline-{journey}"));
+        }
+        shell.type_in("Enter a roll for Day 2, 00:00", "16");
+        shell.press("enter");
+        shell.click("Plan “Bridge Ambush” for Day 2, 00:00");
+        shell.expect_words("Day 2, 00:00 · Travel (event 2) · Added “Bridge Ambush” to the plan.");
+        shell.expect_unclipped("Undo add Bridge Ambush · Day 2, 00:00 · Travel (event 2)");
+    }
+}
+
 /// The checks of a journey work in the plan and in the Timeline.
 #[test]
 fn a_journeys_checks() {

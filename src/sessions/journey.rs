@@ -402,6 +402,7 @@ impl Sessions {
         journey: &str,
         chosen: &checks::Planned,
         files: Files<'_>,
+        tables: &splat_campaign::loot::Tables,
     ) -> Result<(), String> {
         let gone = "Plan line not added. This journey’s session note is gone.";
         let index = book.position(journey).ok_or(gone)?;
@@ -419,7 +420,7 @@ impl Sessions {
         let Some(mark) = checks::RoadMark::new(journey, &chosen.check).filter(|_| current) else {
             return Err("Plan line not added. Check the journey in Timeline.md first.".into());
         };
-        let source = mark.plan_source(book, index);
+        let source = mark.plan_source(book, index, tables);
         let name = chosen.target();
         let link = match &chosen.picked {
             None => format!("[[{name}]]"),
@@ -474,7 +475,9 @@ impl Sessions {
     pub fn travel_act(&mut self, book: &mut Book, id: &str, act: checks::Act, plan: &Plan<'_>) {
         self.scenes.reveal = Some(Reveal::Row(id.to_owned()));
         let done = match &act {
-            checks::Act::Plan(chosen) => self.plan_check(book, id, chosen, plan.files()),
+            checks::Act::Plan(chosen) => {
+                self.plan_check(book, id, chosen, plan.files(), plan.tables)
+            }
             _ => checks::apply(book, id, &act, plan.tables).map(drop),
         };
         if act == checks::Act::Start {

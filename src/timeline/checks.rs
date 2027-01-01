@@ -145,8 +145,9 @@ impl RoadMark {
     }
 
     /// A result can still be planned after the journey was shortened.
-    pub fn plan_source(&self, book: &Book, index: usize) -> String {
-        let when = super::journey_when(book.shape().starts[index], self.at * HOUR);
+    pub fn plan_source(&self, book: &Book, index: usize, tables: &Tables) -> String {
+        let per = interval(&book.events()[index], tables);
+        let when = name(book.shape().times[index], self.at, per);
         source(book, index, Some(when))
     }
 }
@@ -183,6 +184,11 @@ pub fn saved_key(event: &Event) -> Option<&str> {
 
 fn chosen<'a>(event: &Event, tables: &'a Tables) -> Option<&'a Table> {
     tables.table(saved_key(event)?)
+}
+
+// A missing table gives no interval. Keep the ordinary daily labels then.
+fn interval<'a>(event: &Event, tables: &'a Tables) -> &'a Per {
+    chosen(event, tables).map_or(&Per::Day, |table| &table.per)
 }
 
 fn unavailable(event: &Event) -> String {
@@ -328,7 +334,7 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &Tables) -> Result<bo
         Act::Clear(check) => {
             let at = rolls.iter().position(|roll| roll == check);
             rolls.remove(at.ok_or("That check changed on disk.")?);
-            let per = chosen(event, tables).map_or(&Per::Day, |table| &table.per);
+            let per = interval(event, tables);
             let when = saved_name(book.shape().times[index], check, per);
             ("Check cleared.".into(), "clear check".into(), Some(when))
         }
@@ -458,7 +464,7 @@ pub struct Block<'a> {
 
 pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let table = chosen(view.event, view.tables);
-    let per = table.map_or(Per::Day, |table| table.per.clone());
+    let per = interval(view.event, view.tables);
     let every = per.hours();
     let length = read_duration(view.event.duration.trim());
     let blocked = match table {
@@ -468,7 +474,7 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     };
     let named = |at: u64| match length {
         None if at == 0 => "This journey".to_owned(),
-        _ => name(view.start, at, &per),
+        _ => name(view.start, at, per),
     };
     let schedule = offsets(&view.event.duration, every);
     let listed = schedule.as_deref().unwrap_or_default();
@@ -480,7 +486,7 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let mut rows: Vec<_> = waiting.iter().map(|&at| (named(at), None, at)).collect();
     let mut outside = Vec::new();
     for check in &view.event.checks {
-        let label = saved_name(view.start, check, &per);
+        let label = saved_name(view.start, check, per);
         match check.at {
             Some(at) if fits(at) => rows.push((label, Some(check), at)),
             _ => outside.push((label, check)),
