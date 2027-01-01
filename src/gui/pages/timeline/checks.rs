@@ -442,12 +442,18 @@ fn result(
         menu
     };
     let key = |what: &str| part(host, id, &format!("{what}-{}", check.label));
+    let several = offers.len() > 1;
     let mut offers = offers.into_iter().peekable();
     for (name, offer) in offers.by_ref().take(3) {
         column = match offer {
             Offer::One(true) => {
                 let color = colors().document.saved;
-                let status = kit::status(&kit::Status::new(icons::OK, "In the plan", color));
+                let words = if several {
+                    format!("“{name}” is in the plan")
+                } else {
+                    "In the plan".to_owned()
+                };
+                let status = kit::status(&kit::Status::new(icons::OK, words, color));
                 let line = kit::h_flex().min_h(Density::Read.control());
                 column.child(line.child(status))
             }
@@ -477,14 +483,24 @@ fn result(
             .icon_after(icons::DOWN)
             .name(format!("More to plan for {label}"));
         let mut menu = kit::MenuButton::new(key("choices"), more);
+        let mut after_files = false;
         for (name, offer) in offers {
             menu = match offer {
                 Offer::One(in_plan) => {
                     let item = kit::MenuItem::new(format!("Plan “{name}”"));
+                    let item = if after_files {
+                        item.rule_before()
+                    } else {
+                        item
+                    };
+                    after_files = false;
                     let item = plan_item(item, &name, in_plan);
                     menu.item(item.on_click(choose(name, None)))
                 }
-                Offer::Choose(choices) => files(menu, name, choices),
+                Offer::Choose(choices) => {
+                    after_files = true;
+                    files(menu, name, choices)
+                }
             };
         }
         column = column.child(kit::button::toolbar(menu));

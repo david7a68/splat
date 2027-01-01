@@ -1693,6 +1693,9 @@ fn every_link_in_a_check_keeps_its_travel_day() {
         shell.expect_unclipped(Query::menu("Plan “Patrol 4”"));
         shell.expect_unclipped(Query::menu("Plan “Patrol 5”"));
         shell.capture_layout("plan-more-links");
+        for n in 1..=3 {
+            shell.expect_words(&format!("“Patrol {n}” is in the plan"));
+        }
         let view = shell.note_view().size;
         shell.press("home enter");
         shell.expect_in_note(
@@ -1715,6 +1718,49 @@ fn every_link_in_a_check_keeps_its_travel_day() {
     });
     assert!(views.minimum.height < views.narrow.height, "{views:?}");
     assert!(views.minimum.width < views.compact.width, "{views:?}");
+    assert!(views.desktop.height < views.tall.height, "{views:?}");
+}
+
+#[test]
+fn more_ends_the_file_choices_before_the_next_fight() {
+    let views = crate::gui::harness::layouts("plan-mixed-links", Seed::Campaign, |shell| {
+        more_fights(shell, &[("Patrol", 4)]);
+        add_toll_houses(shell);
+        let words = "17 · [[Patrol 1]] [[Patrol 2]] [[Patrol 3]] [[Toll House]] [[Patrol 4]]";
+        let mark = check_with_links(shell, words);
+        let view = shell.note_view().size;
+        let more = "More to plan for Day 1";
+        for host in ["plan", "timeline"] {
+            if host == "timeline" {
+                let id = timeline_events(shell).last().unwrap().id.clone();
+                shell.click(&format!("id:plan-event-timeline-{id}"));
+            }
+            shell.click(more);
+            shell.expect_words("Choose a file for “Toll House”");
+            let [north, south] = ["North", "South"].map(|bank| {
+                let file = format!("Encounters/{ROADS}/{bank} bank/Toll House.md");
+                shell.expect_unclipped(Query::menu(&file))
+            });
+            let next = shell.expect_unclipped(Query::menu("Plan “Patrol 4”"));
+            shell.capture_layout(&format!("{host}-mixed-file-choices"));
+            assert!(
+                next.top() - south.bottom() > south.top() - north.bottom(),
+                "{host}: {next:?} is a separate action after {north:?} and {south:?}"
+            );
+            if host == "plan" {
+                shell.press("escape");
+            } else {
+                shell.press("end enter");
+                shell.expect_in_note(
+                    &format!("[[Patrol 4]] {mark}"),
+                    "the next fight keeps its check",
+                );
+            }
+        }
+        view
+    });
+    assert!(views.minimum.width < views.compact.width, "{views:?}");
+    assert!(views.minimum.height < views.narrow.height, "{views:?}");
     assert!(views.desktop.height < views.tall.height, "{views:?}");
 }
 
