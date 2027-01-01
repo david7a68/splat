@@ -38,13 +38,13 @@ pub(super) struct Cards {
     rows: Vec<kit::PickerRow<String>>,
 }
 
-fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
-    let index = root.app.lookup.index();
+fn list_names(app: &crate::Splat, cards: &[&Card]) -> Vec<(String, String)> {
+    let index = app.lookup.index();
     let mut names = Vec::with_capacity(cards.len());
     let mut folder_of = index.as_ref().map(|index| index.shared_folders());
     let mut common = HashMap::<&str, (&str, Option<usize>)>::new();
     for card in cards {
-        let note = index.as_ref().zip(super::resolve(&root.app, card));
+        let note = index.as_ref().zip(super::resolve(app, card));
         let title = note.map_or_else(
             || card.caption(),
             |(index, at)| index.items[at].entry.name.as_str(),
@@ -103,20 +103,14 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     shown
 }
 
-pub(super) fn index_cards(root: &mut SplatRoot) {
-    let Some(board) = board(root) else { return };
-    let generation = root.app.lookup.index().map(|index| index.generation());
-    let source = Some((board.revision(), generation));
-    if root.pages.canvas.cards.source == source {
-        return;
-    }
+fn index(app: &crate::Splat, board: &super::Board, source: Option<(Revision, Option<u64>)>) -> Cards {
     let mut cards: Vec<_> = board.cards().iter().collect();
     cards.sort_by_key(|card| (card.y, card.x));
     let mut rows = Vec::with_capacity(cards.len());
-    let names = list_names(root, &cards);
+    let names = list_names(app, &cards);
     let choices = ChoiceList::new(cards.into_iter().zip(names).map(|(card, (name, end))| {
         use kit::picker::Detail;
-        let kind = super::note::card_type(root, &card.id);
+        let kind = super::note::card_type(app, card);
         let row = kit::PickerRow {
             key: card.id.clone(),
             words: name.into(),
@@ -135,27 +129,45 @@ pub(super) fn index_cards(root: &mut SplatRoot) {
         rows.push(row);
         (card.id.clone(), words, None)
     }));
-    root.pages.canvas.cards = Cards {
-        source,
-        choices,
-        rows,
-    };
+    Cards { source, choices, rows }
+}
+
+impl super::Tab {
+    // History can visit several inactive boards in one refresh. Each board
+    // supplies its own names even when two boards use the same card IDs.
+    fn indexed(&self, app: &crate::Splat) -> std::rc::Rc<Cards> {
+        let generation = app.lookup.index().map(|index| index.generation());
+        let source = Some((self.board.revision(), generation));
+        let mut kept = self.names.borrow_mut();
+        if kept.source != source {
+            *kept = std::rc::Rc::new(index(app, &self.board, source));
+        }
+        kept.clone()
+    }
+
+    pub(super) fn card_name(&self, app: &crate::Splat, id: &str) -> String {
+        let cards = self.indexed(app);
+        cards.choices.place(&id.to_owned())
+            .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
+    }
+}
+
+fn index_cards(root: &mut SplatRoot) {
+    if let Some(tab) = root.pages.canvas.tab() {
+        root.pages.canvas.cards = tab.indexed(&root.app);
+    }
 }
 
 /// Read the name from Find a card, including for a card outside the view.
 pub(super) fn card_name(root: &SplatRoot, id: &str) -> String {
-    let cards = &root.pages.canvas.cards;
-    cards
-        .choices
-        .place(&id.to_owned())
-        .map_or_else(|| "Missing card".into(), |at| cards.rows[at].title())
+    let tab = root.pages.canvas.tab().expect("a card on a canvas");
+    tab.card_name(&root.app, id)
 }
 
-pub(super) fn spoken_name(root: &mut SplatRoot, card: &Card, window: &Window) -> Option<String> {
+pub(super) fn spoken_name(root: &SplatRoot, card: &Card, window: &Window) -> Option<String> {
     if !window.is_a11y_active() {
         return None;
     }
-    index_cards(root);
     Some(card_name(root, &card.id))
 }
 
@@ -368,7 +380,6 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             let sign = saved.map_or("→", crate::canvas::Edge::sign);
             // Another program can turn the arrow around while the form is open.
             let ends = saved.map_or_else(|| ends.clone(), super::Ends::of);
-            index_cards(root);
             let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
             let heading = format!("{from} {sign} {to}");
             (

@@ -7030,6 +7030,34 @@ fn back_and_forward_follow_the_cards() {
         assert!(board(&mut shell).card("bank").is_none());
         shell.press("ctrl-z");
         assert!(board(&mut shell).card("bank").is_some());
+
+        // The back menu shows the same names as Find a card. Moving the
+        // cards exchanges their numbers, but each visit keeps its own ID.
+        let mut clues = json!({"nodes": [
+            {"id":"right","type":"text","text":"Clues\nTwo","x":300,"y":0,"width":180,"height":100},
+            {"id":"left","type":"text","text":"Clues\nOne","x":0,"y":0,"width":180,"height":100},
+            {"id":"group","type":"group","x":0,"y":200,"width":180,"height":100}
+        ],"edges":[]});
+        write(&mut shell, BOARD, &clues.to_string());
+        shell.focus_window_again();
+        for name in ["Clues 1", "Clues 2", "Unnamed group"] {
+            pick_card(&mut shell, name);
+        }
+        shell.right_click("Go back");
+        for n in [1, 2] {
+            shell.expect_unclipped(&*format!("Clues {n} · Low water · {page}"));
+        }
+        shell.press("escape");
+        clues["nodes"][1]["x"] = json!(600);
+        write(&mut shell, BOARD, &clues.to_string());
+        shell.focus_window_again();
+        shell.right_click("Go back");
+        shell.click(&*format!("Clues 2 · Low water · {page}"));
+        expect(&mut shell, "left", "the refreshed number follows the original card");
+        shell.right_click("Go forward");
+        shell.expect_unclipped(&*format!("Unnamed group · Low water · {page}"));
+        shell.click(&*format!("Clues 1 · Low water · {page}"));
+        expect(&mut shell, "right", "Forward has the same refreshed names");
     }
 }
 

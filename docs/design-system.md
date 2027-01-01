@@ -3328,7 +3328,8 @@ even if the arrow has gone.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Find a card**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
-Back and Forward return the keyboard to a group without selecting it.
+Back and Forward return the keyboard to a group without selecting it. Their menus and hints use the
+current names from **Find a card** on each visited canvas, including folders and numbers.
 List each card's name and type on one line. Use World's folder names to tell equal names apart.
 Keep paths searchable. In both the list and the arrow target picker, call blank groups **Unnamed group**
 and blank cards **Empty card**. List the cards from top to bottom, then left to right on each row.

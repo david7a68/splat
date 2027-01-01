@@ -1931,7 +1931,6 @@ fn arrow_rows(
     id: &str,
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::MenuItem> {
-    super::controls::index_cards(root);
     let Some(board) = super::board(root) else {
         return Vec::new();
     };
@@ -2502,7 +2501,7 @@ fn render_card(
         .into_any_element();
     }
     frame = frame.children(stripe);
-    let kind = super::note::card_type(root, id);
+    let kind = super::note::card_type(&root.app, card);
     let (fields, above) = super::properties::render(root, id, kind.clone(), drawn.chosen, cx);
     let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
     let height = rect.size.height - card_frame() - above;
@@ -3062,9 +3061,6 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
-    if !visible.lines.is_empty() || super::selected(root).is_some() {
-        super::controls::index_cards(root);
-    }
     let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),

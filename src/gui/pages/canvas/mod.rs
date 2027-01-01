@@ -57,7 +57,8 @@ pub(crate) struct State {
     name_choices: Revised<ChoiceList<String>>,
     follow: crate::screen::Follow,
     history: Option<(Revision, Option<u64>, bool)>,
-    cards: controls::Cards,
+    // The open picker borrows its list from the snapshot that supplied its rows.
+    cards: Rc<controls::Cards>,
     copied: Option<kit::Copied<Subject>>,
     read_error: Option<String>,
     error: Option<String>,
@@ -141,6 +142,7 @@ struct Tab {
     /// Undo of creation can own this tab until Redo restores it or gives it up.
     alive: Rc<()>,
     board: Board,
+    names: std::cell::RefCell<Rc<controls::Cards>>,
     labels: Vec<Form>,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
@@ -161,6 +163,7 @@ impl Tab {
             opened: board.revision(),
             alive: Rc::new(()),
             board,
+            names: Default::default(),
             labels: Vec::new(),
             acted: None,
             compact: None,
@@ -1490,7 +1493,7 @@ fn card_visit(root: &SplatRoot, tab: &Tab, id: Option<&str>) -> CardVisit {
             Some(id) => CanvasTarget::Card(id.to_owned()),
             None => tab.view.place(),
         },
-        title: id.map_or_else(|| "Canvas".to_owned(), |id| title(root, id)),
+        title: id.map_or_else(|| "Canvas".to_owned(), |id| tab.card_name(&root.app, id)),
     }
 }
 
@@ -2022,10 +2025,10 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool, window: &Window, c
                 tab.refresh(true);
             }
             if let CanvasTarget::Card(id) = &visit.target {
-                let Some(card) = tab.board.card(id) else {
+                if tab.board.card(id).is_none() {
                     return false;
-                };
-                visit.title = card_title(&root.app, card);
+                }
+                visit.title = tab.card_name(&root.app, id);
             }
             !tab.unreadable
         });
