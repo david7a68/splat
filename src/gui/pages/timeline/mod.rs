@@ -344,19 +344,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             )
             .into_any_element();
     }
-    let measure = (width - S - detail_width(width)).clamp(LIST_MEASURE, LIST_MEASURE * 2.);
-    // The filters end where the list that they filter ends.
-    page = page
-        .child(filters(root, width.min(measure), window, cx))
-        .child(kit::gap(XS));
-    let content = width.min(measure + S + detail_width(width));
-    let column = kit::EdgeColumn::new(
-        kit::edge::TIMELINE,
-        kit::edge::Side::Right,
-        detail_width(width),
-        PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
-    );
-    let side = column.width(content, cx);
     let rows = list::render(root, target, window, cx);
     let footer = list_footer(root, open.as_deref(), cx);
     let list = kit::Pane::new("timeline-list-pane").fixed();
@@ -365,10 +352,26 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(clock_repair(root, cx))
         .child(div().flex_1().min_h_0().child(rows));
     let list = list.child(rows).messages(footer);
-    let Some(id) = open else {
-        let list = div().flex_1().min_h_0().max_w(measure).child(list);
-        return page.child(list).into_any_element();
+    let with_filters = |room| {
+        page.child(filters(root, room, window, cx))
+            .child(kit::gap(XS))
     };
+    let Some(id) = open else {
+        return with_filters(width)
+            .child(div().flex_1().min_h_0().child(list))
+            .into_any_element();
+    };
+    let natural = detail_width(width);
+    let measure = (width - S - natural).clamp(LIST_MEASURE, LIST_MEASURE * 2.);
+    let page = with_filters(width.min(measure));
+    let content = width.min(measure + S + natural);
+    let column = kit::EdgeColumn::new(
+        kit::edge::TIMELINE,
+        kit::edge::Side::Right,
+        natural,
+        PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
+    );
+    let side = column.width(content, cx);
     let footer = detail_footer(root, &id, window, cx);
     kit::results::beside_editor(content - side, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);

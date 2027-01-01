@@ -542,6 +542,10 @@ content such as complete rows, visible table columns or an editor's usable heigh
 [limit](design-system.md#use-the-available-space). Temporarily cap each dimension to check that
 the test fails.
 
+For a pane that fills the page, use `shell.expect_page_edge(right, None)` with the pane's outer
+right edge. Beside Lookup, pass `Some("Resize Lookup column")` instead. Check again after closing
+the editor or panel. Two controls can line up even when both leave room for a closed panel.
+
 For an example, see [`library_search_layout`](../src/gui/pages/library/tests.rs). To compare
 its six captures side by side, run
 

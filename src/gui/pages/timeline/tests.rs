@@ -1877,7 +1877,8 @@ fn journey_form_layout() {
         shell.capture_step("timeline-hits__dated-check");
 
         shell.click("Close details");
-        let watch = "7 · Nothing stirs. The watch from the old stone bridge stays on the road at night while the harbour bells call the sailors home and the last carts make their way across the marshes to the ferry at the western watchtower.";
+        // Long enough to need more than the full page at 1920, but to fit at 3840.
+        let watch = "7 · Nothing stirs. The watch from the old stone bridge stays on the road at night while the harbour bells call the sailors home and the last carts make their way across the marshes. The guards wait until the tide turns before they light the lamps and lead the last travellers to the ferry at the western watchtower.";
         edit(shell, id, |event| event.checks[1].words = watch.into());
         shell.settle();
         let preview = shell
@@ -4331,12 +4332,13 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
         shell.update(super::close_details);
         assert_eq!(next(shell), before);
         // The list has the lane of its scroll bar.
-        let one_edge = |shell: &mut Shell| {
+        let one_edge = |shell: &mut Shell, splitter: Option<&str>| {
             let parts = ["Events", "Show one session"];
             let [list, filter] = parts.map(|part| shell.expect_unclipped(part).right());
             // Each one is measured inside its own border.
             let edges = [list + FOCUS_WIDTH, filter + HAIRLINE_WIDTH];
             assert_eq!(edges[0], edges[1], "one right edge");
+            shell.expect_page_edge(edges[0], splitter);
         };
         let above_result = |shell: &mut Shell| {
             shell.settle();
@@ -4351,7 +4353,7 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
         above_result(shell);
         shell.capture_step("timeline-head__alone");
         above_result(shell);
-        one_edge(shell);
+        one_edge(shell, None);
         shell.press("ctrl-k");
         assert!(shell.lookup_open());
         above_result(shell);
@@ -4364,7 +4366,7 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
         let tabs = menu.unwrap_or_else(|| shell.expect_unclipped("Major events"));
         assert!(search.left() > tabs.right(), "one line");
         assert_eq!(search.center().y, tabs.center().y, "one line");
-        one_edge(shell);
+        one_edge(shell, Some("Resize Lookup column"));
         let day = format!("id:timeline-add-{}", Kind::Day.word());
         let day = shell.expect_unclipped(&day);
         assert_eq!(next(shell).top(), day.top(), "one line");
