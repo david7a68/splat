@@ -2769,6 +2769,25 @@ fn data_integrity() {
     assert!(shell.read_app(|app| app.sessions.gv_selected() == Some(note.id)));
     shell.click("Session");
     shell.expect_contains("A long meeting name");
+
+    // Even with a clean draft, a running fight locks the destination.
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(Page::Sessions);
+    fs::rename(&moved, &folder).unwrap();
+    shell.refresh_sessions();
+    assert!(!shell.read_app(|app| app.sessions.busy_with_edit()));
+    shell.expect_no_target("Edit session folder", "the fight locks Campaign settings");
+    shell.expect_unclipped("View session folder settings");
+    shell.capture_step("data-integrity__12-view-session-folder");
+    shell.click("View session folder settings");
+    shell.expect_contains("Pause the fight to change the folder");
+    shell.expect_unclipped("Session folder");
+    assert!(
+        !shell
+            .focused_names()
+            .iter()
+            .any(|name| name == "Session folder")
+    );
 }
 #[test]
 fn repair_an_npc_at_its_missing_stat_block_in_library() {

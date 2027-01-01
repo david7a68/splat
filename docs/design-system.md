@@ -4983,7 +4983,8 @@ open its Session page. Leave **Resume session** undecided and keep the chosen le
 Show **Hide comparison** only while the two versions are on screen.
 While Splat cannot list the session folder, hide the last scan’s file warnings, links and
 choices. Keep the open note, its name above the editor, its caret and the second editor if it was open.
-If a draft blocks a folder change, an available link to Campaign says **View session folder settings**.
+While Campaign locks the session folder, an available link to it says **View session folder settings**.
+Only **Edit session folder** puts the keyboard in the field.
 When the folder disappears with the note, name the folder to restore. Keep the destination locked and offer
 **Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
 writing. If it changed, show the two versions for a choice. Only the same campaign
