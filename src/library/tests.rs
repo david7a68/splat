@@ -3090,6 +3090,48 @@ fn library_checks_every_registered_copy_before_separating_a_campaign_note() {
 }
 
 #[test]
+fn library_names_the_roster_that_will_need_a_replacement() {
+    let mut bench = Bench::new(&[]);
+    let text = note_text("Night Watch", "creature", None);
+    let id = note_id(&text).unwrap();
+    let rule = patch_fields(&rule("Gate"), &[("splat_id", Some(id.to_string().into()))]).unwrap();
+    let meet = Uuid::new_v4();
+    let fields = format!(
+        "splat_id: {meet}\nsplat_kind: encounter\nsplat_name: Patrol\nsplat_encounter: {{roster: [{{key: actor_one, creature: {{id: {id}}}, side: enemies, controller: {{kind: manual, role: gm}}}}]}}\n"
+    );
+    let fight = content::formats::fixture("Patrol.md", &fields, "").unwrap();
+    for (path, words) in [
+        ("Watch.md", &text),
+        ("Gate.md", &rule),
+        ("Patrol.md", &fight),
+    ] {
+        outside::create(bench.campaign.path.join(path), words).unwrap();
+    }
+    bench.watch();
+    bench.open("Watch.md");
+    let choices = bench.library.repairs();
+    let help = |path: &str| {
+        choices
+            .iter()
+            .find(|choice| choice.target == path)
+            .unwrap()
+            .help
+            .as_deref()
+            .unwrap()
+    };
+    let warning = help("Watch.md");
+    assert!(
+        warning.contains("Gate.md") && warning.contains("Patrol") && warning.contains("Replace"),
+        "{warning}"
+    );
+    let safe = help("Gate.md");
+    assert!(
+        safe.contains("Watch.md") && safe.contains("Patrol") && !safe.contains("Replace"),
+        "{safe}"
+    );
+}
+
+#[test]
 fn two_files_with_one_id_become_two_entries() {
     let mut bench = Bench::new(&["Wolf", "Ash"]);
     let text = bench.read("Wolf.md");

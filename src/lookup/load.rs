@@ -25,7 +25,7 @@ pub(super) struct Tables {
     pub id_files: imbl::HashMap<Uuid, Vec<usize>>,
     pub spells: imbl::Vector<usize>,
     /// Encounters affected by each pending ID repair. Built only for IDs with copies.
-    pub repair_users: imbl::HashMap<Uuid, Vec<usize>>,
+    pub repair_users: imbl::HashMap<Uuid, crate::library::RepairUsers>,
     pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: imbl::OrdMap<String, Vec<usize>>,
@@ -50,10 +50,7 @@ impl Tables {
             "encounter" if !index.duplicate_world.is_empty() => {
                 for id in crate::library::encounter_targets(entry) {
                     if index.world_copies(id).is_some() {
-                        let users = self.repair_users.entry(id).or_default();
-                        if users.last() != Some(&at) {
-                            users.push(at);
-                        }
+                        self.repair_users.entry(id).or_default().add(id, entry);
                     }
                 }
             }
@@ -1256,11 +1253,10 @@ impl ContentIndex {
                 if needs != requirements(&old.entry)? {
                     return None;
                 }
-                // Roster NPCs can change without changing the requirements.
+                // Roster roles can change without changing the requirements.
                 if kind == "encounter"
                     && !self.duplicate_world.is_empty()
-                    && !crate::library::encounter_targets(&old.entry)
-                        .eq(crate::library::encounter_targets(&entry))
+                    && !crate::library::roster(&old.entry).eq(crate::library::roster(&entry))
                 {
                     return None;
                 }

@@ -580,11 +580,7 @@ fn duplicate_repairs(
                 let help = match copies {
                     [a, b] => {
                         let kept = if a.path() == copy.path() { b } else { a };
-                        if users.is_empty() || kept.kind() != copy.kind() {
-                            format!("{} keeps the ID.", kept.path())
-                        } else {
-                            crate::world::duplicate_consequence(&users, kept.short_path(), at == 0)
-                        }
+                        users.consequence(kept.short_path(), kept.kind(), at == 0)
                     }
                     _ => crate::world::remaining_copies(count),
                 };

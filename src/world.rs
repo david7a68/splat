@@ -2219,16 +2219,6 @@ pub fn remaining_copies(count: usize) -> String {
     format!("{} files will still share the ID.", count - 1)
 }
 
-/// What the encounters that use one of two files do after the other gets a new identity.
-pub fn duplicate_consequence(users: &[String], remaining: &str, keeps: bool) -> String {
-    let names = crate::library::name_list(users);
-    match (keeps, users.len()) {
-        (true, 1) => format!("{names} keeps {remaining}."),
-        (true, _) => format!("{names} keep {remaining}."),
-        (false, _) => format!("{names} will then use {remaining}."),
-    }
-}
-
 pub fn new_identity(
     texts: &texts::Texts,
     campaign: &Campaign,

@@ -2622,7 +2622,9 @@ Use the shortest distinct end of the path in the accessible name, such as
 file that Splat opened.
 
 Say which file keeps the ID or key. When a specific encounter uses the ID, name it
-(`Ash Watch keeps Rook.md.`). With more than two copies, give the number that will still share
+(`Ash Watch keeps Rook.md.`). If the ID will no longer name a creature, tell the DM to use
+`Replace` in each affected encounter. If only the NPC link loses its World note, say so.
+Its stat block stays. With more than two copies, give the number that will still share
 the ID after each change. Keep the next choices in view. Library shows the repair under the
 reader in a section the DM can fold while comparing files. For a copied folder it also offers
 `Make all <N> files in <folder>/ separate entries`. Links between the files in that set follow them.

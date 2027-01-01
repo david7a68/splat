@@ -225,14 +225,82 @@ struct SameName {
     ends: HashMap<usize, String>,
 }
 
-fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+pub(crate) fn roster(encounter: &Entry) -> impl Iterator<Item = &serde_yaml_ng::Value> {
     encounter
         .fields
         .get("splat_encounter")
         .and_then(|setup| setup["roster"].as_sequence())
         .into_iter()
         .flatten()
-        .filter_map(|slot| content::encounter_group::npc_id(slot.as_mapping()?))
+}
+
+fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    roster(encounter).filter_map(|slot| content::encounter_group::npc_id(slot.as_mapping()?))
+}
+
+/// An NPC slot can keep its stat block even if the World note loses its ID.
+/// Replace is for a lost creature reference, never the NPC's identity alone.
+#[derive(Clone, Default)]
+pub struct RepairUsers {
+    encounters: BTreeSet<String>,
+    creatures: BTreeSet<String>,
+    npcs: BTreeSet<String>,
+}
+
+impl RepairUsers {
+    pub(crate) fn add(&mut self, id: Uuid, encounter: &Entry) {
+        self.encounters.insert(encounter.name.clone());
+        if roster(encounter).any(|slot| {
+            slot["creature"]["id"]
+                .as_str()
+                .and_then(|word| Uuid::parse_str(word).ok())
+                == Some(id)
+        }) {
+            self.creatures.insert(encounter.name.clone());
+        }
+        if roster_npcs(encounter).any(|npc| npc == id) {
+            self.npcs.insert(encounter.name.clone());
+        }
+    }
+
+    pub fn consequence(&self, remaining: &str, kind: &str, keeps: bool) -> String {
+        let list = |names: &BTreeSet<String>| {
+            let shown = names
+                .iter()
+                .take(LISTED_NAMES)
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            match names.len() - shown.len() {
+                0 => name_list(&shown),
+                extra => format!("{} and {extra} more", shown.join(", ")),
+            }
+        };
+        let replace = kind != "creature" && !self.creatures.is_empty();
+        let lost_npc = kind != "world" && !self.npcs.is_empty();
+        if replace || lost_npc {
+            let mut words = format!("{remaining} keeps the ID.");
+            if replace {
+                words.push_str(&format!(
+                    " Use Replace in {} to choose a creature.",
+                    list(&self.creatures)
+                ));
+            }
+            if lost_npc {
+                words.push_str(&format!(
+                    " The NPC link in {} will no longer point to a World note.",
+                    list(&self.npcs)
+                ));
+            }
+            return words;
+        }
+        let names = list(&self.encounters);
+        match (keeps, self.encounters.len()) {
+            (_, 0) => format!("{remaining} keeps the ID."),
+            (true, 1) => format!("{names} keeps {remaining}."),
+            (true, _) => format!("{names} keep {remaining}."),
+            (false, _) => format!("{names} will then use {remaining}."),
+        }
+    }
 }
 
 /// The IDs of required entries and NPCs named by the roster.
@@ -1242,13 +1310,14 @@ impl Loaded {
                 [a, b] => {
                     let other = if position == 0 { *b } else { *a };
                     let remaining = name(other);
-                    let users = self.encounters_of(&[file]);
-                    if !same_id {
-                        format!("{remaining} keeps the key.")
-                    } else if users.is_empty() || entry(file)?.kind != entry(other)?.kind {
-                        format!("{remaining} keeps the ID.")
+                    if same_id {
+                        self.encounters_of(file).consequence(
+                            &remaining,
+                            &entry(other)?.kind,
+                            position == 0,
+                        )
                     } else {
-                        crate::world::duplicate_consequence(&users, &remaining, position == 0)
+                        format!("{remaining} keeps the key.")
                     }
                 }
                 _ if same_id => crate::world::remaining_copies(files.len()),
@@ -1320,25 +1389,23 @@ impl Loaded {
         self.doubled.keys().copied().filter(own).collect()
     }
 
-    /// The other encounters that use one of these entries.
-    fn encounters_of(&self, copied: &[usize]) -> Vec<String> {
-        let mut names = BTreeSet::new();
-        for entry in copied
+    fn encounters_of(&self, file: usize) -> RepairUsers {
+        let Some(entry) = &self.notes[file].entry else {
+            return RepairUsers::default();
+        };
+        let id = entry.id.to_string();
+        let users = self
+            .at(What::Needs, &id)
             .iter()
-            .filter_map(|&at| self.notes[at].entry.as_ref())
-        {
-            let id = entry.id.to_string();
-            let users = self
-                .at(What::Needs, &id)
-                .iter()
-                .chain(self.at(What::RosterNpc, &id));
-            let users = users.filter(|user| copied.binary_search(user).is_err());
-            let users = users.filter_map(|&user| self.notes[user].entry.as_ref());
-            let users =
-                users.filter(|user| user.kind == "encounter" && encounter_uses_entry(user, entry));
-            names.extend(users.map(|user| user.name.clone()));
+            .chain(self.at(What::RosterNpc, &id));
+        let users = users
+            .filter(|&&at| at != file)
+            .filter_map(|&at| self.notes[at].entry.as_ref());
+        let mut affected = RepairUsers::default();
+        for user in users.filter(|user| user.kind == "encounter") {
+            affected.add(entry.id, user);
         }
-        names.into_iter().collect()
+        affected
     }
 }
 
