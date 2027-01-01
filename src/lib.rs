@@ -1469,7 +1469,11 @@ impl Splat {
         self.page = Page::World;
     }
 
-    fn open_written(&mut self, place: lookup::WrittenIn, excerpt: Option<&lookup::Excerpt>) -> bool {
+    fn open_written(
+        &mut self,
+        place: lookup::WrittenIn,
+        excerpt: Option<&lookup::Excerpt>,
+    ) -> bool {
         match place {
             lookup::WrittenIn::Session(id) => {
                 self.open_session(id);

@@ -466,8 +466,12 @@ fn a_search_by_keys_and_the_way_back() {
     // North is now open. The lone Reed Ford still needs its folder.
     shell.click("id:lookup-recent-open");
     for (width, height) in [
-        (960., 640.), (960., 1080.), (1920., 1080.),
-        (1920., 2160.), (3840., 2160.), (1200., 800.),
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
     ] {
         shell.resize(width, height);
         shell.settle();

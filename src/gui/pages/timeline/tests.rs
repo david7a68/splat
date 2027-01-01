@@ -1597,14 +1597,21 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
         shell.expect_unclipped(button);
         shell.click("id:lookup-open");
         shell.settle();
-        assert_eq!((shell.page(), shell.lookup_open()), (page, false), "{button}");
+        assert_eq!(
+            (shell.page(), shell.lookup_open()),
+            (page, false),
+            "{button}"
+        );
         shell.press("ctrl-k");
         shell.type_text("Moonbeam");
         shell.expect_entry("Moonbeam", "another search");
         shell.click("Close Lookup");
         shell.click("id:nav-back");
         shell.settle();
-        assert_eq!((shell.page(), shell.lookup_open()), (crate::Page::World, true));
+        assert_eq!(
+            (shell.page(), shell.lookup_open()),
+            (crate::Page::World, true)
+        );
         assert_eq!(shell.lookup_query(), words);
         assert_eq!(shell.read_app(|app| app.lookup.visit()), Some(visit));
         shell.click("Close Lookup");

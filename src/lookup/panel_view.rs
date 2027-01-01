@@ -1161,24 +1161,29 @@ impl Lookup {
             }
         }
         let titles: Vec<_> = found.iter().map(|(_, title, _)| title.clone()).collect();
-        found.into_iter().map(|(place, title, to)| {
-            let shared = titles.iter().filter(|other| **other == title).count() > 1;
-            let detail = match (to, &self.index) {
-                (Showing::Entry(at), Some(index)) => {
-                    let item = &index.items[at];
-                    if item.duplicate_identity.is_some() || item.creature_file.is_some() {
-                        Some(index.result_detail(at))
-                    } else if let Some(folder) = index.shared_folder(at) {
-                        Some(format!("{folder} · {}", index.result_detail(at)))
-                    } else {
-                        shared.then(|| index.result_detail(at))
+        found
+            .into_iter()
+            .map(|(place, title, to)| {
+                let shared = titles.iter().filter(|other| **other == title).count() > 1;
+                let detail = match (to, &self.index) {
+                    (Showing::Entry(at), Some(index)) => {
+                        let item = &index.items[at];
+                        if item.duplicate_identity.is_some() || item.creature_file.is_some() {
+                            Some(index.result_detail(at))
+                        } else if let Some(folder) = index.shared_folder(at) {
+                            Some(format!("{folder} · {}", index.result_detail(at)))
+                        } else {
+                            shared.then(|| index.result_detail(at))
+                        }
                     }
-                }
-                (Showing::Written(at), _) if shared => Some(self.here.written.notes[at].detail.clone()),
-                _ => None,
-            };
-            (place, title, detail)
-        }).collect()
+                    (Showing::Written(at), _) if shared => {
+                        Some(self.here.written.notes[at].detail.clone())
+                    }
+                    _ => None,
+                };
+                (place, title, detail)
+            })
+            .collect()
     }
 
     fn kept_here(&self) -> &[Kept] {
@@ -2123,7 +2128,9 @@ impl Lookup {
     pub fn take_generated(&mut self) -> Option<OpenCard<GeneratedCard>> {
         let card = self.npc.take()?;
         self.here.npc_shown = false;
-        self.here.trail.retain_mut(|visit| visit.shown != Shown::Card);
+        self.here
+            .trail
+            .retain_mut(|visit| visit.shown != Shown::Card);
         Some(card)
     }
 

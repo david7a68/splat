@@ -2567,7 +2567,11 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
     lookup.refresh_matches();
     marked(&lookup);
     lookup.go(Step::Back);
-    assert_eq!(lookup.visit(), Some(before), "expansion did not add a visit");
+    assert_eq!(
+        lookup.visit(),
+        Some(before),
+        "expansion did not add a visit"
+    );
     lookup.refresh_matches();
     // The heading goes. The note stays open, and the next press names the note alone.
     put(dir.path(), "Gate.md", "# Gate\n\nThe floodgate rusts.\n");
@@ -3882,25 +3886,40 @@ fn a_moved_note_has_one_place_in_recent() {
     std::fs::rename(dir.path().join("Harper.md"), dir.path().join(moved)).unwrap();
     lookup.take_index(load(&campaign));
     let recent = |lookup: &Lookup| {
-        lookup.recent().into_iter().map(|(place, ..)| {
-            let Shown::Entry(file) = place else { panic!("a file visit") };
-            file.path
-        }).collect::<Vec<_>>()
+        lookup
+            .recent()
+            .into_iter()
+            .map(|(place, ..)| {
+                let Shown::Entry(file) = place else {
+                    panic!("a file visit")
+                };
+                file.path
+            })
+            .collect::<Vec<_>>()
     };
     assert_eq!(lookup.current_id(), Some(id));
-    assert_eq!(recent(&lookup), ["Wolf copy.md", "Wolf.md", "Pier.md", "Bay.md"]);
+    assert_eq!(
+        recent(&lookup),
+        ["Wolf copy.md", "Wolf.md", "Pier.md", "Bay.md"]
+    );
     // The UI state can also contain a visit from before the move.
     lookup.restore_recent(&old);
     lookup.search_for("Harper");
     assert!(lookup.accept_search());
     open(&mut lookup, "Pier.md");
-    assert_eq!(recent(&lookup), [moved, "Wolf copy.md", "Wolf.md", "Bay.md"]);
+    assert_eq!(
+        recent(&lookup),
+        [moved, "Wolf copy.md", "Wolf.md", "Bay.md"]
+    );
     let saved = lookup.recent_to_keep();
     assert_eq!(saved[&campaign.id].len(), 5);
     assert_eq!(saved[&campaign.id][1], Kept::Entry(id, moved.into()));
     let mut reopened = lookup_in(load(&campaign), &campaign);
     reopened.restore_recent(&saved);
-    assert_eq!(recent(&reopened), ["Pier.md", moved, "Wolf copy.md", "Wolf.md", "Bay.md"]);
+    assert_eq!(
+        recent(&reopened),
+        ["Pier.md", moved, "Wolf copy.md", "Wolf.md", "Bay.md"]
+    );
 }
 
 /// More notes than one frame may read, so each answer comes later.
