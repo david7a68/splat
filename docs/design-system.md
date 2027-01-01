@@ -1730,6 +1730,8 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - After a fight ends, each unfinished participant note, effect and new creature opens **Review draft**.
   Its row names the fight and the participant or new creature. After **Close fight**, the first words
   identify a note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
+  When the file is unavailable, say so and keep the fight ID. Show the title of the Timeline event
+  if exactly one event has that ID.
   Copy, Discard and Undo leave the fight and its Log unchanged, even after a later fight or rest.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under

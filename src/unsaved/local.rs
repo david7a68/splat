@@ -312,9 +312,22 @@ impl Splat {
                     .with_id(id)
                     .next()
                     .map(|fight| fight.encounter.clone());
-                let owner = owner.unwrap_or_else(|| id.to_string());
+                let owner = owner.unwrap_or_else(|| self.unlisted_fight(id));
                 rows.push(fight_draft(key, format!("{title} · {owner}")));
             }
+        }
+    }
+
+    /// A Timeline title is a clue only when one event names this exact fight.
+    /// Keep the ID even when several fights share that title.
+    fn unlisted_fight(&self, id: Uuid) -> String {
+        let mut events = self.timeline.of_run(id);
+        let name = events.next().map(|(_, event)| event.title.trim());
+        match name {
+            Some(name) if !name.is_empty() && events.next().is_none() => {
+                format!("{name} · Fight file unavailable · {id}")
+            }
+            _ => format!("Fight file unavailable · {id}"),
         }
     }
 
