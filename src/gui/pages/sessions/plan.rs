@@ -1442,7 +1442,7 @@ fn scene_field(
             match crate::gui::links::picked_scene(root, pick, session, typed) {
                 Ok(words) => root.app.sessions.type_scene(session, words),
                 Err(why) if !why.is_empty() => {
-                    return kit::Answer::Refused(why);
+                    return kit::Answer::Refused(why.into());
                 }
                 Err(_) => {}
             }
