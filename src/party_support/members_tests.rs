@@ -550,6 +550,12 @@ fn an_outside_change_stays_until_the_dm_chooses() {
         party.save_state().unwrap().conflict,
         "the old edit still waits"
     );
+    let config = tempfile::tempdir().unwrap();
+    let history = splat_campaign::history::broken(config.path(), root.path());
+    party.keep_edits();
+    assert!(party.acts.refusal().unwrap().contains("history.sqlite"));
+    assert!(party.save_state().unwrap().conflict, "the choice stays");
+    drop(history);
     party.keep_edits();
     // The note changes once more after the choice: that change shows before Save.
     let outside = outside.replace("value: 17", "value: 19");

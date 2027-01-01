@@ -3193,6 +3193,17 @@ mod tests {
             run.redo();
             assert_eq!(read(), stepped);
         }
+        // Undo waits while the history cannot keep the words that it takes.
+        let config = tempfile::tempdir().unwrap();
+        let history = splat_campaign::history::broken(config.path(), dir.path());
+        let step = run.next_step(false).unwrap().id;
+        let why = run.take_action(step).unwrap();
+        assert!(why.contains("history.sqlite"), "{why}");
+        assert_eq!(read(), stepped);
+        drop(history);
+        assert_eq!(run.take_action(step), None);
+        assert_eq!(read(), foreign);
+        run.redo();
         // A step that rolls: its dice are part of what Redo puts back.
         run.play(Command::Condition(0, "Fire Breath recharge 5-6".into()));
         run.play(Command::Counter(0, 1, Move::Recharge));

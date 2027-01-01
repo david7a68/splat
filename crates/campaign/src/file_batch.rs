@@ -236,42 +236,38 @@ fn one_file(refusal: Refusal) -> Refusal {
     }
 }
 
-/// What an action does with the words that it takes away, before it takes them.
+/// Where the words of an action are when it takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Loss {
-    /// The history keeps them. An ordinary save goes on when it cannot, and the DM hears of the
-    /// fault. A removal for good stops.
-    Keep,
-    /// The history keeps them, or the action stops: an Undo, or a chosen overwrite.
-    KeepOrStop,
+    Kept,
     /// The same bytes are in another file.
     Copied,
 }
 
-impl Loss {
-    fn keep(self, old: &[Old<'_>], for_good: bool) -> Result<(), FileFault> {
-        match (self, history::keep(old)) {
-            (Self::Keep, Err(_)) if !for_good => Ok(()),
-            (_, kept) => kept,
-        }
+/// The history keeps the words that an action takes. When it cannot, an ordinary save goes on and
+/// the DM hears of the fault. A removal for good stops, and so does each act in `or_stop`.
+fn keep(old: &[Old<'_>], for_good: bool) -> Result<(), FileFault> {
+    match history::keep(old) {
+        Err(_) if !for_good && !history::stops() => Ok(()),
+        kept => kept,
     }
 }
 
 pub fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
-    replace(path, expected.into(), Some(after), None, Loss::Keep).map(drop)
+    replace(path, expected.into(), Some(after), None, Loss::Kept).map(drop)
 }
 
 pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
-    replace(path, Seen::Print(seen), Some(after), None, Loss::Keep).map(drop)
+    replace(path, Seen::Print(seen), Some(after), None, Loss::Kept).map(drop)
 }
 
 /// The DM chose to replace the version that they saw.
 pub fn overwrite_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
-    replace(path, Seen::Print(seen), Some(after), None, Loss::KeepOrStop).map(drop)
+    history::or_stop(|| replace_seen(path, seen, after))
 }
 
 pub fn remove_read(path: &Path, read: &[u8]) -> Written<Vec<u8>> {
-    replace(path, Seen::Bytes(read), None, None, Loss::Keep)
+    replace(path, Seen::Bytes(read), None, None, Loss::Kept)
 }
 
 /// The last step of a move by copy: `copy` has the same bytes, whole. The earlier versions go with
@@ -290,7 +286,7 @@ pub fn read_for_removal(path: &Path, seen: &Print) -> Written<Vec<u8>> {
 /// Take back a file that Splat just made, while it holds what Splat wrote. To delete saved words,
 /// use `NoteDeletion`.
 pub fn remove_untouched_creation(path: &Path, written: &Print) -> Written {
-    replace(path, Seen::Print(written), None, None, Loss::Keep).map(drop)
+    replace(path, Seen::Print(written), None, None, Loss::Kept).map(drop)
 }
 
 /// A file in the Trash that can go back to its place.
@@ -337,7 +333,7 @@ pub fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option<
     seen.check(path).map_err(one_file)?;
     let slot = bin.slot(path).map_err(|e| Refusal::io(Act::Trash, e))?;
     let into = slot.as_ref().map(|slot| slot.file.as_path());
-    if let Err(refusal) = replace(path, seen, None, into, Loss::Keep) {
+    if let Err(refusal) = replace(path, seen, None, into, Loss::Kept) {
         slot.iter().for_each(trash::Slot::forget);
         return Err(refusal);
     }
@@ -443,18 +439,15 @@ fn replace(
 ) -> Result<Vec<u8>, Refusal> {
     let (before, staged) = stage(path, expected, after).map_err(one_file)?;
     // A recording is too large to read, and a new file takes nothing.
-    if loss != Loss::Copied && matches!(expected, Seen::Bytes(_) | Seen::Print(_)) {
+    if loss == Loss::Kept && matches!(expected, Seen::Bytes(_) | Seen::Print(_)) {
         let before = before.as_slice();
         let for_good = after.is_none() && into.is_none();
-        loss.keep(
-            &[Old {
-                path,
-                before,
-                after,
-            }],
-            for_good,
-        )
-        .map_err(Refusal::NotKept)?;
+        let old = Old {
+            path,
+            before,
+            after,
+        };
+        keep(&[old], for_good).map_err(Refusal::NotKept)?;
     }
     let held = commit(path, expected, staged, into).map_err(one_file)?;
     completed(path);
@@ -589,7 +582,7 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
             })
         });
         let back = back.collect::<Result<Vec<_>, String>>()?;
-        apply_into(&back, &mut [], folder, Loss::KeepOrStop)
+        history::or_stop(|| apply_into(&back, &mut [], folder))
     }
 }
 
@@ -729,7 +722,7 @@ impl NoteDeletion {
                 });
                 Ok(())
             });
-        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots, None, Loss::Keep)) {
+        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots, None)) {
             // Keep the Trash record if a rollback could not put the file back.
             for reservation in slots {
                 if let Some(slot) = reservation.slot
@@ -807,7 +800,7 @@ impl DeletedNote {
                 after: note.before.clone(),
             },
         );
-        apply_into(&edits, &mut [], None, Loss::KeepOrStop)?;
+        history::or_stop(|| apply_into(&edits, &mut [], None))?;
         self.clear_trash();
         Ok(())
     }
@@ -848,7 +841,7 @@ impl FileAct<String, String> {
         let back = Some(file.before.as_bytes());
         Some(now.and_then(|now| {
             let now = now.as_deref().into();
-            replace(path, now, back, None, Loss::KeepOrStop).map(drop)
+            history::or_stop(|| replace(path, now, back, None, Loss::Kept)).map(drop)
         }))
     }
 }
@@ -879,7 +872,7 @@ impl FileAct<Option<String>, String> {
 
 /// All of the files, or none of them.
 pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
-    apply_into(changes, &mut [], None, Loss::Keep)
+    apply_into(changes, &mut [], None)
 }
 
 struct Reservation {
@@ -892,7 +885,6 @@ fn apply_into<B: FileBytes, A: FileBytes>(
     changes: &[Change<B, A>],
     slots: &mut [Reservation],
     folder: Option<&Path>,
-    loss: Loss,
 ) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     let mut files = Vec::new();
@@ -926,7 +918,7 @@ fn apply_into<B: FileBytes, A: FileBytes>(
         let goes = change.before.bytes().is_some() && change.after.bytes().is_none();
         goes && trash.is_none() && !moved.contains_key(change.path.as_path())
     });
-    loss.keep(&old.collect::<Vec<_>>(), for_good)
+    keep(&old.collect::<Vec<_>>(), for_good)
         .map_err(|fault| format!("Nothing changed. {}", fault.message()))?;
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
         let reservation = index.checked_sub(start).map(|at| &mut slots[at]);

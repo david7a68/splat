@@ -9,6 +9,7 @@ use crate::encounter_settings::{
     save_folder,
 };
 use splat::content::layout::FlagKind;
+use splat_campaign::history;
 use splat_content::recovery::{Drafts, Kind};
 use splat_content_ui::requests::Ask;
 
@@ -992,6 +993,16 @@ impl Encounters {
             return;
         };
         let options = &snapshot.options;
+        if let NoteAct::KeepMine(kind) = act {
+            let rule = options.initiative_source().filter(|_| kind.is_none());
+            for file in [Some(&*snapshot.campaign_path), rule].into_iter().flatten() {
+                if let Err(why) = history::keep_first(&active.path.join(file)) {
+                    let form = kind.map_or(RULES, CombatFolder::label);
+                    self.settings.failed.insert(form, why);
+                    return;
+                }
+            }
+        }
         match act {
             NoteAct::MoveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(true)),
             NoteAct::LeaveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(false)),

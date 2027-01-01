@@ -1944,11 +1944,20 @@ impl Reader {
         let Some(at) = self.open_at(field) else {
             return;
         };
-        let draft = &mut self.fields[at];
-        if let FieldState::Conflict(theirs) = std::mem::take(&mut draft.state) {
-            draft.start = theirs;
-            self.save_field(field);
+        let FieldState::Conflict(theirs) = self.fields[at].state.clone() else {
+            return;
+        };
+        if let (Some(campaign), Some(index)) = (&self.campaign, &self.index)
+            && let Some(note) = index.position(self.fields[at].note)
+            && let path = campaign.path.join(&index.items[note].entry.path)
+            && let Err(why) = splat_campaign::history::keep_first(&path)
+        {
+            self.acts.refuse(why);
+            return;
         }
+        let draft = &mut self.fields[at];
+        (draft.start, draft.state) = (theirs, FieldState::Idle);
+        self.save_field(field);
     }
 
     /// Saves a word from the menu of a value. The word that the note has changes nothing.

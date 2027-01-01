@@ -18,3 +18,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [features]
 test-support = []
+
+[dev-dependencies]
+splat-campaign = { path = "../campaign", features = ["test-support"] }

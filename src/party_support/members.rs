@@ -955,6 +955,14 @@ impl ByHand {
 
     /// The DM saw the note as it is in `read`. Save meets a change after that.
     pub fn keep_edits(&mut self) {
+        let of = self.form.as_ref().and_then(|draft| draft.of.as_ref());
+        if let Some(now) = of.and_then(|(id, ..)| self.member(*id))
+            && let Some((_, root)) = &self.root
+            && let Err(why) = splat_campaign::history::keep_first(&root.join(&now.path))
+        {
+            self.acts.refuse(why);
+            return;
+        }
         let Some(mut old) = self.form.take() else {
             return;
         };

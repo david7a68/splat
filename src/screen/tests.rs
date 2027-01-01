@@ -816,7 +816,16 @@ fn a_write_keeps_a_change_from_outside() {
     let name = "The ferryman’s promise";
     desk.screen.rename_grid("table", name).unwrap();
     desk.move_to("party", 0, 8).unwrap();
-    assert_eq!(desk.undo(&format!("Renamed “{name}”.")), None);
+    let (renamed, before) = (format!("Renamed “{name}”."), desk.disk());
+    let config = tempfile::tempdir().unwrap();
+    let history = splat_campaign::history::broken(config.path(), desk.folder.path());
+    let why = desk
+        .undo(&renamed)
+        .expect("the history cannot keep the name");
+    assert!(why.contains("history.sqlite"), "{why}");
+    assert_eq!(desk.disk(), before);
+    drop(history);
+    assert_eq!(desk.undo(&renamed), None);
     let before = desk.disk();
     assert_eq!(desk.screen.tile(&desk.key("party")).unwrap().place.row, 8);
     let redo = desk.screen.acts.next(true).unwrap();
