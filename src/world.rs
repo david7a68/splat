@@ -1558,12 +1558,12 @@ pub fn create_made(
     create_placed(campaign, None, None, name, kind, details).map_err(Into::into)
 }
 
-/// Checks that a made note is still at its place, as Splat wrote it.
+/// Check every created note before Undo changes its host or removes its placement.
 pub fn made_unchanged(root: &Path, made: &MadeNote) -> Result<(), String> {
     if note_path(root, &made.relative)? != made.act.files()[0].path {
         return Err(batch::Refusal::Changed.words(Path::new(&made.relative)));
     }
-    made.act.verify()
+    made.act.verify_undo()
 }
 
 #[derive(Debug, PartialEq, Eq)]
