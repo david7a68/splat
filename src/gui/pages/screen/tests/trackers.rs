@@ -765,6 +765,32 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     assert!(file.read_to_string().unwrap().contains("Enter room"));
     shell.click("Undo add “Quick actions”");
     file.expect_bytes(empty.as_bytes(), "Undo");
+
+    // Add tile here supplies a cell to the same form. This one sits below
+    // every position that automatic placement would use on an empty grid.
+    shell.update(|root, window, cx| {
+        super::super::arrange::add(
+            root, "table", Some(Kind::QuickActions(Vec::new())), Some((7, 4)), window, cx,
+        );
+    });
+    shell.click_through(&[
+        "Enter room · Elapsed race time +10",
+        "Reach Kitchens seal · Elapsed race time +10",
+    ]);
+    let mut shell = shell.reopen(name);
+    shell.expect_index();
+    shell.open_draft("Table · New quick actions tile · column 8, row 5 · DM screen");
+    file.expect_bytes(empty.as_bytes(), "recovery waits for Save");
+    shell.click("Save actions");
+    let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+    let tile = &saved["grids"][0]["tiles"][0];
+    assert_eq!(tile["row"], 4, "the chosen row survives a restart");
+    assert_eq!(tile["col"], 7);
+    let actions = &tile["tabs"][0]["actions"];
+    assert_eq!(actions[0]["label"], "Enter room");
+    assert_eq!(actions[1]["label"], "Reach Kitchens seal");
+    shell.click("Undo add “Quick actions”");
+    file.expect_bytes(empty.as_bytes(), "Undo of the resumed tile");
 }
 
 #[test]

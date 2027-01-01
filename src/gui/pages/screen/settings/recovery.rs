@@ -30,6 +30,13 @@ fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
         Field::NewGrid(_) => "New grid".to_owned(),
         Field::NewSection(_) => "New section tile".to_owned(),
         Field::NewQuick(_) => "New quick actions tile".to_owned(),
+        Field::NewAt(_, kind, (col, row)) => {
+            let name = match kind {
+                SettingsKind::QuickActions => "New quick actions tile",
+                SettingsKind::Section => "New section tile",
+            };
+            format!("{name} · column {}, row {}", col + 1, row + 1)
+        }
         Field::AddSection(_, tile) => {
             let (words, tile) = place(tile);
             gone = tile.is_none().then_some(NO_TILE);

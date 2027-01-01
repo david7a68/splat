@@ -749,6 +749,14 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     let small = "This tile needs at least 3 columns and 2 rows.";
     shell.expect_painted(small, "why");
     file.expect_bytes(narrow.as_bytes(), "it goes to no other place");
+    // Escape parks the refused heading. Reopening it must still check the gap.
+    shell.press("escape");
+    shell.update_and_notify(SplatRoot::checkpoint);
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Table · New section tile");
+    shell.click("Save section");
+    file.expect_bytes(narrow.as_bytes(), "a resumed section cannot move to a free row");
+    shell.expect_painted(small, "the same placement rule applies after recovery");
     shell.click("Cancel");
     point(&mut shell);
     shell.click("Add tile here");

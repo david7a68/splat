@@ -6151,6 +6151,9 @@ write names its target and changes the newest valid layout; a target that is gon
     Section asks for a heading and Quick actions for its actions first. Cancel leaves the grid as it was.
     The new tile gets the keyboard. A free cell under the pointer shows `Add tile here` with the same menu
     as `Add tile`. The tile goes there. An empty grid shows it at the top.
+    A new Section or Quick actions draft keeps the chosen cell through a restart. The draft menu
+    names its column and row. If the cell no longer fits, Save keeps the draft open. Escape keeps
+    it for a retry after making room. Drafts without a chosen cell still use automatic placement.
   - **Grids.** `Add grid` asks for the name, with `Grid N` filled in, and adds nothing before the DM confirms.
     `⋯` holds `Rename…`, `Duplicate grid`, `Move left`, `Move right` and `Remove grid`. The last grid cannot be
     removed (`A DM screen has at least one grid.`). A right-click, Shift+F10 or the Menu key on the name of a grid
