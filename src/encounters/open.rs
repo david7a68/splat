@@ -148,6 +148,9 @@ impl Open {
                 let start = at.unwrap_or(groups.len());
                 let end = start + usize::from(at.is_some());
                 other.group = groups.splice(start..end, other.group.take()).next();
+                if at.is_none() {
+                    draft.order_groups();
+                }
             }
             _ => return Err("Open the original note first.".into()),
         }

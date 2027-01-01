@@ -1617,6 +1617,10 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 Editor::Owned => {
                     assert!(desk.draft().groups.is_empty());
                     desk.draft().name = "Pit".into();
+                    if !returned {
+                        desk.page.start_owned_group(None);
+                        desk.group().name = "Later".into();
+                    }
                 }
                 _ => assert!(!desk.page.editor_open()),
             }
@@ -1624,6 +1628,9 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 desk.write(path, &original);
             }
             assert_eq!(desk.undo(&format!("Undo remove {name}")), None);
+            if editor == Editor::Owned && !returned {
+                assert_eq!(desk.group_names(), ["Rivals", "Later"]);
+            }
             assert_eq!(editor.words(&mut desk), "My words");
             if editor == Editor::Owned {
                 assert_eq!(desk.draft().name, "Pit", "the other edit stays");
