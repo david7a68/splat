@@ -1124,11 +1124,10 @@ fn line(
             .blocked(blocked)
             .on_click(act(cx, action))
     };
-    let number = |words: Option<&str>, width| {
+    let number = |words: Option<&str>| {
         let words = words.unwrap_or("—").to_owned();
         kit::text(Type::Body, c.muted, words)
             .text_right()
-            .w(width)
             .flex_none()
     };
     let small = |words: &str| {
@@ -1225,19 +1224,23 @@ fn line(
             let facts = facts.children(planned.as_deref().map(small));
             let facts = facts.id(("ready-detail", at)).with_tooltip(full);
             content.push(facts.into_any_element());
-            let mut rating = kit::v_flex()
-                .w(RATING)
-                .flex_none()
-                .child(number(*difficulty, RATING));
-            if figures == Figures::Stacked {
-                rating = rating.children(
-                    xp.as_ref()
-                        .map(|xp| kit::secondary_text(format!("XP {xp}")).text_right()),
-                );
+            let rating = if figures == Figures::Stacked {
+                // A short rating leaves the roster the same room it has beside XP alone.
+                kit::v_flex()
+                    .min_w(XP)
+                    .max_w(RATING)
+                    .flex_none()
+                    .items_end()
+                    .child(number(*difficulty))
+                    .children(
+                        xp.as_ref()
+                            .map(|xp| kit::secondary_text(format!("XP {xp}")).text_right()),
+                    )
             } else {
-                content.push(number(xp.as_deref(), XP).into_any_element());
+                content.push(number(xp.as_deref()).w(XP).into_any_element());
+                number(*difficulty).w(RATING)
             }
-            let rating = rating.id(("ledger-rating", at));
+            .id(("ledger-rating", at));
             content.push(match budgets {
                 Some(budgets) => rating.with_tooltip(budgets.clone()).into_any_element(),
                 None => rating.into_any_element(),
@@ -1266,9 +1269,9 @@ fn line(
             });
             let facts = facts.child(small(&row.creatures)).children(warning);
             content.push(facts.into_any_element());
-            content.push(number(xp.as_deref(), XP).into_any_element());
+            content.push(number(xp.as_deref()).w(XP).into_any_element());
             if figures == Figures::Separate {
-                content.push(number(Some(members), RATING).into_any_element());
+                content.push(number(Some(members)).w(RATING).into_any_element());
             }
             let words = format!("Edit group {}", row.name);
             let edit = ListAction::OpenGroup(path.to_owned());

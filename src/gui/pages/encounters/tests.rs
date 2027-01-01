@@ -580,7 +580,17 @@ fn encounter_drafts_layout() {
         };
         let rating = fact(shell, &["Low"]);
         let xp = fact(shell, &["400", "XP 400"]);
-        assert!(xp.right() <= rating.left() || xp.top() >= rating.bottom());
+        if shell.size().width <= px(1200.) {
+            assert!(
+                xp.top() >= rating.bottom(),
+                "a narrow row puts XP below the rating"
+            );
+        } else {
+            assert!(
+                xp.right() <= rating.left(),
+                "wider lists show XP beside the rating"
+            );
+        }
         shell.expect_unclipped("Start fight for Shrine of Cinders");
         shell.capture_layout("encounter-ready-lookup");
         shell.click("Close Lookup");
