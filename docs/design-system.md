@@ -3598,7 +3598,8 @@ without a stat block opens the run's form for a made-up creature, with the name 
 the action is `Add to fight`: one press adds one enemy and rolls initiative, and an NPC joins under its own
 name. For an NPC without a stat block, it opens a form under the values for the stat block, the side and the
 initiative. Open the stat block search in view with the keyboard in it. Keep the person’s name above the
-search, also while the DM types. When creatures share a name, use the same source or file as Lookup
+search, also while the DM types. Above the default window height, show as many stat blocks as fit
+beside the field. In shorter windows keep the compact list. When creatures share a name, use the same source or file as Lookup
 in each choice and its spoken name, in the chosen value and in the saved link. This also applies to
 `Edit fields` in World and Lookup. Escape clears a filled search.
 With the search empty, Escape returns to the choice. Escape again closes the form. The DM can save

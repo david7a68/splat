@@ -1503,6 +1503,16 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     shell.capture_step("lookup-hounds-recent");
 }
 
+// Leave the form at its original size for the rest of the interaction.
+const STAT_BLOCK_SIZES: [(f32, f32); 6] = [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ];
+
 /// Lookup edits an NPC beside a fight as World does. A field change saves the typed text first,
 /// so its Undo keeps that text.
 #[test]
@@ -1638,14 +1648,7 @@ fn npc_in_lookup() {
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_words("Add Tam Rook to the fight");
     let mut named = Vec::new();
-    let [small, _, desktop, _, _, default] = [
-        (960., 640.),
-        (960., 1080.),
-        (1920., 1080.),
-        (1920., 2160.),
-        (3840., 2160.),
-        (1200., 800.),
-    ]
+    let [small, narrow, desktop, tall, full, default] = STAT_BLOCK_SIZES
     .map(|(width, height)| {
         shell.resize(width, height);
         shell.expect_focus("Find a stat block");
@@ -1662,9 +1665,11 @@ fn npc_in_lookup() {
                 && at.bottom() <= search.top()
                 && at.top() >= gpui::px(0.)
         }));
-        search.size.width
+        (search.size.width, shell.expect_unclipped("Stat block choices").size.height)
     });
-    assert!(small < default && default < desktop);
+    assert!(small.0 < default.0 && default.0 < desktop.0);
+    assert!(small.1 < narrow.1 && default.1 < desktop.1 && desktop.1 < tall.1);
+    assert!(desktop.1 < full.1);
     assert_eq!(
         named, [true; 6],
         "the picker names the person above the search"
@@ -1849,6 +1854,15 @@ fn an_npcs_stat_block_keeps_the_chosen_file_in_world_and_lookup() {
         choice
     };
     shell.choose_menu("Add field", "Stat block");
+    let [small, narrow, desktop, tall, full, default] = STAT_BLOCK_SIZES.map(|(width, height)| {
+        shell.resize(width, height);
+        shell.expect_focus("Find a stat block");
+        shell.expect_unclipped("Find a stat block");
+        shell.capture_step("npc-hounds-edit-stat-block");
+        shell.expect_unclipped("Stat block choices").size.height
+    });
+    assert!(small < narrow && default < desktop && desktop < tall);
+    assert!(desktop < full);
     let first = pick(&mut shell, 0);
     shell.reload_index(Some(mill));
     shell.accessible("Link", &first);
