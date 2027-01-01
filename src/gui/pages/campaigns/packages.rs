@@ -614,7 +614,7 @@ fn lists(
             }));
         let label = kit::list::two_lines(
             kit::list::title(row.name.clone(), selected, &[]),
-            kit::text::one_line(Type::Small, colors().muted, detail.clone()),
+            kit::secondary_text(detail.clone()),
         );
         let line = kit::h_flex()
             .w_full()
@@ -626,6 +626,7 @@ fn lists(
             Row::new(id("content-package", package), spoken)
                 .bind(&keys, at, cx.weak_entity())
                 .height(height)
+                .grows()
                 .selected(selected)
                 .child(line)
                 .into(),

@@ -1001,6 +1001,18 @@ fn returning_to_packages_shows_the_open_package() {
     assert!(ring.contains(&shell.expect_unclipped(&name).center()));
 }
 
+fn expect_package_counts(shell: &mut Shell, row: &crate::campaign_content::PackageRow) {
+    use crate::gui::theme::{Type, TypeFace as _};
+    assert!(row.mixed() && row.required > 0);
+    let detail = row.detail();
+    let at = shell.expect_unclipped(&format!("id:content-package-{}", row.id));
+    let shown = shell.expect_text(detail.as_str().into());
+    let width = shell.read_window(|window, _| crate::gui::kit::measure::width(window, Type::Small, &detail));
+    assert!(at.contains(&shown.center()) && shown.bottom() <= at.bottom());
+    assert!(shown.size.width >= width || shown.size.height >= Type::Small.line_px() * 2.,
+        "the required count must fit or wrap: {detail} in {shown:?}");
+}
+
 #[test]
 fn packages_save_each_choice_at_once() {
     let mut shell = campaign("campaign-content");
@@ -1111,6 +1123,7 @@ fn packages_save_each_choice_at_once() {
     shell.capture("campaign-content__04b-items-cleared__1200x800");
     let row = rows(&mut shell).remove(0);
     assert!(row.mixed() && row.required > 0);
+    expect_package_counts(&mut shell, &row);
     // What the campaign's own entries need has a lock. A press on it says why.
     let locked = shell.update_app(|app| {
         let page = &mut app.campaign_content;
@@ -1444,6 +1457,9 @@ fn campaign_tab_layouts() {
             shell.type_in("Find an entry in this package", "Ability Modifier");
             shell.press("ctrl-k");
             shell.capture_layout("campaign-package-rules-beside");
+            let marches = shell.read_app(|app| app.campaign_content.package_rows().into_iter()
+                .find(|row| row.name == "Ashen Marches").unwrap());
+            expect_package_counts(shell, &marches);
             let width = |shell: &mut Shell, words: &str| {
                 shell.read_window(|window, _| {
                     crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, words)
