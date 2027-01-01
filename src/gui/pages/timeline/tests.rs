@@ -2185,6 +2185,42 @@ fn a_journeys_checks() {
         assert_eq!(checks(&mut shell), [Some(0), Some(24)]);
         shell.press("ctrl-z");
         assert!(checks(&mut shell).is_empty(), "one Undo for both rolls");
+        for roll in ["7", "16"] {
+            let last = "Enter a roll for Day 2";
+            shell.type_in("Enter a roll for Day 1", roll);
+            let before = shell.expect_unclipped(last);
+            let press = shell.expect_unclipped("Use roll for Day 1").center();
+            shell.click_at(press);
+            let after = shell.expect_unclipped(last);
+            let next = shell.expect_unclipped("Roll for Day 2");
+            eprintln!(
+                "{host} roll {roll}, Day 2 field moved {:?}",
+                after.origin - before.origin
+            );
+            assert!(
+                !next.contains(&press),
+                "{host}: a second click must miss Day 2"
+            );
+            let clear = shell.expect_unclipped("Clear the check for Day 1");
+            if roll == "7" {
+                assert_eq!(before, after, "{host}: a short result fits its own row");
+            } else {
+                assert!(
+                    clear.bottom() <= after.top(),
+                    "{host}: space for the full result"
+                );
+            }
+            shell.capture_step(&format!("journey-{host}-last-after-{roll}"));
+            shell.click_at_count(press, 2);
+            assert_eq!(
+                checks(&mut shell),
+                [Some(0)],
+                "a double click rolled only Day 1"
+            );
+            shell.click("Clear the check for Day 1");
+            assert!(checks(&mut shell).is_empty());
+            dismiss(&mut shell);
+        }
         edit(&mut shell, &journey, |e| e.duration = "3 days".into());
         if host == "plan" {
             let first = "Enter a roll for Day 1";
@@ -2236,7 +2272,7 @@ fn a_journeys_checks() {
         let all = shell.expect_unclipped("Roll empty rows (0)");
         shell.hint_at(
             all.center(),
-            "No fields are empty. Clear a field to roll it.",
+            "Every row is filled. Clear a field to roll it.",
         );
         shell.press("backspace");
         shell.click("Roll empty rows (1)");
@@ -3010,6 +3046,12 @@ fn journey_checks_fit_between_the_panels() {
             assert_eq!(chosen.checks_table.as_deref(), Some(key));
             assert_eq!(chosen.checks, saved.checks);
             shell.click("Close Lookup");
+            edit(shell, &id, |event| event.duration = "1 day".into());
+            shell.scroll_into_view("Enter a roll for Day 1, 12:00");
+            shell.expect_unclipped("Enter a roll for Day 1, 12:00");
+            shell.expect_words("Changing tables keeps earlier rolls.");
+            shell.capture_layout(&format!("journey-{host}-last"));
+            edit(shell, &id, |event| event.duration = "10 days".into());
             shell.scroll_into_view("Clear the check for Day 1");
             shell.click("Clear the check for Day 1");
             dismiss(shell);

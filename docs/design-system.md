@@ -5668,6 +5668,8 @@ Keep the dot before the dice only when they fit beside the table.
 Put **Roll all** or **Roll empty rows** after the table and dice, before the individual checks.
 Tab from the table reaches it first. Size it to its words. Explain that earlier rolls stay only once there is a roll.
 While several checks await a result, keep the button in place. Disable it when no field is empty.
+When one check remains, let the advice about earlier rolls take the button’s place.
+A short result keeps the next field still. Longer words and Plan choices can move it down.
 **Events** and **Timeline** share the entries for the open journey and table. Skip every field that
 contains text, even an invalid number. A saved check replaces its entry. Clearing it opens an empty field.
 When a roll fails, show its field and reason together. Editing another field leaves the reason in place.

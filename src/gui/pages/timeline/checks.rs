@@ -1,5 +1,5 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
-use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, XS, colors};
+use crate::gui::theme::{CONTROL_HEIGHT, Density, FORM_WIDTH, L, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::checks::{self as logic, Act, Offer, Planned, View};
 use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
@@ -163,17 +163,18 @@ pub(crate) fn render_in(
             .items_start()
             .gap_x(S)
             .child(label)
-            .child(controls(inside))
+            .child(controls(inside).min_h(CONTROL_HEIGHT))
     };
     let problem = state(root).problem.clone();
     let refused = state(root).take_reveal();
     let empty = state(root).empty(&block.waiting);
+    let help = (!event.checks.is_empty()).then(|| kit::help("Changing tables keeps earlier rolls."));
     if block.waiting.len() > 1 {
         // Keep the fields below this row still while the DM types the last roll.
         let blocked = block.blocked.clone().or_else(|| {
             empty
                 .is_empty()
-                .then(|| "No fields are empty. Clear a field to roll it.".to_owned())
+                .then(|| "Every row is filled. Clear a field to roll it.".to_owned())
         });
         let words = match empty.len() == block.waiting.len() {
             true => format!("Roll all {}", empty.len()),
@@ -188,7 +189,17 @@ pub(crate) fn render_in(
         } else {
             button.icon(icons::DICE)
         };
-        column = column.child(kit::button::line([button]).pb(XS));
+        column = column.child(
+            kit::button::toolbar(button.fit())
+                .flex_wrap()
+                .pb(XS)
+                .children(help),
+        );
+    } else if let Some(help) = help {
+        // The advice takes the batch button’s place. A short result then
+        // replaces just its own field, leaving the last roll where it was.
+        let advice = kit::h_flex().min_h(Density::Read.control() + XS).pb(XS);
+        column = column.child(advice.child(help));
     }
     for (label, check, at) in &block.rows {
         column = match check {
@@ -321,9 +332,7 @@ fn table_field(
         }
         None => kit::wrapping_row().child(controls(picker)),
     };
-    let has_results = !view.event.checks.is_empty();
-    let help = has_results.then(|| "Changing tables keeps earlier rolls.".into());
-    kit::field("Table for new rolls", help, None, line).pb(XS)
+    kit::field("Table for new rolls", None, None, line).pb(XS)
 }
 
 /// A check with no result: roll it, or type the number of the dice on the table.
