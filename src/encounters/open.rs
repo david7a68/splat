@@ -3,7 +3,6 @@
 use super::*;
 use crate::file_batch::Print;
 use splat_content::recovery::{Drafts, Kind};
-use std::cell::Cell;
 
 /// A roll can return to the same place only in the same file and the same lists.
 pub(super) type Rolls = BTreeMap<Uuid, (Print, Vec<(usize, String)>)>;
@@ -59,6 +58,58 @@ pub struct Open {
     #[serde(skip)]
     pub focus: Option<EditorFocus>,
 }
+
+/// An Undo may restore a draft over a newer file and show the conflict.
+/// Redo must still refer to the file the DM chose at the original discard.
+struct DiskChoice {
+    id: Uuid,
+    path: String,
+    seen: Option<Print>,
+}
+
+impl DiskChoice {
+    fn of(old: &Open, id: Uuid, read: Option<&Open>) -> Self {
+        let path = old.file(id).and_then(|(_, path)| path).unwrap_or_default();
+        let seen = read.and_then(|open| {
+            let file = open.draft.as_ref().and_then(|d| d.baseline.as_ref());
+            let text = file.or_else(|| open.group.as_ref()?.baseline.as_ref())?;
+            Some(Print::of(text.as_bytes()))
+        });
+        Self {
+            id,
+            path: path.into(),
+            seen,
+        }
+    }
+
+    fn check(&self, world: &Encounters) -> Result<(), String> {
+        self.checked_file(world).map(drop)
+    }
+
+    fn checked_file(&self, world: &Encounters) -> Result<Option<(String, String)>, String> {
+        let root = &world.active.as_ref().ok_or(STILL_READING)?.path;
+        let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
+        let files = disk::Files::new(root, snapshot)?;
+        let claims = files.claiming(self.id);
+        let path = match claims {
+            [one] => one.as_str(),
+            _ => &self.path,
+        };
+        let text = if path.is_empty() {
+            None
+        } else {
+            disk::read(root, path)?
+        };
+        if claims.len() > 1 || text.as_ref().map(|t| Print::of(t.as_bytes())) != self.seen {
+            return Err(format!(
+                "{path} changed again. Check the file before discarding the draft."
+            ));
+        }
+        Ok(text.map(|text| (path.to_owned(), text)))
+    }
+}
+
+const NEWER: &str = "This draft already has newer changes.";
 
 /// The active editor keeps its place at the top level of the local draft.
 #[derive(Serialize, Deserialize)]
@@ -131,6 +182,51 @@ impl Open {
                 .iter()
                 .flat_map(|d| &d.deleted)
                 .any(|g| g.id == id)
+    }
+
+    /// Only editable values matter here. Selection, focus and clean cards that
+    /// the editor can reread do not count as later edits.
+    fn unchanged_note(&self) -> impl Fn(&Open) -> bool + use<> {
+        let draft = self.draft.as_ref().map(|d| d.doc.clone());
+        let group = self.group.clone();
+        move |open| {
+            if let Some(draft) = &draft {
+                open.draft
+                    .as_ref()
+                    .is_some_and(|d| draft.same_draft(&d.doc))
+            } else {
+                group
+                    .as_ref()
+                    .is_some_and(|g| open.groups().any(|now| g.same_draft(now)))
+            }
+        }
+    }
+
+    fn unchanged_editor(&self) -> impl Fn(&Open) -> bool + use<> {
+        let same = self.unchanged_note();
+        let cards = self.draft.as_ref().map(|d| {
+            let edited: Vec<_> = d.groups.iter().filter(|g| g.dirty()).cloned().collect();
+            (edited, d.deleted.clone())
+        });
+        move |open| {
+            if !same(open) || open.creature.is_some() {
+                return false;
+            }
+            let Some((groups, deleted)) = &cards else {
+                return true;
+            };
+            let Some(draft) = &open.draft else {
+                return false;
+            };
+            let edited = draft.groups.iter().filter(|g| g.dirty());
+            groups.len() == edited.clone().count()
+                && groups.iter().zip(edited).all(|(a, b)| a.same_draft(b))
+                && deleted.len() == draft.deleted.len()
+                && deleted
+                    .iter()
+                    .zip(&draft.deleted)
+                    .all(|(a, b)| a.same_draft(b))
+        }
     }
 
     /// `other` holds just the document being exchanged. An absent owned group
@@ -246,10 +342,10 @@ impl Open {
         })
     }
 
-    /// Move a clean card and its row history together when its file leaves this editor.
+    /// Take a card after its caller checked the edits it may remove.
     fn take_card(&mut self, id: Uuid) -> Option<Open> {
         let draft = self.draft.as_mut()?;
-        let at = draft.groups.iter().position(|g| g.id == id && !g.dirty())?;
+        let at = draft.groups.iter().position(|g| g.id == id)?;
         let group = draft.groups.remove(at);
         draft.groups_read = false;
         draft.add_to.take_if(|target| *target == id);
@@ -455,8 +551,7 @@ impl Encounters {
             return Some(removed);
         }
         let owner = self
-            .editors()
-            .chain(self.clean_history.values())
+            .editors_and_history()
             .find(|open| open.groups().any(|group| group.id == id))?
             .id()?;
         self.with_editor(owner, |page| page.open.take_card(id))
@@ -585,10 +680,26 @@ impl Encounters {
         std::iter::once(&self.open).chain(self.waiting.values())
     }
 
+    /// Back can leave a live row step without a draft.
+    pub(super) fn editors_and_history(&self) -> impl Iterator<Item = &Open> {
+        self.editors().chain(self.clean_history.values())
+    }
+
     pub fn editor(&self, id: Uuid) -> Option<&Open> {
         self.waiting
             .get(&id)
             .or_else(|| (self.open.id() == Some(id)).then_some(&self.open))
+    }
+
+    /// A clean editor can still own the only copy of a removed row.
+    pub(super) fn editor_with_history(&self, id: Uuid) -> Option<&Open> {
+        self.editor(id).or_else(|| self.clean_history.get(&id))
+    }
+
+    fn card_owner(&self, id: Uuid) -> Option<Uuid> {
+        self.editors_and_history()
+            .find(|open| open.owns_card(id))
+            .and_then(Open::id)
     }
 
     /// The list has a row for what this editor holds: it has a file, or a draft that is kept.
@@ -639,10 +750,7 @@ impl Encounters {
                 if restoring {
                     return None;
                 }
-                self.editors()
-                    .chain(self.clean_history.values())
-                    .find(|open| open.owns_card(id))
-                    .and_then(Open::id)
+                self.card_owner(id)
             })
             .unwrap_or(id);
         let active = self.open.id() == Some(owner)
@@ -798,7 +906,12 @@ impl Encounters {
                 .values_mut()
                 .chain(self.clean_history.values_mut())
             {
-                parent.take_card(group.id);
+                if parent
+                    .groups()
+                    .any(|card| card.id == group.id && !card.dirty())
+                {
+                    parent.take_card(group.id);
+                }
             }
         }
         self.take_refusal();
@@ -834,10 +947,14 @@ impl Encounters {
         self.take_rolls();
     }
 
-    pub(super) fn restore_deleted_group(&mut self, owner: Uuid, group: Doc<Team>, order: &[Uuid]) {
+    pub(super) fn restore_deleted_group(&mut self, owner: Uuid, mut card: Open, order: &[Uuid]) {
+        let mut group = card.group.take().expect("a deleted group");
+        group.disk = Default::default();
         if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == owner) {
+            card.row_acts.move_owner(group.key, &mut self.open.row_acts);
             draft.restore_card(group, order);
             self.open.saved.take_if(|result| result.is_ok());
+            self.take_rolls();
         } else if !group.dirty() {
             // A parked editor reads clean cards from disk when it resumes.
             if let Some(draft) = self
@@ -848,12 +965,16 @@ impl Encounters {
             {
                 draft.restore_order(group.id, order);
             }
+            let id = group.id;
+            card.group = Some(group);
+            self.set_aside(id, card);
         } else {
             // Never switch away from another editor. If the parent is gone,
             // its group is still a complete note with a draft of its own.
             let parent = self.take_parked(owner).or_else(|| self.read_note(owner));
             if let Some(mut open) = parent {
                 if let Some(draft) = &mut open.draft {
+                    card.row_acts.move_owner(group.key, &mut open.row_acts);
                     draft.restore_card(group, order);
                     open.saved.take_if(|result| result.is_ok());
                     self.park(owner, open);
@@ -863,8 +984,49 @@ impl Encounters {
                     self.park(owner, open);
                 }
             }
-            self.park(group.id, group.into());
+            let id = group.id;
+            card.group = Some(group);
+            self.park(id, card);
         }
+    }
+
+    /// Redo may take back the edits this deletion restored, never a later
+    /// draft. A clean card may have been released and read from disk again.
+    pub(super) fn check_restored_group(
+        &self,
+        owner: Uuid,
+        group: &Doc<Team>,
+    ) -> Result<(), String> {
+        let id = group.id;
+        let mut restored = false;
+        let changed = || format!("{} has other edits. Keep the group.", group.path);
+        for open in self.editors_and_history() {
+            if open
+                .draft
+                .iter()
+                .flat_map(|d| &d.deleted)
+                .any(|g| g.id == id)
+            {
+                return Err(changed());
+            }
+            for current in open.groups().filter(|g| g.id == id) {
+                if open.id() == Some(id) && open.creature.is_some() {
+                    return Err(changed());
+                }
+                if current.dirty() || group.dirty() {
+                    if !current.same_draft(group)
+                        || !matches!(open.id(), Some(key) if key == owner || key == id)
+                    {
+                        return Err(changed());
+                    }
+                    restored = true;
+                }
+            }
+        }
+        if group.dirty() && !restored {
+            return Err(changed());
+        }
+        Ok(())
     }
 
     fn read_note(&self, id: Uuid) -> Option<Open> {
@@ -943,6 +1105,7 @@ impl Encounters {
             self.discard();
             return Ok(());
         }
+        let disk = DiskChoice::of(&self.open, id, read.as_ref());
         let gone = read.is_none();
         let mut old = read.unwrap_or_default();
         old.from_session = self.open.from_session;
@@ -954,28 +1117,50 @@ impl Encounters {
             .filter(|_| owner != id)
             .map(|draft| draft.group_order.clone())
             .unwrap_or_default();
-        self.open.swap_note(id, &mut old, &[])?;
-        self.exchange_reader_steps(&mut old);
+        self.exchange_note(id, &mut old, &[])?;
+        let mut same = old.unchanged_note();
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, gone);
         let ids = self.creature_ids(old.roster_rows(None));
-        self.roster_undo(format!("reload:{id}"), words, label, ids, move |world| {
-            if world.editors().any(|open| open.changed(id)) {
-                return Err("This draft already has newer changes.".into());
-            }
-            // A reloaded group can leave its encounter. Check the discarded
-            // document itself, even if no editor lists that group now.
-            let (_, files) = world.review_files()?;
-            if let Some(draft) = &mut old.draft {
-                draft.restore_draft(&files)?;
-            } else if let Some(group) = &mut old.group {
-                group.restore_draft(&files)?;
+        let object = format!("reload:{id}");
+        self.acts.end(&object);
+        self.roster_swap(object, words, label, ids, move |world, restoring| {
+            world.read_now()?;
+            if restoring {
+                if world.editors().any(|open| open.changed(id)) {
+                    return Err(NEWER.into());
+                }
+                // An owned group may have moved out of the list on disk.
+                world.observe_held(&mut old)?;
+                // Back can have released the clean editor, and the file may
+                // have vanished since. The held draft is still complete.
+                if owner == id && world.editor_with_history(owner).is_none() {
+                    world.restore_editor(&mut old)?;
+                    same = world.open.unchanged_note();
+                    return Ok(());
+                }
+            } else {
+                let current = world.editor(owner).filter(|open| same(open)).ok_or(NEWER)?;
+                // Undo can recover the draft without a card, or over a different
+                // file. Redo installs the bytes just checked, never that other card.
+                let file = disk.checked_file(world)?;
+                if DiskChoice::of(current, id, Some(&old)).seen != disk.seen {
+                    old = match file {
+                        None => Open::default(),
+                        Some((path, text)) => {
+                            let links = &world.snapshot.as_ref().ok_or(STILL_READING)?.group_links;
+                            if let Some(draft) = current.draft.as_ref().filter(|d| d.id == id) {
+                                Encounter::with_doc(draft.doc.version(&path, text, links)?).into()
+                            } else {
+                                let group = current.groups().find(|g| g.id == id).ok_or(NEWER)?;
+                                group.version(&path, text, links)?.into()
+                            }
+                        }
+                    };
+                }
             }
             if world.open.id() != Some(owner) {
                 let to = Destination::FromSession(old.from_session);
-                if owner == id && world.editor(owner).is_none() {
-                    return world.visit(owner, to, Some(std::mem::take(&mut old)));
-                }
                 world.visit(owner, to, None)?;
             }
             if owner != id {
@@ -984,10 +1169,27 @@ impl Encounters {
             if world.open.id() != Some(owner) {
                 return Err("Open the original note first.".into());
             }
-            world.open.swap_note(id, &mut old, &order)?;
-            world.exchange_reader_steps(&mut old);
-            Ok(())
+            world.exchange_note(id, &mut old, &order)
         });
+        Ok(())
+    }
+
+    fn exchange_note(&mut self, id: Uuid, held: &mut Open, order: &[Uuid]) -> Result<(), String> {
+        self.open.swap_note(id, held, order)?;
+        self.exchange_reader_steps(held);
+        Ok(())
+    }
+
+    fn observe_held(&self, held: &mut Open) -> Result<(), String> {
+        let root = &self.active.as_ref().ok_or(STILL_READING)?.path;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let files = disk::Files::new(root, snapshot)?;
+        if let Some(draft) = &mut held.draft {
+            draft.restore_draft(&files)?;
+        }
+        for group in held.all_groups_mut() {
+            group.restore_draft(&files)?;
+        }
         Ok(())
     }
 
@@ -998,46 +1200,115 @@ impl Encounters {
             return;
         };
         let name = self.editor_label(&self.open).expect("discarded editor");
-        let mut open = std::mem::take(&mut self.open);
-        self.exchange_reader_steps(&mut open);
-        // The visit owns the return to the plan. The discarded draft never owns it.
-        let retry = open.retry.take();
-        open.release_clean_groups(&mut self.rolls);
-        self.open.from_session = open.from_session;
-        let id = open.id().expect("discarded editor");
-        self.drafts.forget_title(&open);
-        let gone = match self.fresh(&open, id) {
-            Ok(Some(mut fresh)) => {
-                fresh.retry = retry;
-                self.open = fresh;
-                false
-            }
-            Ok(None) => open.file(id).is_some_and(|(gone, _)| gone),
+        let id = self.open.id().expect("discarded editor");
+        let fresh = match self.fresh(&self.open, id) {
+            Ok(fresh) => fresh,
             Err(error) => {
                 self.fail(error);
-                false
+                return;
             }
         };
-        self.open.focus = open.focus.take();
+        let disk = DiskChoice::of(&self.open, id, fresh.as_ref());
+        let gone = self.open.file(id).is_some_and(|(gone, _)| gone);
+        let mut held = self.take_editor(fresh);
+        let cards: Vec<_> = held
+            .draft
+            .iter()
+            .flat_map(|d| d.groups.iter().chain(&d.deleted))
+            .map(|g| DiskChoice {
+                id: g.id,
+                path: g.path.clone(),
+                seen: g
+                    .disk
+                    .change
+                    .as_ref()
+                    .map_or(g.baseline.as_ref(), |change| change.text.as_ref())
+                    .map(|text| Print::of(text.as_bytes())),
+            })
+            .collect();
+        let mut same = held.unchanged_editor();
         let (words, undo) = save::discarded(&name, gone);
-        let ids = self.creature_ids(open.roster_rows(None));
-        let open = Cell::new(Some(open));
-        self.roster_undo(object, words, undo, ids, move |world| {
-            let draft = open.take().expect("discard still has its editor");
-            if world.has_draft(id) || draft.owned_edits().any(|group| world.has_draft(group)) {
-                open.set(Some(draft));
-                return Err("This draft already has newer changes.".into());
-            }
-            let to = Destination::FromSession(draft.from_session);
-            let opens = world.open.id() != Some(id);
-            let retry = world.open.retry.take_if(|line| line.encounter == id);
-            world.visit(id, to, Some(draft))?;
-            world.open.retry = retry;
-            if opens {
-                world.resume_open();
+        let ids = self.creature_ids(held.roster_rows(None));
+        self.acts.end(&object);
+        self.roster_swap(object, words, undo, ids, move |world, restoring| {
+            world.read_now()?;
+            if restoring {
+                if world.has_draft(id) || held.owned_edits().any(|group| world.has_draft(group)) {
+                    return Err(NEWER.into());
+                }
+                world.observe_held(&mut held)?;
+                world.restore_editor(&mut held)?;
+                same = world.open.unchanged_editor();
+            } else {
+                let current = world.editor(id).filter(|open| same(open)).ok_or(NEWER)?;
+                disk.check(world)?;
+                for card in &cards {
+                    card.check(world)?;
+                }
+                let fresh = world.fresh(current, id)?;
+                if world.open.id() != Some(id) {
+                    world.visit(id, Destination::Page, None)?;
+                }
+                held = world.take_editor(fresh);
             }
             Ok(())
         });
+    }
+
+    fn restore_editor(&mut self, held: &mut Open) -> Result<(), String> {
+        let id = held.id().expect("discarded editor");
+        // A whole editor cannot replace a later Undo, even after Back.
+        if self
+            .editor_with_history(id)
+            .and_then(|open| self.last_row_step(open))
+            .is_some()
+        {
+            return Err(NEWER.into());
+        }
+        // A group can have become a card since Back. Keep the live opening
+        // for a notes-only restore. Never replace two sets of row edits.
+        if let Some(owner) = self.card_owner(id) {
+            if self.last_row_step(held).is_some() {
+                return Err(NEWER.into());
+            }
+            let group = held.group.as_mut().ok_or(NEWER)?;
+            self.with_editor(owner, |page| {
+                if !group.resume_card(page.group(id)?) {
+                    return None;
+                }
+                page.open.row_acts.move_owner(group.key, &mut held.row_acts);
+                Some(())
+            })
+            .flatten()
+            .ok_or(NEWER)?;
+        }
+        self.clean_history.remove(&id);
+        let opens = self.open.id() != Some(id);
+        let retry = self.open.retry.take_if(|line| line.encounter == id);
+        self.show(std::mem::take(held));
+        self.exchange_reader_steps(held);
+        self.open.retry = retry;
+        if opens {
+            self.resume_open();
+        }
+        Ok(())
+    }
+
+    fn take_editor(&mut self, fresh: Option<Open>) -> Open {
+        let mut held = std::mem::take(&mut self.open);
+        self.exchange_reader_steps(&mut held);
+        held.release_clean_groups(&mut self.rolls);
+        self.drafts.forget_title(&held);
+        self.open.from_session = held.from_session;
+        // A return to the plan belongs only to the current visit.
+        if let Some(mut fresh) = fresh {
+            fresh.retry = held.retry.take();
+            self.open = fresh;
+        } else {
+            held.retry = None;
+        }
+        self.open.focus = held.focus.take();
+        held
     }
 
     /// The editor as its file has it now, also after a move of the file. `None` without a file.
@@ -1069,14 +1340,21 @@ impl Encounters {
 
     /// A change of a draft ends the Undo of its last discard.
     pub(super) fn end_discards(&mut self) {
-        for id in self.open.dirty_notes() {
-            self.acts.changed(format!("reload:{id}"));
-        }
+        let notes = self.open.dirty_notes().map(|id| format!("reload:{id}"));
         let open = self.open.object().filter(|_| self.open.dirty(None));
         let creature = self.open.creature.as_ref().filter(|form| form.dirty());
         let creature = creature.map(CreatureDraft::object);
-        for object in open.into_iter().chain(creature) {
-            self.acts.changed(object);
+        for object in notes.chain(open).chain(creature) {
+            // After Undo the restored draft is dirty by design. Only a
+            // still-applied discard can be superseded by a new edit.
+            let applied = self
+                .acts
+                .newest_first()
+                .find(|act| act.object == object)
+                .map(|act| act.id);
+            if let Some(id) = applied {
+                self.acts.forget(id);
+            }
         }
     }
 

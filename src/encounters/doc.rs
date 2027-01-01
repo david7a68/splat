@@ -542,6 +542,16 @@ impl<M: Kind> Doc<M> {
         Ok(doc)
     }
 
+    /// A draft exchange may remove only this opening with these exact inputs.
+    pub(super) fn same_draft(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.id == other.id
+            && self.baseline == other.baseline
+            && self.now == other.now
+            && self.notes.as_str() == other.notes.as_str()
+            && self.typed == other.typed
+    }
+
     pub fn dirty(&self) -> bool {
         self.baseline.is_none() || self.edited(None)
     }
@@ -879,7 +889,7 @@ impl<M: Kind> Doc<M> {
         self.saved.rows.clone_from(&self.now.rows);
     }
 
-    fn version(
+    pub(super) fn version(
         &self,
         path: &str,
         text: String,
@@ -1271,6 +1281,20 @@ pub(super) fn notes_and_loot(prose: &str) -> (String, Vec<String>, bool) {
 }
 
 impl Doc<Team> {
+    /// Only notes may differ when resuming a card's live row history.
+    pub(super) fn resume_card(&mut self, card: &Self) -> bool {
+        if self.baseline != card.baseline
+            || self.now != self.saved
+            || !self.typed.is_empty()
+            || card.dirty()
+        {
+            return false;
+        }
+        self.key = card.key;
+        self.follow_rows(&card.rows);
+        true
+    }
+
     fn of_group(id: Uuid, source: String, name: &str, setup: GroupSetup, notes: &str) -> Self {
         let rows = setup.members.into_iter().map(Member::row).collect();
         let form = Form {
