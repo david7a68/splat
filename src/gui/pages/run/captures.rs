@@ -1878,6 +1878,19 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     on_run(&mut shell, |run| run.target(index_in(run, OTHER), None));
     assert_eq!(left(&mut shell, claw, "Claw"), 2);
     shell.expect_unclipped(Query::under("run-reader", "Spend Claw · 2 of 3 left"));
+    any_dice(&mut shell);
+
+    on_run(&mut shell, |run| {
+        let mut entry = (*run.rows()[wolf].definition).clone();
+        entry.body = "## Actions\n\nGaze (3/Day). Wisdom Saving Throw: DC 14.\n\nGaze (3/Day). Wisdom Saving Throw: DC 17.".into();
+        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.select(run.rows().len() - 1);
+    });
+    for dc in [14, 17] {
+        let label = format!("Spend Gaze DC {dc} · 3 of 3 left");
+        shell.scroll_into_view(Query::under("run-reader", &label));
+        shell.expect_unclipped(Query::under("run-reader", &label));
+    }
 }
 
 #[test]

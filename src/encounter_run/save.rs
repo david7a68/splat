@@ -481,6 +481,9 @@ impl Run {
         let forward = !step.applied();
         let mut state = self.state.clone();
         step.travel(&mut state, forward);
+        if step.turned() {
+            self.committed.restore_turn(&mut state);
+        }
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
         let waits = self.still_waits(&state);
@@ -489,10 +492,10 @@ impl Run {
             None => {
                 // Travel keeps the current outcomes, but a cached file can predate an ending.
                 let target = &step.rest[usize::from(forward)];
-                let kept = step
-                    .file
-                    .clone()
-                    .filter(|_| target.past_outcomes == state.past_outcomes);
+                let kept = step.file.clone().filter(|_| {
+                    target.past_outcomes == state.past_outcomes
+                        && target.turn_counters == state.turn_counters
+                });
                 self.write_state(&state, kept)
             }
         };

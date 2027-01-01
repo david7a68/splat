@@ -56,7 +56,7 @@ impl Step {
         rows.find(|(_, both)| both[0].is_none()).map(|(at, _)| *at)
     }
 
-    fn turned(&self) -> bool {
+    pub(super) fn turned(&self) -> bool {
         turn(&self.rest[0]) != turn(&self.rest[1])
     }
 
@@ -107,6 +107,19 @@ impl Step {
             )*};
         }
         put!(count said sides random loot last_change);
+        if self.turned() {
+            state.turn_counters.clone_from(&to.turn_counters);
+        } else if let (Some(from), Some(to), Some(now)) = (
+            &from.turn_counters,
+            &to.turn_counters,
+            &mut state.turn_counters,
+        ) {
+            // A sheet update can end an unrelated step while its charge still stands.
+            for key in from.paid.difference(&to.paid) {
+                now.paid.remove(key);
+            }
+            now.paid.extend(to.paid.difference(&from.paid).cloned());
+        }
         let (at, lines) = &self.log;
         let gone = if forward { 0 } else { lines.len() };
         let new = lines.iter().filter(|_| forward).cloned();

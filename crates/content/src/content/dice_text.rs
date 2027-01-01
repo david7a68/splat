@@ -465,6 +465,17 @@ fn sentence_end(text: &str, from: usize) -> usize {
     text.len()
 }
 
+/// An action can be an item of a list: `1. **Fear Ray.** *Wisdom Saving Throw:*`. The number of
+/// the item, then its words.
+pub fn numbered(paragraph: &str) -> (&str, &str) {
+    let digits = paragraph.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = paragraph.len() - digits.len();
+    match digits.strip_prefix(". ") {
+        Some(words) if number > 0 => (&paragraph[..number + ". ".len()], words),
+        _ => ("", paragraph),
+    }
+}
+
 /// Where an action is printed in the visible stat block. The first list item keeps
 /// the paragraph's place in a saved fight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -609,16 +609,7 @@ pub fn actions_of(text: &str) -> Arc<Vec<(usize, Chip)>> {
     ACTIONS.get_or(&[text.as_bytes()], || Arc::new(parse_actions(text)))
 }
 
-/// An action can be an item of a list: `1. **Fear Ray.** *Wisdom Saving Throw:*`. The number of
-/// the item, then its words.
-pub fn numbered(paragraph: &str) -> (&str, &str) {
-    let digits = paragraph.trim_start_matches(|c: char| c.is_ascii_digit());
-    let number = paragraph.len() - digits.len();
-    match digits.strip_prefix(". ") {
-        Some(words) if number > 0 => (&paragraph[..number + ". ".len()], words),
-        _ => ("", paragraph),
-    }
-}
+pub use dice_text::numbered;
 
 /// The marks of bold and italic words.
 pub const STYLE: [char; 2] = ['*', '_'];

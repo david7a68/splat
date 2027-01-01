@@ -6,6 +6,7 @@ pub use splat_content::content::dice_text::ActionPlace;
 use splat_content::content::overrides::{one_condition, same_condition};
 use splat_content::content::spell_list;
 use splat_content::dice::Random;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -69,18 +70,70 @@ pub enum Move<'a> {
 /// The Log's line of a move, and whether it rolled a recharge.
 pub type Stepped = (String, bool);
 
+impl super::Participant {
+    /// Keep the printed name for rules and matching. Identify namesakes wherever the DM
+    /// can spend or restore one, including the Log and the name of the Undo step.
+    pub fn counter_label(&self, condition: &Condition) -> String {
+        let name = condition.name();
+        let printed = |c: &Condition| match c {
+            Condition::Effect(e) if e.name == name => e.from.clone(),
+            _ => None,
+        };
+        let Some(source) = printed(condition) else {
+            return name.to_owned();
+        };
+        let same: Vec<_> = self.conditions.iter().filter_map(printed).collect();
+        if same.len() < 2 {
+            return name.to_owned();
+        }
+        // A repeated DC or an attack with the same bonus still has its own printed place.
+        let dcs = action_dcs(&self.definition.body);
+        if let Some(dc) = dcs.get(&source)
+            && !same
+                .iter()
+                .any(|other| *other != source && dcs.get(other) == Some(dc))
+        {
+            return format!("{name} DC {dc}");
+        }
+        let at = same
+            .iter()
+            .position(|other| *other == source)
+            .unwrap_or_default();
+        format!("{name} · {} of {}", at + 1, same.len())
+    }
+}
+
+fn action_dcs(body: &str) -> std::sync::Arc<BTreeMap<String, i64>> {
+    use splat_content::content::dice_text::{self, RollLink};
+    use splat_content::memo::Memo;
+    use std::sync::Arc;
+    static DCS: Memo<Arc<BTreeMap<String, i64>>> = Memo::new(128);
+    DCS.get_or(&[body.as_bytes()], || {
+        let shown = splat_content::content::written::shown(body);
+        let dcs = ActionPlace::in_body(&shown).filter_map(|(place, words)| {
+            let plain = words.replace(['*', '_'], "");
+            dice_text::find(&plain, "")
+                .into_iter()
+                .find_map(|roll| match roll.link {
+                    RollLink::SaveDc { dc, .. } => Some((place.source(), dc)),
+                    _ => None,
+                })
+        });
+        Arc::new(dcs.collect())
+    })
+}
+
 impl Effect {
     /// A turn moves an effect only at its clock's turn and edge. `None`: nothing changed.
     pub fn step(
         &mut self,
         bearer: &str,
         who: &str,
+        name: &str,
         to: Move<'_>,
         random: &mut Random,
     ) -> Result<Option<Stepped>, String> {
-        let Effect {
-            name, clock, time, ..
-        } = self;
+        let Effect { clock, time, .. } = self;
         let to = match to {
             Move::Turn { edge, whose } => {
                 let (by, at) = match clock {
@@ -146,14 +199,106 @@ fn rolled_to(spent: bool) -> &'static str {
     if spent { "still spent" } else { "ready again" }
 }
 
+/// Only the current turn. Charges belong to a creature and a printed action. Recharge
+/// results belong to the creature whose turn began, by counter source.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnCounters {
+    pub paid: BTreeSet<(String, String)>,
+    recharges: BTreeMap<String, bool>,
+}
+
+impl TurnCounters {
+    /// Earlier files kept only the Log and reminders. Accept a spend only when one
+    /// printed counter explains the whole line and its remaining count still agrees.
+    pub(super) fn from_log(state: &State) -> Self {
+        let mut found = Self::default();
+        let lines = state
+            .log
+            .iter()
+            .rev()
+            .take_while(|line| super::turn_in(line).is_none());
+        let lines: BTreeSet<_> = lines.map(String::as_str).collect();
+        for (row, p) in state.participants.iter().enumerate() {
+            let who = p.shown_name();
+            for condition in &p.conditions {
+                let Condition::Effect(effect) = condition else {
+                    continue;
+                };
+                let name = &effect.name;
+                if p.conditions
+                    .iter()
+                    .filter(|other| other.name() == name)
+                    .count()
+                    != 1
+                {
+                    continue;
+                }
+                match effect.time {
+                    Time::Uses { left, uses } if left < uses => {
+                        let Some(source) = &effect.from else { continue };
+                        let line = format!("{who}: {name}: {left} of {uses} left.");
+                        if source != "legendary"
+                            && lines.contains(line.as_str())
+                            && let Some(key) = Self::logged_source(p, source)
+                        {
+                            found.paid.insert((p.key.clone(), key));
+                        }
+                    }
+                    Time::Recharge { spent, .. } if state.current() == Some(row) => {
+                        let roll = format!("{name}{ROLLED}");
+                        if state
+                            .said
+                            .iter()
+                            .any(|line| line.starts_with(&roll) && line.ends_with(rolled_to(spent)))
+                        {
+                            found.recharges.insert(effect.source(), spent);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found
+    }
+
+    /// Without “Each” the counter names the line. Only a single spell identifies the paid item.
+    fn logged_source(actor: &super::Participant, source: &str) -> Option<String> {
+        let Some(list) = source.strip_prefix("spells ") else {
+            return Some(source.to_owned());
+        };
+        let (paragraph, row) = list.split_once('.')?;
+        if row.contains('.') {
+            return Some(source.to_owned());
+        }
+        let body = actor.definition.shown_body();
+        let words = body.split("\n\n").nth(paragraph.parse().ok()?)?;
+        let lines = spell_list::lines(words.trim())?;
+        let line = spell_list::read(lines.get(row.parse::<usize>().ok()?)?)?;
+        (line.items.len() == 1).then(|| format!("{source}.0"))
+    }
+}
+
+impl Effect {
+    fn source(&self) -> String {
+        self.from
+            .clone()
+            .unwrap_or_else(|| format!("typed {}", self.name))
+    }
+}
+
 /// The start of this turn rolled the recharge, and the action still has that result.
 pub fn rolled_now(state: &State, row: usize, condition: &Condition) -> bool {
-    let Some(Time::Recharge { spent, .. }) = condition.time() else {
+    let Condition::Effect(effect) = condition else {
         return false;
     };
-    let roll = format!("{}{ROLLED}", condition.name());
-    let result = |said: &String| said.starts_with(&roll) && said.ends_with(rolled_to(spent));
-    state.current() == Some(row) && state.said.iter().any(result)
+    let Time::Recharge { spent, .. } = effect.time else {
+        return false;
+    };
+    state.current() == Some(row)
+        && state
+            .turn_counters
+            .as_ref()
+            .is_some_and(|turn| turn.recharges.get(&effect.source()) == Some(&spent))
 }
 
 const NO_COUNTER: &str = "That effect has no uses or recharge.";
@@ -248,12 +393,16 @@ impl Condition {
     }
 
     pub fn words(&self) -> String {
+        self.words_as(self.name())
+    }
+
+    pub fn words_as(&self, name: &str) -> String {
         match self.count() {
             Some(count) if self.rounds() && !count.starts_with(|c: char| c.is_ascii_digit()) => {
-                format!("{} · {count}", self.name())
+                format!("{name} · {count}")
             }
-            Some(count) => format!("{} {count}", self.name()),
-            None => self.name().to_owned(),
+            Some(count) => format!("{name} {count}"),
+            None => name.to_owned(),
         }
     }
 
@@ -346,10 +495,11 @@ pub fn press(
     let p = state.participants.get_mut(index);
     let p = p.ok_or("Participant is missing.")?;
     let (key, name) = (p.key.clone(), p.shown_name());
+    let label = p.counter_label(p.conditions.get(at).ok_or(NO_COUNTER)?);
     let Some(Condition::Effect(effect)) = p.conditions.get_mut(at) else {
         return Err(NO_COUNTER.into());
     };
-    let stepped = effect.step(&key, &name, to, &mut state.random)?;
+    let stepped = effect.step(&key, &name, &label, to, &mut state.random)?;
     stepped.ok_or_else(|| NO_COUNTER.into())
 }
 
@@ -366,11 +516,13 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     let rows = rows.filter(|(row, p)| order.contains(row) && (acts || p.key != whose));
     for (_, p) in rows {
         let (key, name) = (p.key.clone(), p.shown_name());
-        for condition in &mut p.conditions {
-            if let Condition::Effect(effect) = condition
+        for at in 0..p.conditions.len() {
+            let label = p.counter_label(&p.conditions[at]);
+            if let Condition::Effect(effect) = &mut p.conditions[at]
                 && let Some(stepped) = effect.step(
                     &key,
                     &name,
+                    &label,
                     Move::Turn {
                         edge,
                         whose: &whose,
@@ -378,6 +530,14 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
                     &mut state.random,
                 )?
             {
+                if stepped.1
+                    && key == whose
+                    && edge == Edge::Start
+                    && let Time::Recharge { spent, .. } = effect.time
+                    && let Some(turn) = &mut state.turn_counters
+                {
+                    turn.recharges.insert(effect.source(), spent);
+                }
                 lines.push(stepped);
             }
         }
@@ -439,7 +599,8 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     }
     let mut printed = std::collections::HashSet::new();
     for (place, paragraph) in ActionPlace::in_body(body) {
-        let plain = paragraph
+        let plain = splat_content::content::dice_text::numbered(paragraph)
+            .1
             .trim_start_matches(['>', ' ', '-', '*', '_'])
             .replace(['*', '_'], "");
         let title = plain.split_once(". ").or_else(|| plain.split_once(".\n"));
@@ -685,6 +846,10 @@ mod tests {
             ),
             (list, &["Toll ready", "Echo 2 of 2"]),
             (
+                "1. Gaze (3/Day). Wisdom Saving Throw: DC 14.\n\n12. **Toll (Recharge 6).** Wisdom Saving Throw: DC 12.",
+                &["Gaze 3 of 3", "Toll ready"],
+            ),
+            (
                 spells,
                 &[
                     "Detect Thoughts 2 of 2",
@@ -775,7 +940,8 @@ mod tests {
                 panic!("{typed} is an effect");
             };
             for (to, count, line) in moves {
-                let step = effect.step("drake", "Drake", *to, &mut random);
+                let label = effect.name.clone();
+                let step = effect.step("drake", "Drake", &label, *to, &mut random);
                 let said = step.map(|step| step.map_or(String::new(), |(line, _)| line));
                 let said = said.unwrap_or_else(|refused| refused);
                 let words = Condition::Effect(effect.clone()).words();

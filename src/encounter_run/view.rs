@@ -35,9 +35,12 @@ pub fn other_effects(
             super::recognized_condition(c.name()).is_none()
                 || (c.is_effect() && c.count().is_none())
         })
-        .map(|(at, c)| match c.clock_words(&name_of) {
-            Some(clock) => (at, format!("{} · {clock}", c.words())),
-            None => (at, c.words()),
+        .map(|(at, c)| {
+            let words = c.words_as(&p.counter_label(c));
+            match c.clock_words(&name_of) {
+                Some(clock) => (at, format!("{words} · {clock}")),
+                None => (at, words),
+            }
         })
         .collect()
 }

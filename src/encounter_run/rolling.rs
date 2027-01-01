@@ -12,7 +12,7 @@ use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug)]
 pub struct Armed {
@@ -53,6 +53,30 @@ pub(super) struct Usage {
     legendary: Option<usize>,
 }
 
+impl Allowance {
+    fn turn(state: &super::State) -> Option<Self> {
+        Some(Self::Turn {
+            round: state.round,
+            current: state.participants[state.current()?].key.clone(),
+        })
+    }
+}
+
+impl Usage {
+    /// A delayed ruling still belongs to its original turn. A daily attack is always a new use.
+    fn this_turn(&self, state: &super::State) -> Option<(String, String)> {
+        (self.allowance == Allowance::turn(state)?).then(|| self.key())
+    }
+
+    fn key(&self) -> (String, String) {
+        let source = match self.occurrence {
+            Occurrence::Action(place) => place.source(),
+            Occurrence::Spell(at) => format!("spells {}.{}.{}", at.paragraph, at.line, at.item),
+        };
+        (self.actor.clone(), source)
+    }
+}
+
 /// The costs and spells of a roll or ruling. Commit these with its damage, as one Undo step.
 #[derive(Default)]
 pub(super) struct FirstUse {
@@ -62,9 +86,15 @@ pub(super) struct FirstUse {
 }
 
 impl FirstUse {
-    pub fn record(self, step: &mut super::Step) {
+    pub fn record(self, state: &mut super::State, step: &mut super::Step) {
         step.spells.extend(self.spells);
-        step.used.extend(self.used);
+        for usage in self.used {
+            if let Some(key) = usage.this_turn(state) {
+                state.turn_counters.get_or_insert_default().paid.insert(key);
+                step.rest[1].turn_counters.clone_from(&state.turn_counters);
+            }
+            step.used.push(usage);
+        }
     }
 }
 
@@ -72,13 +102,29 @@ impl FirstUse {
 #[derive(Default)]
 pub(super) struct Committed {
     spells: BTreeSet<u64>,
-    used: HashSet<Usage>,
+    used: HashMap<Allowance, BTreeSet<(String, String)>>,
 }
 
 impl Committed {
     pub fn keep(&mut self, step: &mut super::Step) {
         self.spells.extend(step.spells.drain(..));
-        self.used.extend(step.used.drain(..));
+        for usage in step.used.drain(..) {
+            let key = usage.key();
+            self.used.entry(usage.allowance).or_default().insert(key);
+        }
+    }
+
+    /// A turn can return through Next or history. Its snapshot predates later sheet updates.
+    pub fn restore_turn(&self, state: &mut super::State) {
+        if let Some(turn) = Allowance::turn(state)
+            && let Some(paid) = self.used.get(&turn)
+        {
+            state
+                .turn_counters
+                .get_or_insert_default()
+                .paid
+                .extend(paid.iter().cloned());
+        }
     }
 }
 
@@ -434,7 +480,7 @@ fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
     use super::effect::Time;
     let mut counters = Vec::new();
     for condition in &p.conditions {
-        let name = condition.name();
+        let name = p.counter_label(condition);
         let mut add = |words: String, press| {
             counters.push((words, RowChoice::Counter(press, condition.clone())));
         };
@@ -793,7 +839,7 @@ impl Run {
         if (!changes || self.try_command(super::view::on_each(commands)))
             && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
-            first.record(step);
+            first.record(&mut self.state, step);
             if changes {
                 // This step belongs to the action, so the choices for the action stay.
                 self.dock.chosen = std::mem::take(&mut step.chosen);
@@ -802,10 +848,21 @@ impl Run {
     }
 
     pub(super) fn has_used(&self, usage: &Usage) -> bool {
+        if let Some(key) = usage.this_turn(&self.state) {
+            return self
+                .state
+                .turn_counters
+                .as_ref()
+                .is_some_and(|turn| turn.paid.contains(&key));
+        }
         self.steps
             .iter()
             .any(|step| step.applied() && step.used.contains(usage))
-            || self.committed.used.contains(usage)
+            || self
+                .committed
+                .used
+                .get(&usage.allowance)
+                .is_some_and(|paid| paid.contains(&usage.key()))
     }
 
     /// Both a live roll and a later ruling can be the first decision on this action.
@@ -2361,7 +2418,7 @@ impl Run {
     }
 
     /// The number of an action that waits is still as Undo gave it back.
-    fn as_undo_left_it(&self, cast: &Cast) -> bool {
+    pub(super) fn as_undo_left_it(&self, cast: &Cast) -> bool {
         let own = self.numbers.iter().filter(|number| cast.is_of(number.id));
         !cast.returned.is_empty() && own.eq(&cast.returned)
     }
@@ -3257,6 +3314,41 @@ mod tests {
         assert_eq!(reopened.amount(), "5-");
     }
 
+    #[test]
+    fn a_checkpoint_keeps_a_save_open_while_the_dm_corrects_it() {
+        for words in ["5-", "", "8"] {
+            let mut run = started();
+            run.use_link(breath());
+            run.add_save_target(1);
+            run.add_save_target(2);
+            run.edit_amount("5-".into());
+            run.disarm();
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = stored(&mut run, dir.path());
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+            run.recover(&mut drafts);
+            run.choose(1, "Correct “5-”");
+            run.edit_amount(words.into());
+            run.recover(&mut drafts);
+            assert_eq!(run.amount(), words);
+            assert_eq!(run.targets(), [1]);
+            assert_eq!(run.incomplete(2).as_deref(), Some("“5-”"));
+            let mut reopened = Run::open(run.path().unwrap(), campaign).unwrap();
+            drafts.restart();
+            reopened.recover(&mut drafts);
+            assert_eq!(reopened.hps(), run.hps());
+            assert_eq!(reopened.incomplete(2).as_deref(), Some("“5-”"));
+            if words == "8" {
+                assert_eq!(reopened.unruled(1).as_deref(), Some("8 damage"));
+                reopened.choose(1, "Half: apply 4 damage");
+                assert_eq!(reopened.row(1).hp(), Some(16));
+                assert_eq!(reopened.unruled(1), None);
+            } else {
+                assert_eq!(reopened.incomplete(1), Some(format!("“{words}”")));
+            }
+        }
+    }
+
     type Owed = BTreeMap<String, i64>;
 
     /// What each row took since `before`, and what waits for it, by its key. A number with no
@@ -3889,6 +3981,19 @@ mod tests {
             ),
             (Some("Saved (15)"), Some("Failed (9)"))
         );
+        for parked in [false, true] {
+            if parked {
+                run.put_action_aside();
+                assert!(run.waiting_action().is_some());
+            }
+            for row in [1, 2] {
+                assert!(run.numbers_to_keep(Some(&run.row(row).key)).is_empty());
+            }
+            if parked {
+                run.resume_action();
+                assert_eq!(run.amount(), "10");
+            }
+        }
         // Redo spends the damage again: Enter after it hurts nobody.
         run.redo();
         run.use_amount(None);
@@ -4153,6 +4258,66 @@ mod tests {
         Arc::make_mut(&mut row.definition).body = body.into();
         roll(&mut run, "Gaze DC 17");
         assert_eq!(left(&run), ["Gaze ready", "Gaze 2 of 3"]);
+
+        // Manual spends must identify the same place as the action on the card.
+        let mut run = started();
+        let body = "Gaze (3/Day). Wisdom Saving Throw: DC 14.\n\nGaze (3/Day). Wisdom Saving Throw: DC 17.";
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let spend = |dc| format!("Gaze DC {dc} · Spend one use (3 of 3 left)");
+        assert!(run.choice(ACTOR, &spend(14)).is_some());
+        run.choose(ACTOR, &spend(17));
+        assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 2 of 3"]);
+        assert_eq!(run.undo_label(), "Undo: spend Gaze DC 17 on Guard 1");
+        assert_eq!(run.last_log(), "Guard 1: Gaze DC 17: 2 of 3 left.");
+        let effects = super::super::view::other_effects(run.row(ACTOR), |_| None);
+        assert_eq!(
+            effects,
+            [
+                (0, "Gaze DC 14 3 of 3".to_owned()),
+                (1, "Gaze DC 17 2 of 3".to_owned())
+            ]
+        );
+        run.undo();
+        assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 3 of 3"]);
+        run.redo();
+        run.choose(ACTOR, "Refill Gaze DC 17");
+        assert_eq!(left(&run), ["Gaze 3 of 3", "Gaze 3 of 3"]);
+
+        let body = "Gaze (3/Day). Wisdom Saving Throw: DC 14.\n\nGaze (3/Day). Dexterity Saving Throw: DC 14.";
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        run.choose(ACTOR, "Gaze · 1 of 2 · Spend one use (3 of 3 left)");
+        assert_eq!(left(&run), ["Gaze 2 of 3", "Gaze 3 of 3"]);
+    }
+
+    #[test]
+    fn only_the_printed_recharge_that_rolled_reports_its_result() {
+        let mut run = started();
+        let body = "Gaze (Recharge 6). Wisdom Saving Throw: DC 14.\n\nGaze (Recharge 6). Wisdom Saving Throw: DC 17.";
+        let row = run.fixture_row(1);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let results = |run: &Run| {
+            [0, 1].map(|at| {
+                super::super::effect::rolled_now(run.state(), 1, &run.row(1).conditions[at])
+            })
+        };
+        run.play(Command::Counter(1, 1, Move::Recharge));
+        run.faces([6]);
+        run.play(Command::Next);
+        assert_eq!(run.current(), Some(1));
+        assert_eq!(results(&run), [false, true]);
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut run = Run::open(run.path().unwrap(), campaign).unwrap();
+        assert_eq!(results(&run), [false, true]);
+        run.play(Command::Next);
+        assert_eq!(results(&run), [false, false]);
+        run.undo();
+        assert_eq!(results(&run), [false, true]);
     }
 
     #[test]
@@ -4551,6 +4716,9 @@ mod tests {
         let full = ["Legendary actions 4 of 4", "Gaze ready"];
         let spent = ["Legendary actions 2 of 4", "Gaze spent"];
         run.fixture_row(1).name = "Mira".into();
+        run.play(Command::Next);
+        assert_eq!(run.current(), Some(1));
+        run.select(ACTOR);
         run.arm_by_number(1);
         for row in [1, 2] {
             run.fixture_row(row).side = "party".into();
@@ -4578,6 +4746,20 @@ mod tests {
         assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
         assert_eq!(limits(&run), spent);
 
+        // Undo of Next changes the turn, but Mira’s ruling still stands when that turn returns.
+        run.undo();
+        assert_eq!(run.current(), Some(ACTOR));
+        assert_eq!(run.row(1).temporary_hp, 0);
+        assert_eq!(limits(&run), spent);
+        run.redo();
+        assert_eq!(run.current(), Some(1));
+        assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
+        run.choose(2, "Full: apply 6 damage");
+        assert_eq!(run.row(2).hp(), Some(14));
+        assert_eq!(limits(&run), spent, "Redo of Next must keep the paid use");
+        run.undo();
+        assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
+
         // Re-arming in the same turn and a remaining share after a restart are both free.
         run.select(ACTOR);
         run.arm_by_number(1);
@@ -4595,6 +4777,14 @@ mod tests {
         reopened.choose(2, "Full: apply 6 damage");
         assert_eq!(reopened.row(2).hp(), Some(14));
         assert_eq!(limits(&reopened), spent);
+        reopened.select(ACTOR);
+        reopened.arm_by_number(1);
+        reopened.row_choice(1, RowChoice::Save(true));
+        assert_eq!(
+            limits(&reopened),
+            spent,
+            "the saved turn keeps the paid use"
+        );
     }
 
     #[test]
@@ -4726,6 +4916,12 @@ mod tests {
                 true,
             ),
             ("mage", "Fireball", ["2 of 2", "1 of 2", "0 of 2"], false),
+            (
+                "cultist_fanatic",
+                "Command",
+                ["2 of 2", "1 of 2", "0 of 2"],
+                false,
+            ),
             ("pit_fiend", "Fireball", ["ready", "spent", "spent"], false),
             ("vampire", "Command", ["3 of 3", "2 of 3", "1 of 3"], false),
             (
@@ -4803,6 +4999,46 @@ mod tests {
             // The DM can arm the action again in its turn.
             roll(&mut run);
             is(&run, spent, starts, "another roll in the same turn");
+            // Fireball has a counter per spell. Command is alone on a line without “Each”.
+            if file == "mage" || (file == "cultist_fanatic" && spell == "Command") {
+                run.disarm();
+                let dir = tempfile::tempdir().unwrap();
+                let campaign = stored(&mut run, dir.path());
+                let path = run.path().unwrap();
+                let bytes = std::fs::read(path).unwrap();
+                let mut old: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                old["state"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("turn_counters");
+                for (kind, bytes) in [
+                    ("resumed", bytes),
+                    ("converted", serde_json::to_vec(&old).unwrap()),
+                ] {
+                    splat_campaign::file_batch::outside::write(path, bytes).unwrap();
+                    let mut resumed = Run::open(path, campaign).unwrap();
+                    resumed.content.clone_from(&index);
+                    assert_eq!(resumed.step_count(), 0);
+                    roll(&mut resumed);
+                    is(&resumed, spent, starts, kind);
+                    resumed.disarm();
+                    resumed.play(Command::Note(2, "Unrelated".into()));
+                    resumed.save().unwrap();
+                    let saved: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                    assert_eq!(
+                        saved["state"]["turn_counters"]["paid"]
+                            .as_array()
+                            .unwrap()
+                            .len(),
+                        1
+                    );
+                    resumed.play(Command::Next);
+                    roll(&mut resumed);
+                    is(&resumed, later, starts, "after advancing the resumed turn");
+                    assert!(resumed.row(2).notes.contains("Unrelated"));
+                }
+            }
             run.play(Command::Next);
             roll(&mut run);
             is(&run, later, starts, "a roll on a later turn");
