@@ -6159,9 +6159,31 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             };
             shell.capture_layout(name);
             shell.click(check);
+            let expand = |shell: &mut Shell| {
+                let open = shell.read_app(|app| app.lookup.entry_to_open().unwrap().file);
+                assert_eq!(open.path, other);
+                let recent = shell.read_app(|app| app.lookup.recent_to_keep());
+                shell.click("Show the results");
+                shell.settle();
+                let row = shell.read_app(|app| {
+                    let lookup = &app.lookup;
+                    assert_eq!(lookup.entry_to_open().unwrap().file, open);
+                    assert_eq!(lookup.recent_to_keep(), recent);
+                    let row = lookup.here.highlight.expect("Check copies marks the open file");
+                    let marked = lookup.result_row(row).unwrap();
+                    assert!(marked.selected);
+                    assert_eq!(marked.file.as_ref(), Some(&open));
+                    row
+                });
+                shell.expect_unclipped(&format!("id:lookup-result-{row}"));
+            };
             if host == Host::Lookup {
                 shell.expect_unclipped("Show the results");
                 choices(shell, &[second]);
+                expand(shell);
+                choices(shell, &[second]);
+                shell.capture_layout("lookup-log-copies-two-results");
+                shell.click(check);
             }
             shell.scroll_into_view(separate);
             shell.expect_contains("2 files share this ID.");
@@ -6224,8 +6246,7 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
             }
             shell.capture_layout(&format!("{name}-three"));
             let three = if host == Host::Lookup {
-                shell.click("Show the results");
-                shell.settle();
+                expand(shell);
                 choices(shell, &others);
                 let height = shell.expect_unclipped("Results").size.height;
                 shell.capture_layout("lookup-log-copies-three-results");

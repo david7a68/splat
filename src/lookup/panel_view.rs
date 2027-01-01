@@ -71,13 +71,21 @@ pub enum Showing {
     Nothing,
 }
 
+/// A link can point into the results without choosing a search match.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum RowSource {
+    #[default]
+    None,
+    Link,
+    Search,
+}
+
 /// What the panel shows beside its search. Back returns all of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     /// The words in the search beside the entry.
     words: String,
-    /// The words found the entry. A link did not use them.
-    found: bool,
+    row: RowSource,
     results_open: bool,
     /// The DM chose the entry, which closed the list. The entry comes back without the list.
     chosen: bool,
@@ -89,7 +97,7 @@ pub struct Seen {
 impl Seen {
     fn forget_words(&mut self) {
         self.words.clear();
-        self.found = false;
+        self.row = RowSource::None;
     }
 }
 
@@ -1280,7 +1288,7 @@ impl Lookup {
             _ => return,
         };
         if found.is_none() {
-            self.here.seen.found = false;
+            self.here.seen.row = RowSource::None;
         }
         self.here.seen.target = found;
     }
@@ -1427,6 +1435,7 @@ impl Lookup {
     fn navigate(&mut self, position: usize) {
         let target = self.reader.passage.clone().map(|(_, target)| target);
         self.show_now(Showing::Entry(position), target.is_some());
+        self.here.seen.row = RowSource::Link;
         self.jump_to(target);
         self.here.seen.results_open = false;
     }
@@ -1514,11 +1523,10 @@ impl Lookup {
 
     /// The first searched word in the result's line, for the reader that opens elsewhere.
     fn automatic_match(&self, item: &Item) -> Option<ReaderMatch> {
-        let matches = self.matches()?;
+        let (matches, row) = self.found_row()?;
         if item.in_world() || item.lower.contains(&matches.query) {
             return None;
         }
-        let row = self.here.highlight?;
         let line = matches.excerpt(row)?.0;
         let hit = matching::first_found(&line, &matches.line_words(row))?;
         let words = line[hit].to_owned();
@@ -1649,7 +1657,9 @@ impl Lookup {
     }
 
     fn found_row(&self) -> Option<(&Matches, usize)> {
-        self.matches().zip(self.here.highlight)
+        self.matches()
+            .zip(self.here.highlight)
+            .filter(|_| self.here.seen.row == RowSource::Search)
     }
 
     pub fn has_found_row(&self) -> bool {
@@ -1661,9 +1671,13 @@ impl Lookup {
         Some((found, found.hit(row)?))
     }
 
-    fn keep_matches(&mut self, found: Matches) {
+    fn mark_open_row(&mut self) {
+        let Some(found) = self.matches() else {
+            return;
+        };
         let highlight = match self.here.open {
-            _ if !self.here.seen.found => None,
+            _ if self.here.seen.row == RowSource::None => None,
+            _ if self.here.seen.row == RowSource::Link && !self.here.seen.results_open => None,
             _ if self.here.seen.words.trim().to_lowercase() != found.query => None,
             Showing::Written(at) => found.hits.row_of(Hit::Written(at)),
             Showing::Entry(at) => {
@@ -1674,8 +1688,15 @@ impl Lookup {
             _ => None,
         };
         self.here.seen.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
+        self.here.requested |= self.here.seen.row == RowSource::Link
+            && highlight.is_some()
+            && highlight != self.here.highlight;
         self.here.highlight = highlight;
+    }
+
+    fn keep_matches(&mut self, found: Matches) {
         self.here.search = Search::Ready(Box::new(found));
+        self.mark_open_row();
         self.open_requested_match();
     }
 
@@ -1738,7 +1759,7 @@ impl Lookup {
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
-        self.here.seen.found = true;
+        self.here.seen.row = RowSource::Search;
         true
     }
 
@@ -1812,11 +1833,12 @@ impl Lookup {
         self.here.seen.results_open = true;
         self.here.seen.chosen = false;
         self.here.requested = true;
+        self.mark_open_row();
     }
 
     pub fn close_results(&mut self) {
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
-        if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
+        if self.match_count() != 0 && (self.has_found_row() || !ambiguous) {
             self.finish_search();
             self.here.seen.results_open = false;
             self.here.seen.chosen = true;
@@ -1833,7 +1855,7 @@ impl Lookup {
         }
         // After a link no result is open. Enter opens the best one, as it does for new words.
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
-        if self.here.highlight.is_none() && !ambiguous {
+        if !self.has_found_row() && !ambiguous {
             self.preview_row(0);
         }
         self.close_results();

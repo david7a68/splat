@@ -119,8 +119,19 @@ pub(crate) fn view(
         focus == SearchFocus::Selected || (host == Host::Panel && page < root.pages.lookup.listed);
     let keys = result_keys(root, page, reveal);
     let recent = Recent::of(root);
+    // A link marks its row, but Enter in the search still asks for the best match.
+    let search_keys = keys.clone().keeps_enter(|root| {
+        let lookup = &mut root.app.lookup;
+        if lookup.here.highlight.is_none() || lookup.has_found_row() {
+            return false;
+        }
+        if lookup.accept_search() {
+            lookup.focus_search = SearchFocus::Reader;
+        }
+        true
+    });
     let listed = if root.app.lookup.results_shown() {
-        Some(&keys)
+        Some(&search_keys)
     } else {
         recent.as_ref().and_then(|recent| recent.keys.as_ref())
     };
@@ -874,14 +885,11 @@ fn result_keys(root: &mut SplatRoot, page: usize, reveal: bool) -> kit::Keys<Spl
     let requested = std::mem::take(&mut lookup.here.requested) || reveal;
     let shown = lookup.results();
     let state = &mut root.pages.lookup;
-    if state.result_index.replace(shown) != Some(shown) || requested {
-        let keys = &mut state.result_keys;
-        let row = lookup.here.highlight.filter(|&row| row < shown.count);
-        let row = row.map(|row| (row, kit::RowIds::id(&shown, row)));
-        keys.replace_results(row, requested);
-    }
+    let replace = state.result_index.replace(shown) != Some(shown) || requested;
+    let row = lookup.here.highlight.filter(|&row| row < shown.count);
+    let linked = row.is_some() && !lookup.has_found_row();
     let rows = std::rc::Rc::new(shown);
-    kit::Keys::new(
+    let keys = kit::Keys::new(
         shown.count,
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
@@ -906,7 +914,17 @@ fn result_keys(root: &mut SplatRoot, page: usize, reveal: bool) -> kit::Keys<Spl
     .commands(move |root, id| match kit::RowIds::row_of(&shown, id) {
         Some(row) if root.app.lookup.results() == shown => result_commands(root, shown, id, row),
         _ => Vec::new(),
-    })
+    });
+    if replace {
+        if linked {
+            state.result_keys.reset();
+            keys.suggest(root, row, requested);
+        } else {
+            let row = row.map(|row| (row, kit::RowIds::id(&shown, row)));
+            state.result_keys.replace_results(row, requested);
+        }
+    }
+    keys
 }
 
 /// What the reader offers for the same entry, then the acts on the row.

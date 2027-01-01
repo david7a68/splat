@@ -526,6 +526,18 @@ press ctrl-k                | [wolf] Wolf, row 0, search
 click id:lookup-result-1    | [wolf] Cinder Wolf, row 1, entry
 press ctrl-k end space      | [wolf ] Cinder Wolf, row 1, search",
     );
+    // A link to the second result marks it without accepting it for Enter.
+    shell.update_and_notify(|root| {
+        let lookup = &mut root.app.lookup;
+        let file = lookup.result_row(1).unwrap().file.unwrap();
+        let at = lookup.index().unwrap().at_entry_file(&file).unwrap();
+        lookup.open_position(at);
+    });
+    shell.press("ctrl-k");
+    shell.expect_entry("Cinder Wolf", "linked row");
+    assert_eq!(shell.read_app(|app| app.lookup.here.highlight), Some(1));
+    shell.press("enter");
+    shell.expect_entry("Wolf", "the best match after a link");
     shell.press("escape");
     shell.click("Library");
     // As in Lookup, a link keeps the words, and no row is marked when the results do not hold the entry.

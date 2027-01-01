@@ -2550,6 +2550,25 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
         (open.file, open.passage),
         (section, Some(Passage::Heading("Floodgate".into())))
     );
+    // A link should reveal the exact heading again after the index changes.
+    let at = lookup.index().unwrap().at_path("Gate.md").unwrap();
+    let before = lookup.visit().unwrap();
+    let link = lookup.reader.go(at, Some("Floodgate".into())).unwrap();
+    lookup.follow_nav(link);
+    lookup.open_results();
+    let marked = |lookup: &Lookup| {
+        let row = lookup.here.highlight.expect("the linked heading");
+        let file = lookup.result_row(row).unwrap().file.unwrap();
+        assert_eq!(file.heading.as_deref(), Some("Floodgate"));
+        assert!(!lookup.has_found_row(), "a link did not accept the search");
+    };
+    marked(&lookup);
+    lookup.take_index(ContentIndex::load(&modules, Some(&campaign)).unwrap());
+    lookup.refresh_matches();
+    marked(&lookup);
+    lookup.go(Step::Back);
+    assert_eq!(lookup.visit(), Some(before), "expansion did not add a visit");
+    lookup.refresh_matches();
     // The heading goes. The note stays open, and the next press names the note alone.
     put(dir.path(), "Gate.md", "# Gate\n\nThe floodgate rusts.\n");
     let changed = BTreeSet::from(["Gate.md".to_owned()]);
