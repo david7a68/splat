@@ -2127,7 +2127,8 @@ one line for each row, so a wider list never shows fewer facts. `Fact::of` has t
 order. When a party member’s AC differs in the open fight, the second line, accessible name, hint and
 reader distinguish `Fight AC` and `Saved AC`. A table labels the column `Saved AC` while the party is
 in a fight. Always sort on the saved value. Keep room for short prices and bonuses in item names and
-for common pairs of creature sizes.
+for common pairs of creature sizes. Once every column fits, give Habitat or Class the width
+beyond a 300 px name. A kind on its own follows the name by `XS`.
 The last heading can use the space above the row menu and scroll bar. The fact that sorts the list stays
 when others go (`facts::kept`). A missing value is `—`, and of a yes or no only the `Yes` shows. When no fact
 has a value to show, keep the kind beside the name, such as `Equipment`.

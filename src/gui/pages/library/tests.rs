@@ -383,6 +383,11 @@ fn library_browse_layout() {
             assert!(facts.iter().all(|fact| words.contains(fact)), "{words}");
             words
         };
+        let drawn = |shell: &mut Shell, prefix: &str| {
+            let name = shell.target_starting(prefix);
+            let row = shell.expect_unclipped(&name);
+            shell.drawn_in(row)
+        };
         choose(shell, Section::Spells, "spells");
         let alarm = shows(shell, "Alarm · ", &["Abjuration", "1 minute"]);
         assert!(alarm.contains("Ritual") || alarm.contains("Yes"), "{alarm}");
@@ -397,6 +402,10 @@ fn library_browse_layout() {
             scroll.scroll_to_item_strict(row, gpui::ScrollStrategy::Top);
         });
         shell.capture_step("library-browse-layout__same-name");
+        if shell.size().width > px(1920.) {
+            let spell = drawn(shell, "Freedom of Movement · ");
+            assert!(spell.contains("Bard, Cleric, Druid, Ranger"), "{spell}");
+        }
         for source in ["SRD", "Campaign"] {
             let words = row_words(shell, |row| {
                 row.starts_with("Fireball · ") && row.ends_with(source)
@@ -405,11 +414,6 @@ fn library_browse_layout() {
         }
         choose(shell, Section::Items, "items");
         let items = shell.whole_rows("library-row-");
-        let drawn = |shell: &mut Shell, prefix: &str| {
-            let name = shell.target_starting(prefix);
-            let row = shell.expect_unclipped(&name);
-            shell.drawn_in(row)
-        };
         let price = drawn(shell, "Alchemist’s Supplies");
         let bonus = drawn(shell, "Ammunition, +1");
         shell.expect_unclipped("Sort by Attunement");
@@ -422,6 +426,10 @@ fn library_browse_layout() {
         }
         let facts = choose(shell, Section::Creatures, "creatures");
         shows(shell, "Aboleth · ", &["Aberration", "Large"]);
+        if shell.size().width > px(1920.) {
+            let cat = drawn(shell, "Cat · ");
+            assert!(cat.contains("Desert, Forest, Grassland, Urban"), "{cat}");
+        }
         shell.click("Sort by CR");
         shell.capture_step("library-browse-layout__sorted");
         let commoner = drawn(shell, "Commoner · ");
@@ -490,6 +498,11 @@ fn library_browse_layout() {
         );
         if table {
             assert_eq!(mail.matches('—').count(), 2, "no type or rarity: {mail}");
+            let armor = drawn(shell, "Studded Leather Armor · ");
+            assert!(
+                armor.contains("Studded Leather Armor") && armor.contains("Equipment"),
+                "{armor}"
+            );
         }
         List {
             grouped,
