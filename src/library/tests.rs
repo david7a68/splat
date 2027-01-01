@@ -3464,6 +3464,21 @@ fn adding_a_copy_checks_the_package_seen_before_naming_it() {
                 assert_eq!(bench.library.package.copy_name, "My copy");
                 assert_eq!(bench.library.package.copy.as_ref(), Some(&source));
             }
+            if matches!(change, "name" | "folder") {
+                bench.library.set_package_path("");
+                assert!(bench.library.package.copy.is_none());
+                bench.library.set_package_path(&chosen.to_string_lossy());
+                bench.library.add_package_folder(&mut bench.campaigns);
+                let reviewed = local_module(&chosen).unwrap();
+                assert_eq!(bench.library.package.copy.as_ref(), Some(&reviewed));
+                let expected = if change == "name" {
+                    "My copy"
+                } else {
+                    "Test copy"
+                };
+                assert_eq!(bench.library.package.copy_name, expected);
+                assert_eq!(bench.files(), before);
+            }
         }
     }
 }
