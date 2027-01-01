@@ -95,10 +95,13 @@ pub(super) fn amount_words(words: &str) -> String {
 /// or a save has one number, and the number names it: `Run::spend` ends both.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Number {
-    /// The attack or the save that it belongs to (`Armed::id`). A number that the DM typed beside
-    /// them has its own. The shares of one number, on several rows, have one id.
+    /// The current amount. A correction can split one share into a new amount.
     #[serde(skip)]
     pub(super) id: u64,
+    /// The original action (`Armed::id`), or the first amount for independent words. All its
+    /// shares keep this id through correction and recovery. Older drafts had only row order.
+    #[serde(default)]
+    origin: u64,
     /// The key of the row that takes it. None: the DM chose no target yet.
     #[serde(skip)]
     pub(super) row: Option<String>,
@@ -287,6 +290,7 @@ impl Run {
         let (id, spell, from) = own.unwrap_or_else(|| (self.next_id(), None, None));
         self.hold(Number {
             id,
+            origin: id,
             whole,
             by,
             spell,
@@ -850,9 +854,13 @@ impl Run {
     pub(super) fn recover_numbers(&mut self, row: Option<&String>, saved: Vec<Number>) {
         let known = !self.waits_for(row).is_empty();
         for number in saved.into_iter().filter(|_| !known) {
+            // Each row gets an independent amount, but a later action must not reuse the
+            // original id of any recovered share.
+            self.next_number = self.next_number.max(number.origin);
             let id = self.next_id();
             self.numbers.push(Number {
                 id,
+                origin: if number.origin == 0 { id } else { number.origin },
                 row: row.cloned(),
                 whole: number.words.clone(),
                 by: By::Hand,
@@ -1004,6 +1012,7 @@ impl Run {
         if !self.is_own(&number, press) {
             // Healing is not the damage of the action, so the action can still have a number.
             (number.id, number.spell) = (self.next_id(), None);
+            number.origin = number.id;
             number.from = None;
             number.open = None;
         }

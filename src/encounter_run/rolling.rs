@@ -3053,6 +3053,21 @@ mod tests {
             assert_eq!(run.unapplied_note(), None);
         }
 
+        // A draft from before action ids still has the ruling, source and concentration.
+        let mut old = started();
+        let key = old.row(1).key.clone();
+        let draft = json!([{
+            "words": "6", "from": "Guard 1, Moonbeam", "open": {"half": true},
+            "spell": [old.row(ACTOR).key, "Moonbeam"]
+        }]);
+        old.recover_numbers(Some(&key), serde_json::from_value(draft).unwrap());
+        let converted = serde_json::to_value(old.numbers_to_keep(Some(&key))).unwrap();
+        assert!(converted[0]["origin"].as_u64().unwrap() > 0);
+        old.choose(1, "Half: apply 3 damage");
+        assert_eq!(old.row(1).temporary_hp, 0);
+        assert_eq!(old.row(ACTOR).conc_spell(), Some("Moonbeam"));
+        assert!(old.last_log().contains("Guard 1, Moonbeam"));
+
         // Same target and amount, different casters. The chosen save owns the Log line.
         let repeated = |words: &str| {
             let mut run = started();
