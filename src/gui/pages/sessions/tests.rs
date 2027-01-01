@@ -6988,6 +6988,13 @@ fn hidden_recordings_keep_recovery_in_reach() {
         );
         let disclosure = shell.target_starting("This sends the raw transcript");
         let text = shell.expect_unclipped(&disclosure);
+        assert!(
+            disclosure.contains(&format!(
+                "review for {}.",
+                crate::sessions::recording_title(&clip)
+            )),
+            "{disclosure}"
+        );
         shell.expect_contains("for two passes. The audio is not sent again.");
         shell.expect_focus("Not now");
         let keep = shell.expect_unclipped("Not now");
@@ -7947,6 +7954,10 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.click(&retry);
     assert_eq!(read(), own);
     shell.expect_contains("It replaces the summary");
+    shell.expect_contains(&format!(
+        "review for {}.",
+        crate::sessions::recording_title(&clip)
+    ));
     // The question about its results approves nothing for another button.
     shell.click_through(&[&menu, "Process again…"]);
     shell.click(&retry);

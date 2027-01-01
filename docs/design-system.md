@@ -6813,7 +6813,7 @@ the banner, the rail and the session list draw their icon and words from it.
   If the replacement fails or the DM cancels it, explain even away from Session that `Continue processing` asks
   before repeating both text passes from the raw transcript.
 - `Process again…` asks first, starts from the raw transcript, and says what it replaces and where the old files
-  go. Show the destination and `Preview notes and events` once. Bring the question and both choices
+  go. Name the recording by date, time and copy number in the question. Show the destination and `Preview notes and events` once. Bring the question and both choices
   into view with the keyboard on `Not now`. A result file that changed on disk stays and is named.
 - **Delete.** Name the audio and texts that go, and say that the Timeline stays as it is. With no Trash on the
   disk, say that the files go for good. Delete only files that still hold what the DM saw, and name each file

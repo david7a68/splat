@@ -961,13 +961,14 @@ impl Sessions {
     }
 
     pub fn replace_question(&self, replace: &Replace, settings: &ProcessingSettings) -> String {
+        let title = recording_title(replace.recording());
         let gone = if replace.to_trash() {
             "A review or warning that the new result does not have goes to the Trash."
         } else {
             "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
         };
         format!(
-            "{} It replaces the summary, first pass, transcript and review. {gone} Events you added stay on the Timeline.",
+            "{} It replaces the summary, first pass, checked transcript and review for {title}. {gone} Added events stay on the Timeline.",
             replacement_destination(settings)
         )
     }
