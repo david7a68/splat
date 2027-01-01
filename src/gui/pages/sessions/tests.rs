@@ -4823,22 +4823,50 @@ fn undo_of_a_split_keeps_the_recording() {
         assert!(!is_recording(shell));
         shell.update_app(|app| assert!(app.sessions.gv_end_play()));
         shell.settle();
-        shell.click_through(&["Recent actions", "Undo separating Second.md"]);
+        // The first refusal moved Undo into the pane. The two completed
+        // actions are still available in the window.
+        let compare = shell.has_target("Comparison session");
+        shell.click("Recent actions");
+        let previous = shell.expect_unclipped("Window results");
+        let retry = shell.expect_unclipped("Undo separating Second.md");
+        assert!(!previous.intersects(&retry));
+        shell.click("Undo separating Second.md");
         shell.settle();
         assert_eq!(shell.selected_session(), Some(new));
         shell.expect_contains("Undo would leave a recording without its session.");
         shell.expect_contains(&format!("Second.md has recordings in Recordings/{new}."));
         shell.expect_contains("Session 1 - Ford.md keeps the recordings");
 
+        // With Compare open the bar stood at the foot of the left column.
+        // The longer refusal reaches it, so it closes. Reopen the same actions.
+        if compare {
+            shell.expect_no_target("Window results", "the pane needs the foot of both columns");
+            shell.click("Recent actions");
+        }
         let clear = |shell: &mut Shell| {
+            use crate::gui::theme::{HAIRLINE_WIDTH, S};
             shell.settle();
             let result = shell.expect_unclipped("Window results");
+            shell.expect_unclipped(Query::under("window-results", "Resume play"));
+            assert!(shell.drawn_in(result).contains("Recording saved:"));
+            let gap = HAIRLINE_WIDTH + S;
+            let note = shell.expect_unclipped("Note text");
+            let retry = shell.expect_unclipped("Undo separating Second.md");
+            assert!(result.bottom() + gap <= retry.top());
+            if compare {
+                assert!(
+                    result.right() + gap <= note.left(),
+                    "{result:?} over {note:?}"
+                );
+            }
             for name in ["Note state", "id:session-source"] {
                 let tools = shell.expect_unclipped(name);
-                assert!(
-                    result.bottom() + crate::gui::theme::S <= tools.top(),
-                    "{result:?} over {name} at {tools:?}"
-                );
+                let fits = if compare {
+                    result.right() + gap <= tools.left()
+                } else {
+                    result.bottom() + gap <= tools.top()
+                };
+                assert!(fits, "{result:?} over {name} at {tools:?}");
             }
             result
         };
@@ -4846,12 +4874,20 @@ fn undo_of_a_split_keeps_the_recording() {
         shell.pointer_batch(vec![crate::gui::harness::pointer::hover(bar.center())]);
         shell.capture_layout("session-copy-recording");
         assert_eq!(clear(shell), bar, "the result stays under the pointer");
-        bar.top() - shell.expect_unclipped("Note text").top()
+        let note = shell.expect_unclipped("Note text");
+        let height = if compare {
+            note.size.height
+        } else {
+            bar.top() - note.top()
+        };
+        (compare, height)
     });
-    // A wider footer wraps less. A taller window leaves more of the draft above the result.
-    assert!(views.minimum < views.compact && views.compact < views.desktop);
-    assert!(views.narrow <= views.desktop && views.desktop < views.tall);
-    assert!(views.tall <= views.full_4k);
+    // A wider page puts the results beside the draft. A taller one shows more lines.
+    assert!(!views.minimum.0 && !views.narrow.0 && !views.compact.0);
+    assert!(views.desktop.0 && views.tall.0 && views.full_4k.0);
+    assert!(views.minimum.1 < views.compact.1 && views.compact.1 < views.desktop.1);
+    assert!(views.narrow.1 <= views.desktop.1 && views.desktop.1 < views.tall.1);
+    assert!(views.tall.1 <= views.full_4k.1);
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.

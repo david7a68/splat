@@ -578,6 +578,8 @@ For the same editor under a result, run
 Compare the six `session-copy-recording` pictures. At 960 × 640 the final heading fits.
 The blank area for typing leaves the right edge clear of a scroll bar.
 The result stays above **Note state** and **Markdown** when the pointer moves onto it.
+At desktop width, the refusal reaches the bottom of **Compare**, closing the result.
+Reopen **Recent actions**. The result stays beside the draft and clear of both tools.
 
 For the scrolling sample on a plane, run
 `devenv shell -- gui-test the_wheel_over_a_card_leaves_the_card_that_it_covers`.
