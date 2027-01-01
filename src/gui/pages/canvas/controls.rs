@@ -574,27 +574,25 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
         return;
     }
     let Some(tab) = state.tab_mut() else { return };
-    let here = tab.board.already_here(clip);
+    let paste = tab.board.plan_paste(clip);
+    let here = &paste.here;
     let names: Vec<_> = here.values().map(|id| title(root, id)).collect();
     let names = match &names[..] {
         [] => None,
         [name] => Some(format!("{name} is already on this canvas.")),
         names => Some(format!("{} notes are already on this canvas.", names.len())),
     };
-    let added = clip
-        .cards()
-        .iter()
-        .filter(|card| !here.contains_key(&card.id));
+    let added = paste.added();
     let state = &mut root.pages.canvas;
     let Some(around) = Frame::around(added.clone().map(Card::frame)) else {
         // Their arrows can be missing.
         let arrows = state.change(|board| {
-            board.paste(clip, (0, 0), ("Pasted", "paste"))?;
+            board.paste_planned(&paste, (0, 0), ("Pasted", "paste"))?;
             Ok(board.wrote.is_some())
         });
         let Some(arrows) = arrows else { return };
         let first = here.values().next().cloned();
-        state.mark(here.into_values().collect(), first.as_deref());
+        state.mark(here.values().cloned().collect(), first.as_deref());
         if let Some(first) = first {
             state.viewport().return_to(&first);
         }
@@ -618,7 +616,7 @@ pub(super) fn paste_cards(root: &mut SplatRoot, clip: &Clip, at: Option<(i32, i3
         .or(added.clone().next());
     let lead = lead.map(|card| card.id.clone());
     let copies = state.change(|board| {
-        let copies = board.paste(clip, by, ("Pasted", "paste"))?;
+        let copies = board.paste_planned(&paste, by, ("Pasted", "paste"))?;
         if let (Some(wrote), Some(names)) = (&mut board.wrote, &names) {
             wrote.words = format!("{} {names}", wrote.words);
         }

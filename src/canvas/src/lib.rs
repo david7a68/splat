@@ -393,32 +393,33 @@ impl Layout {
     }
 }
 
-/// The note cards of a canvas or of a clip.
-#[derive(Default)]
-struct Notes<'a> {
-    ids: HashMap<Uuid, &'a Card>,
-    files: HashMap<&'a str, Vec<&'a Card>>,
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum NoteKey<'a> {
+    Id(Uuid),
+    Path(&'a str),
 }
 
-impl<'a> Notes<'a> {
-    fn add(&mut self, card: &'a Card) {
-        if card.note() {
-            card.note_id.map(|id| self.ids.entry(id).or_insert(card));
-            self.files.entry(&card.file).or_default().push(card);
-        }
+impl<'a> NoteKey<'a> {
+    fn of(card: &'a Card, verified: &HashMap<&str, Uuid>) -> Self {
+        let id = card
+            .note_id
+            .or_else(|| verified.get(card.file.as_str()).copied());
+        id.map_or(Self::Path(&card.file), Self::Id)
     }
+}
 
-    /// The first card of the same note. A note that moved after a copy still has its ID.
-    fn find(&self, card: &Card) -> Option<&'a Card> {
-        if !card.note() {
-            return None;
-        }
-        let same = |other: &&&Card| {
-            other.note_id.is_none() || card.note_id.is_none() || other.note_id == card.note_id
-        };
-        let by_id = card.note_id.and_then(|id| self.ids.get(&id));
-        let by_file = || self.files.get(&*card.file)?.iter().find(same);
-        by_id.or_else(by_file).copied()
+/// Plan the fit and the arrow destinations from the same read of the notes.
+pub struct Paste<'a> {
+    clip: &'a Clip,
+    pub here: HashMap<String, String>,
+    seconds: HashMap<&'a str, &'a str>,
+}
+
+impl Paste<'_> {
+    pub fn added(&self) -> impl Iterator<Item = &Card> + Clone {
+        self.clip.cards().iter().filter(|card| {
+            !self.here.contains_key(&card.id) && !self.seconds.contains_key(card.id.as_str())
+        })
     }
 }
 
@@ -426,37 +427,11 @@ impl<'a> Notes<'a> {
 pub struct Clip(Layout);
 
 impl Clip {
-    /// Other words, also other JSON, are not a clip. A second card of one note goes, and its arrows
-    /// go to the first one.
+    /// Wait for the destination campaign before deciding which cards share a note.
     pub fn read(words: &str) -> Option<Self> {
         let layout = Layout::read("Clipboard", words.as_bytes()).ok()?;
         let all = layout.cards.len() == layout.document.nodes.len();
-        if !all || layout.cards.is_empty() {
-            return None;
-        }
-        let (mut notes, mut seconds) = (Notes::default(), HashMap::new());
-        for card in &layout.cards {
-            match notes.find(card) {
-                Some(first) => {
-                    seconds.insert(&*card.id, &*first.id);
-                }
-                None => notes.add(card),
-            }
-        }
-        if seconds.is_empty() {
-            return Some(Self(layout));
-        }
-        let first = |id: &Value| seconds.get(id.as_str()?).copied();
-        let mut document = layout.document.clone();
-        document.nodes.retain(|node| first(&node["id"]).is_none());
-        for edge in &mut document.edges {
-            for end in ["fromNode", "toNode"] {
-                if let Some(id) = first(&edge[end]) {
-                    edge.edit(|edge| edge[end] = id.into());
-                }
-            }
-        }
-        Layout::of(document).ok().map(Self)
+        (all && !layout.cards.is_empty()).then_some(Self(layout))
     }
 
     pub fn text(&self) -> Result<String, String> {
@@ -1210,11 +1185,64 @@ impl Board {
 
     /// The cards of the clip whose note has a card on this canvas, each with the ID of that card.
     pub fn already_here(&self, clip: &Clip) -> HashMap<String, String> {
-        let mut notes = Notes::default();
-        self.cards().iter().for_each(|card| notes.add(card));
-        let cards = clip.cards().iter();
-        let here = cards.filter_map(|card| Some((card.id.clone(), notes.find(card)?.id.clone())));
-        here.collect()
+        self.plan_paste(clip).here
+    }
+
+    /// Only a path shared by typed and untyped cards needs a read. A missing,
+    /// unreadable or reused file leaves the stale card separate for Reconnect.
+    fn verified_ids<'a>(&self, clip: &'a Clip) -> HashMap<&'a str, Uuid> {
+        let mut verified = HashMap::new();
+        for (file, incoming) in &clip.0.placements {
+            let here = self.layout.placements.get(file).into_iter().flatten();
+            let ids = incoming
+                .iter()
+                .map(|&i| clip.cards()[i].note_id)
+                .chain(here.map(|&i| self.cards()[i].note_id));
+            if ids.clone().any(|id| id.is_none())
+                && ids.clone().any(|id| id.is_some())
+                && content::check_campaign_note(self.root(), self.owner, file).is_ok()
+                && let Ok(text) = world::file_fault::read_note(self.root(), file)
+                && let Some(id) = content::file_id(&text).whole()
+                && ids.flatten().any(|candidate| candidate == id)
+            {
+                verified.insert(file.as_str(), id);
+            }
+        }
+        verified
+    }
+
+    pub fn plan_paste<'a>(&self, clip: &'a Clip) -> Paste<'a> {
+        let verified = self.verified_ids(clip);
+        let mut placed = HashMap::new();
+        // Prefer an explicit ID when an imported canvas already has both cards.
+        let notes = self.cards().iter().filter(|card| card.note());
+        for card in notes
+            .clone()
+            .filter(|c| c.note_id.is_some())
+            .chain(notes.filter(|c| c.note_id.is_none()))
+        {
+            placed
+                .entry(NoteKey::of(card, &verified))
+                .or_insert(&card.id);
+        }
+        let mut first = HashMap::new();
+        let mut paste = Paste {
+            clip,
+            here: HashMap::new(),
+            seconds: HashMap::new(),
+        };
+        for card in clip.cards().iter().filter(|card| card.note()) {
+            let key = NoteKey::of(card, &verified);
+            if let Some(&other) = first.get(&key) {
+                paste.seconds.insert(&card.id, other);
+            } else {
+                first.insert(key, card.id.as_str());
+                if let Some(&other) = placed.get(&key) {
+                    paste.here.insert(card.id.clone(), other.clone());
+                }
+            }
+        }
+        paste
     }
 
     /// Add the items of the clip with new IDs and with every field, also those that Splat does not
@@ -1227,10 +1255,18 @@ impl Board {
         (dx, dy): (i32, i32),
         verb: (&str, &str),
     ) -> Result<HashMap<String, String>, String> {
+        self.paste_planned(&self.plan_paste(clip), (dx, dy), verb)
+    }
+
+    pub fn paste_planned(
+        &mut self,
+        paste: &Paste<'_>,
+        (dx, dy): (i32, i32),
+        verb: (&str, &str),
+    ) -> Result<HashMap<String, String>, String> {
         let new_id = || crate::hermetic::new_uuid().simple().to_string();
-        let here = self.already_here(clip);
-        let cards = clip.cards().iter();
-        let added: Vec<_> = cards.filter(|card| !here.contains_key(&card.id)).collect();
+        let clip = paste.clip;
+        let added: Vec<_> = paste.added().collect();
         let copies: HashMap<_, _> = added.iter().map(|c| (c.id.clone(), new_id())).collect();
         let nodes = clip.0.document.nodes.iter().filter_map(|node| {
             let id = node["id"].as_str()?;
@@ -1250,7 +1286,10 @@ impl Board {
                 .entry(edge.connection(&edge.from, &edge.to))
                 .or_insert(0usize) += 1;
         }
-        let end = |id: &str| copies.get(id).or_else(|| here.get(id));
+        let end = |id: &str| {
+            let id = paste.seconds.get(id).copied().unwrap_or(id);
+            copies.get(id).or_else(|| paste.here.get(id))
+        };
         let edges = clip.0.document.edges.iter().filter_map(|raw| {
             let at = clip.0.edge_positions.get(raw["id"].as_str()?)?;
             let edge = &clip.0.edges[*at];
@@ -1896,6 +1935,47 @@ mod tests {
         assert_eq!((copies.len(), empty.cards().len()), (2, 2));
         let arrow = &empty.edges()[0];
         assert_eq!([&arrow.from, &arrow.to], [&copies["a"], &copies["c"]]);
+
+        // Sync moved Hob and gave his old path to Rook. A missing card
+        // keeps its arrows until the DM chooses where to reconnect it.
+        let old = "Hob.md";
+        let write_id = |id| {
+            outside::write(root.path().join(old), format!("---\nsplat_id: {id}\n---\n")).unwrap();
+        };
+        let typed = note("hob", old, Some(hob));
+        let plain = note("path", old, None);
+        let clue = edge("clue", "hob", "t");
+        let clip = |nodes: &[&str]| {
+            let words = format!(
+                r#"{{"nodes":[{},{}],"edges":[{}]}}"#,
+                nodes.join(","),
+                text,
+                clue
+            );
+            Clip::read(&words).unwrap()
+        };
+        let copied = clip(&[&typed]);
+        let imported = clip(&[&plain, &typed]);
+        for (name, current) in [("Reused", rook), ("Same", hob)] {
+            write_id(current);
+            let mut to = open(name, std::slice::from_ref(&plain), &[]);
+            let before = to.bytes.clone();
+            let copies = to.paste(&copied, (0, 0), ("Pasted", "paste")).unwrap();
+            let target = &to.edges()[0].from;
+            assert_eq!(to.edges()[0].to, copies["t"]);
+            assert_eq!(target == "path", current == hob, "the current note decides");
+            if current != hob {
+                assert_eq!(to.card(target).unwrap().note_id, Some(hob));
+                assert_eq!(to.card("path").unwrap().note_id, None);
+            }
+            to.wrote.take().unwrap().act.undo().unwrap();
+            assert_eq!(fs::read(&to.path).unwrap(), before);
+            let mut blank = open(&format!("{name} import"), &[], &[]);
+            let copies = blank.paste(&imported, (0, 0), ("Pasted", "paste")).unwrap();
+            let first = if current == hob { "path" } else { "hob" };
+            assert_eq!(blank.edges()[0].from, copies[first], "inside the clip");
+            assert_eq!(blank.cards().len(), if current == hob { 2 } else { 3 });
+        }
         for words in [
             "Tide",
             "7",
