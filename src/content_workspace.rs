@@ -1108,9 +1108,18 @@ pub struct ManifestRepair {
     pub problem: String,
 }
 
+pub(crate) fn occupied_manifest(folder: &content::Folder, path: &str) -> Option<String> {
+    let occupied = folder.is_plain_note(path)
+        || folder.note(path).is_some_and(|entry| entry.kind != "package");
+    occupied.then(|| format!("{path} holds another note. Move it before writing the manifest again."))
+}
+
 impl Module {
     pub(crate) fn check_repair(&self, folder: &content::Folder, path: &str) -> Result<(), String> {
         if let Some(why) = self.replacement(folder) {
+            return Err(why);
+        }
+        if let Some(why) = occupied_manifest(folder, path) {
             return Err(why);
         }
         if manifest_path_in(folder, self) != path {
@@ -1174,11 +1183,6 @@ impl ManifestRepair {
         module.check_repair(&folder, path)?;
         let seen = self.seen.as_deref();
         let text = seen.unwrap_or_default();
-        if Entry::parse(path, text).is_ok_and(|entry| entry.kind != "package") {
-            return Err(format!(
-                "{path} holds another note. Move it before writing the manifest again."
-            ));
-        }
         let namespace = Self::namespace(module, &folder.entries);
         let mut after = patch_fields(
             &note_text(&module.name, "package", Some(&namespace)),
@@ -2474,13 +2478,10 @@ impl Catalogue {
             let problem = match (&replaced, &text) {
                 (Some(why), _) => why.clone(),
                 _ if !exists => DELETED_MANIFEST.to_owned(),
-                (_, Some(text)) if Entry::parse(&path, text).is_ok() => {
-                    format!("{path} {OTHER_ID}")
-                }
-                _ => {
+                _ => occupied_manifest(folder, &path).unwrap_or_else(|| {
                     let line = text.as_ref().and_then(|text| repair_problem(&path, text).1);
                     format!("{path} cannot be read{}", in_line(line))
-                }
+                }),
             };
             let rest = if replaced.is_some() {
                 entries.clear();

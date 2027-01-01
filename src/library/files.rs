@@ -404,7 +404,13 @@ impl Note {
             && self.is_manifest() && self.entry.is_none()
         {
             let folder = content::read_folder(&module.path)?;
-            module.check_repair(&folder, &self.path)?;
+            // A changed baseline must still reach the comparison. A creation
+            // cannot replace any bytes, even before the comparison opens.
+            if !self.manifest_gone() || !module.path.join(&self.path).exists() {
+                module.check_repair(&folder, &self.path)?;
+            } else if let Some(why) = module.replacement(&folder) {
+                return Err(why);
+            }
             return CheckedFile::new(&module.path, None, &self.path);
         }
         self.owner.checked_file(&self.path)
@@ -541,7 +547,9 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
     let path = crate::content_workspace::manifest_path_in(folder, module);
     if let Some(message) = module.replacement(folder) {
         let error = content::Diagnostic { path, message };
-        return Ok(vec![problem_note(&module.path, folder, error, owner)?]);
+        let mut note = problem_note(&module.path, folder, error, owner)?;
+        note.manifest_path = ManifestPath::Occupied;
+        return Ok(vec![note]);
     }
     let mut errors = folder.errors.clone();
     if !folder.entries.iter().any(|entry| entry.kind == "package") {
@@ -549,10 +557,17 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
             notes.push(Note {
                 path,
                 error: Some(crate::content_workspace::DELETED_MANIFEST.into()),
-                manifest_gone: true,
+                manifest_path: ManifestPath::Missing,
                 owner: owner.clone(),
                 ..Note::default()
             });
+        } else if folder.note(&path).is_none()
+            && let Some(message) = crate::content_workspace::occupied_manifest(folder, &path)
+        {
+            let error = content::Diagnostic { path, message };
+            let mut note = problem_note(&module.path, folder, error, owner.clone())?;
+            note.manifest_path = ManifestPath::Occupied;
+            notes.push(note);
         } else if errors.iter().all(|error| error.path != path)
             && let Err(message) =
                 loaded_text(&module.path, folder, &path).and_then(|text| Entry::parse(&path, &text))
@@ -566,6 +581,7 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
         if entry.kind == "package" && entry.id != module.id {
             let own = |entry: &&Entry| entry.kind == "package" && entry.id == module.id;
             note.entry = None;
+            note.manifest_path = ManifestPath::Occupied;
             note.error = Some(match folder.entries.iter().find(own) {
                 Some(own) => format!(
                     "This is a second package file. Splat uses {}. Move this one out of the folder.",

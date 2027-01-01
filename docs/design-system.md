@@ -2223,7 +2223,8 @@ try again.`
 A manifest that cannot be read offers `Replace with a basic <file>`, with help that names the fields which
 the replacement removes. A deleted one offers `Write the manifest again`. Both leave an Undo. Write to
 `Package.md` only when the path is free. A README stays a README: prose with no Splat field is not a broken
-manifest, even in `Package.md`.
+manifest, even in `Package.md`. Name the occupied path and ask the DM to move that file first.
+Keep the file read-only in this repair view, including when it is empty.
 
 A missing entry is named with up to three notes that need it, then a count (`Lost Patrol needs Scout, which
 was deleted.`). Its repair opens the note's source at the line of the link, and that line keeps the longer

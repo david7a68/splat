@@ -4344,13 +4344,24 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     assert!(bench.library.manifest_repair().is_none());
     let front = "---\nsplat_id: [\nlicense: CC\ntags:\n  - house\n---\n";
     let own = "\n# House\n\nThe rules of my table.\n";
+    for seen in ["My README.\n\n---\n\nMore.\n", "", "---\ntags: [mine]\n---\nMy README."] {
+        bench.write("Package.md", seen);
+        bench.watch();
+        bench.open("Package.md");
+        assert!(bench.library.manifest_repair().is_none(), "a plain note is not a damaged manifest");
+        let why = bench.library.problem().unwrap();
+        assert!(why.contains("Package.md") && why.contains("Move it"), "{why}");
+        assert!(!bench.library.editable());
+        bench.library.write_manifest();
+        assert_eq!(bench.read("Package.md"), seen);
+        let catalogue = Catalogue::load(bench.campaigns.modules(), None).unwrap();
+        let repair = &catalogue.manifest_problems[&bench.module.id];
+        assert!(repair.write().is_err_and(|why| why.contains("Move it")));
+        assert_eq!(bench.read("Package.md"), seen);
+    }
     for (seen, own, lost) in [
-        (
-            "My README.\n\n---\n\nMore.\n".to_owned(),
-            "My README.\n\n---\n\nMore.\n",
-            None,
-        ),
-        (String::new(), "", None),
+        (format!("{BROKEN}{own}"), own, None),
+        (BROKEN.to_owned(), "", None),
         (
             format!("{front}{own}"),
             own,

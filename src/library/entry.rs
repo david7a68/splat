@@ -520,7 +520,7 @@ impl Library {
     }
 
     pub fn editable(&self) -> bool {
-        self.open_note().is_some_and(|note| note.owner.editable())
+        self.open_note().is_some_and(|note| note.owner.editable() && !note.occupied_manifest())
     }
 
     pub fn can_save_and_close(&self) -> bool {
@@ -815,14 +815,14 @@ impl Library {
             return;
         };
         let id = match &note.owner {
-            Owner::Package(module) if note.manifest_gone => Some(module.id),
+            Owner::Package(module) if note.manifest_gone() => Some(module.id),
             _ => note_id(&note.text),
         };
         let here = new.file(note.owner.key(), &note.path);
-        let here = here.filter(|&at| !new.notes[at].manifest_gone);
+        let here = here.filter(|&at| !new.notes[at].manifest_gone());
         let moved = || id.map(|id| new.files_with_id(id)).unwrap_or_default();
         let mut files = here.map_or_else(moved, |here| vec![here]);
-        files.retain(|&at| !new.notes[at].manifest_gone);
+        files.retain(|&at| !new.notes[at].manifest_gone());
         let refusal = match &note.owner {
             Owner::Campaign(_) => note.owner.checked_file(&note.path).err(),
             _ => None,
@@ -837,7 +837,7 @@ impl Library {
             return self.set_disk(Err(why));
         }
         match files[..] {
-            [] if then == Then::SaveAgain || then == Then::Save && note.manifest_gone => {
+            [] if then == Then::SaveAgain || then == Then::Save && note.manifest_gone() => {
                 self.write(true);
             }
             [] => self.set_disk(
@@ -863,7 +863,7 @@ impl Library {
                         .insert((new.notes[file].file(), id), NextEdit::Checked(checked));
                 }
                 let text = Arc::from(&*new.notes[file].text);
-                if note.manifest_gone || *text != *note.text {
+                if note.manifest_gone() || *text != *note.text {
                     let change = match here {
                         Some(_) => DiskChange::Changed(text),
                         None => DiskChange::Moved { owner, path, text },
@@ -973,7 +973,7 @@ impl Library {
             return;
         };
         let then = self.looking().unwrap_or(Then::Ask);
-        let baseline = (!note.manifest_gone).then_some(note.text.as_str());
+        let baseline = (!note.manifest_gone()).then_some(note.text.as_str());
         let disk = note
             .checked_file()
             .map(|file| match file.read() {
@@ -1261,13 +1261,13 @@ impl Library {
             return;
         };
         let absent =
-            note.manifest_gone || note_path(&root, &note.path).is_ok_and(|path| !path.exists());
+            note.manifest_gone() || note_path(&root, &note.path).is_ok_and(|path| !path.exists());
         if absent && !gone && self.can_follow(&note) {
             self.disk = Some(DiskChange::Looking(Then::Save));
             self.stale = true;
             return;
         }
-        let gone = gone || note.manifest_gone;
+        let gone = gone || note.manifest_gone();
         if self.refusal().is_some() {
             return;
         }
@@ -1469,14 +1469,14 @@ impl Library {
     pub fn manifest_repair(&self) -> Option<ManifestRepair> {
         let note = self
             .open_note()
-            .filter(|note| note.is_manifest() && note.fault.is_none())?;
+            .filter(|note| note.is_manifest() && !note.occupied_manifest() && note.fault.is_none())?;
         let (Owner::Package(module), Some(problem)) = (&note.owner, &note.error) else {
             return None;
         };
         Some(ManifestRepair {
             module: module.clone(),
             path: note.path.clone(),
-            seen: (!note.manifest_gone).then(|| note.text.to_string()),
+            seen: (!note.manifest_gone()).then(|| note.text.to_string()),
             problem: problem.clone(),
         })
     }
@@ -1517,6 +1517,9 @@ impl Library {
     /// Why the entry cannot be read, in the draft or else in its file.
     pub fn problem(&self) -> Option<String> {
         let note = self.open_note().filter(|note| note.fault.is_none())?;
+        if note.occupied_manifest() {
+            return note.error.clone();
+        }
         let problem = self.draft_problem();
         let Some(error) = &note.error else {
             let refusal = self.refusal().filter(|_| self.dirty())?;
@@ -1716,7 +1719,7 @@ impl Library {
         let reading = parsed.as_ref().and_then(|parsed| parsed.reading.as_ref());
         match reading {
             Some(reading) => reading.title.clone(),
-            None if note.entry.is_none() && !note.manifest_gone => {
+            None if note.entry.is_none() && !note.manifest_gone() => {
                 let name = Path::new(&note.path).file_name();
                 name.map_or_else(
                     || note.name().into(),
@@ -1797,7 +1800,7 @@ impl Library {
             .entry
             .as_ref()
             .is_some_and(|entry| entry.kind == "package");
-        if note.manifest_gone && !unreadable && !about {
+        if note.manifest_gone() && !unreadable && !about {
             return tone(Tone::Warning, format!("{name} · Manifest deleted"));
         }
         if unreadable || note.error.is_some() {

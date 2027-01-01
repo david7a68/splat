@@ -181,7 +181,7 @@ impl Loaded {
         let of = |text| Problem { text, mark: None };
         let mut problems: Vec<_> = found.into_iter().map(of).collect();
         if let Some(error) = &note.error {
-            let readable = note.fault.is_none() && !note.manifest_gone;
+            let readable = note.fault.is_none() && !note.manifest_gone();
             let repair = note.repair_problem(&note.text);
             let correction = repair.0.filter(|_| readable && repair.1.is_some());
             problems.push(of(correction.unwrap_or_else(|| error.clone())));
@@ -292,7 +292,7 @@ impl Loaded {
         }
         let unread = |at| {
             let note: &Note = &self.notes[at];
-            note.entry.is_none() && !note.manifest_gone
+            note.entry.is_none() && !note.manifest_gone()
         };
         Issues {
             rows,

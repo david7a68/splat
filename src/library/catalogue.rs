@@ -412,6 +412,15 @@ pub fn scope_words(campaigns: &Campaigns, scope: Scope) -> String {
     }
 }
 
+/// A missing manifest has no baseline. An occupied path belongs to another note.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum ManifestPath {
+    #[default]
+    Ordinary,
+    Missing,
+    Occupied,
+}
+
 #[derive(Clone, Default)]
 pub struct Note {
     pub path: String,
@@ -419,7 +428,7 @@ pub struct Note {
     pub entry: Option<Entry>,
     pub error: Option<String>,
     pub fault: Option<FileFault>,
-    pub manifest_gone: bool,
+    pub manifest_path: ManifestPath,
     pub owner: Owner,
 }
 
@@ -513,8 +522,16 @@ impl Note {
         crate::content_workspace::repair_problem_in(&self.path, text, campaign)
     }
 
+    pub fn manifest_gone(&self) -> bool {
+        self.manifest_path == ManifestPath::Missing
+    }
+
+    pub fn occupied_manifest(&self) -> bool {
+        self.manifest_path == ManifestPath::Occupied
+    }
+
     pub fn is_manifest(&self) -> bool {
-        matches!(self.owner, Owner::Package(_))
+        self.occupied_manifest() || matches!(self.owner, Owner::Package(_))
             && match &self.entry {
                 Some(entry) => entry.kind == "package",
                 None => {
@@ -526,7 +543,7 @@ impl Note {
 
     pub fn name(&self) -> &str {
         match (&self.owner, &self.entry) {
-            (Owner::Package(module), _) if self.manifest_gone => &module.name,
+            (Owner::Package(module), _) if self.manifest_gone() => &module.name,
             (_, Some(entry)) => &entry.name,
             _ => &self.path,
         }
@@ -931,6 +948,11 @@ impl Loaded {
             Err(error) => return Some(error.clone()),
         };
         let note = &self.notes[at];
+        if let Owner::Package(module) = &note.owner
+            && note.is_manifest() && (entry.kind != "package" || entry.id != module.id)
+        {
+            return Some("Keep the registered package ID and use splat_kind: package.".into());
+        }
         let old = note.entry.as_ref();
         if let Some(old) = old {
             let namespace = |entry: &Entry| entry.fields.get("splat_namespace").cloned();

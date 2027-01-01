@@ -61,20 +61,20 @@ impl Source {
             Some(Note {
                 fault: Some(fault), ..
             }) => Some(DiskChange::Unreadable(fault.clone())),
-            Some(note) if !note.manifest_gone && *note.text == *self.words => None,
+            Some(note) if !note.manifest_gone() && *note.text == *self.words => None,
             Some(note)
-                if note.manifest_gone == self.manifest_gone && *note.text == *self.baseline =>
+                if note.manifest_gone() == self.manifest_gone && *note.text == *self.baseline =>
             {
                 None
             }
-            Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
+            Some(note) if !note.manifest_gone() => Some(DiskChange::Changed((&*note.text).into())),
             _ => Some(DiskChange::in_place(file)),
         })
     }
 
     /// The file says all that the draft says.
     fn is_saved(&self, note: &Note) -> bool {
-        self.refused.is_empty() && !note.manifest_gone && *note.text == *self.words
+        self.refused.is_empty() && !note.manifest_gone() && *note.text == *self.words
     }
 }
 
@@ -253,7 +253,7 @@ impl Library {
             file: note.file(),
             unique_id: self.move_id(),
             baseline: note.text.to_string(),
-            manifest_gone: note.manifest_gone,
+            manifest_gone: note.manifest_gone(),
             words: self.draft.as_str().to_owned(),
             refused: (*self.fields.refused).clone(),
             open: true,
@@ -613,7 +613,9 @@ impl Library {
             Some(at) if matches!(disk, Ok(None)) => at,
             at => {
                 let mut original = Note::read(owner, path, source.baseline.clone());
-                original.manifest_gone = source.manifest_gone;
+                if source.manifest_gone {
+                    original.manifest_path = ManifestPath::Missing;
+                }
                 match at {
                     Some(at) => {
                         loaded.set(at, original);

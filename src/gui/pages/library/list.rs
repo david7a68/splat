@@ -147,7 +147,7 @@ fn about(library: &Library) -> Option<(String, Option<(&'static str, gpui::Hsla)
     let (at, loaded) = (library.about()?, library.loaded.as_ref()?);
     let (note, c) = (&loaded.notes[at], colors().result);
     let mark = match &note.error {
-        Some(_) if !note.manifest_gone => Some((icons::ERROR, c.error)),
+        Some(_) if !note.manifest_gone() => Some((icons::ERROR, c.error)),
         None if !loaded.has_problem(at) => None,
         _ => Some((icons::WARN, c.warning)),
     };

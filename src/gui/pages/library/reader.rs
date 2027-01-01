@@ -276,7 +276,7 @@ fn file_line(
     let note = library.open_note()?;
     let (icon, words, color) = library.status(&root.app.campaigns);
     let link = |text| kit::measure::exact_width(window, Type::Body, text) + S;
-    let gone = note.manifest_gone
+    let gone = note.manifest_gone()
         || library.owner_refused()
         || matches!(
             library.disk,
@@ -365,6 +365,9 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         return Some(message.into_any_element());
     }
     let words = library.problem()?;
+    if note.occupied_manifest() {
+        return Some(kit::Message::new(kit::Tone::Error, words).into_any_element());
+    }
     let Some(repair) = library.manifest_repair() else {
         let mut message = kit::Message::new(kit::Tone::Error, words);
         if library.lost_lines() {
