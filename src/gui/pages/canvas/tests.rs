@@ -2133,8 +2133,10 @@ fn a_session_draft_beside_the_canvas() {
     shell.key_down("right");
     let moved = shell.expect_unclipped("Card Mara Venn").left();
     assert_eq!(moved, left + px(32.));
-    // The card is not in the way of its own handle.
-    hover(&mut shell, side.origin + point(px(8.), px(8.)));
+    let moved_side = shell.expect_bounds("Resize the width of Mara Venn", "the moving edge");
+    assert_eq!(moved_side, side + point(px(32.), px(0.)));
+    // The inner part of the handle is over Mara. Fallow Reach covers the far side.
+    hover(&mut shell, moved_side.origin + point(XS * 0.5, px(8.)));
     assert_eq!(shell.cursor(), "ResizeLeftRight");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.key_up("right");
