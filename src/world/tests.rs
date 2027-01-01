@@ -2119,6 +2119,19 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert_eq!(desk.key_file(false), None);
     assert_eq!(desk.read("Later.md"), "After [[Hob]].\n");
     assert!(desk.exists(HOB) && !desk.exists(new));
+
+    // The destination is taken. Redo must leave both notes and the other draft alone.
+    let before = desk.read(HOB);
+    desk.put(new, "Another Rook from sync.\n");
+    desk.load();
+    let redo = desk.files.acts.next(true).unwrap();
+    assert!(desk.key_file(true).is_some());
+    assert_eq!(desk.read(HOB), before);
+    assert_eq!(desk.read(new), "Another Rook from sync.\n");
+    assert_eq!(texts.words(campaign, other).as_deref(), Some("Unsent"));
+    desk.files.acts.take_refusal().unwrap();
+    let (id, _, copy, _) = desk.files.acts.copies().next().expect("the saved name");
+    assert_eq!((id, &**copy), (redo.id, "Rook"));
 }
 
 fn other_campaign() -> String {

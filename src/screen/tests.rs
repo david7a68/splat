@@ -724,6 +724,24 @@ fn a_write_keeps_a_change_from_outside() {
     assert_eq!(desk.undo(moved), None);
     assert_eq!(desk.disk().as_deref(), Some(LAYOUT), "the DM's own bytes");
 
+    // The name is no longer in the file. A refused Redo leaves the moved tile in place.
+    let name = "The ferryman’s promise";
+    desk.screen.rename_grid("table", name).unwrap();
+    desk.move_to("party", 0, 8).unwrap();
+    assert_eq!(desk.undo(&format!("Renamed “{name}”.")), None);
+    let before = desk.disk();
+    assert_eq!(desk.screen.tile(&desk.key("party")).unwrap().place.row, 8);
+    let redo = desk.screen.acts.next(true).unwrap();
+    let mode = |mode| std::fs::set_permissions(desk.folder.path(), PermissionsExt::from_mode(mode));
+    mode(0o555).unwrap();
+    let why = acts::undo(&mut desk.screen, |screen| &mut screen.acts, redo.id);
+    mode(0o755).unwrap();
+    assert!(why.unwrap().contains("could not put DM screen.json back"));
+    assert_eq!(desk.disk(), before);
+    desk.screen.acts.take_refusal().unwrap();
+    let (id, _, copy, _) = desk.screen.acts.copies().next().expect("the saved grid name");
+    assert_eq!((id, &**copy), (redo.id, name));
+
     // Another campaign with the same bytes: the result does not go along.
     let mut desk = Desk::new(None);
     desk.screen.add_grid("Grid 2").unwrap();
