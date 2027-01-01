@@ -605,8 +605,10 @@ pub(super) fn open_fitting<E: IntoElement>(
         && focused == popup.opener
         && let Some(focus) = &focus
     {
+        // A link whose choice disappeared must not fall through to the first command.
+        let first_stop = popup.initial_item.is_none();
         give_keyboard(focus, window, cx);
-        state(window, cx).first_stop = true;
+        state(window, cx).first_stop = first_stop;
         crate::gui::kit::refresh_next_frame(window);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
