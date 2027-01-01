@@ -2,7 +2,7 @@ use super::{addition, keep_clear, keep_messages_clear, keep_tools_clear, report}
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{Button, Message};
-use crate::gui::theme::S;
+use crate::gui::theme::{HAIRLINE_WIDTH, S};
 use gpui::{App, IntoElement, Pixels, Window, div, point, prelude::*, px};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -55,8 +55,6 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
     use crate::gui::harness::{Shell, pointer};
     use crate::gui::kit;
     let under = Rc::new(Cell::new(Under::Empty));
-    let tools_top = Rc::new(Cell::new(None));
-    let placed = tools_top.clone();
     // Each act, and whether it has an Undo.
     let acts = Rc::new(RefCell::new(Vec::<(ResultOrder, bool)>::new()));
     let (now, done) = (under.clone(), acts.clone());
@@ -85,12 +83,10 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
         let row = match now.get() {
             Under::Empty => None,
             Under::Tile(top) => Some(thing(top).child(keep_clear())),
-            Under::Tools(top) => {
-                let placed = placed.clone();
-                Some(thing(top).child(keep_tools_clear()).child(kit::on_prepaint(
-                    move |row, _, _| placed.set(Some(row.top())),
-                )))
-            }
+            Under::Tools(top) => Some(kit::target(
+                thing(top).child(keep_tools_clear()),
+                "Fixed tools",
+            )),
             Under::Message(top) => Some(thing(top).child(keep_messages_clear())),
         };
         div()
@@ -169,11 +165,10 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
     let tools = bar.bottom() - S;
     put(&mut shell, Under::Tools(tools - top));
     let clear = shell.expect_unclipped("Window results");
-    assert_eq!(
-        clear.bottom() + S,
-        tools_top.get().unwrap(),
-        "leave the fixed row clear"
-    );
+    // The target fills the inside of the floating bar’s border.
+    let edge = clear.bottom() + HAIRLINE_WIDTH;
+    let row = shell.expect_unclipped("Fixed tools");
+    assert_eq!(edge + S, row.top(), "leave the fixed row clear");
     shell.pointer_batch(vec![pointer::hover(clear.center())]);
     put(&mut shell, Under::Tile(clear.top() - top));
     assert_eq!(shell.expect_unclipped("Window results"), clear);
