@@ -8963,6 +8963,92 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
 }
 
 #[test]
+fn both_ends_of_a_stacked_arrow_work_at_reduced_zoom() {
+    let views = crate::gui::harness::layouts("canvas-stacked-zoom", Seed::Campaign, |shell| {
+        low_water(shell);
+        let words = "The last ferry leaves at sunset";
+        let mut file: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+        file["nodes"][3]["y"] = json!(316);
+        file["nodes"].as_array_mut().unwrap().extend([
+            json!({"id":"south","type":"text","text":"South","x":0,"y":1600,"width":220,"height":100}),
+            json!({"id":"east","type":"text","text":"East","x":2800,"y":0,"width":220,"height":100}),
+        ]);
+        file["edges"] = json!([{"id":"trip", "fromNode":"mara", "toNode":"guild",
+            "fromSide":"bottom", "toSide":"top", "label":words}]);
+        let original = file.to_string();
+        write(shell, BOARD, &original);
+        shell.click_through(&["World", "Canvases"]);
+        let area = shell.expect_unclipped("Canvas area");
+        let gap = |shell: &mut Shell| {
+            let a = shell.expect_bounds("Canvas card Mara Venn", "above the arrow");
+            let b = shell.expect_bounds("Canvas card Iron Factors", "below the arrow");
+            point(a.center().x, (a.bottom() + b.top()) / 2.)
+        };
+        for zoom in [100, 75] {
+            if zoom == 75 {
+                let position = gap(shell);
+                shell.in_window(|window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::Pinch(gpui::PinchEvent {
+                            position,
+                            delta: -0.25,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                });
+            }
+            shell.expect_unclipped(&format!("Actual size · {zoom}%"));
+            let middle = gap(shell);
+            hover(shell, middle);
+            let ends = [
+                "Move the start of Mara Venn → Iron Factors",
+                "Move the end of Mara Venn → Iron Factors",
+            ];
+            for state in ["hover", "selected"] {
+                if state == "selected" {
+                    shell.click_at(middle);
+                    shell.expect_unclipped("Remove arrow");
+                }
+                shell.capture_layout(&format!("world-canvas__ferry-{zoom}-{state}"));
+                let label = shell.expect_text(words.into());
+                let [start, end] = ends.map(|name| shell.expect_unclipped(name));
+                assert!(!start.inset(px(0.5)).intersects(&end));
+                for hit in [start, end] {
+                    assert!(hit.size.width >= px(24.) && hit.size.height >= px(24.));
+                    let ring =
+                        gpui::Bounds::centered_at(hit.center(), gpui::size(px(12.), px(12.)));
+                    assert!(!ring.intersects(&label), "{zoom}%: {ring:?} over {label:?}");
+                }
+                for name in ["Card Mara Venn", "Card Iron Factors"] {
+                    assert!(!label.intersects(&shell.expect_bounds(name, "the card title")));
+                }
+            }
+            for (handle, field) in ends.into_iter().zip(["fromNode", "toNode"]) {
+                let from = shell.expect_unclipped(handle).center();
+                let to = shell.expect_unclipped("Card Fallow Reach").center();
+                shell.drag(from, to);
+                let saved: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+                assert_eq!(saved["edges"][0][field], "reach");
+                shell.press("ctrl-z");
+                assert_eq!(read(shell, BOARD), original);
+            }
+            shell.press("escape");
+        }
+        whole_targets("Canvas card ", area) + whole_targets("Canvas item ", area)
+    });
+    assert!(views.tall < views.full_4k, "{views:?}");
+    assert!(
+        views.minimum < views.narrow && views.narrow < views.desktop,
+        "{views:?}"
+    );
+    assert!(
+        views.compact < views.desktop && views.desktop < views.tall,
+        "{views:?}"
+    );
+}
+
+#[test]
 fn the_ends_of_an_arrow_move_by_drag() {
     let mut shell = world("world-canvas-arrow-ends", 1200., 800.);
     let text = |id: &str, x: i32, y: i32| json!({"id": id, "type": "text", "text": id, "x": x, "y": y, "width": 220, "height": 100});
