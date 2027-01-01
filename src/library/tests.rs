@@ -4039,6 +4039,17 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         assert!(now.contains(&wolf) && now.contains("| Grey |") && now.contains("| 3 |"));
         assert!(read(&pack).contains(&wolf));
         assert_eq!(read(&old), ford, "Use the copy changed another campaign");
+        // Undo add would remove a package that the unreadable note may need.
+        // Repair it before checking the separate draft and ownership refusals.
+        let kept = bench.files();
+        assert!(bench.undo(&undo).unwrap().contains("Torn.md"));
+        assert_eq!(bench.files(), kept);
+        assert!(!switch_offered(&bench));
+        let repaired = group.replace("Pack", "Torn").replace(
+            &note_id(&group).unwrap().to_string(),
+            &Uuid::new_v4().to_string(),
+        );
+        fs::write(&torn, &repaired).unwrap();
         with_draft(&mut bench, &|bench| bench.undo(&undo).unwrap());
         // Either Undo waits for a group that has since changed campaign.
         let claim = pack.with_file_name("Game.md");
@@ -4057,11 +4068,6 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         );
         fs::remove_file(claim).unwrap();
         if !one_undo {
-            let repaired = group.replace("Pack", "Torn").replace(
-                &note_id(&group).unwrap().to_string(),
-                &Uuid::new_v4().to_string(),
-            );
-            fs::write(&torn, &repaired).unwrap();
             assert_eq!(bench.undo("Undo source change"), None);
             assert_eq!(read(&fight), before);
             assert_eq!(read(&pack), group);
