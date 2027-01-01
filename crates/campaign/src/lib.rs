@@ -3,6 +3,7 @@ use splat_content::content;
 pub mod campaign;
 pub mod changes;
 pub mod file_batch;
+pub mod history;
 pub mod loot;
 pub mod note;
 pub mod party_hp;
