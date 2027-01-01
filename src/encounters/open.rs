@@ -696,6 +696,12 @@ impl Encounters {
         self.editor(id).or_else(|| self.clean_history.get(&id))
     }
 
+    fn card_owner(&self, id: Uuid) -> Option<Uuid> {
+        self.editors_and_history()
+            .find(|open| open.owns_card(id))
+            .and_then(Open::id)
+    }
+
     /// The list has a row for what this editor holds: it has a file, or a draft that is kept.
     pub fn has_row(&self, id: Uuid) -> bool {
         let filed = |open: &Open| matches!(open.file(id), Some((false, Some(_))));
@@ -744,9 +750,7 @@ impl Encounters {
                 if restoring {
                     return None;
                 }
-                self.editors_and_history()
-                    .find(|open| open.owns_card(id))
-                    .and_then(Open::id)
+                self.card_owner(id)
             })
             .unwrap_or(id);
         let active = self.open.id() == Some(owner)
@@ -1114,7 +1118,7 @@ impl Encounters {
             .map(|draft| draft.group_order.clone())
             .unwrap_or_default();
         self.exchange_note(id, &mut old, &[])?;
-        let same = old.unchanged_note();
+        let mut same = old.unchanged_note();
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, gone);
         let ids = self.creature_ids(old.roster_rows(None));
@@ -1131,7 +1135,9 @@ impl Encounters {
                 // Back can have released the clean editor, and the file may
                 // have vanished since. The held draft is still complete.
                 if owner == id && world.editor_with_history(owner).is_none() {
-                    return world.restore_editor(&mut old);
+                    world.restore_editor(&mut old)?;
+                    same = world.open.unchanged_note();
+                    return Ok(());
                 }
             } else {
                 let current = world.editor(owner).filter(|open| same(open)).ok_or(NEWER)?;
@@ -1220,7 +1226,7 @@ impl Encounters {
                     .map(|text| Print::of(text.as_bytes())),
             })
             .collect();
-        let same = held.unchanged_editor();
+        let mut same = held.unchanged_editor();
         let (words, undo) = save::discarded(&name, gone);
         let ids = self.creature_ids(held.roster_rows(None));
         self.acts.end(&object);
@@ -1232,6 +1238,7 @@ impl Encounters {
                 }
                 world.observe_held(&mut held)?;
                 world.restore_editor(&mut held)?;
+                same = world.open.unchanged_editor();
             } else {
                 let current = world.editor(id).filter(|open| same(open)).ok_or(NEWER)?;
                 disk.check(world)?;
@@ -1257,6 +1264,23 @@ impl Encounters {
             .is_some()
         {
             return Err(NEWER.into());
+        }
+        // A group can have become a card since Back. Keep the live opening
+        // for a notes-only restore. Never replace two sets of row edits.
+        if let Some(owner) = self.card_owner(id) {
+            if self.last_row_step(held).is_some() {
+                return Err(NEWER.into());
+            }
+            let group = held.group.as_mut().ok_or(NEWER)?;
+            self.with_editor(owner, |page| {
+                if !group.resume_card(page.group(id)?) {
+                    return None;
+                }
+                page.open.row_acts.move_owner(group.key, &mut held.row_acts);
+                Some(())
+            })
+            .flatten()
+            .ok_or(NEWER)?;
         }
         self.clean_history.remove(&id);
         let opens = self.open.id() != Some(id);

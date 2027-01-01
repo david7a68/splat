@@ -3004,24 +3004,74 @@ fn a_group_takes_its_row_history_into_its_parent() {
 
 #[test]
 fn a_discarded_group_returns_when_its_card_has_new_history() {
-    let mut desk = Desk::arena();
-    let group = desk.group().id;
-    desk.page.back();
-    desk.page
-        .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
-    assert_eq!(desk.alone().id, group);
-    desk.alone().notes.loaded("Ambush after dusk.");
-    desk.page.discard();
-    desk.page.back();
-    desk.open(ARENA);
-    remove_guard_from_rivals(&mut desk, Roster::Encounter);
-    desk.page.end_discards();
-    assert_eq!(desk.undo("Undo discard of Rivals"), None);
-    assert_eq!(
-        desk.page.group(group).unwrap().notes.as_str(),
-        "Ambush after dusk."
-    );
-    assert!(!desk.text(RIVALS).contains("Ambush after dusk."));
+    for parked in [false, true] {
+        let mut desk = Desk::arena();
+        let group = desk.group().id;
+        desk.page.back();
+        desk.page
+            .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+        assert_eq!(desk.alone().id, group);
+        desk.alone().notes.loaded("Ambush after dusk.");
+        desk.page.discard();
+        desk.page.back();
+        desk.open(ARENA);
+        let guard = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+        let step = desk.page.open.row_acts.next(false).unwrap().id;
+        desk.page.end_discards();
+        if parked {
+            desk.page.back();
+        }
+        let undo = "Undo discard of Rivals";
+        assert_eq!(desk.undo(undo), None);
+        assert_eq!(
+            desk.page.group(group).unwrap().notes.as_str(),
+            "Ambush after dusk."
+        );
+        assert!(!desk.text(RIVALS).contains("Ambush after dusk."));
+        assert_eq!(
+            desk.page.open.row_acts.next(false).map(|s| s.id),
+            Some(step),
+            "restoring the note must keep the card’s removal"
+        );
+        assert_eq!(desk.redo_ledger(), None);
+        assert_eq!(desk.undo(undo), None);
+        assert_eq!(desk.back(), None);
+        assert_eq!(desk.alone().rows[1], guard);
+        assert_eq!(desk.alone().notes.as_str(), "Ambush after dusk.");
+        assert!(desk.page.parked_row_owner(step).is_none());
+    }
+}
+
+#[test]
+fn a_different_group_opening_cannot_replace_the_cards_history() {
+    for disk in [false, true] {
+        let mut desk = Desk::arena();
+        let group = desk.group().id;
+        desk.page.back();
+        desk.page
+            .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+        desk.alone().notes.loaded("Ambush after dusk.");
+        if disk {
+            let outside = format!("{}\nAt the ford.\n", desk.text(RIVALS));
+            desk.write(RIVALS, &outside);
+            desk.refuses();
+            desk.page.disk_choice(group, false);
+        } else {
+            desk.page.add_creature(Roster::Group, desk.scout, true);
+            desk.page.discard();
+        }
+        desk.page.back();
+        desk.open(ARENA);
+        let guard = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+        let step = desk.page.open.row_acts.next(false).unwrap().id;
+        assert!(
+            desk.undo("Undo discard of Rivals").is_some(),
+            "keep both openings"
+        );
+        assert_eq!(desk.page.open.row_acts.next(false).unwrap().id, step);
+        assert_eq!(desk.back(), None);
+        assert_eq!(desk.group().rows[1], guard);
+    }
 }
 
 #[test]
