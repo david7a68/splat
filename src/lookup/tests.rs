@@ -1277,7 +1277,11 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     std::fs::write(&file, "---\nsplat_id: copied\n---\n").unwrap();
     let copied = followed.followed(&templates).unwrap();
     assert!(preview_npc(&copied).unwrap_err().contains("splat_id"));
-    std::fs::write(&file, "---\nowner: {{title}}, {{campaign}}\n---\n").unwrap();
+    std::fs::write(
+        &file,
+        "---\nowner: {{title}}, {{campaign}}\n---\n## The quay\n",
+    )
+    .unwrap();
     let usable = copied.followed(&templates).unwrap();
     assert!(preview_npc(&usable).is_ok());
     assert_eq!(usable.last_full_read, followed.last_full_read);
