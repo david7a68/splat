@@ -4507,7 +4507,13 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     // This time the manifest parsed when the DM started the draft.
     for disk in ["missing", "changed"] {
         let mut bench = Bench::new(&["Ash"]);
-        let draft = bench.draft("Package.md", "My table rules.");
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        assert!(bench.library.open_about());
+        assert!(bench.library.about_open());
+        bench.library.set_source(true);
+        let draft = format!("{}\nMy table rules.\n", bench.library.draft_text());
+        bench.library.edit_draft(&draft);
         let note = bench.library.open_note().unwrap();
         assert_eq!(note.entry.as_ref().unwrap().id, bench.module.id);
         if disk == "missing" {
@@ -4525,6 +4531,7 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
         bench.frame();
         expected.insert(bench.file("Package.md"), draft.into_bytes());
         assert_eq!(bench.files(), expected, "Keep draft with {disk}");
+        assert!(bench.library.about_open());
         assert_eq!(bench.library.draft_text(), bench.read("Package.md"));
         assert_eq!(bench.disk(), "none");
         assert!(!bench.library.dirty());
