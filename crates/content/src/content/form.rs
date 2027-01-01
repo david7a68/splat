@@ -2,7 +2,7 @@
 //! them. A change replaces one cell of the text and keeps each other word.
 use super::challenge;
 use super::creature_filter::{RARITIES, SIZES, TYPES};
-use super::layout::{Cell, Document, Table, replacement};
+use super::layout::{Cell, Document, Table, apply_table_edits, replacement};
 use super::stat_blocks::{self, ABILITIES, ABILITY_HEADERS, signed};
 use pulldown_cmark::HeadingLevel;
 use serde_yaml_ng::{Mapping, Value};
@@ -275,8 +275,7 @@ pub fn with(text: &str, label: &str, value: &str) -> Option<String> {
                 (tables.ability_place(&text, label)?, line)
             }
         };
-        let ended = text[..at].ends_with('\n');
-        text.insert_str(at, &if ended { line } else { format!("\n{line}") });
+        apply_table_edits(&mut text, vec![(at..at, line)]);
         return Some(text);
     };
     let cell = row.get(1)?;

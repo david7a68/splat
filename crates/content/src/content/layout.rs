@@ -440,6 +440,20 @@ impl Table {
     }
 }
 
+/// Table edits replace cells or whole rows and insert complete lines. At EOF
+/// finish the DM's last line once, even if both rows and hints follow it.
+pub(super) fn apply_table_edits(text: &mut String, mut edits: Vec<(Range<usize>, String)>) {
+    if !text.is_empty()
+        && !text.ends_with('\n')
+        && let Some((_, lines)) = edits
+            .iter_mut()
+            .find(|(at, value)| at.start == text.len() && value.ends_with('\n'))
+    {
+        lines.insert(0, '\n');
+    }
+    apply(text, edits);
+}
+
 pub(super) fn apply(text: &mut String, mut patches: Vec<(std::ops::Range<usize>, String)>) {
     patches.sort_by_key(|(range, _)| range.start);
     for (range, value) in patches.into_iter().rev() {
