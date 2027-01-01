@@ -265,9 +265,13 @@ fn session_messages(
     });
     // The session and combat folders can report the same failed campaign read.
     let shared = root.app.encounters.settings_read_error();
-    let problem = sessions
-        .folder_problem()
-        .filter(|words| Some(words.as_str()) != shared);
+    let problem = sessions.folder_problem().and_then(|words| {
+        match shared.and_then(|why| words.strip_suffix(why)) {
+            Some("") => None,
+            Some(prefix) => Some(format!("{prefix}Choose Check Packages for details.")),
+            None => Some(words),
+        }
+    });
     let problem = problem.map(|words| {
         if sessions.folder_changed_outside() {
             let review = act(

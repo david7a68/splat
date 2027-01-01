@@ -615,6 +615,27 @@ fn review_the_new_session_folder_before_moving_its_files() {
         b"My words"
     );
     assert!(!mine.exists());
+
+    // The saved location has not arrived. Discard still releases the campaign switch.
+    shell.scroll_into_view("id:session_folder");
+    shell.replace_in("id:session_folder", "Elsewhere");
+    let pending = crate::sessions::save_folder(&campaign, "Pending").unwrap();
+    std::fs::remove_dir(&pending).unwrap();
+    shell.scroll_into_view("id:session-folder-discard");
+    shell.click("id:session-folder-discard");
+    assert!(shell.read_app(|app| app.blocked_switch().is_none()));
+    assert!(shell.read_app(|app| app.sessions.typed_folder() == "Nights"));
+    shell.expect_no_target("id:session-folder-discard", "the edit was discarded");
+    let advice = shell.target_starting("Folder edit discarded. Still using Nights.");
+    assert!(advice.contains("Pending"), "{advice}");
+    let middle = shell.scroll_into_view(&advice);
+    let (words, view) = Query::from(&advice).control();
+    if words.bottom() > view.bottom() {
+        let down = gpui::ScrollDelta::Lines(gpui::point(0., -6.));
+        shell.scroll(middle, down, Default::default());
+    }
+    shell.expect_unclipped(&advice);
+    shell.capture_step("session-folder-review__03-unavailable");
 }
 
 #[test]

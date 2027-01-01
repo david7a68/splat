@@ -105,6 +105,8 @@ pub(super) enum FolderDecision {
     Refused(String),
     Changed(FolderSetting, String),
     Discard(Option<&'static str>),
+    /// Discard released the edit, but the saved folder could not be opened.
+    Discarded(String),
 }
 
 fn check_location(folder: &Path) -> Result<(), String> {
@@ -1307,7 +1309,10 @@ impl Sessions {
         if let FolderDecision::Discard(lock) = self.folder_decision
             && let Err(why) = self.follow_setting(book, lock, false)
         {
-            self.folder_decision = FolderDecision::Refused(why);
+            self.folder_text.clone_from(&self.saved_folder_text);
+            self.folder_review = None;
+            self.folder_decision =
+                FolderDecision::Discarded(format!("Folder edit discarded. {why}"));
         }
     }
 
@@ -1344,7 +1349,9 @@ impl Sessions {
     /// What the settings say under the field.
     pub fn folder_problem(&self) -> Option<String> {
         match &self.folder_decision {
-            FolderDecision::Refused(why) | FolderDecision::Changed(_, why) => Some(why.clone()),
+            FolderDecision::Refused(why)
+            | FolderDecision::Changed(_, why)
+            | FolderDecision::Discarded(why) => Some(why.clone()),
             _ => self.folder_fault(),
         }
     }
@@ -1480,7 +1487,8 @@ impl Sessions {
         self.folder_decision = FolderDecision::Changed(setting, why);
     }
 
-    /// Both choices follow the saved folder before any new review. Neither writes the setting.
+    /// Both choices follow the saved folder before any new review. A lock leaves
+    /// the choice pending. Only a failed read or an unusable setting returns an error.
     fn follow_setting(
         &mut self,
         book: &Book,
@@ -1488,8 +1496,13 @@ impl Sessions {
         keep: bool,
     ) -> Result<(), String> {
         let campaign = self.campaign.as_ref().ok_or("No campaign is open.")?;
-        let document = CampaignDocument::load(campaign)?;
-        let setting = FolderSetting::read(&document)?;
+        let current = self.folder.as_ref().map(|_| self.saved_folder_text.clone());
+        let using = |why: String| match &current {
+            Some(name) => format!("Still using {name}. {why}"),
+            None => why,
+        };
+        let document = CampaignDocument::load(campaign).map_err(using)?;
+        let setting = FolderSetting::read(&document).map_err(using)?;
         if keep
             && !matches!(&self.folder_decision, FolderDecision::Changed(seen, _) if *seen == setting)
         {
@@ -1506,17 +1519,12 @@ impl Sessions {
         }
         let name = setting
             .name()
-            .map_err(|why| {
-                format!(
-                    "Still using {}. {}: {why}",
-                    self.saved_folder_text, document.path
-                )
-            })?
+            .map_err(|why| using(format!("{}: {why}", document.path)))?
             .to_owned();
-        let current = self.saved_folder_text.clone();
-        let reason = |why: String| format!("Still using {current}. Cannot switch to {name}. {why}");
+        let reason = |why: String| using(format!("Cannot switch to {name}. {why}"));
         if let Some(wait) = lock.or_else(|| self.folder_busy(book)) {
-            return Err(reason(wait.to_owned()));
+            self.folder_decision = FolderDecision::Refused(reason(wait.to_owned()));
+            return Ok(());
         }
         let choice = setting.choice(campaign).map_err(reason)?;
         let folder = crate::sessions::prepared_folder(campaign, &choice)
@@ -1528,7 +1536,8 @@ impl Sessions {
             .map_err(reason)?;
         self.flush();
         if let Some(wait) = self.folder_busy(book) {
-            return Err(reason(wait.to_owned()));
+            self.folder_decision = FolderDecision::Refused(reason(wait.to_owned()));
+            return Ok(());
         }
         if !keep {
             self.folder_text.clone_from(&name);

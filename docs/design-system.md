@@ -2859,7 +2859,9 @@ to update path links after a move by hand. The help of each folder starts with w
 or moving. If it changed, name the file and the saved path. Keep the typed path. `Review saved folder`
 opens that folder and asks again about its files. `Discard` opens it and drops the typed path. Neither
 choice writes the setting. Change the field, Session list and Timeline together. When a switch has to
-wait, name the active folder and say why. If the old folder is missing, the DM can save its existing
+wait for other work, keep the edit, name the active folder and say why. If Splat cannot read the
+setting or open its folder, Discard restores the active folder in the field. Explain why under
+the field. If the old folder is missing, the DM can save its existing
 new location without moving anything. A read error does not mean the folder is missing.
 
 **Files that a change leaves behind.** Name both paths and count files and symbolic links separately in

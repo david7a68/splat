@@ -450,6 +450,9 @@ impl Sessions {
         }
         self.folder = Some(folder?);
         self.manifest = Some(manifest);
+        if matches!(self.folder_decision, files::FolderDecision::Discarded(_)) {
+            self.folder_decision = Default::default();
+        }
         Ok(())
     }
 
@@ -4598,6 +4601,40 @@ mod tests {
             why.contains("Sessions") && why.contains("Archive") && why.contains("form")
         }));
         sessions.gv_form_cancel();
+        // Sync can deliver the setting before the folder, or leave the campaign
+        // unreadable. Neither fault needs a pending edit to the folder field.
+        let away = campaign.path.join("Away");
+        fs::rename(&archive, &away).unwrap();
+        sessions.folder_act(&book, FolderAct::Save);
+        assert!(sessions.folder_changed_outside());
+        sessions.folder_act(&book, FolderAct::Review);
+        assert_eq!(sessions.typed_folder(), "../invalid");
+        assert!(sessions.folder_unsaved());
+        for reason in ["Archive", "Campaign.md"] {
+            if reason == "Campaign.md" {
+                fs::write(&file, "---\nsplat_id: [\n---\n").unwrap();
+            }
+            let before = fs::read(&file).unwrap();
+            sessions.set_folder_text("Nights");
+            discard(&mut sessions, &mut book);
+            assert_eq!(sessions.typed_folder(), "Sessions");
+            assert!(!sessions.folder_unsaved());
+            assert!(!sessions.folder_save(&book, None).failed);
+            assert!(sessions.folder_question().is_none());
+            let why = sessions.folder_problem().unwrap();
+            assert!(
+                why.contains("Still using Sessions") && why.contains(reason),
+                "{why}"
+            );
+            assert_eq!(sessions.note_folder(), Some(old.as_path()));
+            assert_eq!(sessions.gv_selected(), previous);
+            assert_eq!(book.path().and_then(Path::parent), Some(old.as_path()));
+            assert_eq!(fs::read(&file).unwrap(), before);
+            assert!(!archive.exists());
+        }
+        fs::write(&file, &outside).unwrap();
+        fs::rename(&away, &archive).unwrap();
+        sessions.set_folder_text("../invalid");
         discard(&mut sessions, &mut book);
         assert_eq!(sessions.typed_folder(), "Archive");
         assert_eq!(sessions.saved_folder(), "Archive");
