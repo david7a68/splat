@@ -238,16 +238,17 @@ impl Open {
         })
     }
 
-    /// Restoring a standalone draft replaces any clean card of that file.
-    /// Its row actions cannot apply to the restored opening.
-    fn release_card(&mut self, id: Uuid) {
-        if let Some(draft) = &mut self.draft
-            && let Some(at) = draft.groups.iter().position(|g| g.id == id && !g.dirty())
-        {
-            let group = draft.groups.remove(at);
-            self.row_acts.move_owner(group.key, &mut Acts::default());
-            draft.groups_read = false;
-        }
+    /// Move a clean card and its row history together when its file leaves this editor.
+    fn take_card(&mut self, id: Uuid) -> Option<Open> {
+        let draft = self.draft.as_mut()?;
+        let at = draft.groups.iter().position(|g| g.id == id && !g.dirty())?;
+        let group = draft.groups.remove(at);
+        draft.groups_read = false;
+        draft.add_to.take_if(|target| *target == id);
+        let key = group.key;
+        let mut card = Open::from(group);
+        self.row_acts.move_owner(key, &mut card.row_acts);
+        Some(card)
     }
 
     fn release_clean_groups(&mut self, rolls: &mut Rolls) {
@@ -392,6 +393,39 @@ impl Encounters {
             }
         }
         self.ledger.forget();
+    }
+
+    /// A list deletion takes only the history of the deleted file. A surviving
+    /// group can still open on its own until its encounter returns.
+    pub(super) fn take_deleted_history(&mut self, id: Uuid) -> Option<Open> {
+        if let Some(mut removed) = self.clean_history.remove(&id) {
+            if let Some(draft) = &removed.draft {
+                self.acts
+                    .move_owner(format!("roster:{}", draft.key), &mut removed.row_acts);
+                while let Some(group) = removed.draft.as_ref()?.groups.last() {
+                    let group_id = group.id;
+                    let card = removed.take_card(group_id)?;
+                    self.set_aside(group_id, card);
+                }
+            }
+            return Some(removed);
+        }
+        let owner = self
+            .waiting
+            .iter()
+            .chain(&self.clean_history)
+            .find_map(|(&owner, open)| open.owns_card(id).then_some(owner))?;
+        self.with_editor(owner, |page| page.open.take_card(id))
+            .flatten()
+    }
+
+    pub(super) fn restore_history(&mut self, id: Uuid, mut removed: Open) {
+        if let Some(draft) = &removed.draft {
+            removed
+                .row_acts
+                .move_owner(format!("roster:{}", draft.key), &mut self.acts);
+        }
+        self.set_aside(id, removed);
     }
 
     /// Run a row operation in its own editor without navigating, changing focus or
@@ -707,7 +741,7 @@ impl Encounters {
                 .values_mut()
                 .chain(self.clean_history.values_mut())
             {
-                parent.release_card(group.id);
+                parent.take_card(group.id);
             }
         }
         self.take_refusal();

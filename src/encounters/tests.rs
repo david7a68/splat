@@ -2693,6 +2693,66 @@ fn remove_guard_from_rivals(desk: &mut Desk, roster: Roster) -> Row {
 }
 
 #[test]
+fn deleting_a_group_or_its_parent_releases_the_parked_card() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    for (row, path, undo) in [
+        (
+            format!("encounter:{ARENA}"),
+            ARENA,
+            "Undo delete encounter Arena",
+        ),
+        (
+            format!("group:{RIVALS}"),
+            RIVALS,
+            "Undo delete group Rivals",
+        ),
+    ] {
+        let mut desk = Desk::arena();
+        let group = desk.group().id;
+        let original = desk.text(path);
+        let removed = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+        desk.page.back();
+        desk.read();
+        let ledger = desk.ledger();
+        let at = ledger.row_of(&row).unwrap();
+        let note = match &ledger.rows[at].kind {
+            RowKind::Ready { note, .. } | RowKind::Group { note, .. } => note.clone(),
+            _ => panic!("expected the saved note"),
+        };
+        set_test_trash(TestTrash {
+            data: Some(home.path().into()),
+            top: None,
+        });
+        desk.page.list_act(ListAction::Remove(note), &desk.active);
+        set_test_trash(Default::default());
+        assert!(!desk.holds(path));
+        if path == RIVALS {
+            desk.open(ARENA);
+            assert!(
+                desk.group_names().is_empty(),
+                "the deleted card stayed in Arena"
+            );
+        } else {
+            desk.page
+                .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+            assert_eq!(
+                desk.page.open.id(),
+                Some(group),
+                "Rivals must open on its own"
+            );
+        }
+        assert!(desk.page.disk_views().is_empty());
+        desk.page.back();
+        assert_eq!(desk.undo(undo), None);
+        assert_eq!(desk.text(path), original);
+        desk.open(ARENA);
+        assert_eq!(desk.back(), None);
+        assert_eq!(desk.group().rows[1], removed);
+    }
+}
+
+#[test]
 fn a_group_takes_its_row_history_into_its_parent() {
     let mut desk = Desk::arena();
     let group = desk.group().id;
