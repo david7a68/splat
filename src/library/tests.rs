@@ -2899,22 +2899,26 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
 
 #[test]
 fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
-    let mut bench = Bench::new(&["Ash"]);
-    bench.campaigns.choose(None);
-    bench.frame();
-    assert_eq!(bench.campaigns.active_id(), None);
+    let path = "Rules/Oath.md";
+    let ready = || {
+        let mut bench = Bench::new(&["Ash"]);
+        bench.campaigns.choose(None);
+        bench.frame();
+        assert_eq!(bench.campaigns.active_id(), None);
+        let owner = OwnerKey::Package(bench.module.id);
+        bench.library.open_new_entry();
+        bench.library.edit_new_entry(|form| {
+            form.set_kind("rule");
+            form.name = "Oath".into();
+            form.destination = Some(owner);
+        });
+        assert_eq!(bench.library.new_entry.path(), path);
+        assert_eq!(bench.library.create_blocked(&bench.campaigns), None);
+        (bench, owner)
+    };
+    let (mut bench, owner) = ready();
     let original = bench.read("Package.md");
     let other = note_text("Winter", "package", Some("winter"));
-    let owner = OwnerKey::Package(bench.module.id);
-    bench.library.open_new_entry();
-    bench.library.edit_new_entry(|form| {
-        form.set_kind("rule");
-        form.name = "Oath".into();
-        form.destination = Some(owner);
-    });
-    let path = "Rules/Oath.md";
-    assert_eq!(bench.library.new_entry.path(), path);
-    assert_eq!(bench.library.create_blocked(&bench.campaigns), None);
     bench.write("Package.md", &other);
     let before = bench.files();
     bench.library.create_entry(&bench.campaigns);
@@ -2964,6 +2968,41 @@ fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
         bench.library.loaded.as_ref().unwrap().file(owner, "Ash.md"),
         None
     );
+
+    // A fault in the package file alone must not stop work on its entries.
+    let changes: [(&str, Outside); 3] = [
+        ("same ID", |b| {
+            b.write(
+                "Package (conflict).md",
+                b.read("Package.md") + "Sync copy.\n",
+            );
+        }),
+        ("damaged", |b| b.write("Package.md", BROKEN)),
+        ("missing", |b| {
+            fs::remove_file(b.file("Package.md")).unwrap()
+        }),
+    ];
+    for (case, change) in changes {
+        let (mut bench, _) = ready();
+        bench.library.create_entry(&bench.campaigns);
+        bench.frame();
+        assert!(bench.file(path).exists());
+        let words = bench.draft("Ash.md", "My revision.");
+        change(&bench);
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        expected.insert(bench.file("Ash.md"), words.into_bytes());
+        assert_eq!(bench.files(), expected, "Save Ash with {case}");
+        assert_eq!(bench.undo(label), None, "Undo Oath with {case}");
+        expected.remove(&bench.file(path));
+        assert_eq!(
+            bench.files(),
+            expected,
+            "Undo must remove only Oath with {case}"
+        );
+        assert_eq!(bench.library.draft_text(), bench.read("Ash.md"));
+    }
 }
 
 #[test]
@@ -4464,6 +4503,32 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     bench.library.keep_draft();
     bench.frame();
     assert_eq!(bench.read("Package.md"), valid);
+
+    // This time the manifest parsed when the DM started the draft.
+    for disk in ["missing", "changed"] {
+        let mut bench = Bench::new(&["Ash"]);
+        let draft = bench.draft("Package.md", "My table rules.");
+        let note = bench.library.open_note().unwrap();
+        assert_eq!(note.entry.as_ref().unwrap().id, bench.module.id);
+        if disk == "missing" {
+            fs::remove_file(bench.file("Package.md")).unwrap();
+        } else {
+            bench.write("Package.md", format!("{BROKEN}\nOutside words.\n"));
+        }
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.disk(), disk);
+        assert_eq!(bench.library.draft_text(), draft);
+        assert_eq!(bench.files(), expected, "Save must wait for a choice");
+        bench.library.keep_draft();
+        bench.frame();
+        expected.insert(bench.file("Package.md"), draft.into_bytes());
+        assert_eq!(bench.files(), expected, "Keep draft with {disk}");
+        assert_eq!(bench.library.draft_text(), bench.read("Package.md"));
+        assert_eq!(bench.disk(), "none");
+        assert!(!bench.library.dirty());
+    }
 }
 
 #[test]
