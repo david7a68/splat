@@ -2000,6 +2000,9 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
         let why = desk.undo("Undo make creature Owl");
         assert_eq!(desk.undo("Undo delete group Rivals"), None);
         assert_eq!(desk.text(RIVALS), original);
+        if on_disk && in_draft {
+            assert!(desk.page.set_typed(&owl.key, ROLL, Some("silver".into())));
+        }
         assert_eq!(desk.redo_ledger(), None);
         assert!(!desk.holds(RIVALS));
         assert!(desk.draft().groups.is_empty());
@@ -2007,6 +2010,9 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
         assert_eq!(desk.undo("Undo delete group Rivals"), None);
         assert_eq!(desk.text(RIVALS), original);
         assert_eq!(desk.draft().notes.as_str(), "Keep the gate shut.");
+        if on_disk && in_draft {
+            assert_eq!(desk.page.typed(&owl.key, ROLL), Some("silver"));
+        }
         assert!(
             why.is_some() && desk.holds("Creatures/Owl.md"),
             "the restored group needs Owl"

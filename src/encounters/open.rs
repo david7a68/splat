@@ -935,10 +935,14 @@ impl Encounters {
         self.take_rolls();
     }
 
-    pub(super) fn restore_deleted_group(&mut self, owner: Uuid, group: Doc<Team>, order: &[Uuid]) {
+    pub(super) fn restore_deleted_group(&mut self, owner: Uuid, mut card: Open, order: &[Uuid]) {
+        let mut group = card.group.take().expect("a deleted group");
+        group.disk = Default::default();
         if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == owner) {
+            card.row_acts.move_owner(group.key, &mut self.open.row_acts);
             draft.restore_card(group, order);
             self.open.saved.take_if(|result| result.is_ok());
+            self.take_rolls();
         } else if !group.dirty() {
             // A parked editor reads clean cards from disk when it resumes.
             if let Some(draft) = self
@@ -949,12 +953,16 @@ impl Encounters {
             {
                 draft.restore_order(group.id, order);
             }
+            let id = group.id;
+            card.group = Some(group);
+            self.set_aside(id, card);
         } else {
             // Never switch away from another editor. If the parent is gone,
             // its group is still a complete note with a draft of its own.
             let parent = self.take_parked(owner).or_else(|| self.read_note(owner));
             if let Some(mut open) = parent {
                 if let Some(draft) = &mut open.draft {
+                    card.row_acts.move_owner(group.key, &mut open.row_acts);
                     draft.restore_card(group, order);
                     open.saved.take_if(|result| result.is_ok());
                     self.park(owner, open);
@@ -964,7 +972,9 @@ impl Encounters {
                     self.park(owner, open);
                 }
             }
-            self.park(group.id, group.into());
+            let id = group.id;
+            card.group = Some(group);
+            self.park(id, card);
         }
     }
 

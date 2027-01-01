@@ -1226,6 +1226,7 @@ impl Encounters {
         let words = format!("Deleted group “{name}”.");
         let label = format!("Undo delete group {name}");
         let ids = self.creature_ids(group.rows.iter().chain(&group.saved_form().rows));
+        let mut history = None;
         self.roster_swap(
             format!("note:{id}"),
             words,
@@ -1240,13 +1241,12 @@ impl Encounters {
                         return Err(format!("{} already has an open group.", group.path));
                     }
                     note.undo()?;
-                    let mut restored = group.clone();
-                    restored.disk = Default::default();
+                    let restored = history.take().unwrap_or_else(|| group.clone().into());
                     world.read_after_write();
                     world.restore_deleted_group(owner, restored, &order);
                 } else {
                     note = world.delete_again(DeleteTarget::RestoredGroup(owner, &group), &note)?;
-                    world.take_deleted_history(id);
+                    history = world.take_deleted_history(id);
                     world.read_after_write();
                 }
                 Ok(())
