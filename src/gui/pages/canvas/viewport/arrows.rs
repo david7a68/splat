@@ -1249,7 +1249,7 @@ fn open_menu(
     };
     let items = [
         edit.key("Enter"),
-        follow.detail(page::controls::card_name(root, direction(edge).1)),
+        follow.detail(page::controls::card_name(root, edge.direction().1)),
         kit::MenuItem::new("Reverse").on_click(act(Action::Reverse)),
         next("Arrow colour…", colors),
         next("Heads…", heads),
@@ -1328,7 +1328,7 @@ impl Seen {
                 view.keyboard = Some(Focus::ArrowMenu(id.clone(), at));
             }
             Action::Follow => {
-                let (from, to) = direction(&edge);
+                let (from, to) = edge.direction();
                 page::jump(root, Some(from), to);
             }
             Action::Remove => {
@@ -1544,7 +1544,7 @@ pub(super) fn bar(
         let buttons = ACTIONS.map(|(label, icon, action)| {
             let button = kit::IconButton::new(label, icon, label);
             let button = if matches!(action, Action::Follow) {
-                let (_, to) = direction(line.edge(&tab.board));
+                let (_, to) = line.edge(&tab.board).direction();
                 button.hint(format!("Go to {}", page::controls::card_name(root, to)))
             } else {
                 button

@@ -1924,14 +1924,6 @@ fn remove_group(root: &mut SplatRoot, id: &str) {
     }
 }
 
-/// Follow the only head. With two heads or none, keep the file's order.
-fn direction(edge: &Edge) -> (&str, &str) {
-    match edge.heads() {
-        [true, false] => (&edge.to, &edge.from),
-        _ => (&edge.from, &edge.to),
-    }
-}
-
 /// One row for each arrow that leaves this card or group. It opens the menu of the arrow.
 fn arrow_rows(
     root: &mut SplatRoot,
@@ -1947,7 +1939,7 @@ fn arrow_rows(
     let mut seen = HashMap::new();
     let rows = layout.outgoing(board, id).enumerate();
     let rows = rows.map(|(row, (index, edge))| {
-        let (_, to) = direction(edge);
+        let (_, to) = edge.direction();
         let mut words = super::controls::card_name(root, to);
         if !edge.label.is_empty() {
             words = format!("{words} · {}", edge.label);
@@ -3092,7 +3084,7 @@ pub(super) fn render(
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
         for (index, line) in visible.lines.iter().enumerate() {
-            let (from, _) = direction(line.edge(super::board(root).unwrap()));
+            let (from, _) = line.edge(super::board(root).unwrap()).direction();
             let from = from.to_owned();
             let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
             targets.entry(from).or_default().push(stop);

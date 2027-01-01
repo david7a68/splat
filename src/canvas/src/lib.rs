@@ -166,6 +166,16 @@ impl Card {
         matches!(self.content, Content::Note | Content::Text(_))
     }
 
+    /// Words in the canvas itself. A note card points to words in a different file.
+    fn words(&self) -> Option<&str> {
+        match &self.content {
+            Content::Text(text) | Content::Link(text) | Content::Group { label: text, .. } => {
+                Some(text)
+            }
+            Content::Note | Content::Image | Content::Other(_) => None,
+        }
+    }
+
     pub fn caption(&self) -> &str {
         match &self.content {
             Content::Note | Content::Image => &self.file,
@@ -233,6 +243,28 @@ impl Edge {
         ]
     }
 
+    /// Follow the only head. With two heads or none, keep the file's order.
+    pub fn direction(&self) -> (&str, &str) {
+        match self.heads() {
+            [true, false] => (&self.to, &self.from),
+            _ => (&self.from, &self.to),
+        }
+    }
+
+    /// Paste compares the relationship after mapping both cards. Keep file order for
+    /// Move start/end, and compare sides, colour and extension fields as written.
+    fn relationship(&self, item: &Item, from: &str, to: &str) -> Value {
+        let mut key = (**item).clone();
+        key.as_object_mut().unwrap().remove("id");
+        key["fromNode"] = from.into();
+        key["toNode"] = to.into();
+        let [start, end] = self.heads();
+        key["fromEnd"] = start.into();
+        key["toEnd"] = end.into();
+        key["label"] = self.label.as_str().into();
+        key
+    }
+
     /// The arrow between the names of its two cards.
     pub fn sign(&self) -> &'static str {
         match self.heads() {
@@ -285,6 +317,14 @@ struct Layout {
 }
 
 impl Layout {
+    /// A dangling arrow has source fields but no edge in the layout.
+    fn arrows(&self) -> impl Iterator<Item = (&Item, &Edge)> {
+        self.document.edges.iter().filter_map(|item| {
+            let at = self.edge_positions.get(item["id"].as_str()?)?;
+            Some((item, &self.edges[*at]))
+        })
+    }
+
     fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
         let document = Document::read(bytes).map_err(|error| error.to_string());
         let layout = document.and_then(Self::of);
@@ -363,32 +403,33 @@ impl Layout {
     }
 }
 
-/// The note cards of a canvas or of a clip.
-#[derive(Default)]
-struct Notes<'a> {
-    ids: HashMap<Uuid, &'a Card>,
-    files: HashMap<&'a str, Vec<&'a Card>>,
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum NoteKey<'a> {
+    Id(Uuid),
+    Path(&'a str),
 }
 
-impl<'a> Notes<'a> {
-    fn add(&mut self, card: &'a Card) {
-        if card.note() {
-            card.note_id.map(|id| self.ids.entry(id).or_insert(card));
-            self.files.entry(&card.file).or_default().push(card);
-        }
+impl<'a> NoteKey<'a> {
+    fn of(card: &'a Card, verified: &HashMap<&str, Uuid>) -> Self {
+        let id = card
+            .note_id
+            .or_else(|| verified.get(card.file.as_str()).copied());
+        id.map_or(Self::Path(&card.file), Self::Id)
     }
+}
 
-    /// The first card of the same note. A note that moved after a copy still has its ID.
-    fn find(&self, card: &Card) -> Option<&'a Card> {
-        if !card.note() {
-            return None;
-        }
-        let same = |other: &&&Card| {
-            other.note_id.is_none() || card.note_id.is_none() || other.note_id == card.note_id
-        };
-        let by_id = card.note_id.and_then(|id| self.ids.get(&id));
-        let by_file = || self.files.get(&*card.file)?.iter().find(same);
-        by_id.or_else(by_file).copied()
+/// Plan the fit and the arrow destinations from the same read of the notes.
+pub struct Paste<'a> {
+    clip: &'a Clip,
+    pub here: HashMap<String, String>,
+    seconds: HashMap<&'a str, &'a str>,
+}
+
+impl Paste<'_> {
+    pub fn added(&self) -> impl Iterator<Item = &Card> + Clone {
+        self.clip.cards().iter().filter(|card| {
+            !self.here.contains_key(&card.id) && !self.seconds.contains_key(card.id.as_str())
+        })
     }
 }
 
@@ -396,37 +437,11 @@ impl<'a> Notes<'a> {
 pub struct Clip(Layout);
 
 impl Clip {
-    /// Other words, also other JSON, are not a clip. A second card of one note goes, and its arrows
-    /// go to the first one.
+    /// Wait for the destination campaign before deciding which cards share a note.
     pub fn read(words: &str) -> Option<Self> {
         let layout = Layout::read("Clipboard", words.as_bytes()).ok()?;
         let all = layout.cards.len() == layout.document.nodes.len();
-        if !all || layout.cards.is_empty() {
-            return None;
-        }
-        let (mut notes, mut seconds) = (Notes::default(), HashMap::new());
-        for card in &layout.cards {
-            match notes.find(card) {
-                Some(first) => {
-                    seconds.insert(&*card.id, &*first.id);
-                }
-                None => notes.add(card),
-            }
-        }
-        if seconds.is_empty() {
-            return Some(Self(layout));
-        }
-        let first = |id: &Value| seconds.get(id.as_str()?).copied();
-        let mut document = layout.document.clone();
-        document.nodes.retain(|node| first(&node["id"]).is_none());
-        for edge in &mut document.edges {
-            for end in ["fromNode", "toNode"] {
-                if let Some(id) = first(&edge[end]) {
-                    edge.edit(|edge| edge[end] = id.into());
-                }
-            }
-        }
-        Layout::of(document).ok().map(Self)
+        (all && !layout.cards.is_empty()).then_some(Self(layout))
     }
 
     pub fn text(&self) -> Result<String, String> {
@@ -442,10 +457,33 @@ pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
     pub undo: String,
-    /// The last text actually written, even if a later save of this visit fails.
+    /// All words added or changed by the last successful write of this visit.
     pub text: Option<Arc<str>>,
     /// The links that followed a rename.
     pub links: Option<LinkEdits>,
+}
+
+impl Wrote {
+    /// Only a conversion writes Markdown. Keep its exact heading and body together.
+    pub fn created_note(&self) -> Option<Arc<str>> {
+        let note = self
+            .act
+            .files()
+            .iter()
+            .find(|file| content::is_note_file(&file.path))?;
+        let bytes = note.after.as_deref().expect("the new World note");
+        Some(
+            std::str::from_utf8(bytes)
+                .expect("a note made from text")
+                .into(),
+        )
+    }
+}
+
+/// Copy whole values, including their line breaks, with a gap between them.
+pub fn redo_text<'a>(words: impl Iterator<Item = &'a str>) -> Option<Arc<str>> {
+    let words: Vec<_> = words.filter(|s| !s.is_empty()).collect();
+    (!words.is_empty()).then(|| words.join("\n\n").into())
 }
 
 /// A visit to one text node. Keep the draft across a restart, but only this
@@ -625,12 +663,9 @@ impl TextCard {
                 before,
                 after: Some(board.bytes.clone()),
             }]));
-            board.wrote = None;
+            first.text = board.wrote.take().expect("the latest card edit").text;
         } else {
             self.wrote = board.wrote.take();
-        }
-        if let Some(wrote) = &mut self.wrote {
-            wrote.text = Some(words.as_str().into());
         }
         Ok(())
     }
@@ -848,13 +883,19 @@ impl Board {
             .then_some("This canvas has items Splat keeps but cannot show.")
     }
 
-    fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
+    fn record(
+        &mut self,
+        act: FileAct,
+        (did, verb): (&str, &str),
+        object: &str,
+        text: Option<Arc<str>>,
+    ) {
         self.receipt = Receipt::watch(&self.path);
         self.wrote = Some(Wrote {
             act: Arc::new(act),
             words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
-            text: None,
+            text,
             links: None,
         });
     }
@@ -879,7 +920,12 @@ impl Board {
         let (act, followed, links) = files.move_canvas(names, None, save)?;
         self.name = name.to_owned();
         self.path = to;
-        self.record(act, ("Renamed", "rename"), &format!("“{name}”"));
+        self.record(
+            act,
+            ("Renamed", "rename"),
+            &format!("“{name}”"),
+            Some(name.into()),
+        );
         let wrote = self.wrote.as_mut().expect("the rename");
         wrote.words.push_str(&followed);
         wrote.links = Some(links);
@@ -913,7 +959,12 @@ impl Board {
         let files = vec![self.removal()];
         check_changes((self.owner, self.root()), &files)?;
         let act = FileAct::write(files)?;
-        self.record(act, ("Removed", "remove"), &format!("“{}”", self.name));
+        self.record(
+            act,
+            ("Removed", "remove"),
+            &format!("“{}”", self.name),
+            None,
+        );
         Ok(())
     }
 
@@ -929,6 +980,8 @@ impl Board {
             Save::Copy(bytes) => bytes.clone(),
             _ => layout.document.text()?.into_bytes(),
         };
+        // A new board is empty or an exact copy. Its source keeps all the words.
+        let text = before.as_ref().and_then(|_| self.written_words(&layout));
         let after = Some(bytes.clone());
         let board = Change {
             path: self.path.clone(),
@@ -948,10 +1001,25 @@ impl Board {
         };
         let act = FileAct::write(changes)?;
         content::campaign_note_written(self.root(), self.owner, &file);
-        self.record(act, verb, object);
+        self.record(act, verb, object, text);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
         Ok(())
+    }
+
+    /// Keep exactly the words Undo will take away. A paste can add labels
+    /// between existing cards without adding a single card.
+    fn written_words(&self, next: &Layout) -> Option<Arc<str>> {
+        let cards = next.cards.iter().filter_map(|card| {
+            let words = card.words()?;
+            (self.card(&card.id).and_then(Card::words) != Some(words)).then_some(words)
+        });
+        let labels = next.edges.iter().filter_map(|edge| {
+            let old = self.edge(&edge.id);
+            old.is_none_or(|old| old.label != edge.label)
+                .then_some(edge.label.as_str())
+        });
+        redo_text(cards.chain(labels))
     }
 
     fn change(
@@ -1127,11 +1195,64 @@ impl Board {
 
     /// The cards of the clip whose note has a card on this canvas, each with the ID of that card.
     pub fn already_here(&self, clip: &Clip) -> HashMap<String, String> {
-        let mut notes = Notes::default();
-        self.cards().iter().for_each(|card| notes.add(card));
-        let cards = clip.cards().iter();
-        let here = cards.filter_map(|card| Some((card.id.clone(), notes.find(card)?.id.clone())));
-        here.collect()
+        self.plan_paste(clip).here
+    }
+
+    /// Only a path shared by typed and untyped cards needs a read. A missing,
+    /// unreadable or reused file leaves the stale card separate for Reconnect.
+    fn verified_ids<'a>(&self, clip: &'a Clip) -> HashMap<&'a str, Uuid> {
+        let mut verified = HashMap::new();
+        for (file, incoming) in &clip.0.placements {
+            let here = self.layout.placements.get(file).into_iter().flatten();
+            let ids = incoming
+                .iter()
+                .map(|&i| clip.cards()[i].note_id)
+                .chain(here.map(|&i| self.cards()[i].note_id));
+            if ids.clone().any(|id| id.is_none())
+                && ids.clone().any(|id| id.is_some())
+                && content::check_campaign_note(self.root(), self.owner, file).is_ok()
+                && let Ok(text) = world::file_fault::read_note(self.root(), file)
+                && let Some(id) = content::file_id(&text).whole()
+                && ids.flatten().any(|candidate| candidate == id)
+            {
+                verified.insert(file.as_str(), id);
+            }
+        }
+        verified
+    }
+
+    pub fn plan_paste<'a>(&self, clip: &'a Clip) -> Paste<'a> {
+        let verified = self.verified_ids(clip);
+        let mut placed = HashMap::new();
+        // Prefer an explicit ID when an imported canvas already has both cards.
+        let notes = self.cards().iter().filter(|card| card.note());
+        for card in notes
+            .clone()
+            .filter(|c| c.note_id.is_some())
+            .chain(notes.filter(|c| c.note_id.is_none()))
+        {
+            placed
+                .entry(NoteKey::of(card, &verified))
+                .or_insert(&card.id);
+        }
+        let mut first = HashMap::new();
+        let mut paste = Paste {
+            clip,
+            here: HashMap::new(),
+            seconds: HashMap::new(),
+        };
+        for card in clip.cards().iter().filter(|card| card.note()) {
+            let key = NoteKey::of(card, &verified);
+            if let Some(&other) = first.get(&key) {
+                paste.seconds.insert(&card.id, other);
+            } else {
+                first.insert(key, card.id.as_str());
+                if let Some(&other) = placed.get(&key) {
+                    paste.here.insert(card.id.clone(), other.clone());
+                }
+            }
+        }
+        paste
     }
 
     /// Add the items of the clip with new IDs and with every field, also those that Splat does not
@@ -1144,10 +1265,18 @@ impl Board {
         (dx, dy): (i32, i32),
         verb: (&str, &str),
     ) -> Result<HashMap<String, String>, String> {
+        self.paste_planned(&self.plan_paste(clip), (dx, dy), verb)
+    }
+
+    pub fn paste_planned(
+        &mut self,
+        paste: &Paste<'_>,
+        (dx, dy): (i32, i32),
+        verb: (&str, &str),
+    ) -> Result<HashMap<String, String>, String> {
         let new_id = || crate::hermetic::new_uuid().simple().to_string();
-        let here = self.already_here(clip);
-        let cards = clip.cards().iter();
-        let added: Vec<_> = cards.filter(|card| !here.contains_key(&card.id)).collect();
+        let clip = paste.clip;
+        let added: Vec<_> = paste.added().collect();
         let copies: HashMap<_, _> = added.iter().map(|c| (c.id.clone(), new_id())).collect();
         let nodes = clip.0.document.nodes.iter().filter_map(|node| {
             let id = node["id"].as_str()?;
@@ -1160,23 +1289,33 @@ impl Board {
             });
             Some(node)
         });
-        let known = self.edges().iter();
-        let known: HashSet<_> = known.map(|e| (&*e.from, &*e.to, &*e.label)).collect();
-        let edges = clip.0.document.edges.iter().filter_map(|edge| {
-            let end = |end: &str| {
-                let id = edge[end].as_str()?;
-                copies.get(id).or_else(|| here.get(id))
-            };
-            let (from, to) = (end("fromNode")?, end("toNode")?);
-            let label = edge["label"].as_str().unwrap_or_default();
-            (!known.contains(&(&**from, &**to, label))).then(|| {
-                let mut edge = edge.clone();
-                edge.edit(|edge| {
-                    edge["id"] = json!(new_id());
-                    (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
-                });
-                edge
-            })
+        // Each arrow already on the board accounts for at most one in the clip.
+        let mut known = HashMap::new();
+        if !paste.here.is_empty() {
+            for (item, edge) in self.layout.arrows() {
+                let key = edge.relationship(item, &edge.from, &edge.to);
+                *known.entry(key).or_insert(0usize) += 1;
+            }
+        }
+        let end = |id: &str| {
+            let id = paste.seconds.get(id).copied().unwrap_or(id);
+            copies.get(id).or_else(|| paste.here.get(id))
+        };
+        let edges = clip.0.arrows().filter_map(|(item, edge)| {
+            let (from, to) = (end(&edge.from)?, end(&edge.to)?);
+            if !known.is_empty()
+                && let Some(count) = known.get_mut(&edge.relationship(item, from, to))
+                && *count > 0
+            {
+                *count -= 1;
+                return None;
+            }
+            let mut copy = item.clone();
+            copy.edit(|edge| {
+                edge["id"] = json!(new_id());
+                (edge["fromNode"], edge["toNode"]) = (json!(from), json!(to));
+            });
+            Some(copy)
         });
         let (nodes, edges): (Vec<_>, Vec<_>) = (nodes.collect(), edges.collect());
         let object = match (nodes.len(), edges.len()) {
@@ -1327,15 +1466,7 @@ impl Board {
         }
         self.change(("Renamed", "rename"), "group", |file| {
             item(&mut file.nodes, id).edit(|node| node["label"] = label.into());
-        })?;
-        self.keep_label(label);
-        Ok(())
-    }
-
-    fn keep_label(&mut self, label: &str) {
-        if let Some(wrote) = &mut self.wrote {
-            wrote.text = Some(label.into());
-        }
+        })
     }
 
     /// The frame goes with its arrows. The cards in it stay.
@@ -1392,9 +1523,7 @@ impl Board {
             side,
             (dest.x, dest.y, dest.width, dest.height),
         )?;
-        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))?;
-        self.keep_label(label);
-        Ok(())
+        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
@@ -1406,9 +1535,7 @@ impl Board {
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
             item(&mut document.edges, id).edit(|edge| edge["label"] = label.into());
-        })?;
-        self.keep_label(label);
-        Ok(())
+        })
     }
 
     /// The start and the end change places, each with its card and its side. A mark stays at the
@@ -1647,6 +1774,54 @@ mod tests {
             board.refresh().unwrap();
             board
         };
+        // The first two arrows point the same way. Only the second has the
+        // same saved start and end as the existing arrow.
+        let parallel = open(
+            "Both banks",
+            &[note("a", "Hob.md", None), note("b", "Rook.md", None)],
+            &[
+                edge("first", "b", "a")
+                    .replace("plugin", r#"fromEnd":"arrow","toEnd":"none","plugin"#),
+                edge("second", "a", "b"),
+                edge("back", "a", "b")
+                    .replace("plugin", r#"fromEnd":"arrow","toEnd":"none","plugin"#),
+                edge("both", "a", "b").replace("plugin", r#"fromEnd":"arrow","plugin"#),
+                edge("neither", "a", "b").replace("plugin", r#"toEnd":"none","plugin"#),
+            ],
+        );
+        let mut across = open(
+            "One bank",
+            &[note("1", "Hob.md", None), note("2", "Rook.md", None)],
+            &[edge("here", "1", "2")],
+        );
+        let arrows = parallel.clip(&["a", "b"].map(str::to_owned).into());
+        let before = across.bytes.clone();
+        across.paste(&arrows, (0, 0), ("Pasted", "paste")).unwrap();
+        let directions: Vec<_> = across
+            .edges()
+            .iter()
+            .map(|edge| (edge.from.as_str(), edge.sign(), edge.to.as_str()))
+            .collect();
+        assert_eq!(
+            directions,
+            [
+                ("1", "→", "2"),
+                ("2", "←", "1"),
+                ("1", "←", "2"),
+                ("1", "↔", "2"),
+                ("1", "–", "2"),
+            ],
+            "each parallel arrow has its own heads and direction"
+        );
+        let act = across.wrote.take().unwrap().act;
+        let saved = fs::read(&across.path).unwrap();
+        across.paste(&arrows, (0, 0), ("Pasted", "paste")).unwrap();
+        assert!(across.wrote.is_none(), "a repeat paste adds no arrows");
+        assert_eq!(fs::read(&across.path).unwrap(), saved);
+        act.undo().unwrap();
+        assert_eq!(fs::read(&across.path).unwrap(), before);
+        assert_eq!(fs::read(&parallel.path).unwrap(), parallel.bytes);
+
         let text = r#"{"id":"t","type":"text","text":"\u0054ide","x":2147483000,"y":5,"width":90,"height":60,"plugin":{ "n" : 1.00 }}"#;
         let from = open(
             "River",
@@ -1685,6 +1860,11 @@ mod tests {
             pairs.map(|(a, b)| (a.to_owned(), b.to_owned())).into()
         );
         let copies = to.paste(&clip, (1000, 1), ("Pasted", "paste")).unwrap();
+        assert_eq!(
+            to.wrote.take().unwrap().text.as_deref(),
+            Some("Tide\n\nOwes"),
+            "Undo takes the card and the new label between existing notes"
+        );
         let (t, d) = (&copies["t"], &copies["d"]);
         assert_eq!((copies.len(), to.cards().len()), (2, 6));
         assert_eq!(
@@ -1713,6 +1893,93 @@ mod tests {
             .is_empty()
         );
         assert_eq!(fs::read(&to.path).unwrap(), before, "nothing to add");
+        assert!(to.wrote.is_none(), "the existing label adds no step");
+        let mut pair = open(
+            "Pair",
+            &[
+                note("1", "Hob.md", Some(hob)),
+                note("2", "Rook.md", Some(rook)),
+            ],
+            &[],
+        );
+        let arrows = from.clip(&["a", "b"].map(str::to_owned).into());
+        assert!(
+            pair.paste(&arrows, (0, 0), ("Pasted", "paste"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(pair.wrote.take().unwrap().text.as_deref(), Some("Owes"));
+        let group = json!({"id":"g","type":"group","label":"The bank","x":0,"y":0,"width":480,"height":200});
+        let card = json!({"id":"t","type":"text","text":"# Tide\n  At dusk.\n","x":10,"y":50,"width":180,"height":100});
+        let url = json!({"id":"u","type":"link","url":"https://example.org","x":210,"y":50,"width":180,"height":100});
+        let items = json!({"nodes":[group,card,url],"edges":[{"id":"e","fromNode":"t","toNode":"u","label":"See map"}]});
+        let items = Clip::read(&items.to_string()).unwrap();
+        let copies = pair.paste(&items, (0, 0), ("Pasted", "paste")).unwrap();
+        let all = "# Tide\n  At dusk.\n";
+        let expected = format!("The bank\n\n{all}\n\nhttps://example.org\n\nSee map");
+        assert_eq!(
+            pair.wrote.take().unwrap().text.as_deref(),
+            Some(expected.as_str())
+        );
+        pair.duplicate(&copies.into_values().collect(), (0, 200))
+            .unwrap();
+        assert_eq!(
+            pair.wrote.take().unwrap().text.as_deref(),
+            Some(expected.as_str())
+        );
+
+        // Same two notes, different card IDs. Explicit default heads match the
+        // existing debt once. Parallel and opposite debts are separate arrows.
+        let mut debts = json!({
+            "nodes": [&*from.layout.document.nodes[0], &*from.layout.document.nodes[1]],
+            "edges": []
+        });
+        let mut debt = (*from.layout.document.edges[0]).clone();
+        debt["fromEnd"] = json!("none");
+        debt["toEnd"] = json!("arrow");
+        let mut arrows = Vec::new();
+        for (i, extra) in [
+            json!({}),
+            json!({}),
+            json!({"fromEnd":"arrow", "toEnd":"none"}),
+            json!({"fromEnd":"arrow"}),
+            json!({"color":"4"}),
+            json!({"fromSide":"top"}),
+            json!({"plugin":{"n":2}}),
+            json!({"fromNode":"b","toNode":"a"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut arrow = debt.clone();
+            arrow["id"] = json!(i.to_string());
+            arrow
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            arrows.push(arrow);
+        }
+        debts["edges"] = json!(arrows);
+        let clip = Clip::read(&debts.to_string()).unwrap();
+        let paste = |board: &mut Board| board.paste(&clip, (0, 0), ("Pasted", "paste")).unwrap();
+        assert!(paste(&mut to).is_empty());
+        let saved: Value = serde_json::from_slice(&to.bytes).unwrap();
+        let new = &saved["edges"].as_array().unwrap()[4..];
+        assert_eq!(new.len(), 7, "one existing arrow can match only once");
+        for (saved, mut expected) in new.iter().zip(arrows.into_iter().skip(1)) {
+            expected["id"] = saved["id"].clone();
+            for end in ["fromNode", "toNode"] {
+                let mapped = if expected[end] == "a" { "4" } else { "2" };
+                expected[end] = json!(mapped);
+            }
+            assert_eq!(saved, &expected, "keep the direction and all other fields");
+        }
+        let pasted = to.bytes.clone();
+        to.wrote = None;
+        assert!(paste(&mut to).is_empty());
+        assert!(to.wrote.is_none(), "an identical paste has no Undo");
+        assert_eq!(fs::read(&to.path).unwrap(), pasted);
+
         // Two cards of one note in the clip, by the file and by the ID.
         let twice = open(
             "Twice",
@@ -1731,6 +1998,47 @@ mod tests {
         assert_eq!((copies.len(), empty.cards().len()), (2, 2));
         let arrow = &empty.edges()[0];
         assert_eq!([&arrow.from, &arrow.to], [&copies["a"], &copies["c"]]);
+
+        // Sync moved Hob and gave his old path to Rook. A missing card
+        // keeps its arrows until the DM chooses where to reconnect it.
+        let old = "Hob.md";
+        let write_id = |id| {
+            outside::write(root.path().join(old), format!("---\nsplat_id: {id}\n---\n")).unwrap();
+        };
+        let typed = note("hob", old, Some(hob));
+        let plain = note("path", old, None);
+        let clue = edge("clue", "hob", "t");
+        let clip = |nodes: &[&str]| {
+            let words = format!(
+                r#"{{"nodes":[{},{}],"edges":[{}]}}"#,
+                nodes.join(","),
+                text,
+                clue
+            );
+            Clip::read(&words).unwrap()
+        };
+        let copied = clip(&[&typed]);
+        let imported = clip(&[&plain, &typed]);
+        for (name, current) in [("Reused", rook), ("Same", hob)] {
+            write_id(current);
+            let mut to = open(name, std::slice::from_ref(&plain), &[]);
+            let before = to.bytes.clone();
+            let copies = to.paste(&copied, (0, 0), ("Pasted", "paste")).unwrap();
+            let target = &to.edges()[0].from;
+            assert_eq!(to.edges()[0].to, copies["t"]);
+            assert_eq!(target == "path", current == hob, "the current note decides");
+            if current != hob {
+                assert_eq!(to.card(target).unwrap().note_id, Some(hob));
+                assert_eq!(to.card("path").unwrap().note_id, None);
+            }
+            to.wrote.take().unwrap().act.undo().unwrap();
+            assert_eq!(fs::read(&to.path).unwrap(), before);
+            let mut blank = open(&format!("{name} import"), &[], &[]);
+            let copies = blank.paste(&imported, (0, 0), ("Pasted", "paste")).unwrap();
+            let first = if current == hob { "path" } else { "hob" };
+            assert_eq!(blank.edges()[0].from, copies[first], "inside the clip");
+            assert_eq!(blank.cards().len(), if current == hob { 2 } else { 3 });
+        }
         for words in [
             "Tide",
             "7",

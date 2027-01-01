@@ -330,11 +330,10 @@ fn found_row(
     start: bool,
 ) -> kit::Row {
     let entry = &item.entry;
-    let placed = super::board(root).filter(|_| root.pages.canvas.adding());
     let status = if start {
         Some("Starting card")
     } else {
-        placed
+        super::board(root)
             .and_then(|board| board.placement(&entry.path, entry.id))
             .map(|_| "On canvas")
     };

@@ -11,9 +11,9 @@ mod viewport;
 pub(crate) use viewport::{drag_modifiers, key_sections, note_input, takes_zoom_keys, zoom_key};
 
 use crate::canvas::{self, Board};
-use crate::design::ResultOrder;
-use crate::design::acts::{Acts, Redo};
+use crate::design::acts::{Acts, Redo, RedoWords};
 use crate::design::memo::{Revised, Revision};
+use crate::design::{HasUndo, ResultOrder};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::{Item, NoteFile};
 use crate::persistence::Campaign;
@@ -176,6 +176,10 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
+    fn unfinished_labels(&self) -> impl DoubleEndedIterator<Item = &Form> {
+        self.labels.iter().filter(|form| form.unfinished())
+    }
+
     /// The owner of a warning about this canvas. It shows only while the canvas is on screen.
     fn beside(&self) -> String {
         format!("{BESIDE}{}", self.key())
@@ -311,7 +315,38 @@ enum Placement {
         site: Site,
         from: Option<viewport::Pull>,
     },
-    Reconnect(String),
+    Reconnect(Repair),
+}
+
+/// A repair belongs to the missing reference that opened the picker.
+#[derive(Clone)]
+struct Repair {
+    id: String,
+    file: String,
+    note: Option<Uuid>,
+}
+
+impl Repair {
+    fn check(&self, root: &mut SplatRoot) -> Result<(), String> {
+        root.pages.canvas.refresh(true);
+        if let Some(why) = &root.pages.canvas.read_error {
+            return Err(why.clone());
+        }
+        let board = board(root).ok_or("Open a canvas first.")?;
+        if board
+            .card(&self.id)
+            .is_some_and(|card| card.note() && card.file == self.file && card.note_id == self.note)
+        {
+            return Ok(());
+        }
+        let name = board.name();
+        let why = format!(
+            "{name}.canvas changed. Check the card for {} again.",
+            self.file
+        );
+        cancel(root);
+        Err(why)
+    }
 }
 
 impl Placement {
@@ -467,8 +502,7 @@ impl State {
     /// The unsaved labels of arrows, each with the file of its canvas.
     pub(crate) fn label_uses(&self) -> impl Iterator<Item = DraftUse> {
         self.active.open.iter().flat_map(|(name, tab)| {
-            let labels = tab.labels.iter().filter(|form| form.unfinished());
-            labels.map(move |form| DraftUse {
+            tab.unfinished_labels().map(move |form| DraftUse {
                 part: DraftPart::Label(form.words.to_string()),
                 // With the saved words: an emptied label is an edit too.
                 ..DraftUse::in_file(
@@ -914,9 +948,8 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
-        let redo = wrote.text.map(|text| {
-            crate::design::acts::RedoWords::RetryWhile(text, Rc::downgrade(&tab.alive))
-        });
+        let alive = Rc::downgrade(&tab.alive);
+        let note = wrote.created_note();
         self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
@@ -928,10 +961,17 @@ impl State {
             .iter()
             .all(|file| file.after.is_none())
             .then(|| self.take_board());
-        let redo = redo.map_or(Redo::NoWords, Redo::Text);
+        let redo = if let Some(text) = note {
+            Redo::Note(RedoWords::RetryWhile(text, alive))
+        } else if let Some(text) = wrote.text {
+            Redo::Text(RedoWords::RetryWhile(text, alive))
+        } else {
+            Redo::NoWords
+        };
+        let order = ResultOrder::step(HasUndo::Now);
         self.active
             .acts
-            .swap(&key, wrote.words, wrote.undo, redo, move |root| {
+            .swap_at(order, &key, wrote.words, wrote.undo, redo, move |root| {
                 let state = &mut root.pages.canvas;
                 let mut stays = String::new();
                 if let Some((file, id)) = &notes[0] {
@@ -942,12 +982,25 @@ impl State {
                     }
                 }
                 let files = &mut root.app.world_page.files;
-                state.swap_board(opened, &mut act, &mut kept, |act| match &owner {
+                let swapped = state.swap_board(opened, &mut act, &mut kept, |act| match &owner {
                     Some(_) => files
                         .swap_canvas_name(act, &mut links)
                         .map(|why| stays = why),
                     None => files.swap_canvas(act),
-                })?;
+                });
+                if let Err(why) = swapped {
+                    // A refused Undo of removal still owns its tab for another try.
+                    // A refused Redo of creation ends the tab and all its retries.
+                    if state.active.acts.pending_redo(order)
+                        && let Some(tab) = kept.take()
+                        && let Some(text) = canvas::redo_text(
+                            tab.unfinished_labels().map(|form| form.words.as_str()),
+                        )
+                    {
+                        state.active.acts.keep_redo_at(order, RedoWords::Copy(text));
+                    }
+                    return Err(why);
+                }
                 if let Some(owner) = &owner {
                     kept_links(&mut state.active.acts, owner.clone(), stays);
                 }
@@ -1523,9 +1576,19 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
     if connect_mode(root) {
         return choose_card(root, id);
     }
+    let Some(card) = board(root)
+        .and_then(|board| board.card(id))
+        .filter(|card| card.note())
+    else {
+        return;
+    };
+    let repair = Repair {
+        id: id.to_owned(),
+        file: card.file.clone(),
+        note: card.note_id,
+    };
     // A note that moved outside Splat is only a suggestion.
-    let suggestion = board(root).and_then(|board| {
-        let note = board.card(id)?.note_id?;
+    let suggestion = repair.note.and_then(|note| {
         let (campaign, index) = super::world::world(root)?;
         let at = index.position(note)?;
         let item = &index.items[at];
@@ -1534,7 +1597,7 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
             && index.duplicate_copies(item).is_none())
         .then(|| item.entry.name.clone())
     });
-    search(root, Placement::Reconnect(id.to_owned()));
+    search(root, Placement::Reconnect(repair));
     let search = root.pages.canvas.search();
     search.set(suggestion.unwrap_or_default());
 }
@@ -1704,11 +1767,16 @@ fn drop_note(root: &mut SplatRoot, file: &kit::drag::Entry, at: (i32, i32), wind
 }
 
 fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, window: &Window) {
-    let entry = &item.entry;
-    let typed = (entry.kind == "world").then_some(entry.id);
-    if !matches!(placement, Some(Placement::Reconnect(_)))
-        && let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id))
+    if let Some(Placement::Reconnect(repair)) = &placement
+        && let Err(why) = repair.check(root)
     {
+        return error(root, why);
+    }
+    let entry = &item.entry;
+    if !same_note(root, item) {
+        return error(root, changed_note(&entry.path));
+    }
+    if let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id)) {
         let id = card.id.clone();
         if let Some(from) = placement.as_ref().and_then(Placement::pull)
             && !from.connect(root, &id)
@@ -1718,9 +1786,7 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         root.pages.canvas.search().placed();
         return go_to(root, &id);
     }
-    if !same_note(root, item) {
-        return error(root, changed_note(&entry.path));
-    }
+    let typed = (entry.kind == "world").then_some(entry.id);
     let height = note::fitted(root, item, window);
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return;
@@ -1783,7 +1849,10 @@ fn put(
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
     let file = card.file();
     let done = match placement {
-        Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
+        Placement::Reconnect(repair) => tab
+            .board
+            .reconnect(&repair.id, file, note)
+            .map(|()| repair.id),
         Placement::Add { site, from } => {
             let size = (viewport::CARD_WIDTH, height);
             let from = from.as_ref().map(viewport::Pull::start);

@@ -3067,7 +3067,8 @@ Use the name for the note heading. If the first line already says that name, as 
 use it once. Keep the other words as written. With a different title, keep the whole card below it.
 Resolve a draft of that card first. Replace the text with the note on the same card and keep its arrows.
 One Undo restores the original canvas and removes the new note. Check both files and any new uses of
-the note before doing either. A change of campaign folder ends the canvas history.
+the note before doing either. If Redo fails, **Copy text** keeps the whole note, including its new
+heading. A change of campaign folder ends the canvas history.
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
@@ -3083,7 +3084,12 @@ Splat reads. JSON Canvas text from another app makes cards too. **Paste** (Ctrl+
 puts the cards on the open canvas, with the lead card selected and one Undo. They go to the pointer if they cover no card there, or else in the next free
 space. A canvas keeps one card for each note: when it has a card of a pasted note, name the note and join the pasted
 arrows to that card. When it has them all, add only the arrows that are missing between them, and select the cards.
-Two cards of one note in the clipboard become one. A cut takes the words of an open card too, and its Undo
+Each existing arrow matches one copied arrow with the same start and end, heads, label, sides, colour and other fields.
+The arrow IDs can differ. An omitted head setting means the JSON Canvas default. Keep parallel arrows.
+Follow the single head for direction. With two heads or none, use file order.
+Two cards of one note in the clipboard become one. When only one card has a note ID, join them
+only if the file still has that ID. Otherwise keep the missing card and its arrows for **Reconnect**.
+A cut takes the words of an open card too, and its Undo
 brings the cards and the arrows back. Other text makes a text card. The
 three keys also act while a tab or a tool of the canvas has the keyboard, so the DM can go to another canvas and paste.
 In a text field they act on its words.
@@ -3212,9 +3218,13 @@ card share an Undo, show the creation result once. Keep the separate card Undo a
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
 including both names of a rename. A later write that was undone does not prevent the exchange.
-Keep an outside edit and name the file on refusal. For a text card or label, keep the last saved
-words for **Copy text**. The DM can retry Redo after restoring the file while the original tab is open.
-Undo of creation holds the original tab until Redo restores it or fails. When the original tab is
+Keep an outside edit and name the file on refusal. After a rename, keep the saved name for
+**Copy text**. For a text card or label, keep the last saved
+words for **Copy text**. For a paste or a card duplicate, include all added text, links, group names
+and arrow labels, even when only arrows were added. Separate the values with a blank line.
+The DM can retry Redo after restoring the file while the original tab is open.
+Undo of creation holds the original tab until Redo restores it or fails. If it fails, keep the
+unfinished arrow labels from that tab for **Copy text** in **Recent actions**. When the original tab is
 gone, offer only the copy, even if a new tab has the same name and contents.
 A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
@@ -3223,8 +3233,11 @@ clear the selection. Allow up to 4 px of pointer movement for a click. A pan kee
 After a rename, a change of Place or closing the editor, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
-write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
-share a name.
+write its name in that search and wait for the DM to choose. If the card is gone or its file or note ID
+changed during the search, close the search and name the changed canvas. Keep other changes to the board.
+As in **Add note**, choosing a note marked `On canvas` goes to that card. Leave the missing card
+and the arrows of both cards in place.
+Never find a card by its title alone: two files can share a name.
 
 **Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
 in view when the card is partly outside. Keep the selected title and focus ring clear.
