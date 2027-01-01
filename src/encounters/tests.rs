@@ -2757,6 +2757,27 @@ fn deleting_a_group_or_its_parent_releases_the_parked_card() {
         assert_eq!(desk.undo(undo), None);
         assert_eq!(desk.text(path), original);
         desk.open(ARENA);
+        set_test_trash(TestTrash {
+            data: Some(home.path().into()),
+            top: None,
+        });
+        assert_eq!(desk.redo_ledger(), None);
+        set_test_trash(Default::default());
+        assert!(!desk.holds(path));
+        if path == ARENA {
+            assert!(
+                !desk.page.editor_open(),
+                "Redo left the deleted editor open"
+            );
+        } else {
+            assert!(
+                desk.group_names().is_empty(),
+                "Redo left the deleted card open"
+            );
+        }
+        assert_eq!(desk.undo(undo), None);
+        assert_eq!(desk.text(path), original);
+        desk.open(ARENA);
         assert_eq!(desk.back(), None);
         assert_eq!(desk.group().rows[1], removed);
     }

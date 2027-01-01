@@ -423,7 +423,15 @@ impl Encounters {
     /// A list deletion takes only the history of the deleted file. A surviving
     /// group can still open on its own until its encounter returns.
     pub(super) fn take_deleted_history(&mut self, id: Uuid) -> Option<Open> {
-        if let Some(mut removed) = self.clean_history.remove(&id) {
+        let editor = if self.open.id() == Some(id) {
+            let old = std::mem::take(&mut self.open);
+            self.leave();
+            Some(old)
+        } else {
+            self.take_parked(id)
+        };
+        if let Some(mut removed) = editor {
+            self.drafts.forget_title(&removed);
             if let Some(draft) = &removed.draft {
                 self.acts
                     .move_owner(format!("roster:{}", draft.key), &mut removed.row_acts);
@@ -436,10 +444,10 @@ impl Encounters {
             return Some(removed);
         }
         let owner = self
-            .waiting
-            .iter()
-            .chain(&self.clean_history)
-            .find_map(|(&owner, open)| open.owns_card(id).then_some(owner))?;
+            .editors()
+            .chain(self.clean_history.values())
+            .find(|open| open.groups().any(|group| group.id == id))?
+            .id()?;
         self.with_editor(owner, |page| page.open.take_card(id))
             .flatten()
     }
@@ -833,37 +841,6 @@ impl Encounters {
                 }
             }
             self.park(group.id, group.into());
-        }
-    }
-
-    /// A successful file removal releases just that editor or card. Keep
-    /// other work in a parked parent without changing the current editor.
-    pub(super) fn close_removed(&mut self, id: Uuid) {
-        let remove = |open: &mut Open| {
-            if let Some(draft) = &mut open.draft {
-                draft.groups.retain(|group| group.id != id);
-                draft.add_to.take_if(|target| *target == id);
-            }
-        };
-        if self.open.id() == Some(id) {
-            let old = std::mem::take(&mut self.open);
-            self.drafts.forget_title(&old);
-            self.leave();
-        } else {
-            remove(&mut self.open);
-        }
-        if let Some(group) = self.take_parked(id) {
-            self.drafts.forget_title(&group);
-        }
-        let owner = self
-            .waiting
-            .iter()
-            .find_map(|(&owner, open)| open.groups().any(|g| g.id == id).then_some(owner));
-        if let Some(owner) = owner
-            && let Some(mut parent) = self.take_parked(owner)
-        {
-            remove(&mut parent);
-            self.set_aside(owner, parent);
         }
     }
 

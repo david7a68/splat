@@ -1437,7 +1437,7 @@ impl Encounters {
                 act.swap()?;
                 if ids.is_some() {
                     for &roster in &rosters {
-                        world.close_removed(roster);
+                        world.take_deleted_history(roster);
                     }
                 } else if let Some(group) = &card
                     && let Some(draft) = &mut world.open.draft
