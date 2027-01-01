@@ -389,6 +389,25 @@ struct Sides {
 }
 
 impl Sides {
+    /// Settings and pins can change a tab behind another one. The result still
+    /// belongs to the whole tile for replacement, but the keys need its tab too.
+    fn tab_owner(&self) -> Option<String> {
+        let (Part::Tiles(now), Part::Tiles(other)) = (&self.now, &self.other) else {
+            return None;
+        };
+        let ([(key, Some((_, a)))], [(_, Some((_, b)))]) = (now.as_slice(), other.as_slice()) else {
+            return None;
+        };
+        let (a, b) = if a.tabs.len() >= b.tabs.len() { (a, b) } else { (b, a) };
+        // Moving tabs changes the strip itself. Only an added, removed or
+        // edited tab has a different value under its own ID.
+        let (at, tab) = a.tabs.iter().enumerate().find(|(at, tab)| b.tabs.get(*at) != Some(*tab))?;
+        if a.tabs.len() == b.tabs.len() && b.tabs[at].id != tab.id {
+            return None;
+        }
+        Some(format!("{}\t#{}\t{}", key.grid, key.tile, tab.id))
+    }
+
     /// The layout with the other side of this step, or why it cannot go there.
     fn turned(&self, places: &[String], now: &Screen, undo: bool) -> Result<Screen, String> {
         if !self.now.stands(now, &self.grid) {
@@ -865,6 +884,7 @@ impl DmScreen {
             undone: false,
             shows: shows.map(|shown| (shown.tile, shown.tab)),
         };
+        let owner = step.sides.tab_owner();
         self.acts.swap_at(
             id,
             told.object,
@@ -873,6 +893,9 @@ impl DmScreen {
             redo,
             move |screen| screen.turn(&mut step),
         );
+        if let Some(owner) = owner {
+            self.acts.owned_by(owner);
+        }
         self.refused_again(id);
         Ok(())
     }
@@ -1425,10 +1448,30 @@ fn past(verb: &str) -> &'static str {
     }
 }
 
-fn overlap(a: &str, b: &str) -> bool {
-    fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
-        object.lines().filter_map(|line| line.split_once('\t'))
+fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
+    object.lines().filter_map(|line| line.split_once('\t'))
+}
+
+impl DmScreen {
+    /// The grid bar shows grid operations. A tile change needs its own grid.
+    /// An absent tab leaves a visible gap in its strip, unlike a hidden tab.
+    pub(crate) fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
+        parts(owner).all(|(grid, part)| {
+            let Some(tile) = part.strip_prefix('#') else { return true };
+            let Some(shown) = shown else { return false };
+            if grid != shown.grid.id {
+                return false;
+            }
+            let Some((tile, tab)) = tile.split_once('\t') else { return true };
+            shown.grid.tile(tile).is_some_and(|held| {
+                let current = held.selected(kept.tab(shown.campaign, &shown.key(tile)));
+                held.tab(tab).is_none() || current.is_some_and(|shown| shown.id == tab)
+            })
+        })
     }
+}
+
+fn overlap(a: &str, b: &str) -> bool {
     let same = |(grid, part)| {
         let mut others = parts(b).filter(|(other, _)| *other == grid);
         others.any(|(_, other)| other == part || other == ALL || part == ALL)

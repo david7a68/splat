@@ -126,6 +126,12 @@ impl Site {
                 Encounters.name(),
                 app.page == Encounters && !app.encounters.editor_covers(owner) || reader_add(),
             ),
+            On(Screen) => (
+                Screen.name(),
+                app.page == Screen
+                    && (super::results::shows_undo(cx, id)
+                        || pages::screen::shows_layout(root, owner)),
+            ),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
             WorldNote => (

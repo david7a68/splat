@@ -6159,7 +6159,9 @@ write names its target and changes the newest valid layout; a target that is gon
 - **Undo.** The layout has one ordered history (`DmScreen.acts`) for Ctrl+Z and Ctrl+Shift+Z, and each step is
   one act of the DM: a run of arrow keys that moves or resizes the same tiles is one step (`screen::By`), and
   another act ends the run. Undo and Redo put the exact tiles back (`DmScreen::turn`). They check first that
-  these tiles are as the step left them. In Arrange the page then shows the grid and the tile that changed, and
+  these tiles are as the step left them. In Play the keys name a change on another grid or behind another
+  tab and wait for a second press unless its Undo is visible. Play stays on the current grid.
+  In Arrange the page then shows the grid and the tile that changed, and
   the tile has the keyboard. A change ends the results of the objects it changes; a swap or split belongs to
   both tiles, and a move to another grid to the tile in both grids. The keys still reach those older steps.
   When two results have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later

@@ -314,6 +314,12 @@ fn shown(root: &SplatRoot) -> Option<ShownGrid> {
     grid_to_pin(root).filter(|_| start::first(root) == First::Grid)
 }
 
+/// Arrange follows the step to its grid. Play stays where the DM left it.
+pub(crate) fn shows_layout(root: &SplatRoot, owner: &str) -> bool {
+    root.pages.screen.arranging
+        || screen::DmScreen::shows_layout(owner, shown(root).as_ref(), &root.app.screen_kept)
+}
+
 /// The grid that a pin goes to, also while the page shows the steps of a new campaign.
 fn grid_to_pin(root: &SplatRoot) -> Option<ShownGrid> {
     match view(root)? {
