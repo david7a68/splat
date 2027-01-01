@@ -493,7 +493,7 @@ pub struct DmScreen {
     pub turned: Option<Turned>,
     /// The tiles that went to another grid since the page looked, each with its key there.
     pub moved: Vec<(TileKey, TileKey)>,
-    /// All keys of a moved tile belong to it until its history ends.
+    /// Moved and removed tiles keep their keys until their history ends.
     owners: HashMap<TileKey, TileKey>,
 }
 
@@ -1003,6 +1003,17 @@ impl DmScreen {
         after: &Part,
         moves: &[(TileKey, TileKey)],
     ) {
+        // A reset can bring back a removed tile. It can acquire its first draft
+        // then, before Undo moves another tile back into the same grid.
+        if let Part::Tiles(tiles) = before {
+            for (key, tile) in tiles {
+                if tile.is_some() && self.tile(key).is_none() {
+                    self.owners
+                        .entry(key.clone())
+                        .or_insert_with(|| key.clone());
+                }
+            }
+        }
         self.moved.extend_from_slice(moves);
         for (from, to) in moves {
             let owner = self

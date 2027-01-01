@@ -834,14 +834,21 @@ fn a_tile_goes_to_another_grid() {
         shell.capture_step("screen-send__03-moved");
         shell.click("Show");
         shell.expect_grid("Table copy", "Show goes to the tile");
-        shell.expect_tile_focus("party", "with the keyboard");
+        let sent = shell.read_app(|app| {
+            let copy = &app.screen.screen().unwrap().grids[1];
+            let mut tiles = copy.tiles.iter();
+            let party = tiles.find(|tile| tile.title() == "Party").unwrap();
+            party.id.clone()
+        });
+        assert_ne!(sent, "party", "the removed Party keeps its own key");
+        shell.expect_tile_focus(&sent, "with the keyboard");
         shell.press("ctrl-z");
         file.expect_bytes(&before, "one Undo for both grids");
         shell.expect_grid("Table", "Undo shows where the tile is again");
         shell.expect_tile_focus("party", "with the keyboard");
         shell.press("ctrl-shift-z");
         shell.expect_grid("Table copy", "and so does Redo");
-        shell.expect_tile_focus("party", "with the keyboard");
+        shell.expect_tile_focus(&sent, "with the keyboard");
         shell.click("Add tile");
         shell.click(Query::menu("Empty tile"));
         shell.click("Tile actions for “Empty tile”");

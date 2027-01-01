@@ -137,8 +137,12 @@ fn a_draft_names_its_tab_and_outlives_it() {
 /// A removed copy and a tile moved into its space have the same tab ids.
 #[test]
 fn moving_into_a_copy_keeps_both_settings_drafts() {
+    move_into_copy("screen-drafts-copy", false);
+    move_into_copy("screen-drafts-after-reset", true);
+}
+
+fn move_into_copy(name: &str, after_reset: bool) {
     use crate::screen::TileKey;
-    let name = "screen-drafts-copy";
     let mut shell = Shell::small(name, Seed::Campaign);
     shell.click("DM screen");
     write_screen(&mut shell, FILE);
@@ -157,12 +161,17 @@ fn moving_into_a_copy_keeps_both_settings_drafts() {
             (add(tile), (section(""), section(&format!("{words} next")))),
         ]
     };
-    for (tile, words) in [(&original, "  First  "), (&removed, "  Second  ")] {
+    let park = |shell: &mut Shell, tile, words| {
         shell.update_and_notify(|root| {
             root.pages.screen.loaded().edits.extend(drafts(tile, words));
         });
-        shell = shell.reopen(name);
-        shell.expect_index();
+    };
+    if !after_reset {
+        for (tile, words) in [(&original, "  First  "), (&removed, "  Second  ")] {
+            park(&mut shell, tile, words);
+            shell = shell.reopen(name);
+            shell.expect_index();
+        }
     }
     if shell.page() != Page::Screen {
         shell.click("DM screen");
@@ -192,9 +201,6 @@ fn moving_into_a_copy_keeps_both_settings_drafts() {
             }
         });
     };
-    check(&mut shell, &original, false);
-    shell.update_and_notify(|root| root.app.screen.remove_tile(&removed).unwrap());
-    check(&mut shell, &original, true);
     let send = |shell: &mut Shell, from: &TileKey, to: &str| {
         shell.update(|root, _, cx| {
             let sent = super::super::arrange::send_tile(root, from, to).unwrap();
@@ -202,6 +208,24 @@ fn moving_into_a_copy_keeps_both_settings_drafts() {
             sent
         })
     };
+    if after_reset {
+        // Neither tile has a draft when the move chooses its destination key.
+        shell.update_and_notify(|root| root.app.screen.remove_tile(&removed).unwrap());
+        let sent = send(&mut shell, &original, &copy);
+        shell.settle();
+        shell.click("Put the layout back");
+        park(&mut shell, &original, "  First  ");
+        park(&mut shell, &removed, "  Second  ");
+        check(&mut shell, &original, false);
+        shell.press("ctrl-z");
+        check(&mut shell, &sent, true);
+        shell.press("ctrl-shift-z");
+        check(&mut shell, &original, false);
+        return;
+    }
+    check(&mut shell, &original, false);
+    shell.update_and_notify(|root| root.app.screen.remove_tile(&removed).unwrap());
+    check(&mut shell, &original, true);
     let sent = send(&mut shell, &original, &copy);
     check(&mut shell, &sent, true);
     shell.press("ctrl-z");
