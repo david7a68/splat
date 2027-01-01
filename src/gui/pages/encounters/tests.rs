@@ -5476,6 +5476,13 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell), three[..1]);
     shell.press("ctrl-z ctrl-z");
     assert_eq!(loot(&mut shell), three);
+    let reward = "An amber key with a tiny map of the old tunnels";
+    shell.type_in(field, reward);
+    shell.click("Add as text");
+    assert_eq!(loot(&mut shell).last().unwrap(), reward);
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), three);
+    assert!(!shell.encounter_dirty());
     shell.click("All items for the encounter");
     shell.expect_unclipped("Back to participants");
     let prose = std::fs::read_to_string(&path)
@@ -5488,6 +5495,22 @@ fn the_encounters_loot_list() {
         !shell.has_target("Back to participants") && !shell.has_target("Add as text"),
         "the item picker closes when the notes take Loot"
     );
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("The loot changed.");
+    shell.expect_contains("Copy the text from Recent actions.");
+    shell.show_page(Page::Timeline);
+    shell.settle();
+    assert!(
+        shell.has_target("Recent actions"),
+        "the refused loot must be available to copy on another page"
+    );
+    shell.click("Recent actions");
+    shell.expect_unclipped("Copy text");
+    shell.capture_step("run-loot__refused-redo");
+    shell.click("Copy text");
+    shell.expect_clipboard(reward, "Undo removed this reward alone");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), prose);
+    shell.show_page(Page::Encounters);
     // A press from the old picker can still arrive after the read.
     let key = shell.read_app(|app| app.encounters.open.title().unwrap().0.to_string());
     shell.update(|root, window, cx| {

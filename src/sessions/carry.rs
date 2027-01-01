@@ -977,7 +977,7 @@ impl Sessions {
         match result {
             Ok(undo) => {
                 let label = format!("Undo carry over from {}", source.name);
-                self.note_done(said, label, undo);
+                self.note_done(said, label, design::acts::Redo::NoWords, undo);
             }
             Err(fault) => {
                 let why = fault.words();

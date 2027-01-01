@@ -235,24 +235,21 @@ impl Sessions {
             Ok(undo) => undo,
             Err(fault) => return refuse(self, &fault.words_of(Some(&label))),
         };
-        let (done, verb) = match change {
-            Edit::Complete(_) => ("Completed", "tick"),
-            Edit::Add(_) => ("Added", "add"),
+        use crate::design::acts::Redo;
+        let (done, verb, redo) = match change {
+            Edit::Complete(_) => ("Completed", "tick", Redo::NoWords),
+            Edit::Add(text) => ("Added", "add", Redo::retry(text)),
         };
         let words = format!("{done} the thread in {label}.");
         let act = format!("Undo {verb} thread");
         let entries = entries.iter().map(Uuid::to_string).collect::<Vec<_>>();
         self.thread_acts
-            .swap(entries.join(" "), words, act, move |sessions| {
+            .swap(entries.join(" "), words, act, redo, move |sessions| {
                 undo = sessions
                     .with_thread_note(session, |draft| undo.undo(draft))
                     .map_err(|fault| fault.words_of(Some(&label)))?;
                 Ok(())
             });
-        if let Edit::Add(text) = change {
-            self.thread_acts
-                .keep_redo(crate::design::acts::RedoWords::Retry(text.into()));
-        }
         true
     }
 }

@@ -1,7 +1,7 @@
 //! Acts on the session files, each with one Undo: the DM's choice for a draft whose file
 //! changed, a separate copy, deletion, the templates and the session folder.
 use super::*;
-use crate::design::{HasUndo, ResultOrder};
+use crate::design::{HasUndo, ResultOrder, acts::Redo};
 use crate::sessions::{CampaignDocument, NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, NoteDeletion, Print, trash::Bin};
 use std::{borrow::Cow, collections::HashMap};
@@ -240,11 +240,11 @@ impl Sessions {
         undone
     }
 
-    pub(super) fn note_done(&mut self, words: String, undo: String, mut act: NoteUndo) {
+    pub(super) fn note_done(&mut self, words: String, undo: String, redo: Redo, mut act: NoteUndo) {
         let id = act.note;
         self.left().remove(&id.to_string());
         self.acts
-            .swap(id, words, undo, move |s| s.swap_note(&mut act));
+            .swap(id, words, undo, redo, move |s| s.swap_note(&mut act));
     }
 
     fn left_done(

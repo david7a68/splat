@@ -2119,6 +2119,19 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert_eq!(desk.key_file(false), None);
     assert_eq!(desk.read("Later.md"), "After [[Hob]].\n");
     assert!(desk.exists(HOB) && !desk.exists(new));
+
+    // The destination is taken. Redo must leave both notes and the other draft alone.
+    let before = desk.read(HOB);
+    desk.put(new, "Another Rook from sync.\n");
+    desk.load();
+    let redo = desk.files.acts.next(true).unwrap();
+    assert!(desk.key_file(true).is_some());
+    assert_eq!(desk.read(HOB), before);
+    assert_eq!(desk.read(new), "Another Rook from sync.\n");
+    assert_eq!(texts.words(campaign, other).as_deref(), Some("Unsent"));
+    desk.files.acts.take_refusal().unwrap();
+    let (id, _, copy, _) = desk.files.acts.copies().next().expect("the saved name");
+    assert_eq!((id, &**copy), (redo.id, "Rook"));
 }
 
 fn other_campaign() -> String {
@@ -2949,12 +2962,31 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     desk.load();
     let note = desk.note(HOB);
     texts.set_drafts(vec![scene(13, "[[Hob]]")]);
+    let redo = desk.files.acts.next(true).unwrap().id;
     let why = desk.key_file(true).expect("the link also blocks Redo");
-    assert!(
-        why.contains("unfinished scene “[[Hob]]” in Session 13 (Sessions/13.md)")
-            && why.ends_with("try Redo again."),
-        "{why}"
+    assert_eq!(
+        why,
+        "NPCs/Hob.md stays because the unfinished scene “[[Hob]]” in Session 13 (Sessions/13.md) links to it. Remove the link in Scene, then try Redo again. You can also copy the text from Recent actions."
     );
+    assert_eq!(desk.files.acts.refused_redo().unwrap().id, redo);
+    let (id, _, copy, _) = desk.files.acts.copies().next().unwrap();
+    assert_eq!((id, copy.as_ref()), (redo, "Rook"));
+    assert_eq!(
+        files.map(|(path, _)| desk.read(path)),
+        files.map(|(_, words)| words)
+    );
+    texts.set_drafts(Vec::new());
+    desk.undo_act(redo).unwrap();
+    desk.load();
+    assert!(!desk.exists(HOB) && desk.exists("NPCs/Rook.md"));
+    assert_eq!(desk.read("Sessions/12.md"), "Met [[Rook]].\n");
+    desk.undo_file().unwrap();
+    desk.load();
+    assert_eq!(
+        files.map(|(path, _)| desk.read(path)),
+        files.map(|(_, words)| words)
+    );
+    texts.set_drafts(vec![scene(13, "[[Hob]]")]);
     desk.files.delete(&note, true);
     assert!(desk.exists(HOB), "the scene links to the note");
     assert_eq!(

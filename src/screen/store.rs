@@ -2,7 +2,7 @@
 use super::file::{self, Screen};
 use super::{Clash, Grid, Kept, Kind, Place, Tab, Tile, new_id};
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, HasUndo, ResultOrder};
+use crate::design::{Acts, HasUndo, ResultOrder, acts::Redo};
 use crate::state_context::StateContext;
 use splat_campaign::file_batch::{remove_read, write};
 use std::collections::HashMap;
@@ -802,15 +802,17 @@ impl DmScreen {
     fn act(
         &mut self,
         shows: Option<Selection>,
+        redo: Redo,
         change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
     ) -> Result<(), String> {
-        self.act_by(By::Pointer, shows, change)
+        self.act_by(By::Pointer, shows, redo, change)
     }
 
     fn act_by(
         &mut self,
         by: By,
         shows: Option<Selection>,
+        redo: Redo,
         change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
     ) -> Result<(), String> {
         self.fresh()?;
@@ -876,10 +878,14 @@ impl DmScreen {
             undone: false,
             shows: shows.map(|shown| (shown.tile, shown.tab)),
         };
-        self.acts
-            .swap_at(id, told.object, told.words, told.label, move |screen| {
-                screen.turn(&mut step)
-            });
+        self.acts.swap_at(
+            id,
+            told.object,
+            told.words,
+            told.label,
+            redo,
+            move |screen| screen.turn(&mut step),
+        );
         self.refused_again(id);
         Ok(())
     }
@@ -1044,7 +1050,7 @@ impl DmScreen {
             return Err(why.to_owned());
         }
         let start = self.visit.as_ref().map(|visit| visit.start.clone());
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             *screen = start.ok_or_else(gone)?;
             Ok((PUT_BACK, "the layout".to_owned()))
         })
@@ -1075,7 +1081,7 @@ impl DmScreen {
 
     pub fn add_grid(&mut self, name: &str) -> Result<String, String> {
         let (id, name) = (new_id(), named(name)?);
-        self.act(None, |screen| {
+        self.act(None, Redo::copy(name), |screen| {
             screen.grids.push(Arc::new(Grid::new(&id, name)));
             Ok(("add", quoted(name)))
         })?;
@@ -1085,7 +1091,7 @@ impl DmScreen {
     /// A second grid with the same tiles, at the end.
     pub fn copy_grid(&mut self, of: &str) -> Result<String, String> {
         let id = new_id();
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             let mut copy = Grid::clone(screen.grid(of).ok_or_else(gone)?);
             let first = format!("{} copy", copy.name);
             let names = (2..).map(|n| format!("{first} {n}"));
@@ -1100,7 +1106,7 @@ impl DmScreen {
 
     /// The grid changes places with the one before it, or after it.
     pub fn move_grid(&mut self, id: &str, later: bool) -> Result<(), String> {
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             let name = quoted(screen.label(id)?);
             let at = screen.grids.iter().position(|grid| grid.id == id);
             let at = at.ok_or_else(gone)?;
@@ -1127,7 +1133,7 @@ impl DmScreen {
         let mut shown = true;
         // No tile changed, so a later change of one leaves this step.
         self.acts
-            .swap_at(id, "built-in", words, label, move |screen| {
+            .swap_at(id, "built-in", words, label, Redo::NoWords, move |screen| {
                 screen.fresh()?;
                 let (now, next) = match shown {
                     true => (Some(&kept), None),
@@ -1146,14 +1152,14 @@ impl DmScreen {
 
     pub fn rename_grid(&mut self, id: &str, name: &str) -> Result<(), String> {
         let name = named(name)?;
-        self.act(None, |screen| {
+        self.act(None, Redo::copy(name), |screen| {
             name.clone_into(&mut screen.grid_mut(id)?.name);
             Ok(("rename", quoted(screen.label(id)?)))
         })
     }
 
     pub fn remove_grid(&mut self, id: &str) -> Result<(), String> {
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             if screen.grids.len() == 1 {
                 return Err("The DM screen needs one grid.".to_owned());
             }
@@ -1165,7 +1171,12 @@ impl DmScreen {
 
     /// Add a tab or a tile. An Undo shows the tab in `shows` again.
     pub fn add(&mut self, grid: &str, new: New, shows: Option<Selection>) -> Result<(), String> {
-        self.act(shows, |screen| screen.add(grid, new))
+        let tabs: &[Tab] = match &new {
+            New::Tab { tab, .. } => std::slice::from_ref(tab),
+            New::Tile { tile, .. } => &tile.tabs,
+        };
+        let redo = section_words(tabs.iter().map(|tab| &tab.kind));
+        self.act(shows, redo, |screen| screen.add(grid, new))
     }
 
     /// The grid that `add` makes. Nothing is written.
@@ -1175,7 +1186,7 @@ impl DmScreen {
     }
 
     pub fn remove_tile(&mut self, key: &TileKey) -> Result<(), String> {
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             let tile = screen.tile_mut(key)?;
             let mut object = quoted(tile.title());
             if tile.tabs.len() > 1 {
@@ -1188,7 +1199,7 @@ impl DmScreen {
     }
 
     pub fn place_tile(&mut self, key: &TileKey, to: Place, by: By) -> Result<(), String> {
-        self.act_by(by, None, |screen| {
+        self.act_by(by, None, Redo::NoWords, |screen| {
             let tile = screen.tile_mut(key)?;
             let resized = tile.place.span != to.span;
             tile.place = to;
@@ -1205,7 +1216,7 @@ impl DmScreen {
         titles: String,
         by: By,
     ) -> Result<(), String> {
-        self.act_by(by, None, |screen| {
+        self.act_by(by, None, Redo::NoWords, |screen| {
             for (tile, place) in places {
                 let grid = grid.to_owned();
                 screen.tile_mut(&TileKey { grid, tile })?.place = place;
@@ -1221,7 +1232,7 @@ impl DmScreen {
             grid: to.to_owned(),
             tile: key.tile.clone(),
         };
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             let from = &mut screen.grid_mut(&key.grid)?.tiles;
             let at = from.iter().position(|tile| tile.id == key.tile);
             let mut tile = from.remove(at.ok_or_else(gone)?);
@@ -1240,7 +1251,7 @@ impl DmScreen {
     }
 
     pub fn swap_tiles(&mut self, a: &TileKey, b: &TileKey, titles: String) -> Result<(), String> {
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             let first = screen.tile_mut(a)?.place;
             let second = std::mem::replace(&mut screen.tile_mut(b)?.place, first);
             screen.tile_mut(a)?.place = second;
@@ -1255,7 +1266,7 @@ impl DmScreen {
             tab: Some(key.tab.clone()),
             title: None,
         };
-        self.act(Some(shows), |screen| {
+        self.act(Some(shows), Redo::NoWords, |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             let closed = tile.tabs.remove(at);
             let beside = tile.tabs.get(at).or(tile.tabs.last());
@@ -1266,7 +1277,7 @@ impl DmScreen {
     }
 
     pub fn move_tab(&mut self, key: &TabKey, later: bool) -> Result<(), String> {
-        self.act(None, |screen| {
+        self.act(None, Redo::NoWords, |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             let title = quoted(tile.tabs[at].kind.title());
             let to = if later { at + 1 } else { at.saturating_sub(1) };
@@ -1278,7 +1289,8 @@ impl DmScreen {
     }
 
     pub fn set_kind(&mut self, key: &TabKey, was: &Kind, mut to: Kind) -> Result<(), String> {
-        self.act(None, |screen| {
+        let redo = section_words([&to]);
+        self.act(None, redo, |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             if tile.tabs[at].kind != *was {
                 return Err(CHANGED.to_owned());
@@ -1295,6 +1307,25 @@ impl DmScreen {
             }
             Ok(told)
         })
+    }
+}
+
+// A section can name a heading or path that does not exist in any note yet.
+fn section_words<'a>(tabs: impl IntoIterator<Item = &'a Kind>) -> Redo {
+    let sections = tabs
+        .into_iter()
+        .filter_map(|kind| match kind {
+            Kind::Section(section) => Some(match &section.target {
+                super::Target::ThisSession => section.heading.clone(),
+                super::Target::Note(path) => format!("{path}\n{}", section.heading),
+            }),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if sections.is_empty() {
+        Redo::NoWords
+    } else {
+        Redo::copy(sections.join("\n"))
     }
 }
 

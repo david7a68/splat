@@ -7,7 +7,7 @@ pub mod history;
 pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, HasUndo, ResultOrder};
+use crate::design::{Acts, HasUndo, ResultOrder, acts::Redo};
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
@@ -650,8 +650,13 @@ impl Trackers {
             .as_ref()
             .map_or(label, |action| self.action_name(action));
         let undo = format!("Undo: {label}");
-        self.acts
-            .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
+        self.acts.swap_at(
+            made.id,
+            &made.object,
+            made.words(),
+            undo,
+            Redo::NoWords,
+            move |trackers| {
                 let press = &step.made;
                 if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(press)) {
                     if removed.is_none() {
@@ -669,7 +674,8 @@ impl Trackers {
                     trackers.acts.say(event.to_owned(), words);
                 }
                 Ok(())
-            });
+            },
+        );
         self.show(&made);
         Ok(())
     }

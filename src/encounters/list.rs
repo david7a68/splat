@@ -1237,8 +1237,9 @@ impl Encounters {
         let undo = format!("Undo rename {name}");
         let (id, path) = (shown.id, shown.path.clone());
         let mut names = [name.to_owned(), shown.name.clone()];
+        let redo = design::acts::Redo::copy(name);
         self.acts
-            .swap(format!("note:{id}"), words, undo, move |world| {
+            .swap(format!("note:{id}"), words, undo, redo, move |world| {
                 let campaign = world.read_for_undo(&act)?;
                 let links = world.links_to_move(&campaign, (id, &path), &names[0], &names[1])?;
                 act.swap()?;
@@ -1284,6 +1285,7 @@ impl Encounters {
             format!("note:{id}"),
             format!("Created “{name}”."),
             format!("Undo create {name}"),
+            design::acts::Redo::Note(design::acts::RedoWords::Retry(text.into())),
             move |world| {
                 let ids = if redo.is_some() {
                     let back = |why| format!("The encounter did not come back: {why}");
@@ -1300,8 +1302,6 @@ impl Encounters {
                 Ok(())
             },
         );
-        self.acts
-            .keep_redo_note(crate::design::acts::RedoWords::Retry(text.into()));
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {

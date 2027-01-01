@@ -6,7 +6,7 @@ use super::{
 };
 use crate::sessions::folder_read::relative_to;
 use crate::{
-    design::{Tone, memo::Revision, resolved::Resolved},
+    design::{Tone, acts::Redo, memo::Revision, resolved::Resolved},
     encounter_run::{DeletedRun, FightSummary, FindRunFault, PlanPlace, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
@@ -1531,7 +1531,7 @@ impl Sessions {
     ) {
         let Some(note) = self.selected else { return };
         match self.write_note(note, |body| change(body).ok_or(ActFault::LineChanged)) {
-            Ok(act) => self.note_done(said, undo, act),
+            Ok(act) => self.note_done(said, undo, Redo::NoWords, act),
             Err(ActFault::LineChanged) => self
                 .acts
                 .refuse(format!("{not_done} Its plan line changed. Try again.")),
@@ -1645,7 +1645,9 @@ impl Sessions {
     pub fn plan_rest(&mut self, rest: timeline::Kind) {
         let name = rest.word().to_lowercase();
         let (said, undo) = (format!("Planned a {name}."), format!("Undo plan {name}"));
-        match self.insert_planned(said, undo, |body| add_scene(body, rest.word())) {
+        match self.insert_planned(said, undo, Redo::NoWords, |body| {
+            add_scene(body, rest.word())
+        }) {
             Ok(()) => self.scenes.reveal = Some(Reveal::Added),
             Err(why) => {
                 let why = format!("The {name} was not planned. {why}");
@@ -1658,13 +1660,13 @@ impl Sessions {
         let name = plain_links(words);
         let said = format!("Added scene “{name}”.");
         let undo = format!("Undo add scene “{name}”");
-        let added = self.insert_planned(said, undo, |body| add_scene(body, words));
+        let added = self.insert_planned(said, undo, Redo::retry(words), |body| {
+            add_scene(body, words)
+        });
         if let Err(why) = &added {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
             return false;
         }
-        self.acts
-            .keep_redo(crate::design::acts::RedoWords::Retry(words.into()));
         true
     }
 

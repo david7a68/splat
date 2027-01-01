@@ -908,6 +908,53 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
     desk.saves();
     let plain = desk.text(ARENA);
     assert!(plain.contains("Read this.\n\n## Loot\n\n- 30 gp\n- Roll 2× gems\n"));
+
+    // With no unsaved edit after Undo, refresh takes the new list from disk.
+    let reward = "Two seals with the gatekeeper’s private oath inside";
+    let link = "[[Silver/Key|2× Key]]";
+    let owner = key.to_string();
+    assert!(desk.page.change_loot(
+        &owner,
+        None,
+        vec![reward.into(), link.into()],
+        "Added two rewards.".into(),
+        "Undo add loot",
+    ));
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.page.recover(&mut drafts);
+    assert!(!drafts.is_empty());
+    assert_eq!(desk.back(), None);
+    desk.page.recover(&mut drafts);
+    assert!(drafts.is_empty());
+    let synced = plain.replace("30 gp", "A brass key");
+    desk.write(ARENA, &synced);
+    desk.read();
+    desk.page.refresh_editor();
+    assert_eq!(desk.page.loot(&owner), ["A brass key", "Roll 2× gems"]);
+    let redo = desk.page.open.row_acts.next(true).unwrap();
+    let why = acts::undo(&mut desk.page, |page| &mut page.open.row_acts, redo.id).unwrap();
+    assert!(why.contains("The loot changed"), "{why}");
+    assert_eq!(desk.text(ARENA), synced);
+    assert_eq!(desk.page.loot(&owner), ["A brass key", "Roll 2× gems"]);
+    let acts = &mut desk.page.open.row_acts;
+    acts.take_refusal().unwrap();
+    let (id, _, copy, _) = acts.copies().next().expect("the removed rewards");
+    assert_eq!(id, redo.id);
+    assert_eq!(&**copy, format!("{reward}\n{link}"));
+    assert!(acts.refused_redo().is_none());
+    desk.page.back();
+    assert!(!desk.page.editor_open());
+    let (id, _, copy, _) = desk
+        .page
+        .acts
+        .copies()
+        .next()
+        .expect("copy after leaving the editor");
+    assert_eq!(id, redo.id);
+    assert_eq!(&**copy, format!("{reward}\n{link}"));
+    desk.open(ARENA);
+    assert!(desk.page.open.row_acts.next(true).is_none());
+
     let save = |desk: &mut Desk, text: &str, edit: fn(&mut Encounter)| {
         desk.write(ARENA, text);
         desk.read();
@@ -4183,6 +4230,21 @@ fn a_removed_note_comes_back_and_never_over_another() {
     desk.owl_stays_for_undo();
     assert_eq!(desk.undo("Undo delete encounter Arena"), None);
     assert_eq!(desk.text(ARENA), original);
+
+    let name = "The captain’s wager";
+    desk.page.rename_note(note, name, &desk.active).unwrap();
+    assert!(desk.text(ARENA).contains(name));
+    assert_eq!(desk.undo(&format!("Undo rename {name}")), None);
+    assert_eq!(desk.text(ARENA), original);
+    let synced = original.replace("Arena", "From sync");
+    assert_ne!(synced, original);
+    desk.write(ARENA, &synced);
+    let redo = desk.page.acts.next(true).unwrap();
+    assert!(acts::undo(&mut desk.page, |page| &mut page.acts, redo.id).is_some());
+    assert_eq!(desk.text(ARENA), synced);
+    desk.page.acts.take_refusal().unwrap();
+    let (id, _, copy, _) = desk.page.acts.copies().next().expect("the saved title");
+    assert_eq!((id, &**copy), (redo.id, name));
 
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";

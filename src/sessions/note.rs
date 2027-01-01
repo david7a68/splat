@@ -1,6 +1,7 @@
 //! The open note: its focus, its caret, the edits of the page's editor, and the lines that
 //! other pages add to it.
 use super::*;
+use crate::design::acts::Redo;
 use crate::sessions::{NotShown, NoteView};
 use splat_content_ui::note_editor::{FreshLine, history::Change};
 
@@ -202,6 +203,7 @@ impl Sessions {
             format!("scene-task:{session}"),
             format!("Changed task “{task}” in “{scene}”."),
             format!("Undo task “{task}” in “{scene}”"),
+            Redo::NoWords,
             move |sessions| {
                 sessions.with_note(session, |draft| {
                     draft.apply(session, |body| {
@@ -422,6 +424,7 @@ impl Sessions {
     pub(super) fn insert_line(
         &mut self,
         undo: String,
+        redo: Redo,
         insert: impl FnOnce(&mut String) -> Result<String, NotShown>,
     ) -> Result<(), String> {
         let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
@@ -433,7 +436,12 @@ impl Sessions {
             said = insert(&mut body)?;
             Ok(body)
         });
-        self.note_done(said, undo, act.map_err(|fault| fault.words().to_owned())?);
+        self.note_done(
+            said,
+            undo,
+            redo,
+            act.map_err(|fault| fault.words().to_owned())?,
+        );
         self.pair_step(session, session);
         Ok(())
     }
@@ -452,10 +460,11 @@ impl Sessions {
         &mut self,
         said: String,
         undo: String,
+        redo: Redo,
         insert: impl FnOnce(&mut String) -> Result<std::ops::Range<usize>, NotShown>,
     ) -> Result<(), String> {
         let mut at = 0;
-        self.insert_line(undo, |body| {
+        self.insert_line(undo, redo, |body| {
             let said = said_of_plan(body, said);
             at = insert(body)?.end;
             Ok(said)
@@ -467,7 +476,7 @@ impl Sessions {
     pub fn add_to_note(&mut self, words: &str, name: String) -> bool {
         let mut end = 0;
         let said = format!("Added “{name}” to the notes.");
-        let added = self.insert_line(format!("Undo add {name}"), |body| {
+        let added = self.insert_line(format!("Undo add {name}"), Redo::NoWords, |body| {
             end = insert_in_note(body, words);
             Ok(said)
         });
@@ -493,7 +502,7 @@ impl Sessions {
     pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
         let (line, name) = (format!("- {link}"), plain_links(link));
         let said = format!("Added “{name}” to the plan.");
-        self.insert_planned(said, format!("Undo add {name}"), |body| {
+        self.insert_planned(said, format!("Undo add {name}"), Redo::NoWords, |body| {
             insert_in_plan(body, &line)
         })?;
         self.scenes.reveal = Some(plan::Reveal::Added);

@@ -7,6 +7,7 @@
 use super::gallery::Gallery;
 use super::harness::{Exit, Query, Shell, pointer};
 use super::kit;
+use crate::design::acts::Redo;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
 use gpui::{IntoElement, Modifiers, ParentElement, ScrollDelta, Styled, point, px, size};
@@ -4721,10 +4722,16 @@ fn change<W: ?Sized>(
 
 /// An act with a Redo.
 fn swap<W: ?Sized>(acts: &mut crate::design::acts::Acts<W>, back: Rc<Cell<bool>>) {
-    acts.swap("test", "Made the change.", "Undo the change", move |_| {
-        back.set(!back.get());
-        Ok(())
-    });
+    acts.swap(
+        "test",
+        "Made the change.",
+        "Undo the change",
+        Redo::NoWords,
+        move |_| {
+            back.set(!back.get());
+            Ok(())
+        },
+    );
 }
 
 fn named<W: ?Sized>(

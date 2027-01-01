@@ -186,6 +186,7 @@ impl Sessions {
             key.clone(),
             format!("Added “{name}” to the plan of {to}."),
             format!("Undo add {name} to the plan"),
+            crate::design::acts::Redo::NoWords,
             move |sessions| sessions.swap_note(&mut undo),
         );
         self.acts.owned_by(session);
@@ -474,6 +475,7 @@ impl Sessions {
             road_key(journey),
             said,
             format!("Undo add {name} · {source}"),
+            crate::design::acts::Redo::NoWords,
             move |sessions| sessions.swap_note(&mut undo),
         );
         self.acts.owned_by(note);

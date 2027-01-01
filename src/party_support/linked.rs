@@ -6,7 +6,7 @@ use crate::combat_sync::editor::{Field, SheetValue, Step};
 use crate::combat_sync::{
     CombatSync, KEPT_BY_THE_RUN, READ_ONLY, SheetEdits, SyncState, UNREAD, unfinished,
 };
-use crate::design::{HasUndo, ResultOrder};
+use crate::design::{HasUndo, ResultOrder, acts::Redo};
 use crate::state_context::StateContext;
 use serde_json::Value;
 use splat::character::EntitySnapshot;
@@ -466,13 +466,14 @@ impl Party {
                 layer,
                 changes: changes.clone(),
             });
-            self.acts.swap_at(act, object, words, undo, move |party| {
-                party.swap_values(&changes)?;
-                for one in &mut changes {
-                    std::mem::swap(&mut one.was, &mut one.now);
-                }
-                Ok(())
-            });
+            self.acts
+                .swap_at(act, object, words, undo, Redo::NoWords, move |party| {
+                    party.swap_values(&changes)?;
+                    for one in &mut changes {
+                        std::mem::swap(&mut one.was, &mut one.now);
+                    }
+                    Ok(())
+                });
         }
         self.values_moved();
     }

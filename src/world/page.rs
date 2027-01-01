@@ -2,7 +2,7 @@
 //! generated NPC, a note to repair, or the questions and suggestions of the campaign.
 use crate::content_workspace::repair_problem_in;
 use crate::{
-    design::{self, Acts, icons},
+    design::{self, Acts, acts::Redo, icons},
     lookup::{
         BrokenPaths, Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldList, WorldRows,
     },
@@ -1889,8 +1889,9 @@ impl WorldPage {
                     .map(drop)
             });
         } else {
+            // Undo restores the answer as a draft. A refused Redo leaves it there.
             let mut restored = None;
-            self.acts.swap(object.clone(), words, label, move |page| {
+            self.acts.swap(object.clone(), words, label, Redo::NoWords, move |page| {
                 restored = match (restored, page.matching(&tick)) {
                     (None, None) => {
                         page.write_task(&object, &tick, TaskEdit::Undo(&saved))?;

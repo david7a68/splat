@@ -1,6 +1,7 @@
 //! What an evening of play left: the events of the session, and the World notes made meanwhile.
 //! The DM adds both to the session's note in one act.
 use super::*;
+use crate::design::acts::Redo;
 use crate::lookup::{ContentIndex, Folder, Item, NoteFile};
 use crate::sessions::{
     Headings, NotShown, WHAT_HAPPENED, add_below, bare, inserted_in, section_text,
@@ -305,7 +306,7 @@ impl Sessions {
         let label = self.distinct_name(evening.session).unwrap_or_default();
         let said = format!("Added {words} to “{label}”.");
         let mut end = 0;
-        self.insert_line(format!("Undo add {words}"), |body| {
+        self.insert_line(format!("Undo add {words}"), Redo::NoWords, |body| {
             if !left.events.is_empty() {
                 end = put(body, WHAT_HAPPENED, &left.events)?.end;
             }

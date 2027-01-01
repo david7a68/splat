@@ -1,5 +1,5 @@
 //! A fight: its participants and turn, its file, its Undo, and what the DM typed for it.
-use crate::design::{HasUndo, ResultOrder, or_unknown as display};
+use crate::design::{HasUndo, ResultOrder, acts::Redo, or_unknown as display};
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
@@ -962,13 +962,19 @@ impl Run {
             }
         } else {
             let label = self.undo_label();
-            self.added
-                .swap_at(id, from, line, label, move |run: &mut Run| {
+            self.added.swap_at(
+                id,
+                from,
+                line,
+                label,
+                Redo::NoWords,
+                move |run: &mut Run| {
                     if run.next_step(false).map(|step| step.id) != Some(id) {
                         return Err("The fight changed after this.".into());
                     }
                     run.travel(id)
-                });
+                },
+            );
             if let Some((_, _, words, _)) = &tie {
                 self.added.ask(format!("{from} tie"), words);
                 self.added.owned_by(from);
@@ -5575,10 +5581,12 @@ mod tests {
             assert_eq!(json(&desk.run), after);
             for branch in [false, true] {
                 desk.other.value = true;
-                desk.other.acts.swap("day", "day", "Undo day", |p| {
-                    p.value = !p.value;
-                    Ok(())
-                });
+                desk.other
+                    .acts
+                    .swap("day", "day", "Undo day", Redo::NoWords, |p| {
+                        p.value = !p.value;
+                        Ok(())
+                    });
                 assert_eq!(desk.run.undo_label(), format!("Undo: {name}"));
                 desk.run.undo();
                 assert!(json(&desk.run) == before && desk.other.value);

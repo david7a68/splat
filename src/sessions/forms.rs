@@ -441,7 +441,12 @@ impl Sessions {
             return Ok(id);
         };
         self.left().remove(&id.to_string());
-        self.acts.swap(id, words, undo, move |sessions| {
+        let redo = if title != note.title {
+            design::acts::Redo::copy(title)
+        } else {
+            design::acts::Redo::NoWords
+        };
+        self.acts.swap(id, words, undo, redo, move |sessions| {
             let mut forms = sessions.form.iter().chain(&sessions.other_forms);
             if forms.any(|form| form.owner() == Some(id) && form.changed()) {
                 return Err("Save or discard the details of this session first.".to_owned());

@@ -1,7 +1,7 @@
 //! Notes in the session folder that Splat did not make, such as those of an Obsidian vault. The DM
 //! can use them as sessions: Splat writes the four properties of a session, as one act.
 use super::*;
-use crate::design::{HasUndo, ResultOrder};
+use crate::design::{HasUndo, ResultOrder, acts::Redo};
 use crate::sessions::path_name;
 use crate::timeline::RemovingSessions;
 use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
@@ -491,14 +491,15 @@ impl Sessions {
                 },
             );
             let page = super::files::EACH_PAGE;
-            self.acts.swap_at(id, page, words, UNDO, move |sessions| {
-                let step = undo.clone();
-                sessions.with_timeline(id, move |sessions, book, runs| {
-                    let ids = sessions.may_swap(&step, book, runs)?;
-                    let removing = book.removing_sessions(ids);
-                    sessions.write_old(step, removing)
-                })
-            });
+            self.acts
+                .swap_at(id, page, words, UNDO, Redo::NoWords, move |sessions| {
+                    let step = undo.clone();
+                    sessions.with_timeline(id, move |sessions, book, runs| {
+                        let ids = sessions.may_swap(&step, book, runs)?;
+                        let removing = book.removing_sessions(ids);
+                        sessions.write_old(step, removing)
+                    })
+                });
         }
         if !press.why.is_empty() {
             self.offer_rest(press);

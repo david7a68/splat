@@ -491,6 +491,43 @@ fn a_change_from_another_path_stops_the_way_back() {
     );
     assert_eq!(desk.screen.tile(&desk.key("fight")).unwrap().place.col, 8);
 
+    // An outside change can first stop either key. Keep every name removed
+    // by Undo, even after dismissal. No old layout can return.
+    for redo in [true, false] {
+        let mut desk = Desk::new(Some(LAYOUT));
+        let first = "The last night of the hunt";
+        let second = "The ferryman’s promise";
+        desk.screen.add_grid(first).unwrap();
+        let add = desk.screen.acts.next(false).unwrap().id;
+        desk.screen.add_grid(second).unwrap();
+        desk.step(false).unwrap();
+        let later = desk.screen.acts.next(true).unwrap().id;
+        if redo {
+            desk.step(false).unwrap();
+            assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+        }
+        assert_eq!(desk.screen.acts.next(redo).unwrap().id, add);
+        desk.outside(&outside);
+        let refusal = desk.step(redo).unwrap();
+        assert!(refusal.contains(why), "{refusal}");
+        assert_eq!(desk.disk().as_deref(), Some(&*outside));
+        desk.screen.acts.take_refusal().unwrap();
+        assert_eq!(desk.step(false), None);
+        assert_eq!(desk.step(true), None);
+        assert!(desk.screen.acts.refused_redo().is_none());
+        let copies = desk
+            .screen
+            .acts
+            .copies()
+            .map(|(id, _, copy, _)| (id, &**copy));
+        let copies = copies.collect::<Vec<_>>();
+        if redo {
+            assert_eq!(copies, [(add, first), (later, second)]);
+        } else {
+            assert_eq!(copies, [(later, second)]);
+        }
+    }
+
     // An Undo in Arrange of a pin from another page is a step of the visit.
     for before in [true, false] {
         let mut desk = Desk::new(Some(LAYOUT));
@@ -724,12 +761,86 @@ fn a_write_keeps_a_change_from_outside() {
     assert_eq!(desk.undo(moved), None);
     assert_eq!(desk.disk().as_deref(), Some(LAYOUT), "the DM's own bytes");
 
+    // The name is no longer in the file. A refused Redo leaves the moved tile in place.
+    let name = "The ferryman’s promise";
+    desk.screen.rename_grid("table", name).unwrap();
+    desk.move_to("party", 0, 8).unwrap();
+    assert_eq!(desk.undo(&format!("Renamed “{name}”.")), None);
+    let before = desk.disk();
+    assert_eq!(desk.screen.tile(&desk.key("party")).unwrap().place.row, 8);
+    let redo = desk.screen.acts.next(true).unwrap();
+    let mode = |mode| std::fs::set_permissions(desk.folder.path(), PermissionsExt::from_mode(mode));
+    mode(0o555).unwrap();
+    let why = acts::undo(&mut desk.screen, |screen| &mut screen.acts, redo.id);
+    mode(0o755).unwrap();
+    assert!(why.unwrap().contains("could not put DM screen.json back"));
+    assert_eq!(desk.disk(), before);
+    desk.screen.acts.take_refusal().unwrap();
+    let (id, _, copy, _) = desk
+        .screen
+        .acts
+        .copies()
+        .next()
+        .expect("the saved grid name");
+    assert_eq!((id, &**copy), (redo.id, name));
+
     // Another campaign with the same bytes: the result does not go along.
     let mut desk = Desk::new(None);
     desk.screen.add_grid("Grid 2").unwrap();
     let other = Desk::new(desk.disk().as_deref());
     look(&mut desk.screen, other.folder.path());
     assert!(desk.words().is_empty());
+}
+
+#[test]
+fn a_refused_redo_keeps_a_future_section() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut desk = Desk::new(Some(LAYOUT));
+    let path = "World/Red Steps.md";
+    let heading = "What the ferryman will ask for";
+    let section = Kind::Section(Section {
+        target: Target::Note(path.into()),
+        heading: heading.into(),
+    });
+    desk.screen
+        .add("table", New::tab("party", section.clone()), None)
+        .unwrap();
+    let key = desk.key("party");
+    let added = desk.screen.tile(&key).unwrap().tabs.last().unwrap();
+    assert_eq!(added.kind, section);
+    let tab = key.with(&added.id);
+    let initial = desk.disk();
+    let changed = Kind::Section(Section {
+        target: Target::ThisSession,
+        heading: "Where the river leads".into(),
+    });
+    desk.screen.set_kind(&tab, &section, changed).unwrap();
+    desk.step(false).unwrap();
+    assert_eq!(desk.disk(), initial);
+    let edit = desk.screen.acts.next(true).unwrap().id;
+    desk.step(false).unwrap();
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    let add = desk.screen.acts.next(true).unwrap().id;
+    let mode = |mode| std::fs::set_permissions(desk.folder.path(), PermissionsExt::from_mode(mode));
+    mode(0o555).unwrap();
+    let why = acts::undo(&mut desk.screen, |screen| &mut screen.acts, add);
+    mode(0o755).unwrap();
+    assert!(why.unwrap().contains("could not put DM screen.json back"));
+    assert_eq!(desk.screen.acts.next(true).unwrap().id, edit);
+    // The tab that the settings belonged to is still missing.
+    assert!(acts::undo(&mut desk.screen, |screen| &mut screen.acts, edit).is_some());
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    desk.screen.acts.take_refusal().unwrap();
+    let copies = desk
+        .screen
+        .acts
+        .copies()
+        .map(|(id, _, text, _)| (id, &**text));
+    let words = format!("{path}\n{heading}");
+    assert_eq!(
+        copies.collect::<Vec<_>>(),
+        [(add, words.as_str()), (edit, "Where the river leads")]
+    );
 }
 
 #[test]

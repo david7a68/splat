@@ -4180,6 +4180,25 @@ mod tests {
         assert_eq!(undo(&mut sessions, label), None);
         assert_eq!(fs::read_to_string(&moved).unwrap(), before);
 
+        // A different session's parked scene is independent of this title.
+        scene(&mut sessions, first.id, "Follow the ferryman");
+        sessions.scene_drafts.park();
+        fs::write(&moved, &by_hand).unwrap();
+        let redo = sessions.acts.next(true).unwrap();
+        assert!(design::acts::undo(&mut sessions, |s| &mut s.acts, redo.id).is_some());
+        assert_eq!(fs::read_to_string(&moved).unwrap(), by_hand);
+        sessions.acts.take_refusal().unwrap();
+        let (id, _, copy, _) = sessions.acts.copies().next().expect("the saved title");
+        assert_eq!((id, &**copy), (redo.id, "After the move"));
+        sessions.scene_drafts.open(first.id);
+        assert_eq!(
+            line(&sessions),
+            Some((first.id, "Follow the ferryman".into()))
+        );
+        sessions.scene_drafts.park();
+        fs::write(&moved, &before).unwrap();
+        sessions.refresh();
+
         // Save again gives the note a new id. A waiting scene goes with it only when the old
         // session is nowhere in the folder.
         for renamed in [true, false] {

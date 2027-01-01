@@ -6,7 +6,7 @@ use crate::{
         CatalogueRead, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex, PackageSelection,
         Selection, choice_changed, folder_faults,
     },
-    design::{self, HasUndo, ResultOrder, count, reader::human_label},
+    design::{self, HasUndo, ResultOrder, acts::Redo, count, reader::human_label},
     library::presentation::Section,
     persistence::{Campaign, Module},
     requests::{LibraryRepair, RepairLink, RepairPlace},
@@ -820,8 +820,12 @@ impl CampaignContent {
         undo: String,
     ) {
         self.remember(&package, names);
-        self.acts
-            .swap(Past::object(&package), words, undo, move |page| {
+        self.acts.swap(
+            Past::object(&package),
+            words,
+            undo,
+            Redo::NoWords,
+            move |page| {
                 let swapped = page.read_again().and_then(|now| {
                     let names = page.current()?.catalogue.package_names();
                     write.swap(now, &names)?;
@@ -831,7 +835,8 @@ impl CampaignContent {
                 });
                 page.refresh_pending |= swapped.is_err();
                 swapped
-            });
+            },
+        );
     }
 
     pub fn recover(&mut self, drafts: &mut Drafts) {

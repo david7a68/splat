@@ -936,6 +936,8 @@ fn controls<V: Host>(
         ))
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
+        // Redo::Text with RetryWhile for a card and Redo::copy for a saved
+        // name or loot line both show this excerpt and copy the full text.
         .child(kit::acts::redo_copy(
             crate::design::ResultOrder::default(),
             "Added text card.",

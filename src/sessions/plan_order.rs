@@ -166,6 +166,7 @@ impl Sessions {
             session,
             format!("Moved “{name}” {way}."),
             format!("Undo move {name}"),
+            crate::design::acts::Redo::NoWords,
             move |sessions| {
                 sessions.swap_note(&mut step)?;
                 if sessions.selected == Some(session) {
