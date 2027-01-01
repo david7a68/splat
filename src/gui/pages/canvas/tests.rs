@@ -2990,6 +2990,34 @@ fn a_text_card_and_its_world_note_change_together() {
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, file), "From outside");
     assert_eq!(read(&mut shell, BOARD), made);
+
+    // A different title exists only in the new note. Undo takes that file away.
+    let mut shell = world("canvas-redo-note", 1200., 800.);
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    shell.right_click(card);
+    shell.click(menu());
+    shell.replace_in("World note name", "Notes/Last crossing");
+    shell.press("enter");
+    let file = "Notes/Last crossing.md";
+    let note = "# Last crossing\n\n## The ferry\n  Two at dusk.  \n\n[[Old quay]]\n";
+    assert_eq!(read(&mut shell, file), note);
+    let made = read(&mut shell, BOARD);
+    shell.click_starting("Undo create");
+    assert_eq!(read(&mut shell, BOARD), original);
+    let outside = original.replace("Two at dusk.", "Three at dawn.");
+    assert_ne!(outside, original);
+    write_unseen(&mut shell, &outside);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    assert!(!shell.campaign().path.join(file).exists());
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard(note, "the exact new heading and the complete card");
+    write(&mut shell, BOARD, &original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), made);
+    assert_eq!(read(&mut shell, file), note);
 }
 
 #[test]

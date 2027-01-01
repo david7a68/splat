@@ -3067,7 +3067,8 @@ Use the name for the note heading. If the first line already says that name, as 
 use it once. Keep the other words as written. With a different title, keep the whole card below it.
 Resolve a draft of that card first. Replace the text with the note on the same card and keep its arrows.
 One Undo restores the original canvas and removes the new note. Check both files and any new uses of
-the note before doing either. A change of campaign folder ends the canvas history.
+the note before doing either. If Redo fails, **Copy text** keeps the whole note, including its new
+heading. A change of campaign folder ends the canvas history.
 
 A new text card has the width of a note card. At each visit, fit its height to the lines up to 400 px
 if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.

@@ -917,9 +917,8 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
-        let redo = wrote
-            .text
-            .map(|text| RedoWords::RetryWhile(text, Rc::downgrade(&tab.alive)));
+        let alive = Rc::downgrade(&tab.alive);
+        let note = wrote.created_note();
         self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
@@ -931,7 +930,13 @@ impl State {
             .iter()
             .all(|file| file.after.is_none())
             .then(|| self.take_board());
-        let redo = redo.map_or(Redo::NoWords, Redo::Text);
+        let redo = if let Some(text) = note {
+            Redo::Note(RedoWords::RetryWhile(text, alive))
+        } else if let Some(text) = wrote.text {
+            Redo::Text(RedoWords::RetryWhile(text, alive))
+        } else {
+            Redo::NoWords
+        };
         let order = ResultOrder::step(HasUndo::Now);
         self.active
             .acts

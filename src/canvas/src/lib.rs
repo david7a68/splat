@@ -478,6 +478,23 @@ pub struct Wrote {
     pub links: Option<LinkEdits>,
 }
 
+impl Wrote {
+    /// Only a conversion writes Markdown. Keep its exact heading and body together.
+    pub fn created_note(&self) -> Option<Arc<str>> {
+        let note = self
+            .act
+            .files()
+            .iter()
+            .find(|file| content::is_note_file(&file.path))?;
+        let bytes = note.after.as_deref().expect("the new World note");
+        Some(
+            std::str::from_utf8(bytes)
+                .expect("a note made from text")
+                .into(),
+        )
+    }
+}
+
 /// Copy whole values, including their line breaks, with a gap between them.
 pub fn redo_text<'a>(words: impl Iterator<Item = &'a str>) -> Option<Arc<str>> {
     let words: Vec<_> = words.filter(|s| !s.is_empty()).collect();
