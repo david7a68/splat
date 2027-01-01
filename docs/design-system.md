@@ -5670,9 +5670,11 @@ Tab from the table reaches it first. Size it to its words. Explain that earlier 
 While several checks await a result, keep the button in place. Disable it when no field is empty.
 When one check remains, let the advice about earlier rolls take the button’s place.
 A short result keeps the next field still. Longer words and Plan choices can move it down.
-**Events** and **Timeline** share the entries for the open journey and table. Skip every field that
-contains text, even an invalid number. A saved check replaces its entry. Clearing it opens an empty field.
-When a roll fails, show its field and reason together. Editing another field leaves the reason in place.
+**Events** and **Timeline** share the pending entries for each journey. Keep them when the DM visits
+another journey. A change of table clears that journey’s entries. Closing the campaign clears them all.
+Skip every field that contains text, even an invalid number. A saved check replaces its entry.
+Clearing it opens an empty field. Show a refused roll with its reason until the field changes.
+Editing, rolling, clearing or undoing another check leaves the reason in place.
 Keep a result and its **Clear** button within one reading measure.
 The form and the **Events** row show each check on one line when it fits. Wrap the controls below
 the day when space is short. Keep the input in place when **Roll** becomes **Use roll**.

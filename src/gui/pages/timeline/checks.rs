@@ -37,8 +37,8 @@ fn part(host: Host, id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("{place}-checks-{id}-{name}").into())
 }
 
-fn state(root: &mut SplatRoot) -> &mut logic::State {
-    &mut root.app.sessions.travel().block
+fn state<'a>(root: &'a mut SplatRoot, id: &str) -> &'a mut logic::State {
+    root.app.sessions.travel().checks(id)
 }
 
 fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act) {
@@ -107,7 +107,7 @@ pub(crate) fn render_in(
         return div().into_any_element();
     };
     let (event, start) = (book.events()[at].clone(), book.shape().times[at]);
-    state(root).follow(&event);
+    state(root, id).follow(&event);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
         host == Host::Timeline && of == id && matches!(at, DetailReveal::Check(_))
@@ -165,10 +165,12 @@ pub(crate) fn render_in(
             .child(label)
             .child(controls(inside).min_h(CONTROL_HEIGHT))
     };
-    let problem = state(root).problem.clone();
-    let refused = state(root).take_reveal();
-    let empty = state(root).empty(&block.waiting);
-    let help = (!event.checks.is_empty()).then(|| kit::help("Changing tables keeps earlier rolls."));
+    let fields = state(root, id);
+    let problem = fields.problem.clone();
+    let refused = fields.take_reveal();
+    let empty = fields.empty(&block.waiting);
+    let help =
+        (!event.checks.is_empty()).then(|| kit::help("Changing tables keeps earlier rolls."));
     if block.waiting.len() > 1 {
         // Keep the fields below this row still while the DM types the last roll.
         let blocked = block.blocked.clone().or_else(|| {
@@ -208,8 +210,9 @@ pub(crate) fn render_in(
                 column.child(kit::reveal::revealed(line, reveal(check)))
             }
             None => {
+                let fields = state(root, id);
                 let roll = roll(
-                    root,
+                    fields,
                     host,
                     id,
                     label,
@@ -218,10 +221,8 @@ pub(crate) fn render_in(
                     cx,
                 );
                 let row = line(label, roll);
-                if let Some((Some(place), words)) = &problem
-                    && place == at
-                {
-                    let warning = kit::Message::new(kit::Tone::Warning, words.clone()).small();
+                if let Some(words) = fields.warning(*at) {
+                    let warning = kit::Message::new(kit::Tone::Warning, words.to_owned()).small();
                     let group = kit::v_flex().gap(XS).child(row).child(warning);
                     let align = (refused == Some(*at)).then_some(kit::reveal::Align::Least);
                     column.child(kit::reveal::revealed(group, align))
@@ -249,7 +250,7 @@ pub(crate) fn render_in(
         let line = line(label, result(root, host, label, check, &view, cx));
         column = column.child(kit::reveal::revealed(line, reveal(check)));
     }
-    if let Some((None, words)) = problem {
+    if let Some(words) = problem {
         column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
     column.into_any_element()
@@ -308,8 +309,8 @@ fn table_field(
             kit::Pick::Create(_) => unreachable!(),
         };
         act(root, host, &id, Act::Choose(key));
-        match state(root).problem.take() {
-            Some((_, why)) => kit::Answer::Refused(why.into()),
+        match state(root, &id).problem.take() {
+            Some(why) => kit::Answer::Refused(why.into()),
             None => kit::Answer::Took,
         }
     });
@@ -337,7 +338,7 @@ fn table_field(
 
 /// A check with no result: roll it, or type the number of the dice on the table.
 fn roll(
-    root: &mut SplatRoot,
+    fields: &logic::State,
     host: Host,
     id: &str,
     label: &str,
@@ -353,9 +354,9 @@ fn roll(
         .or_else(|| empty.first())
         .map(|(at, _)| field_id(*at));
     let submit = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
-        if let Some(action) = state(root).roll(at) {
+        if let Some(action) = state(root, &owner).roll(at) {
             act(root, host, &owner, action);
-            if state(root).problem.is_none()
+            if state(root, &owner).warning(at).is_none()
                 && let Some(next) = &next
             {
                 kit::pane_step::request(next.clone(), window, cx);
@@ -363,7 +364,7 @@ fn roll(
         }
         cx.notify();
     };
-    let typed = state(root).typed(at).to_owned();
+    let typed = fields.typed(at).to_owned();
     let words = kit::field::roll_label(&typed, "Roll");
     let press = submit.clone();
     let disabled = blocked.is_some();
@@ -374,19 +375,16 @@ fn roll(
         .density(Density::Read)
         .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| press(root, window, cx)));
+    let edit = id.to_owned();
+    let enter = edit.clone();
     let field = kit::field::roll(field_id(at), typed, label)
         .disabled(disabled)
-        .warning(
-            state(root)
-                .problem
-                .as_ref()
-                .and_then(|(place, words)| (*place == Some(at)).then(|| words.clone().into())),
-        )
+        .warning(fields.warning(at).map(|words| words.to_owned().into()))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            state(root).set_typed(at, words);
+            state(root, &edit).set_typed(at, words);
         }))
         .on_enter(kit::on_window_act(cx, move |root, window, cx| {
-            if !state(root).typed(at).trim().is_empty() {
+            if !state(root, &enter).typed(at).trim().is_empty() {
                 submit(root, window, cx);
             }
         }));

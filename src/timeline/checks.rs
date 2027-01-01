@@ -362,84 +362,91 @@ pub struct View<'a> {
     pub planned: &'a dyn Fn(&str, &RoadMark) -> Option<Offer>,
 }
 
-/// The numbers typed for the checks of one journey, and why the last act did nothing.
+#[derive(Default)]
+struct Entry {
+    words: String,
+    warning: Option<String>,
+}
+
+/// The pending fields of one journey. Each field owns its reason for refusing a roll.
 #[derive(Default)]
 pub struct State {
-    /// The journey and its table.
-    of: (String, Option<String>),
-    typed: BTreeMap<u64, String>,
-    /// The check that the problem is about, if it is about one.
-    pub problem: Option<(Option<u64>, String)>,
+    table: Option<String>,
+    entries: BTreeMap<u64, Entry>,
+    /// A refusal about the whole block, such as a table change.
+    pub problem: Option<String>,
     reveal: Option<u64>,
 }
 
 impl State {
     pub fn follow(&mut self, journey: &Event) {
-        let of = (&journey.id, &journey.checks_table);
-        if (&self.of.0, &self.of.1) != of {
+        if self.table != journey.checks_table {
             *self = Self {
-                of: (of.0.clone(), of.1.clone()),
+                table: journey.checks_table.clone(),
                 ..Default::default()
             };
         }
         // A saved check takes the place of its input, even after Redo or a disk edit.
         for at in journey.checks.iter().filter_map(|check| check.at) {
-            self.clear(at);
+            self.entries.remove(&at);
         }
     }
 
     /// Both hosts apply the same outcome, including when removing a table hides the block.
     pub fn accepted(&mut self, act: &Act, result: Result<(), String>) -> bool {
-        let Err(error) = result else {
-            if matches!(act, Act::Choose(None)) {
-                *self = Self::default();
+        self.problem = None;
+        self.reveal = None;
+        if let Err(error) = result {
+            if let Act::Roll(rolls) = act
+                && let [(at, _)] = rolls[..]
+            {
+                self.refuse(at, error);
             } else {
-                self.problem = None;
-                self.reveal = None;
+                self.problem = Some(error);
             }
-            return true;
-        };
-        let at = match act {
-            Act::Roll(rolls) if let [(at, _)] = rolls[..] => Some(at),
-            _ => None,
-        };
-        self.refuse(at, error);
-        false
+            return false;
+        }
+        match act {
+            Act::Choose(None) => *self = Self::default(),
+            Act::Roll(rolls) => {
+                for (at, _) in rolls {
+                    self.entries.remove(at);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
-    fn refuse(&mut self, at: Option<u64>, words: String) {
-        self.problem = Some((at, words));
-        self.reveal = at;
+    fn refuse(&mut self, at: u64, words: String) {
+        self.entries.entry(at).or_default().warning = Some(words);
+        self.reveal = Some(at);
     }
 
     pub fn take_reveal(&mut self) -> Option<u64> {
         self.reveal.take()
     }
 
-    fn clear(&mut self, at: u64) {
-        self.typed.remove(&at);
-        if matches!(self.problem, Some((Some(place), _)) if place == at) {
-            self.problem = None;
-            self.reveal = None;
-        }
+    pub fn warning(&self, at: u64) -> Option<&str> {
+        self.entries.get(&at)?.warning.as_deref()
     }
 
     pub fn typed(&self, at: u64) -> &str {
-        self.typed.get(&at).map_or("", String::as_str)
+        self.entries.get(&at).map_or("", |entry| &entry.words)
     }
 
     pub fn set_typed(&mut self, at: u64, words: &str) {
-        self.clear(at);
+        self.entries.remove(&at);
         if !words.is_empty() {
-            self.typed.insert(at, words.to_owned());
+            self.entries.entry(at).or_default().words = words.to_owned();
         }
     }
 
     pub fn roll(&mut self, at: u64) -> Option<Act> {
-        let typed = self.typed.get(&at).map_or("", |typed| typed.trim());
+        let typed = self.typed(at).trim();
         let value = design::parse_signed(typed);
         if value.is_none() && !typed.is_empty() {
-            self.refuse(Some(at), "Type a whole number.".into());
+            self.refuse(at, "Type a whole number.".into());
             return None;
         }
         Some(Act::Roll(vec![(at, value)]))
@@ -861,10 +868,11 @@ mod tests {
         let mut state = State::default();
         state.follow(&book.events()[0]);
         state.set_typed(48, "x");
-        assert!(state.roll(48).is_none() && state.problem.is_some());
+        assert!(state.roll(48).is_none() && state.warning(48).is_some());
         state.set_typed(0, "9");
-        assert!(
-            state.problem.is_some(),
+        assert_eq!(
+            state.warning(48),
+            Some("Type a whole number."),
             "the refusal belongs to the last field"
         );
         state.set_typed(0, "");

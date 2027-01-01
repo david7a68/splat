@@ -722,7 +722,7 @@ impl TimelinePage {
         } else {
             checks::apply(book, id, &act, tables).map(drop)
         };
-        if !notes.travel().block.accepted(&act, done) {
+        if !notes.travel().checks(id).accepted(&act, done) {
             return;
         }
         if matches!(act, checks::Act::Choose(Some(_))) {

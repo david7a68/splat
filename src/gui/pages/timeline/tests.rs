@@ -2162,17 +2162,65 @@ fn planning_a_midnight_watch_uses_the_time_on_its_row() {
     }
 }
 
-/// The checks of a journey work in the plan and in the Timeline.
-#[test]
-fn a_journeys_checks() {
-    let mut shell = Shell::new("timeline-checks", Seed::Campaign);
+fn open_road_checks(shell: &mut Shell) {
     let north = ROAD
         .replace("On the road", "Old North Road")
         .replace("key=road", "key=north");
     fs::write(shell.campaign().path.join("North.md"), north).unwrap();
-    add_road(&mut shell);
-    new_session_on_page(&mut shell, "The Crossing");
-    crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
+    add_road(shell);
+    new_session_on_page(shell, "The Crossing");
+    crate::gui::pages::sessions::tests::plan_travel_on_new_day(shell);
+}
+
+#[test]
+fn pending_rolls_stay_with_their_journey_and_table() {
+    let mut shell = Shell::new("pending-journey-rolls", Seed::Campaign);
+    open_road_checks(&mut shell);
+    let first = events(&mut shell)[1].id.clone();
+    let second = shell.update_app(|app| app.timeline.add(Kind::Travel, None));
+    for id in [&first, &second] {
+        edit(&mut shell, id, |e| {
+            e.checks_table = Some("road".into());
+            e.duration = "1 day".into();
+        });
+    }
+    shell.click("Travel");
+    shell.type_in("Enter a roll for Day 1", "17");
+    shell.click(&format!("id:plan-event-timeline-{first}"));
+    shell.click(&row(&second));
+    shell.expect_target("Roll for Day 2", "the second journey starts empty");
+    shell.type_in("Enter a roll for Day 2", "9");
+    shell.click(&row(&first));
+    shell.expect_target("Use roll for Day 1", "the first journey kept its number");
+    shell.click("Use roll for Day 1");
+    assert!(
+        event(&mut shell, &first).checks[0]
+            .words
+            .starts_with("17 ·")
+    );
+    shell.click("Clear the check for Day 1");
+    shell.expect_target("Roll for Day 1", "a saved value ended the entry");
+    shell.click(&row(&second));
+    shell.expect_target("Use roll for Day 2", "the second entry stays independent");
+    let table = format!("id:timeline-checks-{second}-table-button");
+    shell.click_through(&[&table, "Old North Road"]);
+    shell.expect_target("Roll for Day 2", "a new table starts empty");
+    shell.press("ctrl-z");
+    assert_eq!(
+        event(&mut shell, &second).checks_table.as_deref(),
+        Some("road")
+    );
+    shell.expect_target(
+        "Roll for Day 2",
+        "the old entry was retired by the table change",
+    );
+}
+
+/// The checks of a journey work in the plan and in the Timeline.
+#[test]
+fn a_journeys_checks() {
+    let mut shell = Shell::new("timeline-checks", Seed::Campaign);
+    open_road_checks(&mut shell);
     let journey = events(&mut shell)[1].id.clone();
     edit(&mut shell, &journey, |event| {
         event.duration = "3 days".into()
@@ -2312,7 +2360,10 @@ fn a_journeys_checks() {
         shell.click("Use roll for Day 2");
         assert_eq!(checks(&mut shell).len(), 1, "{host}: a d20 has no 25");
         shell.expect_bounds("Use roll for Day 2", "a refused roll keeps its number");
+        let warning = "1d20 rolled 25, and no row has it.";
+        shell.expect_unclipped(warning);
         shell.click("Use roll for Day 1");
+        shell.expect_unclipped(warning);
         shell.expect_words("Day 1 · Travel (event 2) · 1 travel check rolled.");
         shell.expect_unclipped("Undo roll 1 travel check · Day 1 · Travel (event 2)");
         let first = event(&mut shell, &journey).checks[0].clone();
@@ -2325,8 +2376,10 @@ fn a_journeys_checks() {
         assert_eq!(checks(&mut shell), [Some(0), Some(48)]);
         shell.click("Clear the check for Day 1");
         assert_eq!(checks(&mut shell), [Some(48)]);
+        shell.expect_unclipped(warning);
         shell.press("ctrl-z");
         assert_eq!(checks(&mut shell), [Some(0), Some(48)], "{host}: Ctrl+Z");
+        shell.expect_unclipped(warning);
         shell.click_through(&["Clear the check for Day 1", "Clear the check for Day 3"]);
         dismiss(&mut shell);
         edit(&mut shell, &journey, |e| {
