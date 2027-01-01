@@ -1,10 +1,10 @@
 //! The one entry reader: the Library, Lookup, the run's side panel and
 //! campaign entries call [`EntryView`], so an entry looks the same everywhere.
 use crate::state_context::StateContext;
-pub(crate) mod combat;
+pub mod combat;
 mod details;
-pub mod parts;
-mod stat_block;
+mod parts;
+pub mod stat_block;
 mod text;
 pub use text::EntryText;
 
@@ -15,7 +15,6 @@ use crate::gui::kit::{
     event_handler,
     markdown::{FOCUSED, Resolve, host},
 };
-use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
 use crate::library::spells::{Resolved, SpellTile};
 use crate::library::view::{Links, RunValues};
@@ -26,7 +25,7 @@ use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ObjectFit, ParentElement, Pixels,
     RenderOnce, ScrollHandle, SharedString, Styled, Window, div, prelude::*,
 };
-use splat::content::{Entry, Reference};
+use splat_content::content::{Entry, Reference};
 use splat_party::party::fetch_age;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -64,6 +63,13 @@ impl Source {
             folder: Some(index.items[at].folder),
         }
     }
+}
+
+/// The party member's current numbers for a saved sheet.
+pub struct Member {
+    pub numbers: AnyElement,
+    /// The present HP and its source, for a note whose own numbers are old.
+    pub hp: String,
 }
 
 #[derive(IntoElement)]
@@ -107,14 +113,14 @@ impl Layout {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum LibraryWidth {
+pub enum LibraryWidth {
     Pair,
     Triple,
     Full,
 }
 
 impl LibraryWidth {
-    pub(crate) fn pair() -> Pixels {
+    pub fn pair() -> Pixels {
         READER_MEASURE * 2. + XL + crate::gui::theme::SCROLL_BAR_WIDTH
     }
 
@@ -122,7 +128,7 @@ impl LibraryWidth {
         Self::pair() + XL + READER_MEASURE
     }
 
-    pub(crate) fn limit(self) -> Option<Pixels> {
+    pub fn limit(self) -> Option<Pixels> {
         match self {
             Self::Pair => Some(Self::pair()),
             Self::Triple => Some(Self::triple()),
@@ -133,38 +139,6 @@ impl LibraryWidth {
 
 /// The words of an encounter or a group, from `Encounters::roster_words`.
 pub type RosterWords = (Arc<str>, Revision);
-
-pub(crate) fn pinned(
-    tile: &str,
-    index: Arc<ContentIndex>,
-    at: usize,
-    (scroll, find): (&ScrollHandle, &kit::FindHandle),
-    follow: OnNote,
-    bold: OnNamed,
-    (member, roster, size): (Option<Member>, Option<RosterWords>, kit::ProseSize),
-) -> AnyElement {
-    let item = &index.items[at];
-    if item.is_note() {
-        let id = ElementId::Name(format!("screen-{tile}-text").into());
-        return crate::gui::pages::world::reader::pinned_note(
-            id,
-            index,
-            at,
-            (scroll, find),
-            follow,
-            (bold, size),
-        );
-    }
-    let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
-    let mut view = EntryView::of_item(id, index, at, roster)
-        .jump_in(scroll)
-        .find(find);
-    view = view.member(member);
-    view.layout = Layout::Tile(size);
-    view.on_note = Some(follow);
-    view.on_named = Some(bold);
-    view.into_any_element()
-}
 
 impl EntryView {
     pub fn new(
@@ -216,8 +190,8 @@ impl EntryView {
         Self::new(id, (revision, creatures), make, links)
     }
 
-    #[cfg(test)]
-    pub(crate) fn of_words(
+    #[cfg(feature = "test-support")]
+    pub fn of_words(
         id: impl Into<ElementId>,
         words: Revision,
         (name, entry, body): (&str, Option<&Entry>, &str),
@@ -234,13 +208,20 @@ impl EntryView {
     event_handler!(on_note(&Destination));
     event_handler!(on_own_note(&str));
 
+    pub fn tile(mut self, size: kit::ProseSize, follow: OnNote, bold: OnNamed) -> Self {
+        self.layout = Layout::Tile(size);
+        self.on_note = Some(follow);
+        self.on_named = Some(bold);
+        self
+    }
+
     pub fn library(mut self, columns: &kit::ColumnsTop) -> Self {
         self.layout = Layout::Library;
         self.columns = columns.clone();
         self
     }
 
-    pub(crate) fn combat(mut self, card: combat::Card) -> Self {
+    pub fn combat(mut self, card: combat::Card) -> Self {
         self.combat = Some(card);
         self
     }
@@ -250,7 +231,7 @@ impl EntryView {
         self
     }
 
-    pub(crate) fn member(mut self, member: Option<Member>) -> Self {
+    pub fn member(mut self, member: Option<Member>) -> Self {
         self.member = member;
         self
     }
@@ -293,7 +274,7 @@ impl EntryView {
         self
     }
 
-    pub(crate) fn render_with(
+    pub fn render_with(
         self,
         links: &dyn Links,
         room: Pixels,
@@ -610,7 +591,7 @@ impl Out<'_> {
         let note = self.text.entry.as_ref().is_some_and(|e| e.kind == "world");
         let markdown = kit::Markdown::new(id, text.clone());
         let markdown = match note {
-            true => markdown.read_note().spelling(Default::default()),
+            true => markdown.read_note(),
             false => markdown.sections(at_top),
         };
         let markdown = self.document_of(markdown);
@@ -851,7 +832,7 @@ impl Out<'_> {
             };
             let builtin = self.text.source.is_builtin();
             let open: Vec<&str> = gaps("engine_gaps")
-                .filter(|gap| !builtin || !splat::content::adapters::is_implemented(gap))
+                .filter(|gap| !builtin || !splat_content::content::adapters::is_implemented(gap))
                 .collect();
             let support = match conversion.and_then(|c| c.get("status")?.as_str()) {
                 Some("specified") if open.is_empty() => "Splat applies the listed rules.",
@@ -880,18 +861,18 @@ fn body_line(words: String) -> AnyElement {
     parts::item(kit::body_text(words)).into_any_element()
 }
 
-pub(super) fn prose_text(text: &str) -> SharedString {
+fn prose_text(text: &str) -> SharedString {
     presentation::printed_prose(text).into()
 }
 
 /// The name of an entry in Lookup, with what it is beside it.
-pub(crate) fn name_line(name: &str, kind: Option<String>) -> gpui::Div {
+pub fn name_line(name: &str, kind: Option<String>) -> gpui::Div {
     let name = kit::text(Type::Display, colors().text, name.to_owned()).min_w_0();
     let line = kit::wrapping_row().items_baseline().gap_x(S);
     line.child(name).children(kind.map(kit::secondary_text))
 }
 
-pub(crate) fn sheet_read(entry: &Entry) -> Option<String> {
+pub fn sheet_read(entry: &Entry) -> Option<String> {
     let external = entry.fields.get("splat_external")?;
     let read = external.get("fetched_at")?.as_u64()?;
     let age = crate::hermetic::now().saturating_sub(read);
@@ -899,7 +880,7 @@ pub(crate) fn sheet_read(entry: &Entry) -> Option<String> {
 }
 
 /// `member` is the line of a party member. Another sheet says when Splat read it.
-pub(crate) fn lookup_subtitle(
+pub fn lookup_subtitle(
     item: &Item,
     member: Option<String>,
     title_file: Option<&str>,
@@ -922,13 +903,13 @@ fn art(entry: &Entry, cx: &App) -> Option<(std::path::PathBuf, Pixels)> {
 }
 
 /// The width of the title in one line, with its picture beside it.
-pub(crate) fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App) -> Pixels {
+pub fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App) -> Pixels {
     let picture = art(entry, cx).map(|(_, size)| M + size + S);
     kit::measure::width(window, Type::Display, title) + picture.unwrap_or_default()
 }
 
 /// The picture of an entry, for the end of its first lines.
-pub(crate) fn art_beside(entry: &Entry, cx: &App) -> Option<AnyElement> {
+pub fn art_beside(entry: &Entry, cx: &App) -> Option<AnyElement> {
     let (path, size) = art(entry, cx)?;
     let art = kit::markdown::picture(path, ObjectFit::Contain);
     let art = div().size(size).mr(S).flex_none().child(art);
@@ -971,39 +952,4 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         .child(words)
         .children(entry.and_then(|entry| art_beside(entry, cx)))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-pub(crate) fn quiet_frame(
-    shell: &mut crate::gui::harness::Shell,
-    host: &str,
-) -> Result<(), String> {
-    let first = frame_work(shell);
-    if first.is_none() {
-        return Ok(());
-    }
-    let Some(second) = frame_work(shell) else {
-        return Ok(());
-    };
-    Err(format!(
-        "{host}: a frame where nothing changed did work over an entry's words, in two frames: \
-         {first:?} and {second:?} \
-         ([parse, reading, text, compare, scope, rank, search row, closure, user, folder note])"
-    ))
-}
-
-#[cfg(test)]
-fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<Vec<usize>> {
-    let before = crate::library::view::entry_work_done();
-    shell.update(|_, _, cx| cx.notify());
-    let after = crate::library::view::entry_work_done();
-    let work: Vec<_> = before
-        .iter()
-        .zip(after)
-        .map(|(before, after)| after - before)
-        .collect();
-    work.iter().any(|n| *n > 0).then_some(work)
 }

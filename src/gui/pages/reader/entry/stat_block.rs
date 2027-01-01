@@ -13,8 +13,8 @@ use crate::rolls::{self, Chip, plain};
 use crate::state_context::StateContext;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 use pulldown_cmark::{Event, Tag};
-use splat::content::Entry;
-use splat::content::dice_text::{self, D20, RollLink};
+use splat_content::content::Entry;
+use splat_content::content::dice_text::{self, D20, RollLink};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ impl Prose {
         places: &std::collections::HashMap<&str, ActionPlace>,
     ) -> Self {
         let all = plain::actions_of(body);
-        let text = &*splat::content::written::shown(text);
+        let text = &*splat_content::content::written::shown(text);
         let here = plain::actions_of(text);
         let mut steps = Vec::new();
         let mut spellcasting: Option<String> = None;
@@ -54,7 +54,7 @@ impl Prose {
                 continue;
             }
             if let Some(group) = &mut spellcasting {
-                if splat::content::spell_list::lines(paragraph).is_some() {
+                if splat_content::content::spell_list::lines(paragraph).is_some() {
                     steps.push(Step::List {
                         words: group.split("\n\n").next().unwrap_or_default().to_owned(),
                         paragraph: paragraph.to_owned(),
@@ -157,7 +157,8 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
                     continue;
                 };
                 let caster = spells::caster(entry, words);
-                for text in splat::content::spell_list::lines(paragraph).unwrap_or_default() {
+                for text in splat_content::content::spell_list::lines(paragraph).unwrap_or_default()
+                {
                     let Some(line) = resolved.line(&text, caster, &mut spells.next_list) else {
                         out.push(parts::help(text));
                         continue;
@@ -280,12 +281,7 @@ fn title_of(chip: &Chip) -> &str {
 
 /// The words of the note after the title, with each printed number as a roll of its own. In a
 /// fight, a save after a hit also asks for its target.
-pub(super) fn action_text(
-    ctx: &StateContext,
-    source: &str,
-    chip: &Chip,
-    name: &str,
-) -> SharedString {
+pub fn action_text(ctx: &StateContext, source: &str, chip: &Chip, name: &str) -> SharedString {
     let Some(plain::Reading {
         plain,
         places,
@@ -299,7 +295,7 @@ pub(super) fn action_text(
     let rest = source[title..].trim_start_matches(plain::STYLE);
     let start = source.len() - rest.trim_start().len();
     let (mut styles, mut closed) = (Vec::new(), Vec::new());
-    for (event, range) in splat::content::note_events(source) {
+    for (event, range) in splat_content::content::note_events(source) {
         match event {
             Event::Start(Tag::Strong) => styles.push((range, 2)),
             Event::Start(Tag::Emphasis) => styles.push((range, 1)),
@@ -705,13 +701,15 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
             let changed = out.view.values.as_ref().and_then(|run| run.speed.clone());
             if let Some(changed) = changed {
                 color = colors().participant.changed;
-                text = splat_content_ui::roster::change_preview(&splat::content::overrides::Row {
-                    label,
-                    base: text,
-                    changed,
-                    by_hand: true,
-                    in_rolls: false,
-                });
+                text = splat_content_ui::roster::change_preview(
+                    &splat_content::content::overrides::Row {
+                        label,
+                        base: text,
+                        changed,
+                        by_hand: true,
+                        in_rolls: false,
+                    },
+                );
             } else if !speed {
                 continue;
             }

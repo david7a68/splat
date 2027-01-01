@@ -35,8 +35,8 @@ use uuid::Uuid;
 pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
 pub(crate) use member::{
-    Member, armor as member_armor, line as member_line, preview as member_preview,
-    result as member_result, shown as shown_member,
+    armor as member_armor, line as member_line, preview as member_preview, result as member_result,
+    shown as shown_member,
 };
 pub(crate) use rest::{lines as rest_lines, menu as rest_menu};
 pub(super) use splat_party::members::NEW_CHARACTER;

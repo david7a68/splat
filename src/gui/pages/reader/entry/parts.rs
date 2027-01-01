@@ -34,7 +34,7 @@ pub fn help(text: impl Into<SharedString>) -> Div {
 pub(super) fn words(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     let shown = div().child(kit::markdown::select::label(text.clone()));
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let shown = kit::shown_text(shown, &text);
     shown
 }

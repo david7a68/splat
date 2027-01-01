@@ -3,7 +3,8 @@
 use super::{bar, sheet};
 use crate::gui::theme::{READER_MEASURE, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled};
+use gpui::{Context, IntoElement, ParentElement, Pixels, Styled};
+use splat_entry_view::Member;
 use splat_party::party_bar::known;
 use uuid::Uuid;
 
@@ -60,12 +61,6 @@ pub(crate) fn result(root: &SplatRoot, item: &crate::lookup::Item) -> Option<Str
 pub(crate) fn preview(root: &SplatRoot, note: Uuid) -> Option<Vec<String>> {
     let (at, _) = root.app.party.member_of(note)?;
     Some(super::glances(root).get(at)?.facts())
-}
-
-pub(crate) struct Member {
-    pub numbers: AnyElement,
-    /// The present HP and its source, for a note whose own numbers are old.
-    pub hp: String,
 }
 
 /// `room` is the width of the pane. A reader keeps its text to the reading measure.

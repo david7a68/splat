@@ -10,7 +10,7 @@ use crate::library::{class, creature, reader};
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, px};
 use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use serde_yaml_ng::Value;
-use splat::content::{Entry, spell::is_description};
+use splat_content::content::{Entry, spell::is_description};
 use splat_content::markdown_events::offset_events;
 use std::sync::Arc;
 
@@ -175,7 +175,7 @@ pub(super) fn plan(
             continue;
         }
         let source = section.title == "Source text";
-        if splat::content::has_data_marker(section.body)
+        if splat_content::content::has_data_marker(section.body)
             || source
                 && (has_reading
                     || entry.is_some_and(|e| reader::represented_item_source(e, section.body)))

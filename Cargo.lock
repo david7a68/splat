@@ -6697,6 +6697,7 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
+ "splat-entry-view",
  "splat-gui-kit",
  "splat-library-page",
  "splat-note-editor",
@@ -6898,6 +6899,22 @@ dependencies = [
  "splat-party",
  "splat-session-records",
  "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "splat-entry-view"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "pulldown-cmark",
+ "serde_yaml_ng",
+ "splat-combat",
+ "splat-content",
+ "splat-content-ui",
+ "splat-design",
+ "splat-gui-kit",
+ "splat-party",
  "uuid",
 ]
 

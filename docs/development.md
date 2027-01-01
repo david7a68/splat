@@ -223,6 +223,7 @@ default target directory. Test both checks with
 | `src/party_page` | Party page state (`splat-party-page`) |
 | `src/sessions_ui` | Sessions and Timeline state, recording, and processing (`splat-sessions-ui`) |
 | `src/gui_kit` | Shared GPUI controls, Markdown rendering, theme and icons (`splat-gui-kit`) |
+| `src/entry_view` | Catalogue entries and combat cards (`splat-entry-view`) |
 | `src/gui` | GPUI source files, including the desktop window, page controllers and test harness in `splat` |
 | `src` | Desktop app and public content, character and execution APIs |
 
@@ -231,18 +232,19 @@ The desktop library depends on the logic crates directly. The verification tools
 and character.
 
 The feature crates keep their sources under `src/` so the design checks follow the same files.
-The desktop composes the pages under `src/gui/pages/<area>/`. The kit builds the controls in
+The desktop composes the pages under `src/gui/pages/<area>/`. The entry view builds
+`src/gui/pages/reader/entry/` against the kit. The kit builds the controls in
 `src/gui/kit/mod.rs`. The desktop adds the controls that need page state in
-`src/gui/kit/shell.rs`. The kit does not depend on the desktop.
+`src/gui/kit/shell.rs`. Neither library depends on the desktop.
 
-For a quick check of a widget, use `devenv shell -- cargo check --locked
--p splat-gui-kit`.
+For a quick check of a widget or the reader, use `devenv shell -- cargo check --locked
+-p splat-gui-kit` or `devenv shell -- cargo check --locked -p splat-entry-view`.
 Kit unit tests run in the kit. Tests that open a window run in the desktop.
 `gui-test` selects both packages and keeps the same test names.
 A World page, Campaign Packages, Library page, or Trackers edit rebuilds that feature and the desktop.
 An edit to the catalogue, Lookup, or a shared reader rebuilds Content UI and the crates that use it.
 The desktop and kit both use the note editor. A Markdown command edit also rebuilds
-the kit and the desktop. Sessions uses the editor in tests. Content UI keeps the
+the kit, the entry view and the desktop. Sessions uses the editor in tests. Content UI keeps the
 shared Markdown parser, the mapping between displayed text and source, and draft history.
 Only the desktop depends on the Canvas editor. Edits to board actions rebuild Canvas and
 the desktop. Content UI owns the shared document format and the checks World needs to
@@ -255,15 +257,15 @@ Encounters UI and Sessions UI share the saved fight records and the Timeline boo
 In an app build, edits to either crate rebuild that crate and the desktop.
 The Sessions tests use the Encounters crate to create saved-run fixtures.
 Party page edits rebuild that page and the desktop. Edits to the shared sheets or
-sync also rebuild Encounters UI.
+sync also rebuild the entry view and Encounters UI.
 
 Development and test builds keep incremental data for the workspace. The
-desktop and kit use 256 code generation units so a page edit rebuilds less code.
+desktop, kit and entry view use 256 code generation units so a page edit rebuilds less code.
 The other workspace crates use 16. Set `CARGO_INCREMENTAL=0` for a one-off build
 to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
-level 2 for the desktop, kit, content, character, content UI, note editor and Canvas crates, and
+level 2 for the desktop, kit, entry view, content, character, content UI, note editor and Canvas crates, and
 level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
 Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of
