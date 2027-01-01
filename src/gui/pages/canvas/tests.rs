@@ -8283,6 +8283,19 @@ fn the_wheel_over_a_card_leaves_the_card_that_it_covers() {
         "the board moves, and the covered note keeps its place"
     );
     shell.capture("world-canvas__covered-card__1200x800");
+
+    wheel(&mut shell, shared, 20.);
+    shell.click("Card Mara Venn");
+    let (front, words) = places(&mut shell);
+    let reading = shell.expect_unclipped("Reading area");
+    let gutter = point(reading.left() - XS, reading.center().y);
+    assert!(back.contains(&gutter));
+    wheel(&mut shell, gutter, -20.);
+    assert_eq!(
+        places(&mut shell),
+        (front, words - px(20.)),
+        "the left gutter scrolls the note"
+    );
 }
 
 #[test]
