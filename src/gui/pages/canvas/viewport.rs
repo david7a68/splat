@@ -3053,16 +3053,16 @@ pub(super) fn render(
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
         None => (None, None),
     };
+    let (ends, rings) = arrows::ends(root, &visible, layout.revision, view, cx);
     let handles = arrows::handles(
         root,
         &layout,
         &cards,
         bar.as_ref().map(|(_, r)| *r),
-        &visible.lines,
+        (&visible, &rings),
         window,
         cx,
     );
-    let ends = arrows::ends(root, &visible, layout.revision, view, cx);
     let mut labels = Vec::new();
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {

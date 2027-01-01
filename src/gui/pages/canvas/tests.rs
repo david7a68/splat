@@ -133,10 +133,17 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
 }
 
 /// Read the words and the direction together, including where a ring covers the original head.
-fn short_arrow(shell: &mut Shell, pair: &str) {
+/// The rings take the place of the dots only on a selected arrow.
+fn short_arrow(shell: &mut Shell, pair: &str, selected: bool) {
     let words = shell.expect_text("Goes home?".into());
     let target = shell.expect_unclipped(&format!("{pair}, Goes home?"));
     assert!(target.contains(&words.center()));
+    if !selected {
+        for part in ["start", "end"] {
+            shell.expect_no_target(&format!("Move the {part} of {pair}"), "not selected");
+        }
+        return;
+    }
     let picture = shell.screenshot();
     for (part, head) in [("start", false), ("end", true)] {
         let hit = shell.expect_unclipped(&format!("Move the {part} of {pair}"));
@@ -340,10 +347,10 @@ fn canvas_layout() {
             shell.capture_step("world-canvas__fit-links");
             shell.expect_contains("Goes home?");
             if shell.size().width >= px(1920.) {
-                short_arrow(shell, "Mara Venn → Fallow Reach");
+                short_arrow(shell, "Mara Venn → Fallow Reach", false);
                 shell.click_at(midpoint);
                 shell.expect_unclipped("Edit label");
-                short_arrow(shell, "Mara Venn → Fallow Reach");
+                short_arrow(shell, "Mara Venn → Fallow Reach", true);
                 shell.press("escape");
             }
             shell.click("Card Mara Venn");
@@ -3790,7 +3797,7 @@ fn cards_and_arrows_by_key_and_menu() {
         let dot = "Drag from right of Mara Venn";
         let handle = shell.expect_unclipped(dot);
         let end = shell.expect_unclipped("Canvas card Mara Venn");
-        // Press inside the 24 px arrow target where the old dot stood.
+        // A click on the dot selects the arrow under it.
         let at = point(end.right() + px(14.), end.center().y);
         hover(&mut shell, at);
         assert_eq!(shell.expect_unclipped(dot), handle, "unmoved on hover");
@@ -3800,6 +3807,9 @@ fn cards_and_arrows_by_key_and_menu() {
         shell.click_at(at);
         shell.expect_unclipped("Remove arrow");
         shell.press("escape");
+        shell.button_at(at, gpui::MouseButton::Right, Default::default());
+        shell.expect_unclipped(Query::menu("Reverse"));
+        shell.press("escape escape");
         hover(&mut shell, handle.center());
         let to = shell.expect_unclipped("Card Fallow Reach").center();
         shell.drag(handle.center(), to);
@@ -3811,7 +3821,7 @@ fn cards_and_arrows_by_key_and_menu() {
         });
     }
 
-    // The vertical line is clear of both quarter points but its hover label reaches them.
+    // The dot goes over a short vertical line, but never over the words that show on hover.
     file["nodes"][1]["x"] = json!(0);
     file["nodes"][1]["y"] = json!(312);
     for label in ["", "The last ferry leaves at sunset"] {
@@ -3829,6 +3839,8 @@ fn cards_and_arrows_by_key_and_menu() {
             hover(&mut shell, point(mara.center().x, mara.bottom() + px(18.)));
             assert!(shell.shows_text(label));
             shell.capture("world-canvas__stacked-long-label__1200x800");
+            shell.click_at(point(mara.center().x, mara.bottom() + px(18.)));
+            shell.expect_unclipped("Remove arrow");
             let words = shell.expect_text(label.into());
             for part in ["start", "end"] {
                 let hit =
@@ -3836,6 +3848,7 @@ fn cards_and_arrows_by_key_and_menu() {
                 let ring = gpui::Bounds::centered_at(hit.center(), gpui::size(px(12.), px(12.)));
                 assert!(!ring.intersects(&words), "{part}: {ring:?} over {words:?}");
             }
+            shell.press("escape");
         }
     }
 
@@ -9095,7 +9108,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         hover(&mut shell, line.center());
         let label = shell.expect_unclipped(name);
         assert!(line.bottom() < label.top(), "walk through a real gap");
-        short_arrow(&mut shell, "Low tide → High tide");
+        short_arrow(&mut shell, "Low tide → High tide", false);
         let gap = point(line.center().x, (line.bottom() + label.top()) / 2.);
         let end = point(label.left() + S, label.top() + XS);
         assert!(card.contains(&end), "the label extends over the card");
@@ -9132,7 +9145,7 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         hover(&mut shell, end);
         shell.click_at(end);
         shell.expect_focus(name);
-        short_arrow(&mut shell, "Low tide → High tide");
+        short_arrow(&mut shell, "Low tide → High tide", true);
         shell.press("enter");
         shell.expect_unclipped("Save label");
         shell.press("ctrl-escape shift-escape");
@@ -9468,6 +9481,15 @@ fn both_ends_of_a_stacked_arrow_work_at_reduced_zoom() {
                 }
                 shell.capture_layout(&format!("world-canvas__ferry-{zoom}-{state}"));
                 let label = shell.expect_text(words.into());
+                for name in ["Card Mara Venn", "Card Iron Factors"] {
+                    assert!(!label.intersects(&shell.expect_bounds(name, "the card title")));
+                }
+                if state == "hover" {
+                    for name in ends {
+                        shell.expect_no_target(name, "too short for rings past the dots");
+                    }
+                    continue;
+                }
                 let [start, end] = ends.map(|name| shell.expect_unclipped(name));
                 assert!(!start.inset(px(0.5)).intersects(&end));
                 for hit in [start, end] {
@@ -9475,9 +9497,6 @@ fn both_ends_of_a_stacked_arrow_work_at_reduced_zoom() {
                     let ring =
                         gpui::Bounds::centered_at(hit.center(), gpui::size(px(12.), px(12.)));
                     assert!(!ring.intersects(&label), "{zoom}%: {ring:?} over {label:?}");
-                }
-                for name in ["Card Mara Venn", "Card Iron Factors"] {
-                    assert!(!label.intersects(&shell.expect_bounds(name, "the card title")));
                 }
             }
             for (handle, field) in ends.into_iter().zip(["fromNode", "toNode"]) {
@@ -9809,7 +9828,37 @@ fn the_ends_of_an_arrow_move_by_drag() {
         shell.press("escape escape");
     }
 
-    // The label fits between the cards, but leaves too little room for the handles.
+    // Each dot stands at the middle of its edge, also where an arrow starts or ends there.
+    let mut full = original.clone();
+    full["nodes"] = json!([
+        text("Low", 300, 200),
+        text("West", 0, 200),
+        text("North", 420, 0),
+        text("East", 660, 360)
+    ]);
+    full["edges"] = json!([
+        {"id": "w", "fromNode": "West", "fromSide": "right", "toNode": "Low", "toSide": "left", "toEnd": "none"},
+        {"id": "n", "fromNode": "Low", "fromSide": "top", "toNode": "North", "toSide": "bottom", "toEnd": "none"},
+        {"id": "e", "fromNode": "Low", "fromSide": "right", "toNode": "East", "toSide": "top", "toEnd": "none"}
+    ]);
+    write(&mut shell, BOARD, &full.to_string());
+    shell.focus_window_again();
+    let card = at(&mut shell, "Low");
+    hover(&mut shell, card.center());
+    shell.capture("world-canvas__dots-on-arrows__1200x800");
+    for side in ["top", "right", "bottom", "left"] {
+        let dot = shell.expect_unclipped(&format!("Drag from {side} of Low"));
+        let off = dot.center() - card.center();
+        let off = if matches!(side, "top" | "bottom") {
+            off.x
+        } else {
+            off.y
+        };
+        assert!(off.abs() <= px(1.), "{side}: {dot:?} beside {card:?}");
+    }
+
+    // The label fits between the cards, but leaves too little room for the handles past the dots.
+    // They show once the arrow is selected.
     for (stacked, gap) in [(true, 36), (true, 26), (false, 76)] {
         let mut short = original.clone();
         if stacked {
@@ -9825,20 +9874,20 @@ fn the_ends_of_an_arrow_move_by_drag() {
         let high = at(&mut shell, "High");
         let middle = (low.center() + high.center()) * 0.5;
         hover(&mut shell, middle);
-        for selected in [false, true] {
-            if selected {
-                shell.click_at(middle);
-                shell.expect_unclipped("Remove arrow");
-            }
-            let label = shell.expect_text("Six hours".into());
-            let start = shell.expect_unclipped("Move the start of Low → High");
-            let finish = shell.expect_unclipped(end);
-            for hit in [start, finish] {
-                assert!(hit.size.width >= px(24.) && hit.size.height >= px(24.));
-                assert!(!hit.intersects(&label), "{gap}: {hit:?} over {label:?}");
-            }
-            assert!(!start.inset(px(0.5)).intersects(&finish));
+        shell.expect_text("Six hours".into());
+        for handle in ["Move the start of Low → High", end] {
+            shell.expect_no_target(handle, "a dot keeps its place until a click on the arrow");
         }
+        shell.click_at(middle);
+        shell.expect_unclipped("Remove arrow");
+        let label = shell.expect_text("Six hours".into());
+        let start = shell.expect_unclipped("Move the start of Low → High");
+        let finish = shell.expect_unclipped(end);
+        for hit in [start, finish] {
+            assert!(hit.size.width >= px(24.) && hit.size.height >= px(24.));
+            assert!(!hit.intersects(&label), "{gap}: {hit:?} over {label:?}");
+        }
+        assert!(!start.inset(px(0.5)).intersects(&finish));
         if stacked && gap == 36 {
             shell.capture("world-canvas__stacked-ends__1200x800");
         }

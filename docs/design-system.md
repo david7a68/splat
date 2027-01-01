@@ -3252,9 +3252,10 @@ in view when the card is partly outside. Keep the selected title and focus ring 
 When a single card fills the view with no room on any side, put the actions just below the board.
 If an arrow label is in the way, look above and below it. Prefer a position clear of other card
 and group names. For several cards, show the removal count at the group.
-On hover or selection, show a dot at each edge of a card where a 24 px target fits clear of
-controls, other cards, the names of groups, arrows and their labels. Try the middle of the edge, then each quarter
-point. Reserve space for a label that appears on hover. Drag from a dot to preview an arrow
+On hover or selection, show a dot at the middle of each edge of a card, where a new arrow starts. Every dot is
+at the same distance from its edge. Show it where a 24 px target fits clear of controls, other cards, the names
+of groups and the words of arrows. Reserve space for words that appear on hover. An arrow at the middle goes under
+the dot: a click there selects the arrow, and a drag draws a new one. Drag from a dot to preview an arrow
 from that side. Mark the top card under the pointer.
 Only the title and border of a group count. Drop on another card to save an arrow without a label.
 Drop on empty space to open **Add note** there. The card menu’s **Add linked note…** opens
@@ -3296,7 +3297,9 @@ Where only the margins overlap, the revealed label takes priority. A press in th
 the card, arrow or board under the pointer.
 Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
 Click the line or press Space to select it.
-Show a ring near each end of the selected arrow and of the one under the pointer. Show the direction
+Show a ring near each end of the selected arrow, past the dot of the card. If the arrow is too short for both, its
+ring takes the place of the dot. The arrow under the pointer shows its rings only where they fit past the dots, so
+a drag from a dot always draws a new arrow. Show the direction
 inside each ring at an arrowhead, also during a drag. Leave room for both targets when placing a short label.
 Try the space beside a vertical line when the cards are close together. A long label can stay
 between the cards when only the transparent margins of the targets reach it. If it hides a ring,

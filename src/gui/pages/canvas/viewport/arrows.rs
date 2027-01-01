@@ -340,7 +340,7 @@ fn place_labels(
         let size = line.label.size;
         let last = (room.bottom_right() - size.into()).max(&room.origin);
         // Place the words and their target together, before a hover reveals either handle.
-        let handles = end_targets(&line.route, view, |_| false, None);
+        let handles = end_targets(&line.route, &ON_DOT, view, |_| false, None);
         let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
         // A gap can be near either end of the curve. If no gap can hold the words,
         // keep them near the middle and clear of titles and other labels.
@@ -368,7 +368,8 @@ fn place_labels(
                 let gap = on_curve().find(|r| free(&taken, *r));
                 if let Some(at) = gap {
                     let words = line.words_at(at);
-                    let with_words = end_targets(&line.route, view, |_| false, Some(words));
+                    let with_words =
+                        end_targets(&line.route, &ON_DOT, view, |_| false, Some(words));
                     if handles
                         .iter()
                         .zip(with_words)
@@ -662,20 +663,30 @@ fn side_at(rect: Rect, at: P) -> Side {
     nearest.expect("four sides").1
 }
 
+/// From the card to the middle of a ring that is clear of the dot of the card.
+const PAST_DOT: [f64; 2] = [36., 28.];
+/// Nearer to the card, where the ring takes the place of the dot.
+const ON_DOT: [f64; 7] = [12., 10., 8., 6., 4., 2., 0.];
+
 /// The whole targets at the start and the end of an arrow, inside the board and apart from each
 /// other. Beside the card, the arrowhead and the title of the card stay clear. On a short arrow a
 /// target goes nearer to its card.
 fn end_targets(
     route: &Route,
+    distances: &[f64],
     view: Rect,
     blocked: impl Fn(&Rect) -> bool,
     words: Option<Rect>,
 ) -> [Option<Rect>; 2] {
     let square = |at, side| Rect::centered_at(at, size(side, side));
-    let distances = [12., 10., 8., 6., 4., 2., 0.];
+    let half = route.length() / 2.;
     let spots = |start| {
         let mut spots = Vec::new();
-        for (step, by) in distances.into_iter().enumerate() {
+        for (step, &by) in distances.iter().enumerate() {
+            // Past the middle, a target would stand at the other end.
+            if by > half {
+                continue;
+            }
             let at = square(route.along(start, by), theme::MIN_TARGET);
             if !at.intersects(&view) {
                 continue;
@@ -716,18 +727,19 @@ fn end_targets(
         .map_or([None; 2], |(a, b)| [Some(a.1), Some(b.1)])
 }
 
-/// The handles that move the ends of the selected arrow and of the one under the pointer.
+/// The handles that move the ends of the selected arrow and of the one under the pointer, and the
+/// places of those of the selected one.
 pub(super) fn ends(
     root: &SplatRoot,
     arrows: &Visible,
     revision: Revision,
     view: Rect,
     cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
+) -> (Vec<AnyElement>, Vec<Rect>) {
     let state = &root.pages.canvas;
     let tab = state.tab().unwrap();
     if !state.free() || tab.view.motion.is_some() {
-        return Vec::new();
+        return Default::default();
     }
     let selected = tab.arrow();
     let chosen = |line: &Line| selected == Some(&line.edge(&tab.board).id);
@@ -742,6 +754,8 @@ pub(super) fn ends(
         .chain(hot);
     let mut handles = Vec::new();
     let mut taken = Vec::new();
+    let mut held = Vec::new();
+    let all = [&PAST_DOT[..], &ON_DOT].concat();
     for line in lines {
         // The visible words of another arrow keep the press.
         let blocked = |hit: &Rect| {
@@ -750,8 +764,15 @@ pub(super) fn ends(
                 || taken.iter().any(|other: &Rect| other.intersects(hit))
         };
         let words = line.show.then(|| line.words());
-        let targets = end_targets(&line.route, view, blocked, words);
+        // A dot shows when the pointer comes near its card. Under the pointer, a ring in its place
+        // would change a new arrow into a move of this one. Selection asks for the move.
+        let chosen = chosen(line);
+        let distances = if chosen { &all[..] } else { &PAST_DOT };
+        let targets = end_targets(&line.route, distances, view, blocked, words);
         taken.extend(targets.into_iter().flatten());
+        if chosen {
+            held.extend(targets.into_iter().flatten());
+        }
         let edge = line.edge(&tab.board);
         for (start, at) in [true, false].into_iter().zip(targets) {
             let Some(at) = at else { continue };
@@ -801,7 +822,7 @@ pub(super) fn ends(
             handles.push(kit::drag::in_place(handle, drag, begin).into_any_element());
         }
     }
-    handles
+    (handles, held)
 }
 
 fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
@@ -810,12 +831,14 @@ fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
     })
 }
 
+/// A dot at the middle of each edge, where a new arrow starts. An arrow that is there already goes
+/// under the dot, and a click on the dot still selects it.
 pub(super) fn handles(
     root: &SplatRoot,
     layout: &Rc<geometry::Layout>,
     cards: &Rc<Vec<Card>>,
     bar: Option<Rect>,
-    lines: &[Line],
+    (arrows, rings): (&Rc<Visible>, &[Rect]),
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
@@ -845,6 +868,7 @@ pub(super) fn handles(
             (Side::Left, "left"),
         ] {
             let (at, d) = end(rect, Some(side), rect);
+            // The dot looks the same at each edge. At the top its target keeps clear of the title.
             let outside = if matches!(side, Side::Top)
                 || rect.size.height < (Density::Read.control() + S) * 2.
             {
@@ -852,35 +876,41 @@ pub(super) fn handles(
             } else {
                 XS
             };
-            let middle = at + d * f32::from(outside);
-            let along = if d.x == px(0.) {
-                point(rect.size.width / 4., px(0.))
-            } else {
-                point(px(0.), rect.size.height / 4.)
-            };
-            let half = point(target, target) * 0.5;
-            let clear = |hit: &Rect| {
-                view.contains(&hit.origin)
-                    && view.contains(&hit.bottom_right())
-                    && !bar.is_some_and(|r| r.intersects(hit))
-                    && !names.iter().any(|name| name.intersects(hit))
-                    && !cards.iter().any(|other| {
-                        other.id != card.id && !other.is_group()
-                            && layout.rect(other).intersects(hit)
-                    })
-                    // Reserve the full label even before the line lights up.
-                    && !lines.iter().any(|line| {
-                        line.label.intersects(hit)
-                            || line.route.distance(hit.center()) <= half.magnitude() + f64::from(f32::from(target / 2.))
-                    })
-            };
-            let Some(hit) = [middle, middle - along, middle + along]
-                .into_iter()
-                .map(|at| Rect::new(at - half, square))
-                .find(clear)
-            else {
+            let hit = Rect::centered_at(at + d * f32::from(outside), square);
+            let shown = Rect::centered_at(at + d * f32::from(XS), size(DOT, DOT));
+            let clear = view.contains(&hit.origin)
+                && view.contains(&hit.bottom_right())
+                && !bar.is_some_and(|r| r.intersects(&hit))
+                && !names.iter().any(|name| name.intersects(&hit))
+                && !rings.iter().any(|ring| ring.intersects(&shown))
+                && !cards.iter().any(|other| {
+                    other.id != card.id
+                        && !other.is_group()
+                        && layout.rect(other).intersects(&hit)
+                })
+                // Reserve the words even before the line lights up.
+                && !arrows.lines.iter().any(|line| {
+                    !line.edge(&tab.board).label.is_empty() && line.words().intersects(&hit)
+                });
+            if !clear {
                 continue;
-            };
+            }
+            let revision = layout.revision;
+            let seen = arrows.clone();
+            let click = cx.listener(move |root, event: &gpui::ClickEvent, _, cx| {
+                let at = root.pages.canvas.viewport().point(event.position());
+                if let Some(arrow) = seen.pressed(at, revision) {
+                    let edit = event.click_count() > 1;
+                    arrow.act(root, if edit { Action::Edit } else { Action::Select }, cx);
+                }
+            });
+            let seen = arrows.clone();
+            let menu = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+                let at = root.pages.canvas.viewport().point(event.position);
+                if let Some(arrow) = seen.pressed(at, revision) {
+                    arrow.act(root, Action::Menu(Some(event.position)), cx);
+                }
+            });
             let dot = div()
                 .id(named(label, &card.id))
                 .absolute()
@@ -889,12 +919,10 @@ pub(super) fn handles(
                 .size(target)
                 .left(hit.left())
                 .top(hit.top())
-                .flex()
-                .justify_center()
-                .items_center()
+                .on_click(click)
+                .on_mouse_down(MouseButton::Right, menu)
                 .child(
-                    div()
-                        .size(S + XS)
+                    kit::placed(div(), shown - hit.origin)
                         .rounded_full()
                         .bg(colors().accent)
                         .border(theme::FOCUS_WIDTH)
@@ -1709,7 +1737,7 @@ mod tests {
                     let at = format!("{gap} {dy} {side:?} {other:?} {view:?}");
                     for blocks in [false, true] {
                         let blocked = |hit: &Rect| blocks && words.intersects(hit);
-                        let targets = end_targets(&route, view, blocked, None);
+                        let targets = end_targets(&route, &ON_DOT, view, blocked, None);
                         for target in targets.into_iter().flatten() {
                             let least = theme::MIN_TARGET - px(0.1);
                             assert!(target.size.width >= least && target.size.height >= least);
