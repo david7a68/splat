@@ -348,10 +348,18 @@ fn canvas_layout() {
             shell.expect_contains("Goes home?");
             let reach = shell.expect_unclipped("Canvas card Fallow Reach");
             let tip = point(reach.left() - FOCUS_WIDTH, reach.center().y);
-            let head = gpui::Bounds::centered_at(tip - point(S / 2., px(0.)), gpui::size(S, S * 2.));
+            let head =
+                gpui::Bounds::centered_at(tip - point(S / 2., px(0.)), gpui::size(S, S * 2.));
             let words = shell.expect_text("Goes home?".into());
-            assert!(!words.intersects(&head), "read the direction at Fit: {words:?} over {head:?}");
-            assert!(shell.expect_unclipped("Mara Venn → Fallow Reach, Goes home?").contains(&words.center()));
+            assert!(
+                !words.intersects(&head),
+                "read the direction at Fit: {words:?} over {head:?}"
+            );
+            assert!(
+                shell
+                    .expect_unclipped("Mara Venn → Fallow Reach, Goes home?")
+                    .contains(&words.center())
+            );
             if shell.size().width >= px(1920.) {
                 short_arrow(shell, "Mara Venn → Fallow Reach", false);
                 shell.click_at(midpoint);
@@ -1595,7 +1603,10 @@ fn obsidian_canvas_layout() {
                     shell.expect_unclipped("Clues 2");
                     let menu = probe::layout::menu_bounds().expect("Find a card is open");
                     assert_eq!(shell.expect_unclipped("Canvas text right"), clue);
-                    assert!(!menu.intersects(&clue), "compare the selected clue at {clue:?} with the list at {menu:?}");
+                    assert!(
+                        !menu.intersects(&clue),
+                        "compare the selected clue at {clue:?} with the list at {menu:?}"
+                    );
                     shell.capture_step("world-canvas-obsidian__compare-right");
                     shell.press("escape");
                 }
@@ -1932,6 +1943,13 @@ fn note_actions(shell: &mut Shell) {
                 assert_eq!(probe::focused().unwrap().0, shell.expect_unclipped(title));
                 if width == 140 {
                     clear(shell, name);
+                    let handle = shell.expect_unclipped(title);
+                    let words = shell.expect_text(Query::under("canvas-header-mara", name));
+                    assert!(
+                        words.left() >= handle.left() + FOCUS_WIDTH
+                            && words.right() <= handle.right() - FOCUS_WIDTH,
+                        "the compact title stays inside its ring: {words:?} in {handle:?}"
+                    );
                     if present {
                         shell.capture_step(if session {
                             "session-canvas__selected"
@@ -1942,6 +1960,22 @@ fn note_actions(shell: &mut Shell) {
                     shell.press("shift-f10 escape");
                     shell.expect_focus(title);
                     clear(shell, name);
+                    if session && present {
+                        let card = shell.expect_unclipped("Canvas card Mara Venn");
+                        let area = shell.expect_unclipped("Canvas area");
+                        shell.click("Find a card");
+                        shell.expect_unclipped("Find by name, type or file");
+                        let menu = probe::layout::menu_bounds().expect("the open card list");
+                        assert_eq!(shell.expect_unclipped("Canvas card Mara Venn"), card);
+                        assert!(
+                            !menu.intersects(&card)
+                                || area.right() - card.right()
+                                    < menu.size.width + S + SCROLL_BAR_WIDTH,
+                            "leave the selected card clear when the list fits beside it: {menu:?} {card:?} {area:?}"
+                        );
+                        shell.capture_step("session-canvas__compare-card");
+                        shell.press("escape");
+                    }
                     if session && !present {
                         // Drag the outer grips to the limits of the viewport. The card's
                         // inner bounds leave out its border and the parts of the grips outside it.
@@ -1963,6 +1997,11 @@ fn note_actions(shell: &mut Shell) {
                         for part in [0.5, 1.] {
                             shell.mouse(MouseInput::Move, from + shift * part, exact);
                         }
+                        assert!(
+                            (grips(shell) - corner).magnitude() <= 1.,
+                            "the grips follow the drag before release"
+                        );
+                        shell.capture_step("session-canvas__moving-corner");
                         shell.mouse(MouseInput::Up, from + shift, exact);
                         shell.press("shift-f10 escape");
                         shell.expect_focus(title);
@@ -4575,7 +4614,11 @@ fn selected_cards_move_and_leave_together() {
         shell.click_starting(zoom);
         for (line, other, label) in [
             ("Old quay → The council vote, Stays", "Old quay", "stays"),
-            ("The council vote → Fallow Reach, Visits", "Fallow Reach", "visits"),
+            (
+                "The council vote → Fallow Reach, Visits",
+                "Fallow Reach",
+                "visits",
+            ),
         ] {
             let at = shell.expect_unclipped(line).center();
             hover(&mut shell, at);
@@ -4586,13 +4629,26 @@ fn selected_cards_move_and_leave_together() {
                     hover(&mut shell, away);
                     shell.expect_unclipped("Edit label");
                 }
-                let picture = shell.capture_pixels(&format!("world-canvas__{label}-{}-{state}__1200x800", if zoom == "Fit" { "fit" } else { "actual" }));
-                for name in ["Old quay", "The council vote", "Fallow Reach", "The missing cargo"] {
-                    let card = shell.expect_bounds(&format!("Canvas card {name}"), "a visible border");
+                let picture = shell.capture_pixels(&format!(
+                    "world-canvas__{label}-{}-{state}__1200x800",
+                    if zoom == "Fit" { "fit" } else { "actual" }
+                ));
+                for name in [
+                    "Old quay",
+                    "The council vote",
+                    "Fallow Reach",
+                    "The missing cargo",
+                ] {
+                    let card =
+                        shell.expect_bounds(&format!("Canvas card {name}"), "a visible border");
                     let top = card.origin + point(card.size.width / 4., px(0.));
                     let sample = gpui::Bounds::centered_at(top, gpui::size(S, S));
                     let lit = shell.paints(&picture, sample, crate::gui::theme::colors().accent);
-                    assert_eq!(lit, name == other || name == "The council vote", "{zoom} {line} {state} at {name}");
+                    assert_eq!(
+                        lit,
+                        name == other || name == "The council vote",
+                        "{zoom} {line} {state} at {name}"
+                    );
                 }
             }
             shell.press("escape");
@@ -6361,8 +6417,10 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.expect_unclipped("Canvas card Bridge toll");
     let title = shell.expect_unclipped("Card Old quay");
     let words = shell.expect_text(Query::under("canvas-header-quay", "Old quay"));
-    assert!(words.left() >= title.left() + FOCUS_WIDTH && words.right() <= title.right() - FOCUS_WIDTH,
-        "the focus ring must leave the compact title clear: {words:?} in {title:?}");
+    assert!(
+        words.left() >= title.left() + FOCUS_WIDTH && words.right() <= title.right() - FOCUS_WIDTH,
+        "the focus ring must leave the compact title clear: {words:?} in {title:?}"
+    );
     shell.capture("world-canvas__zoom__1200x800");
     shell.click("Add note");
     shell.press("escape");
