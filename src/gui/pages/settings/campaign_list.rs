@@ -424,7 +424,7 @@ pub(crate) fn name(
         }))
         .on_enter(end(true))
         .on_escape(end(false))
-        .on_blur(kit::on_window_act(cx, |root, window, cx| {
+        .on_blur(kit::on_window_act(cx, move |root, window, cx| {
             if window.is_window_active() {
                 save_name(root, owner, false);
                 cx.notify();
