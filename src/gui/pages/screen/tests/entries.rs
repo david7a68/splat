@@ -47,6 +47,8 @@ fn world(name: &str, window: (f32, f32)) -> Shell {
     shell
 }
 
+const CHANGED: &str = "DM screen.json changed outside Splat. Your last change was not saved.";
+
 #[test]
 fn entry_tabs_show_replace_and_close_their_pins() {
     let mut shell = world("screen-entries", SIZES[1]);
@@ -110,6 +112,32 @@ fn entry_tabs_show_replace_and_close_their_pins() {
     shell.expect_tab("Wolf", "the same tab stays selected");
     shell.click("Undo replace “Wolf”");
     file.expect_bytes(&original, "Undo gives the exact bytes back");
+
+    shell.type_in("Replace entry", "wolf");
+    let updated = entries_screen(&pins, 6, 9);
+    fs::write(&file.0, &updated).unwrap();
+    shell.press("enter");
+    file.expect_bytes(
+        updated.as_bytes(),
+        "the replacement waited for the new layout",
+    );
+    shell.expect_focus("Search for a replacement entry");
+    shell.expect_words(CHANGED);
+    shell.press("enter");
+    file.expect_pins(
+        &["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],
+        "the same replacement after sync",
+    );
+    shell.click("Undo replace “Wolf”");
+    file.expect_bytes(updated.as_bytes(), "Undo keeps the new tile height");
+
+    shell.type_in("Replace entry", "wolf");
+    let removed = entries_screen(&pins[..2], 6, 9);
+    fs::write(&file.0, &removed).unwrap();
+    shell.press("enter");
+    shell.expect_no_target("Search for a replacement entry", "the tab is gone");
+    shell.expect_words(CHANGED);
+    file.expect_bytes(removed.as_bytes(), "no other tab was replaced");
 
     // A pin on a narrow tile: remove it, and its result stands in the page's footer.
     show(&mut shell, &pins, 3, 3);
@@ -573,6 +601,24 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     shell.capture("screen-entries-search__01-pinned__1920x1080");
     shell.click(&undo);
     file.expect_bytes(&held, "the pin's Undo");
+
+    // The write discovers the change before the next file poll.
+    shell.press("alt-1 alt-n");
+    shell.type_text("goblin");
+    shell.press("down");
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    let updated = entries_screen(&pins, 4, 7);
+    fs::write(&file.0, &updated).unwrap();
+    shell.press("enter");
+    file.expect_bytes(updated.as_bytes(), "the new layout stays");
+    shell.expect_focus("Search entries to pin");
+    shell.expect_words(CHANGED);
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    shell.press("enter");
+    file.expect_pins(&["Goblin Boss", "Setting", "Goblin Minion"], "the retry");
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    file.expect_bytes(updated.as_bytes(), "Undo keeps the new tile height");
 
     // A later change of another object stays through the Undo of a remove.
     remove_tab(&mut shell, "Goblin Boss");

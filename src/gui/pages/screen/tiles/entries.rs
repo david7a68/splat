@@ -1,6 +1,7 @@
 //! A pinned entry in its reader, and the search that pins one.
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
+use crate::design::memo::Revision;
 use crate::gui::pages::{party, reader::entry, world};
 use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -21,7 +22,7 @@ pub(crate) const MORE_THAN_ONE: &str = "In more than one file";
 
 enum Refusal {
     Entry(String),
-    Grid(String),
+    Grid(Revision, String),
 }
 
 #[derive(Default)]
@@ -38,6 +39,11 @@ pub(crate) struct Search {
 }
 
 impl Search {
+    /// A refusal belongs to the layout the write just read. A later layout ends the search.
+    pub(crate) fn refused_on(&self, revision: Revision) -> bool {
+        matches!(self.refused, Some(Refusal::Grid(at, _)) if at == revision)
+    }
+
     pub(crate) fn new(replaces: Option<(TabKey, Kind)>) -> Self {
         Self {
             replaces,
@@ -133,7 +139,7 @@ impl Search {
             )
         } else {
             match self.refused.as_ref()? {
-                Refusal::Entry(why) | Refusal::Grid(why) => why.clone(),
+                Refusal::Entry(why) | Refusal::Grid(_, why) => why.clone(),
             }
         };
         Some(kit::Message::new(kit::Tone::Error, why))
@@ -604,8 +610,26 @@ pub(crate) fn finish_pin(
     match result {
         Ok(tile) => tile,
         Err(why) => {
+            let screen = &root.app.screen;
+            if let Some(key) = search {
+                let replace = root
+                    .pages
+                    .screen
+                    .tile_if(key)
+                    .and_then(|tile| tile.tabs.search.as_ref())
+                    .and_then(|search| search.replaces.as_ref());
+                if screen.tile(key).is_none()
+                    || replace.is_some_and(|(tab, was)| {
+                        screen.tab(tab).is_none_or(|now| now.kind != *was)
+                    })
+                {
+                    super::super::refuse(root, why);
+                    return None;
+                }
+            }
+            let revision = screen.revision();
             if let Some(search) = search_at(root, search, cx) {
-                search.refuse(index, id, Some(Refusal::Grid(why)));
+                search.refuse(index, id, Some(Refusal::Grid(revision, why)));
             }
             None
         }

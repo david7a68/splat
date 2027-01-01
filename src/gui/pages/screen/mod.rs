@@ -285,7 +285,9 @@ fn follow(root: &mut SplatRoot) {
     }
     loaded.tiles.retain(|key, _| screen.tile(key).is_some());
     for tile in loaded.tiles.values_mut() {
-        tile.tabs.search = None;
+        tile.tabs
+            .search
+            .take_if(|search| !search.refused_on(revision));
     }
     let gone = loaded.tabs.extract_if(|key, _| screen.tab(key).is_none());
     let mut gone: Vec<_> = gone.map(|(key, _)| key).collect();
