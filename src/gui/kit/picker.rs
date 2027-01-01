@@ -1198,7 +1198,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         RowForm::Line | RowForm::TwoLines | RowForm::Command
                     );
                 let after = if whole_list {
-                    choices.row_height() * (layout.count() - row - 1) as f32
+                    let rows = choices.row_height() * (layout.count() - row - 1) as f32;
+                    // Title hints on both input paths must also clear the list and popup edges.
+                    match choices.form {
+                        RowForm::Wide | RowForm::Stacked => {
+                            rows + FOCUS_WIDTH + super::menu::frame_inset()
+                        }
+                        _ => rows,
+                    }
                 } else {
                     Pixels::ZERO
                 };

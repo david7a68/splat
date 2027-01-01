@@ -104,7 +104,8 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
             "Bridge Ambush".to_owned(),
             Some(Detail::Path("Encounters/South/Bridge Ambush.md".into())),
         ),
-        // In Rematch, search for “river crossing”. Hover or arrow to a name and check both round counts.
+        // In Rematch, search for “river crossing”. Hover or arrow to a name.
+        // Both round counts and the bottom frame stay clear of the hint.
         4 | 5 => {
             let side = if key == 4 { "east" } else { "west" };
             (
