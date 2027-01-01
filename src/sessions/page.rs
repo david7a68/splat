@@ -591,14 +591,16 @@ impl Sessions {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
         self.read_templates();
-        // The first read of the campaign file or the folder failed. Open as usual once it works.
+        // Resume the same Scene as on a successful first scan, unless the DM moved on.
         if recovered
             && self.selected.is_none()
             && self.form.is_none()
             && self.edited_files().next().is_none()
-            && let Some(id) = self.opens_with()
         {
-            self.select(Some(id));
+            self.resume_scene();
+            if self.selected.is_none() {
+                self.select(self.opens_with());
+            }
         }
     }
 
@@ -4028,6 +4030,41 @@ mod tests {
         };
         scene(&mut sessions, first.id, "Meet the guide");
         sessions.refresh();
+        assert_eq!(sessions.opens_with(), Some(second.id));
+        let mut copy = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut copy);
+        let folder = first.path.parent().unwrap();
+        let away = folder.with_file_name("Away");
+        let before = fs::read(&first.path).unwrap();
+        for choose_other in [false, true] {
+            fs::rename(folder, &away).unwrap();
+            let mut offline = restart(&mut copy, &a);
+            assert!(offline.folder_missing());
+            assert_eq!(offline.lost_scene(first.id), Some("Meet the guide"));
+            offline.recover(&mut copy);
+            if choose_other {
+                offline.open(second.id);
+            }
+            fs::rename(&away, folder).unwrap();
+            offline.check_files();
+            offline.poll(&ctx, Some(&a), &mut Book::default());
+            offline.recover(&mut copy);
+            if choose_other {
+                assert_eq!(offline.gv_selected(), Some(second.id));
+                assert!(offline.scene_field().is_none());
+                offline.open(first.id);
+            }
+            assert_eq!(
+                offline.gv_selected(),
+                Some(first.id),
+                "resume the active Scene"
+            );
+            if !choose_other {
+                assert!(offline.agenda, "open Events for the recovered Scene");
+            }
+            assert_eq!(offline.scene_field(), Some((first.id, "Meet the guide")));
+            assert_eq!(fs::read(&first.path).unwrap(), before);
+        }
         sessions.open(second.id);
         scene(&mut sessions, second.id, "Cross the pass");
         sessions.gv_edit_details();

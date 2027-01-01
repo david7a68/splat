@@ -1167,9 +1167,16 @@ impl SceneDrafts {
         self.words.iter().map(|(id, words)| (*id, &**words))
     }
 
-    pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
+    pub(super) fn restore(
+        &mut self,
+        active: Option<(Uuid, String)>,
+        words: BTreeMap<Uuid, String>,
+    ) {
         self.words = words;
-        self.select(session);
+        self.open = active.map(|(id, words)| {
+            self.words.insert(id, words);
+            id
+        });
     }
 
     pub(super) fn backup(&self) -> Option<SceneBackup<'_>> {

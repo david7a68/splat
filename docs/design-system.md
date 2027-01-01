@@ -4988,7 +4988,9 @@ When the folder disappears with the note, name the folder to restore. Keep the d
 **Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
 writing. If it changed, show the two versions for a choice. Only the same campaign
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
-no sessions from the previous campaign. Open the usual session when the folder becomes readable.
+no sessions from the previous campaign. When the folder becomes readable, return to the active
+Scene if its session is available. Otherwise open the usual session. Keep a choice the DM has
+already made and leave the Scene for the DM to add.
 Show the file warnings that still apply after the next successful scan.
 If Splat could not save the default setting before the first scan, show `Session folder not saved`
 and retry on the next file check without writing the setting. If a scan finds no sessions but
