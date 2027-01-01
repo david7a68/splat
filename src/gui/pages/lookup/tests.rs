@@ -388,10 +388,13 @@ fn a_search_by_keys_and_the_way_back() {
     shell.expect_unclipped("Generate NPC");
     shell.screen_reader();
     let file = &opened.as_ref().unwrap().path;
+    let bounds = shell.expect_unclipped("id:lookup-recent-0");
+    assert!(
+        shell.drawn_in(bounds).contains(file.as_str()),
+        "show the chosen Ash Wolf file"
+    );
     let wolf = shell.target_starting(&format!("Ash Wolf · {file} · "));
     shell.accessible("ListBoxOption", &wolf);
-    let bounds = shell.expect_unclipped(&wolf);
-    assert!(shell.drawn_in(bounds).contains(file.as_str()));
     shell.capture("run-lookup__06-recent-after-a-restart__1200x800");
     // The search passes its arrows and Enter to Recent.
     shell.press("ctrl-k down");

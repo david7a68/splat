@@ -6169,10 +6169,10 @@ fn a_log_draft_waits_for_the_files_that_share_its_note_id() {
                     let lookup = &app.lookup;
                     assert_eq!(lookup.entry_to_open().unwrap().file, open);
                     assert_eq!(lookup.recent_to_keep(), recent);
-                    let row = lookup
-                        .here
-                        .highlight
-                        .expect("Check copies marks the open file");
+                    let row = (0..lookup.result_count())
+                        .find(|&row| lookup.result_row(row).unwrap().file.as_ref() == Some(&open))
+                        .expect("the open file is among the results");
+                    assert_eq!(lookup.here.highlight, Some(row), "mark the open copy");
                     let marked = lookup.result_row(row).unwrap();
                     assert!(marked.selected);
                     assert_eq!(marked.file.as_ref(), Some(&open));

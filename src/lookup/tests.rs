@@ -2553,11 +2553,12 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
     // A link should reveal the exact heading again after the index changes.
     let at = lookup.index().unwrap().at_path("Gate.md").unwrap();
     let before = lookup.visit().unwrap();
+    let row = lookup.here.highlight.unwrap();
     let link = lookup.reader.go(at, Some("Floodgate".into())).unwrap();
     lookup.follow_nav(link);
     lookup.open_results();
     let marked = |lookup: &Lookup| {
-        let row = lookup.here.highlight.expect("the linked heading");
+        assert_eq!(lookup.here.highlight, Some(row), "the linked heading");
         let file = lookup.result_row(row).unwrap().file.unwrap();
         assert_eq!(file.heading.as_deref(), Some("Floodgate"));
         assert!(!lookup.has_found_row(), "a link did not accept the search");
@@ -3881,7 +3882,7 @@ fn a_moved_note_has_one_place_in_recent() {
     }
     let old = lookup.recent_to_keep();
     let id = lookup.current_id().unwrap();
-    std::fs::create_dir(dir.path().join("NPCs")).unwrap();
+    std::fs::create_dir_all(dir.path().join("NPCs")).unwrap();
     let moved = "NPCs/Harper.md";
     std::fs::rename(dir.path().join("Harper.md"), dir.path().join(moved)).unwrap();
     lookup.take_index(load(&campaign));
@@ -3904,6 +3905,7 @@ fn a_moved_note_has_one_place_in_recent() {
     );
     // The UI state can also contain a visit from before the move.
     lookup.restore_recent(&old);
+    open(&mut lookup, "Pier.md");
     lookup.search_for("Harper");
     assert!(lookup.accept_search());
     open(&mut lookup, "Pier.md");
