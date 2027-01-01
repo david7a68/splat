@@ -22,6 +22,11 @@ pub struct Shown {
     print: Option<Print>,
 }
 
+enum DeleteTarget<'a> {
+    Listed(&'a Shown),
+    RestoredGroup(Uuid, &'a Doc<Team>),
+}
+
 enum Created {
     Encounter,
     Group(Option<Box<Doc<Team>>>),
@@ -1099,17 +1104,17 @@ impl Encounters {
         Ok(())
     }
 
-    fn read_shown(&mut self, shown: &Shown) -> Result<(Campaign, &Snapshot), String> {
+    fn read_destination(&mut self, path: &str) -> Result<(Campaign, &Snapshot), String> {
         let active = self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        snapshot.check_destination(&shown.path)?;
+        snapshot.check_destination(path)?;
         Ok((active, snapshot))
     }
 
     /// A saved fight can arrive after the menu opens or after Undo. Reading
     /// the campaign alone can reuse the old list when no note changed.
     fn check_delete(&mut self, shown: &Shown) -> Result<Campaign, String> {
-        let (active, _) = self.read_shown(shown)?;
+        let (active, _) = self.read_destination(&shown.path)?;
         self.read_runs_again(&active);
         self.check_in_use(shown.id, &shown.name)?;
         Ok(active)
@@ -1147,7 +1152,7 @@ impl Encounters {
                     }
                     world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 } else {
-                    act = world.delete_again(&shown, &act)?;
+                    act = world.delete_again(DeleteTarget::Listed(&shown), &act)?;
                     history = world.take_deleted_history(shown.id);
                 }
                 world.read_after_write();
@@ -1160,11 +1165,31 @@ impl Encounters {
 
     /// A permanent deletion was approved for one attempt only. Ask again
     /// through the normal Delete command if the disk still has no Trash.
-    fn delete_again(&mut self, shown: &Shown, note: &DeletedNote) -> Result<DeletedNote, String> {
-        let active = self.check_delete(shown)?;
-        self.check_plan(shown.id, &shown.name, &shown.path)?;
+    fn delete_again(
+        &mut self,
+        target: DeleteTarget<'_>,
+        note: &DeletedNote,
+    ) -> Result<DeletedNote, String> {
+        let (active, id, name, path) = match target {
+            DeleteTarget::Listed(shown) => (
+                self.check_delete(shown)?,
+                shown.id,
+                &shown.name,
+                &shown.path,
+            ),
+            DeleteTarget::RestoredGroup(owner, group) => {
+                let (active, _) = self.read_destination(&group.path)?;
+                self.read_runs_again(&active);
+                // Undo restored this draft. Only a later edit prevents its removal.
+                self.check_restored_group(owner, group)?;
+                let name = &group.saved_form().name;
+                self.check_saved_fights(group.id, name)?;
+                (active, group.id, name, &group.path)
+            }
+        };
+        self.check_plan(id, name, path)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let (id, path) = (shown.id, shown.path.as_str());
+        let path = path.as_str();
         let files = disk::Files::new(&active.path, snapshot)?;
         if let Some(other) = files.claiming(id).iter().find(|other| *other != path) {
             return Err(format!("{other} also uses the identity of {path}."));
@@ -1220,9 +1245,7 @@ impl Encounters {
                     world.read_after_write();
                     world.restore_deleted_group(owner, restored, &order);
                 } else {
-                    world.read_now()?;
-                    world.check_restored_group(owner, &group)?;
-                    note = world.delete_again(id, &group.path, &note)?;
+                    note = world.delete_again(DeleteTarget::RestoredGroup(owner, &group), &note)?;
                     world.take_deleted_history(id);
                     world.read_after_write();
                 }
@@ -1249,7 +1272,7 @@ impl Encounters {
     }
 
     fn duplicate(&mut self, shown: &Shown) -> Result<(), String> {
-        let (campaign, snapshot) = self.read_shown(shown)?;
+        let (campaign, snapshot) = self.read_destination(&shown.path)?;
         let active = &campaign;
         let text = disk::read(&active.path, &shown.path)?.unwrap_or_default();
         if shown.print != Some(Print::of(text.as_bytes())) {
@@ -1311,6 +1334,10 @@ impl Encounters {
         if self.has_draft(id) {
             return Err(creature::unsaved(name));
         }
+        self.check_saved_fights(id, name)
+    }
+
+    fn check_saved_fights(&self, id: Uuid, name: &str) -> Result<(), String> {
         if self.saved_runs().any_of(id) {
             return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
         }
