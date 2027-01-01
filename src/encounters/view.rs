@@ -1,6 +1,7 @@
 //! What the open editors show around their rows.
 
 use super::*;
+use crate::design::PendingCount;
 use crate::difficulty::Difficulty;
 use crate::loot_editor::Roll;
 use splat_content_ui::roster::GroupXp;
@@ -13,6 +14,8 @@ pub(super) struct LootFields {
     next: usize,
     choice: Option<Roll>,
     removed: Option<usize>,
+    /// While the draft holds rejected words, Escape can restore this list’s last number.
+    accepted_quantity: Option<i64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -316,6 +319,34 @@ impl Encounters {
             .numbers
             .iter()
             .position(|n| *n == number)
+    }
+
+    pub fn loot_quantity(&mut self, key: &str) -> PendingCount {
+        let mut count = PendingCount::default();
+        if let Some(typed) = self.typed(key, "quantity").and_then(crate::loot_editor::quantity) {
+            if typed.is_err()
+                && let Some(n) = self.loot_fields(key).and_then(|fields| fields.accepted_quantity)
+            {
+                count = PendingCount::new(n);
+            }
+            count.review(&typed);
+        }
+        count
+    }
+
+    /// A pending quantity is no history step. The draft keeps the latest input, even when
+    /// rejected. The number underneath it stays with the list while the editor is parked.
+    pub fn set_loot_quantity(&mut self, key: &str, next: &Result<i64, String>) {
+        let previous = next.is_err().then(|| self.loot_quantity(key).field().0);
+        let Some(fields) = self.loot_fields(key) else {
+            return;
+        };
+        fields.accepted_quantity = previous;
+        let words = match next {
+            Ok(1) => None,
+            _ => serde_json::to_string(next).ok(),
+        };
+        self.set_typed(key, "quantity", words);
     }
 
     pub fn loot_roll(&mut self, key: &str) -> Option<Roll> {

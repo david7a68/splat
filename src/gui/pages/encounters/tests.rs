@@ -5540,6 +5540,14 @@ fn the_encounters_loot_list() {
     shell.expect_clipboard("0", "Undo keeps the rejection on the second line");
     shell.click(&format!("Remove the encounter loot line {}", at + 1));
     shell.type_in("Add loot to the encounter", "a painted token");
+    shell.replace_in("loot quantity", "5");
+    shell.press("enter ctrl-a backspace");
+    shell.expect_words("Enter a whole number.");
+    shell.press("escape");
+    shell.click("Add as text");
+    assert_eq!(loot(&mut shell).last().unwrap(), "5× a painted token");
+    shell.click("Undo add loot");
+    shell.type_in("Add loot to the encounter", "a painted token");
     shell.replace_in(&quantity, "many");
     shell.replace_in("loot quantity", "several");
     shell = shell.reopen("run-loot");
@@ -5710,6 +5718,9 @@ fn loot_names_the_row_of_each_creature_with_the_same_name() {
         shell.expect_words(&format!("Items for {owner}"));
         shell.type_in(&format!("Add loot to {owner}"), "Veilglass");
         shell.click("Increase loot quantity");
+        shell.replace_in("loot quantity", "");
+        shell.expect_words("Enter a whole number.");
+        shell.press("escape");
         shell.click(&format!("Add Veilglass Lantern to {owner}"));
         shell.expect_contains(&format!("Added “2× Veilglass Lantern” to {owner}."));
         let added = shell.read_app(|app| app.encounters.loot(key));
@@ -9005,6 +9016,12 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.click(Query::menu(ASK));
     shell.expect_focus("Add to Shrine of Cinders");
     shell.replace_in("How many", "3");
+    shell.press("enter ctrl-a backspace");
+    shell.expect_words("Enter a whole number.");
+    shell.press("escape");
+    shell.expect_focus("How many");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("3", "Escape restores the dialog count and leaves the choice open");
     shell.capture("creature-to-encounter__01-ask-in-lookup__1200x800");
     shell.click("Add to Shrine of Cinders");
     assert_eq!(counts(&mut shell, SHRINE), [3]);
@@ -9137,6 +9154,10 @@ fn start_with_three_and_add_one_more_in_setup() {
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Aboleth"));
         let aboleth = shell.read_app(|app| app.lookup.current_id().unwrap());
         shell.replace_in("How many to fight", "3");
+        shell.press("enter ctrl-a backspace");
+        shell.expect_words("Enter a whole number.");
+        shell.press("escape");
+        shell.expect_unclipped("Start a fight with 3 × Aboleth");
         shell.capture(&format!("creature-count__01-reader__{width}x{height}"));
         shell.click("Start a fight with 3 × Aboleth");
         assert_eq!(shell.page(), Page::Run);

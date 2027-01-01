@@ -43,7 +43,6 @@ pub(crate) struct State {
 
 /// What the DM typed or rolled and did not add yet. The draft keeps it under these names.
 const LOOT: &str = "loot";
-const QUANTITY: &str = "quantity";
 
 impl State {
     pub(super) fn close(&mut self) {
@@ -120,10 +119,8 @@ impl List {
         root.app.encounters.set_loot_roll(&self.key, roll);
     }
 
-    /// How many of the typed item, or the words that the stepper rejected.
-    fn quantity(&self, root: &SplatRoot) -> Result<i64, String> {
-        let kept = root.app.encounters.typed(&self.key, QUANTITY);
-        kept.and_then(loot_editor::quantity).unwrap_or(Ok(1))
+    fn quantity(&self, root: &mut SplatRoot) -> Option<i64> {
+        root.app.encounters.loot_quantity(&self.key).current()
     }
 
     fn typed(&self, root: &SplatRoot) -> String {
@@ -690,7 +687,7 @@ fn suggestions(
 /// Add a suggested line, or the typed words.
 pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
     let typed = list.typed(root).trim().to_owned();
-    let Ok(count) = list.quantity(root) else {
+    let Some(count) = list.quantity(root) else {
         return;
     };
     let state = list.state(root);
@@ -709,26 +706,23 @@ pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) 
     }
     if list.add(root, vec![Reward::new(&line).line(count as u32)], None) {
         root.app.encounters.set_typed(&list.key, LOOT, None);
-        root.app.encounters.set_typed(&list.key, QUANTITY, None);
+        root.app.encounters.set_loot_quantity(&list.key, &Ok(1));
         list.state(root).turn(0);
     }
 }
 
 /// `enter`: the field has the keyboard, and Enter adds its words.
 fn quantity(root: &mut SplatRoot, list: &List, enter: bool, cx: &mut Context<SplatRoot>) -> Div {
-    let quantity = list.quantity(root);
-    let (quantity, wrong) = (*quantity.as_ref().unwrap_or(&1), quantity.err());
-    let blocked = wrong.as_ref().map(|_| "Correct the count first.");
+    let count = root.app.encounters.loot_quantity(&list.key);
+    let (quantity, wrong) = count.field();
+    let blocked = wrong.map(|_| "Correct the count first.");
     let review = list.edit(cx, |root, list, number: &Result<i64, String>| {
-        let kept = (*number != Ok(1)).then(|| serde_json::to_string(number).ok());
-        let page = &mut root.app.encounters;
-        // These words change nothing until the DM adds them: the older steps stay for Ctrl+Z.
-        page.set_typed(&list.key, QUANTITY, kept.flatten());
+        root.app.encounters.set_loot_quantity(&list.key, number);
     });
     let (id, most) = (list.id("quantity"), i64::from(MAX_QTY));
     let stepper = kit::Stepper::new(id, "loot quantity", quantity, 1..=most)
         .well(XXL + L + S)
-        .review(wrong.as_deref(), review);
+        .review(wrong, review);
     let empty = list.typed(root).trim().is_empty();
     let manual = kit::Button::quiet(list.id("manual"), "Add as text")
         .key_when("Enter", enter && !empty)
@@ -786,8 +780,8 @@ fn items(
         let open = shown && (active.is_some() || !list.state(root).closed);
         if mode == Mode::Quick {
             let count = list.quantity(root);
-            let blocked = count.is_err().then_some("Correct the count first.");
-            if count != Ok(1) || !typed.trim().is_empty() {
+            let blocked = count.is_none().then_some("Correct the count first.");
+            if count != Some(1) || !typed.trim().is_empty() {
                 below = below.child(quantity(root, list, listens && active.is_none(), cx));
             }
             below = below.children(list.state(root).reason.clone().map(kit::secondary_text));
@@ -951,8 +945,8 @@ fn all_items(
     }
     let blocked = list
         .quantity(root)
-        .err()
-        .map(|_| "Correct the count first.");
+        .is_none()
+        .then_some("Correct the count first.");
     let count = rows.len();
     let selected = keys.active(root);
     let state = list.state(root);

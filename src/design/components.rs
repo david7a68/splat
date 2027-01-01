@@ -88,6 +88,41 @@ pub fn fraction(current: impl std::fmt::Display, maximum: impl std::fmt::Display
     format!("{current}/{maximum}")
 }
 
+/// A count awaiting confirmation. Rejected words block submission and leave the last number for Escape.
+#[derive(Clone)]
+pub struct PendingCount {
+    accepted: i64,
+    rejected: Option<String>,
+}
+
+impl Default for PendingCount {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl PendingCount {
+    pub fn new(accepted: i64) -> Self {
+        Self { accepted, rejected: None }
+    }
+
+    pub fn review(&mut self, next: &Result<i64, String>) {
+        if let Ok(n) = next {
+            self.accepted = *n;
+        }
+        self.rejected = next.as_ref().err().cloned();
+    }
+
+    pub fn current(&self) -> Option<i64> {
+        self.rejected.is_none().then_some(self.accepted)
+    }
+
+    /// The value to restore and the words to show in its place.
+    pub fn field(&self) -> (i64, Option<&str>) {
+        (self.accepted, self.rejected.as_deref())
+    }
+}
+
 /// A whole number as the DM types it or as [`signed`] writes it: `−3`, `-3`, `+2`, ` 2 `.
 pub fn parse_signed(text: &str) -> Option<i64> {
     text.trim().replace('\u{2212}', "-").parse().ok()

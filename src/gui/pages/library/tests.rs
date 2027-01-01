@@ -9127,6 +9127,10 @@ fn comparing_creatures_keeps_each_readers_count() {
     shell.replace_in(field("library-page"), "3");
     shell.replace_in(field("lookup-panel"), "2");
     assert_eq!(values(&mut shell), (Some(3), Some(2)));
+    shell.replace_in(field("library-page"), "");
+    assert_eq!(values(&mut shell), (None, Some(2)));
+    shell.press("escape");
+    assert_eq!(values(&mut shell), (Some(3), Some(2)));
     shell.capture("library-counts__01-comparing__1920x1080");
     shell.expect_unclipped("Start a fight with 3 × Cinder Wolf");
     shell.expect_unclipped("Start a fight with 2 × Aboleth");

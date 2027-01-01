@@ -138,6 +138,8 @@ impl Stepper {
         self
     }
 
+    /// Keep the accepted number while reporting every edit. A rejected number takes Escape
+    /// before a surrounding dialog unless the caller handles Escape.
     pub fn review(
         mut self,
         rejected: Option<&str>,
@@ -242,6 +244,7 @@ impl RenderOnce for Stepper {
         // With nothing to put back, Escape is for the panel or the page around the field.
         let puts_back =
             entry.read(cx).typed.is_some() || field.on_escape.is_some() || field.in_layer;
+        let rejected = matches!(kept, Some(Some(_))) && field.on_escape.is_none() && !field.in_layer;
         let typing = entry.clone();
         let limits = range.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
@@ -320,6 +323,7 @@ impl RenderOnce for Stepper {
         let (enter, leave, save, cancel) = (edit.clone(), edit.clone(), edit.clone(), edit);
         let well = TextField::new(child("well"), words)
             .number()
+            .when(rejected, TextField::rejected_number)
             .name(field.name.clone())
             .warning(warning.clone())
             .width(field.well)
