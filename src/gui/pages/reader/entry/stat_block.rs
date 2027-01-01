@@ -3,6 +3,7 @@
 use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
 use super::{Out, combat};
 use crate::design::signed;
+use crate::encounter_run::effect::ActionPlace;
 use crate::gui::kit;
 use crate::gui::kit::action_tile;
 use crate::gui::theme::{Density, L, S, Type, TypeExt, XL, XS, colors};
@@ -26,8 +27,8 @@ pub(super) struct Prose(Vec<Step>);
 
 enum Step {
     /// The paragraph of the note, and the roll in it.
-    Action(String, Action),
-    Paragraph(SharedString),
+    Action(String, Box<Action>, Option<String>),
+    Paragraph(SharedString, Option<String>),
     List {
         words: String,
         paragraph: String,
@@ -38,7 +39,11 @@ enum Step {
 }
 
 impl Prose {
-    pub(super) fn new(body: &str, text: &str) -> Self {
+    pub(super) fn new(
+        body: &str,
+        text: &str,
+        places: &std::collections::HashMap<&str, ActionPlace>,
+    ) -> Self {
         let all = plain::actions_of(body);
         let text = &*splat::content::written::shown(text);
         let here = plain::actions_of(text);
@@ -59,12 +64,24 @@ impl Prose {
                 }
                 steps.extend(spellcasting.take().map(Step::Rest));
             }
+            let counter = if paragraph
+                .replace('*', "")
+                .starts_with("Legendary Action Uses:")
+            {
+                Some("legendary".to_owned())
+            } else {
+                places.get(paragraph).map(|place| place.source())
+            };
             if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
                 let action = (plain::place_of(&all, chip), chip.clone());
-                steps.push(Step::Action(paragraph.to_owned(), action));
+                steps.push(Step::Action(
+                    paragraph.to_owned(),
+                    Box::new(action),
+                    counter,
+                ));
                 continue;
             }
-            steps.push(Step::Paragraph(super::prose_text(paragraph)));
+            steps.push(Step::Paragraph(super::prose_text(paragraph), counter));
             if spells::spellcasting(paragraph) {
                 spellcasting = Some(paragraph.to_owned());
             } else if spells::cast_names(paragraph).is_some() {
@@ -110,13 +127,18 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
     let resolved = Arc::clone(&spells.resolved);
     let combat = out.view.combat.is_some();
     for step in &prose.0 {
-        if matches!(step, Step::Action(..) | Step::Paragraph(_)) {
+        if matches!(step, Step::Action(..) | Step::Paragraph(..)) {
             out.break_here(false);
         }
         match step {
-            Step::Action(paragraph, step) => action(out, paragraph, step),
-            Step::Paragraph(prose) => {
-                if let Some(control) = combat::counter_of(out, prose) {
+            Step::Action(paragraph, step, counter) => {
+                action(out, paragraph, step, counter.as_deref())
+            }
+            Step::Paragraph(prose, counter) => {
+                if let Some(control) = counter
+                    .as_deref()
+                    .and_then(|source| combat::counter(out, source))
+                {
                     out.push(control);
                 }
                 if !combat || !combat::paragraph(out, prose) {
@@ -184,7 +206,7 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
 
 /// One action as the book prints it: its name and when it is ready, then its whole rule. Every
 /// reader draws it here, also the one in a fight.
-fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
+fn action(out: &mut Out<'_>, paragraph: &str, action: &Action, counter: Option<&str>) {
     let Some(ctx) = out.ctx.clone() else { return };
     let Some(view) = plain::roll_tiles(&ctx, std::slice::from_ref(action)).pop() else {
         return;
@@ -230,7 +252,7 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
     };
     let armed = (!fight).then(|| armed(out, &id, &[chip])).flatten();
     // On the line of the name, so that it stands with no other action.
-    let counter = combat::counter_of(out, &chip.text);
+    let counter = counter.and_then(|source| combat::counter(out, source));
     let line = kit::h_flex().w_full().flex_wrap().gap_x(S);
     out.push(line.child(row).children(counter).children(armed));
     let text = out

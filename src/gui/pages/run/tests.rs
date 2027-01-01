@@ -500,6 +500,43 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert!(!shell.shows_text(why));
     shell.press("enter");
     assert!(states(&mut shell, HERO).contains("Bless"));
+
+    // A change on another row keeps the refusal. Removing Bless ends it without editing the draft.
+    shell.click(CASTER);
+    ctrl_click(&mut shell, WOLF);
+    shell.click("Conditions for 2 targets");
+    shell.replace_in("Other effect on 2 targets", "Bless");
+    shell.press("enter");
+    let refusal = |shell: &mut Shell| {
+        shell.settle();
+        shell.read_run(|run| {
+            run.effect_refusal(&run.rows()[index_in(run, CASTER)].key)
+                .map(str::to_owned)
+        })
+    };
+    assert_eq!(refusal(&mut shell).as_deref(), Some(why));
+    give(&mut shell, HERO, "Veil of mist");
+    assert_eq!(refusal(&mut shell).as_deref(), Some(why));
+    shell.click("Remove");
+    let check_draft = |shell: &mut Shell| {
+        assert_eq!(refusal(shell), None);
+        shell.scroll_into_view("Other effect on 2 targets");
+        assert_eq!(
+            typed(shell, CASTER, Field::Effect).as_deref(),
+            Some("Bless")
+        );
+        assert!(!shell.shows_text(why));
+    };
+    check_draft(&mut shell);
+    for name in [CASTER, WOLF] {
+        assert!(!states(&mut shell, name).contains("Bless"));
+    }
+    on_run(&mut shell, Run::undo);
+    check_draft(&mut shell);
+    for name in [CASTER, WOLF] {
+        assert!(states(&mut shell, name).contains("Bless 10"));
+    }
+    assert!(states(&mut shell, HERO).contains("Veil of mist"));
 }
 
 /// `Next turn` never gets the keyboard back by itself: Enter goes on with the armed attack.
@@ -873,11 +910,73 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.capture("encounter-run__15c-review-correction__1200x800");
     shell.click("Review");
     assert_eq!(hp(&mut shell, WOLF), wolf);
-    shell.click(&format!("Review {WOLF}’s save"));
+    assert!(
+        shell.read_run(|run| run.error.is_none()),
+        "Review succeeded"
+    );
+    let ink = crate::gui::theme::colors().result;
+    shell.capture_message("encounter-run__15d-corrected-amount", ink.info, |line| {
+        line.contains("Corrected the amount.")
+    });
+    let review = format!("Review {WOLF}’s save");
+    shell.expect_unclipped(&review);
+    shell.click(HERO);
+    shell.click(&review);
     shell.expect_words("Save needed for 8 damage · Ember Cultist, Ember Burst");
     shell.click(Query::menu("Half: apply 4 damage"));
     assert_eq!(hp(&mut shell, WOLF), wolf - 4);
+    shell.expect_no_target(&review, "the corrected share was applied");
     assert_eq!(shell.read_run(|run| run.unruled(index_in(run, HERO))), left);
+}
+
+#[test]
+fn matching_unfinished_amounts_keep_their_place_in_the_menu_and_drop_dialog() {
+    let mut shell = Shell::small("run-matching-amounts", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    for _ in 0..2 {
+        shell.click(CASTER);
+        shell.press("ctrl-2");
+        shell.click(HERO);
+        shell.replace_in("Amount", "5-");
+        shell.click("Stop action");
+    }
+    let source = |at| format!("{at} of 2 · Ember Cultist, Ember Burst");
+    let review = |at| format!("“5-” for {HERO} (save needed) · {}", source(at));
+    shell.screen_reader();
+    shell.click(HERO);
+    shell.press("shift-f10");
+    for at in 1..=2 {
+        let correct = format!("Correct “5-” · {}", source(at));
+        shell.expect_accessible_focus(&correct);
+        shell.expect_unclipped(Query::menu(&correct));
+        shell.press("down");
+        shell.expect_accessible_focus(&format!(
+            "Check amount · Drop “5-” · {} after confirmation. For {HERO}",
+            source(at)
+        ));
+        if at == 1 {
+            shell.press("down");
+        }
+    }
+    shell.capture_step("fight-words__11-matching-amounts");
+    shell.press("enter");
+    shell.expect_words(&review(2));
+    shell.capture_step("fight-words__12-drop-matching-amount");
+    shell.press("escape");
+    shell.right_click(HERO);
+    shell.click(Query::menu(&format!("Drop “5-” · {}…", source(1))));
+    shell.expect_words(&review(1));
+    shell.press("escape");
+    shell.right_click(HERO);
+    shell.click(Query::menu(&format!("Correct “5-” · {}", source(2))));
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "5-");
+    assert_eq!(
+        shell
+            .read_run(|run| run.incomplete(index_in(run, HERO)))
+            .as_deref(),
+        Some("“5-”")
+    );
 }
 
 #[test]

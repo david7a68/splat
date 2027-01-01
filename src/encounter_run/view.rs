@@ -638,7 +638,7 @@ impl Run {
     }
 
     /// Of several targets, one that has the condition keeps it, with its time.
-    fn give_effect(&mut self, typed: &str) -> Result<(), String> {
+    fn effect_command(&self, typed: &str) -> Result<Command, String> {
         let read = read_condition(&self.state, typed)?;
         let name = read.name();
         let mut rows = self.subjects();
@@ -652,7 +652,20 @@ impl Run {
         }
         let command = |row: usize| other_effect_command(&self.rows()[row], row, typed, &read);
         let commands = rows.into_iter().map(command).collect::<Result<_, _>>()?;
-        self.apply(on_each(commands))
+        Ok(on_each(commands))
+    }
+
+    /// A step or sheet update can remove the reason without changing the draft or selection.
+    /// Check the same request again, but never submit it.
+    pub(super) fn recheck_effect_refusal(&mut self) {
+        let Some((key, why)) = &self.page.effect_refused else {
+            return;
+        };
+        let draft = self.typed(key, Field::Effect);
+        let now = draft.and_then(|words| self.effect_command(words.trim()).err());
+        if now.as_ref() != Some(why) {
+            self.page.effect_refused = None;
+        }
     }
 
     pub fn effect_refusal(&self, key: &str) -> Option<&str> {
@@ -667,7 +680,9 @@ impl Run {
         let typed = self.typed(key, Field::Effect).unwrap_or_default().trim();
         let typed = typed.to_owned();
         if !typed.is_empty()
-            && let Err(why) = self.give_effect(&typed)
+            && let Err(why) = self
+                .effect_command(&typed)
+                .and_then(|command| self.apply(command))
         {
             self.page.effect_refused = Some((key.to_owned(), why));
             return;

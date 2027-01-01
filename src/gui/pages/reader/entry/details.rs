@@ -112,6 +112,12 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> LibraryWidt
 }
 
 pub(super) fn creature_parts(entry: &Entry, sections: &[ReadingSection<'_>]) -> Vec<Part> {
+    // A section can omit headings and facts. Keep the places in the whole stat block.
+    let shown = entry.shown_body();
+    let mut places = std::collections::HashMap::new();
+    for (place, words) in crate::encounter_run::effect::ActionPlace::in_body(&shown) {
+        places.entry(words).or_insert(place);
+    }
     let mut parts = Vec::new();
     for section in sections {
         let body = creature::section_prose(entry, section);
@@ -121,7 +127,7 @@ pub(super) fn creature_parts(entry: &Entry, sections: &[ReadingSection<'_>]) -> 
         if !["Source text", "Overview"].contains(&&*section.title) {
             parts.push(Part::Heading(section.title.clone().into()));
         }
-        parts.push(Part::Rules(Prose::new(&entry.body, &body)));
+        parts.push(Part::Rules(Prose::new(&shown, &body, &places)));
     }
     parts
 }

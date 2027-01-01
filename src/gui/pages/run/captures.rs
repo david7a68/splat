@@ -1755,6 +1755,24 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.press("escape");
     assert!(!shell.lookup_open());
     shell.expect_unclipped(Query::under("run-reader", "Paralyzed"));
+
+    // A second Gaze has a legendary cost but no recharge of its own.
+    on_run(&mut shell, |run| {
+        let mut entry = (*run.rows()[wolf].definition).clone();
+        entry.body = "## Actions\n\nGaze (Recharge 5–6). Wisdom Saving Throw: DC 14.\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\nGaze (Costs 2 Actions). Wisdom Saving Throw: DC 17.".into();
+        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.select(run.rows().len() - 1);
+    });
+    shell.scroll_into_view(Query::under(
+        "run-reader",
+        "Spend Legendary actions · 4 of 4 left",
+    ));
+    shell.expect_text(Query::under("run-reader", "Costs 2 Actions"));
+    let mark =
+        Query::under("run-reader", "Mark Gaze spent").bounds("only the regular Gaze recharges");
+    let recharge = shell.expect_text(Query::under("run-reader", "Recharge 5–6"));
+    assert!((mark.center().y - recharge.center().y).abs() < px(6.0));
+    shell.capture("run-spells__12-gaze-limits__1200x800");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 use super::attack::{Stage, Strike};
 use super::command::StepWords;
 use super::dock::{Amount, By, Number, OpenSave};
-use super::effect::Move;
+use super::effect::{ActionPlace, Move};
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::design::{HasUndo, ResultOrder};
 use crate::rolls::{
@@ -105,7 +105,7 @@ pub enum Share {
     Full,
     Half,
     Zero,
-    /// The DM chose No damage after typing this amount. Another edit ends its priority.
+    /// The DM chose No damage after typing. A new exact amount ends its priority.
     RuledZero,
     Defended(i64),
 }
@@ -446,25 +446,50 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     save.or_else(|| entry.stat(&ability).map(modifier))
 }
 
-/// The legendary uses that this action costs. None: it is not under `Legendary Actions`.
-fn legendary_cost(armed: &Armed, body: &str) -> Option<usize> {
+/// The personal and shared costs come from the same printed action.
+struct Limits {
+    source: String,
+    legendary: Option<usize>,
+}
+
+fn limits_of(armed: &Armed, body: &str) -> Option<Limits> {
     let (place, words) = match armed.occurrence {
-        Some(at) => (at.paragraph, body.split("\n\n").nth(at.paragraph)?),
+        Some(at) => (
+            ActionPlace {
+                paragraph: at.paragraph,
+                item: 0,
+            },
+            body.split("\n\n").nth(at.paragraph)?,
+        ),
         None => {
             let actions = rolls::actions_of(body);
-            let (at, _) = actions.iter().find(|(_, chip)| chip.link == armed.link)?;
-            let (place, _, words) = dice_text::paragraphs(body).nth(*at)?;
-            (place, words)
+            let primary = actions.iter().find(|(_, chip)| chip.link == armed.link);
+            // A save after a hit can also be armed from the text of its attack.
+            let secondary = || {
+                actions.iter().find(|(_, chip)| {
+                    rolls::Reading::of(&chip.text)
+                        .is_some_and(|read| read.rolls.iter().any(|span| span.link == armed.link))
+                })
+            };
+            let (at, _) = primary.or_else(secondary)?;
+            ActionPlace::in_body(body).nth(*at)?
         }
     };
-    let before = body.split("\n\n").take(place).map(str::trim);
-    let heading = before.filter(|words| words.starts_with('#')).last()?;
-    let legendary = heading.to_lowercase().contains("legendary actions");
-    // A paragraph offers only the first spell that it casts. A roll is of its first title.
-    let words = words.trim_start();
-    let cast = armed.occurrence.and_then(|_| words.find(" casts "));
-    let line = cast.map_or(0, |at| words[..at].matches('\n').count());
-    legendary.then(|| printed_cost(&item_at(words, line)).unwrap_or(1))
+    let before = body.split("\n\n").take(place.paragraph).map(str::trim);
+    let heading = before.filter(|words| words.starts_with('#')).last();
+    let legendary =
+        heading.is_some_and(|heading| heading.to_lowercase().contains("legendary actions"));
+    let legendary = legendary.then(|| {
+        // A paragraph offers only the first spell that it casts. A roll is of its first title.
+        let words = words.trim_start();
+        let cast = armed.occurrence.and_then(|_| words.find(" casts "));
+        let line = cast.map_or(0, |at| words[..at].matches('\n').count());
+        printed_cost(&item_at(words, line)).unwrap_or(1)
+    });
+    Some(Limits {
+        source: place.source(),
+        legendary,
+    })
 }
 
 /// The item of a list with this line, from its title to the next one. Items with no empty line
@@ -508,12 +533,12 @@ fn printed_cost(item: &str) -> Option<usize> {
         let (number, rest) = rest.split_once(' ').unwrap_or((rest, ""));
         let spelled = || Some(1 + WORDS.iter().position(|word| *word == number)?);
         let cost = number.parse().ok().or_else(spelled)?;
-        // After other words in the brackets, the cost can be of something else.
+        // A hit-point cost is not a legendary cost, even at the start of the title.
         let noted = before.rfind('(') > before.rfind(')');
         let mut units = rest.split([',', ';', ')']).next()?.split_whitespace();
         let noted =
             noted && units.any(|unit| matches!(unit, "action" | "actions" | "use" | "uses" | "la"));
-        (noted || before.ends_with('(')).then_some(cost)
+        noted.then_some(cost)
     })
 }
 
@@ -730,18 +755,23 @@ impl Run {
         };
         let (id, use_id) = (armed.id, armed.use_id);
         let p = &self.rows()[armed.actor];
-        let legendary = legendary_cost(armed, &p.definition.shown_body());
+        let limits = limits_of(armed, &p.definition.shown_body());
+        let legendary = limits
+            .as_ref()
+            .is_some_and(|limits| limits.legendary.is_some());
         let spell = rolls::link_label(&armed.link);
         // A spell that the caster still holds is the same cast: its roll on a later turn is free. A
         // legendary action casts it again.
-        let holds = legendary.is_none() && armed.concentrates && p.conc_spell() == Some(spell);
+        let holds = !legendary && armed.concentrates && p.conc_spell() == Some(spell);
         let stands = self.steps.iter().filter(|step| step.applied());
         let mut used = stands.filter_map(|step| step.used.as_ref());
-        let spends = match !holds && used.all(|used| used.id != use_id) {
-            true => self.uses_of(armed, legendary),
-            false => Vec::new(),
+        let spends = match limits {
+            Some(limits) if !holds && used.all(|used| used.id != use_id) => {
+                self.uses_of(armed, &limits)
+            }
+            _ => Vec::new(),
         };
-        let one_for_the_turn = legendary.is_some() || armed.saves();
+        let one_for_the_turn = legendary || armed.saves();
         let used = (!spends.is_empty()).then(|| Used {
             id: use_id,
             actor: p.key.clone(),
@@ -785,21 +815,19 @@ impl Run {
     }
 
     /// Spend the action's own recharge or daily use and any legendary uses it costs.
-    fn uses_of(&self, armed: &Armed, legendary: Option<usize>) -> Vec<Command> {
+    fn uses_of(&self, armed: &Armed, limits: &Limits) -> Vec<Command> {
         use super::effect::{Effect, Time};
-        let label = rolls::link_label(&armed.link);
-        let named = |name: &str| {
-            let rest = label.strip_prefix(name);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
-        };
-        let own = |effect: &Effect| match (effect.from.as_deref(), armed.occurrence) {
-            (None, _) => false,
-            (Some(from), Some(at)) => {
-                let line = format!("spells {}.{}", at.paragraph, at.line);
-                let action = format!("action {}", at.paragraph);
-                from == line || from == format!("{line}.{}", at.item) || from == action
+        let own = |effect: &Effect| {
+            let Some(from) = effect.from.as_deref() else {
+                return false;
+            };
+            if from == limits.source {
+                return true;
             }
-            (Some(from), None) => from.starts_with("action ") && named(&effect.name),
+            armed.occurrence.is_some_and(|at| {
+                let line = format!("spells {}.{}", at.paragraph, at.line);
+                from == line || from == format!("{line}.{}", at.item)
+            })
         };
         // The DM can type the counter too.
         let shared = |effect: &Effect| match effect.from.as_deref() {
@@ -824,7 +852,7 @@ impl Run {
             })
         };
         let mut commands = spend(&own, 1).unwrap_or_default();
-        if let Some(shared) = legendary.and_then(|cost| spend(&shared, cost)) {
+        if let Some(shared) = limits.legendary.and_then(|cost| spend(&shared, cost)) {
             commands.extend(shared);
         }
         commands
@@ -2888,6 +2916,26 @@ mod tests {
         assert_eq!(run.badge_of(1), "9 damage");
         run.enter();
         assert_eq!(life(&run), (Some(11), 0));
+
+        // Changing the shared total leaves the rulings in order, with the new total on Undo.
+        let mut run = started();
+        run.use_link(breath());
+        for row in [1, 2] {
+            run.add_save_target(row);
+        }
+        run.edit_amount("10".into());
+        run.choose(2, "Full damage");
+        run.choose(1, "No damage");
+        run.edit_amount("9".into());
+        assert_eq!(run.badge_of(1), "0 damage");
+        assert_eq!(run.undo_label(), "Undo: ruling on Guard 2");
+        run.undo();
+        assert_eq!(run.amount(), "9");
+        assert_eq!(
+            [run.badge_of(1), run.badge_of(2)],
+            ["Save needed", "9 damage"]
+        );
+        assert_eq!(run.undo_label(), "Undo: ruling on Guard 3");
     }
 
     #[test]
@@ -3021,20 +3069,24 @@ mod tests {
             assert_eq!(run.unapplied_note(), None);
         }
 
-        let mut run = started();
         // Same target and amount, different casters. The chosen save owns the Log line.
-        for (actor, action) in [(0, "Odd Light"), (2, "Fire Breath")] {
-            run.arm(
-                actor,
-                save(action, "2d6", OnSave::Half),
-                None,
-                Mode::Normal,
-                false,
-            );
-            run.add_save_target(1);
-            run.edit_amount("6".into());
-            run.disarm();
-        }
+        let repeated = |words: &str| {
+            let mut run = started();
+            for (actor, action) in [(0, "Odd Light"), (2, "Fire Breath")] {
+                run.arm(
+                    actor,
+                    save(action, "2d6", OnSave::Half),
+                    None,
+                    Mode::Normal,
+                    false,
+                );
+                run.add_save_target(1);
+                run.edit_amount(words.into());
+                run.disarm();
+            }
+            run
+        };
+        let mut run = repeated("6");
         let headings = |run: &Run| {
             run.row_menu(1)
                 .into_iter()
@@ -3073,6 +3125,28 @@ mod tests {
             lines,
             ["6 damage for Guard 2 (save needed) · Guard 1, Odd Light"]
         );
+
+        // Two actions left the same unfinished words. Correct the second after recovery.
+        let run = repeated("5-");
+        let mut reopened = started();
+        reopened.recover_numbers(Some(&key), run.numbers_to_keep(Some(&key)));
+        let first = "“5-” · 1 of 2 · Guard 1, Odd Light";
+        let second = "“5-” · 2 of 2 · Guard 3, Fire Breath";
+        for run in [&run, &reopened] {
+            for entry in [first, second] {
+                for act in ["Correct", "Drop"] {
+                    let label = format!("{act} {entry}");
+                    assert!(run.choice(1, &label).is_some(), "{label}");
+                }
+            }
+        }
+        reopened.choose(1, &format!("Correct {second}"));
+        reopened.edit_amount("8".into());
+        reopened.enter();
+        reopened.choose(1, "Half: apply 4 damage");
+        assert!(reopened.last_log().contains("Guard 3, Fire Breath"));
+        reopened.choose(1, "Correct “5-”");
+        assert_eq!(reopened.amount(), "5-");
     }
 
     type Owed = BTreeMap<String, i64>;
@@ -3866,6 +3940,8 @@ mod tests {
                 None,
             ),
             ("Gaze (2/Day; Costs Two Uses)", Some(2)),
+            ("Gaze (Recharge 5–6, Costs 2 Actions, Lair Only)", Some(2)),
+            ("Gaze (Costs 2 Hit Points, 3/Day)", None),
             ("**Gaze (Recharge 5–6; Costs Three Actions)**", Some(3)),
         ] {
             let gaze = format!(
@@ -3901,11 +3977,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn actions_with_the_same_name_spend_only_their_own_limits() {
+        let regular = "Gaze (Recharge 5–6). Wisdom Saving Throw: DC 14.";
+        let legendary = "Gaze (Costs 2 Actions). Wisdom Saving Throw: DC 17.";
+        let body = format!(
+            "## Actions\n\n{regular}\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\n{legendary}"
+        );
+        let mut run = started();
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(&body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let left = |run: &Run| {
+            run.row(ACTOR)
+                .conditions
+                .iter()
+                .map(Condition::words)
+                .collect::<Vec<_>>()
+        };
+        let roll = |run: &mut Run, label| {
+            let chip = run
+                .chips(ACTOR)
+                .into_iter()
+                .find(|chip| chip.label == label)
+                .unwrap();
+            run.use_link(chip.link);
+            run.row_choice(1, RowChoice::Save(true));
+            run.disarm();
+        };
+        roll(&mut run, "Gaze DC 17");
+        assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze ready"]);
+        run.undo();
+        assert_eq!(left(&run), ["Legendary actions 4 of 4", "Gaze ready"]);
+        run.redo();
+        assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze ready"]);
+        roll(&mut run, "Gaze DC 14");
+        assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze spent"]);
+
+        // Two items of one paragraph each have a personal limit.
+        let body = "- **Gaze (Recharge 6).** Wisdom Saving Throw: DC 14.\n- **Gaze (3/Day).** Wisdom Saving Throw: DC 17.";
+        let mut run = started();
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        roll(&mut run, "Gaze DC 17");
+        assert_eq!(left(&run), ["Gaze ready", "Gaze 2 of 3"]);
+    }
+
     /// The first roll spends what the stat block gives the action, one time.
     #[test]
     fn the_first_roll_of_an_action_spends_its_use() {
         let mut run = started();
-        let body = "Fire Breath (Recharge 5–6). Dexterity Saving Throw: DC 14.\n\nSpear (2/Day). Melee Attack Roll: +4.";
+        let body = "Fire Breath (Recharge 5–6). Dexterity Saving Throw: DC 14. Failure: 14 (4d6) Fire damage. Success: Half damage.\n\nSpear (2/Day). Melee Attack Roll: +4. Hit: 9 (2d6 + 2) Piercing damage.";
+        Arc::make_mut(&mut run.fixture_row(ACTOR).definition).body = body.into();
         let counters = super::super::effect::from_stat_block(body);
         run.fixture_row(ACTOR).conditions = counters;
         let left = |run: &Run| {
@@ -3981,6 +4105,8 @@ mod tests {
         for (cost, full, spent, next) in [
             ("Recharge 5–6; Costs Two Actions", "ready", "spent", "ready"),
             ("2/Day; Costs 2 Uses", "2 of 2", "1 of 2", "1 of 2"),
+            ("Recharge 5–6, Costs 2 Actions", "ready", "spent", "ready"),
+            ("Costs 2 Actions, 3/Day", "3 of 3", "2 of 3", "2 of 3"),
         ] {
             let mut run = started();
             wings_cost(&mut run, cost);

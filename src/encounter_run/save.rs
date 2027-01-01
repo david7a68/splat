@@ -370,6 +370,7 @@ impl Run {
     }
 
     pub(super) fn count_step(&mut self) {
+        self.recheck_effect_refusal();
         self.revision.revise(|steps| {
             *steps += 1;
             crate::design::memo::Changed::Yes
@@ -582,6 +583,7 @@ impl Run {
     /// A typed total goes when its row gets another one.
     pub(super) fn install(&mut self, state: State) -> Phase {
         self.continue_refusal = None;
+        self.reviewed_save = None;
         // Both commands and Undo start with the current state. Only End adds to the set.
         debug_assert!(self.state.past_outcomes.is_subset(&state.past_outcomes));
         let old = std::mem::replace(&mut self.state, state);

@@ -4373,9 +4373,13 @@ only the reviewed shares. The number in Amount stays.
 
 - If Splat cannot read an entry, its row says `Check “5-”`. The row menu lets the DM correct
   that entry in Amount or drop it after confirmation. Apply on the row and in the footer skips
-  incomplete entries. The footer lists them separately from the ready amounts.
+  incomplete entries. When the same words wait more than once on one row, number them oldest
+  first and name the source when known in both menu choices and the Drop dialog.
+  The footer lists incomplete entries separately from the ready amounts.
   Correct resumes an action put aside with all its targets and rulings. After Stop or recovery,
   the action is gone. Enter or Review puts the corrected damage on the row for a fresh ruling.
+  An informational message links to that row’s save until the DM settles it, dismisses the message,
+  tries to apply all amounts or takes another fight step.
 - An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes
   how much it is and adds no second one. A number that the DM types while the action's own waits on its row is a
   number of its own, and it adds a second hit. The next turn waits for none of them.
@@ -4491,8 +4495,9 @@ too.
 
 An effect is words that the DM pins to one or more rows, with or without a time. The dock's field and Other
 effect in Conditions share one draft for each row and one reader (`Condition::read_for`). A refused effect
-keeps its words. Both fields show the reason until the DM edits, clears or submits the draft successfully,
-or changes the selection. Number names alike when they differ only in English letter case or spacing.
+keeps its words. Both fields show the reason until it no longer applies, the DM edits, clears or
+submits the draft successfully, or the selection changes. Number names alike when they differ only
+in English letter case or spacing.
 Use that same comparison for a named turn. If several rows of a saved fight match, refuse the effect.
 
 | At the end of the words | Meaning |
@@ -4516,9 +4521,12 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 `Fire Breath ready` and `Fire Breath spent`. On the row that has the turn, an effect of that turn comes first. A
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
+A recharge or daily limit belongs to the action that lists it. When two actions have the same name,
+the card and the roll use the paragraph and list item to find the right counter.
 The first roll of an action with a recharge or with uses per day spends one, and that of an action under
 `Legendary Actions` spends a legendary use, or as many as its own item says: `(Costs 2 Actions)`, `(Costs 2 Uses)` or
-`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). When both limits apply, spend both together.
+`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). A comma or a semicolon can separate the limits, in either order.
+When both limits apply, spend both together.
 The creature rolls for recharge and regains its legendary uses at the start of its turn. Daily uses stay spent.
 The counter `Legendary actions` can be from the stat block or
 typed by the DM. One Undo step has the uses and the concentration that the roll starts. In one turn, a spell, a save
@@ -4574,7 +4582,8 @@ the keyboard goes to the next one. With Notes open, a letter outside Amount
 is a word for the note, so the hint names no key there (`Run::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
 own share, and Enter applies them all. For a single target the DM types the exact damage. A later
-`No damage` ruling sets that share to zero until the DM types again. A narrow row keeps the room
+`No damage` ruling sets that share to zero until the DM types again. With several targets, editing
+the shared total keeps the ruling and its place in Undo. A narrow row keeps the room
 of the answers for the result, with the number first and the full explanation in the hint.
 While damage waits for a ruling, Apply has no Enter key. The card, strip and Log name the next
 save and show the keys that can answer it. A refused Enter lists the names and keeps the keys.
