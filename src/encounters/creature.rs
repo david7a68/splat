@@ -315,11 +315,11 @@ pub(super) struct HeldRoster {
 
 impl Encounters {
     pub(super) fn creature_ids<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> Vec<Uuid> {
-        rows.filter_map(|row| match &self.snapshot {
-            Some(snapshot) => row.id_in(&snapshot.catalogue),
-            None => row.creature.as_ref()?.id,
-        })
-        .collect()
+        let catalogue = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.catalogue.as_ref());
+        rows.flat_map(|row| row.roster_ids(catalogue)).collect()
     }
 
     pub(super) fn hold_roster(

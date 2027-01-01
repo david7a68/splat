@@ -137,6 +137,18 @@ impl Row {
         }
     }
 
+    /// A named NPC depends on both its World note and the creature supplying its stats.
+    pub(super) fn roster_ids(
+        &self,
+        catalogue: Option<&Catalogue>,
+    ) -> impl Iterator<Item = Uuid> + use<> {
+        let creature = match catalogue {
+            Some(catalogue) => self.id_in(catalogue),
+            None => self.creature.as_ref().and_then(|reference| reference.id),
+        };
+        creature.into_iter().chain(self.npc_id())
+    }
+
     pub(super) fn id_in(&self, catalogue: &Catalogue) -> Option<Uuid> {
         let reference = self.creature.as_ref()?;
         reference
