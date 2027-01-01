@@ -4201,8 +4201,9 @@ time. Put each reroll die between its roll number and result. `Add to loot` take
 and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
 another table and a roll now, which replaces only that line. If the line goes away or changes, keep the results
 for review and offer `Add to loot`, even when another line has the same words. A
-lower count hides results and draws none again when it goes back up. A result that is empty or names another
-roll has to be added by hand. A missing or faulty table says why it cannot roll.
+lower count hides results and draws none again when it goes back up. Explain what prevents adding
+the visible results beside the button. Update the reason on every reroll and count change. A result that
+is empty or names another roll has to be added by hand. A missing or faulty table says why it cannot roll.
 
 The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
 nor Save. When Splat reloads a changed file, it clears that file’s pending rolls and says so.

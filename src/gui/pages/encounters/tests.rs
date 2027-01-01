@@ -5186,6 +5186,69 @@ fn a_list_of_loot_takes_the_place_of_the_stat_block() {
     assert_eq!(said.count(), 1, "the scale does not repeat the word");
 }
 
+/// Results from an earlier version of the table are still waiting for review.
+/// The current gems table always rerolls them to an ordinary reward.
+#[test]
+fn only_visible_roll_results_can_block_adding_loot() {
+    use splat_encounters_ui::loot_editor::{NO_SEPARATOR, Roll};
+    const NESTED: &str = "A result is empty or names another roll. Add it by hand.";
+    let mut shell = Shell::sized("held-loot-results", Seed::Loot, 1920., 1080.);
+    ready(&mut shell);
+    reads_done(&mut shell);
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    let held = |shell: &mut Shell, key: &str, last: &str| {
+        let roll = Roll {
+            table: "gems".into(),
+            times: 2,
+            results: vec![(1, "A topaz".into()), (2, last.into())],
+            ..Roll::default()
+        };
+        shell.update_and_notify(|root| root.app.encounters.set_loot_roll(key, Some(roll)));
+        shell.settle();
+    };
+    let before = loot(&mut shell);
+    let encounter = shell.read_app(|app| app.encounters.open.title().unwrap().0.to_string());
+    shell.click("Roll on a table for the encounter");
+    held(&mut shell, &encounter, "Roll gems");
+    shell.click("Add to loot");
+    assert_eq!(loot(&mut shell), before);
+    shell.expect_words(NESTED);
+    shell.click("Decrease loot rolls");
+    shell.expect_no_target("Reroll result 2", "only the first result is visible");
+    shell.expect_words("A topaz");
+    assert!(!shell.shows_text(NESTED), "the hidden roll no longer blocks Add");
+    shell.click("Increase loot rolls");
+    shell.expect_words(NESTED);
+    shell.click("Reroll result 1");
+    shell.expect_words(NESTED);
+    shell.click("Reroll result 2");
+    shell.expect_unclipped("Reroll result 2");
+    assert!(!shell.shows_text(NESTED), "the reroll corrected the second result");
+    shell.click("Add to loot");
+    let now = loot(&mut shell);
+    assert_eq!(now.len(), before.len() + 2);
+    assert!(now[before.len()..].iter().all(|line| line.ends_with(" gp)")));
+    shell.click("Undo add loot");
+    assert_eq!(loot(&mut shell), before);
+
+    shell.click("Back to participants");
+    let key = shell.roster_lines().pop().unwrap().key;
+    shell.click(&format!("id:roster-edit:{key}"));
+    shell.click_starting("More changes");
+    shell.click(&format!("id:loot-generate:{key}"));
+    let carried = shell.read_app(|app| app.encounters.loot(&key));
+    held(&mut shell, &key, "A ring; a pearl");
+    shell.click("Add to loot");
+    shell.expect_words(NO_SEPARATOR);
+    assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), carried);
+    shell.click("Reroll all");
+    shell.scroll_into_view("Add to loot");
+    assert!(!shell.shows_text(NO_SEPARATOR), "both results now fit the roster cell");
+    shell.click("Add to loot");
+    assert_eq!(shell.read_app(|app| app.encounters.loot(&key)).len(), carried.len() + 2);
+    assert_eq!(loot(&mut shell), before);
+}
+
 fn one_lantern_source(shell: &mut Shell) {
     shell.expect_unclipped("Add Veilglass Lantern to loot");
     let items = shell.expect_unclipped("Loot items");

@@ -196,9 +196,13 @@ impl List {
         self.change(root, words, "Undo remove loot", Some(at), Vec::new());
     }
 
+    fn separator(&self, line: &str) -> Option<&'static str> {
+        (self.in_cell && line.contains(SEPARATOR)).then_some(loot_editor::NO_SEPARATOR)
+    }
+
     fn add(&self, root: &mut SplatRoot, rewards: Vec<String>, at: Option<usize>) -> bool {
-        if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
-            self.state(root).reason = Some(loot_editor::NO_SEPARATOR.into());
+        if let Some(why) = rewards.iter().find_map(|line| self.separator(line)) {
+            self.state(root).reason = Some(why.into());
             return false;
         }
         let owner = self.destination();
@@ -516,9 +520,8 @@ fn row(
                 let field = format!("loot line {at}");
                 let state = list.state(root);
                 state.editing = Some((number, count, words.to_owned()));
-                let split = list.in_cell && words.contains(SEPARATOR);
-                state.reason = split.then(|| loot_editor::NO_SEPARATOR.into());
-                let pending = split || words.trim().is_empty();
+                state.reason = list.separator(words).map(String::from);
+                let pending = state.reason.is_some() || words.trim().is_empty();
                 let page = &mut root.app.encounters;
                 let mut lines = page.loot(&list.key);
                 let added = !pending && at < lines.len() && {
@@ -1077,12 +1080,30 @@ fn roll_target(root: &SplatRoot, list: &List, roll: &Roll) -> RollTarget {
     }
 }
 
+/// A smaller count hides the remaining results, including their faults.
+struct Preview<'a> {
+    results: &'a [(i64, String)],
+    problem: Option<&'static str>,
+}
+
+fn preview<'a>(list: &List, roll: &'a Roll) -> Preview<'a> {
+    let results = &roll.results[..roll.results.len().min(roll.times as usize)];
+    let problem = results.iter().find_map(|(_, line)| {
+        if line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. }) {
+            Some("A result is empty or names another roll. Add it by hand.")
+        } else {
+            list.separator(line)
+        }
+    });
+    Preview { results, problem }
+}
+
 /// Put the results in the list, or the roll itself for play.
 fn accept(root: &mut SplatRoot, list: &List, later: bool, shown: RollTarget) {
     let Some(mut roll) = list.roll(root) else {
         return;
     };
-    if roll_target(root, list, &roll) != shown {
+    if roll.wrong.is_some() || roll_target(root, list, &roll) != shown {
         return;
     }
     let at = match shown {
@@ -1093,16 +1114,12 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool, shown: RollTarget) {
         let (times, key) = (roll.times, roll.table.clone());
         vec![Loot::Roll { times, key }.line()]
     } else {
-        let rolled = roll.results.iter().take(roll.times as usize);
-        rolled.map(|(_, line)| line.clone()).collect()
+        let Preview { results, problem } = preview(list, &roll);
+        if problem.is_some() || results.is_empty() {
+            return;
+        }
+        results.iter().map(|(_, line)| line.clone()).collect()
     };
-    let bad =
-        |line: &String| line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. });
-    if !later && rewards.iter().any(bad) {
-        let why = "A result is empty or names another roll. Add it by hand.";
-        list.state(root).reason = Some(why.into());
-        return;
-    }
     if list.add(root, rewards, at) {
         roll.replace = None;
         roll.results.clear();
@@ -1125,11 +1142,10 @@ fn tables(
     };
     let page = list.state(root).page;
     let target = roll_target(root, list, &roll);
-    let (key, times, wrong) = (roll.table, roll.times, roll.wrong);
-    let results = roll.results.into_iter().take(times as usize);
-    let results: Vec<_> = results.collect();
-    let table = catalogue.sources.table(&key);
-    let choose = kit::Button::secondary(list.id("change-table"), table_title(table, &key))
+    let (key, times, wrong) = (&roll.table, roll.times, &roll.wrong);
+    let Preview { results, problem } = preview(list, &roll);
+    let table = catalogue.sources.table(key);
+    let choose = kit::Button::secondary(list.id("change-table"), table_title(table, key))
         .name("Choose a different roll table")
         .icon_after(icons::DOWN)
         .fit()
@@ -1149,7 +1165,7 @@ fn tables(
         .then(|| kit::secondary_text("The loot changed. Review the roll as new loot."));
     let panel = kit::v_flex().gap(XS).child(top).children(changed);
     let Some(table) = table else {
-        return only(panel.child(kit::secondary_text(no_table(&key))));
+        return only(panel.child(kit::secondary_text(no_table(key))));
     };
     let panel = panel.child(kit::secondary_text(table.path.clone()));
     if let Some(why) = table.fault() {
@@ -1219,9 +1235,9 @@ fn tables(
             panel = panel.child(kit::h_flex().gap(S).child(value).child(again).child(line));
         }
         let accept = kit::Button::secondary(list.id("accept"), take_now)
-            .blocked(blocked)
+            .blocked(blocked.or(problem))
             .on_click(take(false, cx));
-        panel = panel.child(kit::h_flex().child(accept));
+        panel = panel.children(problem.map(kit::secondary_text)).child(kit::h_flex().child(accept));
     }
     let shown = list.shown(page, table.rows.len());
     panel = panel
