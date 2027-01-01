@@ -3808,7 +3808,21 @@ fn world_link_status_layout() {
         shell.open_note(scout);
         shell.capture_layout("world-link-warnings");
         let status_y = shell.expect_unclipped("Change Status").center().y;
-        let warning_y = shell.expect_unclipped("Change Relationships").center().y;
+        let with_action = |shell: &mut Shell| {
+            let warning = shell.expect_unclipped("Change Relationships");
+            let add = shell.expect_unclipped("Add field");
+            assert!(
+                (warning.center().y - add.center().y).abs() <= px(1.)
+                    && warning.right() <= add.left(),
+                "Add field stays beside the last warning: {warning:?} {add:?}"
+            );
+            let ink = shell.drawn_words();
+            for why in [" · Several notes have this name", " · Not found"] {
+                assert!(ink.iter().any(|(text, _)| text == why), "{why}: {ink:?}");
+            }
+            warning.center().y
+        };
+        let warning_y = with_action(shell);
         if shell.size() == default_size() {
             check_fact_carets(
                 shell,
@@ -3819,6 +3833,14 @@ fn world_link_status_layout() {
                     (" · Several notes have this name", "Change Relationships"),
                 ],
             );
+        }
+        let longer = fields.replace("Watches", "Keeps an eye on");
+        let sentry = shell.flat_note("Sentry.md", &longer, "Keeps watch.");
+        shell.open_note(sentry);
+        shell.capture_layout("world-link-warnings-wrapped");
+        let last = with_action(shell);
+        assert!(last > shell.expect_unclipped("Change Status").center().y + XS);
+        if shell.size() == default_size() {
             for folder in ["North", "South"] {
                 shell.flat_note(
                     &format!("{folder}/Guild.md"),
