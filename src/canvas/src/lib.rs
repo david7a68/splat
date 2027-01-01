@@ -918,7 +918,12 @@ impl Board {
         let (act, followed, links) = files.move_canvas(names, None, save)?;
         self.name = name.to_owned();
         self.path = to;
-        self.record(act, ("Renamed", "rename"), &format!("“{name}”"), None);
+        self.record(
+            act,
+            ("Renamed", "rename"),
+            &format!("“{name}”"),
+            Some(name.into()),
+        );
         let wrote = self.wrote.as_mut().expect("the rename");
         wrote.words.push_str(&followed);
         wrote.links = Some(links);

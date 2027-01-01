@@ -7130,6 +7130,23 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.expect_clipboard("Half tide", "the typed name stays");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("escape");
+    // Only the old file changed. The refusal names it, not the saved new name.
+    let outside = original.replace("Goes home?", "Stays on the quay");
+    assert_ne!(outside, original);
+    write_unseen(&mut shell, &outside);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    assert!(
+        !shell
+            .campaign()
+            .path
+            .join("Canvases/High water.canvas")
+            .exists()
+    );
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard("High water", "the saved name, without the suffix or quotes");
+    write(&mut shell, BOARD, &original);
     shell.press("ctrl-shift-z");
     shell.expect_unclipped("More actions for High water");
     assert!(!path.exists() && read(&mut shell, "Canvases/High water.canvas") == original);

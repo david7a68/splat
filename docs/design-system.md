@@ -3214,7 +3214,8 @@ card share an Undo, show the creation result once. Keep the separate card Undo a
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
 including both names of a rename. A later write that was undone does not prevent the exchange.
-Keep an outside edit and name the file on refusal. For a text card or label, keep the last saved
+Keep an outside edit and name the file on refusal. After a rename, keep the saved name for
+**Copy text**. For a text card or label, keep the last saved
 words for **Copy text**. For a paste or a card duplicate, include all added text, links, group names
 and arrow labels, even when only arrows were added. Separate the values with a blank line.
 The DM can retry Redo after restoring the file while the original tab is open.
