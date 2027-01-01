@@ -157,7 +157,7 @@ pub(super) fn render(
         .pb(theme::XS)
         .child(creature_form(run, block, focus, window, cx))
         .child(kit::rule())
-        .children(party_to_join(run, cx))
+        .children(party_to_join(run, block, window, cx))
         .child(heading);
     let Some(groups) = &run.groups else {
         let words = "This campaign’s groups have not loaded yet. If this stays, the Encounters page says why.";
@@ -203,7 +203,12 @@ fn arrival_detail(file: Option<&str>, detail: &str) -> gpui::Div {
     }
 }
 
-fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn party_to_join(
+    run: &Run,
+    room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let joins = run.members_to_join();
     if joins.is_empty() {
         return None;
@@ -249,22 +254,35 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                 .child(kit::secondary_text("Initiative"))
                 .child(run_field(field).w(TOTAL).flex_none())
         });
+        // Wrap the controls before the file clue can push “Not” off the line.
+        // A longer path gets a line of its own with the usual path shortening.
+        let file = join.member.file.as_deref();
+        let width = file.map_or(px(0.), |path| {
+            super::measure::width(window, Type::Small, &format!("{status} · {path}")).ceil()
+                + theme::XS
+        });
         let words = kit::v_flex()
             .flex_1()
-            .min_w(px(120.0))
+            .min_w(width.max(px(120.0)).min(room))
             .child(kit::text::one_line(
                 Type::Strong,
                 colors().text,
                 join.member.entry.name.clone(),
-            ))
-            .child(arrival_detail(join.member.file.as_deref(), status));
+            ));
+        let words = if width > room {
+            words
+                .child(kit::secondary_text(status))
+                .child(arrival_detail(file, ""))
+        } else {
+            words.child(arrival_detail(file, status))
+        };
         column = column.child(
-            kit::h_flex()
-                .flex_wrap()
-                .gap(theme::XS)
-                .child(words)
-                .children(total)
-                .child(action.on_click(kit::clicked(cx, add))),
+            kit::h_flex().flex_wrap().gap(theme::XS).child(words).child(
+                kit::wrapping_row()
+                    .gap(theme::XS)
+                    .children(total)
+                    .child(action.on_click(kit::clicked(cx, add))),
+            ),
         );
     }
     Some(column.child(kit::rule()).into_any_element())

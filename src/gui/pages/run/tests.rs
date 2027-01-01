@@ -3962,6 +3962,14 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
             shell.accessible("TextInput", &field);
             shell.accessible("Button", &add);
             shell.expect_words(&format!("Not in this fight · {file}"));
+            let detail = shell
+                .text_bounds(|text| text == format!("Not in this fight · {file}"))
+                .unwrap();
+            let drawn = shell.drawn_in(detail);
+            assert!(
+                drawn.contains(&format!("Not in this fight · {file}")),
+                "{drawn}"
+            );
         }
         let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
         let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
