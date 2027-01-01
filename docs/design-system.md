@@ -4606,7 +4606,9 @@ counter that is full does not show in the roster. The row's menu has the same mo
 A recharge or daily limit belongs to the action that lists it. When two actions have the same name,
 the card and the roll use the paragraph and list item to find the right counter. The title, shortcut,
 highlight and repeat use that same place, even if the dice match. Copies of the whole rule share one place.
-The first roll of an action with a recharge or with uses per day spends one, and that of an action under
+The first roll or ruling spends the use, even when the DM stops the action and later chooses Full or Half
+on a target’s row. A correction keeps the original action. Its other targets share the cost and cannot
+restart concentration after it ends. An action with a recharge or with uses per day spends one, and one under
 `Legendary Actions` spends a legendary use, or as many as its own item says: `(Costs 2 Actions)`, `(Costs 2 Uses)` or
 `(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). A comma or a semicolon can separate the limits, in either order.
 When both limits apply, spend both together.

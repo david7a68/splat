@@ -1,6 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
-use super::rolling::{RowChoice, SAVE_NEEDED, Share};
+use super::rolling::{FirstUse, RowChoice, SAVE_NEEDED, Share, Usage};
 use super::{Command, FocusTarget, NotesBeside, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -119,6 +119,9 @@ pub struct Number {
     /// its name.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
+    /// The remaining first-use decision follows the action to all its targets.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    usage: Option<Box<Usage>>,
     /// The actor and action, for the Log and for a save that still needs a ruling.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     from: Option<String>,
@@ -286,6 +289,7 @@ impl Run {
         let armed = self.armed().filter(|armed| {
             armed.can_target(self.page.selected) && self.number_of(armed.id).is_none()
         });
+        let usage = armed.and_then(|it| it.usage.clone());
         let own = armed.map(|it| (it.id, self.spell_of(it), Some(self.source_of(it))));
         let (id, spell, from) = own.unwrap_or_else(|| (self.next_id(), None, None));
         self.hold(Number {
@@ -294,6 +298,7 @@ impl Run {
             whole,
             by,
             spell,
+            usage,
             from,
             ..Number::default()
         });
@@ -781,7 +786,7 @@ impl Run {
         let cast = own.then(|| self.cast_now());
         let mut commands = Vec::new();
         let mut kept = None;
-        let (mut cast_now, mut spells) = (Vec::new(), Vec::new());
+        let mut first = FirstUse::default();
         for number in shares {
             let (act, amount) = Amount::read(&number.words)?.act(press)?;
             let row = number.row.as_deref().and_then(|key| self.row_of(key));
@@ -795,15 +800,16 @@ impl Run {
                 (Act::Damage, Some(from)) => Command::Hit(row, share.of(amount), from),
                 _ => act.command(self, row, share.of(amount)),
             }));
-            if act == Act::Damage && !self.is_cast(number.origin) {
-                cast_now.push(number.origin);
-                spells.extend(&number.spell);
+            if act == Act::Damage && row.is_some() {
+                self.first_use(
+                    &mut first,
+                    number.origin,
+                    number.usage.as_deref(),
+                    number.spell.as_ref(),
+                );
             }
         }
-        let starts = spells
-            .iter()
-            .filter_map(|(caster, spell)| self.concentration_command(self.row_of(caster)?, spell));
-        commands.splice(..0, starts.collect::<Vec<_>>());
+        commands.splice(..0, first.commands.drain(..));
         if commands.is_empty() && kept.is_some() {
             self.let_go(from.all());
             self.kept_temp = kept;
@@ -813,7 +819,8 @@ impl Run {
         self.kept_temp = kept;
         self.let_go(from.all());
         if let Some(step) = self.steps.last_mut() {
-            (step.cast, step.spells, step.numbers) = (cast, cast_now, from);
+            first.record(step);
+            (step.cast, step.numbers) = (cast, from);
         }
         if own {
             self.end_cast(true);
@@ -844,7 +851,9 @@ impl Run {
             Wait::Ready | Wait::Target => None,
         });
         let keep = |mut number: Number| {
-            number.spell.take_if(|_| self.is_cast(number.origin));
+            let cast = self.is_cast(number.origin);
+            number.spell.take_if(|_| cast);
+            number.usage.take_if(|usage| cast || self.has_used(usage));
             number
         };
         waits.into_iter().cloned().map(keep).collect()
@@ -860,7 +869,11 @@ impl Run {
             let id = self.next_id();
             self.numbers.push(Number {
                 id,
-                origin: if number.origin == 0 { id } else { number.origin },
+                origin: if number.origin == 0 {
+                    id
+                } else {
+                    number.origin
+                },
                 row: row.cloned(),
                 whole: number.words.clone(),
                 by: By::Hand,
@@ -1013,6 +1026,7 @@ impl Run {
             // Healing is not the damage of the action, so the action can still have a number.
             (number.id, number.spell) = (self.next_id(), None);
             number.origin = number.id;
+            number.usage = None;
             number.from = None;
             number.open = None;
         }
