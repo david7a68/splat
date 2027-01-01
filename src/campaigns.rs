@@ -393,6 +393,12 @@ impl Campaigns {
         (held && !self.form_open).then_some(name)
     }
 
+    /// The local name waiting on this account row. An empty name can still have a folder.
+    pub fn held_import(&self, id: &str) -> Option<&str> {
+        let fields = self.held.get(&FormOwner::Import(id.to_owned()))?;
+        Some(&fields.name)
+    }
+
     fn close_form(&mut self) {
         self.fields = Fields::default();
         self.show_form(FormOwner::Local);

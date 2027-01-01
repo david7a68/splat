@@ -1067,7 +1067,7 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     shell.update_app(|app| app.campaigns.cancel_form());
     shell.update_app(|app| app.dndbeyond.reply_for_test(&[("9002", "Salt Road")]));
     open_import_list(&mut shell);
-    shell.click("Add Salt Road from D&D Beyond");
+    shell.click("Resume Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("Later import", "Sea cliffs")));
     shell.show_page(Page::World);
     assert!(shell.read_app(|app| !app.campaigns.import_open()));
@@ -1080,7 +1080,7 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
     open_import_list(&mut shell);
-    shell.click("Add Salt Road from D&D Beyond");
+    shell.click("Resume Salt Road from D&D Beyond");
     assert!(shell.read_app(
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
@@ -1717,6 +1717,35 @@ fn open_import_list(shell: &mut Shell) {
 }
 
 #[test]
+fn a_held_import_names_its_row_and_returns_from_the_header() {
+    let sizes = crate::gui::harness::layouts("held-import", Seed::Campaign, |shell| {
+        shell.click("Settings");
+        remote_list(shell);
+        shell.click("Add Salt Road from D&D Beyond");
+        shell.replace_in("Campaign name", "Sea Road");
+        shell.press("escape");
+        shell.settle();
+        shell.expect_words("Unsaved Sea Road");
+        let resume = shell.expect_unclipped("Resume Salt Road from D&D Beyond");
+        shell.capture_layout("settings-held-import");
+        let account = shell.expect_bounds("Reload from disk", "the account column");
+        shell.click("Add from D&D Beyond");
+        shell.expect_unclipped("Unsaved import Sea Road");
+        shell.capture_layout("settings-held-import-folded");
+        shell.click("Unsaved import Sea Road");
+        shell.scroll_into_view("Discard");
+        shell.expect_unclipped("Discard");
+        assert!(
+            shell.read_app(|app| app.campaigns.import_id() == Some("9002")
+                && app.campaigns.form_words().0 == "Sea Road")
+        );
+        account.left() >= resume.right()
+    });
+    assert!(!sizes.minimum && !sizes.narrow);
+    assert!(sizes.compact && sizes.desktop && sizes.tall && sizes.full_4k);
+}
+
+#[test]
 fn a_saved_link_missing_from_the_account_keeps_its_identity() {
     use crate::fixtures::{CAMPAIGN, QUIET_CAMPAIGN, REMOTE_CAMPAIGN};
     use crate::gui::harness::Query;
@@ -1883,16 +1912,16 @@ fn signed_in_remote_list_and_link() {
     assert!(!shell.read_app(|app| app.campaigns.form_open));
     add_from_switcher(&mut shell);
     expect_local_draft(&mut shell);
-    shell.click("Add Salt Road from D&D Beyond");
+    shell.click("Resume Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     add_from_switcher(&mut shell);
     expect_local_draft(&mut shell);
-    shell.click_through(&["Add Salt Road from D&D Beyond", "Add from D&D Beyond"]);
+    shell.click_through(&["Resume Salt Road from D&D Beyond", "Add from D&D Beyond"]);
     shell.expect_unclipped("Add campaign");
     shell.click("Add campaign");
     assert!(shell.read_app(|app| !app.campaigns.import_open()));
     expect_local_draft(&mut shell);
-    shell.click_through(&["Add from D&D Beyond", "Add Salt Road from D&D Beyond"]);
+    shell.click_through(&["Add from D&D Beyond", "Resume Salt Road from D&D Beyond"]);
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     shell.click_through(&["Campaign", "Link and folder"]);
     let current = shell.campaign().dndbeyond_campaign_id;

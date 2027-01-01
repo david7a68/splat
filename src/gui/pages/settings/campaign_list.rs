@@ -10,7 +10,7 @@ use crate::gui::{SplatRoot, icons};
 use crate::persistence::Campaign;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, SharedString, Styled, Window, div,
+    ParentElement, SharedString, Styled, Window,
 };
 use uuid::Uuid;
 
@@ -163,6 +163,10 @@ pub(super) fn list(
         column = column.child(kit::rule());
     }
     let importing = root.app.campaigns.import_open();
+    if importing && root.app.campaigns.focus_name {
+        root.pages.settings.import_open = Some(true);
+        root.pages.settings.reveal = Some(super::Reveal::Import);
+    }
     let import_open = root.pages.settings.import_open.unwrap_or(all.is_empty());
     let import_visible = session.is_some() && import_open && importing;
     let show_add = !import_visible;
@@ -701,6 +705,38 @@ pub(crate) fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
     root.app.campaigns.active_id() == Some(id)
 }
 
+/// A folded list has room for one reminder. The rows identify each draft.
+pub(crate) fn held_import(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::StatusLink> {
+    let campaigns = &root.app.campaigns;
+    if root.pages.settings.import_open.unwrap_or(campaigns.all().is_empty())
+        || root.app.settings.campaign_session().1.is_none()
+    {
+        return None;
+    }
+    let drafts = root.app.dndbeyond.remotes.iter().filter_map(|remote| {
+        let name = campaigns.held_import(&remote.id)?;
+        campaigns.linked_campaign(&remote.id).is_none().then_some((remote, name))
+    }).collect::<Vec<_>>();
+    let (remote, name) = *drafts.first()?;
+    let (kind, title) = match drafts.len() {
+        1 => ("import", if name.trim().is_empty() { remote.name.clone() } else { name.to_owned() }),
+        count => ("imports", format!("({count})")),
+    };
+    let id = remote.id.clone();
+    let show = kit::clicked(cx, move |root| {
+        root.pages.settings.import_open = Some(true);
+        resume_import(root, &id);
+    });
+    Some(kit::pane_step::held_form("campaign-import-held", kind, &title, show))
+}
+
+fn resume_import(root: &mut SplatRoot, id: &str) {
+    let app = &mut root.app;
+    if let Some(remote) = app.dndbeyond.remote(id) {
+        app.campaigns.begin_import(id, &remote.name);
+    }
+}
+
 /// The account's campaigns, each with what the DM can do with it.
 fn import(
     root: &mut SplatRoot,
@@ -714,6 +750,9 @@ fn import(
     let mut section = Section::new("campaign-import-section", "Add from D&D Beyond", open)
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.import_open = Some(*open);
+            if !*open && root.app.campaigns.import_open() {
+                root.app.campaigns.leave_form();
+            }
         }));
     if !open {
         return section.into_any_element();
@@ -767,12 +806,18 @@ fn import(
         let importing = campaigns.import_id() == Some(&remote.id);
         let linked = campaigns.linked_campaign(&remote.id).map(|c| c.id);
         let title = kit::text::one_line(Type::Strong, c.text, name.clone());
+        let held = campaigns.held_import(&remote.id).filter(|_| linked.is_none());
+        let draft = held.map(|title| {
+            let words = format!("Unsaved {title}").trim().to_owned();
+            kit::text(Type::Small, c.document.unsaved, words)
+        });
         let mut row = kit::h_flex().gap(L).min_h(Density::Read.control()).child(
-            div()
+            kit::v_flex()
                 .w(gpui::px(column))
                 .flex_shrink_1()
                 .min_w_0()
-                .child(title),
+                .child(title)
+                .children(draft),
         );
         if let Some(owner) = linked {
             let label = campaigns.campaign_label(owner).unwrap_or_default();
@@ -816,12 +861,12 @@ fn import(
                     cx.notify();
                 })));
             }
-            let button = Button::quiet(("ddb-add", at), "Add…")
-                .name(format!("Add {name} from D&D Beyond"))
+            let verb = if held.is_some() { "Resume" } else { "Add" };
+            let button = Button::quiet(("ddb-add", at), format!("{verb}…"))
+                .name(format!("{verb} {name} from D&D Beyond"))
                 .blocked(lock);
             row = row.child(button.on_click(kit::clicked(cx, move |r| {
-                r.app.campaigns.begin_import(&remote.id, &remote.name);
-                r.pages.settings.reveal = Some(super::Reveal::Import);
+                resume_import(r, &remote.id);
             })));
         }
         section = section.child(row);
