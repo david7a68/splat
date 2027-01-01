@@ -4085,16 +4085,22 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
     shell.click("Add Adult Gold Dragon");
     shell.settle();
     assert_eq!(rows(&mut shell), ("gold".to_owned(), 1));
+    let member = |shell: &mut Shell| {
+        shell.read_app(|app| app.encounters.open.group.as_ref().unwrap().rows[0].clone())
+    };
+    let added = member(&mut shell);
     for (words, count) in [("gold", 0), ("", 0)] {
         shell.press("ctrl-z");
         assert_eq!(rows(&mut shell), (words.to_owned(), count), "Ctrl+Z");
     }
     shell.press("ctrl-shift-z");
     assert_eq!(rows(&mut shell), ("gold".to_owned(), 0), "Ctrl+Shift+Z");
-    // The add of a creature has no Redo, and the field has none left.
+    // Redo restores the search first, then the same creature.
+    shell.press("ctrl-shift-z");
+    assert_eq!(rows(&mut shell), ("gold".to_owned(), 1));
+    assert_eq!(member(&mut shell), added);
     shell.press("ctrl-shift-z");
     shell.expect_contains("Nothing more to redo.");
-    shell.click("Add Adult Gold Dragon");
     // The other way round: the words are newer than the creature.
     shell.type_in("Find a creature", " dragon");
     shell.press("ctrl-z");
