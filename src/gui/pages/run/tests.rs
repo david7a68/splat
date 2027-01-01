@@ -4452,7 +4452,11 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert!(crate::unsaved::tests::checkpoint(&mut shell, &draft).is_none());
     shell.type_text("West gate");
     shell.expect_unclipped("Make up “West gate”");
+    // Escape clears the search first. Close the picker before pressing Redo.
     shell.press("escape");
+    assert!(shell.has_target("Search creatures and groups"));
+    shell.press("escape");
+    assert!(!shell.has_target("Search creatures and groups"));
     shell.click("id:run-redo");
     assert_eq!(count(&mut shell), before + 1);
     shell.click("id:run-undo");
